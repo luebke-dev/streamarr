@@ -77,7 +77,7 @@ from streamarr.modules.media.schemas.media_edit import (
     RemoteImageSelect,
 )
 from streamarr.modules.media.services.media_access import (
-    require_media_read_access,
+    get_visible_media_item,
 )
 from streamarr.modules.media.services.normalizers import (
     _find_remote_image,
@@ -404,17 +404,7 @@ async def get_media_images(
     item_guid: uuid.UUID,
 ):
     """Return poster/backdrop image paths for a media item."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-
-    require_media_read_access(
-        current_user,
-        permissions,
-        media_item,
-        hide_age_denials=True,
-    )
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     return MediaImagesResponse(
         poster_path=media_item.poster_path,
@@ -425,7 +415,8 @@ async def get_media_images(
 @router.get("/{item_guid}/images/remote", response_model=RemoteImageSearchResponse)
 async def search_media_remote_images(
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     image_type: ImageType | None = Query(None),
     provider: str | None = Query(None),
@@ -433,10 +424,7 @@ async def search_media_remote_images(
     include_language_neutral: bool = Query(True),
 ):
     """Return remote image candidates stored for a media item."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     provider_filter = provider.strip().lower() if provider else None
     candidates = []
@@ -523,7 +511,8 @@ async def search_live_media_remote_images(
 )
 async def get_media_image_transform(
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     image_type: ImageType,
     width: int | None = Query(None, ge=1, le=8192),
@@ -536,10 +525,7 @@ async def get_media_image_transform(
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
     """Return a normalized image transform descriptor for clients/proxies."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     source_url = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
@@ -582,7 +568,8 @@ async def get_media_image_transform(
 async def proxy_media_image(
     request: Request,
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     image_type: ImageType,
     width: int | None = Query(None, ge=1, le=8192),
@@ -595,10 +582,7 @@ async def proxy_media_image(
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
     """Fetch and return the selected remote poster/backdrop through streamarr."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     source_url = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
@@ -748,16 +732,14 @@ async def upload_media_image(
 @router.get("/{item_guid}/images/{image_type}/content/{asset_name}")
 async def get_uploaded_media_image_content(
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     image_type: ImageType,
     asset_name: str,
 ):
     """Serve locally uploaded poster/backdrop content selected for a media item."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
@@ -780,7 +762,8 @@ async def get_uploaded_media_image_content(
 @router.get("/{item_guid}/images/{image_type}/content/{asset_name}/transform")
 async def transform_uploaded_media_image_content(
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     image_type: ImageType,
     asset_name: str,
@@ -794,10 +777,7 @@ async def transform_uploaded_media_image_content(
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
     """Serve resized/transcoded content for a locally uploaded poster/backdrop."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path

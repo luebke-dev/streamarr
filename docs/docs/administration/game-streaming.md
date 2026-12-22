@@ -25,6 +25,8 @@ Open **Administration → Game profiles**. Profiles are shared across hosts. Reu
 
 **Per game** keeps state separate between titles. **Per user** lets several games using the same profile share that user's environment. This is useful for a collection with one launcher or a shared store login. Changing the state scope can change where a game looks for saves. Preserve the existing data first.
 
+Publishing a Steam library changes the shared catalog and requires an administrator. The import reads the administrator’s own Steam state. Existing launch targets stay in place. Other users can check their own Steam status.
+
 ### Assign a game
 
 1. Open a game’s detail page as an administrator. Choose **Manage media** in the actions menu, then find **Game Streaming**.

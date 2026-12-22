@@ -489,8 +489,12 @@ class TestLightraysStats:
 # POST /api/lightrays/steam/import  +  GET /api/lightrays/steam/status
 # ---------------------------------------------------------------------------
 class TestLightraysSteamImport:
+    async def test_only_admins_can_publish_steam_launch_data(self, client, user_headers):
+        response = await client.post("/api/lightrays/steam/import", headers=user_headers)
+        assert response.status_code == 403
+
     async def test_import_no_dir_returns_409(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_superuser: User, admin_headers
     ):
         """Missing Steam state dir => clear 409, import never called."""
         with patch(
@@ -501,7 +505,7 @@ class TestLightraysSteamImport:
             "streamarr.modules.gaming.routes.lightrays.read_steam_library"
         ) as read_mock:
             resp = await client.post(
-                "/api/lightrays/steam/import", headers=user_headers
+                "/api/lightrays/steam/import", headers=admin_headers
             )
 
         assert resp.status_code == 409
@@ -510,7 +514,7 @@ class TestLightraysSteamImport:
         read_mock.assert_not_called()
 
     async def test_import_happy_path_calls_import_and_returns_counts(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_superuser: User, admin_headers
     ):
         """Dir present with games => import_steam_games is called and counts
         are surfaced in the response."""
@@ -532,7 +536,7 @@ class TestLightraysSteamImport:
             "streamarr.modules.gaming.routes.lightrays.read_steam_library", return_value=games
         ), patch("streamarr.modules.gaming.routes.lightrays.import_steam_games", import_mock):
             resp = await client.post(
-                "/api/lightrays/steam/import", headers=user_headers
+                "/api/lightrays/steam/import", headers=admin_headers
             )
 
         assert resp.status_code == 200
@@ -547,7 +551,7 @@ class TestLightraysSteamImport:
         assert import_mock.await_args.args[1] == games
 
     async def test_import_empty_library_returns_409(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_superuser: User, admin_headers
     ):
         """Dir present but nothing readable => 4xx, import never called."""
         with patch(
@@ -558,14 +562,14 @@ class TestLightraysSteamImport:
             "streamarr.modules.gaming.routes.lightrays.import_steam_games", new_callable=AsyncMock
         ) as import_mock:
             resp = await client.post(
-                "/api/lightrays/steam/import", headers=user_headers
+                "/api/lightrays/steam/import", headers=admin_headers
             )
 
         assert resp.status_code == 409
         import_mock.assert_not_awaited()
 
     async def test_import_read_error_returns_400_not_500(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_superuser: User, admin_headers
     ):
         """A read/parse blowup degrades to a 4xx, never a 500."""
         with patch(
@@ -577,7 +581,7 @@ class TestLightraysSteamImport:
             "streamarr.modules.gaming.routes.lightrays.import_steam_games", new_callable=AsyncMock
         ) as import_mock:
             resp = await client.post(
-                "/api/lightrays/steam/import", headers=user_headers
+                "/api/lightrays/steam/import", headers=admin_headers
             )
 
         assert resp.status_code == 400

@@ -1592,27 +1592,34 @@ class TestExternalIds:
 
 
 class TestDownloadRelease:
+    async def test_manual_release_requires_admin(self, client, db_session, user_headers):
+        item = await _create_media_item(db_session)
+        response = await client.post(
+            f"/api/media/{item.guid}/releases/{uuid.uuid4()}/download", headers=user_headers
+        )
+        assert response.status_code == 403
+
     async def test_item_not_found(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_superuser: User, admin_headers
     ):
         resp = await client.post(
             f"/api/media/{uuid.uuid4()}/releases/{uuid.uuid4()}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
         assert resp.status_code == 404
 
     async def test_release_not_found(
-        self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
+        self, client: AsyncClient, db_session: AsyncSession, test_superuser: User, admin_headers
     ):
         item = await _create_media_item(db_session)
         resp = await client.post(
             f"/api/media/{item.guid}/releases/{uuid.uuid4()}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
         assert resp.status_code == 404
 
     async def test_no_download_links(
-        self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
+        self, client: AsyncClient, db_session: AsyncSession, test_superuser: User, admin_headers
     ):
         from streamarr.modules.media.models.media import MediaRelease
 
@@ -1628,7 +1635,7 @@ class TestDownloadRelease:
 
         resp = await client.post(
             f"/api/media/{item.guid}/releases/{release.guid}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
         assert resp.status_code == 400
         assert "no download links" in resp.json()["detail"].lower()
@@ -1639,8 +1646,8 @@ class TestDownloadRelease:
         mock_add_download,
         client: AsyncClient,
         db_session: AsyncSession,
-        test_user: User,
-        user_headers,
+        test_superuser: User,
+        admin_headers,
     ):
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
@@ -1667,7 +1674,7 @@ class TestDownloadRelease:
 
         resp = await client.post(
             f"/api/media/{item.guid}/releases/{release.guid}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
         assert resp.status_code == 202
         data = resp.json()
@@ -1681,8 +1688,8 @@ class TestDownloadRelease:
         mock_add_show_download,
         client: AsyncClient,
         db_session: AsyncSession,
-        test_user: User,
-        user_headers,
+        test_superuser: User,
+        admin_headers,
     ):
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
@@ -1709,7 +1716,7 @@ class TestDownloadRelease:
 
         resp = await client.post(
             f"/api/media/{item.guid}/releases/{release.guid}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
         assert resp.status_code == 202
         mock_add_show_download.kiq.assert_called_once()
@@ -1722,8 +1729,8 @@ class TestDownloadRelease:
         mock_add_show_download,
         client: AsyncClient,
         db_session: AsyncSession,
-        test_user: User,
-        user_headers,
+        test_superuser: User,
+        admin_headers,
     ):
         """A scanned episode is typed EPISODES, not SHOWS."""
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
@@ -1764,7 +1771,7 @@ class TestDownloadRelease:
 
         resp = await client.post(
             f"/api/media/{episode.guid}/releases/{release.guid}/download",
-            headers=user_headers,
+            headers=admin_headers,
         )
 
         assert resp.status_code == 202
@@ -3854,3 +3861,23 @@ def test_external_provider_links(provider, media_type, identifier, label, url):
     )
     [link] = external_links_for_media(item)
     assert (link.display_name, link.url) == (label, url)
+
+
+@pytest.mark.parametrize("route", [
+    "media/{guid}/images",
+    "media/{guid}/images/remote",
+    "media/{guid}/images/poster/transform",
+    "media/{guid}/images/poster/proxy",
+    "media/{guid}/images/poster/content/test.jpg",
+    "media/{guid}/images/poster/content/test.jpg/transform",
+    "overlays/serve/{guid}",
+])
+async def test_artwork_obeys_media_visibility_before_lookup(
+    route, client, db_session, test_user, user_headers
+):
+    test_user.parental_max_age = 12
+    item = await _create_media_item(db_session, media_type=MediaType.MOVIES, min_age=18)
+    await db_session.commit()
+    response = await client.get("/api/" + route.format(guid=item.guid), headers=user_headers)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Media item not found"

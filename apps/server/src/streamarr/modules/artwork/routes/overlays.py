@@ -39,7 +39,7 @@ from streamarr.modules.artwork.schemas.overlay import (
     OverlayTemplateUpdate,
 )
 from streamarr.modules.artwork.services.image_cache import ImageCacheError
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.services.media_access import get_visible_media_item
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -336,7 +336,8 @@ async def rerender_template(
 async def serve_overlay_artwork(
     media_guid: uuid.UUID,
     db: DatabaseSession,
-    current_user: CurrentUser,  # noqa: ARG001 — auth dependency
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     target: OverlayTarget = Query(default=OverlayTarget.POSTER),
 ):
     """Stream a pre-rendered overlay image, falling back to the original.
@@ -355,9 +356,7 @@ async def serve_overlay_artwork(
     PIL synchronously. Pre-rendering happens via worker tasks triggered
     at import/probe/template-save time and via ``tick_render_missing_overlays``.
     """
-    item = await db.get(MediaItem, media_guid)
-    if item is None:
-        raise HTTPException(404, detail="Media item not found")
+    item = await get_visible_media_item(db, media_guid, current_user, permissions)
 
     application = (
         await db.execute(

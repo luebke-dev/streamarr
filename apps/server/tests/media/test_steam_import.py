@@ -150,3 +150,19 @@ async def test_missing_app_id_is_skipped(db_session: AsyncSession):
     assert result["skipped"] == 1
     assert result["created"] == 1
     assert len(result["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_import_preserves_explicit_launch_target(db_session: AsyncSession):
+    service = MediaService(db_session)
+    target = {"profile": "manual", "app_ref": "existing"}
+    item = await service.create_media_item(
+        media_type=MediaType.GAMES, title="Game", extra_data={"lightrays": target}
+    )
+    await service.add_external_id(media_item_guid=item.guid, provider="steam", external_id="640")
+    result = await import_steam_games(
+        db_session, [{"app_id": "640"}, {"app_id": "not-an-id"}], enrich=False
+    )
+    assert result["skipped"] == 1
+    await db_session.refresh(item)
+    assert item.extra_data["lightrays"] == target

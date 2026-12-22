@@ -66,10 +66,16 @@ async def import_steam_games(
 
     for game in games:
         app_id = str(game.get("app_id") or "").strip()
-        if not app_id:
+        if not (
+            app_id.isascii()
+            and app_id.isdecimal()
+            and len(app_id) <= 10
+            and 0 < int(app_id) <= 0xFFFFFFFF
+        ):
             skipped += 1
             continue
 
+        app_id = str(int(app_id))
         name = game.get("name")
 
         existing = await _find_by_steam_id(db, app_id)
@@ -133,8 +139,8 @@ def _merge_lightrays(item: MediaItem, app_id: str) -> None:
     """Merge the lightrays launch block into ``item.extra_data`` in place.
 
     Preserves every other ``extra_data`` key (e.g. an IGDB blob) and every
-    other ``lightrays`` key (e.g. a per-game ``docker_image``); only sets
-    ``profile``/``app_ref``. A fresh dict is assigned so SQLAlchemy tracks the
+    other ``lightrays`` key (e.g. a per-game ``docker_image``); only fills
+    an empty launch target. A fresh dict is assigned so SQLAlchemy tracks the
     change without needing a mutable-JSON wrapper.
     """
     raw = item.extra_data
@@ -147,6 +153,8 @@ def _merge_lightrays(item: MediaItem, app_id: str) -> None:
 
     lr_raw = existing.get("lightrays")
     lightrays = dict(lr_raw) if isinstance(lr_raw, dict) else {}
+    if lightrays.get("profile") or lightrays.get("app_ref"):
+        return
     lightrays["profile"] = STEAM_PROVIDER
     lightrays["app_ref"] = app_id
     existing["lightrays"] = lightrays

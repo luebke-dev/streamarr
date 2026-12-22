@@ -30,11 +30,11 @@ from streamarr.modules.media.schemas.media import (
 )
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
+    get_visible_media_item,
     require_media_mutation_access,
     require_media_read_access,
 )
 from streamarr.modules.media.services.media_hierarchy import is_show_tree
-from streamarr.modules.users.services.permission import PermissionService
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +183,8 @@ async def search_media_releases(
 @router.post("/{item_guid}/releases/{release_guid}/download", status_code=202)
 async def download_media_release(
     db: DatabaseSession,
-    current_user: CurrentUser,
+    current_user: CurrentSuperuser,
+    permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
     release_guid: uuid.UUID,
 ):
@@ -192,11 +193,7 @@ async def download_media_release(
     Queues the release for download using the first available download link.
     """
 
-    # Verify media item exists
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
+    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
 
     # Get the release with its links
     release = await MediaService(db).get_item_release_with_links(
@@ -209,12 +206,11 @@ async def download_media_release(
         raise HTTPException(status_code=400, detail="Release has no download links")
 
     # Enforce per-user indexer-downloads rate limit (manual release-pick).
-    perms = await PermissionService(db).resolve_user_permissions(current_user.guid)
     allowed = await check_and_record(
         current_user.guid,
         "indexer_downloads",
-        perms.indexer_downloads_limit,
-        perms.indexer_downloads_period_minutes,
+        permissions.indexer_downloads_limit,
+        permissions.indexer_downloads_period_minutes,
     )
     if not allowed:
         raise HTTPException(

@@ -1,5 +1,6 @@
 """Lightrays cloud-gaming API — launch / stop / stats for game streaming sessions."""
 
+import asyncio
 import logging
 import os
 import re
@@ -732,16 +733,16 @@ async def lightrays_platforms(
 @router.post("/steam/import", response_model=SteamImportResponse)
 async def lightrays_steam_import(
     db: DatabaseSession,
-    current_user: CurrentUser,
+    current_user: CurrentSuperuser,
 ):
-    """Import the current user's Steam library into GAMES media items.
+    """Publish the administrator's own Steam games to the shared catalog.
 
     Reads the on-disk Steam state a launched Steam session persisted (the
     user-scoped ``<user_guid>-steam`` app dir mounted read-only from the
     Lightrays state dir), then upserts each owned/installed app as a game.
 
-    Scoped to the authenticated user's own Steam state — a superuser importing
-    their own library is fine, but there is no cross-user import path. Degrades
+    This changes shared titles and launch profiles. Users can inspect their own
+    Steam status separately. There is no cross-user import path. Degrades
     gracefully: a missing dir, an empty library or a read/parse error surfaces
     as a clear 4xx (never a 500) so the UI can prompt the user to launch and
     log into Steam first.
@@ -754,7 +755,7 @@ async def lightrays_steam_import(
         )
 
     try:
-        games = read_steam_library(steam_dir)
+        games = await asyncio.to_thread(read_steam_library, steam_dir)
     except Exception as exc:  # noqa: BLE001 — defensive: never surface a 500
         logger.warning(
             "Failed to read Steam library for user %s: %s", current_user.guid, exc
@@ -793,7 +794,7 @@ async def lightrays_steam_status(current_user: CurrentUser):
     if not _steam_dir_exists(steam_dir):
         return SteamStatusResponse(linked=False, games=0)
     try:
-        games = read_steam_library(steam_dir)
+        games = await asyncio.to_thread(read_steam_library, steam_dir)
     except Exception as exc:  # noqa: BLE001 — status must never 500
         logger.warning(
             "Failed to read Steam library for user %s: %s", current_user.guid, exc
