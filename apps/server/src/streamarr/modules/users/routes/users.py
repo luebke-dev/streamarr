@@ -28,6 +28,7 @@ from streamarr.modules.playback.schemas.viewing_history import (
 )
 from streamarr.modules.users.schemas.invite import InviteListResponse
 from streamarr.modules.users.schemas.user import (
+    UserAccountRead,
     UserCodecSettings,
     UserCreate,
     UserDisplayPreferences,
@@ -156,7 +157,7 @@ async def get_user_library_access(
     return await _user_library_access_response(db, user_guid)
 
 
-@router.get("/{user_guid}", response_model=UserRead)
+@router.get("/{user_guid}", response_model=UserAccountRead)
 async def get_user(
     user_guid: uuid.UUID,
     db: DatabaseSession,
@@ -343,46 +344,6 @@ async def update_my_language_settings(
         audio_languages=updated_user.audio_languages,
         subtitle_language=updated_user.subtitle_language,
     )
-
-
-@router.get("/me/parental-control", response_model=UserParentalControl)
-async def get_my_parental_control(current_user: CurrentUser) -> UserParentalControl:
-    """Return the current user's parental-control setting."""
-    return UserParentalControl(parental_max_age=current_user.parental_max_age)
-
-
-@router.put("/me/parental-control", response_model=UserParentalControl)
-async def update_my_parental_control(
-    settings: UserParentalControl,
-    db: DatabaseSession,
-    current_user: CurrentUser,
-) -> UserParentalControl:
-    """Update the current user's parental-control max_age.
-
-    Self-service may only *tighten* the gate (lower max_age), never relax it.
-    A lower ``parental_max_age`` is more restrictive and ``None`` disables the
-    gate entirely, so a non-superuser cannot raise their own limit or clear it
-    once an administrator has set one — otherwise a restricted account could
-    remove its own restriction. Privileged relaxation lives in
-    ``PUT /users/{user_id}/parental-control`` (superuser only).
-    """
-    new_value = settings.parental_max_age
-    current_value = current_user.parental_max_age
-    if not current_user.is_superuser and current_value is not None:
-        # ``None`` removes the gate; a higher number widens it — both relax.
-        if new_value is None or new_value > current_value:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Parental control can only be made more restrictive. "
-                    "Ask an administrator to relax it."
-                ),
-            )
-
-    current_user.parental_max_age = new_value
-    await db.commit()
-    await db.refresh(current_user)
-    return UserParentalControl(parental_max_age=current_user.parental_max_age)
 
 
 @router.get("/me/codec-settings", response_model=UserCodecSettings)
@@ -754,6 +715,10 @@ async def update_user_parental_control(
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
+    if user.is_superuser and settings.parental_max_age is not None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="Administrators have unrestricted access"
         )
     user.parental_max_age = settings.parental_max_age
     await db.commit()

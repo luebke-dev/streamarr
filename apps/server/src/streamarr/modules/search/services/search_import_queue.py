@@ -1,7 +1,7 @@
 """Shared background import locks and dispatch for search results."""
 
 import logging
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from streamarr.modules.search.schemas.search import SearchType
 
@@ -19,7 +19,7 @@ class ImportedItem(TypedDict):
 
 
 class SearchImportQueueMixin:
-    """Import locking, queue dispatch and synchronous provider imports.
+    """Import locking and queue dispatch for search results.
 
     Mixed into :class:`streamarr.modules.search.services.search.SearchService`.
     """
@@ -124,52 +124,3 @@ class SearchImportQueueMixin:
             logger.warning("Could not import worker tasks for queuing: %s", e)
         except Exception as e:
             logger.error("Error queuing imports: %s", e)
-
-    # ── Per-provider synchronous import helpers ───────────────────────────
-
-    async def _import_igdb_game(self, external_id, media_service) -> Any:
-        """Fetch and persist a game from IGDB. Returns the new MediaItem."""
-        from datetime import UTC
-        from datetime import datetime as dt
-
-        from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
-
-        igdb = await self._get_igdb_client()
-        if not igdb:
-            logger.error("IGDB client not available for synchronous import")
-            return None
-
-        details = await igdb.get_game_details(int(external_id))
-        if not details:
-            logger.error("IGDB returned no details for game %s", external_id)
-            return None
-
-        release_date = None
-        if details.get("first_release_date"):
-            try:
-                release_date = dt.fromtimestamp(details["first_release_date"], tz=UTC).date()
-            except (OSError, ValueError):
-                logger.debug("Invalid IGDB timestamp: %s", details["first_release_date"])
-
-        media_item = await media_service.create_media_item(
-            media_type=MediaType.GAMES,
-            title=details.get("name", "Unknown"),
-            description=details.get("summary"),
-            release_date=release_date,
-            poster_path=self._igdb_cover_url(details.get("cover")),
-            availability_status=AvailabilityStatus.DOWNLOADABLE,
-            commit=False,
-        )
-
-        await media_service.add_external_id(
-            media_item_guid=media_item.guid,
-            provider="igdb",
-            external_id=str(external_id),
-            commit=False,
-        )
-
-        genres = [g.get("name") for g in details.get("genres", []) if g.get("name")]
-        if genres:
-            await media_service.set_genres(media_item.guid, genres, commit=False)
-
-        return media_item

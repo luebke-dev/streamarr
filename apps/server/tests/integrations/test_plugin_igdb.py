@@ -176,6 +176,31 @@ class TestSearch:
 
 class TestGameDetails:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "entries, expected",
+        [
+            ([("PEGI", "18"), ("USK", "USK_12")], ("USK 12", 12)),
+            ([("USK", "0")], ("USK 0", 0)),
+            ([("PEGI", "7"), ("PEGI", "16+")], ("PEGI 16", 16)),
+            ([("PEGI", "3 years"), ("USK", "Rating pending")], (None, None)),
+            ([("USK", 6), ("unknown", "0")], (None, None)),
+            ([], (None, None)),
+        ],
+    )
+    async def test_only_named_igdb_age_categories_count(self, igdb, entries, expected):
+        ratings = [
+            {"organization": {"name": org}, "rating_category": {"rating": label}}
+            for org, label in entries
+        ]
+        ratings.append({"organization": 5, "rating_category": 6})
+        with patch.object(igdb, "_request", return_value=[
+            {"name": "Game", "rating": 6, "age_ratings": ratings}
+        ]) as request:
+            result = await igdb.get_normalized_details(100)
+        assert "age_ratings.rating_category.rating" in request.await_args.args[1]
+        assert (result.content_rating, result.min_age) == expected
+
+    @pytest.mark.asyncio
     async def test_get_game_details(self, igdb, mock_client):
         igdb.access_token = "token"
         igdb.token_expires_at = time.time() + 3600

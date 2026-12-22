@@ -66,7 +66,7 @@ class User(Base):
     )  # Preferred subtitle language (None = disabled)
 
     # Parental control: hide / block media whose ``min_age`` exceeds this value.
-    # NULL = no age gate; applies to movies/shows only (other types are unrated).
+    # NULL leaves the account unrestricted. Zero is a real age limit.
     parental_max_age: Mapped[int | None] = mapped_column(default=None)
 
     # Playback preferences (skip modes: "button", "auto", "disabled")

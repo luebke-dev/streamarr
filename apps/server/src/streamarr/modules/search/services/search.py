@@ -48,7 +48,6 @@ from streamarr.modules.media.models.media import (
     MediaItem,
     MediaType,
 )
-from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.metadata.services.metadata_refresh import (
     MetadataService,
@@ -1253,18 +1252,19 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 media_type=media_type, provider=provider, external_id=external_id
             )
 
+        plugin: TMDB | IGDB | None
         if media_type in (MediaType.MOVIES, MediaType.SHOWS):
-            tmdb = await self._get_tmdb_client()
-            if not tmdb:
-                return None
-            result = await MetadataService(self.db).import_media(
-                tmdb, str(external_id), "tmdb", media_type, include_seasons=False
-            )
-            media_item = result.item if result else None
+            plugin = await self._get_tmdb_client()
         elif media_type == MediaType.GAMES:
-            media_item = await self._import_igdb_game(external_id, MediaService(self.db))
+            plugin = await self._get_igdb_client()
         else:
             return None
+        if not plugin:
+            return None
+        result = await MetadataService(self.db).import_media(
+            plugin, str(external_id), provider, media_type, include_seasons=False
+        )
+        media_item = result.item if result else None
         if not media_item:
             return None
 

@@ -1043,22 +1043,15 @@ class TestGetOrImportItem:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_import_game_no_details(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_igdb_credentials = AsyncMock(return_value=("id", "secret"))
-        mock_igdb = AsyncMock()
-        mock_igdb.get_game_details = AsyncMock(return_value=None)
-        svc._igdb = mock_igdb
+    async def test_import_game_no_details(self, db_session):
+        from streamarr.modules.metadata.providers.base import NormalizedMetadata
 
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(igdb_id=100, media_type_str="GAMES")
+        svc = SearchService(db_session)
+        svc._igdb = AsyncMock()
+        svc._igdb.get_normalized_details.return_value = NormalizedMetadata()
+        with patch.object(svc, "_active_library_exists", return_value=True):
+            result = await svc.get_or_import_item(igdb_id=100, media_type_str="GAMES")
+        svc._igdb.get_normalized_details.assert_awaited_once()
         assert result is None
 
     @pytest.mark.asyncio
@@ -1319,37 +1312,30 @@ class TestGetOrImportItem:
             assert mock_media_svc.add_external_id.call_count >= 3
 
     @pytest.mark.asyncio
-    async def test_import_game_success(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        mock_igdb = AsyncMock()
-        mock_igdb.get_game_details = AsyncMock(return_value={
+    async def test_import_game_success(self, db_session):
+        from streamarr.integrations.igdb.provider import IGDB
+        from streamarr.modules.media.models.media import MediaItem
+
+        svc = SearchService(db_session)
+        svc._igdb = IGDB(client_id="test", client_secret="test")
+        svc._igdb.get_game_details = AsyncMock(return_value={
             "name": "Test Game",
             "summary": "Game desc",
             "first_release_date": 1609459200,
             "cover": {"image_id": "abc"},
             "genres": [{"name": "Action"}],
+            "age_ratings": [{"organization": {"name": "USK"}, "rating_category": {"rating": "12"}}],
         })
-        svc._igdb = mock_igdb
-
-        lib_guid = uuid.uuid4()
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = lib_guid
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        with patch("streamarr.modules.search.services.search.MediaService") as MockMediaService:
-            mock_media_svc = AsyncMock()
-            mock_item = MagicMock()
-            mock_item.guid = uuid.uuid4()
-            mock_media_svc.create_media_item = AsyncMock(return_value=mock_item)
-            mock_media_svc.add_external_id = AsyncMock()
-            mock_media_svc.set_genres = AsyncMock()
-            MockMediaService.return_value = mock_media_svc
-
-            result = await svc.get_or_import_item(igdb_id=300, media_type_str="GAMES")
+        try:
+            with patch.object(svc, "_active_library_exists", return_value=True):
+                result = await svc.get_or_import_item(igdb_id=300, media_type_str="GAMES")
             assert result is not None
+            game = await db_session.get(MediaItem, uuid.UUID(result["guid"]))
+            assert (game.content_rating, game.min_age) == ("USK 12", 12)
+            assert game.poster_path.endswith("/abc.jpg")
+            assert game.release_date.year == 2021
+        finally:
+            await svc.close()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("date_str", ["2023", "2023-06", "2023-06-15"])

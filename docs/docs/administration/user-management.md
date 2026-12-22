@@ -32,7 +32,15 @@ Check **Effective Permissions** after saving. Use **Reset all to inherit** to cl
 - **Game will not start**. Check **Max Game Streams**, existing sessions and the [runner](game-streaming.md).
 - **Download action missing or limited**. Offline, prefetch and on-demand downloads have separate limits and periods. Check the indexer and playback limits too.
 
-Users can adjust their own age rating under **Settings → Playback → Parental control**. Titles without a rating remain visible.
+## Parental control
+
+Open **Administration → Users**, edit a regular account and save the highest allowed age under **Parental control**. The account holder can see this limit under **Settings → Playback**. Only server administrators can change it.
+
+A limit of **0** allows titles rated for all ages. **No limit** removes age restrictions. For a limited account, the server blocks movies, shows and games with missing or excessive ratings. Episodes use their own rating first, then the season and show. Unrated music and books remain accessible. Library permissions still apply, including when joining a watch party by code.
+
+Check the ratings in your catalog before enabling a limit. For games imported from IGDB, Streamarr uses the USK age when available, then PEGI. A review score is never an age rating. A local game without a matched rating needs an administrator's decision.
+
+Open a movie, show, episode or game, open its administration panel, choose **Minimum age for this title** and save. This local age takes precedence when refreshing metadata. Choose **No individual rating** to clear the override and let the next update import a rating again. Use [mass operations](smart-collections.md) to work on several items.
 
 ## Invites
 

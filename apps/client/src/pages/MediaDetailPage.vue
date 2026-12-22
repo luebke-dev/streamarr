@@ -145,7 +145,7 @@
             :show-played="!isGame && !isContainerType && !isUnavailable"
             :show-instant-mix="!isGame && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
-            :show-admin="authStore.isSuperuser && !isContainerType"
+            :show-admin="showAdminTools"
             @admin="adminOpen = true"
             :is-favorited="isFavorited"
             :monitored="favoriteMonitored"
@@ -297,7 +297,7 @@
               :item-title="mediaItem.title"
             />
 
-        <q-dialog v-if="authStore.isSuperuser && !isContainerType" v-model="adminOpen">
+        <q-dialog v-if="showAdminTools" v-model="adminOpen">
           <q-card class="admin-sheet">
             <q-bar class="bg-dark">
               <div class="ellipsis">{{ mediaItem.title }}</div>
@@ -305,7 +305,15 @@
               <q-btn v-close-popup flat round icon="mdi-close" :aria-label="$t('common.close')" />
             </q-bar>
             <q-card-section>
+            <AgeRuleForm
+              v-if="canRateAge"
+              :key="mediaItem.guid"
+              media
+              :value="mediaItem.min_age"
+              :save="saveMediaAge"
+            />
             <MediaAdminPanel
+              v-if="!isContainerType"
               :media-item="mediaItem"
               :files="files"
               :file-duration="fileDuration"
@@ -377,6 +385,7 @@ import MediaReview from 'src/components/MediaReview.vue'
 import MediaFeedbackButtons from 'src/components/MediaFeedbackButtons.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
+import AgeRuleForm from 'src/components/admin/AgeRuleForm.vue'
 import MediaAdminPanel from 'src/components/admin/MediaAdminPanel.vue'
 import SimilarMediaRow from 'src/components/SimilarMediaRow.vue'
 import MediaCastRow from 'src/components/MediaCastRow.vue'
@@ -395,6 +404,7 @@ export default {
     MediaActionButtons,
     MediaFeedbackButtons,
     MediaMetaChips,
+    AgeRuleForm,
     MediaAdminPanel,
     SimilarMediaRow,
     MediaCastRow,
@@ -633,6 +643,19 @@ export default {
     )
 
     const adminOpen = ref(false)
+    const canRateAge = computed(() =>
+      isGame.value || isMovie.value || isShow.value || isSeason.value || isEpisode.value,
+    )
+    const showAdminTools = computed(() =>
+      authStore.isSuperuser && (!isContainerType.value || canRateAge.value),
+    )
+    async function saveMediaAge(age) {
+      const guid = mediaItem.value.guid
+      const saved = await mediaService.setMediaAge(guid, age)
+      if (guid !== mediaItem.value?.guid) return
+      mediaItem.value.min_age = saved.min_age
+      mediaItem.value.content_rating = saved.content_rating
+    }
     const playButtonLabel = computed(() => {
       if (gameSession.value) return t('viewingHistory.continuePlaying')
       if (isGame.value) return t('common.playGame')
@@ -1161,6 +1184,7 @@ export default {
       mediaItem,
       files,
       episode, seasonGuid, progress, adminOpen,
+      canRateAge, showAdminTools, saveMediaAge,
       fileDuration, playbackData, playQuery,returnToLibrary,
       children,
       releases,

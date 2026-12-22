@@ -21,7 +21,7 @@ async def get_favorite_status(
     current_user: CurrentUser,
 ) -> FavoriteStatusResponse:
     """Check whether the current user has favorited a given media item."""
-    return await FavoriteService(db).get_status(type_prefix, item_guid, current_user.guid)
+    return await FavoriteService(db, viewer=current_user).get_status(type_prefix, item_guid, current_user.guid)
 
 
 @router.post("/{type_prefix}/{item_guid}", response_model=FavoriteStatusResponse)
@@ -33,7 +33,7 @@ async def toggle_favorite(
     current_user: CurrentUser,
 ) -> FavoriteStatusResponse:
     """Toggle the favorite status for a media item. Returns the new status."""
-    result = await FavoriteService(db).toggle(type_prefix, item_guid, current_user.guid)
+    result = await FavoriteService(db, viewer=current_user).toggle(type_prefix, item_guid, current_user.guid)
     background_tasks.add_task(clear_rendered_layout_cache, "favorites_changed")
     return result
 
@@ -51,6 +51,6 @@ async def list_favorites(
     type_prefix: str | None = None,
 ) -> FavoriteListResponse:
     """Return all favorites for the current user, optionally filtered by media type."""
-    return await FavoriteService(db).list_favorites(
+    return await FavoriteService(db, viewer=current_user).list_favorites(
         current_user.guid, type_prefix, ui_language=current_user.ui_language
     )

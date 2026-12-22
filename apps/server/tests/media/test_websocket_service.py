@@ -614,7 +614,7 @@ async def test_client_subscriptions_respect_channel_ownership():
     manager.unsubscribe.assert_awaited_once_with(connection, "download", "me")
 
 
-async def test_media_item_channel_checks_access_and_forwards_availability(db_session, test_superuser):
+async def test_media_item_channel_checks_access_and_forwards_availability(db_session, test_user):
     from contextlib import asynccontextmanager
 
     from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -623,6 +623,7 @@ async def test_media_item_channel_checks_access_and_forwards_availability(db_ses
     async def session():
         yield db_session
 
+    test_user.parental_max_age = 12
     item = MediaItem(title="Test", media_type=MediaType.MOVIES)
     db_session.add(item)
     await db_session.flush()
@@ -633,14 +634,15 @@ async def test_media_item_channel_checks_access_and_forwards_availability(db_ses
     ):
         manager = WebSocketManager()
         socket = _make_ws()
-        conn = await manager.connect(socket, user_id=str(test_superuser.guid))
+        conn = await manager.connect(socket, user_id=str(test_user.guid))
         message = {"action": "subscribe", "resource_type": "media_item", "resource_id": str(item.guid)}
         channel = f"media_item:{item.guid}"
         await manager.handle_message(conn, {**message, "resource_id": "bad-id"})
         assert socket.send_json.await_args.args[0]["event"] == "error"
-        with patch("streamarr.modules.media.services.media_access.is_allowed", return_value=False):
-            await manager.handle_message(conn, message)
-            assert channel not in conn.subscriptions
+        await manager.handle_message(conn, message)
+        assert channel not in conn.subscriptions
+        item.min_age = 6
+        await db_session.flush()
         await manager.handle_message(conn, message)
         await manager.handle_message(conn, message)
         assert [c.args[0] for c in redis.subscribe.await_args_list].count(channel) == 1
@@ -656,7 +658,10 @@ async def test_party_socket_rechecks_membership_and_new_title(db_session, test_u
     from contextlib import asynccontextmanager
 
     from streamarr.modules.media.models.media import MediaItem, MediaType
-    from streamarr.modules.watchparty.schemas.party import WatchPartyCreate, WatchPartyUpdate
+    from streamarr.modules.watchparty.schemas.party import (
+        WatchPartyCreate,
+        WatchPartyUpdate,
+    )
     from streamarr.modules.watchparty.services.party import WatchPartyService
 
     @asynccontextmanager

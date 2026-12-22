@@ -132,6 +132,12 @@ export async function uploadArtwork(guid, imageType, payload) {
   return response.data
 }
 
+export async function setMediaAge(guid, age) {
+  const { data } = await api.put(`/api/media/${guid}/metadata/manual`, { min_age: age })
+  await invalidateMediaCache(guid)
+  return data
+}
+
 export async function refreshMetadata(guid) {
   const response = await api.post(`/api/media/${guid}/refresh-metadata`)
   await invalidateMediaCache(guid)

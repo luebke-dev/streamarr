@@ -444,42 +444,21 @@
             <HomeSection v-if="active === 'home'" />
           </keep-alive>
           <PlaybackSection v-if="active === 'playback'" />
-          <template v-if="active === 'playback'">
-            <div class="q-mb-lg">
-              <q-card flat bordered>
-                <q-card-section>
-                  <div class="text-h6 q-mb-sm">
-                    <q-icon name="mdi-shield-account" class="q-mr-sm" />
-                    {{ $t('settings.parentalControl', 'Parental control') }}
-                  </div>
-                  <div class="text-body2 text-grey-6 q-mb-md">
-                    {{
-                      $t(
-                        'settings.parentalControlDescription',
-                        'Hide and block movies / shows whose age rating is above this threshold. Unrated media is always visible.',
-                      )
-                    }}
-                  </div>
-                  <q-select
-                    v-model="selectedParentalMaxAge"
-                    :options="parentalAgeOptions"
-                    option-value="value"
-                    option-label="label"
-                    emit-value
-                    map-options
-                    outlined
-                    dense
-                    :loading="updatingParental"
-                    @update:model-value="updateParentalControl"
-                  >
-                    <template v-slot:prepend>
-                      <q-icon name="mdi-shield-account" />
-                    </template>
-                  </q-select>
-                </q-card-section>
-              </q-card>
-            </div>
-          </template>
+          <q-card v-if="active === 'playback'" flat bordered class="q-mb-lg">
+            <q-card-section>
+              <div class="row items-center q-gutter-sm q-mb-sm">
+                <q-icon name="mdi-shield-account" size="sm" />
+                <span class="text-h6">{{ t('settings.parentalControl') }}</span>
+                <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
+                  {{ ageLimitLabel(account.parental_max_age, t) }}
+                </q-badge>
+              </div>
+              <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
+              <p class="text-caption text-grey-5 q-mb-none">
+                {{ t('settings.parentalControlDescription') }}
+              </p>
+            </q-card-section>
+          </q-card>
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
             v-if="active === 'devices'"
@@ -494,7 +473,7 @@
 </template>
 
 <script setup>
-import { getDisplayName, nameInitials } from 'src/utils/userDisplay'
+import { ageLimitLabel, getDisplayName, nameInitials } from 'src/utils/userDisplay'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
@@ -597,14 +576,6 @@ watch(active, (_, previous) => {
 const selectedUiLanguage = ref('en-US')
 const selectedAudioLanguages = ref(['en'])
 const selectedSubtitleLanguage = ref(null)
-const selectedParentalMaxAge = ref(null)
-const updatingParental = ref(false)
-
-const parentalAgeOptions = computed(() => [
-  { value: null, label: t('settings.unlimitedAge') },
-  ...[0, 6, 12, 16, 18].map((value) => ({ value, label: value + '+' })),
-])
-
 const availableUiLanguages = UI_LANGUAGES
 const availableMediaLanguages = MEDIA_LANGUAGES
 const availableSubtitleLanguages = SUBTITLE_LANGUAGES
@@ -658,17 +629,6 @@ async function updateLanguageSettings() {
   }
 }
 
-async function updateParentalControl(value) {
-  updatingParental.value = true
-  try {
-    await settingsService.updateParentalControl(value)
-  } catch (error) {
-    logger.error('Failed to update parental control:', error)
-  } finally {
-    updatingParental.value = false
-  }
-}
-
 // Playback / Gaming preferences — handled by PlaybackSection / GamingSection components
 
 // Change password
@@ -714,13 +674,6 @@ async function loadUserInfo() {
     selectedAudioLanguages.value =
       data.audio_languages || (data.audio_language ? [data.audio_language] : ['en'])
     selectedSubtitleLanguage.value = data.subtitle_language || null
-
-    try {
-      const parentalData = await settingsService.getParentalControl()
-      selectedParentalMaxAge.value = parentalData?.parental_max_age ?? null
-    } catch (err) {
-      logger.warn('Failed to load parental-control setting:', err)
-    }
 
     // Playback / Gaming preferences are loaded by their own section components
   } catch (error) {

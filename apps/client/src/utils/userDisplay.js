@@ -22,3 +22,8 @@ export function getInitials(user) {
     (user.email?.[0] || user.preferred_username?.[0] || '').toUpperCase()
   )
 }
+
+export function ageLimitLabel(age, t) {
+  if (age == null) return t('settings.unlimitedAge')
+  return age === 0 ? t('settings.allAgesOnly') : t('settings.ageLimit', { age })
+}

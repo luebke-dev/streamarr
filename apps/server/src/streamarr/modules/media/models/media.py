@@ -12,12 +12,15 @@ from sqlalchemy import (
     Index,
     Table,
     UniqueConstraint,
+    case,
+    func,
     inspect,
+    select,
     types,
 )
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from streamarr.core.database import Base
 from streamarr.modules.gaming.models.platform import Platform
@@ -239,6 +242,41 @@ class MediaItem(Base):
         # Covers the most common list query: filter by media_type, sort by created_at
         Index("ix_media_item_type_created", "media_type", "created_at"),
     )
+
+
+def _series_age():
+    """Resolve missing child ratings, including older SHOWS → SHOWS → SHOWS trees."""
+    item = MediaItem.__table__.c
+    parent = MediaItem.__table__.alias()
+    series = MediaItem.__table__.alias()
+    ancestors = parent.outerjoin(
+        series,
+        (series.c.guid == parent.c.parent_guid)
+        & (series.c.media_type == MediaType.SHOWS),
+    )
+    inherited = (
+        select(func.coalesce(parent.c.min_age, series.c.min_age))
+        .select_from(ancestors)
+        .where(
+            parent.c.guid == item.parent_guid,
+            parent.c.media_type.in_((MediaType.SHOWS, MediaType.SEASONS)),
+        )
+        .correlate_except(parent, series)
+        .scalar_subquery()
+    )
+    return case(
+        (
+            item.parent_guid.is_not(None)
+            & item.min_age.is_(None)
+            & item.media_type.in_((MediaType.SHOWS, MediaType.SEASONS, MediaType.EPISODES)),
+            inherited,
+        )
+    )
+
+
+# A read-only expression keeps direct reads and SQL filters in sync without
+# copying a show's age to thousands of episodes or overwriting explicit ratings.
+MediaItem.inherited_min_age = column_property(_series_age(), expire_on_flush=False)
 
 
 class MediaExternalId(Base):

@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from typing import Any
 
@@ -10,6 +11,33 @@ from streamarr.modules.metadata.providers.base import (
 )
 
 logger = logging.getLogger(__name__)
+
+_GAME_RATINGS = {"USK": {0, 6, 12, 16, 18}, "PEGI": {3, 7, 12, 16, 18}}
+
+
+def _game_certification(records: list[dict] | None) -> tuple[str | None, int | None]:
+    """Use a named age category, never an IGDB enum ID or user review score."""
+    ages: dict[str, int] = {}
+    for record in records or ():
+        if not isinstance(record, dict):
+            continue
+        organization = record.get("organization")
+        category = record.get("rating_category")
+        if not isinstance(organization, dict) or not isinstance(category, dict):
+            continue
+        authority = str(organization.get("name")).strip().upper()
+        if authority not in _GAME_RATINGS:
+            continue
+        label = category.get("rating")
+        if not isinstance(label, str):
+            continue
+        match = re.fullmatch(rf"(?:{authority}[ _-]*)?([0-9]{{1,2}})\+?", label.strip().upper())
+        if match and (age := int(match[1])) in _GAME_RATINGS[authority]:
+            ages[authority] = max(age, ages.get(authority, 0))
+    for authority in _GAME_RATINGS:
+        if authority in ages:
+            return f"{authority} {ages[authority]}", ages[authority]
+    return None, None
 
 
 class IGDB(TokenMetadataBase):
@@ -180,8 +208,11 @@ class IGDB(TokenMetadataBase):
             from datetime import UTC, datetime
             release_date = datetime.fromtimestamp(raw["first_release_date"], tz=UTC).strftime("%Y-%m-%d")
 
+        rating, min_age = _game_certification(raw.get("age_ratings"))
         return NormalizedMetadata(
             title=raw.get("name"),
+            content_rating=rating,
+            min_age=min_age,
             description=raw.get("summary") or raw.get("storyline"),
             release_date=release_date,
             poster_path=poster_url,
@@ -203,7 +234,7 @@ class IGDB(TokenMetadataBase):
                external_games.category, external_games.uid, websites.category, websites.url,
                release_dates.date, release_dates.platform.name, release_dates.region,
                game_modes.name, player_perspectives.name, themes.name,
-               age_ratings.category, age_ratings.rating;
+               age_ratings.organization.name, age_ratings.rating_category.rating;
         where id = {safe_id};
         """
 

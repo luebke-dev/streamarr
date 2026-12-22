@@ -1,6 +1,6 @@
 """Viewer-specific poster details. Never bake playback history into shared artwork."""
 
-from sqlalchemy import func, or_, select, union_all
+from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import aliased
 
 from streamarr.modules.artwork.overlays.context import resolution_label
@@ -16,6 +16,7 @@ from streamarr.modules.media.services.media_access import (
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.decision import parse_probe_data
+from streamarr.shared.age_rating import age_filter_clause
 
 
 def _members(roots, max_age):
@@ -30,11 +31,9 @@ def _members(roots, max_age):
         .where(parent.parent_guid.in_(roots))
     )
     if max_age is not None:
-        allowed = or_(MediaItem.min_age.is_(None), MediaItem.min_age <= max_age)
+        allowed = age_filter_clause(max_age)
         direct = direct.where(allowed)
-        nested = nested.where(
-            allowed, or_(parent.min_age.is_(None), parent.min_age <= max_age)
-        )
+        nested = nested.where(allowed, age_filter_clause(max_age, model=parent))
     return union_all(
         select(MediaItem.guid.label("root"), MediaItem.guid.label("member")).where(
             MediaItem.guid.in_(roots)
@@ -53,6 +52,7 @@ async def poster_badges(db, user, permissions, guids):
             MediaItem.media_type,
             MediaItem.content_rating,
             MediaItem.min_age,
+            MediaItem.inherited_min_age,
             MediaItem.availability_status,
         ).where(MediaItem.guid.in_(guids))
     )

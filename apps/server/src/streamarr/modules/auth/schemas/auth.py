@@ -39,6 +39,7 @@ class UserInfo(BaseModel):
     ui_language: str | None = None
     audio_languages: list[str] | None = None
     subtitle_language: str | None = None
+    parental_max_age: int | None = None
     # Permission hints for frontend
     allowed_libraries: list[str] | None = None
 

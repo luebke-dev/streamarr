@@ -9,6 +9,27 @@
           @cancel="router.push('/admin/users')"
         />
 
+        <q-card
+          v-if="user.guid === route.params.guid && !user.is_superuser"
+          class="q-mt-md"
+          flat
+          bordered
+        >
+          <q-card-section>
+            <div class="text-h6 q-mb-xs">
+              <q-icon name="mdi-shield-account" class="q-mr-sm" />
+              {{ t('settings.parentalControl') }}
+            </div>
+            <p class="text-caption text-grey-5">{{ t('settings.parentalControlDescription') }}</p>
+            <AgeRuleForm
+              :key="user.guid"
+              :value="user.parental_max_age"
+              :disabled="loading"
+              :save="saveAgeLimit"
+            />
+          </q-card-section>
+        </q-card>
+
         <!-- Playback Preferences -->
         <UserPlaybackPreferencesForm :user-guid="route.params.guid" />
 
@@ -33,10 +54,12 @@ import { useRouter, useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
+import AgeRuleForm from 'src/components/admin/AgeRuleForm.vue'
 import {
   getUser,
   updateUser,
   updateUserPassword,
+  setUserAgeLimit,
   getUserEffectivePermissions,
 } from 'src/services/accessAdminService'
 import UserMcpAccess from 'src/components/admin/UserMcpAccess.vue'
@@ -64,6 +87,13 @@ const user = ref({
 })
 
 const effectivePerms = ref(null)
+
+const saveAgeLimit = async (age) => {
+  const guid = user.value.guid
+  if (!guid || guid !== route.params.guid || user.value.is_superuser) return
+  const saved = await setUserAgeLimit(guid, age)
+  if (guid === user.value.guid) user.value.parental_max_age = saved
+}
 
 const loadUser = async () => {
   try {

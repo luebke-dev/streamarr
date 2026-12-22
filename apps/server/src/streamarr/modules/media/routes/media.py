@@ -446,6 +446,23 @@ async def update_media_item_manual_metadata(
     custom_metadata = update_data.pop("custom_metadata", None)
     changed_fields: list[str] = []
 
+    if "min_age" in update_data:
+        # A local rule is not an official certification. A later provider
+        # refresh must not silently lower it. Clearing it restores imports.
+        update_data.setdefault("content_rating", None)
+        extra = dict(load_extra_data(media_item))
+        locked = set(extra.get("locked_fields") or ())
+        provenance = dict(extra.get("metadata_provenance") or {})
+        for field in ("min_age", "content_rating"):
+            if update_data["min_age"] is not None:
+                locked.add(field)
+                provenance[field] = "manual"
+            elif provenance.get(field) == "manual":
+                locked.discard(field)
+                provenance.pop(field)
+        extra.update(locked_fields=sorted(locked), metadata_provenance=provenance)
+        media_item.extra_data = extra
+
     for field_name, value in update_data.items():
         if getattr(media_item, field_name) != value:
             setattr(media_item, field_name, value)

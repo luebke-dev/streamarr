@@ -30,7 +30,10 @@ from streamarr.modules.collections.schemas.list import (
 )
 from streamarr.modules.media.models.media import Genre, MediaItem, media_genre_table
 from streamarr.modules.media.schemas.media import MediaItemRead
+from streamarr.modules.media.services.media_access import max_age_for_user
 from streamarr.modules.media.services.media_visibility import media_types_for_library
+from streamarr.modules.users.models.user import User
+from streamarr.shared.age_rating import age_filter_clause
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +76,22 @@ class ListService:
     LIKED_MEDIA_UPDATE_SOURCE = "user:liked_media"
     EXCLUDED_MEDIA_UPDATE_SOURCE = "feedback:excluded"
 
-    def __init__(self, db: AsyncSession):
-        """Initialize the list service.
-
-        Args:
-            db: Database session
-        """
+    def __init__(self, db: AsyncSession, *, viewer: User | None = None):
         self.db = db
+        self.max_age = max_age_for_user(viewer) if viewer is not None else None
+
+    def _allowed_entry(self):
+        """Constrain list metadata, counts and play order before pagination."""
+        if self.max_age is None:
+            return true()
+        return ListItem.item_guid.in_(
+            select(MediaItem.guid).where(age_filter_clause(self.max_age))
+        )
+
+    def _load_entries(self):
+        if self.max_age is None:
+            return selectinload(List.items)
+        return selectinload(List.items.and_(self._allowed_entry()))
 
     # List operations
     async def get_by_id(self, list_id: str) -> List | None:
@@ -96,7 +108,7 @@ class ListService:
             select(List)
             .options(
                 selectinload(List.owner),
-                selectinload(List.items),
+                self._load_entries(),
                 selectinload(List.user_interactions),
             )
             .where(List.guid == list_uuid, self._NOT_DELETED)
@@ -208,7 +220,7 @@ class ListService:
             select(List)
             .options(
                 selectinload(List.owner),
-                selectinload(List.items),
+                self._load_entries(),
                 selectinload(List.user_interactions),
             )
             .where(and_(*filters))
@@ -282,7 +294,7 @@ class ListService:
             select(List)
             .options(
                 selectinload(List.owner),
-                selectinload(List.items),
+                self._load_entries(),
                 selectinload(List.user_interactions),
             )
             .where(where_clause)
@@ -296,7 +308,7 @@ class ListService:
         """All items of a list in queue order (nulls last, then created asc)."""
         result = await self.db.execute(
             select(ListItem)
-            .where(ListItem.list_guid == list_guid)
+            .where(ListItem.list_guid == list_guid, self._allowed_entry())
             .order_by(
                 ListItem.order_index.is_(None),
                 ListItem.order_index.asc(),
@@ -455,7 +467,7 @@ class ListService:
         # Re-query with eager loading to avoid lazy-load issues in async context
         result = await self.db.execute(
             select(List)
-            .options(selectinload(List.owner), selectinload(List.items))
+            .options(selectinload(List.owner), self._load_entries())
             .where(List.guid == db_list.guid)
         )
         created = result.scalar_one()
@@ -656,7 +668,6 @@ class ListService:
             Friendship,
             FriendshipStatus,
         )
-        from streamarr.modules.users.models.user import User
 
         viewer_uuid = _convert_to_uuid(viewer_guid)
 
@@ -751,7 +762,7 @@ class ListService:
         stmt = (
             select(MediaItem)
             .join(ListItem, ListItem.item_guid == MediaItem.guid)
-            .where(ListItem.list_guid == list_id)
+            .where(ListItem.list_guid == _convert_to_uuid(list_id), age_filter_clause(self.max_age))
             .order_by(ListItem.created_at.desc())
         )
 
@@ -845,7 +856,7 @@ class ListService:
         Returns:
             Tuple of (list of items, total count)
         """
-        filters = [ListItem.list_guid == _convert_to_uuid(list_id)]
+        filters = [ListItem.list_guid == _convert_to_uuid(list_id), self._allowed_entry()]
         if library_type:
             # Use the actual media type before pagination. A list entry can be
             # marked MUSIC while the referenced item is an artist, album or song.
@@ -1173,7 +1184,7 @@ class ListService:
 
         result = await self.db.execute(
             select(List)
-            .options(selectinload(List.owner), selectinload(List.items))
+            .options(selectinload(List.owner), self._load_entries())
             .where(
                 List.owner_guid == owner_uuid,
                 List.update_source == update_source,
@@ -1368,7 +1379,6 @@ class ListService:
         self, owner: uuid.UUID, item: MediaItem, *, source: str, enabled: bool
     ) -> tuple[bool, bool]:
         """Commit both votes and their counts together. Return (liked, hidden)."""
-        from streamarr.modules.users.models.user import User
 
         liked = self.LIKED_MEDIA_UPDATE_SOURCE
         excluded = self.EXCLUDED_MEDIA_UPDATE_SOURCE
@@ -1500,7 +1510,7 @@ class ListService:
             .join(UserListInteraction)
             .options(
                 selectinload(List.owner),
-                selectinload(List.items),
+                self._load_entries(),
                 selectinload(List.user_interactions),
             )
             .where(

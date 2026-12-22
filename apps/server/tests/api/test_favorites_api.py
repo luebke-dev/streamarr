@@ -9,9 +9,9 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.collections.routes import favorites as favorites_api
+from streamarr.modules.collections.schemas.favorite import FavoriteStatusResponse
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.models.user import User
-from streamarr.modules.collections.schemas.favorite import FavoriteStatusResponse
 
 
 @pytest.fixture
@@ -122,7 +122,8 @@ class TestToggleFavorite:
         calls = []
 
         class StubFavoriteService:
-            def __init__(self, db):
+            def __init__(self, db, *, viewer):
+                assert viewer.guid == user_guid
                 self.db = db
 
             async def toggle(self, type_prefix, media_guid, current_user_guid):

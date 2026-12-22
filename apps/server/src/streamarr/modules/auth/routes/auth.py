@@ -39,6 +39,7 @@ from streamarr.modules.auth.security.oidc_client import oidc_client
 from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
 from streamarr.modules.auth.services import qr_login
 from streamarr.modules.auth.services.auth import AuthService
+from streamarr.modules.media.services.media_access import max_age_for_user
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.invite import InviteUse
 from streamarr.modules.users.schemas.user import LocalLoginRequest
@@ -161,29 +162,32 @@ def _verify_oidc_state(state: str | None) -> dict:
 # ── Routes ──────────────────────────────────────────────────────────────
 
 
+def _user_info(current_user: User) -> UserInfo:
+    return UserInfo(
+        guid=str(current_user.guid),
+        email=current_user.email,
+        first_name=current_user.first_name,
+        last_name=current_user.last_name,
+        preferred_username=current_user.preferred_username,
+        picture=current_user.picture,
+        is_active=current_user.is_active,
+        is_superuser=current_user.is_superuser,
+        email_verified=current_user.email_verified,
+        last_login=current_user.last_login,
+        ui_language=current_user.ui_language,
+        audio_languages=current_user.audio_languages,
+        subtitle_language=current_user.subtitle_language,
+        parental_max_age=max_age_for_user(current_user),
+        allowed_libraries=current_user.allowed_libraries,
+    )
+
+
 @router.get("/status", response_model=AuthStatus)
 async def get_auth_status(
     current_user: User | None = Depends(get_current_user_optional),
 ):
     """Return the current authentication status."""
-    user_info = None
-    if current_user:
-        user_info = UserInfo(
-            guid=str(current_user.guid),
-            email=current_user.email,
-            first_name=current_user.first_name,
-            last_name=current_user.last_name,
-            preferred_username=current_user.preferred_username,
-            picture=current_user.picture,
-            is_active=current_user.is_active,
-            is_superuser=current_user.is_superuser,
-            email_verified=current_user.email_verified,
-            last_login=current_user.last_login,
-            ui_language=current_user.ui_language,
-            audio_languages=current_user.audio_languages,
-            subtitle_language=current_user.subtitle_language,
-            allowed_libraries=current_user.allowed_libraries,
-        )
+    user_info = _user_info(current_user) if current_user else None
 
     auth_methods = []
     if oidc_client.is_enabled():
@@ -543,17 +547,4 @@ async def reset_password(
 @router.get("/me", response_model=UserInfo)
 async def get_current_user_info(current_user: User = Depends(get_current_user)):
     """Return information about the current user."""
-    return UserInfo(
-        guid=str(current_user.guid),
-        email=current_user.email,
-        first_name=current_user.first_name,
-        last_name=current_user.last_name,
-        preferred_username=current_user.preferred_username,
-        picture=current_user.picture,
-        is_active=current_user.is_active,
-        is_superuser=current_user.is_superuser,
-        last_login=current_user.last_login,
-        ui_language=current_user.ui_language,
-        audio_languages=current_user.audio_languages,
-        subtitle_language=current_user.subtitle_language,
-    )
+    return _user_info(current_user)

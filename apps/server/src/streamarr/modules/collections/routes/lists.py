@@ -132,7 +132,7 @@ async def get_list(
     db: DatabaseSession, list_id: UUID, current_user=Depends(get_current_user_optional)
 ):
     """Get a specific list by ID"""
-    list_obj = await ListService(db).get_by_id(str(list_id))
+    list_obj = await ListService(db, viewer=current_user).get_by_id(str(list_id))
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
@@ -152,7 +152,7 @@ async def update_list(
     current_user=Depends(get_current_user),
 ):
     """Update a list"""
-    list_obj = await ListService(db).get_by_id(str(list_id))
+    list_obj = await ListService(db, viewer=current_user).get_by_id(str(list_id))
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
@@ -169,7 +169,7 @@ async def update_list(
             status_code=403, detail="You can only update your own lists"
         )
 
-    updated_list = await ListService(db).update(list_obj, list_update)
+    updated_list = await ListService(db, viewer=current_user).update(list_obj, list_update)
     logger.info("User %s updated list %s", current_user.guid, list_id)
     await clear_rendered_layout_cache("list_changed")
     return ListRead.model_validate(updated_list)
@@ -240,7 +240,7 @@ async def get_list_items(
         and list_obj.update_source.startswith("rec:friends_watching:")
     ):
         friend_watchers_for_user = str(current_user.guid)
-    enriched_items, total = await ListService(db).get_items_with_data(
+    enriched_items, total = await ListService(db, viewer=current_user).get_items_with_data(
         str(list_id),
         skip,
         per_page,
@@ -290,7 +290,7 @@ async def get_list_items_optimized(
         if current_user and getattr(current_user, "ui_language", None)
         else None
     )
-    return await ListService(db).get_items_optimized(list_id, language=language)
+    return await ListService(db, viewer=current_user).get_items_optimized(list_id, language=language)
 
 
 @router.post("/{list_id}/items", response_model=ListItemRead)
@@ -657,7 +657,7 @@ async def _tagged_items(db, list_id, page, per_page, current_user):
         if current_user and getattr(current_user, "ui_language", None)
         else None
     )
-    items, total = await ListService(db).get_items_with_data(
+    items, total = await ListService(db, viewer=current_user).get_items_with_data(
         str(list_id), skip, per_page, language=language
     )
 
@@ -710,8 +710,9 @@ def _to_collection_read(list_obj: List) -> ListRead:
 async def _get_collection_or_404(
     db: DatabaseSession,
     collection_id: UUID,
+    viewer=None,
 ) -> List:
-    collection = await ListService(db).get_by_id(str(collection_id))
+    collection = await ListService(db, viewer=viewer).get_by_id(str(collection_id))
     if not collection or COLLECTION_TAG not in (collection.tags or ""):
         raise HTTPException(status_code=404, detail="Collection not found")
     return collection
@@ -772,7 +773,7 @@ async def get_collection(
     collection_id: UUID,
     current_user=Depends(get_current_user_optional),
 ):
-    collection = await _get_collection_or_404(db, collection_id)
+    collection = await _get_collection_or_404(db, collection_id, viewer=current_user)
     _ensure_collection_access(collection, current_user)
     return _to_collection_read(collection)
 
@@ -930,8 +931,9 @@ def _to_playlist_read(list_obj: List) -> ListRead:
 async def _get_playlist_or_404(
     db: DatabaseSession,
     playlist_id: UUID,
+    viewer=None,
 ) -> List:
-    playlist = await ListService(db).get_by_id(str(playlist_id))
+    playlist = await ListService(db, viewer=viewer).get_by_id(str(playlist_id))
     if not playlist or PLAYLIST_TAG not in (playlist.tags or ""):
         raise HTTPException(status_code=404, detail="Playlist not found")
     return playlist
@@ -963,7 +965,7 @@ def _playlist_share_response(playlist: List) -> PlaylistShareResponse:
 
 
 async def _playlist_entries(db, playlist, current_user):
-    service = ListService(db)
+    service = ListService(db, viewer=current_user)
     items = await service.get_ordered_list_items(playlist.guid)
     media = await service.get_media_items_by_guids([item.item_guid for item in items])
     if not current_user or not items or not all(item.item_type == ListItemType.MUSIC for item in items):
@@ -1097,7 +1099,7 @@ async def get_playlist(
     playlist_id: UUID,
     current_user=Depends(get_current_user_optional),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id)
+    playlist = await _get_playlist_or_404(db, playlist_id, viewer=current_user)
     _ensure_playlist_access(playlist, current_user)
     return _to_playlist_read(playlist)
 
@@ -1110,12 +1112,12 @@ async def update_playlist(
     current_user=Depends(get_current_user),
 ):
     """Update playlist metadata. Owners and admins may update user playlists."""
-    playlist = await _get_playlist_or_404(db, playlist_id)
+    playlist = await _get_playlist_or_404(db, playlist_id, viewer=current_user)
     _ensure_playlist_owner(playlist, current_user)
     update_data = playlist_update.model_dump(exclude_unset=True)
     if "tags" in update_data:
         update_data["tags"] = _tagged(update_data["tags"], PLAYLIST_TAG)
-    updated = await ListService(db).update(playlist, ListUpdate(**update_data))
+    updated = await ListService(db, viewer=current_user).update(playlist, ListUpdate(**update_data))
     await clear_rendered_layout_cache("list_changed")
     logger.info("User %s updated playlist %s", current_user.guid, playlist_id)
     return _to_playlist_read(updated)
@@ -1146,7 +1148,7 @@ async def update_playlist_share(
     visibility = (
         ListVisibility.PUBLIC if share_update.enabled else ListVisibility.PRIVATE
     )
-    updated = await ListService(db).update(
+    updated = await ListService(db, viewer=current_user).update(
         playlist,
         ListUpdate(visibility=visibility),
     )
@@ -1249,7 +1251,7 @@ async def reorder_playlist_items(
     if len(set(reorder.item_ids)) != len(reorder.item_ids):
         raise HTTPException(status_code=400, detail="Duplicate playlist item ids")
 
-    service = ListService(db)
+    service = ListService(db, viewer=current_user)
     if reorder.item_ids:
         missing_ids = await service.find_missing_item_ids(playlist_id, reorder.item_ids)
         if missing_ids:

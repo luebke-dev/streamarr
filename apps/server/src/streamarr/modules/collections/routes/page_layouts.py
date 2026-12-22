@@ -18,7 +18,7 @@ from fastapi import (
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import (
@@ -227,10 +227,8 @@ async def _drop_gated_items(
 
     Curated LIST / TRENDING / FAVORITES / HERO rows are resolved purely by GUID
     and would otherwise bypass the age/library gate that the search and latest
-    rows enforce. Only items that exist locally *and* violate the gate are
-    removed — items absent from the local DB carry no age we can evaluate and
-    are left as-is (playback/import stay separately gated). No-op for
-    unrestricted (e.g. superuser / full-access adult) accounts.
+    rows enforce. A restricted account must never see an unverified video
+    from a stale or external card. Preserve non-media cards.
     """
     if not items:
         return items
@@ -241,7 +239,6 @@ async def _drop_gated_items(
     if max_age is None and unrestricted_libraries:
         return items
 
-    allowed_type_set = None if allowed_types is None else set(allowed_types)
     guids: list[uuid.UUID] = []
     for item in items:
         raw = item.get("guid")
@@ -251,24 +248,15 @@ async def _drop_gated_items(
             guids.append(uuid.UUID(str(raw)))
         except (ValueError, TypeError):
             continue
-    if not guids:
-        return items
-
-    result = await db.execute(
-        select(MediaItem.guid, MediaItem.min_age, MediaItem.media_type).where(
-            MediaItem.guid.in_(guids)
-        )
-    )
-    blocked: set[str] = set()
-    for guid, min_age, media_type in result.all():
-        if allowed_type_set is not None and media_type not in allowed_type_set:
-            blocked.add(str(guid))
-            continue
-        if max_age is not None and min_age is not None and min_age > max_age:
-            blocked.add(str(guid))
-    if not blocked:
-        return items
-    return [item for item in items if str(item.get("guid")) not in blocked]
+    conditions = visibility_conditions(current_user, permissions, None)
+    candidates = select(MediaItem.guid, and_(*conditions)).where(MediaItem.guid.in_(guids))
+    allowed = {str(guid): bool(ok) for guid, ok in await db.execute(candidates)}
+    # External recommendations can lack a local row. A restricted account
+    # requires a verified local match before showing a video or game.
+    return [
+        item for item in items
+        if allowed.get(str(item.get("guid")), max_age is None)
+    ]
 
 
 async def _gate_section_payload(
@@ -325,7 +313,7 @@ async def _render_list_section(
     current_user,
     media_type: str | None = None,
 ) -> dict[str, Any]:
-    service = ListService(db)
+    service = ListService(db, viewer=current_user)
     config = section.config or {}
     item_limit = _clamped_limit(config.get("max_items"), 20)
     prefix = config.get("list_update_source_prefix")
@@ -454,7 +442,7 @@ async def _render_favorite_items(
     config = section.config or {}
     limit = _clamped_limit(config.get("max_items"), 20)
     target_media_type = (media_type or config.get("media_type") or "").upper()
-    response = await FavoriteService(db).list_favorites(
+    response = await FavoriteService(db, viewer=current_user).list_favorites(
         current_user.guid,
         None,
         ui_language=getattr(current_user, "ui_language", None),
@@ -485,7 +473,7 @@ async def _render_trending_items(
         }
         sources = [source_by_type[media_type.upper()]] if media_type.upper() in source_by_type else []
 
-    service = ListService(db)
+    service = ListService(db, viewer=current_user)
     items: list[dict[str, Any]] = []
     for source in sources:
         lists, _total = await service.get_all(

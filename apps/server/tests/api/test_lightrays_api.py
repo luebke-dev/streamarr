@@ -238,6 +238,7 @@ class TestLightraysLaunch:
         )
         assert resp.status_code == 403
 
+    @pytest.mark.parametrize("min_age", [None, 18])
     async def test_launch_denies_parental_blocked_game(
         self,
         client: AsyncClient,
@@ -245,9 +246,10 @@ class TestLightraysLaunch:
         test_user: User,
         user_headers,
         game_media: MediaItem,
+        min_age,
     ):
         test_user.parental_max_age = 12
-        game_media.min_age = 18
+        game_media.min_age = min_age
         db_session.add_all([test_user, game_media])
         await db_session.commit()
 
@@ -257,6 +259,29 @@ class TestLightraysLaunch:
             headers=user_headers,
         )
         assert resp.status_code == 403
+
+        preflight = await client.post(
+            f"/api/lightrays/preflight/{game_media.guid}",
+            headers={**user_headers, "X-Streamarr-Remote": "1"},
+        )
+        assert preflight.status_code == 403
+
+        record = {"user_id": str(test_user.guid), "media_id": str(game_media.guid)}
+        with patch("streamarr.modules.gaming.routes.lightrays.get_session_record", return_value=record):
+            reconnect = await client.post(
+                "/api/lightrays/reconnect", json={"session_id": "sess-123"}, headers=user_headers
+            )
+        assert reconnect.status_code == 403
+
+        with (
+            patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([record], [])),
+            patch("streamarr.modules.gaming.routes.lightrays.preview_ticket") as ticket,
+        ):
+            cards = await client.get(
+                "/api/lightrays/sessions?previews=true&live_preview=true", headers=user_headers,
+            )
+            assert cards.status_code == 200 and cards.json() == []
+            ticket.assert_not_called()
 
     async def test_launch_session_exception(
         self,

@@ -20,6 +20,8 @@ from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
+from streamarr.modules.users.models.user import User
+from streamarr.shared.age_rating import age_filter_clause
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +36,9 @@ TYPE_PREFIX_MAP = {
 }
 
 class FavoriteService:
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, viewer: User | None = None):
         self.db = db
-        self.list_service = ListService(db)
+        self.list_service = ListService(db, viewer=viewer)
 
     async def get_media_item(self, type_prefix: str, item_guid: uuid.UUID) -> MediaItem:
         """Resolve media item by GUID and validate it matches the given type prefix.
@@ -52,7 +54,7 @@ class FavoriteService:
             raise HTTPException(status_code=404, detail="Unknown media type")
 
         result = await self.db.execute(
-            select(MediaItem).where(MediaItem.guid == item_guid)
+            select(MediaItem).where(MediaItem.guid == item_guid, age_filter_clause(self.list_service.max_age))
         )
         media_item = result.scalar_one_or_none()
 
@@ -267,7 +269,7 @@ class FavoriteService:
             .join(MediaItem, ListItem.item_guid == MediaItem.guid)
             .outerjoin(ParentItem, MediaItem.parent_guid == ParentItem.guid)
             .outerjoin(RootItem, ParentItem.parent_guid == RootItem.guid)
-            .where(ListItem.list_guid == list_guid)
+            .where(ListItem.list_guid == list_guid, age_filter_clause(self.list_service.max_age))
             .order_by(ListItem.created_at.desc())
         )
 

@@ -6,8 +6,8 @@ single "minimum viewer age in years" number so the parental-control filter
 is trivial: a user with ``parental_max_age = 12`` sees everything with
 ``min_age <= 12``.
 
-``None`` out means "unknown" — the caller decides whether to treat unknown
-as allowed (we do, so unrated content isn't hidden from adults) or blocked.
+An unknown rating requires a decision based on the type of media. A missing
+account limit always means unrestricted access.
 """
 
 from __future__ import annotations
@@ -84,35 +84,37 @@ def parse_min_age(raw: str | None) -> int | None:
     return None
 
 
-def is_allowed(min_age: int | None, parental_max_age: int | None) -> bool:
-    """True if a user with ``parental_max_age`` may view media tagged ``min_age``.
+# Root types and their children share a policy for unknown ratings.
+RATING_REQUIRED = frozenset({"MOVIES", "SHOWS", "SEASONS", "EPISODES", "GAMES"})
 
-    Unknown on either side is treated as permissive: NULL user setting → no
-    gate, NULL media rating → counts as allowed (we don't block unrated
-    content). Only both sides populated trigger the comparison.
-    """
+
+def is_allowed(
+    min_age: int | None, parental_max_age: int | None, *, media_type: str | None = None
+) -> bool:
+    """An explicit zero is a rating. Unknown video and game ratings fail closed."""
     if parental_max_age is None:
         return True
-    if min_age is None:
-        return True
-    return min_age <= parental_max_age
+    if min_age is not None:
+        return min_age <= parental_max_age
+    return bool(media_type) and media_type not in RATING_REQUIRED
 
 
 def age_filter_clause(user_max_age: int | None, *, model=None):
-    """Return a SQLAlchemy clause that keeps rows a user is allowed to see.
-
-    Usage:
-        query = query.where(age_filter_clause(user.parental_max_age))
-
-    Resolves to ``True`` when the user has no limit so it's a no-op; otherwise
-    allows rows where ``min_age IS NULL`` OR ``min_age <= user_max_age``.
-    Superusers should pass ``None`` (no gate) from the call site.
-    """
-    from sqlalchemy import or_, true
+    """SQL equivalent of is_allowed, also usable on aliased media items."""
+    from sqlalchemy import and_, or_, true
 
     from streamarr.modules.media.models.media import MediaItem
 
     if user_max_age is None:
         return true()
     item = MediaItem if model is None else model
-    return or_(item.min_age.is_(None), item.min_age <= user_max_age)
+    return or_(
+        item.min_age <= user_max_age,
+        and_(
+            item.min_age.is_(None),
+            or_(
+                item.media_type.not_in(RATING_REQUIRED),
+                item.inherited_min_age <= user_max_age,
+            ),
+        ),
+    )

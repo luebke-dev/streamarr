@@ -70,6 +70,12 @@ class UserRead(UserBase):
     subtitle_language: str | None = None
 
 
+class UserAccountRead(UserRead):
+    """Private detail for the account holder and administrators only."""
+
+    parental_max_age: int | None = None
+
+
 class UserLanguageSettings(BaseSchema):
     """Schema for user language preferences"""
 
@@ -97,14 +103,9 @@ class UserPlaybackPreferences(BaseSchema):
 
 
 class UserParentalControl(BaseSchema):
-    """Schema for parental-control preference on a user.
+    """An administrator sets a maximum age or explicitly clears it with null."""
 
-    ``parental_max_age = None`` disables the gate. Any non-null integer hides
-    and blocks media with ``min_age`` strictly above it (NULL-rated media is
-    always visible).
-    """
-
-    parental_max_age: int | None = Field(None, ge=0, le=21)
+    parental_max_age: int | None = Field(ge=0, le=21, strict=True)
 
 
 class UserGamingPreferences(BaseSchema):

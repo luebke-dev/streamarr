@@ -77,15 +77,28 @@ def can_access_library(
     return library_name is None or library_name in permissions.allowed_libraries
 
 
+def _age_allowed(user: User, media_item: MediaItem) -> bool:
+    limit = max_age_for_user(user)
+    if limit is None:
+        return True
+    rating = media_item.min_age
+    if rating is None:
+        # Never trigger implicit async I/O for a partially loaded row.
+        if isinstance(media_item, MediaItem):
+            rating = vars(media_item).get("inherited_min_age")
+        else:
+            rating = getattr(media_item, "inherited_min_age", None)
+    return is_allowed(rating, limit, media_type=media_item.media_type)
+
+
 def can_read_media(
     user: User,
     permissions: EffectivePermissions,
     media_item: MediaItem,
 ) -> bool:
     """Return whether a user may see a media item."""
-    return can_access_library(user, permissions, media_item.media_type) and is_allowed(
-        media_item.min_age,
-        max_age_for_user(user),
+    return can_access_library(user, permissions, media_item.media_type) and _age_allowed(
+        user, media_item
     )
 
 
@@ -149,7 +162,7 @@ def require_media_read_access(
 ) -> None:
     """Raise when a user may not read a media item."""
     require_library_access_for_media_type(user, permissions, media_item.media_type)
-    if is_allowed(media_item.min_age, max_age_for_user(user)):
+    if _age_allowed(user, media_item):
         return
     if hide_age_denials:
         raise HTTPException(

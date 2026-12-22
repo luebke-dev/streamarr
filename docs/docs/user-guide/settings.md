@@ -28,7 +28,7 @@ You can also select a different track for the current video in the [player](stre
 
 ## Playback
 
-**Parental control** limits access to movies and shows above the selected rating. Unrated titles remain visible. Check the ratings on your server before relying on this setting.
+**Parental control** shows the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
 
 Set **Skip Intro** and **Skip Credits** separately. The credits setting covers series outros and movie credits. If you see **Currently different for series and movies**, the old preferences differ. Choosing a value applies it to both.
 

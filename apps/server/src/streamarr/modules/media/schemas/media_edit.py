@@ -133,7 +133,7 @@ class ManualMetadataUpdate(BaseModel):
     tagline: str | None = Field(default=None, max_length=500)
     release_date: datetime | None = None
     content_rating: str | None = Field(default=None, max_length=64)
-    min_age: int | None = Field(default=None, ge=0, le=21)
+    min_age: int | None = Field(default=None, ge=0, le=21, strict=True)
     sequence_number: int | None = None
     poster_path: str | None = Field(default=None, max_length=2048)
     backdrop_path: str | None = Field(default=None, max_length=2048)

@@ -14,7 +14,7 @@ from streamarr.modules.media.services.media_access import (
 from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
-from streamarr.shared.age_rating import is_allowed
+from streamarr.shared.age_rating import age_filter_clause
 
 
 class TrailerBrowseItem(BaseModel):
@@ -72,14 +72,7 @@ async def browse_trailers(
             cast(MediaItem.extra_data, String).ilike("%videos%"),
         ),
     ]
-    max_age = max_age_for_user(current_user)
-    if max_age is not None:
-        conditions.append(
-            or_(
-                MediaItem.min_age.is_(None),
-                MediaItem.min_age <= max_age,
-            )
-        )
+    conditions.append(age_filter_clause(max_age_for_user(current_user)))
     if search_term:
         pattern = f"%{search_term.strip()}%"
         conditions.append(
@@ -104,8 +97,6 @@ async def browse_trailers(
 
     visible: list[TrailerBrowseItem] = []
     for media_item in candidates:
-        if not is_allowed(media_item.min_age, max_age_for_user(current_user)):
-            continue
         trailers = [
             MediaTrailer(**candidate) for candidate in _trailer_candidates(media_item)
         ]

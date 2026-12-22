@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from typing import Literal
 
-from sqlalchemy import or_
-
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
@@ -21,6 +19,7 @@ from streamarr.modules.media.services.media_access import (
     max_age_for_user,
     require_library_access_for_media_type,
 )
+from streamarr.shared.age_rating import age_filter_clause
 
 
 def media_types_for_library(library: str) -> list[MediaType]:
@@ -56,12 +55,5 @@ def visibility_conditions(
             allowed_media_types(current_user, permissions, media_type)
         )
     ]
-    max_age = max_age_for_user(current_user)
-    if max_age is not None:
-        conditions.append(
-            or_(
-                MediaItem.min_age.is_(None),
-                MediaItem.min_age <= max_age,
-            )
-        )
+    conditions.append(age_filter_clause(max_age_for_user(current_user)))
     return conditions
