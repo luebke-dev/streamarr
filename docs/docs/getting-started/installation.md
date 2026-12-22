@@ -6,24 +6,51 @@ search:
 
 # Server installation { #installation }
 
-Choosing a machine or checking an existing NAS? See the [hardware guide](hardware.md) for CPU, memory, graphics, storage and network recommendations.
+## Guided setup
 
-The preview Compose file pins each image by digest. Downloading that file selects a tested build. To install a published beta, use the matching release files below. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
+On an x86-64 Linux server, open a terminal in a fresh directory. You need Bash, curl and administrator access.
+
+```bash
+curl -qfsSL --proto '=https' https://get.streamarr.luebke.dev -o streamarr.sh &&
+sudo bash streamarr.sh
+```
+
+Choose your storage, GPUs and web access. Review the plan before confirming. Open the address printed in the terminal and enter your private setup key within **30 minutes**. Continue with [your first library](quick-start.md).
+
+**Already installed?** Run `sudo bash /opt/streamarr/streamarr.sh` to open the [management menu](../administration/updates.md#manage-a-server). Use your own installation path if you changed it.
+
+## Before you confirm
+
+- To preview the prompts, download the file and run `bash streamarr.sh --dry-run` without sudo. You can [review the source](https://github.com/luebke-dev/streamarr/tree/main/deployment) first. The script embeds the preview's digest-pinned Compose files.
+- If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only Lightrays gets the Docker socket. This gives it control of the host.
+- Choose empty folders for the installation and private state. Defaults are `/opt/streamarr` for the program and `/var/lib/streamarr` for settings and data. Most settings live in PostgreSQL. [Storage advice](hardware.md#storage) covers database, cache, game saves, downloads and backups.
+- Pick a media root or one folder per library. Existing folders default to read-only. The server sees `/library/movies`, `/library/shows`, `/library/music`, `/library/books` and `/library/games` regardless of the host paths. Make sure UID 1001 can read the files, including on mounted shares. For imports, grant write access as well. On SELinux systems, make sure your existing media and certificate mounts are readable by the containers. The installer leaves their labels alone.
+- CPU playback is the default. Choose each detected GPU you want to share with Lightrays. NVIDIA needs the [Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) configured for Docker. For AMD or Intel, check the render node under `/dev/dri`. Enable [game containers](#game-containers) only on a trusted host.
+- On systemd hosts the script enables `streamarr.service` at boot. It leaves existing projects in place. Keep your `.env` and generated overrides with the base file.
+
+## Access and ports
+
+| Choice | Inbound ports | What to set up |
+| --- | --- | --- |
+| Local only (default) | None from the network | Open [localhost:3000/install](http://localhost:3000/install) on the host. For a remote server, run `ssh -N -L 3000:127.0.0.1:3000 user@server` on your computer, then open the same URL. |
+| Existing reverse proxy | TCP 443 on your proxy | Terminate HTTPS and forward HTTP and WebSocket upgrades to `http://127.0.0.1:3000` on the host. A container's own loopback belongs to that container. |
+| Caddy with Let's Encrypt | Public TCP 80 and 443 | Point public DNS at your server. Forward both ports through your router if necessary. Keep 80 reachable for [HTTP-01 validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge) and renewal. |
+| Caddy with your certificate | TCP 443 from your clients | Supply readable absolute paths to a matching PEM chain and unencrypted private key. Use a certificate trusted by your devices. Renew it yourself and recreate the gateway after replacing the files. |
+
+If you change port 3000, use your chosen port throughout. The two Caddy options use the included gateway and publish the selected ports on all interfaces. Check your firewall and [Docker's port publishing rules](https://docs.docker.com/engine/network/port-publishing/) before confirming. The script leaves router and firewall configuration to you. Keep PostgreSQL, Redis and the Lightrays API private.
+
+Allow outbound DNS and HTTPS for image downloads and certificate requests. For direct games, allow WebRTC UDP between trusted clients and the host or [configure TURN](#your-own-turn-server). The optional [Streamarr Link tunnel](../administration/link.md) works without a public web port on your router.
 
 ## Docker Compose
 
+For a manual installation, download the [production file](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml) as `compose.yaml` in an empty directory. Review the [deployment settings](#deployment-settings) before starting.
+
 ```bash
-mkdir streamarr && cd streamarr
-curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
 docker compose up -d --wait --wait-timeout 300
 docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
 ```
 
-Paste the setup key from the last command into the wizard. It expires after 30 minutes and stops working when the first account is created. Run the command again to replace an expired key. Keep it private.
-
-Open [the setup wizard](http://localhost:3000/install) on the host. For a remote server, run `ssh -L 3000:127.0.0.1:3000 user@server` on your computer first. Keep setup private until the first administrator has signed in.
-
-You can also copy `deployment/docker/docker-compose.yml` from the repository into an empty directory as `compose.yaml`. In a checkout, the top-level `compose.yaml` includes the same production file. Use `compose.dev.yaml` explicitly for development. The optional Linux installer in `deployment/install.sh` installs Docker if needed, copies the production file, and configures systemd. It refuses to overwrite an existing installation.
+Open [the setup wizard](http://localhost:3000/install) and use the key from the second command. Run that command again if the key expires before you create the first administrator. The repository's top-level `compose.yaml` includes the same production file. Use `compose.dev.yaml` for source builds.
 
 ### Installing a beta
 
@@ -45,15 +72,15 @@ The four included services below describe the current preview. Older releases, i
 
 ## First run
 
-The init container creates missing secrets and directories under `./data`. PostgreSQL 16 and Redis 7 start, Alembic migrates the database, and the API, worker, scheduler and frontend start. Only the web port is published. Check startup with `docker compose ps -a`. Both `init` and `migrate` should exit with code 0. For startup failures use `docker compose logs --tail=80 init db migrate backend frontend`.
+Compose creates missing secrets and directories, starts PostgreSQL and Redis and applies database migrations. Check startup in the project directory with `docker compose ps -a`. Both `init` and `migrate` should exit with code 0. For startup failures use `docker compose logs --tail=80 init db migrate backend frontend`.
 
-The default host directories are `data/library/movies`, `shows`, `music`, `books` and `games` under the same library root. The server sees them under `/library`. Give the app account (UID 1001) read access to existing media and write access where needed. Init prepares empty root-owned directories and leaves existing files alone. On SELinux systems the shared mounts use `:z`. Use a dedicated data directory.
+For a new key, use **First administrator key** in the [management menu](../administration/updates.md#manage-a-server). The script only shows a key in a terminal. Once the first account exists, sign in with that account. The setup wizard locks after completion.
 
-Follow [Quick Start](quick-start.md) to create the administrator, enable a library and start the first scan. For LAN access set `FRONTEND_BIND` to the server's LAN address before starting Compose. Save the browser address in the **Server address** step of setup. A saved address takes precedence over the optional `APP_URL` override. For remote access, use [Streamarr Link](../administration/link.md) or terminate HTTPS at your own reverse proxy, forward WebSocket upgrades and point the proxy at the web port.
+Use the address shown in the terminal during [first-time setup](quick-start.md). Set the address your clients will use in the **Server address** step. A saved address takes precedence over `APP_URL`. Native clients require HTTPS.
 
 ## Deployment settings
 
-The current preview runs without a `.env` file. To override a default, put the setting in `.env` next to `compose.yaml`. Keep it private. The [example](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/.env.example) contains four settings.
+Manual Compose defaults are listed below. The guided tool writes your selections into `.env` and creates `compose.override.yaml` when needed. To override a default, put the setting in `.env` next to `compose.yaml`. Keep it private. The [example](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/.env.example) contains four settings.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
@@ -64,7 +91,7 @@ The current preview runs without a `.env` file. To override a default, put the s
 
 ### Included services
 
-Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port. Remote access, download client selection and game launches stay under your control.
+Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
 
 !!! warning "Trusted runner required"
     Compose gives Lightrays the Docker socket for isolated media workers. Access to this socket grants control of the Docker host. Keep Lightrays private and trust only reviewed images. The API, Python workers and individual media or game containers never receive the socket.
@@ -80,20 +107,22 @@ PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILE
 
 ### Game containers
 
+If you enabled gaming in the guided tool, the override is already active. The following steps cover manual installations.
+
 The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking and passes the directories needed for game sessions. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
 
 1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
 2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.
-3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use `docker-compose.yml` as the first filename for the installer. For hardware rendering, [grant GPU access](../administration/lightrays.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
+3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use your actual base filename and retain existing overrides. For hardware rendering, [grant GPU access](../administration/lightrays.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
 4. Run `docker compose config -q`, then `docker compose up -d --wait`. Refresh **Administration → Lightrays**. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
 
 ### Streamarr Link
 
-Open [Administration → Streamarr Link](../administration/link.md) to pair your server and choose remote access, relay or encrypted backups. The bundled gateway stays internal until you enable remote access. You can also pair during initial setup.
+Open [Administration → Streamarr Link](../administration/link.md) to pair your server and choose remote access, relay or encrypted backups. The Link listener stays internal. Optional Caddy sites use a separate listener. You can also pair during initial setup.
 
-For recovery on another machine, keep the old host offline. Put the standalone Compose file and `manage.sh` in a clean directory. Copy the protected snapshot's `.env` or create it if absent. Use the same Link service address and a fresh absolute `DATA_DIR`. A snapshot taken **after pairing** must contain the installation identity.
+For recovery on another machine, keep the old host offline. Put the standalone Compose file and `streamarr.sh` in a clean directory. Copy the protected snapshot's `.env` or create it if absent. Use the same Link service address and a fresh absolute `DATA_DIR`. A snapshot taken **after pairing** must contain the installation identity.
 
-Run `bash manage.sh fetch-link /path/to/snapshot` and enter the recovery key when prompted. The decrypted database dump appears in `recovered/`. Follow [Updates and recovery](../administration/updates.md) with the recovered file as the final argument, for example `bash manage.sh restore /path/to/snapshot /path/to/recovered.dump`. Keep the recovered dump private.
+Run `bash streamarr.sh fetch-link /path/to/snapshot` and enter the recovery key when prompted. The decrypted database dump appears in `recovered/`. Follow [Updates and recovery](../administration/updates.md) with the recovered file as the final argument, for example `bash streamarr.sh restore /path/to/snapshot /path/to/recovered.dump`. Keep the recovered dump private.
 
 ### Your own TURN server
 
@@ -130,4 +159,4 @@ Already running Streamarr? Use the [update and recovery guide](../administration
 
 ## Kubernetes (Helm)
 
-See the [Helm prerequisites and rendering example](../deployment/overview.md#kubernetes-helm). In particular, prepare access to the database before the first migration hook.
+[Administration → Advanced](../administration/advanced/helm.md) covers the experimental Helm deployment. It is untested on a cluster.

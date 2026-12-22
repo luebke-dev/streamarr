@@ -47,11 +47,15 @@ For example, converting a 4K HEVC movie to 1080p H.264 uses **HEVC decoding** an
 
 ## Storage
 
-Keep the database, artwork and preview caches on an SSD when possible. The default installation stores persistent data under `./data`. Check free space on the disk that holds Docker images as well. If you have a NAS and a small PC, you can run Streamarr on the PC and mount just the library from the NAS.
+Keep the database, artwork and preview caches on an SSD when possible. The guided setup defaults to `/var/lib/streamarr`. Manual Compose defaults to `./data`. You can split the following folders during [installation](installation.md#before-you-confirm). Check free space on the disk that holds Docker images as well. If you have a NAS and a small PC, you can run Streamarr on the PC and mount just the library from the NAS.
 
+- **PostgreSQL and Redis** benefit from low latency. Use local SSD storage for the database and queue. Keep your settings and keys private.
+- **Cache and transcoding** can share an SSD. Use a separate fast disk for temporary segments if several people often transcode at once.
+- **Usenet and torrents** need space for large transfers and the unpacked files. An SSD speeds up extraction. A large HDD works well for sustained transfers and seeding.
+- **Game state** holds runner configuration, game profiles and saves. Keep it on reliable local storage and include it in backups.
 - **Library**. Use local disks or a mounted NAS. If you add [more Lightrays hosts](../administration/lightrays.md), make the same media available to each host that needs it.
 - **Working space**. Allow for incomplete downloads, unpacking, imported files and temporary video segments. An archive and its extracted files can coexist. Size this space for the largest jobs you run together.
-- **Backups**. Keep a separate copy of the data you need to restore. [Link backups](../administration/link.md) cover the database. Keep your own backup of media and game saves.
+- **Backups**. Use a different disk or mounted NAS and keep a separate copy of the data you need to restore. [Link backups](../administration/link.md) cover the database. Keep your own backup of media and game saves.
 
 ## Network and client
 

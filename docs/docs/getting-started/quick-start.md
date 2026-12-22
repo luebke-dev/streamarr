@@ -6,31 +6,25 @@ search:
 
 # First-time setup { #set-up-your-first-library }
 
-The setup wizard creates your first administrator account and connects your libraries. Have your setup key and one playable file ready.
-
-After [installation](installation.md), open `/install` at the address of your new server. For the default Compose installation, that is [localhost:3000/install](http://localhost:3000/install) on the host or through an SSH tunnel.
+Open the URL printed by [the server installer](installation.md). Keep your private setup key handy. For a default local installation, open [localhost:3000/install](http://localhost:3000/install) on the host or through an [SSH tunnel](installation.md#access-and-ports).
 
 ## Prepare a movie
 
-Place a compatible file in `data/library/movies` next to `compose.yaml`. For a custom data directory, use its `library/movies` folder. The same file has a different path inside the container.
+Place a compatible file in the Movies folder you selected. Manual Compose defaults to `./data/library/movies`. The same file has a different path inside the container.
 
 | Location | Example |
 | --- | --- |
-| Linux host | `./data/library/movies/Motion Study (2025)/Motion Study (2025).mp4` |
+| Linux host | `/var/lib/streamarr/library/movies/Motion Study (2025)/Motion Study (2025).mp4` |
 | Streamarr library setting | `/library/movies` |
 
 Give the service user (UID 1001 in Compose) permission to read the file and traverse the folders. Start with a file you can play directly on your device.
 
 ## Steps 1–4 · Create the administrator
 
-1. **System Configuration**. Enter the private setup key from your server. To replace a missing or expired key, run the command below in your Compose directory. Choose **Site Name** and **Language**.
+1. **System Configuration**. Enter the private setup key from your server. If the key has expired, select **First administrator key** in the [management menu](../administration/updates.md#manage-a-server) or use the [manual Compose command](installation.md#docker-compose). Choose **Site Name** and **Language**.
 2. **System checks**. Review database access, storage and graphics devices. Check the [Lightrays host](../administration/lightrays.md) and its tested codecs. Direct playback needs a file delivery host. Direct playback works without a GPU. The included host also runs analysis and conversion jobs through Docker.
 3. **Administrator Account**. Enter your first and last names, email address and password.
 4. **Review account**. Select **Create account and continue**. The first account invalidates the key. If sign-in is interrupted, sign in with that account and resume the unfinished wizard at `/admin/setup`.
-
-```bash
-docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
-```
 
 ## Step 5 · Libraries
 

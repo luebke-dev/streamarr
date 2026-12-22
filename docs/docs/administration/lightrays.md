@@ -58,7 +58,7 @@ Grant device access **only to the `lightrays` service**. Save the appropriate ov
 
     With [Compose 2.30 or later](https://github.com/docker/compose/releases/tag/v2.30.0), you can replace the entire `deploy` block with `gpus: all` at the same indentation as `environment`. Keep `NVIDIA_DRIVER_CAPABILITIES` so the container can use the video driver. No GPU IDs are required in Streamarr.
 
-Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Use `docker-compose.yml` as the base name for the Linux installer. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
+Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. The guided installation already includes selected GPUs in `compose.override.yaml`. Keep that file in the list and grant each GPU only once. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
 
 ```bash
 docker compose config -q

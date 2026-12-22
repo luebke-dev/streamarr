@@ -4,12 +4,12 @@ description: Compare Streamarr Compose profiles and the Helm chart. Plan a safe 
 
 # Deployment options
 
-Use [Docker Compose on Linux](../getting-started/installation.md) for a first installation. The repository's `compose.yaml` includes the same production file as the standalone download. [`compose.dev.yaml`](../developer-guide/overview.md#running-the-full-stack) is the source-build stack.
+The [guided setup on Linux](../getting-started/installation.md) configures Docker Compose. See [access and ports](../getting-started/installation.md#access-and-ports) for proxy and certificate choices. The repository's `compose.yaml` includes the same production file as the standalone download. [`compose.dev.yaml`](../developer-guide/overview.md#running-the-full-stack) is the source-build stack.
 
 | Deployment | Best fit | Before you start |
 | --- | --- | --- |
 | Compose | One Linux server | Choose a persistent data directory. Enable extra services only when needed. |
-| Helm | A managed Kubernetes environment | Supply images, credentials, storage and an accessible database for the migration hook. |
+| [Helm](../administration/advanced/helm.md) | Isolated test cluster only | Experimental and untested. Prepare a database and Secrets for the migration hook. |
 
 ## Service topology and ports
 
@@ -21,44 +21,7 @@ Upgrading an older stack? Remove `monitoring` from the profile list. Compose no 
 
 ## Kubernetes (Helm)
 
-Use the [local chart](https://github.com/luebke-dev/streamarr/tree/main/deployment/helm/streamarr) and check the values for your release. Compose image names do not map directly to all chart defaults. Review the rendered image references, pull secrets, ingress and storage before installation.
-
-!!! warning "Prepare the database before the first migration"
-    The migration Job is a **pre-install** and **pre-upgrade** hook. A new database and Secret created as regular resources by the same release cannot be assumed to exist when it runs. For a first installation, pre-provision a reachable database and the referenced Secrets, or manage migrations separately before starting application workloads.
-
-A minimal **rendering example** for an existing PostgreSQL database follows. Replace the sample host and Secret names. Configure your images and storage separately.
-
-```yaml title="my-values.yaml"
-secrets:
-  existingSecret: streamarr-keys
-postgres:
-  enabled: false
-  external:
-    host: database.example.org
-    port: 5432
-    database: streamarr
-    user: streamarr
-    existingSecret:
-      name: streamarr-database
-      passwordKey: password
-downloaders:
-  torrent:
-    service:
-      dhtNodePort: 0
-```
-
-```bash
-helm lint ./deployment/helm/streamarr -f my-values.yaml
-helm template streamarr ./deployment/helm/streamarr \
-  --namespace streamarr -f my-values.yaml
-```
-
-The application Secret needs `secret-key`, `lightrays-jwt-secret` and `downloader-webhook-secret`. The example uses a separate database password Secret. For chart-managed PostgreSQL, also supply `postgres-password` in the application Secret.
-
-- **Storage**. Use ReadWriteMany volumes for shared claims. With `hostPath`, place all components on nodes with access to the same storage at the same paths.
-- **Media**. The chart includes one [Lightrays host](../administration/lightrays.md) for delivery, media analysis and transcoding. Place it using `lightrays.nodeSelector`. To share DRM devices, review `lightrays.gpu.enabled`. For vendor device plugins, set `lightrays.resources.limits`.
-- **Gaming**. Set `lightrays.gaming=true` to start game pods using the session namespace and RBAC. Keep them on the node with the compositor sockets. Docker mode needs a trusted Docker host and socket.
-- **Transfers**. The chart supports an in-cluster Usenet worker with a provider Secret and persistent state. Configure its image explicitly. Review the torrent DHT NodePort against your cluster's allowed range. Setting it to zero disables this NodePort.
+The [experimental Helm deployment](../administration/advanced/helm.md) is untested on a cluster. See **Administration → Advanced** for the database prerequisites, values example, rendering checks and test deployment.
 
 ## Migrations, secrets, Elasticsearch
 

@@ -31,22 +31,16 @@ Bring **movies, TV series, music, games, books and audiobooks** together on your
 
 ## Get started
 
-The preview Compose file pins a tested build by image digest. See [updates and recovery](https://streamarr.luebke.dev/administration/updates/) before upgrading. For a fresh install on Linux with Docker Compose 2.24 or newer, run
+Install on x86-64 Linux. Run this in a fresh directory, choose your storage, GPUs and HTTPS setup, then review the plan.
 
 ```bash
-mkdir streamarr && cd streamarr
-curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
-docker compose up -d --wait --wait-timeout 300
-docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
+curl -qfsSL --proto '=https' https://get.streamarr.luebke.dev -o streamarr.sh &&
+sudo bash streamarr.sh
 ```
 
-Paste the setup key from the last command into the wizard. It expires after 30 minutes and stops working when the first account is created. Run the command again to replace an expired key. Keep it private.
+Open the URL printed in your terminal and enter the private setup key within 30 minutes. Run `sudo bash /opt/streamarr/streamarr.sh` again to manage a default installation.
 
-Open [Streamarr](http://localhost:3000/install) on the host to create your admin account and scan your first library. Streamarr generates its keys on first start and listens on localhost by default.
-
-Compose starts one [Lightrays host](https://streamarr.luebke.dev/administration/lightrays/) for playback, media analysis and transcoding, plus the Link gateway and both built-in downloaders. Only the trusted Lightrays service receives the Docker socket. This grants control of the host and lets it launch a private container for each FFmpeg task. CPU playback works out of the box. Give Lightrays access to GPUs in Docker and assign them to tasks in Streamarr. Running game containers requires [host permission](https://streamarr.luebke.dev/getting-started/installation/#game-containers). Remote access and downloads stay under your control.
-
-[Remote setup, gaming and transcoding](https://streamarr.luebke.dev/getting-started/installation/) · [Compose file](deployment/docker/docker-compose.yml)
+[Installation guide](https://streamarr.luebke.dev/getting-started/installation/) · [First library](https://streamarr.luebke.dev/getting-started/quick-start/) · [Updates and recovery](https://streamarr.luebke.dev/administration/updates/) · [Manual Compose](deployment/docker/docker-compose.yml)
 
 ### Android and desktop
 
