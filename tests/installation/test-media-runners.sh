@@ -28,8 +28,9 @@ cat >"$scratch/net.yaml" <<'YAML'
 services:
   lightrays:
     ports: !reset []
-    # Keep the recovery fixture encoding long enough to interrupt it.
-    cpus: 1.0
+    restart: "no"
+    environment:
+      LIGHTRAYS_INSTANCE: interrupted
 YAML
 
 # Optional on an isolated machine. Expose one render device to the second
@@ -43,8 +44,11 @@ secondary() {
   DATA_DIR="${library%/library}" docker compose --project-name "$project" \
     -f "$scratch/runner.yaml" -f "$scratch/net.yaml" "$@"
 }
+owner="label=io.streamarr.lightrays.media-owner=$project:lightrays:interrupted"
 cleanup() {
   secondary down >/dev/null 2>&1 || true
+  # A killed coordinator cannot remove its stopped sibling.
+  docker ps -aq --filter "$owner" | xargs -r docker rm -fv >/dev/null || true
   rm -r -- "$scratch"
 }
 trap cleanup EXIT
@@ -60,6 +64,12 @@ docker network connect --alias media-secondary "$network" "$(secondary ps -q lig
 check 0
 # Interrupt only the extra fixture. The primary service and shared storage
 # stay online and the existing play token must remain valid.
-secondary stop --timeout 0 lightrays
+test -n "$(docker ps -q --filter "$owner")"
+secondary kill -s KILL lightrays
+for _ in {1..50}; do
+  [[ -n $(docker ps -q --filter "$owner") ]] || break
+  sleep 0.1
+done
+test -z "$(docker ps -q --filter "$owner")" || { echo "Encoder survived its coordinator"; exit 1; }
 secondary down
 check 1

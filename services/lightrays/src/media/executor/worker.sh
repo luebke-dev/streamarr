@@ -6,8 +6,19 @@ shift 6
 result=/temp/.runner-$id.result
 test -f "$result"
 exec 3<>"$result"
-flock -sn 3
+if [[ -z "$witness" ]]; then
+    flock -sn 3
+fi
 test "$result" -ef /proc/self/fd/3
+
+# Output::create keeps the per-job result open with a shared lock. Writers
+# leave that lock to the coordinator so its death wakes even a remote job.
+# A lock error, or getting the exclusive lock, means we must stop writing.
+coordinator_alive() {
+    local status=0
+    flock -x -E 75 -w "$1" 3 || status=$?
+    [[ $status == 75 ]]
+}
 
 if [[ -n "$witness" ]]; then
     # Hold the writer lease until the last frame. A delayed job must never
@@ -17,6 +28,7 @@ if [[ -n "$witness" ]]; then
     test "$witness" -ef /proc/self/fd/9
     read -r owner <&9
     test "$owner" = "$id"
+    coordinator_alive 0
 fi
 if [[ -n "$input" ]]; then
     test -f "$input"
@@ -68,8 +80,21 @@ case "$tool" in
     ffprobe|ffmpeg|fpcalc) ;;
     *) exit 64 ;;
 esac
+encode() {
+    "$tool" "$@" &
+    local pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if ! coordinator_alive 0.25; then
+            # Do not let FFmpeg publish ENDLIST for a partial encode.
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            return 1
+        fi
+    done
+    wait "$pid"
+}
 case "$capture" in
-    log) "$tool" "$@" 2>&1 >/dev/null | tail -c 16384 >&3 ;;
+    log) encode "$@" 2>&1 >/dev/null | tail -c 16384 >&3 ;;
     stdout) ulimit -f 8193; exec "$tool" "$@" >&3 2>/dev/null ;;
     stderr) ulimit -f 8193; exec "$tool" "$@" 2>&3 >/dev/null ;;
     *) exit 64 ;;
