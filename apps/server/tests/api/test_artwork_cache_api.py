@@ -19,15 +19,19 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.artwork.routes._media_artwork import (
-    _ARTWORK_PROXY_HOSTS,
-    artwork_cache_url,
-)
-from streamarr.modules.media.models.media import AvailabilityStatus, MediaItem, MediaType
 from streamarr.modules.artwork.models.overlay import (
     OverlayMediaScope,
     OverlayTarget,
     OverlayTemplate,
+)
+from streamarr.modules.artwork.routes._media_artwork import (
+    _ARTWORK_PROXY_HOSTS,
+    artwork_cache_url,
+)
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaItem,
+    MediaType,
 )
 
 _TMDB_URL = "https://image.tmdb.org/t/p/w500/abc123.jpg"
@@ -35,7 +39,9 @@ _TMDB_URL = "https://image.tmdb.org/t/p/w500/abc123.jpg"
 
 @pytest.fixture(autouse=True)
 def _clear_overlay_probe_cache():
-    from streamarr.modules.artwork.routes.overlays import invalidate_overlay_template_probe
+    from streamarr.modules.artwork.routes.overlays import (
+        invalidate_overlay_template_probe,
+    )
 
     invalidate_overlay_template_probe()
     yield
@@ -106,6 +112,10 @@ class TestArtworkProxyRateLimit:
         monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_ENABLED", "false")
         monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_DIR", str(tmp_path / "artwork"))
 
+        from streamarr.core.config import settings
+
+        monkeypatch.setattr(settings, "trusted_proxy_count", 1)
+        monkeypatch.setattr(settings, "trusted_proxy_ips", "127.0.0.1")
         seen_keys: list[uuid.UUID] = []
 
         async def _allow(key, *_args, **_kwargs):
@@ -335,7 +345,7 @@ async def test_item_proxy_and_renderer_share_the_warmed_provider_variants(
 
 
 async def test_public_proxy_requires_limiter_on_miss(client, monkeypatch):
-    async def unavailable(*args):
+    async def unavailable(*_args):
         raise ConnectionError("Redis unavailable")
 
     monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_ENABLED", "false")

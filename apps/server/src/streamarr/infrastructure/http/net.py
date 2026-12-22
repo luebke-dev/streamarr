@@ -101,7 +101,7 @@ def _validate_and_resolve(
     return parts, addrs[0]
 
 
-def assert_safe_url(
+async def assert_safe_url(
     url: str,
     *,
     allowed_schemes: tuple[str, ...] = ("https", "http"),
@@ -115,8 +115,11 @@ def assert_safe_url(
     private RFC1918 ranges. Callers that follow redirects must re-validate
     each hop (see :func:`safe_get`).
     """
-    _validate_and_resolve(
-        url, allowed_schemes=allowed_schemes, block_private=block_private
+    await asyncio.to_thread(
+        _validate_and_resolve,
+        url,
+        allowed_schemes=allowed_schemes,
+        block_private=block_private,
     )
 
 

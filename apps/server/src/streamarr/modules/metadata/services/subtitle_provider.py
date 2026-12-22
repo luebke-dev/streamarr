@@ -287,7 +287,7 @@ class SubtitleProviderService:
                     "OpenSubtitles download requires numeric provider_id"
                 ) from exc
             try:
-                assert_safe_url(download_url)
+                await assert_safe_url(download_url)
                 response = await client.post(
                     download_url,
                     json={"file_id": file_id},

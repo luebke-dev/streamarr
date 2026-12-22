@@ -496,7 +496,7 @@ async def test_music_play_search_download_import(
     async def session():
         yield db
 
-    def loopback_only(url):
+    async def loopback_only(url):
         assert url == base + "/api"
 
     monkeypatch.setattr(

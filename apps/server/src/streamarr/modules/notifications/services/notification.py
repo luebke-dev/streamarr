@@ -482,7 +482,7 @@ class NotificationDispatchService:
                 "detail": "Webhook URL is missing",
             }
         try:
-            assert_safe_url(url)
+            await assert_safe_url(url)
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     url,
@@ -520,7 +520,7 @@ class NotificationDispatchService:
                 "detail": "Webhook URL is missing",
             }
         try:
-            assert_safe_url(url)
+            await assert_safe_url(url)
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(url, json=payload, follow_redirects=False)
                 if response.is_redirect:

@@ -187,13 +187,12 @@ class ConnectionSettings(BaseSettings):
         validation_alias="DOWNLOADER_WEBHOOK_SECRET",
     )
 
-    # Number of trusted reverse proxies in front of the app. The rate limiter
-    # derives the client IP from the (count+1)-th X-Forwarded-For entry from the
-    # right so a client cannot spoof it by prepending values.
+    # Forwarding is opt-in. The direct socket peer must also be trusted.
     trusted_proxy_count: int = Field(
-        default=1,
-        validation_alias="TRUSTED_PROXY_COUNT",
+        default=0, ge=0, le=16, validation_alias="TRUSTED_PROXY_COUNT"
     )
+    trusted_proxy_ips: str = Field(default="", validation_alias="TRUSTED_PROXY_IPS")
+    trusted_proxy_service: str = Field(default="", validation_alias="STREAMARR_PROXY_SERVICE")
 
     # Default CORS origins (used before DB settings are loaded)
     cors_allowed_origins: list[str] = Field(
@@ -287,6 +286,8 @@ class AppSettings:
         self.secret_key = _base_settings.secret_key
         self.downloader_webhook_secret = _base_settings.downloader_webhook_secret
         self.trusted_proxy_count = _base_settings.trusted_proxy_count
+        self.trusted_proxy_ips = _base_settings.trusted_proxy_ips
+        self.trusted_proxy_service = _base_settings.trusted_proxy_service
         self.cors_allowed_origins = _base_settings.cors_allowed_origins
         self.app_url = _base_settings.app_url
 

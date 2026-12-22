@@ -42,6 +42,8 @@ def main() -> None:
     os.environ["STREAMARR_EFFECTIVE_ENABLE_HTTPS"] = str(config.enable_https).lower()
 
     uvicorn_kwargs = {
+        "proxy_headers": False,
+        "access_log": False,
         "host": config.bind_host,
         "port": config.bind_port,
         "reload": args.reload,

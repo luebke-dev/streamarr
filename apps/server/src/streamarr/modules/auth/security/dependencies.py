@@ -157,7 +157,10 @@ def _is_remote_request(request: HTTPConnection | None) -> bool:
     proxy's own address — otherwise every request would look local and the
     per-user remote-access gate would never trigger.
     """
-    if via_link(request):
+    if (
+        via_link(request)
+        or getattr(request, "scope", {}).get("streamarr.unverified_forward") is True
+    ):
         return True
     host = real_client_ip(request)
     if not host:

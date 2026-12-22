@@ -166,6 +166,8 @@ migrations:
 ## ---------------------------------------------------------------------------
 backend:
   proxy:
+    trustedHops: 1
+    trustedIPs: ""
     image:
       repository: nginx
       tag: "alpine"

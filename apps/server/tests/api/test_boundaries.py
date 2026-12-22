@@ -10,13 +10,13 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from streamarr.core.logging import JSONFormatter, TextFormatter
 from streamarr.modules.auth.security.dependencies import get_current_user
 from streamarr.modules.auth.security.token_revocation import consume_refresh
+from streamarr.modules.auth.services.auth import AuthService
 from streamarr.modules.indexers.clients.newznab import Newznab
 from streamarr.modules.indexers.clients.torznab import Torznab
-from streamarr.modules.auth.services.auth import AuthService
 from streamarr.modules.libraries.services.library import LibraryService
-from streamarr.core.logging import JSONFormatter, TextFormatter
 
 
 @pytest.mark.parametrize("formatter", [JSONFormatter(), TextFormatter()])
@@ -186,15 +186,18 @@ async def test_websocket_uses_forwarded_address_and_bound_device(
 ):
     from starlette.websockets import WebSocket
 
-    from streamarr.modules.notifications.routes import ws
-    from streamarr.modules.auth.security.jwt_handler import jwt_handler
     from streamarr.core.config import settings
+    from streamarr.modules.auth.security.jwt_handler import jwt_handler
+    from streamarr.modules.notifications.routes import ws
 
     async def sessions():
         yield db_session
 
     monkeypatch.setattr(ws, "get_db_session", sessions)
+    from streamarr.infrastructure.http.client_ip import ProxyPeerMiddleware
+
     monkeypatch.setattr(settings, "trusted_proxy_count", 1)
+    monkeypatch.setattr(settings, "trusted_proxy_ips", "127.0.0.1")
     permissions = SimpleNamespace(
         access_schedule_active=True, remote_access_enabled=False
     )
@@ -215,6 +218,7 @@ async def test_websocket_uses_forwarded_address_and_bound_device(
         AsyncMock(),
         AsyncMock(),
     )
+    await ProxyPeerMiddleware(AsyncMock())(socket.scope, AsyncMock(), AsyncMock())
     with pytest.raises(HTTPException, match="Remote access"):
         await ws._websocket_identity(socket, payload, None)
     permissions.remote_access_enabled = True

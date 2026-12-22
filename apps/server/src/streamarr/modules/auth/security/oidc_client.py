@@ -100,7 +100,7 @@ class OIDCClient:
         """Exchange the authorization code for tokens."""
         metadata = await self.get_provider_metadata()
 
-        assert_safe_url(metadata["token_endpoint"])
+        await assert_safe_url(metadata["token_endpoint"])
 
         client = AsyncOAuth2Client(
             client_id=self.config.client_id,

@@ -104,6 +104,22 @@ data:
   nginx.conf: |-
 {{ $config | trimSuffix "\n" }}
 ---
+# Resolve the actual socket peers, rather than the load-balanced ClusterIP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $proxyName }}-peers
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "backend-proxy") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: {{ .Values.backend.proxy.service.port }}
+      targetPort: http
+  selector:
+    {{- include "streamarr.selectorLabels" (dict "ctx" . "component" "backend-proxy") | nindent 4 }}
+---
 apiVersion: v1
 kind: Service
 metadata:

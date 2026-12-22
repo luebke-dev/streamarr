@@ -75,12 +75,20 @@ spec:
             - run
             - uvicorn
             - streamarr.runtime.api:app
+            - --no-proxy-headers
+            - --no-access-log
             - --host
             - 0.0.0.0
             - --port
             - "8000"
           env:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
+            - name: STREAMARR_PROXY_SERVICE
+              value: "{{ include "streamarr.fullname" . }}-backend-peers"
+            - name: TRUSTED_PROXY_COUNT
+              value: {{ .Values.backend.proxy.trustedHops | quote }}
+            - name: TRUSTED_PROXY_IPS
+              value: {{ .Values.backend.proxy.trustedIPs | quote }}
             - name: DATABASE_URL
               value: {{ include "streamarr.databaseUrlAsync" . | quote }}
             {{- if not .Values.backend.proxy.nginxConfig }}

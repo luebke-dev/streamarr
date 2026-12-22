@@ -53,6 +53,12 @@ For a specific title, use [Requests and reports](acquisition.md). For naming rul
 !!! warning "Choose the correct restore action"
     **Check database only** previews database changes. **Apply settings** saves immediately. Leave **Skip redacted credentials** selected and **Delete missing rows** off for a routine transfer. Make a separate backup before writing to a live server.
 
+## Proxy trust
+
+Standalone API processes use the direct connection address. Compose and Helm trust one hop from the bundled frontend proxy. The same address controls login limits, remote access and WebSocket sessions.
+
+If you put an additional reverse proxy in front, set `TRUSTED_PROXY_COUNT` to the total number of hops (usually `2`) and add only that proxy's source address or narrow CIDR to `TRUSTED_PROXY_IPS`. Use commas between addresses. Helm exposes `backend.proxy.trustedHops` and `backend.proxy.trustedIPs`. Keep the API private and have each proxy append the address of the connection it receives. Never trust a client subnet. A custom Uvicorn command must specify `--no-proxy-headers --no-access-log` so the application can check the original peer.
+
 ## Other configuration
 
 - Configure [metadata providers](plugins.md), [transcoding](transcoding.md), [game launch defaults and TURN](game-streaming.md) and [Streamarr Link](link.md) on their own pages.

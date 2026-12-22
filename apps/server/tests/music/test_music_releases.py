@@ -89,7 +89,7 @@ def test_music_unicode_and_numeric_titles():
 def feed_client(monkeypatch, fn):
     from streamarr.modules.indexers.clients import base
 
-    monkeypatch.setattr(base, "assert_safe_url", lambda url: None)
+    monkeypatch.setattr(base, "assert_safe_url", AsyncMock(return_value=None))
     monkeypatch.setattr(
         base,
         "make_async_client",

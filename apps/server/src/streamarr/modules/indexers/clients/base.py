@@ -120,7 +120,7 @@ class IndexerBase(ABC):
 
         url = f"{self.base_url}/{base}"
         try:
-            assert_safe_url(url)
+            await assert_safe_url(url)
         except UnsafeUrlError as exc:
             raise IndexerError("Refusing to contact unsafe indexer URL") from exc
 

@@ -24,6 +24,7 @@ from streamarr.core.config import (
     settings,
 )
 from streamarr.core.logging import request_id_var, setup_logging
+from streamarr.infrastructure.http.client_ip import ProxyPeerMiddleware
 from streamarr.infrastructure.observability.sampler import metrics_sampler_loop
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.modules.admin.routes.health import router as health_router
@@ -245,7 +246,7 @@ async def security_middleware(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    proto = request.url.scheme
     if proto == "https":
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
@@ -280,6 +281,8 @@ async def request_context_middleware(request: Request, call_next):
             )
         request_id_var.reset(token)
 
+
+app.add_middleware(ProxyPeerMiddleware)
 
 # Prometheus instrumentation — default HTTP metrics (count, latency, in-progress,
 # bytes) plus /metrics endpoint. Scraping is gated by the proxy; expose the

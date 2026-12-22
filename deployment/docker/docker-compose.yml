@@ -26,6 +26,8 @@ x-app: &app
     STREAMARR_CLOUD_URL: ${STREAMARR_CLOUD_URL:-}
     STREAMARR_LINK_GATEWAY: ${STREAMARR_LINK_GATEWAY:-}
     TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
+    STREAMARR_PROXY_SERVICE: frontend
+    TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     LIGHTRAYS_STATE_DIR: /state/lightrays
     STREAMARR_ARTWORK_CACHE_ENABLED: ${STREAMARR_ARTWORK_CACHE_ENABLED:-true}
     STREAMARR_ARTWORK_CACHE_DIR: /cache/artwork
@@ -174,7 +176,7 @@ services:
       - &temp ${DATA_DIR:-./data}/temp:/temp:rw,z
       - &backups ${DATA_DIR:-./data}/backups:/backups:rw,z
       - &runner-state ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:ro,z
-    command: ["uvicorn","streamarr.runtime.api:app","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
+    command: ["uvicorn","streamarr.runtime.api:app","--no-proxy-headers","--no-access-log","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
     healthcheck:
       <<: *check
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/install/status',timeout=4)"]

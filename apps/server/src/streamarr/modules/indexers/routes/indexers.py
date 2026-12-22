@@ -128,7 +128,7 @@ async def get_indexer_caps(
         base_url = f"{protocol}://{host.rstrip('/')}"
 
     try:
-        assert_safe_url(f"{base_url}/api")
+        await assert_safe_url(f"{base_url}/api")
         async with httpx.AsyncClient(verify=verify_ssl, timeout=15.0) as client:
             resp = await client.get(
                 f"{base_url}/api",
