@@ -120,3 +120,9 @@ File requests can use any available host with file delivery enabled. The worker 
 A shared write lock prevents two jobs from overwriting the same playlist. If the original process still holds that lock, the next runner waits for a retry. If a launch times out after it may have started, check the job status before trying again.
 
 Games and their reconnect tickets stay on the original host. Let the player finish before taking that host offline.
+
+## Related guides
+
+- [Versioned game saves for Docker](lightrays-saves.md)
+- [Standalone runner settings](../developer-guide/lightrays.md)
+- [Lightrays API and metrics](../developer-guide/lightrays-api.md)

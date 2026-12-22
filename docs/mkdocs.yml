@@ -115,6 +115,7 @@ nav:
     - Packages and vouchers: administration/membership.md
     - Streamarr Link: administration/link.md
     - Lightrays hosts: administration/lightrays.md
+    - Game save snapshots: administration/lightrays-saves.md
     - Transcoding: administration/transcoding.md
     - Game streaming: administration/game-streaming.md
     - MCP access: administration/mcp.md
@@ -134,6 +135,11 @@ nav:
   - Development:
     - Development environment: developer-guide/overview.md
     - Versions and releases: developer-guide/releases.md
+    - Lightrays:
+      - Standalone runner: developer-guide/lightrays.md
+      - API and metrics: developer-guide/lightrays-api.md
+      - Streaming clients: developer-guide/lightrays-streaming.md
+      - GPU encoding: developer-guide/lightrays-encoding.md
     - Android push: developer-guide/android-push.md
     - Desktop releases: developer-guide/desktop-release.md
     - Desktop playback: developer-guide/desktop-playback.md
