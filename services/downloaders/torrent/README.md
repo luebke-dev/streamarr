@@ -18,14 +18,15 @@ HTTP API for downloading files from torrent magnet links and .torrent files with
 
 ## Streamarr setup
 
-For normal operation enable the `torrent` Compose profile and follow the [downloader guide](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services). Keep the service on the internal network.
+Use the [built-in downloader settings](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services) in Streamarr. Keep the service on the internal network.
 
 ## Quickstart (Docker)
 
-For an isolated test, bind the job API to loopback. Keep it private. The webhook secret authenticates outbound callbacks only. Choose a published image tag, for example `beta`.
+For an isolated test, bind the job API to loopback. Set `WEBHOOK_SECRET` in a private `torrent.env` file. Use the same image tag as the backend and worker.
 
 ```bash
 docker run -d \
+  --env-file ./torrent.env \
   --name torrent-downloader \
   -p 127.0.0.1:3002:3000 \
   -p 6881:6881 \
@@ -37,15 +38,17 @@ docker run -d \
 
 ## API
 
+Only `GET /api/health` is public. Streamarr signs all other requests. The [shared transport](../../../apps/server/src/streamarr/modules/downloads/service_auth.py) handles authentication. See [paths and callbacks](../../../docs/docs/administration/downloaders.md#paths-and-callbacks) before upgrading.
+
 ### Create a download job
 
-```bash
-curl -X POST http://127.0.0.1:3002/api/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{
+Example body for a signed `POST /api/jobs` request
+
+```json
+{
     "name": "My Torrent",
     "magnet_uri": "magnet:?xt=urn:btih:..."
-  }'
+  }
 ```
 
 Choose one torrent source.
@@ -59,8 +62,7 @@ The following fields are optional.
 - `name` — Display name (auto-detected from magnet/torrent if omitted)
 - `priority` — 1-10, default 5 (higher = processed first)
 - `category` — Category tag (e.g. `movies`, `tv`)
-- `destination` — Override download directory
-- `webhook_url` — Per-job webhook URL override
+- `destination` — Output directory under the download mount
 
 Example fields from a `201 Created` response
 
@@ -75,25 +77,12 @@ Example fields from a `201 Created` response
 }
 ```
 
-### List jobs
+### Manage jobs
 
-```bash
-curl http://127.0.0.1:3002/api/jobs
-```
-
-### Get job status
-
-Replace `JOB_ID` with the UUID returned by the create request.
-
-```bash
-curl http://127.0.0.1:3002/api/jobs/JOB_ID
-```
-
-### Cancel a job
-
-```bash
-curl -X DELETE http://127.0.0.1:3002/api/jobs/JOB_ID
-```
+- `GET /api/jobs` lists jobs.
+- `GET /api/jobs/{id}` returns the current status.
+- `POST /api/jobs/{id}/promote` raises the priority for playback.
+- `DELETE /api/jobs/{id}` cancels the job.
 
 ### Health check
 
@@ -124,8 +113,8 @@ curl http://127.0.0.1:3002/api/health
 | `ENABLE_DHT` | `true` | Enable DHT for peer discovery |
 | `LISTEN_PORT` | `6881` | Port for incoming torrent connections |
 | `SEED_RATIO` | `0.0` | Seed ratio before marking complete (0 = no seeding) |
-| `WEBHOOK_URL` | _(empty)_ | Default webhook URL for notifications |
-| `WEBHOOK_SECRET` | _(empty)_ | Shared callback secret sent in `X-Webhook-Secret` |
+| `WEBHOOK_URL` | _(empty)_ | Only callback destination, including for retries |
+| `WEBHOOK_SECRET` | Required | Signing key shared with the Streamarr backend and worker |
 | `WEBHOOK_TIMEOUT_SECS` | `10` | Webhook HTTP timeout |
 | `WEBHOOK_MAX_RETRIES` | `3` | Webhook retry count with exponential backoff |
 | `RUST_LOG` | `torrent_downloader=info,tower_http=info` | Log level |

@@ -24,15 +24,17 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
 
-from streamarr.modules.downloads import tasks as worker
-from streamarr.modules.acquisition.tasks import acquire_request
 from streamarr.api import dependencies as deps
 from streamarr.modules.acquisition.routes import acquisition
-from streamarr.modules.downloads.routes import webhooks
-from streamarr.modules.libraries.types import get_plugin_instance
-from streamarr.modules.libraries.types.base import structure_probe_data
+from streamarr.modules.acquisition.tasks import acquire_request
+from streamarr.modules.downloads import service_auth
+from streamarr.modules.downloads import tasks as worker
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.routes import webhooks
+from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.libraries.types.base import structure_probe_data
 from streamarr.modules.media.models.media import (
     MediaFile,
     MediaItem,
@@ -40,7 +42,6 @@ from streamarr.modules.media.models.media import (
     MediaReleaseLink,
     MediaType,
 )
-from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.settings.services.store import SettingsService
 
 
@@ -128,7 +129,7 @@ def native_downloader(src, dest, transfers, base):
                 for _ in range(100):
                     assert proc.poll() is None
                     try:
-                        with urlopen(host + "/api/jobs", timeout=1):
+                        with urlopen(host + "/api/health", timeout=1):
                             break
                     except OSError:
                         time.sleep(0.05)
@@ -142,7 +143,10 @@ def native_downloader(src, dest, transfers, base):
 
 
 @pytest.fixture
-def local_transfer(tmp_path, scenario):
+def local_transfer(tmp_path, scenario, monkeypatch):
+    monkeypatch.setattr(
+        service_auth.settings, "downloader_webhook_secret", "loopback-secret"
+    )
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg required")
     audio = scenario == "music"
@@ -210,9 +214,11 @@ def local_transfer(tmp_path, scenario):
             self.reply(data)
 
         def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            request = json.loads(raw)
             if self.path == "/api/webhooks/usenet":
-                callbacks.append((self.headers.get("X-Webhook-Secret"), request))
+                assert not self.headers.get("X-Webhook-Secret")
+                callbacks.append((self.headers.get(service_auth.HEADER), raw))
                 self.reply(b"{}")
                 return
             if (
@@ -281,9 +287,6 @@ async def test_request_download_import(
     app = FastAPI()
     app.include_router(acquisition.router, prefix="/api/acquisition")
     app.include_router(webhooks.router, prefix="/api/webhooks")
-    monkeypatch.setattr(
-        webhooks.settings, "downloader_webhook_secret", "loopback-secret"
-    )
     monkeypatch.setenv(
         "DOWNLOADER_MOUNT_MAP",
         json.dumps({"usenet": [str(dest.parent), str(dest.parent)]}),
@@ -302,7 +305,8 @@ async def test_request_download_import(
     async def probe(path):
         return structure_probe_data(
             json.loads(
-                subprocess.check_output(
+                await asyncio.to_thread(
+                    subprocess.check_output,
                     [
                         "ffprobe",
                         "-v",
@@ -312,7 +316,7 @@ async def test_request_download_import(
                         "-show_format",
                         "-show_streams",
                         path,
-                    ]
+                    ],
                 )
             )
         )
@@ -373,7 +377,9 @@ async def test_request_download_import(
         assert download.status == DownloadStatus.QUEUED
         assert not queue
         if scenario == "native":
-            async with httpx.AsyncClient() as native:
+            async with httpx.AsyncClient(
+                auth=service_auth.DownloaderAuth("usenet")
+            ) as native:
                 for _ in range(200):
                     job = (
                         await native.get(host + "/api/jobs/" + download.external_id)
@@ -390,16 +396,19 @@ async def test_request_download_import(
                 if callbacks:
                     break
                 await asyncio.sleep(0.05)
-            ((secret, payload),) = callbacks
-            assert secret == "loopback-secret"
+            ((signature, raw),) = callbacks
+            assert signature and "loopback-secret" not in signature
             submit_import = AsyncMock()
             monkeypatch.setattr(worker.handle_completed_download, "kiq", submit_import)
 
             async def post_callback():
                 response = await c.post(
                     "http://test/api/webhooks/usenet",
-                    json=payload,
-                    headers={"X-Webhook-Secret": secret},
+                    content=raw,
+                    headers={
+                        service_auth.HEADER: signature,
+                        "Content-Type": "application/json",
+                    },
                 )
                 assert response.status_code == 200, response.text
                 return response.json()
@@ -431,7 +440,8 @@ async def test_request_download_import(
             await resolve_play_action(db, movie, movie.guid, actor.guid)
         ).status == "ready"
         assert "api_key" not in (await DownloaderService(db).get_all())[0].model_dump()
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["ffmpeg", "-v", "error", "-xerror", "-i", str(dest), "-f", "null", "-"],
             check=True,
         )
@@ -443,6 +453,7 @@ async def test_music_play_search_download_import(
     scenario, db_session, test_user, monkeypatch, local_transfer
 ):
     """First play, release search, second play, real NNTP, import, ready to listen."""
+    assert scenario == "music"
     from unittest.mock import AsyncMock
 
     from streamarr.modules.acquisition.tasks import (
@@ -529,7 +540,9 @@ async def test_music_play_search_download_import(
             break
         await asyncio.sleep(0.05)
     assert len(callbacks) == 1 and len(transfers) == 1
-    assert callbacks[0][0] == "loopback-secret"
+    signature, raw = callbacks[0]
+    timestamp = int(signature.split(".", 1)[0])
+    assert signature == service_auth._signature("usenet", timestamp, "webhook", raw)
     (output,) = dest.parent.rglob(dest.name)
     assert output.read_bytes() == src.read_bytes()
     result = await DownloadService(db).handle_completed_download(
@@ -577,8 +590,9 @@ async def test_music_play_search_download_import(
 
 
 def test_native_priority_and_compose_paths(monkeypatch):
-    from streamarr.modules.downloads.routes.webhooks import map_download_path
     import yaml
+
+    from streamarr.modules.downloads.routes.webhooks import map_download_path
     from streamarr.modules.downloads.services.downloader import DownloaderService
 
     native = SimpleNamespace(type="usenet_downloader")

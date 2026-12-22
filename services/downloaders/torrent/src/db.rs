@@ -20,7 +20,6 @@ impl Database {
                 priority            INTEGER NOT NULL DEFAULT 5,
                 category            TEXT,
                 destination         TEXT,
-                webhook_url         TEXT,
                 magnet_uri          TEXT,
                 torrent_content     TEXT,
                 info_hash           TEXT,
@@ -47,13 +46,13 @@ impl Database {
     pub fn insert_job(&self, job: &Job) -> rusqlite::Result<()> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
-            "INSERT INTO jobs (id, name, status, priority, category, destination, webhook_url,
+            "INSERT INTO jobs (id, name, status, priority, category, destination,
                               magnet_uri, torrent_content, info_hash, progress, error,
                               created_at, started_at, completed_at,
                               total_bytes, downloaded_bytes, uploaded_bytes,
                               download_speed, upload_speed, peers_connected, seeds_connected)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                     ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 job.id.to_string(),
                 job.name,
@@ -61,7 +60,6 @@ impl Database {
                 job.priority,
                 job.category,
                 job.destination,
-                job.webhook_url,
                 job.magnet_uri,
                 job.torrent_content,
                 job.info_hash,
@@ -120,7 +118,7 @@ impl Database {
     pub fn get_job(&self, id: Uuid) -> rusqlite::Result<Option<Job>> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.query_row(
-            "SELECT id, name, status, priority, category, destination, webhook_url,
+            "SELECT id, name, status, priority, category, destination,
                     magnet_uri, torrent_content, info_hash, progress, error,
                     created_at, started_at, completed_at,
                     total_bytes, downloaded_bytes, uploaded_bytes,
@@ -135,7 +133,7 @@ impl Database {
     pub fn get_all_jobs(&self) -> rusqlite::Result<Vec<Job>> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination, webhook_url,
+            "SELECT id, name, status, priority, category, destination,
                         magnet_uri, torrent_content, info_hash, progress, error,
                         created_at, started_at, completed_at,
                         total_bytes, downloaded_bytes, uploaded_bytes,
@@ -172,22 +170,21 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
         priority: row.get(3)?,
         category: row.get(4)?,
         destination: row.get(5)?,
-        webhook_url: row.get(6)?,
-        magnet_uri: row.get(7)?,
-        torrent_content: row.get(8)?,
-        info_hash: row.get(9)?,
-        progress: row.get(10)?,
-        error: row.get(11)?,
-        created_at: field(row, 12)?,
-        started_at: optional(row, 13)?,
-        completed_at: optional(row, 14)?,
-        total_bytes: counter(row, 15)?,
-        downloaded_bytes: counter(row, 16)?,
-        uploaded_bytes: counter(row, 17)?,
-        download_speed: counter(row, 18)?,
-        upload_speed: counter(row, 19)?,
-        peers_connected: row.get(20)?,
-        seeds_connected: row.get(21)?,
+        magnet_uri: row.get(6)?,
+        torrent_content: row.get(7)?,
+        info_hash: row.get(8)?,
+        progress: row.get(9)?,
+        error: row.get(10)?,
+        created_at: field(row, 11)?,
+        started_at: optional(row, 12)?,
+        completed_at: optional(row, 13)?,
+        total_bytes: counter(row, 14)?,
+        downloaded_bytes: counter(row, 15)?,
+        uploaded_bytes: counter(row, 16)?,
+        download_speed: counter(row, 17)?,
+        upload_speed: counter(row, 18)?,
+        peers_connected: row.get(19)?,
+        seeds_connected: row.get(20)?,
     })
 }
 

@@ -112,7 +112,6 @@ impl Config {
             },
             webhooks: WebhookConfig {
                 url: env_or("WEBHOOK_URL", ""),
-                secret: env_or("WEBHOOK_SECRET", ""),
                 timeout_secs: env_parse("WEBHOOK_TIMEOUT_SECS", 10)?,
                 max_retries: env_parse("WEBHOOK_MAX_RETRIES", 3)?,
             },

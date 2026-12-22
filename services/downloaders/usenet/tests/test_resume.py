@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import hmac
 import json
 import os
 import socket
@@ -83,6 +84,11 @@ class Restart(unittest.TestCase):
                     data=json.dumps(body).encode() if body is not None else None,
                     headers={"Content-Type": "application/json"},
                 )
+                ts = int(time.time())
+                signed = f"streamarr-v1\nusenet\n{ts}\napi\n{req.get_method()}\n/api/{path}\n".encode()
+                mac = hmac.digest(b"local-test", signed + (req.data or b""), "sha256")
+                tag = base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+                req.add_header("X-Streamarr-Signature", f"{ts}.{tag}")
                 with http.open(req, timeout=3) as response:
                     return json.load(response)
 
@@ -105,6 +111,7 @@ class Restart(unittest.TestCase):
                     env={
                         "SERVER_HOST": "127.0.0.1",
                         "SERVER_PORT": str(port),
+                        "WEBHOOK_SECRET": "local-test",
                         "DATABASE_PATH": str(database),
                         "DOWNLOAD_DIR": str(root),
                         "DOWNLOAD_TEMP_DIR": str(root / "stage"),
@@ -194,13 +201,18 @@ class Restart(unittest.TestCase):
 
     def test_explicit_missing_status_still_rejects_an_unavailable_release(self):
         with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
-            _, _, server, api, wait, running = ctx
+            root, _, server, api, wait, running = ctx
+            prior = root / "first" / "already-imported.txt"
+            prior.parent.mkdir()
+            prior.write_text("completed")
             server.missing = {f"<{n}@test>".encode() for n in range(101, 109)}
             with running():
                 first = api("jobs", self.job("first", 101, 8))["id"]
                 second = api("jobs", self.job("second", 301, 8))["id"]
                 wait(lambda: api("jobs/" + second)["status"] == "completed")
                 self.assertEqual(api("jobs/" + first)["status"], "failed")
+                self.assertEqual(prior.read_text(), "completed")
+                self.assertFalse((root / "stage" / first).exists())
 
     def test_outage_keeps_queue_and_checkpoints(self):
         with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:

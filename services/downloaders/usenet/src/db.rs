@@ -30,7 +30,6 @@ impl Database {
                 priority INTEGER NOT NULL,
                 category TEXT,
                 destination TEXT,
-                webhook_url TEXT,
                 nzb_content TEXT NOT NULL,
                 progress REAL NOT NULL DEFAULT 0,
                 error TEXT,
@@ -126,9 +125,9 @@ impl Database {
     pub fn insert_job(&self, job: &Job) -> Result<(), rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
-            "INSERT INTO jobs (id, name, status, priority, category, destination, webhook_url,
+            "INSERT INTO jobs (id, name, status, priority, category, destination,
              nzb_content, progress, error, created_at, started_at, completed_at, total_bytes, downloaded_bytes, speed_bps)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 job.id.to_string(),
                 job.name,
@@ -136,7 +135,6 @@ impl Database {
                 job.priority,
                 job.category,
                 job.destination,
-                job.webhook_url,
                 job.nzb_content,
                 job.progress,
                 job.error,
@@ -206,7 +204,7 @@ impl Database {
     pub fn get_all_jobs(&self) -> Result<Vec<Job>, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination, webhook_url,
+            "SELECT id, name, status, priority, category, destination,
              '' AS nzb_content, progress, error, created_at, started_at, completed_at,
              total_bytes, downloaded_bytes, speed_bps FROM jobs ORDER BY created_at DESC",
         )?;
@@ -221,7 +219,7 @@ impl Database {
     pub fn get_job(&self, id: &Uuid) -> Result<Option<Job>, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination, webhook_url,
+            "SELECT id, name, status, priority, category, destination,
              nzb_content, progress, error, created_at, started_at, completed_at,
              total_bytes, downloaded_bytes, speed_bps FROM jobs WHERE id = ?1",
         )?;
@@ -246,7 +244,7 @@ impl Database {
         )?;
 
         let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination, webhook_url,
+            "SELECT id, name, status, priority, category, destination,
              nzb_content, progress, error, created_at, started_at, completed_at,
              total_bytes, downloaded_bytes, speed_bps FROM jobs WHERE status = 'queued' ORDER BY priority DESC, created_at ASC",
         )?;
@@ -271,16 +269,15 @@ fn row_to_job(row: &rusqlite::Row) -> Result<Job, rusqlite::Error> {
         priority: row.get::<_, u8>(3)?,
         category: row.get(4)?,
         destination: row.get(5)?,
-        webhook_url: row.get(6)?,
-        nzb_content: row.get(7)?,
-        progress: row.get(8)?,
-        error: row.get(9)?,
-        created_at: field(row, 10)?,
-        started_at: optional(row, 11)?,
-        completed_at: optional(row, 12)?,
-        total_bytes: counter(row, 13)?,
-        downloaded_bytes: counter(row, 14)?,
-        speed_bps: counter(row, 15)?,
+        nzb_content: row.get(6)?,
+        progress: row.get(7)?,
+        error: row.get(8)?,
+        created_at: field(row, 9)?,
+        started_at: optional(row, 10)?,
+        completed_at: optional(row, 11)?,
+        total_bytes: counter(row, 12)?,
+        downloaded_bytes: counter(row, 13)?,
+        speed_bps: counter(row, 14)?,
     })
 }
 

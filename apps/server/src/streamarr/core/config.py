@@ -181,9 +181,7 @@ class ConnectionSettings(BaseSettings):
         validation_alias="SECRET_KEY",
     )
 
-    # Shared secret required on downloader webhook callbacks. When unset the
-    # handlers reject the call (fail-closed); production deployments must set
-    # DOWNLOADER_WEBHOOK_SECRET.
+    # Signs private downloader requests and callbacks. Never sent over HTTP.
     downloader_webhook_secret: str = Field(
         default="",
         validation_alias="DOWNLOADER_WEBHOOK_SECRET",

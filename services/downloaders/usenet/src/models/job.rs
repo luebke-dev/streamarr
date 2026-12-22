@@ -22,7 +22,6 @@ pub struct Job {
     pub priority: u8,
     pub category: Option<String>,
     pub destination: Option<String>,
-    pub webhook_url: Option<String>,
     pub nzb_content: String,
     pub progress: f64,
     pub error: Option<String>,
@@ -45,7 +44,6 @@ impl Job {
             priority: request.priority.unwrap_or(5).clamp(1, 10),
             category: request.category,
             destination: request.destination,
-            webhook_url: request.webhook_url,
             nzb_content,
             progress: 0.0,
             error: None,
@@ -62,6 +60,7 @@ impl Job {
 pub use streamarr_downloader_common::queue::QueueEntry;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateJobRequest {
     pub name: String,
     pub nzb_url: Option<String>,
@@ -69,7 +68,6 @@ pub struct CreateJobRequest {
     pub priority: Option<u8>,
     pub category: Option<String>,
     pub destination: Option<String>,
-    pub webhook_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

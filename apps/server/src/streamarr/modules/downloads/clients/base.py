@@ -6,6 +6,7 @@ from uuid import UUID
 
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.infrastructure.storage.download_paths import map_download_path
+from streamarr.modules.downloads.service_auth import DownloaderAuth
 
 # Reserved by the internal downloaders for user-initiated playback.
 PLAY_NOW = 10
@@ -81,7 +82,12 @@ class HttpDownloader(DownloaderBase):
         self, base_url: str, api_key: str | None = None, verify_ssl: bool = True
     ):
         self.base_url = base_url.rstrip("/")
-        self.client = make_async_client(verify=verify_ssl)
+        self.client = make_async_client(
+            verify=verify_ssl,
+            auth=DownloaderAuth(self.mount),
+            trust_env=False,
+            follow_redirects=False,
+        )
 
     async def _request(
         self,

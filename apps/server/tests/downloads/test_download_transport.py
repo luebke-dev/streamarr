@@ -12,7 +12,7 @@ from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownload
 async def test_internal_download_transport(client_class, monkeypatch):
     client = AsyncMock()
     factory = "streamarr.modules.downloads.clients.base.make_async_client"
-    monkeypatch.setattr(factory, lambda *, verify: client if verify else None)
+    monkeypatch.setattr(factory, lambda *, verify, **kw: client if verify else None)
     plugin = client_class("https://example.test/")
     request = httpx.Request("POST", "https://example.test/jobs")
     client.request.return_value = httpx.Response(

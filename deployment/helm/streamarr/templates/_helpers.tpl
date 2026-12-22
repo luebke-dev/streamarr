@@ -187,6 +187,11 @@ Pulls passwords from the Secret produced by secrets.yaml.
     secretKeyRef:
       name: {{ include "streamarr.secretName" . }}
       key: lightrays-jwt-secret
+- name: DOWNLOADER_WEBHOOK_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "streamarr.secretName" . }}
+      key: downloader-webhook-secret
 - name: STREAMARR_PUSH_BRIDGE_URL
   value: {{ .Values.global.pushBridgeUrl | quote }}
 - name: REDIS_URL

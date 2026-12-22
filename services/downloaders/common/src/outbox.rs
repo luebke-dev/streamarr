@@ -41,7 +41,7 @@ impl Outbox {
             return Vec::new();
         };
         let mut stmt = match conn.prepare(
-            "SELECT id, url, event_type, payload, job_id, attempts
+            "SELECT id, event_type, payload, job_id, attempts
              FROM pending_webhooks ORDER BY created_at ASC",
         ) {
             Ok(s) => s,
@@ -54,11 +54,10 @@ impl Outbox {
         let rows = match stmt.query_map([], |row| {
             Ok(PendingWebhook {
                 id: row.get(0)?,
-                url: row.get(1)?,
-                event_type: row.get(2)?,
-                payload: row.get(3)?,
-                job_id: row.get(4)?,
-                attempts: row.get(5)?,
+                event_type: row.get(1)?,
+                payload: row.get(2)?,
+                job_id: row.get(3)?,
+                attempts: row.get(4)?,
             })
         }) {
             Ok(rows) => rows,
@@ -106,7 +105,6 @@ impl Outbox {
 #[derive(Debug, Clone)]
 pub struct PendingWebhook {
     pub id: String,
-    pub url: String,
     pub event_type: String,
     pub payload: String,
     pub job_id: String,

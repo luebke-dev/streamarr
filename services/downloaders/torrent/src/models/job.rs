@@ -35,7 +35,6 @@ pub struct Job {
     pub priority: u8,
     pub category: Option<String>,
     pub destination: Option<String>,
-    pub webhook_url: Option<String>,
     pub magnet_uri: Option<String>,
     #[serde(skip_serializing)]
     pub torrent_content: Option<String>,
@@ -63,7 +62,6 @@ impl Job {
             priority: request.priority.unwrap_or(5).clamp(1, 10),
             category: request.category.clone(),
             destination: request.destination.clone(),
-            webhook_url: request.webhook_url.clone(),
             magnet_uri: request.magnet_uri.clone(),
             torrent_content: request.torrent_content.clone(),
             info_hash,
@@ -86,6 +84,7 @@ impl Job {
 pub use streamarr_downloader_common::queue::QueueEntry;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateJobRequest {
     pub name: Option<String>,
     pub magnet_uri: Option<String>,
@@ -94,7 +93,6 @@ pub struct CreateJobRequest {
     pub priority: Option<u8>,
     pub category: Option<String>,
     pub destination: Option<String>,
-    pub webhook_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

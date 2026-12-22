@@ -46,7 +46,11 @@ The default stack shares each completed-download folder with the server.
 | Usenet | `/downloads` | `/usenet-downloads` |
 | Torrent | `/downloads` | `/torrent-downloads` |
 
-The services send status callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Standard Compose provisions the shared webhook secret. Check service health with `docker compose ps`. The default deployment publishes neither downloader API to the host. A custom deployment must supply the same secret to the API and downloader. Keep the ports and callbacks inside the service network.
+**Update the API, worker and both downloaders together.** The API and worker sign job requests. The downloaders sign callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Earlier clients and services cannot authenticate these requests. Running jobs and pending events stay in the per-service SQLite database.
+
+Compose provisions the signing key automatically. For a custom deployment, use the same strong random value for `DOWNLOADER_WEBHOOK_SECRET` on the API and worker and `WEBHOOK_SECRET` on both downloaders. Only the operator can set `WEBHOOK_URL`. Callbacks always go directly to that address, including retries. Keep clocks synchronized within five minutes. Rotate the key across these services together if it may have been exposed.
+
+Only `GET /api/health` is public. Keep job and callback traffic inside a trusted service network. Signatures protect integrity. Use TLS on links between hosts to keep the contents private. Check service health with `docker compose ps`.
 
 ## Managing downloaders
 

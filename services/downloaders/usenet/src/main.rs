@@ -17,6 +17,7 @@ use crate::queue::priority_queue::PriorityQueue;
 use crate::webhooks::client::WebhookClient;
 use std::collections::HashMap;
 use std::sync::Arc;
+use streamarr_downloader_common::auth::ServiceAuth;
 use tokio::sync::RwLock;
 use tracing::info;
 
@@ -37,7 +38,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Configuration error: {}", e);
         e
     })?;
+    let auth = ServiceAuth::new(
+        "usenet",
+        &std::env::var("WEBHOOK_SECRET").unwrap_or_default(),
+    )?;
     info!("Configuration loaded from environment");
+
+    std::fs::create_dir_all(&config.download.directory)?;
+    std::fs::create_dir_all(&config.download.temp_directory)?;
 
     // Open database
     let db = Arc::new(
@@ -48,7 +56,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let jobs: JobStore = Arc::new(RwLock::new(HashMap::new()));
     let queue = Arc::new(PriorityQueue::new());
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
+    let webhook_client = Arc::new(WebhookClient::new(
+        config.webhooks.clone(),
+        db.outbox(),
+        auth.clone(),
+    )?);
     let control = Arc::new(DownloadControl::new(config.download.speed_limit_kbps));
 
     control.set_paused(db.queue_paused().map_err(|e| e.to_string())?);
@@ -97,7 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http_client: reqwest::Client::new(),
     };
 
-    let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
+    let app = api::router(state, &auth).layer(tower_http::trace::TraceLayer::new_for_http());
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
     info!("Starting server on {}", addr);

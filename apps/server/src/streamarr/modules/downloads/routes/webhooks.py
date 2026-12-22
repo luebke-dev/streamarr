@@ -12,7 +12,7 @@ webhook payload::
         ...                      # name/category/destination are informational
     }
 
-so the three endpoints share a single normalization + handling path
+so the two endpoints share a single normalization + handling path
 (:func:`_handle_downloader_webhook`).
 
 Path translation (downloader container path -> backend mount path) is
@@ -26,13 +26,11 @@ Python client adapters.
 """
 
 import asyncio
-import hmac
 import logging
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 
 from streamarr.api.dependencies import DatabaseSession
-from streamarr.core.config import settings
 from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
@@ -42,6 +40,7 @@ from streamarr.infrastructure.storage.download_paths import (
     map_download_path,
 )
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.service_auth import verify_webhook
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import WEBHOOK_DOWNLOADERS
@@ -49,38 +48,6 @@ from streamarr.modules.downloads.services.downloader import WEBHOOK_DOWNLOADERS
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-_WARNED_ABOUT_MISSING_SECRET = False
-
-
-def _verify_webhook_secret(x_webhook_secret: str | None, downloader_name: str) -> None:
-    """Fail with 401 if the shared-secret header doesn't match.
-
-    Fails closed: if ``DOWNLOADER_WEBHOOK_SECRET`` is unset the endpoint is
-    unavailable rather than accepting unauthenticated callbacks.
-    """
-    global _WARNED_ABOUT_MISSING_SECRET
-    configured = settings.downloader_webhook_secret
-
-    if not configured:
-        if not _WARNED_ABOUT_MISSING_SECRET:
-            logger.error(
-                "DOWNLOADER_WEBHOOK_SECRET is not set — rejecting %s webhooks. "
-                "Set the env var to enable downloader callbacks.",
-                downloader_name,
-            )
-            _WARNED_ABOUT_MISSING_SECRET = True
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Webhook secret is not configured",
-        )
-
-    if not x_webhook_secret or not hmac.compare_digest(x_webhook_secret, configured):
-        logger.warning("Rejecting %s webhook: invalid or missing secret", downloader_name)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid webhook secret",
-        )
 
 
 async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) -> dict:
@@ -159,7 +126,7 @@ async def _queue_import(db, download: Download, downloader_name: str, payload: d
         downloader_name, job_id, raw_path, mapped_path, expected_files,
     )
 
-    # The webhook secret is one layer, not the sole control: never import
+    # Signature verification is one layer, not the sole control: never import
     # from a caller-supplied path that escapes the configured download
     # roots, even for an otherwise-valid completed job.
     if not is_within_allowed_roots(mapped_path):
@@ -251,10 +218,10 @@ async def _fail_download(
 async def torrent_webhook(
     payload: dict,
     db: DatabaseSession,
-    x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
+    request: Request,
 ):
     """Webhook for the torrent downloader (torrent-downloader)."""
-    _verify_webhook_secret(x_webhook_secret, "torrent")
+    await verify_webhook(request, "torrent")
     return await _handle_downloader_webhook(payload, db, "torrent")
 
 
@@ -262,8 +229,8 @@ async def torrent_webhook(
 async def usenet_webhook(
     payload: dict,
     db: DatabaseSession,
-    x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
+    request: Request,
 ):
     """Webhook for the Usenet downloader (usenet-downloader)."""
-    _verify_webhook_secret(x_webhook_secret, "usenet")
+    await verify_webhook(request, "usenet")
     return await _handle_downloader_webhook(payload, db, "usenet")

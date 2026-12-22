@@ -16,7 +16,8 @@ use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+use streamarr_downloader_common::destination;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,44 +51,6 @@ impl SegmentFailure {
         warn!("Unrecoverable segment: {self}");
         Ok(())
     }
-}
-
-/// Resolve a caller-supplied destination path against the configured download
-/// root. Rejects absolute paths, traversal segments, and anything that resolves
-/// outside the root. The API has no auth right now, so callers can ask for any
-/// path; this keeps writes inside the bind-mounted volume.
-fn sanitize_destination(root: &Path, requested: Option<&str>, fallback_name: &str) -> Result<PathBuf, String> {
-    let root_canonical = root
-        .canonicalize()
-        .unwrap_or_else(|_| root.to_path_buf());
-
-    let candidate = match requested {
-        Some(s) if !s.is_empty() => {
-            let p = Path::new(s);
-            if p.is_absolute() {
-                let abs_canonical = p
-                    .canonicalize()
-                    .unwrap_or_else(|_| p.to_path_buf());
-                if !abs_canonical.starts_with(&root_canonical) {
-                    return Err(format!(
-                        "destination {:?} escapes download root {:?}",
-                        p, root_canonical
-                    ));
-                }
-                abs_canonical
-            } else {
-                for component in p.components() {
-                    if matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
-                        return Err(format!("destination {:?} contains traversal components", p));
-                    }
-                }
-                root_canonical.join(p)
-            }
-        }
-        _ => root_canonical.join(fallback_name),
-    };
-
-    Ok(candidate)
 }
 
 pub type JobStore = Arc<RwLock<HashMap<Uuid, Job>>>;
@@ -261,17 +224,15 @@ impl DownloadWorker {
             tokio::time::sleep(Duration::from_secs(self.config.download.propagation_delay_secs)).await;
         }
 
-        let (nzb_content, raw_destination, webhook_url, job_name) = {
+        let (nzb_content, raw_destination, job_name) = {
             let mut jobs = self.jobs.write().await;
             let job = match jobs.get_mut(&job_id) {
                 Some(j) => j,
                 None => {
                     warn!("Job {} not found in memory, attempting webhook from DB record", job_id);
                     drop(jobs);
-                    if let Some(db_job) = self.db.get_job(&job_id).ok().flatten() {
-                        let url = db_job.webhook_url.clone()
-                            .unwrap_or_else(|| self.webhook_client.default_url().to_string());
-                        self.fail_job_infra(job_id, "Job dropped from in-memory queue", &url).await;
+                    if self.db.get_job(&job_id).ok().flatten().is_some() {
+                        self.fail_job_infra(job_id, "Job dropped from in-memory queue").await;
                     }
                     return;
                 }
@@ -300,31 +261,29 @@ impl DownloadWorker {
             job.error = None;
             job.started_at = Some(started);
             job.speed_bps = 0;
-            let webhook = job.webhook_url.clone()
-                .unwrap_or_else(|| self.webhook_client.default_url().to_string());
-            (job.nzb_content.clone(), job.destination.clone(), webhook, job.name.clone())
+            (job.nzb_content.clone(), job.destination.clone(), job.name.clone())
         };
 
-        let dest_dir = match sanitize_destination(
+        let dest_dir = match destination::resolve(
             &self.config.download.directory,
             raw_destination.as_deref(),
-            &job_name,
+            Some(&job_name),
         ) {
             Ok(p) => p.to_string_lossy().into_owned(),
             Err(e) => {
-                self.fail_job_infra(job_id, &format!("Invalid destination: {}", e), &webhook_url).await;
+                self.fail_job_infra(job_id, &format!("Invalid destination: {}", e)).await;
                 return;
             }
         };
 
         let nzb = match parse_nzb(&nzb_content) {
             Ok(nzb) => nzb,
-            Err(e) => { self.fail_job(job_id, &format!("NZB parse error: {}", e), &webhook_url).await; return; }
+            Err(e) => { self.fail_job(job_id, &format!("NZB parse error: {}", e)).await; return; }
         };
 
         let publish_date: Option<DateTime<Utc>> = nzb.publish_date;
         if !self.nntp_pool.within_retention(publish_date) {
-            self.fail_job(job_id, "Outside retention on all configured providers", &webhook_url).await;
+            self.fail_job(job_id, "Outside retention on all configured providers").await;
             return;
         }
 
@@ -352,7 +311,6 @@ impl DownloadWorker {
                         self.fail_job(
                             job_id,
                             &format!("Pre-check failed: {}/{} sampled articles missing ({:.0}%) — release is likely dead or DMCA'd", missing, sampled, pct),
-                            &webhook_url,
                         ).await;
                         return;
                     }
@@ -379,7 +337,7 @@ impl DownloadWorker {
                 || f.filename == ".."
                 || !names.insert(&f.filename)
         }) {
-            self.fail_job(job_id, "Ambiguous NZB filenames", &webhook_url)
+            self.fail_job(job_id, "Ambiguous NZB filenames")
                 .await;
             return;
         }
@@ -818,12 +776,12 @@ impl DownloadWorker {
                         self.pause_storage(job_id, &e).await;
                         return;
                     }
-                    self.fail_job(job_id, &e, &webhook_url).await;
+                    self.fail_job(job_id, &e).await;
                     return;
                 }
                 Err(e) => {
                     progress_handle.abort();
-                    self.fail_job_infra(job_id, &format!("File task panicked: {}", e), &webhook_url).await;
+                    self.fail_job_infra(job_id, &format!("File task panicked: {}", e)).await;
                     return;
                 }
             }
@@ -853,13 +811,13 @@ impl DownloadWorker {
                 } else {
                     format!("PAR2 repair failed: {}", e)
                 };
-                self.fail_job(job_id, &msg, &webhook_url).await;
+                self.fail_job(job_id, &msg).await;
                 return;
             }
             info!("Job {} PAR2 stage complete", job_id);
         } else if total_failed_segments > 0 && !has_par2_files {
             let total_segments = nzb.total_segments();
-            self.fail_job(job_id, &format!("{total_failed_segments}/{total_segments} segments failed without recovery data"),&webhook_url).await;
+            self.fail_job(job_id, &format!("{total_failed_segments}/{total_segments} segments failed without recovery data")).await;
             return;
         } else if total_failed_segments == 0 {
             info!("Job {} all CRC32 checks passed — skipping PAR2 verify", job_id);
@@ -885,14 +843,14 @@ impl DownloadWorker {
                     // Direct Unpack failed — try normal extraction as fallback
                     warn!("Job {} Direct Unpack failed ({}), trying normal extraction", job_id, e);
                     if let Err(e2) = Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
-                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2), &webhook_url).await;
+                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2)).await;
                         return;
                     }
                 }
                 Err(e) => {
                     warn!("Job {} Direct Unpack panicked ({}), trying normal extraction", job_id, e);
                     if let Err(e2) = Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
-                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2), &webhook_url).await;
+                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2)).await;
                         return;
                     }
                 }
@@ -902,7 +860,7 @@ impl DownloadWorker {
             match Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
                 Ok(extracted) => { if extracted { info!("Job {} archive extraction successful", job_id); } }
                 Err(e) => {
-                    self.fail_job(job_id, &format!("Archive extraction failed: {}", e), &webhook_url).await;
+                    self.fail_job(job_id, &format!("Archive extraction failed: {}", e)).await;
                     return;
                 }
             }
@@ -915,7 +873,7 @@ impl DownloadWorker {
         let final_files = match super::completed::move_completed(&temp_path, &dest_path).await {
             Ok(files) => files,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.fail_job(job_id, &e.to_string(), &webhook_url).await;
+                self.fail_job(job_id, &e.to_string()).await;
                 return;
             }
             Err(e) => {
@@ -960,7 +918,7 @@ impl DownloadWorker {
         let _ = tokio::fs::remove_dir_all(&temp_path).await;
         info!("Job {} completed successfully", job_id);
 
-        self.webhook_client.send(&webhook_url, &WebhookPayload {
+        self.webhook_client.send(&WebhookPayload {
             id: job_id,
             status: WebhookEvent::JobCompleted.status_str(),
             name, category,
@@ -1532,19 +1490,19 @@ impl DownloadWorker {
 
     /// Fail a job caused by the RELEASE itself (bad NZB, missing articles,
     /// PAR2/RAR failure). The backend may blacklist the release.
-    async fn fail_job(&self, job_id: Uuid, error_msg: &str, webhook_url: &str) {
-        self.fail_job_classified(job_id, error_msg, false, webhook_url).await;
+    async fn fail_job(&self, job_id: Uuid, error_msg: &str) {
+        self.fail_job_classified(job_id, error_msg, false).await;
     }
 
     /// Fail a job caused by INFRASTRUCTURE / local IO (disk full, write error,
     /// unwritable mount, bad destination, dropped queue). Marks the failure
     /// retriable so the backend does NOT blacklist the release.
-    async fn fail_job_infra(&self, job_id: Uuid, error_msg: &str, webhook_url: &str) {
-        self.fail_job_classified(job_id, error_msg, true, webhook_url).await;
+    async fn fail_job_infra(&self, job_id: Uuid, error_msg: &str) {
+        self.fail_job_classified(job_id, error_msg, true).await;
     }
 
     async fn fail_job_classified(
-        &self, job_id: Uuid, error_msg: &str, retriable: bool, webhook_url: &str,
+        &self, job_id: Uuid, error_msg: &str, retriable: bool,
     ) {
         error!("Job {} failed (retriable={}): {}", job_id, retriable, error_msg);
         let completed_at = Utc::now();
@@ -1573,10 +1531,10 @@ impl DownloadWorker {
             } else { return; }
         };
 
-        self.webhook_client.send(webhook_url, &WebhookPayload {
+        self.webhook_client.send(&WebhookPayload {
             id: job_id,
             status: WebhookEvent::JobFailed.status_str(),
-            name: name.clone(), category,
+            name, category,
             destination: destination.clone(), path: destination,
             error: Some(error_msg.to_string()),
             retriable,
@@ -1584,17 +1542,8 @@ impl DownloadWorker {
             files: Vec::new(),
         }).await;
 
-        let download_dir = self.config.download.directory.join(&name);
-        if download_dir.exists() {
-            match tokio::fs::remove_dir_all(&download_dir).await {
-                Ok(_) => info!("Cleaned up failed download directory: {}", download_dir.display()),
-                Err(e) => warn!("Failed to clean up directory {}: {}", download_dir.display(), e),
-            }
-        }
-        // Mid-failure (e.g. ENOSPC during write) leaves partial files in the
-        // per-job temp dir. The success path deletes it after the move; on
-        // failure the move never runs so we have to clean up here too,
-        // otherwise these dirs accumulate until the disk is full.
+        // A display name or final destination may refer to another job's
+        // completed files. Only this generated scratch directory belongs to us.
         let temp_dir = self.config.download.temp_directory.join(job_id.to_string());
         if temp_dir.exists() {
             match tokio::fs::remove_dir_all(&temp_dir).await {

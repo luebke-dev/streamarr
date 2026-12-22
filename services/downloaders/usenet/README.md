@@ -20,13 +20,13 @@ HTTP API for downloading files from Usenet newsgroups via NZB files using NNTP w
 
 ## Streamarr setup
 
-Enable the `usenet` Compose profile and configure the provider under **Extensions → Usenet provider (NNTP)** during setup. After setup, use the [administrator API](../../../docs/docs/administration/downloaders.md#usenet-provider) to update the provider. The indexer API key is separate.
+Use the [built-in downloader settings](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services) in Streamarr. Keep the service on the internal network. Configure NNTP credentials separately from the indexer key.
 
 The API writes `/run/streamarr-nntp/provider.json` with mode `0600`. This file contains the password. Protect the directory and backups, mount it read-only for the downloader and match the service user IDs. The file takes precedence over environment settings for new jobs. A health check can report configuration presence without connecting to the provider.
 
 ## Quickstart (Docker)
 
-For an isolated test, bind the job API to loopback. Keep it private. The webhook secret authenticates outbound callbacks only. Supply provider variables in a private `usenet.env` file using the names below. Choose a published image tag, for example `beta`.
+For an isolated test, bind the job API to loopback. Set `WEBHOOK_SECRET` in a private `usenet.env` file. Add the Usenet provider variables listed below. Use the same image tag as the backend and worker.
 
 ```bash
 docker run -d \
@@ -40,15 +40,17 @@ docker run -d \
 
 ## API
 
+Only `GET /api/health` is public. Streamarr signs all other requests. The [shared transport](../../../apps/server/src/streamarr/modules/downloads/service_auth.py) handles authentication. See [paths and callbacks](../../../docs/docs/administration/downloaders.md#paths-and-callbacks) before upgrading.
+
 ### Create a download job
 
-```bash
-curl -X POST http://127.0.0.1:3003/api/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{
+Example body for a signed `POST /api/jobs` request
+
+```json
+{
     "name": "My Download",
     "nzb_url": "https://example.com/file.nzb"
-  }'
+  }
 ```
 
 Choose one NZB source.
@@ -60,8 +62,7 @@ The following fields are optional.
 
 - `priority` — 1-10, default 5 (higher = processed first)
 - `category` — Category tag (e.g. `tv`, `movies`)
-- `destination` — Override download directory
-- `webhook_url` — Per-job webhook URL override
+- `destination` — Output directory under the download mount
 
 Example fields from a `201 Created` response
 
@@ -76,25 +77,12 @@ Example fields from a `201 Created` response
 }
 ```
 
-### List jobs
+### Manage jobs
 
-```bash
-curl http://127.0.0.1:3003/api/jobs
-```
-
-### Get job status
-
-Replace `JOB_ID` with the UUID returned by the create request.
-
-```bash
-curl http://127.0.0.1:3003/api/jobs/JOB_ID
-```
-
-### Cancel a job
-
-```bash
-curl -X DELETE http://127.0.0.1:3003/api/jobs/JOB_ID
-```
+- `GET /api/jobs` lists jobs.
+- `GET /api/jobs/{id}` returns the current status.
+- `POST /api/jobs/{id}/promote` raises the priority for playback.
+- `DELETE /api/jobs/{id}` cancels the job.
 
 ### Health check
 
@@ -141,8 +129,8 @@ curl http://127.0.0.1:3003/api/health
 | `NNTP_TIMEOUT_SECS` | `60` | NNTP timeout in seconds |
 | `NNTP_PIPELINE_REQUESTS` | `2` | Requests in flight per connection |
 | `SPEED_LIMIT_KBPS` | `0` | Initial queue speed limit |
-| `WEBHOOK_URL` | _(empty)_ | Default webhook URL for notifications |
-| `WEBHOOK_SECRET` | _(empty)_ | Shared callback secret sent in `X-Webhook-Secret` |
+| `WEBHOOK_URL` | _(empty)_ | Only callback destination, including for retries |
+| `WEBHOOK_SECRET` | Required | Signing key shared with the Streamarr backend and worker |
 | `WEBHOOK_TIMEOUT_SECS` | `10` | Webhook HTTP timeout |
 | `WEBHOOK_MAX_RETRIES` | `3` | Webhook retry count with exponential backoff |
 | `RUST_LOG` | `usenet_downloader=info,tower_http=info` | Log level |

@@ -1,4 +1,4 @@
-use crate::Outbox;
+use crate::{auth::ServiceAuth, Outbox};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -54,6 +54,7 @@ pub struct WebhookClient {
     http_client: reqwest::Client,
     config: WebhookConfig,
     db: Outbox,
+    auth: ServiceAuth,
 }
 
 impl WebhookClient {
@@ -67,7 +68,6 @@ impl WebhookClient {
     #[allow(clippy::too_many_arguments)]
     pub async fn send_terminal(
         &self,
-        url: &str,
         event: WebhookEvent,
         job_id: Uuid,
         name: &str,
@@ -77,26 +77,29 @@ impl WebhookClient {
         files: Vec<String>,
         error: Option<String>,
     ) {
-        self.send(
-            url,
-            &WebhookPayload {
-                id: job_id,
-                status: event.status_str(),
-                name: name.to_string(),
-                category: category.clone(),
-                destination: destination.clone(),
-                path,
-                error,
-                retriable: false,
-                timestamp: Utc::now(),
-                files,
-            },
-        )
+        self.send(&WebhookPayload {
+            id: job_id,
+            status: event.status_str(),
+            name: name.to_string(),
+            category: category.clone(),
+            destination: destination.clone(),
+            path,
+            error,
+            retriable: false,
+            timestamp: Utc::now(),
+            files,
+        })
         .await;
     }
 
-    pub fn new(config: WebhookConfig, db: Outbox) -> Result<Self, reqwest::Error> {
+    pub fn new(
+        config: WebhookConfig,
+        db: Outbox,
+        auth: ServiceAuth,
+    ) -> Result<Self, reqwest::Error> {
         let http_client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(config.timeout_secs))
             .build()?;
 
@@ -104,20 +107,20 @@ impl WebhookClient {
             http_client,
             config,
             db,
+            auth,
         })
     }
 
     /// Perform a single POST of an already-serialized JSON body. Returns true on
     /// a 2xx response, false on any transport error or non-success status.
-    async fn post_once(&self, url: &str, body: &str, job_id: &str) -> bool {
-        let mut req = self
+    async fn post_once(&self, body: &str, job_id: &str) -> bool {
+        let (header, signature) = self.auth.sign_webhook(body.as_bytes());
+        let req = self
             .http_client
-            .post(url)
+            .post(&self.config.url)
+            .header(header, signature)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string());
-        if !self.config.secret.is_empty() {
-            req = req.header("X-Webhook-Secret", &self.config.secret);
-        }
         match req.send().await {
             Ok(response) => {
                 if response.status().is_success() {
@@ -141,10 +144,10 @@ impl WebhookClient {
     /// Send a terminal webhook notification. Retries with exponential backoff;
     /// if all live attempts fail the event is persisted to the outbox so it can
     /// be redelivered after backend downtime rather than being lost.
-    pub async fn send(&self, url: &str, payload: &WebhookPayload) {
+    pub async fn send(&self, payload: &WebhookPayload) {
         // Standalone downloaders and tests may intentionally have no receiver.
         // Never block a download slot or fill the retry outbox with empty URLs.
-        if url.is_empty() {
+        if self.config.url.is_empty() {
             return;
         }
         let body = match serde_json::to_string(payload) {
@@ -160,7 +163,7 @@ impl WebhookClient {
         let job_id = payload.id.to_string();
 
         for attempt in 0..=self.config.max_retries {
-            if self.post_once(url, &body, &job_id).await {
+            if self.post_once(&body, &job_id).await {
                 info!("Webhook sent successfully for job {}", job_id);
                 return;
             }
@@ -175,13 +178,18 @@ impl WebhookClient {
             job_id
         );
         self.db
-            .insert_pending_webhook(url, payload.status, &body, &job_id);
+            .insert_pending_webhook(&self.config.url, payload.status, &body, &job_id);
     }
 
     /// Attempt to redeliver every persisted webhook event. On success the entry
     /// is removed; on failure its attempt counter is bumped and it is retried on
     /// the next cycle. Entries past the attempt cap are kept and logged.
     pub async fn redeliver_pending(&self) {
+        // Old databases may contain destinations supplied by individual jobs.
+        // Never consult a stored destination, even after a receiver change.
+        if self.config.url.is_empty() {
+            return;
+        }
         let pending = self.db.get_pending_webhooks();
         if pending.is_empty() {
             return;
@@ -199,7 +207,7 @@ impl WebhookClient {
                 );
                 continue;
             }
-            if self.post_once(&pw.url, &pw.payload, &pw.job_id).await {
+            if self.post_once(&pw.payload, &pw.job_id).await {
                 self.db.delete_pending_webhook(&pw.id);
                 info!(
                     "Redelivered pending webhook {} ({}) for job {}",
@@ -216,18 +224,67 @@ impl WebhookClient {
             }
         }
     }
-
-    pub fn default_url(&self) -> &str {
-        &self.config.url
-    }
 }
 
 #[derive(Debug, Clone)]
 pub struct WebhookConfig {
     pub url: String,
-    /// Shared secret sent as the `X-Webhook-Secret` header so the backend can
-    /// reject forged callbacks. Empty string disables the header (dev parity).
-    pub secret: String,
     pub timeout_secs: u64,
     pub max_retries: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::StatusCode, routing::post, Router};
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex},
+    };
+
+    #[tokio::test]
+    async fn stored_targets_and_redirects_never_select_a_callback_receiver() {
+        let conn = Arc::new(Mutex::new(
+            crate::database::open(Path::new(":memory:")).unwrap(),
+        ));
+        let db = Outbox::new(conn.clone());
+        let addr = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", addr.local_addr().unwrap());
+        let (sent, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new()
+            .route(
+                "/receiver",
+                post({
+                    let sent = sent.clone();
+                    move |headers: axum::http::HeaderMap, body: String| async move {
+                        assert!(headers.get("X-Webhook-Secret").is_none());
+                        assert!(headers.contains_key("X-Streamarr-Signature"));
+                        assert_eq!(body, "{}");
+                        sent.send("configured").unwrap();
+                        (StatusCode::TEMPORARY_REDIRECT, [("location", "/old")])
+                    }
+                }),
+            )
+            .route(
+                "/old",
+                post(move || async move {
+                    sent.send("old").unwrap();
+                    StatusCode::NO_CONTENT
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(addr, app).await.unwrap() });
+        let config = WebhookConfig {
+            url: format!("{base}/receiver"),
+            timeout_secs: 2,
+            max_retries: 0,
+        };
+        db.insert_pending_webhook(&format!("{base}/old"), "completed", "{}", "job");
+        let auth = ServiceAuth::new("torrent", "fixture").unwrap();
+        let client = WebhookClient::new(config, Outbox::new(conn), auth).unwrap();
+        client.redeliver_pending().await;
+        assert_eq!(seen.try_recv().unwrap(), "configured");
+        assert!(seen.try_recv().is_err());
+        assert_eq!(db.get_pending_webhooks()[0].attempts, 1);
+        server.abort();
+    }
 }

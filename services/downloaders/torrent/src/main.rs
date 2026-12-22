@@ -15,6 +15,7 @@ use crate::torrent::engine::TorrentEngine;
 use crate::torrent::worker::DownloadWorker;
 use crate::webhooks::client::WebhookClient;
 use std::sync::Arc;
+use streamarr_downloader_common::auth::ServiceAuth;
 use tracing::info;
 
 #[tokio::main]
@@ -30,6 +31,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Configuration error: {}", e);
         e
     })?;
+    let auth = ServiceAuth::new(
+        "torrent",
+        &std::env::var("WEBHOOK_SECRET").unwrap_or_default(),
+    )?;
     info!("Configuration loaded from environment");
 
     // Ensure directories exist
@@ -54,7 +59,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for entry in db.load_pending_jobs()? {
         queue.push(entry);
     }
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
+    let webhook_client = Arc::new(WebhookClient::new(
+        config.webhooks.clone(),
+        db.outbox(),
+        auth.clone(),
+    )?);
 
     tokio::spawn(webhook_client.clone().redelivery_loop());
 
@@ -78,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http_client: reqwest::Client::new(),
     };
 
-    let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
+    let app = api::router(state, &auth).layer(tower_http::trace::TraceLayer::new_for_http());
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
     info!("Starting server on {}", addr);
