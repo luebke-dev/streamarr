@@ -156,7 +156,9 @@ yarn --cwd apps/client lint
 bash tests/installation/test-installer.sh
 ```
 
-Backend CI requires at least 80% line coverage. Production lint and the core type check must pass, including payments, downloads and MCP. For the rest of the backend, CI compares mypy diagnostics and Ruff findings in tests and migrations with the base commit. Moving a line keeps an existing finding, while adding a duplicate or replacing it with a different error fails the check. Fetch `origin/main` before running the comparison locally.
+Backend CI requires at least 80% line coverage. After the tests pass, GitHub Actions uploads `apps/server/coverage.xml` to [Codecov](https://app.codecov.io/gh/luebke-dev/streamarr). The report covers the Python backend and highlights changed lines in pull requests. Codecov checks are advisory. Local test runs keep the report on your machine.
+
+Production lint and the core type check must pass, including payments, downloads and MCP. For the rest of the backend, CI compares mypy diagnostics and Ruff findings in tests and migrations with the base commit. Moving a line keeps an existing finding, while adding a duplicate or replacing it with a different error fails the check. Fetch `origin/main` before running the comparison locally.
 
 For faster feedback, use `uv run --locked pytest -k search` in `apps/server` or `yarn test:unit:watch` in `apps/client`. The frontend `format` command rewrites files.
 
