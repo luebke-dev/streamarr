@@ -1109,16 +1109,31 @@ class TestUserPasswordValidation:
         )
         assert user.password is None
 
-    def test_password_too_short(self):
+    @pytest.mark.parametrize(
+        "weak",
+        [
+            pytest.param("Ab1", id="too_short"),
+            pytest.param("lowercase123", id="no_uppercase"),
+            pytest.param("NoDigitsHere", id="no_digit"),
+            pytest.param("NOLOWER123", id="no_lowercase"),
+        ],
+    )
+    def test_password_policy(self, weak):
+        from pydantic import ValidationError
+
         from streamarr.modules.users.schemas.user import UserCreate
 
-        with pytest.raises(Exception, match="at least"):
-            UserCreate(
-                first_name="Test",
-                last_name="User",
-                email="test@example.com",
-                password="Ab1",  # Too short
-            )
+        with patch("streamarr.core.config.settings") as policy:
+            policy.oidc.min_password_length = 8
+            policy.oidc.require_password_complexity = True
+            with pytest.raises(ValidationError, match="weak_password") as exc:
+                UserCreate(
+                    first_name="Test",
+                    last_name="User",
+                    email="test@example.com",
+                    password=weak,
+                )
+        assert [error["loc"] for error in exc.value.errors()] == [("password",)]
 
     def test_password_valid(self):
         from streamarr.modules.users.schemas.user import UserCreate
@@ -1130,51 +1145,6 @@ class TestUserPasswordValidation:
             password="SecurePass123",
         )
         assert user.password == "SecurePass123"
-
-    def test_password_no_uppercase(self):
-        from streamarr.modules.users.schemas.user import UserCreate
-
-        with patch("streamarr.core.config.settings") as mock_settings:
-            mock_settings.oidc.min_password_length = 8
-            mock_settings.oidc.require_password_complexity = True
-
-            with pytest.raises(Exception, match="uppercase"):
-                UserCreate(
-                    first_name="Test",
-                    last_name="User",
-                    email="test@example.com",
-                    password="lowercase123",
-                )
-
-    def test_password_no_digit(self):
-        from streamarr.modules.users.schemas.user import UserCreate
-
-        with patch("streamarr.core.config.settings") as mock_settings:
-            mock_settings.oidc.min_password_length = 8
-            mock_settings.oidc.require_password_complexity = True
-
-            with pytest.raises(Exception, match="digit"):
-                UserCreate(
-                    first_name="Test",
-                    last_name="User",
-                    email="test@example.com",
-                    password="NoDigitsHere",
-                )
-
-    def test_password_no_lowercase(self):
-        from streamarr.modules.users.schemas.user import UserCreate
-
-        with patch("streamarr.core.config.settings") as mock_settings:
-            mock_settings.oidc.min_password_length = 8
-            mock_settings.oidc.require_password_complexity = True
-
-            with pytest.raises(Exception, match="lowercase"):
-                UserCreate(
-                    first_name="Test",
-                    last_name="User",
-                    email="test@example.com",
-                    password="NOLOWER123",
-                )
 
     def test_password_complexity_disabled(self):
         from streamarr.modules.users.schemas.user import UserCreate
