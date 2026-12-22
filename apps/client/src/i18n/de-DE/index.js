@@ -1550,6 +1550,7 @@ export default {
 
   // Settings
   settings: {
+    updates: 'Desktop-Updates',
     homeHint: 'Wähle die Reihen für deine Startseite und ändere ihre Reihenfolge mit den Pfeilen.',
     noHomeRows: 'Für deine Startseite sind noch keine Reihen eingerichtet.',
     myAccount: 'Mein Konto',
@@ -5019,6 +5020,44 @@ export default {
     loading: 'Layout wird vermessen…',
   },
 
+  desktopUpdates: {
+    required:
+      'Dieser Server benötigt eine neuere App. Für den gewählten Kanal ist noch kein passendes Update verfügbar.',
+    disconnected: 'Verbinde dich zum Prüfen mit deinem Streamarr-Server.',
+    minimum: 'Mindestens erforderlich · {minimum}',
+    recommended: 'Empfohlen vom Server · {recommended}',
+    serverPolicy: 'Der Server meldet keine gültigen Versionsvorgaben. Prüfe, ob er aktuell ist.',
+    installed: 'Installiert ist Version {version}',
+    channel: 'Update-Kanal',
+    stable:
+      'Du erhältst ausschließlich stabile Versionen. Beim Wechsel von Beta zu Stable bleibt deine Version installiert, bis eine neuere stabile Ausgabe erscheint.',
+    beta: 'Du erhältst auch Vorabversionen. Sie können noch Fehler enthalten.',
+    automatic: 'Updates automatisch prüfen und laden',
+    approval:
+      'Dein Server gibt vor, bis zu welcher Version du aktualisieren kannst. Du entscheidest, wann Streamarr das Update installiert und neu startet.',
+    check: 'Jetzt prüfen',
+    idle: 'Noch nicht geprüft',
+    checking: 'Suche nach Updates …',
+    downloading: 'Update wird geladen … {percent} %',
+    current: 'Für diesen Server ist im gewählten Kanal kein neueres Update verfügbar.',
+    ready: 'Version {version} ist bereit',
+    installing: 'Update wird installiert …',
+    review: 'Update ansehen',
+    confirm:
+      'Das Update ist heruntergeladen und die Signatur geprüft. Möchtest du es jetzt installieren und Streamarr neu starten?',
+    install: 'Installieren und neu starten',
+    later: 'Später',
+    busy: 'Updates warten, bis die Wiedergabe oder das Spiel beendet ist.',
+    unsupported: 'Für diese Installation sind keine automatischen Updates verfügbar.',
+    rateLimit: 'GitHub lässt gerade keine weiteren Anfragen zu. Versuche es später erneut.',
+    verification: 'Die Signatur passt nicht zum Update. Die Installation wurde blockiert.',
+    invalidRelease:
+      'Das Update passt nicht zu dieser Installation. Die aktuelle Version bleibt erhalten.',
+    error:
+      'Der Update-Dienst ist gerade nicht erreichbar. Deine installierte Version bleibt verfügbar.',
+    installFailed:
+      'Installation nicht abgeschlossen. Prüfe die Systemfreigabe und den freien Speicherplatz.',
+  },
   // Desktop-App: Diagnosebericht senden (Shell-Command `report_problem`)
   desktopReport: {
     title: 'Problem melden',

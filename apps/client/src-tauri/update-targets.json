@@ -1,0 +1,6 @@
+{
+  "linux-x86_64-deb": "Streamarr_{version}_amd64.deb",
+  "linux-x86_64-rpm": "Streamarr-{version}-1.x86_64.rpm",
+  "linux-x86_64-portable": "Streamarr_{version}_linux-x86_64",
+  "windows-x86_64-nsis": "Streamarr_{version}_x64-setup.exe"
+}

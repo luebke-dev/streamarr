@@ -18,7 +18,7 @@ fn recoverable(reason: WebProcessTerminationReason, elapsed: Option<Duration>) -
     matches!(
         reason,
         WebProcessTerminationReason::Crashed | WebProcessTerminationReason::ExceededMemoryLimit
-    ) && elapsed.map_or(true, |age| age >= Duration::from_secs(60))
+    ) && elapsed.is_none_or(|age| age >= Duration::from_secs(60))
 }
 
 pub fn install(window: &tauri::WebviewWindow) -> tauri::Result<()> {

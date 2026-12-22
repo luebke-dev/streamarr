@@ -221,6 +221,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::update::DesktopUpdates::default())
         .plugin(tauri_plugin_opener::init())
         // Deep links last before setup: the scheme must be registered before a link can
         // arrive, and `setup` below reads the link that may have started this process.
@@ -324,6 +326,7 @@ pub fn run() {
             commands::deeplink::browser_login_pending,
             commands::deeplink::cancel_browser_login,
             commands::update::check_for_update,
+            commands::update::install_desktop_update,
             commands::report::report_problem,
             commands::report::report_preview,
             commands::game::game_start,

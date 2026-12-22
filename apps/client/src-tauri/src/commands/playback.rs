@@ -405,7 +405,7 @@ pub async fn play_media(
                     RawBody::Text(t) => serde_json::from_str::<serde_json::Value>(&t).ok(),
                     _ => None,
                 });
-            if owner.is_none() || info.as_ref().map_or(true, |v| v["status"] != "ready") {
+            if owner.is_none() || info.as_ref().is_none_or(|v| v["status"] != "ready") {
                 return Err("Nicht verfügbar".into());
             }
         } else if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0. {

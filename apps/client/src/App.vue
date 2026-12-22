@@ -3,16 +3,23 @@
     <EmptyLayout v-if="route.meta.localOnly" />
     <component :is="Component" v-else />
   </router-view>
+  <DesktopUpdatePrompt v-if="desktop" />
 </template>
 
 <script setup>
-import { watch } from 'vue'
+import { defineAsyncComponent, watch } from 'vue'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/composables/useCouchMode'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/stores/auth'
 import { catalogScope } from 'src/composables/useApiResponseCache'
 import { startMetadataSync } from 'src/services/localMetadata'
+
+const desktop = isDesktopApp()
+const DesktopUpdatePrompt = defineAsyncComponent(
+  () => import('src/components/DesktopUpdatePrompt.vue'),
+)
 
 // Keep one reader alive across setup, sign-in, offline, admin and playback routes.
 const route = useRoute()

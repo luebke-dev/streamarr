@@ -41,11 +41,7 @@ impl Slot {
             self.pad = None;
             self.last_scan = None;
         }
-        if self.pad.is_none()
-            && self
-                .last_scan
-                .map_or(true, |t| t.elapsed().as_millis() > 500)
-        {
+        if self.pad.is_none() && self.last_scan.is_none_or(|t| t.elapsed().as_millis() > 500) {
             self.last_scan = Some(std::time::Instant::now());
             if let Some(api) = self.api.as_ref() {
                 self.pad = (0..api.num_joysticks().unwrap_or_default())

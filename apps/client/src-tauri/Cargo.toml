@@ -8,7 +8,7 @@ version = "2026.12.0-beta.2"
 description = "One server. Endless entertainment."
 authors = ["Sebastian Lübke <streamarr@luebke.dev>"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.90"
 
 [lib]
 name = "streamarr_media_lib"
@@ -19,11 +19,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+minisign-verify = "0.2.5"
 libc = "0.2.191"
 uuid = { version = "1.29.3", features = ["v4"] }
 tauri = { version = "~2.12.0", features = ["tray-icon"] }
 tauri-plugin-opener = "~2.6.0"
 tauri-plugin-notification = "2"
+tauri-plugin-updater = { version = "2.13", default-features = false, features = ["native-tls", "system-proxy"] }
 # Deep links (`streamarr://…`) are how an OIDC login returns from the system browser: the
 # provider redirects to a URL the operating system hands back to the app. That is the only
 # way a native app receives a login from an external browser, and it is why the scheme has
@@ -173,6 +175,7 @@ path = "src/bin/game-live-check.rs"
 required-features = ["gamestream"]
 
 [dev-dependencies]
+tauri = { version = "~2.12.0", features = ["test"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

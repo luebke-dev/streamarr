@@ -411,14 +411,14 @@ impl VideoSurface {
                         format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
                     // glReadPixels starts at the bottom, PPM files at the top.
                     for row in pixels.chunks_exact(self.width as usize * 4).rev() {
-                        for pixel in row.chunks_exact(4) {
+                        for pixel in row.as_chunks::<4>().0 {
                             image.extend_from_slice(&pixel[..3]);
                         }
                     }
                     let _ = std::fs::write(path, image);
                 }
                 let mut channels = [false; 256];
-                for pixel in pixels.chunks_exact(4) {
+                for pixel in pixels.as_chunks::<4>().0 {
                     for byte in &pixel[..3] {
                         channels[*byte as usize] = true;
                     }

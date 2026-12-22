@@ -171,7 +171,7 @@ impl Probe {
                 .is_some_and(|t| now.duration_since(t) < Duration::from_secs(10))
             && self
                 .sent
-                .map_or(true, |t| now.duration_since(t) < Duration::from_millis(750))
+                .is_none_or(|t| now.duration_since(t) < Duration::from_millis(750))
     }
     pub fn frame(&mut self, now: Instant, pixels: [u8; 16 * 9 * 4]) {
         if !self.active(now) {
@@ -179,8 +179,10 @@ impl Probe {
         }
         if let Some(previous) = &self.previous {
             let changed = pixels
-                .chunks_exact(4)
-                .zip(previous.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(previous.as_chunks::<4>().0)
                 .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 14))
                 .count();
             if let Some(sent) = self.sent {

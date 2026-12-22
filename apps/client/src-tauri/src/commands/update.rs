@@ -1,363 +1,413 @@
-//! Update checks.
-//!
-//! This command reports whether an update is available. It does **not** install one: the
-//! download and the signature check belong to Tauri's updater plugin, and doing them here
-//! would mean a second code path whose verification could drift from the plugin's.
-//!
-//! # The endpoint is not the server
-//!
-//! A detail worth stating, because the intuitive assumption is the opposite: the update
-//! feed does **not** come from the Streamarr instance the user is logged into.
-//!
-//! The app is a client. `ProfileStore` holds a list of servers, each with its own
-//! `ServerAddress` (`apps/client/src-tauri/player/src/profile.rs`), and the active one says where *media
-//! and games* come from. The update endpoint, by contrast, is a static value compiled into
-//! the bundle, and it has to point somewhere that exists independently of any instance:
-//!
-//!   * A feed served by the instance would mean the operator of whatever server a user
-//!     typed in controls the code their machine runs. That is not a thing to build.
-//!   * There is no canonical instance for the app to ask. With two profiles, which one?
-//!   * Every self-hosted deployment would have to carry and maintain desktop bundles.
-//!
-//! Measured: the server does not even check the client's version (no `X-Client-Version`
-//! handling in `apps/server/src/streamarr`), so app and server versions are genuinely
-//! independent — both happen to read `2026.2.1`, but nothing couples them. An endpoint
-//! tied to the instance would invent a dependency that does not exist.
-//!
-//! The endpoint is therefore the project's release feed, configured in `tauri.conf.json`.
-//!
-//! # Why a check can also say "cannot"
-//!
-//! Three answers are possible and they must not be conflated: an update is available; there
-//! is none; or this build cannot check. The third is not an error to show — being offline
-//! is normal — but it *is* worth a log line, because "this build was never configured for
-//! updates" and "the feed is briefly unreachable" look identical from the outside and have
-//! nothing in common.
+//! Only the project release repository supplies desktop updates. No URLs, keys,
+//! packages or installer paths are accepted from the webview or a media server.
 
-use streamarr_desktop_player::updater::{
-    is_configured, Channel, CheckOutcome, Release, UpdateDecision, UpdatePolicy,
+use crate::AppState;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use streamarr_desktop_player::updater::{Channel, ServerVersions, UpdatePolicy, Version};
+use tauri::{
+    utils::{config::BundleType, platform::bundle_type},
+    AppHandle, State,
 };
+use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::Mutex;
 
-use crate::api::ApiError;
+const RELEASES: &str = "https://api.github.com/repos/luebke-dev/streamarr/releases?per_page=100";
+const DOWNLOADS: &str = "https://github.com/luebke-dev/streamarr/releases/download";
+const TARGETS: &str = include_str!("../../update-targets.json");
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// What the frontend receives.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UpdateCheck {
-    /// Whether this build can update itself at all.
-    pub configured: bool,
-    /// Whether the user should be told something.
-    pub user_visible: bool,
-    /// A released version to install, when there is one.
-    pub version: Option<String>,
-    /// A line for the log, always present.
-    pub detail: String,
+pub enum UpdateError {
+    Unsupported,
+    Offline,
+    RateLimit,
+    ServerPolicy,
+    InvalidRelease,
+    Verification,
+    Busy,
+    NotReady,
+    Install,
 }
 
-/// The channel this build follows.
-///
-/// Read from the build's own version unless the user has chosen otherwise: a build whose
-/// version carries a pre-release suffix is a beta build, and treating it as stable would
-/// strand it — it would never receive the next beta, and would wait for a stable release
-/// that may be weeks away.
-pub fn channel_for_version(version: &str) -> Channel {
-    let has_prerelease = version
-        .split_once(['-', '+'])
-        .map(|(_, suffix)| !suffix.to_ascii_lowercase().starts_with("release"))
-        .unwrap_or(false);
-    if has_prerelease {
-        Channel::Beta
-    } else {
-        Channel::Stable
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+}
+
+fn latest<'a>(policy: &UpdatePolicy, releases: &'a [GitHubRelease]) -> Option<&'a str> {
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let version = r.tag_name.strip_prefix('v')?;
+            if version.starts_with('v') {
+                return None;
+            }
+            let order = policy.eligible(version, r.prerelease)?;
+            // Ignore historical releases with no updater payload. This also keeps
+            // a partially published release from superseding a usable one.
+            r.assets
+                .iter()
+                .any(|a| a.name == "latest.json" && a.state == "uploaded")
+                .then_some((order, version))
+        })
+        .max_by_key(|(order, _)| *order)
+        .map(|(_, v)| v)
+}
+
+fn package(os: &str, arch: &str, bundle: Option<BundleType>) -> Result<&'static str, UpdateError> {
+    match (os, arch, bundle) {
+        ("linux", "x86_64", Some(BundleType::Deb)) => Ok("linux-x86_64-deb"),
+        ("linux", "x86_64", Some(BundleType::Rpm)) => Ok("linux-x86_64-rpm"),
+        ("linux", "x86_64", None) => Ok("linux-x86_64-portable"),
+        ("windows", "x86_64", Some(BundleType::Nsis)) => Ok("windows-x86_64-nsis"),
+        _ => Err(UpdateError::Unsupported),
     }
 }
 
-/// Decides what the endpoint's answer means for this build.
-///
-/// Pure, so the decision can be tested without a network — and so the reason for "no
-/// update" is available for the log rather than being inferred from silence.
-pub fn evaluate(
-    current_version: &str,
-    channel: Channel,
-    endpoint: Option<&str>,
-    pubkey: Option<&str>,
-    release: Option<&Release>,
-) -> CheckOutcome {
-    if !is_configured(endpoint, pubkey) {
-        return CheckOutcome::NotConfigured {
-            detail: match (endpoint, pubkey) {
-                (None | Some(""), _) => "kein Update-Endpunkt im Bundle hinterlegt".to_string(),
-                (_, None | Some("")) => "kein öffentlicher Signierschlüssel hinterlegt".to_string(),
-                _ => "der hinterlegte Signierschlüssel ist noch der Platzhalter".to_string(),
-            },
-        };
-    }
-
-    let Some(release) = release else {
-        // Configured, reachable, but the feed named no release. Not an error: a feed with
-        // no releases yet is exactly what a project looks like before its first one.
-        return CheckOutcome::Unavailable {
-            detail: "der Update-Feed nennt keine Version".to_string(),
-        };
-    };
-
-    match UpdatePolicy::new(current_version, channel).decide(release) {
-        UpdateDecision::Update { version } => CheckOutcome::Available { version },
-        UpdateDecision::NoUpdate { reason } => CheckOutcome::UpToDate { reason },
-    }
+fn asset_url(target: &str, version: &str) -> Result<String, UpdateError> {
+    let names: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(TARGETS).map_err(|_| UpdateError::InvalidRelease)?;
+    let file = names
+        .get(target)
+        .ok_or(UpdateError::Unsupported)?
+        .replace("{version}", version);
+    Ok(format!("{DOWNLOADS}/v{version}/{file}"))
 }
 
-/// Asks the release feed what the newest release is.
-///
-/// Kept separate from [`evaluate`] so the decision is testable without a network, and so a
-/// failure to reach the feed cannot be mistaken for "no update available".
-pub async fn fetch_release(endpoint: &str) -> Result<Option<Release>, ApiError> {
-    // Deliberately its own client, with no token and no profile: the update feed belongs to
-    // the project, not to whichever server the user happens to be logged into. Sending the
-    // user's credentials there would leak them to a third party, and applying the profile's
-    // `resolve_override` would be meaningless for a public host.
+async fn discover(policy: &UpdatePolicy) -> Result<Option<String>, UpdateError> {
     let response = reqwest::Client::builder()
         .https_only(true)
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("Streamarr-Desktop/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(CHECK_TIMEOUT)
+        .user_agent("Streamarr-Desktop-Updater")
         .build()
-        .map_err(|e| ApiError::Unexpected(e.to_string()))?
-        .get(endpoint)
-        .header("Accept", "application/json")
+        .map_err(|_| UpdateError::Offline)?
+        .get(RELEASES)
         .send()
         .await
-        .map_err(|e| ApiError::Unexpected(e.to_string()))?;
-
-    let status = response.status();
-    if !status.is_success() {
-        // A 404 is the normal answer for a project that has not published a release yet, so
-        // it is reported as "no release" rather than as a failure. Anything else is a real
-        // problem and travels as an error — the caller logs it either way.
-        if status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        return Err(ApiError::Unexpected(format!(
-            "Der Update-Feed antwortete mit HTTP {status}."
-        )));
+        .map_err(|_| UpdateError::Offline)?;
+    match response.status().as_u16() {
+        200 => {}
+        403 | 429 => return Err(UpdateError::RateLimit),
+        _ => return Err(UpdateError::Offline),
     }
-
-    let body = response
-        .text()
+    let list: Vec<GitHubRelease> = response
+        .json()
         .await
-        .map_err(|e| ApiError::Unexpected(e.to_string()))?;
-    Ok(parse_feed(&body))
+        .map_err(|_| UpdateError::InvalidRelease)?;
+    Ok(latest(policy, &list).map(str::to_owned))
 }
 
-/// Reads the release out of the feed's JSON.
-///
-/// Tolerant on purpose. The feed format is Tauri's, and the field carrying the channel is
-/// not part of it — a project that labels its releases does so in the version's suffix. So
-/// the version is taken from `version`, the channel is inferred from that version, and a
-/// feed the app cannot read yields `None` rather than an error, because the caller's answer
-/// to both is the same: no update.
-pub fn parse_feed(body: &str) -> Option<Release> {
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    let version = value.get("version")?.as_str()?.to_string();
-    if version.trim().is_empty() {
-        return None;
+// Keep only the verified installer for this process. No partially downloaded
+// file can survive a failed check or be swapped between approval and install.
+struct Prepared {
+    update: Update,
+    channel: Channel,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct DesktopUpdates(Mutex<Option<Prepared>>);
+
+fn validate_package(
+    target: &str,
+    version: &str,
+    offered: &str,
+    url: &str,
+) -> Result<(), UpdateError> {
+    if offered != version || url != asset_url(target, version)? {
+        return Err(UpdateError::InvalidRelease);
     }
-    Some(Release {
-        channel: Some(channel_for_version(&version).as_str().to_string()),
-        version,
-    })
+    Ok(())
 }
 
-/// Checks for an update and reports the outcome without installing anything.
+// Tauri checks the payload and signed version. Bind the authenticated filename
+// to this installation too, since different packages share a release version.
+fn verify_target(update: &Update) -> Result<(), UpdateError> {
+    let decoded = STANDARD
+        .decode(&update.signature)
+        .map_err(|_| UpdateError::Verification)?;
+    let signature = minisign_verify::Signature::decode(
+        std::str::from_utf8(&decoded).map_err(|_| UpdateError::Verification)?,
+    )
+    .map_err(|_| UpdateError::Verification)?;
+    let expected = update
+        .download_url
+        .path_segments()
+        .and_then(|mut parts| parts.next_back())
+        .ok_or(UpdateError::InvalidRelease)?;
+    let mut names = signature
+        .trusted_comment()
+        .split('\t')
+        .filter_map(|f| f.strip_prefix("file:"));
+    if names.next() != Some(expected) || names.next().is_some() {
+        return Err(UpdateError::Verification);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    version: Option<String>,
+    below_minimum: bool,
+}
+
+fn policy(
+    app: &AppHandle,
+    channel: Channel,
+    server: &ServerVersions,
+) -> Result<UpdatePolicy, UpdateError> {
+    UpdatePolicy::new(&app.package_info().version.to_string(), channel, server)
+        .ok_or(UpdateError::ServerPolicy)
+}
+
 #[tauri::command]
-pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, String> {
-    let current = app.package_info().version.to_string();
-
-    let config = app
-        .config()
-        .plugins
-        .0
-        .get("updater")
-        .cloned()
-        .unwrap_or_default();
-
-    let endpoint = config
-        .get("endpoints")
-        .and_then(|v| v.as_array())
-        .and_then(|v| v.first())
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let pubkey = config
-        .get("pubkey")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-
-    let channel = channel_for_version(&current);
-
-    let release = match endpoint.as_deref() {
-        Some(endpoint) if is_configured(endpoint.into(), pubkey.as_deref()) => {
-            fetch_release(endpoint).await.ok().flatten()
-        }
-        _ => None,
+pub async fn check_for_update(
+    app: AppHandle,
+    updates: State<'_, DesktopUpdates>,
+    channel: Channel,
+    server: ServerVersions,
+    progress: tauri::ipc::Channel<u8>,
+) -> Result<CheckResult, UpdateError> {
+    let mut pending = updates.0.try_lock().map_err(|_| UpdateError::Busy)?;
+    let target = package(std::env::consts::OS, std::env::consts::ARCH, bundle_type())?;
+    let policy = policy(&app, channel, &server)?;
+    let result = |version| CheckResult {
+        version,
+        below_minimum: policy.below_minimum(),
     };
-
-    let outcome = evaluate(
-        &current,
+    if !policy.can_upgrade() {
+        *pending = None;
+        return Ok(result(None));
+    }
+    if pending.as_ref().is_some_and(|p| p.channel != channel) {
+        *pending = None;
+    }
+    let Some(version) = discover(&policy).await? else {
+        *pending = None;
+        return Ok(result(None));
+    };
+    if pending
+        .as_ref()
+        .is_some_and(|p| p.update.version == version)
+    {
+        return Ok(result(Some(version)));
+    }
+    *pending = None;
+    let manifest = format!("{DOWNLOADS}/v{version}/latest.json")
+        .parse()
+        .map_err(|_| UpdateError::InvalidRelease)?;
+    let updater = app
+        .updater_builder()
+        .target(target)
+        .timeout(CHECK_TIMEOUT)
+        .configure_client(|c| c.https_only(true))
+        .endpoints(vec![manifest])
+        .and_then(|b| b.build())
+        .map_err(|_| UpdateError::InvalidRelease)?;
+    let mut update = updater
+        .check()
+        .await
+        .map_err(update_failure)?
+        .ok_or(UpdateError::InvalidRelease)?;
+    validate_package(
+        target,
+        &version,
+        &update.version,
+        update.download_url.as_str(),
+    )?;
+    update.timeout = Some(Duration::from_secs(600));
+    let mut received = 0u64;
+    let mut percent = 0;
+    let _ = progress.send(0);
+    // The plugin authenticates both the payload and its announced version
+    // before download() returns. Completion of the network transfer alone is insufficient.
+    let bytes = update
+        .download(
+            |size, total| {
+                received += size as u64;
+                if let Some(total) = total.filter(|n| *n > 0) {
+                    let next = (received.saturating_mul(100) / total).min(99) as u8;
+                    if next > percent {
+                        percent = next;
+                        let _ = progress.send(percent);
+                    }
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(update_failure)?;
+    verify_target(&update)?;
+    *pending = Some(Prepared {
+        update,
         channel,
-        endpoint.as_deref(),
-        pubkey.as_deref(),
-        release.as_ref(),
-    );
-
-    // Always logged, never thrown: "it says it is up to date" should be answerable from a
-    // log file rather than by guessing which of the three cases occurred.
-    log::info!("{}", outcome.describe());
-
-    Ok(UpdateCheck {
-        configured: outcome.is_configured(),
-        user_visible: outcome.is_user_visible(),
-        version: match &outcome {
-            CheckOutcome::Available { version } => Some(version.clone()),
-            _ => None,
-        },
-        detail: outcome.describe(),
-    })
+        bytes,
+    });
+    Ok(result(Some(version)))
 }
+
+fn update_failure(error: tauri_plugin_updater::Error) -> UpdateError {
+    use tauri_plugin_updater::Error;
+    match error {
+        Error::Reqwest(_) | Error::Network(_) | Error::ReleaseNotFound => UpdateError::Offline,
+        Error::Serialization(_) | Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
+            UpdateError::InvalidRelease
+        }
+        _ => UpdateError::Verification,
+    }
+}
+
+fn ready_for_install(state: &AppState) -> bool {
+    state.playback().summary().is_none() && !state.games().state().is_some_and(|s| !s.is_terminal())
+}
+
+#[tauri::command]
+pub async fn install_desktop_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    updates: State<'_, DesktopUpdates>,
+    channel: Channel,
+    server: ServerVersions,
+    version: String,
+) -> Result<(), UpdateError> {
+    let mut slot = updates.0.try_lock().map_err(|_| UpdateError::Busy)?;
+    if !ready_for_install(&state) {
+        return Err(UpdateError::Busy);
+    }
+    let policy = policy(&app, channel, &server)?;
+    if !Version::parse(&version).is_some_and(|version| policy.allows(version)) {
+        *slot = None;
+        return Err(UpdateError::ServerPolicy);
+    }
+    let prepared = slot
+        .take_if(|p| p.channel == channel && p.update.version == version)
+        .ok_or(UpdateError::NotReady)?;
+    let (result, prepared) = tauri::async_runtime::spawn_blocking(move || {
+        (prepared.update.install(&prepared.bytes), prepared)
+    })
+    .await
+    .map_err(|_| UpdateError::Install)?;
+    if result.is_err() {
+        *slot = Some(prepared);
+        return Err(UpdateError::Install);
+    }
+    app.request_restart();
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod integration;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    const REAL_KEY: &str = "RWQsomeBase64LookingPublicKey";
-    const ENDPOINT: &str = "https://example.test/latest.json";
+    fn server() -> ServerVersions {
+        ServerVersions {
+            minimum: "2026.12.0-beta.2".into(),
+            recommended: "2027.2.0".into(),
+        }
+    }
 
-    #[test]
-    fn a_release_build_follows_the_stable_channel() {
-        assert_eq!(channel_for_version("2026.2.1"), Channel::Stable);
-        assert_eq!(channel_for_version("v2026.2.1"), Channel::Stable);
-        // An explicit release marker is a release, not a pre-release.
-        assert_eq!(channel_for_version("2026.2.1-release"), Channel::Stable);
+    fn release(tag: &str) -> GitHubRelease {
+        serde_json::from_value(json!({
+            "tag_name": tag,
+            "prerelease": tag.contains("-beta."),
+            "draft": false,
+            "assets": [{"name": "latest.json", "state": "uploaded"}]
+        }))
+        .unwrap()
     }
 
     #[test]
-    fn a_beta_build_follows_the_beta_channel() {
-        // Otherwise a beta build waits for a stable release instead of receiving the next
-        // beta, which is the opposite of why anyone installs one.
-        assert_eq!(channel_for_version("2026.3.0-beta.1"), Channel::Beta);
-        assert_eq!(channel_for_version("2026.3.0-rc.2"), Channel::Beta);
+    fn channels_ignore_upload_order_and_preview_releases() {
+        let releases = [
+            release("v2026.12.0-beta.3"),
+            release("windows-preview-2027.1.1"),
+            release("v2027.1.0-beta.10"),
+            release("v2026.12.0"),
+            release("v2027.1.0-beta.2"),
+            release("v2026.10.0"),
+        ];
+        for (channel, wanted) in [
+            (Channel::Stable, "2026.12.0"),
+            (Channel::Beta, "2027.1.0-beta.10"),
+        ] {
+            let p = UpdatePolicy::new("2026.12.0-beta.2", channel, &server()).unwrap();
+            assert_eq!(latest(&p, &releases), Some(wanted));
+        }
     }
 
     #[test]
-    fn an_unconfigured_build_reports_that_plainly() {
-        let outcome = evaluate("2026.2.1", Channel::Stable, Some(ENDPOINT), None, None);
-        assert!(matches!(outcome, CheckOutcome::NotConfigured { .. }));
-        assert!(!outcome.is_configured());
-        assert!(!outcome.is_user_visible());
+    fn draft_partial_and_invalid_uploads_are_ignored() {
+        let p = UpdatePolicy::new("2026.12.0-beta.2", Channel::Beta, &server()).unwrap();
+        let mut releases = [
+            release("v2026.12.0-beta.3"),
+            release("v2026.12.0-beta.4"),
+            release("v2026.12.0-beta.5"),
+            release("v2026.12.0-beta.6"),
+            release("v2026.12.0-beta.7/../latest"),
+            release("vv2027.1.0"),
+            release("v2026.12.0-beta.2"),
+        ];
+        releases[0].draft = true;
+        releases[1].assets[0].state = "new".into();
+        releases[2].assets.clear();
+        releases[3].prerelease = false;
+        assert!(latest(&p, &releases).is_none());
     }
 
     #[test]
-    fn a_placeholder_key_counts_as_unconfigured() {
-        let outcome = evaluate(
-            "2026.2.1",
-            Channel::Stable,
-            Some(ENDPOINT),
-            Some(streamarr_desktop_player::updater::PUBKEY_PLACEHOLDER),
-            None,
-        );
-        assert!(!outcome.is_configured());
-    }
-
-    #[test]
-    fn a_configured_build_with_a_newer_release_offers_it() {
-        let release = Release {
-            version: "2026.3.0".to_string(),
-            channel: Some("stable".to_string()),
-        };
-        let outcome = evaluate(
-            "2026.2.1",
-            Channel::Stable,
-            Some(ENDPOINT),
-            Some(REAL_KEY),
-            Some(&release),
-        );
-        assert_eq!(
-            outcome,
-            CheckOutcome::Available {
-                version: "2026.3.0".to_string()
+    fn each_installer_must_match_the_selected_tag_package_and_repository() {
+        let version = "2026.12.0-beta.3";
+        for (os, bundle, suffix) in [
+            ("linux", Some(BundleType::Deb), ".deb"),
+            ("linux", Some(BundleType::Rpm), ".rpm"),
+            ("linux", None, "_linux-x86_64"),
+            ("windows", Some(BundleType::Nsis), ".exe"),
+        ] {
+            let target = package(os, "x86_64", bundle).unwrap();
+            let url = asset_url(target, version).unwrap();
+            assert!(url.ends_with(suffix));
+            validate_package(target, version, version, &url).unwrap();
+            for wrong in [
+                url.replace("github.com", "example.org"),
+                url.replace("https:", "http:"),
+                url.replace(version, "2026.11.0"),
+                format!("{url}.other"),
+            ] {
+                assert!(validate_package(target, version, version, &wrong).is_err());
             }
-        );
-        assert!(outcome.is_user_visible());
+            assert!(validate_package(target, version, "2026.11.0", &url).is_err());
+        }
+        assert!(package("linux", "aarch64", None).is_err());
+        assert!(package("windows", "x86_64", None).is_err());
+        assert!(package("linux", "x86_64", Some(BundleType::AppImage)).is_err());
     }
 
     #[test]
-    fn a_configured_build_up_to_date_explains_why() {
-        let release = Release {
-            version: "2026.2.1".to_string(),
-            channel: Some("stable".to_string()),
-        };
-        let outcome = evaluate(
-            "2026.2.1",
-            Channel::Stable,
-            Some(ENDPOINT),
-            Some(REAL_KEY),
-            Some(&release),
-        );
-        assert!(matches!(outcome, CheckOutcome::UpToDate { .. }));
-        assert!(!outcome.is_user_visible());
-        // The detail names the numbers, so a user asking "why does it say up to date" can
-        // be answered from a log.
-        assert!(outcome.describe().contains("2026.2.1"));
-    }
-
-    #[test]
-    fn a_feed_without_a_release_is_not_an_error() {
-        // A project before its first release.
-        let outcome = evaluate(
-            "2026.2.1",
-            Channel::Stable,
-            Some(ENDPOINT),
-            Some(REAL_KEY),
-            None,
-        );
-        assert!(matches!(outcome, CheckOutcome::Unavailable { .. }));
-        assert!(!outcome.is_user_visible());
-    }
-
-    #[test]
-    fn the_feed_version_is_read_and_its_channel_inferred() {
-        let release = parse_feed(r#"{"version":"2026.3.0","notes":"x","pub_date":"y"}"#)
-            .expect("a plain feed");
-        assert_eq!(release.version, "2026.3.0");
-        assert_eq!(release.channel.as_deref(), Some("stable"));
-
-        let beta = parse_feed(r#"{"version":"2026.3.0-beta.1"}"#).expect("a beta feed");
-        assert_eq!(beta.channel.as_deref(), Some("beta"));
-    }
-
-    #[test]
-    fn an_unreadable_feed_yields_nothing_rather_than_an_error() {
-        // The caller's answer to "unreadable" and "no update" is the same, and a feed the
-        // app cannot parse must not become an install.
-        assert!(parse_feed("not json").is_none());
-        assert!(parse_feed("{}").is_none());
-        assert!(parse_feed(r#"{"version":""}"#).is_none());
-        assert!(parse_feed(r#"{"version":42}"#).is_none());
-    }
-
-    #[test]
-    fn a_beta_release_is_never_offered_to_a_release_build() {
-        // The whole point of the channel, checked through this module's own entry point.
-        let release = Release {
-            version: "2026.3.0-beta.1".to_string(),
-            channel: Some("beta".to_string()),
-        };
-        let outcome = evaluate(
-            "2026.2.1",
-            Channel::Stable,
-            Some(ENDPOINT),
-            Some(REAL_KEY),
-            Some(&release),
-        );
-        assert!(!outcome.is_user_visible());
-        assert!(matches!(outcome, CheckOutcome::UpToDate { .. }));
+    fn production_requires_package_and_version_signatures() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let updater = &config["plugins"]["updater"];
+        assert_eq!(updater["requireSignedVersion"], true);
+        assert_eq!(updater["allowDowngrades"], false);
+        assert!(updater["pubkey"].as_str().unwrap().len() > 100);
     }
 }

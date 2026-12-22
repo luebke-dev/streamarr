@@ -1528,6 +1528,7 @@ export default {
 
   // Settings
   settings: {
+    updates: 'Desktop updates',
     homeHint: 'Choose the rows on your home screen and use the arrows to reorder them.',
     noHomeRows: 'No rows have been set up for your home screen yet.',
     myAccount: 'My account',
@@ -4979,6 +4980,42 @@ export default {
     loading: 'Measuring the layout…',
   },
 
+  desktopUpdates: {
+    required:
+      'This server needs a newer app. A compatible update is not yet available on this channel.',
+    disconnected: 'Connect to your Streamarr server to check for updates.',
+    minimum: 'Minimum required · {minimum}',
+    recommended: 'Recommended by the server · {recommended}',
+    serverPolicy: 'Your server has no valid version policy. Check that the server is up to date.',
+    installed: 'Installed version {version}',
+    channel: 'Update channel',
+    stable:
+      'Receive stable versions only. Switching from Beta keeps your current version until a newer stable release is available.',
+    beta: 'Receive preview releases as well. They may still have bugs.',
+    automatic: 'Automatically check for and download updates',
+    approval:
+      'Downloads are limited to compatible versions up to the server recommendation. Streamarr asks before installing and restarting.',
+    check: 'Check now',
+    idle: 'No check yet',
+    checking: 'Checking for updates…',
+    downloading: 'Downloading update… {percent}%',
+    current: 'No newer update is available on this channel for your server.',
+    ready: 'Version {version} is ready',
+    installing: 'Installing update…',
+    review: 'Review update',
+    confirm:
+      'Streamarr downloaded the update and verified its signature. Install it and restart Streamarr now?',
+    install: 'Install and restart',
+    later: 'Later',
+    busy: 'Updates will wait until playback or your game ends.',
+    unsupported: 'Automatic updates are unavailable for this installation.',
+    rateLimit: 'GitHub has reached its request limit. Try again later.',
+    verification: 'The update failed its signature check. Installation was blocked.',
+    invalidRelease:
+      'The update does not match your installation. Your current version is unchanged.',
+    error: 'The update service is unavailable. You can keep using your installed version.',
+    installFailed: 'Installation did not finish. Check system permissions and free disk space.',
+  },
   // Desktop app: send a diagnostic report (shell command `report_problem`)
   desktopReport: {
     title: 'Report a problem',

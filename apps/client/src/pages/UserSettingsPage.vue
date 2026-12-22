@@ -445,6 +445,7 @@
           <keep-alive>
             <HomeSection v-if="active === 'home'" />
           </keep-alive>
+          <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
           <q-card v-if="active === 'playback'" flat bordered class="q-mb-lg">
             <q-card-section>
@@ -493,6 +494,7 @@ import { isDesktopApp, reloadDesktopWindow } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 import FormBanner from 'src/components/FormBanner.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
+import DesktopUpdatesSection from 'src/components/user-settings/DesktopUpdatesSection.vue'
 import DevicesSection from 'src/components/user-settings/DevicesSection.vue'
 import SettingsHeading from 'src/components/user-settings/SettingsHeading.vue'
 import DesktopReportDialog from 'src/components/DesktopReportDialog.vue'
@@ -535,6 +537,7 @@ const groups = [
       { key: 'language', icon: 'mdi-translate' },
       { key: 'playback', icon: 'mdi-play-circle-outline' },
       { key: 'gaming', icon: 'mdi-controller' },
+      ...(isDesktop ? [{ key: 'updates', icon: 'mdi-update' }] : []),
     ],
   },
 ]

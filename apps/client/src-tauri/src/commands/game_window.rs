@@ -620,7 +620,7 @@ impl Window {
         if let Some(id) = self.menu_pad {
             if self
                 .menu_sample
-                .map_or(true, |t| t.elapsed() >= Duration::from_millis(32))
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(32))
             {
                 self.menu_sample = Some(Instant::now());
                 let pad = self
@@ -824,7 +824,7 @@ impl Window {
             if s.is_empty() || top + height > h {
                 return;
             }
-            if cache.get(index).map_or(true, |(t, _)| t != s) {
+            if cache.get(index).is_none_or(|(t, _)| t != s) {
                 let Some((bytes, tw, th)) = Self::render_text(s, false) else {
                     return;
                 };
