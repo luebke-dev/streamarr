@@ -50,11 +50,12 @@ async def physical_library(db_session, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "max_reads"), [(18, 3), (129, 4)])
 async def test_repeat_scan_batches_item_lookups_and_ignores_duplicate_discovery(
-    db_session, physical_library, tmp_path
+    db_session, physical_library, tmp_path, size, max_reads
 ):
     files = []
-    for index in range(18):
+    for index in range(size):
         path = tmp_path / f"Motion study {index}.mkv"
         path.write_bytes(b"example")
         files.append({"path": str(path), "title": path.stem})
@@ -73,11 +74,12 @@ async def test_repeat_scan_batches_item_lookups_and_ignores_duplicate_discovery(
     engine = db_session.get_bind()
     event.listen(engine, "before_cursor_execute", count_reads)
     try:
-        again = await LibraryScanner(db_session).reconcile(physical_library, files)
+        again = await LibraryScanner(db_session).reconcile(physical_library, snapshot)
     finally:
         event.remove(engine, "before_cursor_execute", count_reads)
     assert again.added == 0
-    assert len(reads) <= 3
+    assert again.skipped == 1
+    assert len(reads) <= max_reads
     assert await db_session.scalar(select(func.count(MediaFile.guid))) == len(files)
 
 

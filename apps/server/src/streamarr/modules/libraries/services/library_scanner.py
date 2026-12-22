@@ -178,7 +178,7 @@ class LibraryScanner:
         # Keep parent chains in the identity map only for this batch. File rows
         # can outnumber titles by orders of magnitude in a long-lived library.
         processed = set()
-        for batch in batched(entries, 256, strict=False):
+        for batch in batched(entries, 128, strict=False):
             matches = []
             for entry, file, resolved in batch:
                 # A double episode may deliberately point at one physical file.
