@@ -40,6 +40,21 @@ The image workflow builds a candidate for each component on GHCR. Both installat
 - **dev** follows tested pushes to main. The old `main` alias remains available for existing deployments.
 - A full version selects one release. `sha-<commit>` identifies a source revision. Use a digest to pin exact image content.
 
+### Image signatures
+
+The trusted publish job checks each candidate against the digest emitted by the build. After installation and upgrade tests pass, it signs the six Streamarr manifests with Cosign. It verifies the GitHub Actions identity, issuer and source commit before updating any channel. The production Compose and runner assets refer to these manifests by digest. A local Docker Compose pull enforces the digest. Checking the signing identity separately requires Cosign.
+
+For a new preview snapshot, start from a clean checkout, use the full commit ID of a successful `main` image build and run the following from the repository root with Docker Buildx and Cosign installed.
+
+```bash
+python3 tools/release/images.py --preview "$revision"
+git diff -- deployment/docker/docker-compose.yml deployment/docker/runner.yaml deployment/helm/streamarr/values.yaml
+bash tests/installation/test-installer.sh
+bash tests/installation/test-helm.sh
+```
+
+The helper checks all six signatures against the image workflow on `refs/heads/main` before writing any file. Review and commit the updated pins together. Changing the installer defaults does not create a release or move the beta channel.
+
 GitHub creates release notes from changes and attaches the production Compose file, environment example, maintenance script, GPU probe and transcoding override. Betas are marked as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
 
 ## Upgrade notes and migrations

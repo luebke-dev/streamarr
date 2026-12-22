@@ -28,7 +28,7 @@ cmp "$tmp/runner-gaming.yaml" "$SCRIPT_DIR/docker/runner-gaming.yaml"
 [ "$(grep -c '^[A-Z_]*=' "$SCRIPT_DIR/docker/.env.example")" = 4 ]
 test ! -f .env
 docker compose config --format json | python3 -c '
-import json,sys
+import json,re,sys
 services=json.load(sys.stdin)["services"]
 assert set(services)=={"init","migrate","frontend","backend","worker","scheduler","db","redis",
                        "lightrays","link-gateway","torrent-downloader","usenet-downloader"}
@@ -41,9 +41,13 @@ for name,svc in services.items():
         assert svc["healthcheck"],name
     if name != "frontend":
         assert not svc.get("ports"),name
-for name in ("backend", "frontend", "worker", "scheduler", "migrate"):
-    assert services[name]["image"].endswith(":main"), name
-assert services["lightrays"]["image"].endswith(":main")
+revisions = set()
+for name in ("backend", "frontend", "worker", "scheduler", "migrate", "init", "lightrays", "torrent-downloader", "usenet-downloader"):
+    match = re.fullmatch(r".+:sha-([0-9a-f]{40})@sha256:[0-9a-f]{64}", services[name]["image"])
+    assert match, name
+    revisions.add(match[1])
+assert len(revisions) == 1, revisions
+assert all(re.search(r"@sha256:[0-9a-f]{64}$", svc["image"]) for svc in services.values())
 assert services["backend"]["environment"]["LIGHTRAYS_URL"]=="http://lightrays:8009"
 assert services["lightrays"]["environment"]["LIGHTRAYS_GAME_CONTAINERS"]=="0"
 assert services["lightrays"]["environment"]["LIGHTRAYS_MEDIA_ENABLED"]=="1"
@@ -68,9 +72,8 @@ assert services["frontend"]["depends_on"]["backend"]["condition"]=="service_heal
 IMAGE_TAG=beta docker compose --profile "*" config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-for name in ("backend","migrate","frontend","lightrays","worker","scheduler","torrent-downloader","usenet-downloader"):
+for name in ("backend","migrate","init","frontend","lightrays","worker","scheduler","torrent-downloader","usenet-downloader"):
     assert services[name]["image"].endswith(":beta"),name
-assert services["lightrays"]["image"].endswith(":beta")
 '
 write_env_file
 test "$(wc -l <.env)" = 3

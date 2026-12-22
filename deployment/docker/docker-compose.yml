@@ -1,6 +1,6 @@
 # Streamarr single-host deployment. Docker Compose >= 2.24.
 # Run in a dedicated directory. Keep data/secrets with your database backup.
-x-backend-image: &backend-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-main}
+x-backend-image: &backend-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:0d001ef0887f0eb511afaa44da5108a80304924bbdf5d545e548217b3f58429e}
 x-ready: &ready
   condition: service_completed_successfully
 x-check: &check
@@ -211,7 +211,7 @@ services:
     healthcheck: *queue-check
 
   frontend:
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-frontend:${IMAGE_TAG:-main}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-frontend:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:64eec2417352592c9c7892246442342ed8612932ee44633b65bebf64595fd201}
     restart: unless-stopped
     depends_on:
       backend:
@@ -260,7 +260,7 @@ services:
         fi
         export LIGHTRAYS_JWT_SECRET="$$(cat /keys/LIGHTRAYS_JWT_SECRET)"
         exec /entrypoint.sh
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-main}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:b55aabace86d5b12541b4fdbb7565f227321b165deb0b456b74abf642c5019cf}
     restart: unless-stopped
     environment:
       LIGHTRAYS_API_PORT: "8009"
@@ -304,7 +304,7 @@ services:
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec torrent-downloader']
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-torrent:${IMAGE_TAG:-main}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-torrent:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:5c0f6bd00d8d54151aa12750d3649bda553679e69677318d17220ae6f1aaee71}
     restart: unless-stopped
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/torrent
@@ -323,7 +323,7 @@ services:
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec usenet-downloader']
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-main}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:009df7cc5d1df9d62fecd00ee3ad9b34a3830edaf7af358b52fe187519231602}
     restart: unless-stopped
     # Keep downloaded files accessible to both the importer and Lightrays.
     user: "${MEDIA_UID:-1001}:${MEDIA_GID:-1001}"

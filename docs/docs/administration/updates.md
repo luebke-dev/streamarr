@@ -8,13 +8,15 @@ For a fresh server, follow [Install the server](../getting-started/installation.
 
 ## Update with Docker Compose
 
-During the preview, leaving `IMAGE_TAG` unset selects the `main` build. Set one value in `.env` to select the same channel for all Streamarr containers.
+With `IMAGE_TAG` unset, the current preview Compose file fixes the exact Streamarr images by digest. A pull uses those same images until you update the file. To upgrade a pinned installation, back up first, download the new Compose file alongside the existing one and review your local changes before replacing it. Keep the matching runner file if you use extra hosts.
+
+Setting `IMAGE_TAG` in `.env` overrides these pins for every Streamarr service. Choose a channel only if you want to follow its updates on each pull. Third-party images keep their own pins.
 
 | IMAGE_TAG | Updates |
 | --- | --- |
 | `stable` | Monthly releases and fixes once published. `latest` is an alias. |
 | `beta` | Previews followed by the final release. |
-| `main` or `dev` | Tested development builds. The preview defaults to `main`. |
+| `main` or `dev` | Tested development builds on the main branch. |
 | `2026.12` | Only stable fixes for December 2026. |
 | `2026.12.1` | One specific release. |
 
@@ -23,6 +25,7 @@ The version numbers are examples. Check [published releases](https://github.com/
 ```bash
 curl -fsSLo manage.sh https://streamarr.luebke.dev/manage.sh
 bash manage.sh backup
+# For pinned deployments, replace the reviewed Compose file here.
 bash manage.sh update
 ```
 

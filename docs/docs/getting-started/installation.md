@@ -8,7 +8,7 @@ search:
 
 Choosing a machine or checking an existing NAS? See the [hardware guide](hardware.md) for CPU, memory, graphics, storage and network recommendations.
 
-The commands below track the `main` image channel. For a public beta, download the matching Compose file and set the image version as described below. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
+The preview Compose file pins each image by digest. Downloading that file selects a tested build. To install a published beta, use the matching release files below. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
 
 ## Docker Compose
 
@@ -39,6 +39,8 @@ curl -fsSLo compose.yaml "https://github.com/luebke-dev/streamarr/releases/downl
 
 See [Android](../user-guide/android.md) for the two APK variants and [Desktop](../user-guide/desktop.md#installation) for the Linux and Windows clients. Removing an app can delete its offline files.
 
+This example sets `IMAGE_TAG` explicitly for the older `2026.12.0-beta.2` stack. For releases that include image digests, leave it unset to preserve those pins.
+
 The four included services below describe the current preview. Older releases, including `2026.12.0-beta.2`, still use the matching release's Compose profiles.
 
 ## First run
@@ -56,7 +58,7 @@ The current preview runs without a `.env` file. To override a default, put the s
 | Setting | Default | When to change it |
 | --- | --- | --- |
 | `DATA_DIR` | `./data` | Select the storage directory before first start. Use its absolute path for game containers. Changing the directory selects a different database and keys. |
-| `IMAGE_TAG` | `main` | Pin the Streamarr version or choose an update channel. |
+| `IMAGE_TAG` | Unset | Override the pinned Streamarr images with a version or [update channel](../administration/updates.md). |
 | `FRONTEND_BIND` | `127.0.0.1` | Bind the web port to a specific LAN address for other devices. |
 | `FRONTEND_PORT` | `3000` | Choose a free web port on the host. |
 

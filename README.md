@@ -24,7 +24,7 @@ Bring **movies, TV series, music, games, books and audiobooks** together on your
 
 ## Get started
 
-For the current preview on Linux with Docker Compose 2.24 or newer, run
+The preview Compose file pins a tested build by image digest. See [updates and recovery](https://streamarr.luebke.dev/administration/updates/) before upgrading. For a fresh install on Linux with Docker Compose 2.24 or newer, run
 
 ```bash
 mkdir streamarr && cd streamarr

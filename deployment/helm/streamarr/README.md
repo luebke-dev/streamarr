@@ -36,6 +36,8 @@ Back up the database and application keys before upgrading. An application rollb
 | `downloaders.torrent.image` | `ghcr.io/luebke-dev/streamarr-torrent` |
 | `downloaders.usenet.image` | `ghcr.io/luebke-dev/streamarr-usenet` |
 
+The bundled Streamarr image tags include verified digests for a single preview build. To keep the same build in another registry, mirror the manifests with their original digests. Overriding a tag replaces its pin.
+
 Each image is an object with `repository` and `tag` fields. An image-specific `registry` takes precedence over `global.imageRegistry`. A global prefix also affects infrastructure images, including PostgreSQL, Redis and nginx. Inspect the final image paths.
 
 ## Database and credentials
