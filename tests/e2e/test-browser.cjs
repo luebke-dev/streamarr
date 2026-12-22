@@ -25,18 +25,24 @@ async function checkIndexer(page) {
 async function checkRuntimeConfiguration(page) {
   const provider = base + '/api/downloaders/internal/usenet'
   const open = async () => {
-    const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'GET')
     await page.goto(base + '/admin/downloaders')
+    const list = page.locator('.downloaders .clients')
+    const access = list.locator('.provider-toggle')
+    await access.waitFor()
+    assert.equal(await list.count(), 1)
+    assert.equal(await list.locator('.service-entry').count(), 2)
+    assert.equal(await list.locator('input[type=password]').count(), 0)
+    const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'GET')
+    await access.click()
     const result = await response
     assert.equal(result.status(), 200)
-    const panel = page.locator('.internal-downloaders .provider')
-    await panel.locator('.q-item').first().click()
-    await panel.locator('form .q-expansion-item .q-item').click()
-    return panel.locator('form')
+    const form = list.locator('#nntp-provider form')
+    await form.locator('.q-expansion-item .q-item').click()
+    return form
   }
   const save = async form => {
     const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'PUT')
-    await form.getByRole('button').last().click()
+    await form.locator('button[type=submit]').click()
     const result = await response
     assert.equal(result.status(), 200)
     const body = await result.json()
@@ -49,7 +55,8 @@ async function checkRuntimeConfiguration(page) {
   await form.locator('input[type=password]').fill(randomBytes(18).toString('hex'))
   await form.locator('.q-expansion-item input[type=number]').first().fill('3')
   await form.locator('.q-expansion-item input[type=number]').last().fill('2')
-  await form.locator('.q-expansion-item .q-toggle').click()
+  const unpack = form.locator('.q-expansion-item .q-toggle')
+  if ((await unpack.getAttribute('aria-checked')) !== 'true') await unpack.click()
   const configured = await save(form)
   assert.equal(configured.direct_unpack, true)
   assert.equal(configured.max_concurrent_jobs, 2)
