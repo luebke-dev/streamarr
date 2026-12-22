@@ -1,8 +1,8 @@
 /**
  * Codec capability detection — which decoder is asked, and why that matters.
  *
- * On the desktop the webview does not decode anything: mpv does, in its own process
- * (ADR 001). Probing `navigator.mediaCapabilities` there answers a question about a
+ * On desktop, mpv decodes the video.
+ * Probing `navigator.mediaCapabilities` there answers a question about a
  * decoder that never runs, and it answers it wrongly — the webview's HDR verdict reflects
  * WebKitGTK, not the machine.
  *

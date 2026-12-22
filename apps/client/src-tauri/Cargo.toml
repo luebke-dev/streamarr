@@ -52,7 +52,7 @@ tauri-plugin-log = "2"
 
 # The shell-independent core: profiles, session state, capabilities, wire contract.
 # Everything decision-shaped lives there and is tested without a GUI; this crate
-# only supplies the transport and the window (ADR 001).
+# only supplies the transport and the window.
 streamarr-desktop-player = { path = "player" }
 
 # Use the system trust store for private CAs and support split-DNS overrides.
@@ -96,7 +96,7 @@ thiserror = "2.0.21"
 # keyutils backend: keyutils is kernel keyrings, which do not survive a reboot -
 # useless for a seven-day refresh token. The `crypto-rust` variant avoids pulling in
 # a C crypto dependency, so a source build needs no extra system packages.
-# ADR 003: the video surface. libmpv draws through an EGL context on the Wayland display
+# libmpv draws through an EGL context on the Wayland display
 # the app already uses, into a subsurface below the webview. All five are optional so a
 # default build stays free of them; `libmpv` turns them on together.
 raw-window-handle = { version = "0.6.2", optional = true }

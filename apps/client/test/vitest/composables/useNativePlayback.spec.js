@@ -246,7 +246,7 @@ describe('applyVideoBackdrop', () => {
   })
 
   it('lets the picture through while a video plays', () => {
-    // The shell renders into a subsurface *below* the webview (ADR 003); without this class the
+    // The shell renders into a subsurface *below* the webview; without this class the
     // page would cover the picture, and the symptom would look like playback failing.
     applyVideoBackdrop(true)
 
@@ -293,21 +293,28 @@ describe('desktop transcode timeline', () => {
     const scope = effectScope()
     const playback = scope.run(() => useNativePlayback())
     invoke.mockImplementation(async (command, args) => {
-      if (command === 'play_media') return {
-        item_guid: args.itemGuid,
-        is_transcode: true,
-        stream_offset: args.startOverride,
-      }
+      if (command === 'play_media')
+        return {
+          item_guid: args.itemGuid,
+          is_transcode: true,
+          stream_offset: args.startOverride,
+        }
     })
     await playback.start('episode', 450)
     playback.state.value.position = 470
     await playback.seek(-10, true)
     expect(invoke).toHaveBeenLastCalledWith('player_seek', { seconds: -10, relative: true })
     await playback.seek(120)
-    expect(invoke).toHaveBeenLastCalledWith('play_media', { itemGuid: 'episode', startOverride: 120 })
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: 120,
+    })
     playback.state.value.position = 121
     await playback.seek(900)
-    expect(invoke).toHaveBeenLastCalledWith('play_media', { itemGuid: 'episode', startOverride: 900 })
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: 900,
+    })
     scope.stop()
   })
 })
@@ -316,15 +323,20 @@ it('retains the chosen desktop quality across a transcode seek, and can revert t
   const scope = effectScope()
   const playback = scope.run(() => useNativePlayback())
   invoke.mockImplementation(async (command, args) => {
-    if (command === 'play_media') return {
-      item_guid: args.itemGuid, is_transcode: true, stream_offset: args.startOverride,
-    }
+    if (command === 'play_media')
+      return {
+        item_guid: args.itemGuid,
+        is_transcode: true,
+        stream_offset: args.startOverride,
+      }
   })
   await playback.start('episode', 0)
   await playback.restartAt(45, 720)
   await playback.seek(450)
   expect(invoke).toHaveBeenLastCalledWith('play_media', {
-    itemGuid: 'episode', startOverride: 450, qualityHeight: 720,
+    itemGuid: 'episode',
+    startOverride: 450,
+    qualityHeight: 720,
   })
   await playback.restartAt(450, null)
   expect(invoke).toHaveBeenLastCalledWith('play_media', { itemGuid: 'episode', startOverride: 450 })
@@ -336,28 +348,37 @@ it('waits for the old transcode slot before starting a replacement and releases 
   const releaseSession = vi.fn().mockResolvedValue(undefined)
   const playback = scope.run(() => useNativePlayback({ releaseSession }))
   invoke.mockImplementation(async (command, args) => {
-    if (command === 'play_media') return {
-      item_guid: args.itemGuid, is_transcode: true, stream_offset: args.startOverride,
-      session_id: String(args.startOverride), play_token: 'session-token',
-    }
+    if (command === 'play_media')
+      return {
+        item_guid: args.itemGuid,
+        is_transcode: true,
+        stream_offset: args.startOverride,
+        session_id: String(args.startOverride),
+        play_token: 'session-token',
+      }
   })
   await playback.start('episode', 0)
   await playback.seek(450)
   expect(releaseSession).toHaveBeenCalledWith('0', 'session-token')
-  expect(releaseSession.mock.invocationCallOrder[0]).toBeLessThan(invoke.mock.invocationCallOrder.at(-1))
+  expect(releaseSession.mock.invocationCallOrder[0]).toBeLessThan(
+    invoke.mock.invocationCallOrder.at(-1),
+  )
   await Promise.all([playback.stop(), playback.stop()])
   expect(releaseSession).toHaveBeenCalledTimes(2)
   expect(releaseSession).toHaveBeenLastCalledWith('450', 'session-token')
   scope.stop()
 })
 
-it.each(['searching', 'downloading', 'request', 'error'])('does not start mpv progress for %s', async (status) => {
-  const scope = effectScope()
-  const playback = scope.run(() => useNativePlayback())
-  const response = { play_action: { status } }
-  invoke.mockResolvedValue(response)
-  expect(await playback.start('episode')).toEqual(response)
-  expect(playback.state.value.active).toBe(false)
-  expect(playback.summary.value).toBeNull()
-  scope.stop()
-})
+it.each(['searching', 'downloading', 'request', 'error'])(
+  'does not start mpv progress for %s',
+  async (status) => {
+    const scope = effectScope()
+    const playback = scope.run(() => useNativePlayback())
+    const response = { play_action: { status } }
+    invoke.mockResolvedValue(response)
+    expect(await playback.start('episode')).toEqual(response)
+    expect(playback.state.value.active).toBe(false)
+    expect(playback.summary.value).toBeNull()
+    scope.stop()
+  },
+)

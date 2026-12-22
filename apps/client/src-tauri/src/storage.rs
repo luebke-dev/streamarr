@@ -2,7 +2,7 @@
 //!
 //! This is the platform-facing half of the profile and session modules. The core
 //! crate decides *what* a profile is and *when* a refresh is due; it deliberately
-//! refuses to guess platform directories (ADR 001), so the shell resolves them here
+//! refuses to guess platform directories, so the shell resolves them here
 //! and hands the root in.
 //!
 //! # Why tokens go to the keyring and profiles to disk

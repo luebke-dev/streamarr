@@ -2,7 +2,7 @@
  * The native game path — and the rule it exists to keep.
  *
  * The plan's architecture rule is categorical: *the webview is UI chrome, and
- * every video output — media and games — happens natively* (ADR 001). The web
+ * every video output — media and games — happens natively*. The web
  * client plays games by attaching a WebRTC stream to a `<video>` element, so on
  * the desktop that would mean WebKitGTK decoding the game inside the webview.
  *

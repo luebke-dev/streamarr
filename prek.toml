@@ -110,7 +110,7 @@ id = "internal-notes"
 name = "Keep internal working notes out of Git"
 language = "fail"
 entry = "Keep internal reviews local. Remove the listed files from the Git index."
-files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|apps/server/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
+files = '(?i)^([.]local-notes/|docs/plans/|apps/server/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
 stages = ["pre-commit"]
 
 [[repos.hooks]]

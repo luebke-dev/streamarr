@@ -57,7 +57,7 @@ export function useGameLaunch({
 
   // The desktop plays games through the shell, not through a `<video>` element:
   // the plan's architecture rule is that every video output is native, and the
-  // webview is UI chrome (ADR 001). The two paths share the platform picker and
+  // webview is UI chrome. The two paths share the platform picker and
   // the status handling; only the player differs.
   const qualityScope = (id) => gameQualityKey(userId(), id)
   const native = useNativeGameStream({

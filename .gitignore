@@ -70,9 +70,8 @@ docker-compose.override.yml
 compose.override.yaml
 compose.override.yml
 
-# Private experiments and working plans. Keep architecture decisions public.
-/docs/plans/*
-!/docs/plans/adr-*.md
+# Private experiments and planning material stay local.
+/docs/plans/
 /apps/server/SEARCH_BACKEND_EVALUATION.md
 
 

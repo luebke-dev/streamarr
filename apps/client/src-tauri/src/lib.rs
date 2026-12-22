@@ -9,7 +9,7 @@
 //!
 //! What this crate deliberately does **not** contain is any playback logic. The
 //! player core lives in `apps/client/src-tauri/player`, is shell-independent and is tested without
-//! a GUI (ADR 001). Everything decision-shaped — when a token is refreshed, whether a
+//! a GUI. Everything decision-shaped — when a token is refreshed, whether a
 //! file direct-plays, what the wire messages look like — is decided there and merely
 //! carried out here.
 
@@ -167,7 +167,7 @@ pub static EARLY_LIBMPV: std::sync::OnceLock<
 
 pub fn run() {
     // libmpv must be created before GTK is initialised: after `gtk_init` the same call returns
-    // NULL (measured, see ADR 003). This is the only place in the app where that order can be
+    // NULL. This is the only place in the app where that order can be
     // guaranteed, so the handle is made here and handed on.
     #[cfg(feature = "libmpv")]
     match streamarr_desktop_player::libmpv::Libmpv::create() {

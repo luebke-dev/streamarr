@@ -1,8 +1,6 @@
 //! The video surface: libmpv's renderer drawing into a Wayland subsurface of our own window.
 //!
-//! This is the production form of spike 05 (see `docs/plans/adr-003-libmpv.md`). Everything
-//! here was measured before it was written; the five constraints that came out of the spike
-//! are not preferences but preconditions:
+//! Rendering requires the following initialization and window ordering.
 //!
 //! 1. The libmpv handle must be created **before** GTK is initialised —
 //!    [`streamarr_desktop_player::libmpv::Libmpv::create`] returns an error naming that cause.

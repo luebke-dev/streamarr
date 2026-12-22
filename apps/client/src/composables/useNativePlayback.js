@@ -2,7 +2,7 @@
  * Native playback, on whichever shell provides it.
  *
  * The video is decoded by a native player next to the webview, never by a `<video>`
- * element (ADR 001: the webview is UI chrome only). What differs between shells is *who
+ * element. What differs between shells is *who
  * resolves the stream*: the desktop shell asks the play endpoint itself, Android is handed
  * a URL the page already resolved. That difference is declared by the adapter as
  * `negotiation` and branched on here — the state machine, the progress reporting and the
@@ -36,7 +36,7 @@ import { logger } from 'src/utils/logger'
 /**
  * Lets the native picture through while it plays.
  *
- * The shell renders into a Wayland subsurface *below* the webview (ADR 003), so the page is
+ * The shell renders into a Wayland subsurface *below* the webview, so the page is
  * transparent only while something is actually being drawn underneath. Toggled from the
  * playback state rather than from a page lifecycle, because the picture outlives a route change
  * and must not linger after it ends.
@@ -151,7 +151,15 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty, onBack, onAction, gameOverlay = false } = {}) {
+export function useNativePlayback({
+  releaseSession,
+  onProgress,
+  onSeek,
+  onParty,
+  onBack,
+  onAction,
+  gameOverlay = false,
+} = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
@@ -186,9 +194,13 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
       return
     }
     if (name === 'player:seek') {
-      if (state.value.active && payload?.itemGuid === state.value.itemGuid &&
-          Number.isFinite(payload.seconds) && payload.seconds >= 0) {
-        if (typeof payload.paused === "boolean") onSeek?.(payload.seconds, payload.paused)
+      if (
+        state.value.active &&
+        payload?.itemGuid === state.value.itemGuid &&
+        Number.isFinite(payload.seconds) &&
+        payload.seconds >= 0
+      ) {
+        if (typeof payload.paused === 'boolean') onSeek?.(payload.seconds, payload.paused)
         else onSeek?.(payload.seconds)
       }
       return
@@ -266,16 +278,23 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
     await subscribe()
     // A failed negotiation has no mpv time-pos yet. Keep the requested
     // timestamp through all retries instead of reporting a return to zero.
-    state.value = { ...initialPlayerState(), active: true, itemGuid,
-      position: startOverride ?? 0, startPosition: startOverride ?? 0 }
+    state.value = {
+      ...initialPlayerState(),
+      active: true,
+      itemGuid,
+      position: startOverride ?? 0,
+      startPosition: startOverride ?? 0,
+    }
     summary.value = null
     lastReported = 0
     try {
-      const result = offlineKey ? await requirePlayer().offline(itemGuid,offlineKey,startOverride) : gameOverlay
-        ? await requirePlayer().start(itemGuid, startOverride, true)
-        : height
-          ? await requirePlayer().start(itemGuid, startOverride, false, height)
-          : await requirePlayer().start(itemGuid, startOverride)
+      const result = offlineKey
+        ? await requirePlayer().offline(itemGuid, offlineKey, startOverride)
+        : gameOverlay
+          ? await requirePlayer().start(itemGuid, startOverride, true)
+          : height
+            ? await requirePlayer().start(itemGuid, startOverride, false, height)
+            : await requirePlayer().start(itemGuid, startOverride)
       if (result?.play_action) {
         state.value = { ...state.value, active: false }
         return result
@@ -342,7 +361,9 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
           if (summary.value === plan) summary.value = null
         }
       }
-    })().finally(() => { stopping = null })
+    })().finally(() => {
+      stopping = null
+    })
     return stopping
   }
 
@@ -372,8 +393,12 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
     const target = Math.max(0, relative ? state.value.position + seconds : seconds)
     // A resumed HLS playlist contains no earlier segments. For long jumps
     // forward, avoid waiting for all intermediate segments to be encoded.
-    if (!gameOverlay && plan?.is_transcode && Number.isFinite(plan.stream_offset) &&
-        (target < plan.stream_offset || target > state.value.position + 60)) {
+    if (
+      !gameOverlay &&
+      plan?.is_transcode &&
+      Number.isFinite(plan.stream_offset) &&
+      (target < plan.stream_offset || target > state.value.position + 60)
+    ) {
       return restartAt(target)
     }
     await requirePlayer().seek(seconds, relative)

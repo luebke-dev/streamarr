@@ -47,8 +47,8 @@ export async function detectCodecCapabilities() {
     return cachedCodecCapabilities
   }
 
-  // On the desktop the browser does not decode anything: mpv does, in its own process
-  // (ADR 001). Probing `navigator.mediaCapabilities` there answers a question about a
+  // On desktop, mpv decodes the video.
+  // Probing `navigator.mediaCapabilities` there answers a question about a
   // decoder that is never used — and it answers it *wrong*: the webview's HDR answer
   // reflects WebKitGTK's capabilities, not the machine's. So the shell is asked instead,
   // and it reports what it measured (task 2.2/2.9). The browser path below stays for the
@@ -526,7 +526,7 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
 }
 
 export async function getMediaStreams(contentId, sourceId) {
-  const params=sourceId?{media_source_id:sourceId}:undefined
+  const params = sourceId ? { media_source_id: sourceId } : undefined
   return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000, params })).data
 }
 

@@ -1,9 +1,8 @@
 //! Native media and game-streaming core for the Streamarr desktop app.
 //!
 //! This crate is intentionally shell-agnostic: it must not depend on Tauri,
-//! GTK, Electron or any other UI toolkit. A shell (see
-//! `docs/plans/adr-001-desktop-shell.md`) owns the window and the web UI; this
-//! crate owns the native playback paths behind a narrow command surface.
+//! GTK, Electron or any other UI toolkit. The shell owns the window and web UI.
+//! This crate exposes native playback through a small command interface.
 //!
 //! Two playback paths exist, mirroring the two references chosen for the
 //! desktop app:

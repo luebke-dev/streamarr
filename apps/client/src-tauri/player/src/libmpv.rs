@@ -1,11 +1,8 @@
 //! The option surface for libmpv, derived from the arguments the process path uses.
 //!
-//! ADR 003 replaces the separate mpv process with libmpv in the app process. The
-//! interesting part for the options is that **nothing has to be decided twice**: mpv reads
-//! the same options whether they arrive as `--name=value` on a command line or through
-//! `mpv_set_option_string`. So this module translates [`PlayerOptions::to_args`] instead of
-//! duplicating it, and the existing tests for the argument list keep guarding the option
-//! set for both transports.
+//! Embedded playback runs libmpv in the app process. The command line and
+//! `mpv_set_option_string` accept the same options. Both paths use
+//! [`PlayerOptions::to_args`] and share its tests.
 //!
 //! [`PlayerOptions::to_args`]: crate::mpv::PlayerOptions::to_args
 //!
@@ -18,8 +15,7 @@
 //!   cannot position its own window, so the app hid the UI and went fullscreen (spike 0.2).
 //!   With libmpv the picture is a subsurface *inside* the app window, so fullscreen is a
 //!   decision of the shell's window, not an option of the player.
-//! * `vo` is forced to `libmpv`, because that is the whole point of ADR 003: the render API
-//!   is the output. `gpu-next` cannot be selected — there is no window for it to draw in.
+//! * `vo` is fixed to `libmpv` because the render API supplies the output surface.
 
 use crate::mpv::PlayerOptions;
 
@@ -165,7 +161,7 @@ mod tests {
 /// always compiled, the handle needs a system library at link time.
 ///
 /// One measured constraint shapes this API — `mpv_create` returns NULL **after** GTK is
-/// initialised (see `docs/plans/adr-003-libmpv.md`). A handle created before that keeps
+/// initialised. A handle created before that keeps
 /// working, so the shell must call [`Libmpv::create`] in `run()`, before `tauri::Builder`,
 /// and hand the handle on. Nothing in this type can enforce that order, which is why it is
 /// written down here and in the ADR.
@@ -253,7 +249,7 @@ mod handle {
             if handle.is_null() {
                 return Err(LibmpvError {
                     call: "mpv_create",
-                    message: "lieferte NULL — läuft GTK schon? (siehe ADR 003)".to_string(),
+                    message: "lieferte NULL. Läuft GTK bereits?".to_string(),
                 });
             }
             let instance = Self { handle };

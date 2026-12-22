@@ -9,7 +9,7 @@ license = "proprietary"
 # This crate is deliberately free of any GUI-shell dependency (Tauri, GTK,
 # Electron, ...). It owns the native playback paths: WebRTC game streaming
 # (GStreamer) and media playback (mpv). Shells call into it through
-# `streamarr_desktop_player::Player` — see docs/plans/adr-001-desktop-shell.md.
+# `streamarr_desktop_player::Player`.
 #
 # The GStreamer/WebRTC stack lives behind the optional `spike` feature so the
 # wire-contract module and its golden tests stay buildable with no system
@@ -92,7 +92,7 @@ gamepad = ["dep:evdev"]
 # Deliberately dependency-free beyond serde_json — it drives `mpv` as a child
 # process rather than linking libmpv, which is the very choice being validated.
 mpv = []
-# ADR 003: libmpv inside the app process instead of a child process. Linking libmpv is a
+# Embedded playback uses libmpv in the app process. Linking libmpv is a
 # system dependency, so it stays behind a feature like the other native subsystems — the
 # option translation and all default tests do not need it.
 libmpv = []

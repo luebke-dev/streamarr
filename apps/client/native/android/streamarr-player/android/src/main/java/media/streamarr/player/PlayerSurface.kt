@@ -23,16 +23,12 @@ import androidx.media3.ui.PlayerView
 /**
  * The native video surface, laid over the WebView.
  *
- * This is the Android shape of the decision in ADR 001 ("the webview is UI chrome") — and
- * it runs into the Android version of the same problem the desktop hit on Wayland: a
- * WebView draws into its own surface, and a video surface placed above it covers the
+ * The WebView draws into its own surface. A video surface above it covers the
  * interface regardless of what the HTML says. There is no airspace hole-punching on
  * Android without putting the whole interface into a native view hierarchy.
  *
- * So the model is the same as the desktop's *Weg A*: while a video plays, the surface sits
- * above the WebView and the interface is hidden; when it stops, the surface is removed and
- * the interface is back. The HTML page keeps ownership of *what* plays and *where* the
- * playback is, the surface owns the pixels.
+ * The native player displays video above the WebView during playback. The web UI
+ * selects the media and tracks the position. Stopping removes the video surface.
  *
  * It is a `PlayerView`, not a bare `SurfaceView`, and that is a correction made on the
  * device: a bare surface shows the film and nothing else. No pause, no seek, no way back

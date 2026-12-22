@@ -7,7 +7,7 @@
 //!
 //! # Why the storage root is a parameter
 //!
-//! This crate must not know about Tauri or GTK (ADR 001), and it must not guess
+//! This crate must not know about Tauri or GTK, and it must not guess
 //! platform directories either: the shell owns that decision and passes a root in.
 //! Everything here is then plain file I/O against that root, which is also what
 //! makes it testable without a running app.

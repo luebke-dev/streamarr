@@ -1,13 +1,8 @@
 /**
  * The shell-independent native player boundary.
  *
- * ADR 001 drew this line for the desktop: the webview is UI chrome, and every frame of
- * video is decoded by a native player next to it. It named `src/services/nativePlayer.js`
- * as the place where the interface talks to that player. Until Android arrived there was
- * no such file — `useNativePlayback` called `invoke(...)` directly, which was fine with
- * exactly one shell and becomes a trap with two.
- *
- * So this module owns the seam, and the shells sit behind it:
+ * The WebView owns the controls. Both shells decode video natively.
+ * This module routes playback commands to the appropriate adapter.
  *
  *   ui  →  nativePlayer.js  →  nativePlayerTauri.js      (Tauri commands, mpv)
  *                           →  nativePlayerCapacitor.js  (Capacitor plugin, Media3)

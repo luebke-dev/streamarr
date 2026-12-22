@@ -3,7 +3,7 @@
 //! This is where the pieces meet: capabilities are reported, the play endpoint is asked,
 //! [`streamarr_desktop_player::plan`] turns the answer into an executable plan, and the
 //! plan is handed to mpv. The video is decoded by mpv in its own process — never by the
-//! webview (ADR 001).
+//! webview.
 //!
 //! # Why mpv runs on its own thread
 //!

@@ -1,9 +1,7 @@
 //! Authentication and session state: tokens, refresh rotation, device identity.
 //!
-//! Plan tasks 1.4 and 1.5. This module owns the *state machine* of a login and
-//! knows nothing about how the tokens are stored or how a request is transported:
-//! the shell injects both. That keeps the crate free of Tauri and HTTP dependencies
-//! (ADR 001) and lets the whole thing be tested against recorded server behaviour.
+//! This module manages login state. The shell supplies token storage and
+//! request transport, so tests can replay recorded server responses.
 //!
 //! # The three rules this module exists to enforce
 //!
