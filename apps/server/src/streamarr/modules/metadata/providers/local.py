@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from streamarr.modules.computing.services.media_probe import open_regular_file
 from streamarr.modules.metadata.providers.base import MetadataBase
 
 _MAX_NFO_BYTES = 2 * 1024 * 1024
@@ -82,17 +83,18 @@ def _find_artwork(directory: Path, stems: tuple[str, ...]) -> Path | None:
     for stem in stems:
         for extension in (".jpg", ".jpeg", ".png", ".webp", ".avif"):
             candidate = directory / f"{stem}{extension}"
-            if candidate.is_file():
+            if not candidate.is_symlink() and candidate.is_file():
                 return candidate
     return None
 
 
 def read_local_metadata(media_path: Path, library_type: str) -> LocalMetadata:
     result = LocalMetadata(external_ids=provider_ids_from_name(str(media_path)))
-    nfo = next((path for path in _nfo_candidates(media_path, library_type) if path.is_file()), None)
+    nfo = next((path for path in _nfo_candidates(media_path, library_type) if not path.is_symlink() and path.is_file()), None)
     if nfo is not None:
         try:
-            raw = nfo.read_bytes()
+            with open_regular_file(nfo, follow_symlinks=False) as stream:
+                raw = stream.read(_MAX_NFO_BYTES + 1)
             if len(raw) <= _MAX_NFO_BYTES and b"<!DOCTYPE" not in raw.upper():
                 root = ET.fromstring(raw)
                 mapping = {
@@ -128,7 +130,7 @@ def read_local_metadata(media_path: Path, library_type: str) -> LocalMetadata:
                 if (_first_text(root, "lockdata") or "").lower() in {"true", "1", "yes"}:
                     result.locked_fields.update(result.values)
                 result.source_path = nfo
-        except (OSError, ET.ParseError):
+        except (OSError, ValueError, ET.ParseError):
             # A malformed optional sidecar must not make the physical scan fail.
             pass
 

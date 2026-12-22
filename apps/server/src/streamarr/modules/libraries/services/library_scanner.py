@@ -527,7 +527,7 @@ class LibraryScanner:
         for image_type, attribute in (("poster", "poster_path"), ("backdrop", "backdrop_path")):
             source = local.get(f"{image_type}_path")
             if source:
-                stored = store_local_artwork(item.guid, image_type, Path(source))
+                stored = await asyncio.to_thread(store_local_artwork, item.guid, image_type, Path(source))
                 if stored:
                     setattr(item, attribute, stored)
                     provenance[attribute] = "local"
