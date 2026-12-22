@@ -49,10 +49,17 @@ function renderPage() {
 }
 
 it('opens the configured Link account without a key and refreshes after revocation', async () => {
-  const endpoint = 'https://link.example.org'
+  const endpoint = 'https://api.example.org'
+  const accountUrl = 'https://account.example.org/'
   svc.cloudConnection
     .mockReset()
-    .mockResolvedValueOnce({ configured: true, connected: true, endpoint, plan: 'pilot' })
+    .mockResolvedValueOnce({
+      configured: true,
+      connected: true,
+      endpoint,
+      account_url: accountUrl,
+      plan: 'pilot',
+    })
     .mockResolvedValueOnce({ configured: true, connected: false, endpoint })
   svc.cloudUsage.mockResolvedValueOnce(null)
   const page = renderPage()
@@ -60,7 +67,7 @@ it('opens the configured Link account without a key and refreshes after revocati
     await flushPromises()
     const manage = page.findAll('button').find((btn) => btn.text().includes('cloud.manageAccount'))
     await manage.trigger('click')
-    expect(svc.openExternalUrl).toHaveBeenLastCalledWith(endpoint + '/account')
+    expect(svc.openExternalUrl).toHaveBeenLastCalledWith(accountUrl)
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     expect(page.text()).not.toContain('cloud.manageAccount')
@@ -145,7 +152,10 @@ it('shows verified account, API measurements and current usage', async () => {
   })
   svc.cloudUsage.mockResolvedValueOnce({
     collecting: true,
-    months: [{ month: '2026-12', bytes: 4096, updated: 1 }],
+    months: [
+      { month: '2026-12', bytes: 4000, https_bytes: 3000, game_bytes: 1000, updated: 1 },
+      { month: '2026-11', bytes: 0, https_bytes: null, game_bytes: 0, updated: null },
+    ],
   })
   const page = renderPage()
   await flushPromises()
@@ -153,6 +163,14 @@ it('shows verified account, API measurements and current usage', async () => {
   expect(page.text()).toContain('cloud.pilot')
   expect(page.text()).toContain('42 ms')
   expect(page.text()).toContain('4 KB')
+  expect(
+    page
+      .get('tbody')
+      .findAll('td:not(.relay-chart)')
+      .map((c) => c.text()),
+  ).toEqual(['3 KB', '1 KB', '4 KB', '—', '—', '—'])
+  expect(page.text()).toContain('cloud.included')
+  expect(page.text()).not.toContain('cloud.paused')
   expect(page.text()).toContain('cloud.connected')
   svc.cloudConnection.mockResolvedValueOnce({ configured: true, offline: true })
   await page.vm.load()
@@ -190,18 +208,49 @@ it('shows the linked host and requests a database archive only after confirmatio
   page.unmount()
 })
 
-it('shows subscription management for a paired household without an active plan', async () => {
+it('keeps Base free features and existing backups accessible while the relay is paused', async () => {
   svc.cloudConnection.mockResolvedValue({
     configured: true,
     connected: true,
-    plan: 'inactive',
-    billing_url: 'https://api.streamarr.luebke.dev/billing',
+    plan: 'base',
+    relay_allowed: false,
+    limit_bytes: 50_000_000_000,
+    used_bytes: 50_000_000_000,
+    gateway: true,
+    host: 'server.example.org',
+    remote_enabled: true,
+    relay: false,
+    billing_url: 'https://account.streamarr.luebke.dev/billing',
     backups: false,
   })
-  svc.cloudBackup.mockResolvedValue({ items: [] })
+  svc.cloudBackup.mockResolvedValue({ items: [{ id: 'existing', created: 1, size: 2048 }] })
+  svc.cloudUsage.mockResolvedValueOnce({
+    collecting: true,
+    months: [
+      {
+        month: '2026-12',
+        bytes: 50_000_000_000,
+        https_bytes: 30_000_000_000,
+        game_bytes: 20_000_000_000,
+        updated: 1,
+      },
+    ],
+  })
   const page = renderPage()
   await flushPromises()
-  expect(page.text()).toContain('cloud.inactive')
+  expect(page.text()).toContain('cloud.base')
+  expect(page.text()).toContain('cloud.paused')
+  expect(page.text()).toContain('cloud.included')
+  expect(page.text()).toContain('50 GB')
+  expect(page.text()).toContain('2 KB')
+  expect(page.text()).not.toContain('cloud.waiting')
+  const switches = page.findAll('[role="switch"]')
+  expect(switches.find((s) => s.text().includes('cloud.relay')).attributes('aria-disabled')).toBe(
+    'true',
+  )
+  expect(
+    switches.find((s) => s.text().includes('cloud.allowRemote')).attributes('aria-disabled'),
+  ).not.toBe('true')
   expect(page.text()).toContain('cloud.billing')
   expect(page.text()).not.toContain('cloud.create')
   page.unmount()

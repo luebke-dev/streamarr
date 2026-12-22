@@ -72,19 +72,20 @@
                 {{ state.email || t('cloud.connected') }}
               </div>
               <div
-                v-if="['pilot', 'monthly', 'yearly', 'inactive'].includes(state.plan)"
+                v-if="['pilot', 'monthly', 'yearly', 'base'].includes(state.plan)"
                 class="text-grey-5"
               >
                 {{ t('cloud.' + state.plan) }}
               </div>
+              <p class="text-body2 q-mt-sm q-mb-none">{{ t('cloud.included') }}</p>
               <q-btn
-                v-if="!inSetup && state.endpoint"
+                v-if="!inSetup && state.account_url"
                 class="q-mt-sm q-mr-sm"
                 outline
                 no-caps
                 icon-right="mdi-open-in-new"
                 :label="t('cloud.manageAccount')"
-                @click="openExternalUrl(state.endpoint + '/account')"
+                @click="openExternalUrl(state.account_url)"
               />
               <q-btn
                 v-if="!inSetup && state.billing_url"
@@ -98,8 +99,8 @@
             </template>
             <template v-else-if="!state.offline">
               <p class="text-grey-5">{{ t('cloud.intro') }}</p>
-              <div v-if="state.endpoint" class="text-caption text-grey-5 cloud-value q-mb-sm">
-                {{ state.endpoint }}
+              <div v-if="state.account_url" class="text-caption text-grey-5 cloud-value q-mb-sm">
+                {{ state.account_url }}
               </div>
               <q-btn
                 v-if="!state.url"
@@ -175,51 +176,82 @@
           </q-card-section>
         </q-card>
       </div>
-      <div v-if="state.connected" class="col-12">
+      <div v-if="paused" class="col-12">
+        <q-banner rounded role="status" class="bg-grey-10 text-warning">
+          <template #avatar><q-icon name="mdi-pause-circle-outline" /></template>
+          {{ t('cloud.paused') }}
+        </q-banner>
+      </div>
+      <div v-if="!inSetup && state.connected" class="col-12">
         <q-card dark flat bordered>
           <q-card-section>
-            <div class="row items-center justify-between q-gutter-sm">
-              <h2 class="text-h6 q-mb-none">
-                <q-icon
-                  :name="inSetup ? 'mdi-gamepad-variant' : 'mdi-chart-bar'"
-                  class="q-mr-sm"
-                />{{ t(inSetup ? 'setupGuide.linkGaming' : 'cloud.usage') }}
-              </h2>
-              <q-toggle
-                :model-value="state.relay"
-                :disable="busy || (state.plan === 'inactive' && !state.relay)"
-                :label="t('cloud.relay')"
-                @update:model-value="(v) => load(v ? 'enable' : 'disable')"
-              />
-            </div>
-            <p class="text-grey-5">{{ t('cloud.priority') }}</p>
-            <div v-if="usage?.months?.length" class="row q-col-gutter-lg items-center">
-              <div class="col-12 col-sm-4">
+            <h2 class="text-h6 q-mt-none q-mb-md">
+              <q-icon name="mdi-chart-bar" class="q-mr-sm" />{{ t('cloud.usage') }}
+            </h2>
+            <div v-if="current" class="row q-col-gutter-lg items-center">
+              <div class="col-12 col-md-4">
                 <div class="text-grey-5">{{ t('cloud.current') }}</div>
                 <div class="text-h4">
-                  {{ usage.months[0].updated ? formatFileSize(usage.months[0].bytes) : '—' }}
+                  {{ traffic(current.updated ? current.bytes : state.used_bytes) }}
+                  <span v-if="state.limit_bytes" class="text-h6 text-grey-5">
+                    / {{ traffic(state.limit_bytes) }}
+                  </span>
                 </div>
-                <div v-if="projection != null" class="text-body2 q-my-xs">
-                  {{ t('cloud.projection', { amount: formatFileSize(projection) }) }}
+                <q-linear-progress
+                  v-if="state.limit_bytes"
+                  class="q-my-sm"
+                  rounded
+                  size="8px"
+                  :color="paused ? 'warning' : 'primary'"
+                  :value="Math.min(1, (current.bytes || state.used_bytes || 0) / state.limit_bytes)"
+                />
+                <div v-if="projection != null && !paused" class="text-body2 q-my-xs">
+                  {{ t('cloud.projection', { amount: traffic(projection) }) }}
                 </div>
                 <div class="text-caption text-grey-5">
-                  {{ t('cloud.lastUsage') }} {{ timestamp(usage.months[0].updated) }}
+                  {{ t('cloud.lastUsage') }} {{ timestamp(current.updated) }}
                 </div>
               </div>
-              <div class="col-12 col-sm-8">
-                <div v-for="row in usage.months" :key="row.month" class="month-row q-py-xs">
-                  <time :datetime="row.month">{{ monthLabel(row.month) }}</time>
-                  <q-linear-progress rounded size="8px" :value="row.bytes / maxBytes" />
-                  <span class="text-right">{{
-                    row.updated ? formatFileSize(row.bytes) : '—'
-                  }}</span>
-                </div>
+              <div class="col-12 col-md-8">
+                <table class="relay-history" :aria-label="t('cloud.usage')">
+                  <thead>
+                    <tr>
+                      <th scope="col">{{ t('cloud.month') }}</th>
+                      <th scope="col" class="relay-chart" aria-hidden="true"></th>
+                      <th scope="col" class="text-blue-3">HTTPS</th>
+                      <th scope="col" class="text-purple-3">{{ t('cloud.games') }}</th>
+                      <th scope="col">{{ t('cloud.total') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in usage.months" :key="row.month">
+                      <th scope="row">
+                        <time :datetime="row.month">{{ monthLabel(row.month) }}</time>
+                      </th>
+                      <td class="relay-chart" aria-hidden="true">
+                        <div class="relay-bar">
+                          <span
+                            class="bg-blue-3"
+                            :style="{ width: ((row.https_bytes || 0) / maxBytes) * 100 + '%' }"
+                          />
+                          <span
+                            class="bg-purple-3"
+                            :style="{ width: ((row.game_bytes || 0) / maxBytes) * 100 + '%' }"
+                          />
+                        </div>
+                      </td>
+                      <td>{{ traffic(row.https_bytes) }}</td>
+                      <td>{{ traffic(row.updated ? row.game_bytes : null) }}</td>
+                      <td>{{ traffic(row.updated ? row.bytes : null) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
-            <div v-if="!inSetup" class="text-caption text-grey-5 q-mt-md">
+            <div class="text-caption text-grey-5 q-mt-md">
               {{ t('cloud.measurement') }}
             </div>
-            <div v-if="!inSetup && !busy && !usage?.collecting" role="status" class="text-warning">
+            <div v-if="!busy && !usage?.collecting" role="status" class="text-warning">
               {{ t('cloud.stale') }}
             </div>
           </q-card-section>
@@ -235,11 +267,11 @@
             <template v-if="state.remote_enabled || (state.gateway && state.host)">
               <q-toggle
                 :model-value="!!state.remote_enabled"
-                :disable="busy"
+                :disable="busy || (paused && !state.remote_enabled)"
                 :label="t('cloud.allowRemote')"
                 @update:model-value="toggleRemote"
               />
-              <div v-if="state.remote_enabled" class="q-mt-sm">
+              <div v-if="state.remote_enabled && !paused" class="q-mt-sm">
                 <q-chip dense :color="state.remote_online ? 'green-9' : 'grey-8'">{{
                   t('cloud.' + (state.remote_online ? 'online' : 'waiting'))
                 }}</q-chip>
@@ -253,8 +285,25 @@
                 >
               </div>
             </template>
-            <p v-else class="text-grey-5">{{ t('cloud.gateway') }}</p>
+            <p v-else-if="!paused" class="text-grey-5">{{ t('cloud.gateway') }}</p>
           </q-card-section>
+          <template v-if="state.connected">
+            <q-separator />
+            <q-card-section>
+              <h2 class="text-h6 q-mt-none">
+                <q-icon name="mdi-gamepad-variant" class="q-mr-sm" />{{
+                  t('setupGuide.linkGaming')
+                }}
+              </h2>
+              <p class="text-grey-5">{{ t('cloud.priority') }}</p>
+              <q-toggle
+                :model-value="!!state.relay"
+                :disable="busy || (paused && !state.relay)"
+                :label="t('cloud.relay')"
+                @update:model-value="(v) => load(v ? 'enable' : 'disable')"
+              />
+            </q-card-section>
+          </template>
         </q-card>
       </div>
       <div v-if="!inSetup" class="col-12 col-md-6">
@@ -282,6 +331,12 @@ const state = ref(null)
 const usage = ref(null)
 const busy = ref(false)
 const error = ref('')
+const current = computed(() => usage.value?.months?.[0])
+const paused = computed(
+  () =>
+    state.value?.connected && state.value?.relay_allowed === false && !!state.value?.limit_bytes,
+)
+const traffic = (bytes) => (bytes == null ? '—' : formatFileSize(bytes, { decimal: true }))
 const projection = computed(() => relayProjection(usage.value))
 const maxBytes = computed(() => Math.max(1, ...(usage.value?.months || []).map((m) => m.bytes)))
 const connection = computed(() => {
@@ -363,8 +418,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.cloud-data,
-.month-row {
+.cloud-data {
   display: grid;
   gap: 8px 16px;
   align-items: center;
@@ -381,9 +435,45 @@ onUnmounted(() => {
 .cloud-data dd {
   overflow-wrap: anywhere;
 }
-.month-row {
-  grid-template-columns: 6rem 1fr 6rem;
+.relay-history {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.relay-history th,
+.relay-history td {
+  padding: 5px 0 5px 10px;
+}
+.relay-history th {
+  font-weight: 500;
+  color: #bdbdbd;
+}
+.relay-history th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.relay-chart {
+  width: 32%;
+}
+.relay-bar {
+  display: flex;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #ffffff19;
+}
+@media (max-width: 599px) {
+  .relay-chart {
+    display: none;
+  }
+  .relay-history {
+    font-size: 12px;
+  }
+  .relay-history th,
+  .relay-history td {
+    padding-left: 4px;
+  }
 }
 @media (max-width: 420px) {
   .cloud-data {
@@ -393,11 +483,6 @@ onUnmounted(() => {
   .cloud-data dd {
     text-align: left;
     margin-bottom: 8px;
-  }
-  .month-row {
-    gap: 4px;
-    grid-template-columns: 5.25rem 1fr 5.25rem;
-    font-size: 12px;
   }
 }
 </style>

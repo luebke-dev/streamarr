@@ -24,6 +24,7 @@
 "Search this library" = "Diese Bibliothek durchsuchen";
 "Server URL (https://…)" = "Serveradresse (https://…)";
 "Sign in with QR code" = "Mit QR-Code anmelden";
+"QR sign-in requires a server registered with Streamarr Link." = "Für die QR-Anmeldung muss dein Server bei Streamarr Link registriert sein.";
 "Sign in" = "Anmelden";
 "Songs" = "Songs";
 "Sign out" = "Abmelden";

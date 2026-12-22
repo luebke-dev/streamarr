@@ -1,5 +1,6 @@
 """One-time grants bound to the receiving client's S256 proof."""
 
+import asyncio
 import hashlib
 import json
 import secrets
@@ -16,9 +17,33 @@ from streamarr.modules.auth.security.dependencies import (
     enforce_user_policy,
 )
 from streamarr.modules.auth.security.token_revocation import assert_not_revoked
+from streamarr.modules.link.services import cloud
 from streamarr.modules.users.models.user import User
 
 TTL = 120
+
+
+async def available() -> bool:
+    """Cache only the display hint. Neither approval nor redemption trusts it."""
+    try:
+        async with asyncio.timeout(1):
+            private = cloud.key()
+            if private is None:
+                return False
+            key = f"auth:qr:enabled:{cloud.origin()}:{cloud.public(private)}"
+            store = await get_redis()
+            cached = await store.get(key)
+            if cached is not None:
+                return cached == "1"
+            try:
+                await cloud.require_registration()
+            except HTTPException:
+                await store.set(key, "0", ex=10)
+                return False
+            await store.set(key, "1", ex=30)
+            return True
+    except (HTTPException, OSError, ValueError, RedisError):
+        return False
 
 
 def _key(grant: str, challenge: str) -> str:
@@ -34,21 +59,25 @@ async def pending(verifier: str) -> str | None:
     challenge = hashlib.sha256(verifier.encode()).hexdigest()
     try:
         store = await get_redis()
-        return await store.get(_pending_key(challenge))
+        grant = await store.get(_pending_key(challenge))
+        if grant:
+            await cloud.require_registration()
+        return grant
     except RedisError as exc:
         raise HTTPException(503, "Pairing unavailable") from exc
 
 
 async def approve(
-    user: User, challenge: str, issued: int, claims: dict | None = None
+    user: User, challenge: str, slot: str, issued: int, claims: dict | None = None
 ) -> str:
+    installation = await cloud.require_registration(qr_slot=slot)
     grant = secrets.token_urlsafe(32)
     try:
         store = await get_redis()
         pipe = store.pipeline()
         pipe.set(
             _key(grant, challenge),
-            json.dumps([str(user.guid), issued, claims or {}]),
+            json.dumps([str(user.guid), issued, claims or {}, installation]),
             ex=TTL,
         )
         pipe.set(_pending_key(challenge), grant, ex=TTL, nx=True)
@@ -74,9 +103,11 @@ async def redeem(
     if not value:
         raise denied
     try:
-        guid, issued, claims = json.loads(value)
+        guid, issued, claims, installation = json.loads(value)
     except ValueError as exc:
         raise denied from exc
+    if installation != await cloud.require_registration():
+        raise denied
     if not await device_session_valid(session, UUID(guid), claims):
         raise denied
     user = await session.get(User, UUID(guid))

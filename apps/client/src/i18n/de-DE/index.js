@@ -711,7 +711,7 @@ export default {
     backupsHint:
       'Link speichert drei verschlüsselte Sicherungen mit Einstellungen, Konten, Zugangsdaten, Wiedergabeverläufen und Bibliotheksmetadaten. Mediendateien bleiben auf deinem Server. Das gilt auch für urheberrechtlich geschützte Werke.',
     remoteHint:
-      'Dein Server entscheidet, wer sich anmelden darf. Abschalten beendet laufende Tunnel.',
+      'Über HTTPS erreichst du deine Apps, Filme, Serien, Musik und Hörbücher auch unterwegs. Dein Server prüft jede Anmeldung. Abschalten beendet laufende Tunnel.',
     gateway:
       'Erfordert einen erreichbaren Link-Edge, das Link-Gateway und aktivierten Fernzugriff in den Netzwerkeinstellungen.',
     allowRemote: 'Zugriff aus dem Internet erlauben',
@@ -737,9 +737,18 @@ export default {
     manageAccount: 'Link-Konto verwalten',
     monthly: 'Monatsabo aktiv',
     yearly: 'Jahresabo aktiv',
-    inactive: 'Kein aktives Link-Abo',
+    base: 'Link Base · kostenlos',
+    included:
+      'Easy Login per QR-Code und Android-Push sind bei jedem registrierten Server kostenlos dabei.',
+    baseBackups:
+      'Für neue Sicherungen brauchst du ein kostenpflichtiges Abo. Vorhandene Sicherungen kannst du weiter abrufen oder löschen.',
+    month: 'Monat',
+    games: 'Spiele',
+    total: 'Gesamt',
+    paused:
+      'Das monatliche Datenvolumen ist aufgebraucht. Fernzugriff und Spiele über Link pausieren bis zum nächsten Monatsanfang um 00:00 Uhr UTC. Easy Login und Android-Push bleiben verfügbar.',
     billing: 'Link-Abo verwalten',
-    pilot: 'Kostenlose Pilotphase',
+    pilot: 'Streamarr Link · Kostenlos bis zum Ende der Pilotphase',
     connected: 'Verbunden',
     disconnected: 'Nicht verbunden',
     pending: 'Bestätigung ausstehend',
@@ -764,10 +773,10 @@ export default {
     priority: 'Ein eigener TURN-Server hat Vorrang. Direkte Verbindungen sind weiterhin möglich.',
     usage: 'Relay-Verbrauch pro Monat (UTC)',
     measurement:
-      'Ausgehende Daten des Link-Relays nach Erfassungsmonat. Ein Strich bedeutet, dass keine Messwerte vorliegen.',
+      'Gezählt werden ausgehende Daten je Server. HTTPS umfasst Medien und App-Verkehr, Spiele den Datenverkehr über den TURN-Server von Link. Direkte Verbindungen zählen nicht. Ein Strich steht für fehlende Messwerte.',
     stale: 'Die Messung ist derzeit nicht bestätigt. Werte können unvollständig sein.',
     intro:
-      'Verbinde diesen Server mit deinem Link-Konto. Die Nutzung des Link-Relays aktivierst du separat.',
+      'Verbinde diesen Server für kostenloses Easy Login per QR-Code und Android-Push. Fernzugriff und Spiele-Relay kannst du getrennt einschalten.',
     start: 'Server verbinden',
     match: 'Vergleiche beim Anmelden diesen Fingerabdruck',
     confirm: 'Mit {email} verbinden',
@@ -1766,6 +1775,7 @@ export default {
     qrSignIn: 'An diesem Server anmelden',
     qrMismatch: 'Öffne die Anmeldung auf demselben Streamarr-Server.',
     qrError: 'QR-Anmeldung fehlgeschlagen. Prüfe HTTPS und die Verbindung zu Streamarr Link.',
+    qrLinkRequired: 'Für die QR-Anmeldung muss dein Server bei Streamarr Link registriert sein.',
     qrInvalid: 'Kein gültiger Streamarr-Code. Starte den Scan erneut.',
     qrCamera: 'Kamera nicht verfügbar. Prüfe die Kamerafreigabe und HTTPS.',
     qrApproved: 'Freigabe gesendet. Schließe die Anmeldung am anderen Gerät ab.',
@@ -2957,7 +2967,7 @@ export default {
     linkText:
       'Mit Streamarr Link erreichst du deinen Server auch unterwegs, ohne am Router Ports freizugeben. Während der Pilotphase ist Link für alle kostenlos.',
     linkServices:
-      'Du kannst den Fernzugriff und ein Relay für Spiele getrennt einschalten. Das Relay hilft, wenn keine direkte Verbindung möglich ist. Verschlüsselte Datenbanksicherungen richtest du unter Administration → Streamarr Link ein. Mediendateien sind von der Sicherung ausgeschlossen.',
+      'Easy Login per QR-Code und Android-Push sind mit einem Link-Konto kostenlos. Aktiviere bei Bedarf Fernzugriff für Medien und das Relay für Spiele getrennt. Verschlüsselte Datenbanksicherungen ohne Mediendateien gibt es im Piloten und danach im kostenpflichtigen Tarif.',
     linkChoice:
       'Link ist optional. Mit „Weiter“ kannst du die Einrichtung ohne Verbindung abschließen. Streamarr bleibt kostenlos selbst hostbar.',
     linkGaming: 'Spiele unterwegs',

@@ -287,9 +287,9 @@ export function formatSpeed(bps) {
   return `${n} B/s`
 }
 
-export function formatFileSize(bytes, { maxDecimals = 2 } = {}) {
+export function formatFileSize(bytes, { maxDecimals = 2, decimal = false } = {}) {
   if (!bytes || bytes === 0) return '0 B'
-  const k = 1024
+  const k = decimal ? 1000 : 1024
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
   const value = Number((bytes / Math.pow(k, i)).toFixed(maxDecimals))

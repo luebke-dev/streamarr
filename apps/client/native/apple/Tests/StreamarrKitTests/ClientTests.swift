@@ -25,6 +25,9 @@ private actor ServerStub: HTTPTransport {
         let bearer = request.value(forHTTPHeaderField: "Authorization")
         let content: String
         switch request.url?.path {
+        case "/api/auth/status":
+            XCTAssertNil(bearer)
+            content = #"{"qr_login_enabled":true}"#
         case "/api/auth/local/login", "/api/auth/qr/exchange":
             XCTAssertNil(bearer)
             content = #"{"access_token":"initial","refresh_token":"refresh"}"#
@@ -113,13 +116,16 @@ final class ClientTests: XCTestCase {
         let client = StreamarrClient(
             server: try Server("https://example.org"), device: UUID(),
             platform: "macOS", transport: stub, store: TestStore())
+        let enabled = try await client.qrLoginEnabled()
+        XCTAssertTrue(enabled)
         let account = try await client.approvedAccount(verifier: String(repeating: "a", count: 64))
         XCTAssertEqual(account?.firstName, "Ada")
         let calls = await stub.calls
         XCTAssertEqual(
             calls.compactMap { $0.url?.path },
-            ["/api/auth/qr/pending", "/api/auth/qr/exchange", "/api/auth/me"])
-        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls[1].httpBody)) as? [String: Any]
+            ["/api/auth/status", "/api/auth/qr/pending", "/api/auth/qr/exchange", "/api/auth/me"])
+        let exchange = calls.first { $0.url?.path == "/api/auth/qr/exchange" }
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(exchange?.httpBody)) as? [String: Any]
         XCTAssertEqual(body?["grant"] as? String, "granted")
         XCTAssertNotNil(body?["device_id"])
     }

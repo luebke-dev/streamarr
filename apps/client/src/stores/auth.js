@@ -28,6 +28,7 @@ export const useAuthStore = defineStore('auth', () => {
   const gamingEnabled = ref(true)
   const oidcEnabled = ref(false)
   const localAuthEnabled = ref(true)
+  const qrLoginEnabled = ref(false)
   const initialized = ref(false)
   let refreshController
   const refreshPromise = ref(null) // Prevent concurrent refresh requests
@@ -102,6 +103,7 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = response.data.user
       gamingEnabled.value = response.data.gaming_enabled !== false
       oidcEnabled.value = response.data.oidc_enabled === true
+      qrLoginEnabled.value = response.data.qr_login_enabled === true
       localAuthEnabled.value =
         response.data.local_auth_enabled ?? response.data.auth_methods?.includes('local') ?? true
 
@@ -113,6 +115,7 @@ export const useAuthStore = defineStore('auth', () => {
       isAuthenticated.value = false
       user.value = null
       oidcEnabled.value = false
+      qrLoginEnabled.value = false
       localAuthEnabled.value = true
       return { authenticated: false, user: null, oidc_enabled: false, local_auth_enabled: true }
     } finally {
@@ -550,6 +553,7 @@ export const useAuthStore = defineStore('auth', () => {
     gamingEnabled,
     oidcEnabled,
     localAuthEnabled,
+    qrLoginEnabled,
     initialized,
     serverUnavailable,
     refreshPromise,

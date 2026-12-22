@@ -38,7 +38,7 @@ xcodebuild -project Streamarr.xcodeproj -scheme StreamarrMac -destination 'platf
 xcodebuild -project Streamarr.xcodeproj -scheme StreamarrTV -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-Use a local password, or enter your server address and scan the two-minute sign-in code from a signed-in Streamarr phone. Confirm the number on both devices. An account signed in through OIDC can approve the code, too. The TV and Mac poll the selected server directly.
+Use a local password. If your server is registered with Streamarr Link, you can also enter its address and scan the two-minute sign-in code from a signed-in Streamarr phone. Confirm the number on both devices. An account signed in through OIDC can approve the code, too. The TV and Mac poll the selected server directly.
 
 The native client currently browses local movies, shows, albums, artists and songs. Try searching, opening a season or album, playing an artist and resuming a track on another client. The server returns the available songs in disc order. Resuming a song also restores its album queue when the parent album is available.
 

@@ -170,15 +170,17 @@ async function approve() {
       return
     }
     const server = pairingServer(getServerUrl(window.location.origin))
-    const grant = await approveDevicePairing(pending.challenge, signal)
+    const grant = await approveDevicePairing(pending, signal)
     if (signal.aborted) return
     await deliverPairing(pending, server, grant, signal)
     if (!signal.aborted) {
       message.value = 'qrApproved'
       emit('approved')
     }
-  } catch {
-    if (!signal.aborted) message.value = 'qrError'
+  } catch (error) {
+    if (!signal.aborted) {
+      message.value = error.response?.status === 403 ? 'qrLinkRequired' : 'qrError'
+    }
   } finally {
     if (!signal.aborted) {
       busy.value = false

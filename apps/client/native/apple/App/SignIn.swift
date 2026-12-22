@@ -77,7 +77,16 @@ struct SignIn: View {
                         .disabled(email.isEmpty || password.isEmpty)
                         Button("Sign in with QR code") {
                             password = ""
-                            pairing = Pairing()
+                            Task {
+                                await session.authenticate { client in
+                                    guard try await client.qrLoginEnabled() else {
+                                        session.warning = "QR sign-in requires a server registered with Streamarr Link."
+                                        return nil
+                                    }
+                                    pairing = Pairing()
+                                    return nil
+                                }
+                            }
                         }.disabled(session.address.isEmpty)
                     }
                     .disabled(session.busy)

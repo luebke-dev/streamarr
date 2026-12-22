@@ -706,7 +706,8 @@ export default {
     createHint: 'Have you saved the recovery key? Back up the entire Streamarr database now?',
     backupsHint:
       'Link keeps three encrypted backups of your settings, accounts, credentials, viewing history and library metadata. No media files are uploaded, including copyrighted works.',
-    remoteHint: 'Your server decides who can sign in. Disabling access closes current tunnels.',
+    remoteHint:
+      'HTTPS lets you use your apps and stream movies, shows, music and audiobooks away from home. Your server checks each sign-in. Disabling access closes current tunnels.',
     gateway:
       'Requires a Link edge, the Link gateway and remote access enabled in network settings.',
     allowRemote: 'Allow access over the internet',
@@ -732,9 +733,18 @@ export default {
     manageAccount: 'Manage Link account',
     monthly: 'Monthly subscription active',
     yearly: 'Annual subscription active',
-    inactive: 'No active Link subscription',
+    base: 'Link Base · Free',
+    included:
+      'Every registered server includes free Easy Login by QR code and Android push notifications.',
+    baseBackups:
+      'A paid plan is required for new backups. You can still retrieve or delete existing backups.',
+    month: 'Month',
+    games: 'Games',
+    total: 'Total',
+    paused:
+      'Monthly data used up. Remote access and game relay will resume at 00:00 UTC on the first day of next month. Easy Login and Android push notifications stay available.',
     billing: 'Manage Link subscription',
-    pilot: 'Free pilot programme',
+    pilot: 'Streamarr Link · Free until the pilot ends',
     connected: 'Connected',
     disconnected: 'Disconnected',
     pending: 'Awaiting confirmation',
@@ -759,9 +769,10 @@ export default {
     priority: 'Your own TURN server takes precedence. Direct connections remain available.',
     usage: 'Monthly relay usage (UTC)',
     measurement:
-      'Outbound Link relay data by collection month. A dash means no measurements are available.',
+      'Outbound data per server. HTTPS includes media and app traffic. Games counts traffic through Link’s TURN servers. Direct connections are excluded. A dash means no measurements are available.',
     stale: 'Collection is unconfirmed. Totals may be incomplete.',
-    intro: 'Connect this server to your Link account. You can enable the Link relay separately.',
+    intro:
+      'Connect this server for free QR sign-in and Android push notifications. You can enable remote access and the game relay separately.',
     start: 'Connect server',
     match: 'Compare this fingerprint when signing in',
     confirm: 'Connect to {email}',
@@ -1854,6 +1865,7 @@ export default {
     qrSignIn: 'Sign in to this server',
     qrMismatch: 'Open the login page on the same Streamarr server.',
     qrError: 'QR sign-in failed. Check HTTPS and connectivity to Streamarr Link.',
+    qrLinkRequired: 'QR sign-in requires a server registered with Streamarr Link.',
     qrInvalid: 'Invalid Streamarr code. Try scanning again.',
     qrCamera: 'Camera unavailable. Check camera permissions and HTTPS.',
     qrApproved: 'Approval sent. Finish signing in on the other device.',
@@ -3287,7 +3299,7 @@ export default {
     linkText:
       'Streamarr Link lets you reach your server away from home without opening ports on your router. Link is free for everyone during the pilot.',
     linkServices:
-      'Enable remote access and the game relay separately. The relay helps when a direct connection fails. Set up encrypted database backups under Administration → Streamarr Link. Backups exclude media files.',
+      'Easy Login by QR code and Android push notifications are free with a Link account. Remote media access and game relay are separate options. Encrypted database backups exclude media and are available during the pilot and on the paid plan afterwards.',
     linkChoice:
       'Link is optional. Choose Continue to finish setup without connecting. Self-hosting Streamarr stays free.',
     linkGaming: 'Play away from home',

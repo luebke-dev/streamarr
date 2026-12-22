@@ -308,6 +308,7 @@ describe('fetchAuthStatus', () => {
         user: { id: 42 },
         oidc_enabled: true,
         local_auth_enabled: false,
+        qr_login_enabled: true,
       },
     })
     const store = useAuthStore()
@@ -318,6 +319,7 @@ describe('fetchAuthStatus', () => {
     expect(store.user).toEqual({ id: 42 })
     expect(store.oidcEnabled).toBe(true)
     expect(store.localAuthEnabled).toBe(false)
+    expect(store.qrLoginEnabled).toBe(true)
     expect(store.isLoading).toBe(false)
   })
 
@@ -331,16 +333,19 @@ describe('fetchAuthStatus', () => {
 
     expect(store.oidcEnabled).toBe(false)
     expect(store.localAuthEnabled).toBe(true)
+    expect(store.qrLoginEnabled).toBe(false)
   })
 
   it('marks unauthenticated when the API call fails', async () => {
     api.get.mockRejectedValueOnce(new Error('Server error'))
     const store = useAuthStore()
     store.isAuthenticated = true
+    store.qrLoginEnabled = true
 
     await store.fetchAuthStatus()
 
     expect(store.isAuthenticated).toBe(false)
+    expect(store.qrLoginEnabled).toBe(false)
     expect(store.user).toBeNull()
   })
 })

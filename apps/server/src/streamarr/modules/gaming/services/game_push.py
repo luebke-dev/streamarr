@@ -20,10 +20,11 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.services.lightrays import _user_set_key, owned_sessions
+from streamarr.modules.link.services import cloud
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
-DEFAULT_BRIDGE = "https://api.streamarr.luebke.dev/push"
+DEFAULT_BRIDGE = cloud.DEFAULT_ORIGIN + "/push"
 PREFIX = "streamarr:game-push:"
 OWNERS = PREFIX + "owners"
 INACTIVITY_KEY = "lightrays.inactivity_notification"
@@ -328,7 +329,7 @@ async def _deliver(owner: str, redis, scope: str = "games") -> bool:
     )
     if not devices:
         return True
-    async with httpx.AsyncClient(timeout=5) as client:
+    async with httpx.AsyncClient(timeout=7, trust_env=False) as client:
         calls = []
         for name, _, key, record in await _registrations(redis, owner, devices):
             if record and record[:2] == [owner, name] and record[3] and _scopes(record).get(scope):
@@ -344,10 +345,23 @@ async def _wake_device(
         cooldown = PREFIX + "cooldown:" + hashlib.sha256(token.encode()).hexdigest()
         if await redis.exists(cooldown):
             return False
+        bridge = bridge_url()
+        payload = {"token": token}
+        if bridge == DEFAULT_BRIDGE:
+            private = cloud.key()
+            if private is None:
+                # The local WebSocket signal was already delivered.
+                return True
+            # The bridge forwards only this proof to Link. A fresh nonce keeps
+            # the signed fingerprint from becoming a stable device identifier.
+            nonce = secrets.token_urlsafe(16)
+            binding = cloud.encode(hashlib.sha256(f"{nonce}:{token}".encode()).digest())
+            payload["proof"] = cloud.sign(private, "push-wake", binding, nonce=nonce)
         async with asyncio.timeout(8):
-            response = await client.post(
-                bridge_url() + "/v1/wake", json={"token": token}
-            )
+            response = await client.post(bridge + "/v1/wake", json=payload)
+        if bridge == DEFAULT_BRIDGE and response.status_code == 403:
+            # Unlinked servers use the direct path until the next registration.
+            return True
         if response.status_code == 429:
             retry = int(response.headers.get("Retry-After", "60"))
             await redis.set(cooldown, "1", ex=max(1, min(86400, retry)))

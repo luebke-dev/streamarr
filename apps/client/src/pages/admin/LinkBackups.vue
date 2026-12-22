@@ -4,7 +4,9 @@
       <h2 class="text-h6 q-mt-none">
         <q-icon name="mdi-cloud-lock-outline" class="q-mr-sm" />{{ t('cloud.backups') }}
       </h2>
-      <p class="text-grey-5">{{ t('cloud.backupsHint') }}</p>
+      <p class="text-grey-5">
+        {{ t(state.plan === 'base' ? 'cloud.baseBackups' : 'cloud.backupsHint') }}
+      </p>
       <q-banner v-if="message" dense rounded role="status" class="bg-grey-10 q-mb-sm">{{
         t('cloud.' + message, { file })
       }}</q-banner>
@@ -17,7 +19,7 @@
         :label="t('cloud.stop')"
         @click="execute('stop')"
       />
-      <template v-if="state.backups || state.plan === 'inactive'">
+      <template v-if="state.backups || items.length">
         <q-input
           v-model="key"
           :type="visible ? 'text' : 'password'"
@@ -164,7 +166,7 @@ async function execute(action, id) {
   }
 }
 watch(
-  () => props.state.backups || props.state.plan === 'inactive',
+  () => props.state.backups || props.state.plan === 'base',
   (enabled) => {
     if (enabled) void execute('list')
     else {

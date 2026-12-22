@@ -1,5 +1,6 @@
 import asyncio
-from unittest.mock import patch
+import hashlib
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
@@ -7,6 +8,7 @@ import pytest
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.gaming.services import game_push as push
+from streamarr.modules.link.services import cloud
 
 PATH = "/api/lightrays/sessions/push"
 
@@ -92,15 +94,57 @@ async def test_device_only_reads_own_cards_and_can_be_revoked(
 
 
 @pytest.mark.asyncio
-async def test_firebase_default_without_link(client, user_headers, monkeypatch):
+async def test_only_hosted_firebase_requires_link(
+    client, user_headers, monkeypatch, tmp_path
+):
     monkeypatch.delenv("STREAMARR_PUSH_BRIDGE_URL", raising=False)
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
     assert push.bridge_url() == "https://api.streamarr.luebke.dev/push"
-    response = await client.post(
-        PATH,
-        headers=user_headers,
-        json={"device": str(uuid4()), "firebase": "abc" * 30},
-    )
-    assert response.status_code == 200
+    status = AsyncMock(return_value={"connected": False})
+    monkeypatch.setattr(cloud, "request", status)
+    body = {"device": str(uuid4()), "firebase": "abc" * 30}
+    assert (await client.post(PATH, headers=user_headers, json=body)).status_code == 403
+    assert (
+        await client.post(PATH, headers=user_headers, json={"device": body["device"]})
+    ).status_code == 200
+    status.assert_not_called()
+    cloud.key(create=True)
+    assert (await client.post(PATH, headers=user_headers, json=body)).status_code == 403
+    status.return_value = {"connected": True, "plan": "base", "relay_allowed": False}
+    assert (await client.post(PATH, headers=user_headers, json=body)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_hosted_wakes_bind_one_device_without_sending_metadata(
+    monkeypatch, tmp_path
+):
+    monkeypatch.delenv("STREAMARR_PUSH_BRIDGE_URL", raising=False)
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
+    owner = str(uuid4())
+    redis = await get_redis()
+    token = "test-token" * 8
+    await push.register(owner, str(uuid4()), token, media=True)
+    with patch.object(
+        httpx.AsyncClient, "post", return_value=httpx.Response(204)
+    ) as send:
+        assert await push._deliver(owner, redis, "media")
+        send.assert_not_awaited()
+        private = cloud.key(create=True)
+        bindings = set()
+        for scope in ("media", "games"):
+            assert await push._deliver(owner, redis, scope)
+            body = send.call_args.kwargs["json"]
+            assert set(body) == {"token", "proof"}
+            assert body["token"] == token
+            proof = body["proof"]
+            assert proof["key"] == cloud.public(private)
+            assert owner not in str(proof) and token not in str(proof)
+            nonce = proof["nonce"]
+            assert proof["approval"] == cloud.encode(
+                hashlib.sha256(f"{nonce}:{token}".encode()).digest()
+            )
+            bindings.add(proof["approval"])
+        assert len(bindings) == 2
 
 
 @pytest.mark.asyncio
@@ -315,7 +359,10 @@ async def test_idle_inbox_deduplicates_wake_retries_and_resets_after_input():
 
 
 @pytest.mark.asyncio
-async def test_media_only_scope_and_transitions(client, user_headers, test_user):
+async def test_media_only_scope_and_transitions(
+    client, user_headers, test_user, monkeypatch
+):
+    monkeypatch.setenv("STREAMARR_PUSH_BRIDGE_URL", "https://bridge.example")
     device = {
         "device": str(uuid4()),
         "games": False,

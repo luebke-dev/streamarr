@@ -150,7 +150,11 @@ async def recover(private, key, uid):
 
 async def nightly(file):
     private = cloud.key()
-    if private and schedule_path(private).is_file():
+    if (
+        private
+        and schedule_path(private).is_file()
+        and (await cloud.request(private, "status")).get("backups") is True
+    ):
         await upload(private, schedule_path(private).read_text(), Path(file))
 
 

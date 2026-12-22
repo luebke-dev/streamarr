@@ -80,10 +80,16 @@ async def test_daily_reuses_existing_dump_and_stops(tmp_path, monkeypatch):
     private = cloud.key(create=True)
     key = cloud.encode(os.urandom(32))
     upload = AsyncMock()
+    status = AsyncMock(return_value={"backups": True})
+    monkeypatch.setattr(cloud, "request", status)
     monkeypatch.setattr(link_backup, "upload", upload)
     link_backup.schedule(private, key)
     assert link_backup.schedule_path(private).stat().st_mode & 0o077 == 0
     file = tmp_path / "streamarr-db-123.dump"
+    status.return_value = {"backups": False}
+    await link_backup.nightly(str(file))
+    upload.assert_not_awaited()
+    status.return_value = {"backups": True}
     await link_backup.nightly(str(file))
     assert upload.await_args.args[1:] == (key, file)
     link_backup.schedule(private, None)

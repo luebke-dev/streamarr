@@ -1,22 +1,105 @@
 import hashlib
 import secrets
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
+from streamarr.modules.link.services import cloud
 
 APPROVE = "/api/auth/qr/approve"
 EXCHANGE = "/api/auth/qr/exchange"
+PENDING = "/api/auth/qr/pending"
+
+
+@pytest.fixture(autouse=True)
+def link(monkeypatch, tmp_path):
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
+    cloud.key(create=True)
+    request = AsyncMock(return_value={"connected": True, "reserved": True})
+    monkeypatch.setattr(cloud, "request", request)
+    return request
 
 
 async def grant(client, headers):
     verifier = secrets.token_hex(32)
     challenge = hashlib.sha256(verifier.encode()).hexdigest()
-    result = await client.post(APPROVE, json={"challenge": challenge}, headers=headers)
+    result = await client.post(
+        APPROVE,
+        json={"challenge": challenge, "slot": secrets.token_hex(32)},
+        headers=headers,
+    )
     assert result.status_code == 200
     assert set(result.json()) == {"grant"}
     return {**result.json(), "verifier": verifier, "device_id": "receiver"}
+
+
+@pytest.mark.asyncio
+async def test_unregistered_installation_never_approves(client, user_headers, link):
+    body = {"challenge": "a" * 64, "slot": "b" * 64}
+    (cloud.directory() / "identity").unlink()
+    status = await client.get("/api/auth/status")
+    assert status.json()["qr_login_enabled"] is False
+    assert (
+        await client.post(APPROVE, json=body, headers=user_headers)
+    ).status_code == 403
+    link.assert_not_called()
+    assert cloud.key() is None
+
+    cloud.key(create=True)
+    link.return_value = {"connected": False}
+    assert (await client.get("/api/auth/status")).json()["qr_login_enabled"] is False
+    link.side_effect = httpx.HTTPStatusError(
+        "unregistered",
+        request=httpx.Request("POST", "https://link.test"),
+        response=httpx.Response(403),
+    )
+    assert (
+        await client.post(APPROVE, json=body, headers=user_headers)
+    ).status_code == 403
+    assert link.call_args.args[1:] == (
+        "qr-reserve",
+        cloud.encode(bytes.fromhex(body["slot"])),
+    )
+
+
+@pytest.mark.asyncio
+async def test_qr_revoked_after_approval_even_with_cached_hint(
+    client, user_headers, link
+):
+    for _ in range(2):
+        assert (await client.get("/api/auth/status")).json()["qr_login_enabled"] is True
+    link.assert_awaited_once()
+    data = await grant(client, user_headers)
+    link.return_value = {"connected": False}
+    result = await client.post(PENDING, json={"verifier": data["verifier"]})
+    assert result.status_code == 403
+    assert (await client.post(EXCHANGE, json=data)).status_code == 403
+    link.return_value = {"connected": True}
+    assert (await client.post(EXCHANGE, json=data)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_registration_bound_to_same_server(client, user_headers):
+    data = await grant(client, user_headers)
+    (cloud.directory() / "identity").unlink()
+    cloud.key(create=True)
+    assert (await client.post(EXCHANGE, json=data)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_link_outage_disables_only_qr(client, user_headers, link):
+    link.side_effect = httpx.ConnectError("offline")
+    status = await client.get("/api/auth/status", headers=user_headers)
+    assert status.status_code == 200
+    assert status.json()["authenticated"] is True
+    assert status.json()["qr_login_enabled"] is False
+    body = {"challenge": "a" * 64, "slot": "b" * 64}
+    assert (
+        await client.post(APPROVE, json=body, headers=user_headers)
+    ).status_code == 503
 
 
 @pytest.mark.asyncio
@@ -38,7 +121,9 @@ async def test_qr_session(client, test_user, user_headers, db_session, oidc):
 
 @pytest.mark.asyncio
 async def test_qr_requires_session_and_respects_logout(client, user_headers, test_user):
-    assert (await client.post(APPROVE, json={"challenge": "a" * 64})).status_code == 401
+    assert (
+        await client.post(APPROVE, json={"challenge": "a" * 64, "slot": "b" * 64})
+    ).status_code == 401
     data = await grant(client, user_headers)
     await revoke_user_refresh_tokens(test_user.guid)
     assert (await client.post(EXCHANGE, json=data)).status_code == 401

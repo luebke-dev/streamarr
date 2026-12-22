@@ -79,6 +79,12 @@ public actor StreamarrClient {
         try await login("local/login", ["email": email, "password": password])
     }
 
+    public func qrLoginEnabled() async throws -> Bool {
+        struct Status: Decodable { let qrLoginEnabled: Bool? }
+        let data = try await request("api/auth/status", signed: false)
+        return try Self.decode(Status.self, data).qrLoginEnabled == true
+    }
+
     /// Use the same short-lived approval as the web client. The proof and grant
     /// are only exchanged directly with the server that displayed the QR code.
     public func approvedAccount(verifier: String) async throws -> Account? {

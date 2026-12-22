@@ -57,7 +57,7 @@ export async function getDeviceSession(guid) {
   return response.data
 }
 
-export async function approveDevicePairing(challenge, signal) {
-  const { data } = await api.post('/api/auth/qr/approve', { challenge }, { signal })
+export async function approveDevicePairing({ challenge, slotId }, signal) {
+  const { data } = await api.post('/api/auth/qr/approve', { challenge, slot: slotId }, { signal })
   return data.grant
 }

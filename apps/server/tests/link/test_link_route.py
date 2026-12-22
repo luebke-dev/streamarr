@@ -2,10 +2,36 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock
 
 import pytest
-from fastapi import Response
+from fastapi import HTTPException, Response
 
 from streamarr.modules.admin.routes.system import link_route
 from streamarr.modules.link.services import cloud, link_remote
+
+
+@pytest.mark.parametrize("action", ["enable", "remote-enable"])
+async def test_exhausted_base_plan_keeps_link_but_cannot_enable_relay(
+    monkeypatch, tmp_path, action
+):
+    from streamarr.modules.link.routes.cloud import Command, change, status
+
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
+    private = cloud.key(create=True)
+    record = {
+        "connected": True,
+        "plan": "base",
+        "relay_allowed": False,
+        "limit_bytes": 50_000_000_000,
+        "used_bytes": 50_000_000_000,
+        "backups": False,
+    }
+    monkeypatch.setattr(cloud, "request", AsyncMock(return_value=record))
+    state = await status(None, Response())
+    assert all(state[field] == value for field, value in record.items())
+    with pytest.raises(HTTPException) as exc:
+        await change(Command(action=action), None, Response())
+    assert exc.value.status_code == 409
+    assert not cloud.relay_enabled(private)
+    assert not link_remote.enabled(private)
 
 
 @pytest.mark.parametrize("value", [None, "", "   "])
@@ -27,12 +53,13 @@ async def test_default_link_address_does_not_contact_service_before_start(
         "configured": True,
         "connected": False,
         "endpoint": "https://api.streamarr.luebke.dev",
+        "account_url": "https://account.streamarr.luebke.dev/",
     }
     assert "no-store" in response.headers["Cache-Control"]
     remote.assert_not_awaited()
     assert not list(tmp_path.iterdir())
     result = await change(Command(action="start"), None, response)
-    assert result["url"].startswith("https://api.streamarr.luebke.dev/connect?key=")
+    assert result["url"].startswith("https://account.streamarr.luebke.dev/connect?key=")
     assert not any(
         result.get(key) for key in ["connected", "relay", "daily", "remote_enabled"]
     )
@@ -43,6 +70,35 @@ async def test_default_link_address_does_not_contact_service_before_start(
 def test_link_preserves_custom_https_origin(monkeypatch):
     monkeypatch.setenv("STREAMARR_CLOUD_URL", " https://link.example.org:8443/ ")
     assert cloud.origin() == "https://link.example.org:8443"
+    assert cloud.account_url(cloud.origin()) == "https://link.example.org:8443/account"
+    assert (
+        cloud.account_url(cloud.origin(), "connect")
+        == "https://link.example.org:8443/connect"
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "portal"),
+    [
+        ("https://api.streamarr.luebke.dev", "https://account.streamarr.luebke.dev"),
+        ("https://private.example.org", "https://private.example.org"),
+    ],
+)
+async def test_connected_server_browser_links(monkeypatch, tmp_path, endpoint, portal):
+    from streamarr.modules.link.routes.cloud import status
+
+    monkeypatch.setenv("STREAMARR_CLOUD_URL", endpoint)
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
+    cloud.key(create=True)
+    monkeypatch.setattr(
+        cloud, "request", AsyncMock(return_value={"connected": True, "billing": True})
+    )
+    result = await status(None, Response())
+    assert result["endpoint"] == endpoint
+    assert result["account_url"] == (
+        portal + "/account" if endpoint == portal else portal + "/"
+    )
+    assert result["billing_url"] == portal + "/billing"
 
 
 @pytest.mark.asyncio

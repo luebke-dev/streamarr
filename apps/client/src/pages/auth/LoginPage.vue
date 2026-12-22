@@ -119,6 +119,7 @@
                 </div>
               </div>
               <q-btn
+                v-if="qrAvailable"
                 flat
                 no-caps
                 class="full-width q-mt-md"
@@ -131,12 +132,12 @@
             </div>
 
             <!-- Divider -->
-            <q-separator v-if="showQr" dark class="col-divider" />
-
-            <!-- QR Code (right) -->
-            <div v-if="showQr" class="qr-column flex flex-center q-px-lg q-py-xl">
-              <PairingCode :login="handleQrLogin" />
-            </div>
+            <template v-if="qrAvailable && showQr">
+              <q-separator dark class="col-divider" />
+              <div class="qr-column flex flex-center q-px-lg q-py-xl">
+                <PairingCode :login="handleQrLogin" />
+              </div>
+            </template>
           </div>
         </q-card-section>
       </q-card>
@@ -164,7 +165,7 @@
 </template>
 
 <script>
-import { defineComponent, ref, onMounted } from 'vue'
+import { computed, defineComponent, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -197,6 +198,11 @@ export default defineComponent({
     const showServerUrl = ref(!serverUrl.value)
     const email = ref('')
     const password = ref('')
+    // On a fresh app the signed-in scanner supplies the registered server address.
+    const qrAvailable = computed(
+      () =>
+        authStore.qrLoginEnabled || (!serverUrl.value && (isNativePlatform() || isDesktopApp())),
+    )
     const showQr = ref(
       (isDesktopApp() && !serverUrl.value) ||
         /SmartTV|Smart-TV|Android TV|HbbTV|Tizen|webOS/i.test(navigator.userAgent),
@@ -334,6 +340,7 @@ export default defineComponent({
       email,
       password,
       showQr,
+      qrAvailable,
       handleQrLogin,
       authStore,
       handleLocalLogin,

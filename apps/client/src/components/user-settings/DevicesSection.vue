@@ -1,7 +1,7 @@
 <template>
   <div class="my-devices">
     <SettingsHeading :title="t('settings.devices')" :description="t('settings.devicesDescription')">
-      <ApproveDevice @approved="scheduleReload" />
+      <ApproveDevice v-if="authStore.qrLoginEnabled" @approved="scheduleReload" />
     </SettingsHeading>
     <q-linear-progress v-if="loading" indeterminate color="primary" class="q-mt-md" />
     <q-banner v-if="failed" rounded class="bg-grey-10 q-mt-md" role="alert">
@@ -223,6 +223,7 @@ import * as deviceService from 'src/services/deviceService'
 import { logger } from 'src/utils/logger'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
 import { useOfflineStore } from 'src/stores/offline'
+import { useAuthStore } from 'src/stores/auth'
 
 const props = defineProps({ review: { type: String, default: '' } })
 const ws = useWebSocket()
@@ -232,6 +233,7 @@ const $q = useQuasar()
 const { t, locale } = useI18n({ useScope: 'global' })
 const formatDeviceDate = settingsDateFormatter({ locale, t })
 const offlineStore = useOfflineStore()
+const authStore = useAuthStore()
 
 const devices = ref([])
 const loading = ref(false)

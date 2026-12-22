@@ -197,6 +197,7 @@ async def get_auth_status(
 
     return AuthStatus(
         authenticated=current_user is not None,
+        qr_login_enabled=await qr_login.available(),
         gaming_enabled=True,
         user=user_info,
         oidc_enabled=oidc_client.is_enabled(),
@@ -344,6 +345,7 @@ async def logout(
 
 class PairApproval(BaseModel):
     challenge: str = Field(pattern=r"^[a-f0-9]{64}$")
+    slot: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class PairProof(BaseModel):
@@ -364,7 +366,9 @@ async def approve_pairing(
 ):
     user, issued, claims = approval
     response.headers["Cache-Control"] = "no-store"
-    return {"grant": await qr_login.approve(user, body.challenge, issued, claims)}
+    return {
+        "grant": await qr_login.approve(user, body.challenge, body.slot, issued, claims)
+    }
 
 
 @router.post(

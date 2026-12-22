@@ -6,6 +6,8 @@ import Devices from 'src/components/user-settings/DevicesSection.vue'
 import { getMyDevices } from 'src/services/deviceService'
 
 const events = vi.hoisted(() => new Map())
+const auth = vi.hoisted(() => ({ qrLoginEnabled: true }))
+vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/composables/useWebSocket', async () => {
   const { ref } = await import('vue')
   return {
@@ -53,6 +55,16 @@ it('pins this device, shows the QR scanner and loads only expanded offline detai
   await flushPromises()
   expect(offline.fetchManifest).toHaveBeenCalledExactlyOnceWith({ deviceGuid: 'b', force: true })
   expect(page.text()).toContain('Keine Offline-Einträge')
+  page.unmount()
+})
+it('does not open the scanner on an unregistered server', async () => {
+  getMyDevices.mockResolvedValue([])
+  auth.qrLoginEnabled = false
+  const page = show()
+  await flushPromises()
+  expect(page.text()).not.toContain('Gerät per QR-Code anmelden')
+  expect(page.find('.scan-button').exists()).toBe(false)
+  auth.qrLoginEnabled = true
   page.unmount()
 })
 it('keeps pairing available when the device list fails', async () => {

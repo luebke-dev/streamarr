@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 DEFAULT_ORIGIN = "https://api.streamarr.luebke.dev"
+ACCOUNT_ORIGIN = "https://account.streamarr.luebke.dev"
 
 
 def encode(data: bytes) -> str:
@@ -40,6 +41,13 @@ def origin() -> str:
     ):
         raise HTTPException(503, "Configure STREAMARR_CLOUD_URL with an HTTPS origin")
     return url
+
+
+def account_url(endpoint: str, page: str = "") -> str:
+    """Keep operator links on the configured service for private deployments."""
+    if endpoint == DEFAULT_ORIGIN:
+        return f"{ACCOUNT_ORIGIN}/{page}"
+    return f"{endpoint}/{page or 'account'}"
 
 
 def directory() -> Path:
@@ -84,10 +92,16 @@ def set_relay(private: Ed25519PrivateKey, enabled: bool):
         path.unlink(missing_ok=True)
 
 
-def sign(private: Ed25519PrivateKey, action: str, approval: str = "") -> dict:
+def sign(
+    private: Ed25519PrivateKey,
+    action: str,
+    approval: str = "",
+    *,
+    nonce: str | None = None,
+) -> dict:
     timestamp = int(time.time())
     ident = public(private)
-    nonce = encode(os.urandom(16))
+    nonce = nonce or encode(os.urandom(16))
     message = f"streamarr-cloud-v1\n{action}\n{ident}\n{timestamp}\n{nonce}\n{approval}"
     proof = {
         "timestamp": timestamp,
@@ -122,6 +136,35 @@ async def request(
     if not isinstance(value, dict):
         raise ValueError("Invalid cloud response")
     return value
+
+
+async def require_registration(*, qr_slot: str | None = None) -> str:
+    """Verify this installation, without sending a user, grant or login proof to Link."""
+    required = HTTPException(403, "Register this server with Streamarr Link first")
+    unavailable = HTTPException(503, "Streamarr Link is unavailable")
+    try:
+        private = key()
+        if private is None:
+            raise required
+        if qr_slot is not None:
+            reply = await request(private, "qr-reserve", encode(bytes.fromhex(qr_slot)))
+            allowed = reply.get("reserved")
+        else:
+            reply = await request(private, "status")
+            allowed = reply.get("connected")
+        if allowed is True:
+            return public(private)
+        if allowed is False:
+            raise required
+        raise unavailable
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            raise required from exc
+        if exc.response.status_code == 409:
+            raise HTTPException(409, "Pairing already approved") from exc
+        raise unavailable from exc
+    except (httpx.RequestError, OSError, ValueError) as exc:
+        raise unavailable from exc
 
 
 def _usable_turn(url: str, via_link: bool) -> bool:
@@ -182,7 +225,8 @@ def _fallback_ice(ice, via_link):
                 result.append(entry)
             continue
         reachable = [
-            url for url in urls
+            url
+            for url in urls
             if not _usable_turn(str(url), False) or _usable_turn(str(url), True)
         ]
         if not reachable:
@@ -203,7 +247,9 @@ async def game_ice(
     if sid is None:
         # A preflight has no game or relay slot to mutate. Only return
         # reachable relay options and never disclose private LAN credentials.
-        public = [item for item in _fallback_ice(ice or [], True) if has_turn([item], True)]
+        public = [
+            item for item in _fallback_ice(ice or [], True) if has_turn([item], True)
+        ]
         if public or not lightrays.LIGHTRAYS_JWT_SECRET:
             return public
         private = key()

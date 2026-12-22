@@ -48,12 +48,16 @@ async def status(current_user: CurrentSuperuser, response: Response):
 async def _cloud_status(response: Response):
     response.headers["Cache-Control"] = "no-store"
     endpoint = cloud.origin()
-    private = cloud.key()
-    if not private:
-        return {"configured": True, "endpoint": endpoint, "connected": False}
-    local = {
+    service = {
         "configured": True,
         "endpoint": endpoint,
+        "account_url": cloud.account_url(endpoint),
+    }
+    private = cloud.key()
+    if not private:
+        return {**service, "connected": False}
+    local = {
+        **service,
         "fingerprint": cloud.fingerprint(private),
         "relay": cloud.relay_enabled(private),
         "remote_enabled": bool(link_remote.enabled(private)),
@@ -74,14 +78,20 @@ async def _cloud_status(response: Response):
             "connected": True,
             "email": result.get("email"),
             "plan": result.get("plan"),
-            "billing_url": f"{endpoint}/billing" if result.get("billing") is True else None,
+            "tier": result.get("tier"),
+            "relay_allowed": result.get("relay_allowed") is True,
+            "limit_bytes": result.get("limit_bytes"),
+            "used_bytes": result.get("used_bytes"),
+            "billing_url": cloud.account_url(endpoint, "billing")
+            if result.get("billing") is True
+            else None,
             "host": (result.get("remote") or {}).get("host"),
             "backups": result.get("backups", False),
         }
     return {
         **local,
         "connected": False,
-        "url": f"{cloud.origin()}/connect?key={cloud.public(private)}",
+        "url": f"{cloud.account_url(endpoint, 'connect')}?key={cloud.public(private)}",
         "approval": result.get("approval"),
         "email": result.get("email"),
     }
@@ -115,21 +125,23 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
         (cloud.directory() / "identity").unlink(missing_ok=True)
     elif body.action == "remote-disable":
         link_remote.disable(private)
-    elif body.action == "remote-enable":
-        info = (await remote(private, "status")).get("remote")
-        if not info or not link_remote.gateway_configured():
-            raise HTTPException(409, "Link gateway not configured")
-        try:
-            await link_remote.enable(private, info)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise HTTPException(503, "Check gateway and remote access policy") from exc
-    elif body.action == "enable":
+    elif body.action in {"remote-enable", "enable"}:
         info = await remote(private, "status")
-        if info.get("plan") == "inactive":
-            raise HTTPException(402, "Link subscription inactive")
         if not info.get("connected"):
             raise HTTPException(409, "Server not linked")
-        cloud.set_relay(private, True)
+        if info.get("relay_allowed") is not True:
+            raise HTTPException(409, "Link relay is unavailable for this month")
+        if body.action == "enable":
+            cloud.set_relay(private, True)
+        elif not info.get("remote") or not link_remote.gateway_configured():
+            raise HTTPException(409, "Link gateway not configured")
+        else:
+            try:
+                await link_remote.enable(private, info["remote"])
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                raise HTTPException(
+                    503, "Check gateway and remote access policy"
+                ) from exc
     elif body.action == "disable":
         cloud.set_relay(private, False)
     return await _cloud_status(response)
@@ -138,10 +150,7 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
 @router.get("/certificate", include_in_schema=False)
 async def permit_certificate(domain: str):
     """Caddy on-demand TLS permission check. Never authorize a wildcard."""
-    if (
-        link_remote.gateway_configured()
-        and (private := cloud.key())
-    ):
+    if link_remote.gateway_configured() and (private := cloud.key()):
         data = link_remote.enabled(private)
         if data and domain == data["host"] and await link_remote.allowed():
             return Response(status_code=204)
@@ -175,6 +184,8 @@ async def snapshots(
     key = body.key.get_secret_value()
     try:
         if action in ("create", "daily"):
+            if (await remote(private, "status")).get("backups") is not True:
+                raise HTTPException(403, "Link backups are not enabled for this plan")
             result = await link_backup.create(private, key)
             if action == "daily":
                 link_backup.schedule(private, key)

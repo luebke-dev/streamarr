@@ -33,7 +33,7 @@ export async function parsePairing(qr) {
     'encrypt',
     'decrypt',
   ])
-  return { slot, code, expires, key, challenge: match[2] }
+  return { slot, slotId: hex(slot), code, expires, key, challenge: match[2] }
 }
 
 export async function deliverPairing(pair, server, grant, signal) {

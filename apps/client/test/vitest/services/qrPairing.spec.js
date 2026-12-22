@@ -9,6 +9,24 @@ import {
 } from 'src/services/qrPairing'
 import QRCode from 'qrcode'
 import jsQR from 'jsqr'
+import { approveDevicePairing } from 'src/services/deviceService'
+import { api } from 'boot/axios'
+
+vi.mock('boot/axios', () => ({ api: { post: vi.fn() } }))
+vi.mock('src/services/mediaComponentsService', () => ({ getMyDevices: vi.fn() }))
+
+it('sends only the slot ID and public challenge to the approving server', async () => {
+  const receiver = await createPairing()
+  const scanned = await parsePairing(receiver.qr)
+  const { signal } = new AbortController()
+  api.post.mockResolvedValueOnce({ data: { grant: 'temporary' } })
+  expect(await approveDevicePairing(scanned, signal)).toBe('temporary')
+  expect(api.post).toHaveBeenCalledExactlyOnceWith(
+    '/api/auth/qr/approve',
+    { challenge: receiver.challenge, slot: Buffer.from(receiver.slot).toString('hex') },
+    { signal },
+  )
+})
 
 const server = 'https://private.example.test'
 const grant = 'x'.repeat(43)

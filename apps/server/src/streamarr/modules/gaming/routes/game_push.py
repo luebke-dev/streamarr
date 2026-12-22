@@ -27,6 +27,7 @@ from streamarr.modules.auth.security.token_revocation import assert_not_revoked
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services import game_push
 from streamarr.modules.gaming.services.session_updates import session_cards
+from streamarr.modules.link.services import cloud
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import require_media_read_access
 from streamarr.modules.users.models.user import User
@@ -58,8 +59,12 @@ async def subscribe(
         raise HTTPException(422, "Select a notification type")
     if body.games and permissions.max_game_streams <= 0:
         raise HTTPException(403, "Gaming disabled")
-    if body.firebase and not game_push.bridge_url():
-        raise HTTPException(503, "Firebase bridge not configured")
+    if body.firebase:
+        bridge = game_push.bridge_url()
+        if not bridge:
+            raise HTTPException(503, "Firebase bridge not configured")
+        if bridge == game_push.DEFAULT_BRIDGE:
+            await cloud.require_registration()
     try:
         token = await game_push.register(
             str(current_user.guid),
