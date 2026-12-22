@@ -158,11 +158,24 @@ class AuthService:
 
         return sent
 
-    async def _send_verification_email(self, user: User, app_name: str = "Streamarr") -> bool:
+    async def request_email_change(self, user: User, address: str) -> bool:
+        """Leave the sign-in and recovery address intact until the owner confirms."""
+        change_id = uuid_mod.uuid4()
+        sent = await self._send_verification_email(
+            user, await self._get_site_name(), address=address, change_id=change_id,
+        )
+        if sent:
+            user.pending_email_change_id = change_id
+        return sent
+
+    async def _send_verification_email(
+        self, user: User, app_name: str = "Streamarr", *,
+        address: str | None = None, change_id: uuid_mod.UUID | None = None,
+    ) -> bool:
         """Generate a verification token and send the verification email."""
+        address = address or user.email
         token = jwt_handler.create_email_verify_token(
-            user_id=str(user.guid),
-            email=user.email,
+            user_id=str(user.guid), email=address, change_id=change_id,
         )
 
         app_url = get_app_url()
@@ -175,7 +188,7 @@ class AuthService:
 
         context = {
             "user_name": user.first_name or user.email,
-            "verify_url": f"{app_url}/auth/verify-email?token={token}",
+            "verify_url": f"{app_url}/auth/verify-email#token={token}",
             "app_name": app_name,
             "app_url": app_url,
             "subject": subject,
@@ -184,14 +197,14 @@ class AuthService:
         }
 
         sent = await email_service.send_email(
-            to_email=user.email,
+            to_email=address,
             subject=subject,
             template_name="verify_email",
             context=context,
         )
 
         if not sent:
-            logger.warning("Failed to send verification email to %s", user.email)
+            logger.warning("Failed to send verification email for user %s", user.guid)
 
         return sent
 
@@ -213,7 +226,7 @@ class AuthService:
 
         context = {
             "user_name": user.first_name or user.email,
-            "reset_url": f"{app_url}/auth/reset-password?token={token}",
+            "reset_url": f"{app_url}/auth/reset-password#token={token}",
             "app_name": app_name,
             "app_url": app_url,
             "subject": subject,
@@ -574,12 +587,31 @@ class AuthService:
         if not user_id or not token_email:
             raise ValueError("invalid_token_payload")
 
-        stmt = select(User).where(User.guid == uuid_mod.UUID(user_id))
+        stmt = select(User).where(User.guid == uuid_mod.UUID(user_id)).with_for_update().execution_options(populate_existing=True)
         result = await self.db.execute(stmt)
         user = result.scalar_one_or_none()
-
         if not user:
             raise ValueError("user_not_found")
+        if payload.get("email_change") is True:
+            if (not user.is_active or user.oidc_sub or not user.pending_email_change_id
+                or str(user.pending_email_change_id) != payload.get("jti")):
+                raise ValueError("invalid_or_expired_token")
+            if await self.db.scalar(select(User.guid).where(func.lower(User.email) == token_email.lower(), User.guid != user.guid)):
+                raise ValueError("email_mismatch")
+            user.pending_email_change_id = None
+            user.email = token_email.lower()
+            user.email_verified = True
+            user.token_valid_after = datetime.now(UTC)
+            try:
+                await self.db.commit()
+            except IntegrityError as exc:
+                await self.db.rollback()
+                raise ValueError("email_mismatch") from exc
+            from streamarr.modules.auth.security.token_revocation import (
+                revoke_user_refresh_tokens,
+            )
+            await revoke_user_refresh_tokens(user.guid)
+            return {"message": "Email verified successfully"}
 
         if user.email_verified:
             return {"message": "Email already verified"}
@@ -793,6 +825,7 @@ class AuthService:
                     raise ValueError("oidc_identity_conflict")
                 if not provisioned.is_active:
                     raise ValueError("user_inactive")
+                provisioned.pending_email_change_id = None
                 provisioned.oidc_sub = subject
                 provisioned.oidc_provider = issuer
                 return await self._update_user_from_oidc(provisioned, user_data)

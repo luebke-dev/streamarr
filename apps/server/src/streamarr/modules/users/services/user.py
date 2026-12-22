@@ -86,6 +86,16 @@ class UserService:
         if update_data.get("is_active") is False:
             user.token_valid_after = datetime.now(UTC)
 
+        address = update_data.pop("email", user.email)
+        if not address:
+            raise HTTPException(422, "Email required")
+        if address.lower() != user.email.lower():
+            if user.oidc_sub:
+                raise HTTPException(400, "OIDC users cannot change their email address")
+            from streamarr.modules.auth.services.auth import AuthService
+
+            if not await AuthService(self.db).request_email_change(user, address):
+                raise HTTPException(503, "Unable to deliver the confirmation email")
         for field, value in update_data.items():
             if hasattr(user, field):
                 setattr(user, field, value)
@@ -104,6 +114,7 @@ class UserService:
     async def change_password(self, user: User, new_password: str) -> None:
         """Apply the same policy and account-wide revocation to changes and resets."""
         validate_password_strength(new_password)
+        user.pending_email_change_id = None
         user.hashed_password = await jwt_handler.hash_password_async(new_password)
         user.token_valid_after = datetime.now(UTC)
         await self.db.commit()

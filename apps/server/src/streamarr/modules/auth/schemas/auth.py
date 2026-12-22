@@ -34,6 +34,7 @@ class UserInfo(BaseModel):
     is_active: bool
     is_superuser: bool
     email_verified: bool = False
+    oidc_linked: bool = False
     last_login: datetime | None = None
     # Language settings
     ui_language: str | None = None

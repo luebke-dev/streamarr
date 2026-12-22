@@ -484,8 +484,8 @@ import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 import { loadLocale } from 'src/i18n'
 import { useAuthStore } from 'src/stores/auth'
 import { useSettingsStore } from 'src/stores/settings'
-import * as settingsService from 'src/services/settingsService'
-import { deleteUser } from 'src/services/userMediaService'
+import { getCurrentUser } from 'src/services/socialService'
+import { deleteUser, updateUser, updateUserPassword } from 'src/services/accessAdminService'
 import { getServerUrl } from 'src/utils/authStorage'
 import { isServerAddress } from 'src/utils/serverAddress'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
@@ -595,7 +595,7 @@ const profileForm = ref({
 
 // Computed
 const isOIDCUser = computed(() => {
-  return !!userInfo.value.oidc_sub
+  return !!userInfo.value.oidc_linked
 })
 
 const hasProfileChanges = computed(() => {
@@ -639,7 +639,7 @@ async function updateLanguageSettings() {
 async function changePassword() {
   changingPassword.value = true
   try {
-    await settingsService.changeUserPassword(userInfo.value.guid, {
+    await updateUserPassword(userInfo.value.guid, {
       current_password: passwordForm.value.currentPassword,
       new_password: passwordForm.value.newPassword,
     })
@@ -660,7 +660,7 @@ async function loadUserInfo() {
   fetchingProfile.value = true
   profileError.value = false
   try {
-    const data = await settingsService.getCurrentUser()
+    const data = await getCurrentUser()
     userInfo.value = data
 
     // Initialize profile form
@@ -693,15 +693,25 @@ async function updateProfile() {
   updating.value = true
 
   try {
-    const data = await settingsService.updateCurrentUser(profileForm.value)
-
-    // Update stores
-    userInfo.value = { ...userInfo.value, ...data }
+    const data = await updateUser(userInfo.value.guid, profileForm.value)
+    const awaitingEmail = data.email.toLowerCase() !== profileForm.value.email.toLowerCase()
+    profileForm.value.email = data.email
+    userInfo.value = { ...userInfo.value, ...profileForm.value }
     authStore.user = userInfo.value
-    Notify.create({ type: 'positive', message: t('settings.profileUpdated') })
+    Notify.create({
+      type: 'positive',
+      message: t(awaitingEmail ? 'settings.emailConfirmationSent' : 'settings.profileUpdated'),
+    })
     originalProfileData.value = { ...profileForm.value }
   } catch (error) {
-    Notify.create({ type: 'negative', message: t('settings.profileUpdateError') })
+    Notify.create({
+      type: 'negative',
+      message: t(
+        error.response?.status === 503
+          ? 'settings.emailDeliveryFailed'
+          : 'settings.profileUpdateError',
+      ),
+    })
     logger.error('Failed to update profile:', error)
   } finally {
     updating.value = false

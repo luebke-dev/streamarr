@@ -2,19 +2,17 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
-from streamarr.modules.users.models.invite import Invite
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.users.models.invite import Invite
 from streamarr.modules.users.models.user import User
-
-from .conftest import auth_headers
 
 
 # ---------------------------------------------------------------------------
@@ -77,9 +75,9 @@ class TestLocalLogin:
         assert resp.status_code == 401
 
     async def test_login_inactive_user(self, client: AsyncClient, db_session):
-        from streamarr.modules.users.models.user import User as UserModel
-
         import uuid
+
+        from streamarr.modules.users.models.user import User as UserModel
 
         user = UserModel(
             guid=uuid.uuid4(),
@@ -978,7 +976,7 @@ class TestResetPassword:
         """Expired token should be rejected."""
         # Create a token with negative expiry
         from datetime import UTC
-        from unittest.mock import patch as _patch
+
         import jose.jwt as jose_jwt
 
         payload = {
@@ -1079,7 +1077,7 @@ class TestResetPassword:
 
 
 # ---------------------------------------------------------------------------
-# GET /api/auth/verify-email
+# POST /api/auth/verify-email
 # ---------------------------------------------------------------------------
 class TestVerifyEmail:
     async def test_verify_email_success(
@@ -1102,7 +1100,7 @@ class TestVerifyEmail:
             user_id=str(user.guid),
             email=user.email,
         )
-        resp = await client.get(f"/api/auth/verify-email?token={token}")
+        resp = await client.post("/api/auth/verify-email", json={"token": token})
         assert resp.status_code == 200
         data = resp.json()
         assert "verified" in data["message"].lower()
@@ -1113,12 +1111,12 @@ class TestVerifyEmail:
 
     async def test_verify_email_invalid_token(self, client: AsyncClient):
         """Invalid token should be rejected."""
-        resp = await client.get("/api/auth/verify-email?token=invalid.jwt.token")
+        resp = await client.post("/api/auth/verify-email", json={"token": "invalid.jwt.token"})
         assert resp.status_code == 400
 
     async def test_verify_email_no_token(self, client: AsyncClient):
         """Missing token parameter should fail."""
-        resp = await client.get("/api/auth/verify-email")
+        resp = await client.post("/api/auth/verify-email")
         assert resp.status_code == 422 or resp.status_code == 400
 
     async def test_verify_email_wrong_token_type(
@@ -1126,7 +1124,7 @@ class TestVerifyEmail:
     ):
         """Access token should not work as a verify token."""
         access_token = jwt_handler.create_access_token({"sub": str(test_user.guid)})
-        resp = await client.get(f"/api/auth/verify-email?token={access_token}")
+        resp = await client.post("/api/auth/verify-email", json={"token": access_token})
         assert resp.status_code == 400
 
     async def test_verify_email_already_verified(
@@ -1149,7 +1147,7 @@ class TestVerifyEmail:
             user_id=str(user.guid),
             email=user.email,
         )
-        resp = await client.get(f"/api/auth/verify-email?token={token}")
+        resp = await client.post("/api/auth/verify-email", json={"token": token})
         assert resp.status_code == 200
 
 

@@ -1692,6 +1692,10 @@ export default {
     passwordMinLength: 'Passwort muss mindestens 8 Zeichen lang sein',
     passwordComplexity:
       'Passwort muss mindestens einen Großbuchstaben, einen Kleinbuchstaben und eine Zahl enthalten',
+    emailConfirmationSent:
+      'Bestätige die neue Adresse über den Link in deinem Postfach. Danach meldest du dich neu an.',
+    emailDeliveryFailed:
+      'Die Bestätigungsmail konnte nicht versendet werden. Deine bisherige Adresse bleibt gültig.',
     emailReadonly: 'Deine E-Mail-Adresse wird vom Anmeldedienst verwaltet.',
 
     // Dialogs
@@ -1814,6 +1818,9 @@ export default {
     useOtherServer: 'Anderen Server verwenden',
     passwordMinLength: 'Passwort muss mindestens 8 Zeichen lang sein',
     goToLogin: 'Zur Anmeldung',
+    confirmAddress: 'E-Mail-Adresse bestätigen',
+    emailConfirmationHint:
+      'Bestätige die Adresse nur, wenn du selbst die Registrierung oder den Wechsel angefordert hast.',
     verifyingEmail: 'E-Mail wird verifiziert...',
     emailVerified: 'E-Mail verifiziert!',
     emailVerifiedDesc: 'Ihre E-Mail-Adresse wurde bestätigt.',

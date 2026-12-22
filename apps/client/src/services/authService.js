@@ -27,7 +27,7 @@ export async function resetPassword(payload) {
 }
 
 export async function verifyEmail(token) {
-  const response = await api.get('/api/auth/verify-email', { params: { token } })
+  const response = await api.post('/api/auth/verify-email', { token })
   return response.data
 }
 

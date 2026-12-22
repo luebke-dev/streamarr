@@ -29,6 +29,7 @@ class User(Base):
     last_name: Mapped[str] = mapped_column(index=True)
     is_active: Mapped[bool] = mapped_column(default=True)
     is_superuser: Mapped[bool] = mapped_column(default=False)
+    pending_email_change_id: Mapped[uuid.UUID | None] = mapped_column(types.Uuid)
     email_verified: Mapped[bool] = mapped_column(default=False)
 
     # Access/refresh tokens issued before this instant are rejected. Bumped on

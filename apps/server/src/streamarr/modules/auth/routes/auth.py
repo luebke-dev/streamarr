@@ -174,6 +174,7 @@ def _user_info(current_user: User) -> UserInfo:
         is_active=current_user.is_active,
         is_superuser=current_user.is_superuser,
         email_verified=current_user.email_verified,
+        oidc_linked=bool(current_user.oidc_sub),
         last_login=current_user.last_login,
         ui_language=current_user.ui_language,
         audio_languages=current_user.audio_languages,
@@ -498,15 +499,19 @@ async def register_open(
     return RegistrationResult(email=user.email)
 
 
-@router.get("/verify-email")
+class EmailVerification(BaseModel):
+    token: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/verify-email")
 async def verify_email(
-    token: str,
+    body: EmailVerification,
     session: AsyncSession = Depends(get_db_session),
 ):
     """Verify a user's email address using the token from the verification email."""
     auth_service = AuthService(session)
     try:
-        return await auth_service.verify_email(token)
+        return await auth_service.verify_email(body.token)
     except ValueError as e:
         _raise_for_value_error(e)
 

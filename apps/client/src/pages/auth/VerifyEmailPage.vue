@@ -8,6 +8,11 @@
           <div class="text-h6">{{ $t('auth.verifyingEmail') || 'Verifying your email...' }}</div>
         </template>
 
+        <template v-else-if="ready">
+          <div class="q-mb-lg">{{ $t('auth.emailConfirmationHint') }}</div>
+          <q-btn color="primary" :label="$t('auth.confirmAddress')" @click="confirmAddress" />
+        </template>
+
         <!-- Success -->
         <template v-else-if="success">
           <q-icon name="mdi-check-circle" size="64px" color="positive" class="q-mb-md" />
@@ -43,36 +48,33 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref } from 'vue'
+import { useEmailLinkToken } from 'src/composables/useEmailLinkToken'
 import { verifyEmail } from 'src/services/authService'
 import { logger } from 'src/utils/logger'
 
-const route = useRoute()
+const token = useEmailLinkToken()
 
-const loading = ref(true)
+const loading = ref(false)
+const ready = ref(!!token)
 const success = ref(false)
 const errorMessage = ref('')
 
-onMounted(async () => {
-  const token = route.query.token
-  if (!token) {
-    loading.value = false
-    errorMessage.value = 'No verification token provided.'
-    return
-  }
-
+async function confirmAddress() {
+  if (!ready.value) return
+  ready.value = false
+  loading.value = true
   try {
     await verifyEmail(token)
     success.value = true
   } catch (err) {
-    logger.error('Email verification failed', err)
+    logger.error('Email verification failed', err.response?.status)
     errorMessage.value =
       err.response?.data?.detail || 'The verification link is invalid or expired.'
   } finally {
     loading.value = false
   }
-})
+}
 </script>
 
 <style lang="scss" scoped>

@@ -2,12 +2,13 @@ import logging
 import math
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
+from streamarr.api.rate_limit import rate_limit
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_LOAD_OPTIONS
@@ -180,10 +181,17 @@ async def get_user(
     return user
 
 
+_limit_email_change = rate_limit(
+    max_calls=3, window_seconds=300, scope="profile-email",
+    key_fn=lambda request: str(request.path_params["user_guid"]),
+)
+
+
 @router.put("/{user_guid}", response_model=UserRead)
 async def update_user(
     user_guid: uuid.UUID,
     user_update: UserUpdate,
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
 ):
@@ -210,14 +218,8 @@ async def update_user(
         user_update = UserUpdate(**privileged)
 
     # OIDC users cannot change their email.
-    update_data = user_update.model_dump(exclude_unset=True)
-    if user.oidc_sub and "email" in update_data:
-        if update_data["email"] != user.email and user_guid == current_user.guid:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="OIDC users cannot change their email address",
-            )
-
+    if user_update.email and user_update.email.lower() != user.email.lower():
+        await _limit_email_change(request)
     updated = await service.update_user(user, user_update)
     logger.info("User %s updated user %s", current_user.guid, user_guid)
     return updated

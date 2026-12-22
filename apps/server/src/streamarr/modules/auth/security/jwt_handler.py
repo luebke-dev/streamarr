@@ -117,13 +117,16 @@ class JWTHandler:
             return payload.get("sub")
         return None
 
-    def create_email_verify_token(self, user_id: str, email: str) -> str:
+    def create_email_verify_token(
+        self, user_id: str, email: str, *, change_id: uuid.UUID | None = None
+    ) -> str:
         """Create a token for email address verification (24h expiry)."""
         to_encode = {
             "sub": user_id,
             "email": email,
             "type": "email_verify",
-            "jti": str(uuid.uuid4()),
+            "email_change": change_id is not None,
+            "jti": str(change_id or uuid.uuid4()),
             "exp": datetime.now(UTC) + timedelta(hours=24),
             "iat": datetime.now(UTC),
         }

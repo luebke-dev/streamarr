@@ -13,6 +13,8 @@ Use **Administration → Users** for individual accounts, **Groups** for shared 
 3. Choose whether the account is active. Only select **Administrator** for a person who should manage the server.
 4. Save, then open the user’s details. Check the user’s groups and edit the account to review **Effective Permissions**.
 
+Changing a local account's email requires working outgoing mail. Streamarr keeps the current sign-in address until the user confirms the new one. Only the latest link works and it expires after 24 hours. Changing the password cancels a pending change. Confirmation signs the user out on every device. For OIDC accounts, update the address at the identity provider.
+
 When editing a user, leave the password blank to keep it. The editor also has language and playback preferences. Deactivate an account to suspend access while you investigate a problem. Deleting the account can remove its history, lists and device associations.
 
 ## Permissions

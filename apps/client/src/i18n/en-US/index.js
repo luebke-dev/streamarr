@@ -1670,6 +1670,10 @@ export default {
     passwordMinLength: 'Password must be at least 8 characters long',
     passwordComplexity:
       'Password must contain at least one uppercase letter, one lowercase letter and one number',
+    emailConfirmationSent:
+      'Check your inbox to confirm the new address. You will need to sign in again afterwards.',
+    emailDeliveryFailed:
+      'The confirmation email could not be sent. Your existing address is still valid.',
     emailReadonly: 'Email cannot be changed (OIDC user)',
 
     // Dialogs
@@ -1904,6 +1908,9 @@ export default {
     useOtherServer: 'Use another server',
     passwordMinLength: 'Password must be at least 8 characters',
     goToLogin: 'Go to Login',
+    confirmAddress: 'Confirm email address',
+    emailConfirmationHint:
+      'Only confirm this address if you requested the registration or address change yourself.',
     verifyingEmail: 'Verifying your email...',
     emailVerified: 'Email verified!',
     emailVerifiedDesc: 'Your email address has been confirmed.',

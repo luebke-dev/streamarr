@@ -366,7 +366,7 @@ def get_app_url() -> str:
     4. Hardcoded `http://localhost:8080`
 
     Always returns a URL without a trailing slash so callers can safely
-    append paths like `/auth/verify-email?token=…`.
+    append paths like `/auth/verify-email#token=…`.
     """
     candidate = (settings.app_url or "").strip()
     if not candidate and settings.cors_allowed_origins:

@@ -48,9 +48,3 @@ export async function deleteViewingHistoryItem(guid) {
   const response = await api.delete(`/api/viewing-history/${guid}`)
   return response.data
 }
-
-// --- Users ---
-export async function deleteUser(guid) {
-  const response = await api.delete(`/api/users/${guid}`)
-  return response.data
-}

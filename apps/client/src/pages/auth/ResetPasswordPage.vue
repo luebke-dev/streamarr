@@ -74,14 +74,12 @@
 
 <script setup>
 import { ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useEmailLinkToken } from 'src/composables/useEmailLinkToken'
 import { resetPassword } from 'src/services/authService'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
 import { logger } from 'src/utils/logger'
 
-const route = useRoute()
-
-const token = ref(route.query.token || '')
+const token = ref(useEmailLinkToken())
 const password = ref('')
 const passwordConfirm = ref('')
 const loading = ref(false)
@@ -100,7 +98,7 @@ async function handleSubmit() {
     })
     success.value = true
   } catch (err) {
-    logger.error('Password reset failed', err)
+    logger.error('Password reset failed', err.response?.status)
     error.value = err.response?.data?.detail || 'Password reset failed. The link may have expired.'
   } finally {
     loading.value = false
