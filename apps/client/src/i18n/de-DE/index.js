@@ -4420,9 +4420,10 @@ export default {
     description: 'Beschreibung',
     descriptionHint: 'Optionale Beschreibung für diese Einladung',
     expiresAt: 'Läuft ab am',
-    expiresAtHint: 'Leer lassen für kein Ablaufdatum',
+    expiresAtHint:
+      'Optional. Ohne Eingabe gilt die Servervorgabe. Bestehende Einladungen lassen sich nur verkürzen.',
     maxUses: 'Max. Nutzungen',
-    maxUsesHint: 'Leer lassen für unbegrenzte Nutzungen',
+    maxUsesHint: '1 bis 100 Verwendungen',
     active: 'Aktiv',
     cancel: 'Abbrechen',
     save: 'Speichern',

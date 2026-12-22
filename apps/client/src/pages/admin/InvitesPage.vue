@@ -139,7 +139,7 @@
 
           <template v-slot:body-cell-usage="props">
             <q-td :props="props">
-              {{ props.row.current_uses || 0 }} / {{ props.row.max_uses || '∞' }}
+              {{ props.row.current_uses || 0 }} / {{ props.row.max_uses }}
             </q-td>
           </template>
         </q-table>
@@ -156,7 +156,7 @@
         </q-card-section>
 
         <q-card-section class="q-pt-none">
-          <q-form @submit="saveInvite" class="q-gutter-md">
+          <q-form id="invite-limits" @submit="saveInvite" class="q-gutter-md">
             <q-input
               outlined
               dark
@@ -173,6 +173,7 @@
               v-model="inviteForm.expires_at"
               :label="$t('adminInvites.expiresAt')"
               type="datetime-local"
+              :max="editMode ? localExpiry(selectedInvite?.expires_at) : undefined"
               :hint="$t('adminInvites.expiresAtHint')"
             />
 
@@ -183,7 +184,10 @@
               v-model.number="inviteForm.max_uses"
               :label="$t('adminInvites.maxUses')"
               type="number"
-              min="1"
+              :min="Math.max(1, selectedInvite?.current_uses || 0)"
+              max="100"
+              step="1"
+              required
               :hint="$t('adminInvites.maxUsesHint')"
             />
 
@@ -193,7 +197,7 @@
 
         <q-card-actions align="right" class="text-primary">
           <q-btn flat :label="$t('adminInvites.cancel')" @click="cancelEdit" />
-          <q-btn flat :label="$t('adminInvites.save')" @click="saveInvite" :loading="saving" />
+          <q-btn flat :label="$t('adminInvites.save')" type="submit" form="invite-limits" :loading="saving" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -219,7 +223,7 @@ import {
 } from 'src/services/accessAdminService'
 import { useClipboard } from 'src/composables/useClipboard'
 import { useI18n } from 'vue-i18n'
-import { useQuasar } from 'quasar'
+import { date, useQuasar } from 'quasar'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
 import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
@@ -265,7 +269,7 @@ const editMode = ref(false)
 const inviteForm = ref({
   description: '',
   expires_at: '',
-  max_uses: null,
+  max_uses: 1,
   is_active: true,
 })
 
@@ -324,17 +328,22 @@ const columns = [
   },
 ]
 
+const localExpiry = (value) => (value ? date.formatDate(value, 'YYYY-MM-DDTHH:mm') : '')
+
 const saveInvite = async () => {
   saving.value = true
 
   try {
     const inviteData = {
       description: inviteForm.value.description || null,
-      expires_at: inviteForm.value.expires_at || null,
-      max_uses: inviteForm.value.max_uses || null,
+      max_uses: inviteForm.value.max_uses,
       is_active: inviteForm.value.is_active,
     }
 
+    const expires = inviteForm.value.expires_at
+    if (expires && (!editMode.value || expires !== localExpiry(selectedInvite.value?.expires_at))) {
+      inviteData.expires_at = new Date(expires).toISOString()
+    }
     if (editMode.value) {
       await updateInvite(selectedInvite.value.guid, inviteData)
     } else {
@@ -362,7 +371,7 @@ const editInvite = (invite) => {
   editMode.value = true
   inviteForm.value = {
     description: invite.description || '',
-    expires_at: invite.expires_at ? new Date(invite.expires_at).toISOString().slice(0, 16) : '',
+    expires_at: localExpiry(invite.expires_at),
     max_uses: invite.max_uses,
     is_active: invite.is_active,
   }
@@ -397,7 +406,7 @@ const cancelEdit = () => {
   inviteForm.value = {
     description: '',
     expires_at: '',
-    max_uses: null,
+    max_uses: 1,
     is_active: true,
   }
 }

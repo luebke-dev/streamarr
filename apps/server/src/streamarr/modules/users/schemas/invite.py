@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from streamarr.shared.schemas import BaseSchema
 
@@ -15,6 +15,9 @@ class UserBriefResponse(BaseSchema):
     email: str | None = None
     preferred_username: str | None = None
 
+MAX_INVITE_USES = 100
+
+
 class InviteBase(BaseModel):
     """Base Invite Schema"""
 
@@ -25,8 +28,9 @@ class InviteBase(BaseModel):
 class InviteCreate(InviteBase):
     """Schema for creating an invite."""
 
+    max_uses: int = Field(default=1, ge=1, le=MAX_INVITE_USES)
     expiry_hours: int | None = Field(default=None, ge=1, le=168)  # max 1 week
-    expires_at: datetime | None = None  # optional explicit expiry timestamp
+    expires_at: AwareDatetime | None = None
 
 
 class InviteUpdate(BaseModel):
@@ -34,8 +38,8 @@ class InviteUpdate(BaseModel):
 
     description: str | None = None
     is_active: bool | None = None
-    expires_at: datetime | None = None
-    max_uses: int | None = None
+    expires_at: AwareDatetime | None = None
+    max_uses: int | None = Field(default=None, ge=1, le=MAX_INVITE_USES)
 
 
 class InviteResponse(InviteBase):

@@ -4393,9 +4393,10 @@ export default {
     description: 'Description',
     descriptionHint: 'Optional description for this invite',
     expiresAt: 'Expires At',
-    expiresAtHint: 'Leave empty for no expiration',
+    expiresAtHint:
+      'Optional. Defaults to the server lifetime. Existing invites can only be shortened.',
     maxUses: 'Max Uses',
-    maxUsesHint: 'Leave empty for unlimited uses',
+    maxUsesHint: 'Between 1 and 100 uses',
     active: 'Active',
     cancel: 'Cancel',
     save: 'Save',

@@ -20,6 +20,16 @@ from streamarr.modules.users.schemas.invite import InviteCreate, InviteUpdate
 logger = logging.getLogger(__name__)
 
 
+def _expiry_window(expires_at: datetime, now: datetime) -> timedelta:
+    remaining = expires_at - now
+    maximum = settings.invites.max_expiry_hours
+    if remaining <= timedelta(0):
+        raise ValueError("An invite must expire in the future")
+    if remaining > timedelta(hours=maximum):
+        raise ValueError(f"Expiry time cannot exceed {maximum} hours")
+    return remaining
+
+
 class InviteService:
     """Service for managing user invitations"""
 
@@ -63,25 +73,21 @@ class InviteService:
         Raises:
             ValueError: If expiry_hours exceeds the configured maximum.
         """
+        now = datetime.now(UTC)
+        if invite_create.expires_at and invite_create.expiry_hours is not None:
+            raise ValueError("Choose either an expiry date or a lifetime")
         if invite_create.expires_at:
-            expires_at = invite_create.expires_at
-            delta = expires_at - datetime.now(UTC)
-            expiry_hours = max(1, int(delta.total_seconds() / 3600))
+            expires_at = invite_create.expires_at.astimezone(UTC)
         else:
-            expiry_hours = (
-                invite_create.expiry_hours or settings.invites.default_expiry_hours
-            )
-            if expiry_hours > settings.invites.max_expiry_hours:
-                raise ValueError(
-                    f"Expiry time cannot exceed {settings.invites.max_expiry_hours} hours"
-                )
-            expires_at = datetime.now(UTC) + timedelta(hours=expiry_hours)
+            hours = invite_create.expiry_hours or settings.invites.default_expiry_hours
+            expires_at = now + timedelta(hours=hours)
+        remaining = _expiry_window(expires_at, now)
 
         token_data = {
             "created_by_user_id": str(created_by_user_id),
             "expires_at": expires_at.isoformat(),
         }
-        token = jwt_handler.create_invite_token(token_data, timedelta(hours=expiry_hours))
+        token = jwt_handler.create_invite_token(token_data, remaining)
 
         invite = await self.create(
             invite_create=invite_create,
@@ -216,14 +222,29 @@ class InviteService:
     async def update(
         self, invite_id: UUID, invite_update: InviteUpdate
     ) -> Invite | None:
-        """Update an invite"""
-        result = await self.db.execute(select(Invite).where(Invite.guid == invite_id))
+        """Limit changes by the original signed validity and actual redemption count."""
+        result = await self.db.execute(
+            select(Invite).where(Invite.guid == invite_id).with_for_update().execution_options(populate_existing=True)
+        )
         db_invite = result.scalar_one_or_none()
 
         if not db_invite:
             return None
 
         update_data = invite_update.model_dump(exclude_unset=True)
+        if any(update_data[k] is None for k in ("expires_at", "max_uses", "is_active") if k in update_data):
+            raise ValueError("Invite limits cannot be removed")
+        if "expires_at" in update_data:
+            expiry = update_data["expires_at"].astimezone(UTC)
+            _expiry_window(expiry, datetime.now(UTC))
+            existing = db_invite.expires_at
+            if existing.tzinfo is None:
+                existing = existing.replace(tzinfo=UTC)
+            if expiry > existing:
+                raise ValueError("Create a new invite to extend its lifetime")
+            update_data["expires_at"] = expiry
+        if "max_uses" in update_data and update_data["max_uses"] < db_invite.current_uses:
+            raise ValueError("Limit cannot be lower than the number of redemptions")
         for field, value in update_data.items():
             setattr(db_invite, field, value)
 

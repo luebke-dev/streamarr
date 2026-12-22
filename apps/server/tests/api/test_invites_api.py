@@ -389,3 +389,41 @@ class TestCleanupInvites:
     async def test_cleanup_regular_user_forbidden(self, client: AsyncClient, user_headers):
         resp = await client.post("/api/invites/cleanup", headers=user_headers)
         assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("data", [
+    {"expiry_hours": 1, "expires_at": "2038-01-01T00:00:00Z"},
+    {"expires_at": "2038-01-01T00:00:00Z"},
+    {"expires_at": "2000-01-01T00:00:00Z"},
+    {"expires_at": "2038-01-01T00:00:00"},
+    {"max_uses": 101},
+])
+async def test_invite_policy_all_creation_forms(client, admin_headers, data):
+    response = await client.post("/api/invites", headers=admin_headers, json=data)
+    assert response.status_code in {400, 422}
+
+
+async def test_invite_keeps_precise_expiry_and_cannot_extend(client, admin_headers):
+    from datetime import UTC, datetime, timedelta, timezone
+
+    from streamarr.modules.auth.security.jwt_handler import jwt_handler
+
+    expiry = datetime.now(UTC) + timedelta(minutes=95)
+    response = await client.post(
+        "/api/invites", headers=admin_headers, json={
+            "expires_at": expiry.astimezone(timezone(timedelta(hours=2))).isoformat(),
+            "max_uses": 100,
+        }
+    )
+    assert response.status_code == 201
+    invite = response.json()
+    claims = jwt_handler.verify_invite_token(invite["token"])
+    assert abs(claims["exp"] - expiry.timestamp()) < 2
+    for changes in (
+        {"max_uses": 101}, {"max_uses": None}, {"expires_at": None},
+        {"expires_at": (expiry + timedelta(hours=1)).isoformat()},
+    ):
+        updated = await client.put(
+            f"/api/invites/{invite['guid']}", headers=admin_headers, json=changes
+        )
+        assert updated.status_code in {400, 422}

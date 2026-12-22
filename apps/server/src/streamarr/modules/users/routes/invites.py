@@ -149,11 +149,12 @@ async def update_invite(
             status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
         )
 
-    updated_invite = await InviteService(db).update(
-        invite_id=invite_id, invite_update=invite_update
-    )
-
-    return updated_invite
+    try:
+        return await InviteService(db).update(
+            invite_id=invite_id, invite_update=invite_update
+        )
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
 
 
 @router.delete("/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
