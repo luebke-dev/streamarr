@@ -33,7 +33,7 @@ on:
     paths:
       - "VERSION"
       - "compose*.yaml"
-      - "tools/release/version.py"
+      - "tools/release/**"
       - "apps/server/**"
       - "apps/client/**"
       - "services/lightrays/**"
@@ -48,7 +48,7 @@ on:
     paths:
       - "VERSION"
       - "compose*.yaml"
-      - "tools/release/version.py"
+      - "tools/release/**"
       - "apps/server/**"
       - "apps/client/**"
       - "services/lightrays/**"
@@ -235,12 +235,12 @@ jobs:
             type=raw,value=build-${{ github.run_id }}
 
       - name: Build and push
+        id: image
         if: steps.gate.outputs.build == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          target: ${{ matrix.target }}
           build-args: ${{ matrix.build-args }}
           # Publish only from a trusted event, and never for an image that is
           # local-only by design. Everything else still builds, so a pull
@@ -254,6 +254,20 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
           provenance: true
           sbom: true
+      - name: Record the exact build output
+        if: github.event_name == 'push' && matrix.publish != 'false'
+        env:
+          IMAGE: ${{ matrix.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "$DIGEST" > "$IMAGE.digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' && matrix.publish != 'false'
+        with:
+          name: manifest-${{ matrix.name }}
+          path: ${{ matrix.name }}.digest
+          if-no-files-found: error
 
   installation:
     if: github.event_name == 'push'
@@ -350,6 +364,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -365,7 +380,15 @@ jobs:
         with:
           name: signed-clients
           path: signed
-      - name: Select channels and promote the tested manifests
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: manifest-streamarr-*
+          merge-multiple: true
+          path: digests
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+      - name: Sign, verify and promote the tested manifests
         id: promote
         shell: bash
         run: |
@@ -382,17 +405,7 @@ jobs:
             tags="dev main"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          images=(backend frontend lightrays torrent usenet retro)
-          for image in "${images[@]}"; do
-            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
-            docker buildx imagetools inspect "$ref:build-$GITHUB_RUN_ID" >/dev/null
-          done
-          for image in "${images[@]}"; do
-            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
-            args=(--tag "$ref:sha-$GITHUB_SHA")
-            for tag in $tags; do args+=(--tag "$ref:$tag"); done
-            docker buildx imagetools create "${args[@]}" "$ref:build-$GITHUB_RUN_ID"
-          done
+          python3 tools/release/images.py --publish "$tags"
       - name: Generate release notes and publish the Compose files
         if: github.ref_type == 'tag' && steps.promote.outputs.tags != ''
         env:
@@ -405,10 +418,8 @@ jobs:
           elif [[ " $TAGS " == *" stable "* ]]; then
             flags=(--latest)
           fi
-          cp deployment/docker/docker-compose.yml compose.yaml
-          cp deployment/docker/.env.example streamarr.env.example
-          notes=$(printf 'Compose image pin: `IMAGE_TAG=%s`\n' "${GITHUB_REF_NAME#v}")
+          notes="Compose and runner files pin the signed manifests of ${GITHUB_REF_NAME#v}. Leave IMAGE_TAG unset to use them."
           (cd signed && sha256sum * >SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example deployment/docker/{manage.sh,gaming.yaml,runner.yaml,runner-gaming.yaml} signed/*
+            compose.yaml streamarr.env.example runner.yaml deployment/docker/{manage.sh,gaming.yaml,runner-gaming.yaml} signed/*

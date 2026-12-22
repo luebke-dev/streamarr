@@ -64,14 +64,16 @@
       "matchManagers": [
         "dockerfile"
       ],
-      "groupName": "container base images"
+      "groupName": "container base images",
+      "pinDigests": true
     },
     {
       "matchManagers": [
         "helm-values",
         "docker-compose"
       ],
-      "groupName": "service images"
+      "groupName": "service images",
+      "pinDigests": true
     },
     {
       "description": "Local builds and Streamarr release channels are managed by the project.",

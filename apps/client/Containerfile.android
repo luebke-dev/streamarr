@@ -3,7 +3,7 @@
 # Extract APK: podman run --rm -v $(pwd)/dist:/out streamarr-android
 
 # Stage 1: Build Quasar SPA for Capacitor
-FROM docker.io/library/node:22 AS quasar-build
+FROM docker.io/library/node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS quasar-build
 
 WORKDIR /app
 
@@ -22,7 +22,7 @@ RUN yarn install --frozen-lockfile && cd src-capacitor && yarn install --frozen-
 RUN quasar build -m capacitor -T android --skip-pkg
 
 # Stage 2: Android SDK + Gradle build
-FROM docker.io/library/eclipse-temurin:21-jdk AS android-build
+FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS android-build
 
 ENV ANDROID_HOME=/opt/android-sdk
 ENV ANDROID_SDK_ROOT=${ANDROID_HOME}
@@ -62,7 +62,7 @@ RUN --mount=type=secret,id=google_services,target=/app/src-capacitor/android/app
     cp app/build/outputs/apk/"$APK_BUILD"/app-*.apk /tmp/client.apk
 
 # Stage 3: Extract APK
-FROM docker.io/library/alpine:3.22
+FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 ARG STREAMARR_PUSH=direct
 
 COPY --from=android-build /tmp/client.apk /apk/streamarr-${STREAMARR_PUSH}.apk

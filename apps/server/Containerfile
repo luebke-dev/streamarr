@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.13-slim
+FROM docker.io/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 # postgresql-client ships pg_dump/pg_restore, which the disaster-recovery backup
 # endpoint and the nightly scheduled task shell out to. Without them the feature
@@ -14,7 +14,7 @@ RUN groupadd -r --gid 1001 appgroup && \
     mkdir -p /backups && chown appuser:appgroup /backups
 
 # Install uv.
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /bin/
 
 # Create app directory and cache directories with proper ownership
 RUN mkdir -p /app /home/appuser/.cache/uv /home/appuser/.local && \

@@ -122,7 +122,7 @@ services:
                 os.chown(path,uid,uid)
 
   db:
-    image: docker.io/library/postgres:16
+    image: docker.io/library/postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
     restart: unless-stopped
     depends_on:
       init: *ready
@@ -139,7 +139,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
 
   redis:
-    image: docker.io/library/redis:7-alpine
+    image: docker.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     depends_on:
       init: *ready
@@ -229,7 +229,7 @@ services:
       test: ["CMD","wget","-q","-O","/dev/null","http://127.0.0.1:3000/api/install/status"]
 
   link-gateway:
-    image: docker.io/library/caddy:2-alpine
+    image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     depends_on:
       frontend:
@@ -288,7 +288,7 @@ services:
     profiles: [sabnzbd]
     depends_on:
       init: *ready
-    image: linuxserver/sabnzbd:${SABNZBD_TAG:-latest}
+    image: linuxserver/sabnzbd:${SABNZBD_TAG:-latest@sha256:21977cca8cc4a4ff31b0c0ae1469bc31d2c3b4265f9a9ad74186e40c8efde850}
     restart: unless-stopped
     environment:
       - PUID=${PUID:-1000}
@@ -350,7 +350,7 @@ services:
     profiles: [search]
     depends_on:
       init: *ready
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0@sha256:5dde04a980faf9105d6380c39469c645579684f1eab571f224989c22253c13e3
     restart: unless-stopped
     environment:
       - discovery.type=single-node

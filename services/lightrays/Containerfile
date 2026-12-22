@@ -1,5 +1,5 @@
 # Lightrays. Use --target gst-wl-builder for the compositor plugins alone.
-FROM docker.io/library/ubuntu:26.04 AS gst-wl-deps
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS gst-wl-deps
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl gcc g++ make pkg-config git ca-certificates xz-utils \
@@ -59,7 +59,7 @@ RUN cargo build --locked --release \
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: Runtime image
 # ─────────────────────────────────────────────────────────────────────────────
-FROM docker.io/library/ubuntu:26.04
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ENV DEBIAN_FRONTEND=noninteractive
 

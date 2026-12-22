@@ -39,7 +39,7 @@ postgres:
   enabled: true
   image:
     repository: postgres
-    tag: "16"
+    tag: "16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea"
   user: streamarr
   database: streamarr
   service:
@@ -71,7 +71,7 @@ redis:
   enabled: true
   image:
     repository: redis
-    tag: "7-alpine"
+    tag: "7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
   service:
     port: 6379
   persistence:
@@ -87,7 +87,7 @@ elasticsearch:
   enabled: true
   image:
     repository: docker.elastic.co/elasticsearch/elasticsearch
-    tag: "9.2.0"
+    tag: "9.2.0@sha256:5dde04a980faf9105d6380c39469c645579684f1eab571f224989c22253c13e3"
   service:
     port: 9200
   heapSizeMb: 512
@@ -170,7 +170,7 @@ backend:
     trustedIPs: ""
     image:
       repository: nginx
-      tag: "alpine"
+      tag: "alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8"
     service:
       port: 8000
     nginxConfig: ""  # Override the proxy config inline; otherwise a default is rendered.

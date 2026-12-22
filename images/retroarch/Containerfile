@@ -16,7 +16,7 @@
 # userspace are all packaged. The libretro CORES are fetched from the
 # canonical libretro nightly buildbot (they aren't reliably packaged), which
 # keeps the curated core set explicit and reproducible.
-FROM docker.io/library/archlinux:latest
+FROM docker.io/library/archlinux:latest@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
 
 # Curated libretro core set (buildbot basenames, without the _libretro.so
 # suffix). Add a system here + a row in the backend SYSTEMS registry to

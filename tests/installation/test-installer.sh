@@ -73,12 +73,15 @@ for name in ("backend","migrate","frontend","lightrays","worker","scheduler","to
 assert services["lightrays"]["image"].endswith(":beta")
 '
 write_env_file
-test "$(wc -l <.env)" = 4
+test "$(wc -l <.env)" = 3
 mv .env minimal.env
 ENABLE_ELASTICSEARCH=true
 write_env_file
 test "$(stat -c %a .env)" = 600
-grep -qx "IMAGE_TAG=main" .env
+if grep -q '^IMAGE_TAG=' .env; then
+    echo "The installer must preserve the Compose image pins" >&2
+    exit 1
+fi
 if (write_env_file) >/dev/null 2>&1; then exit 1; fi
 printf "UNRELATED_TEST_SECRET=canary\nUSENET_PASSWORD=canary\nLIGHTRAYS_TURN_PASSWORD=canary\n" >>.env
 docker compose config --services | sort >actual

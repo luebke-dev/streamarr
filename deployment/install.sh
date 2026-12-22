@@ -261,10 +261,13 @@ write_env_file() {
     fi
     (umask 077; set -C; cat > "$env_path" <<EOF
 DATA_DIR=$DATA_DIR
-IMAGE_TAG=${IMAGE_TAG:-main}
 FRONTEND_PORT=$FRONTEND_PORT
 FRONTEND_BIND=127.0.0.1
 EOF
+    if [[ -n "${IMAGE_TAG:-}" ]]; then
+        [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || fatal "Invalid image tag"
+        printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" >> "$env_path"
+    fi
     if [[ "$ENABLE_ELASTICSEARCH" == true ]]; then
         printf 'COMPOSE_PROFILES=search\n' >> "$env_path"
     fi
