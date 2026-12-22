@@ -390,6 +390,8 @@ configs:
           bind 127.0.0.1
           respond /health 200
       }
+      # The guided installer can opt in to an independent HTTPS listener.
+      import /etc/caddy/streamarr/*.caddy
       https:// {
           tls {
               on_demand
@@ -414,6 +416,11 @@ configs:
           default upgrade;
           '' close;
       }
+      # Only the optional Caddy listener connects over the private socket.
+      map $$realip_remote_addr $$streamarr_scheme {
+          "unix:" https;
+          default $$scheme;
+      }
 
       # Only the bundled RAR worker needs Emscripten's dynamic JS bindings.
       map $$uri $$asset_policy {
@@ -423,6 +430,7 @@ configs:
 
       server {
           listen 3000;
+          include /etc/nginx/streamarr/*.conf;
           access_log /dev/stdout streamarr;
           error_log /dev/stderr crit;
           root /usr/share/nginx/html;
@@ -440,7 +448,7 @@ configs:
           proxy_set_header Host $$http_host;
           proxy_set_header X-Real-IP $$remote_addr;
           proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $$scheme;
+          proxy_set_header X-Forwarded-Proto $$streamarr_scheme;
           proxy_set_header Upgrade $$http_upgrade;
           proxy_set_header Connection $$connection_upgrade;
           proxy_read_timeout 3600s;

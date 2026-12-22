@@ -1,31 +1,50 @@
 #!/usr/bin/env bash
-# Validate the standalone artifact and the installer without starting services.
+# Validate the public tool and the standalone artifact. Live TLS probes are opt-in.
 set -euo pipefail
-source "$(dirname "$0")/../../deployment/install.sh"
+here=$(cd "$(dirname "$0")" && pwd)
+deployment="$here/../../deployment"
 tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT
-INSTALL_DIR=$tmp
-DATA_DIR=$tmp/data
+unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG COMPOSE_ENV_FILES COMPOSE_PROJECT_NAME
+bash "$deployment/streamarr.sh" --bundle > "$tmp/streamarr.sh"
+bash -n "$tmp/streamarr.sh"
+# shellcheck source=../../deployment/streamarr.sh
+source "$tmp/streamarr.sh"
+INSTALL_DIR="$tmp/project"
+STATE_ROOT="$tmp/data"
 # Exercise the interactive defaults with no legacy service ports in the environment.
 (
     unset LIGHTRAYS_PORT SABNZBD_PORT
-    configure < <(printf '\n\n\n\nn\n') >/dev/null
+    configure < <(printf '\n%.0s' {1..32}) >/dev/null 2>&1
     validate_configuration
+    [[ $GAMING == false && $PROXY_MODE == local && ${#nodes[@]} == 0 ]]
     for invalid in 0 65536 abc; do
-        if (FRONTEND_PORT=$invalid; validate_configuration) >/dev/null 2>&1; then
+        if (WEB_PORT=$invalid; validate_configuration) >/dev/null 2>&1; then
             echo "Installer accepted invalid port $invalid" >&2
             exit 1
         fi
     done
 )
+mkdir "$INSTALL_DIR"
 write_docker_compose
-cmp "$tmp/docker-compose.yml" "$SCRIPT_DIR/docker/docker-compose.yml"
-cd "$tmp"
-unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG COMPOSE_ENV_FILES
-cmp "$tmp/gaming.yaml" "$SCRIPT_DIR/docker/gaming.yaml"
-cmp "$tmp/runner.yaml" "$SCRIPT_DIR/docker/runner.yaml"
-cmp "$tmp/runner-gaming.yaml" "$SCRIPT_DIR/docker/runner-gaming.yaml"
-[ "$(grep -c '^[A-Z_]*=' "$SCRIPT_DIR/docker/.env.example")" = 4 ]
+cd "$INSTALL_DIR"
+cmp compose.yaml "$deployment/docker/docker-compose.yml"
+cmp streamarr.sh "$tmp/streamarr.sh"
+# A tagged release embeds the freshly signed pins instead of the preview.
+mkdir "$tmp/tag"
+for file in compose.yaml runner.yaml; do
+    sed 's/sha-[a-f0-9]\{40\}@sha256:/release-fixture@sha256:/g' "$file" > "$tmp/tag/$file"
+done
+bash "$deployment/streamarr.sh" --bundle "$tmp/tag" > "$tmp/tag/streamarr.sh"
+(
+    # shellcheck source=../../deployment/streamarr.sh
+    source "$tmp/tag/streamarr.sh"
+    asset docker-compose.yml | cmp - "$tmp/tag/compose.yaml"
+    asset runner.yaml | cmp - "$tmp/tag/runner.yaml"
+    grep -q release-fixture "$tmp/tag/streamarr.sh"
+)
+for file in gaming.yaml runner.yaml runner-gaming.yaml; do cmp "$file" "$deployment/docker/$file"; done
+[ "$(grep -c '^[A-Z_]*=' "$deployment/docker/.env.example")" = 4 ]
 test ! -f .env
 docker compose config --format json | python3 -c '
 import json,re,sys
@@ -103,7 +122,7 @@ for svc in services.values():
     for port in svc.get("ports",[]):
         assert port["host_ip"]=="127.0.0.1"
 '
-docker compose -f docker-compose.yml config --format json | python3 -c '
+docker compose -f compose.yaml config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 runner=services["lightrays"]
@@ -115,7 +134,7 @@ for name in ("backend","worker"):
     assert "/var/run/docker.sock" not in targets
     assert services[name]["environment"]["REDIS_URL"]
 '
-docker compose -f docker-compose.yml -f gaming.yaml config --format json | python3 -c '
+docker compose -f compose.yaml -f gaming.yaml config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 runner=services["lightrays"]
@@ -143,3 +162,8 @@ assert mounts["/state/lightrays/apps_state"].endswith("/lightrays/state/apps_sta
 assert "/var/run/docker.sock" in mounts
 '
 echo 'Standalone, installer, service isolation and hardware overrides passed'
+bash "$here/test-guided-install.sh" "$tmp/streamarr.sh" "$tmp"
+bash "$here/test-manager.sh" "$tmp/streamarr.sh" "$tmp"
+if [[ ${STREAMARR_TEST_HTTPS:-} == 1 ]]; then
+    bash "$here/test-guided-https.sh" "$tmp/guided"
+fi

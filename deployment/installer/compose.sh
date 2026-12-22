@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Compose merges mounts by container destination. Reuse its init service for
+# all newly selected storage so the backend, worker and Lightrays agree.
+mount_at() {
+    local service=$1 src=$2 target=$3 ro=$4 kind=$5
+    local line
+    printf -v line "      - type: bind\n        source: '%s'\n        target: %s\n        read_only: %s\n        bind:\n          create_host_path: false\n" "$src" "$target" "$ro"
+    if [[ $kind == state ]]; then line+="          selinux: z"$'\n'; fi
+    volumes[$service]+=$line
+}
+
+setting() {
+    local service=$1 key=$2 value=$3
+    envs[$service]+="      $key: '$value'"$'\n'
+}
+
+storage_overrides() {
+    local key value service role src ro
+    volumes=(); envs=()
+    if [[ $PROXY_MODE == certificate ]]; then
+        mount_at link-gateway "$CERT_FILE" /run/streamarr-cert.pem true cert
+        mount_at link-gateway "$KEY_FILE" /run/streamarr-key.pem true cert
+    fi
+    for key in postgres redis cache temp backups; do
+        value=${paths[$key]}
+        [[ $value != "$STATE_ROOT/$key" ]] || continue
+        mount_at init "$value" "/state/$key" false state
+        case $key in
+            postgres) mount_at db "$value" /var/lib/postgresql/data false state ;;
+            redis) mount_at redis "$value" /data false state ;;
+            *)
+                for service in backend worker lightrays; do
+                    if [[ $key == backups && $service == lightrays ]]; then continue; fi
+                    mount_at "$service" "$value" "/$key" false state
+                done
+                ;;
+        esac
+    done
+    if [[ ${paths[runner]} != "$STATE_ROOT/lightrays/state" ]]; then
+        value=${paths[runner]}
+        mount_at init "$value" /state/lightrays/state false state
+        mount_at lightrays "$value" /state/lightrays false state
+        for service in backend worker; do mount_at "$service" "$value" /state/lightrays true state; done
+        if $GAMING; then setting lightrays LIGHTRAYS_HOST_STATE_DIR "$value"; fi
+    fi
+    for role in usenet torrent; do
+        src=${paths[$role]}
+        if [[ $src != "$STATE_ROOT/$role/downloads" ]]; then
+            mount_at init "$src" "/state/$role/downloads" false state
+            mount_at "$role-downloader" "$src" /downloads false state
+            for service in backend worker; do mount_at "$service" "$src" "/$role-downloads" false state; done
+            mount_at lightrays "$src" "/$role-downloads" true state
+        fi
+    done
+    for key in "${LIBRARIES[@]}"; do
+        value=${paths[$key]}
+        [[ $value != "$STATE_ROOT/library/$key" ]] || continue
+        ro=false
+        if [[ -d $value ]] && $READ_ONLY; then ro=true; fi
+        for service in backend worker; do
+            mount_at "$service" "$value" "/library/$key" "$ro" library
+            if [[ $key == games ]]; then setting "$service" LIGHTRAYS_GAMES_LIBRARY_HOST "$value"; fi
+        done
+        mount_at lightrays "$value" "/library/$key" true library
+        if $GAMING && [[ $key == games ]]; then setting lightrays LIGHTRAYS_ALLOWED_MOUNT_PREFIXES "$value"; fi
+    done
+    if ((${#nvidia[@]})); then setting lightrays NVIDIA_DRIVER_CAPABILITIES compute,video,utility,graphics; fi
+}
+
+has_override() {
+    managed_proxy || ((${#volumes[@]} || ${#nodes[@]} || ${#nvidia[@]}))
+}
+
+write_override() {
+    local service
+    printf '%s\n' '# Host-specific paths and GPUs. Keep this file when updating the base Compose file.' 'services:'
+    for service in init db redis backend worker usenet-downloader torrent-downloader lightrays; do
+        if [[ -z ${volumes[$service]:-} && -z ${envs[$service]:-} ]]; then
+            [[ $service == lightrays && ${#nodes[@]} -gt 0 ]] || continue
+        fi
+        printf '  %s:\n' "$service"
+        if [[ -n ${volumes[$service]:-} ]]; then printf '    volumes:\n%s' "${volumes[$service]}"; fi
+        if [[ -n ${envs[$service]:-} ]]; then printf '    environment:\n%s' "${envs[$service]}"; fi
+    done
+    # lightrays is always emitted last.
+    if ((${#nodes[@]})); then
+        printf '    devices:\n'
+        local node
+        for node in "${nodes[@]}"; do printf '      - %s:%s\n' "$node" "$node"; done
+    fi
+    if ((${#groups[@]})); then printf "    group_add:\n"; printf "      - '%s'\n" "${groups[@]}"; fi
+    if ((${#nvidia[@]})); then
+        cat <<'YAML'
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              capabilities: [gpu]
+              device_ids:
+YAML
+        printf "                - '%s'\n" "${nvidia[@]}"
+    fi
+    if managed_proxy; then write_proxy; fi
+}
+
+write_env_file() (
+    umask 077
+    set -C
+    local files=compose.yaml
+    if $GAMING; then files+=:gaming.yaml; fi
+    if has_override; then files+=":$override"; fi
+    {
+        printf 'DATA_DIR=%s\nFRONTEND_PORT=%s\nFRONTEND_BIND=127.0.0.1\n' "$STATE_ROOT" "$WEB_PORT"
+        if [[ $PROXY_MODE != local ]]; then printf 'APP_URL=https://%s\n' "$DOMAIN"; fi
+        if [[ $files != compose.yaml ]]; then printf 'COMPOSE_FILE=%s\n' "$files"; fi
+        if [[ -n ${IMAGE_TAG:-} ]]; then printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG"; fi
+        if $ENABLE_ELASTICSEARCH; then printf 'COMPOSE_PROFILES=search\n'; fi
+    } > "$INSTALL_DIR/.env"
+)
+
+write_docker_compose() (
+    set -C
+    local file dest
+    for dest in compose.yaml gaming.yaml runner.yaml runner-gaming.yaml streamarr.sh .env "$override"; do
+        [[ ! -e $INSTALL_DIR/$dest && ! -L $INSTALL_DIR/$dest ]] ||
+            fatal "Refusing to overwrite $INSTALL_DIR/$dest"
+    done
+    for file in "${ASSETS[@]}"; do
+        dest=$file
+        if [[ $file == docker-compose.yml ]]; then dest=compose.yaml; fi
+        asset "$file" > "$INSTALL_DIR/$dest"
+    done
+    if [[ -f $SCRIPT_PATH ]]; then
+        bundle > "$INSTALL_DIR/streamarr.sh"
+        chmod 0755 "$INSTALL_DIR/streamarr.sh"
+    fi
+    if has_override; then write_override > "$INSTALL_DIR/$override"; fi
+)
+
+prepare_storage() {
+    local key dir
+    mkdir -p -- "$STATE_ROOT"
+    if managed_proxy; then
+        mkdir -m 700 -- "$STATE_ROOT/proxy-runtime"
+        chown -h 1001:1001 -- "$STATE_ROOT/proxy-runtime"
+    fi
+    for key in "${STORES[@]}"; do
+        dir=${paths[$key]}
+        # Default directories are initialized by Compose itself.
+        if [[ $dir != "$STATE_ROOT/"* ]]; then mkdir -p -- "$dir"; fi
+    done
+    for key in "${LIBRARIES[@]}"; do
+        dir=${paths[$key]}
+        if [[ $dir != "$STATE_ROOT/"* && ! -d $dir ]]; then
+            mkdir -p -- "$(dirname -- "$dir")"
+            mkdir -- "$dir"
+            chown -h 1001:1001 -- "$dir"
+        fi
+    done
+}

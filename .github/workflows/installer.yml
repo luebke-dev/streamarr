@@ -9,9 +9,11 @@ on:
         required: true
   pull_request:
     paths:
-      - deployment/install.sh
+      - deployment/streamarr.sh
+      - deployment/installer/**
       - deployment/docker/**
       - deployment/helm/**
+      - docs/docs/administration/advanced/helm.md
       - tests/**
       - .github/workflows/installer.yml
 
@@ -23,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: bash tests/installation/test-installer.sh
+      - run: STREAMARR_TEST_HTTPS=1 bash tests/installation/test-installer.sh
       - run: bash tests/installation/test-helm.sh
   upgrade:
     if: github.event_name != 'pull_request'
@@ -55,15 +57,19 @@ jobs:
       - name: Prepare disposable installation
         run: |
           echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
+          bash deployment/streamarr.sh --bundle > "$RUNNER_TEMP/streamarr.sh"
           if [ "${{ matrix.mode }}" = installer ]; then
-            printf 'y\n\n\n\ny\n' | sudo env IMAGE_TAG="$IMAGE_TAG" bash deployment/install.sh
+            # Default storage, CPU, loopback only, then confirm the reviewed plan.
+            printf '%s\n' '' '' n n '' n n 1 '' y | sudo env IMAGE_TAG="$IMAGE_TAG" bash "$RUNNER_TEMP/streamarr.sh"
+            sudo cmp "$RUNNER_TEMP/streamarr.sh" /opt/streamarr/streamarr.sh
+            sudo bash /opt/streamarr/streamarr.sh status
             sudo systemctl is-enabled streamarr.service
             (cd /opt/streamarr && sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/first-media.sh")
             echo CHECK_FIRST_PLAYBACK=1 >> "$GITHUB_ENV"
           else
             sudo mkdir /opt/streamarr
             sudo cp deployment/docker/docker-compose.yml /opt/streamarr/compose.yaml
-            sudo cp deployment/docker/manage.sh /opt/streamarr
+            sudo cp "$RUNNER_TEMP/streamarr.sh" /opt/streamarr
             cd /opt/streamarr
             sudo env IMAGE_TAG="$IMAGE_TAG" docker compose up -d --wait --wait-timeout 300
             network=$(sudo docker inspect "$(sudo docker compose ps -q backend)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
@@ -99,10 +105,10 @@ jobs:
           else
             sudo docker stop streamarr-test-indexer
             sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/test-downloader-restart.sh"
-            sudo env IMAGE_TAG="$IMAGE_TAG" bash manage.sh backup
+            sudo env IMAGE_TAG="$IMAGE_TAG" bash streamarr.sh backup
             sudo env IMAGE_TAG="$IMAGE_TAG" docker compose down
             snapshot=$(sudo find snapshots -mindepth 1 -maxdepth 1 -type d | head -1)
-            sudo env IMAGE_TAG="$IMAGE_TAG" DATA_DIR=/opt/streamarr/restored bash manage.sh restore "$snapshot"
+            sudo env IMAGE_TAG="$IMAGE_TAG" DATA_DIR=/opt/streamarr/restored bash streamarr.sh restore "$snapshot"
             sudo cmp data/secrets/app/SECRET_KEY restored/secrets/app/SECRET_KEY
             sudo cmp data/usenet/provider/provider.json restored/usenet/provider/provider.json
             sudo cmp data/lightrays/state/runner-settings.json restored/lightrays/state/runner-settings.json

@@ -40,7 +40,8 @@ on:
       - "services/downloaders/**"
       - "images/**"
       - "deployment/docker/**"
-      - "deployment/install.sh"
+      - "deployment/streamarr.sh"
+      - "deployment/installer/**"
       - "tests/**"
       - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
@@ -55,7 +56,8 @@ on:
       - "services/downloaders/**"
       - "images/**"
       - "deployment/docker/**"
-      - "deployment/install.sh"
+      - "deployment/streamarr.sh"
+      - "deployment/installer/**"
       - "tests/**"
       - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
@@ -457,7 +459,9 @@ jobs:
             flags=(--latest)
           fi
           notes="Compose and runner files pin the signed manifests of ${GITHUB_REF_NAME#v}. Leave IMAGE_TAG unset to use them."
+          bash deployment/streamarr.sh --bundle "$PWD" >signed/streamarr.sh
+          bash -n signed/streamarr.sh
           (cd signed && sha256sum * >SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example runner.yaml deployment/docker/{manage.sh,gaming.yaml,runner-gaming.yaml} signed/*
+            compose.yaml streamarr.env.example runner.yaml deployment/docker/{gaming.yaml,runner-gaming.yaml} signed/*

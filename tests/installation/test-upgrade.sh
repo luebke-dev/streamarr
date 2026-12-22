@@ -22,7 +22,7 @@ export TEST_PASSWORD
 # Never read developer or runner Compose overrides.
 unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG DATA_DIR REGISTRY
 git -C "$here" cat-file blob "$baseline_compose_blob" >compose.yaml
-cp "$here/../../deployment/docker/manage.sh" .
+bash "$here/../../deployment/streamarr.sh" --bundle >streamarr.sh
 printf 'IMAGE_TAG=%s\n' "$baseline" >.env
 cleanup() {
     docker compose down --remove-orphans --timeout 15 || return 1
@@ -55,7 +55,7 @@ before=$(schema)
 test -n "$before"
 key=$(key_hash)
 test -n "$key"
-bash manage.sh backup
+bash streamarr.sh backup
 snapshots=(snapshots/*)
 test "${#snapshots[@]}" = 1
 snapshot=${snapshots[0]}
@@ -76,7 +76,7 @@ docker compose down --timeout 30
 cp "$snapshot/compose.yaml" compose.yaml
 cp "$snapshot/.env" .env
 export DATA_DIR="$root/restored"
-bash manage.sh restore "$snapshot"
+bash streamarr.sh restore "$snapshot"
 test "$(schema)" = "$before"
 verify
 echo "Rollback verified: $before"
