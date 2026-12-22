@@ -1,3 +1,4 @@
+use super::nntp_args;
 use crate::error::AppError;
 use crate::models::nzb::{NzbFile, NzbSegment, ParsedNzb};
 use chrono::{DateTime, TimeZone, Utc};
@@ -107,6 +108,9 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                             groups: file.groups,
                             segments: file.segments,
                         };
+                        if nzb_file.segments.iter().any(|s| s.message_id.is_empty()) {
+                            return Err(AppError::InvalidNzb("Missing segment identifier".into()));
+                        }
                         nzb_file.segments.sort_by_key(|s| s.number);
                         files.push(nzb_file);
                     }
@@ -125,14 +129,14 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                 b"group" => {
                     if in_groups {
                         if let Some(ref mut file) = current_file {
-                            file.groups.push(current_text.trim().to_string());
+                            file.groups.push(nntp_args::group(current_text.trim())?.to_owned());
                         }
                     }
                 }
                 b"segment" => {
                     if let Some(ref mut file) = current_file {
                         if let Some(seg) = file.segments.last_mut() {
-                            seg.message_id = current_text.trim().to_string();
+                            seg.message_id = nntp_args::message_id(current_text.trim())?.to_owned();
                         }
                     }
                 }

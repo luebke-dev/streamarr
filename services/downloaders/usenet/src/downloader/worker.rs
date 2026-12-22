@@ -1,4 +1,5 @@
 use super::{resume::Prefix, storage};
+use super::archive;
 use crate::config::Config;
 use crate::db::Database;
 use crate::downloader::cache::ArticleCache;
@@ -346,6 +347,10 @@ impl DownloadWorker {
         let dest_path = PathBuf::from(&dest_dir);
         let temp_path = self.config.download.temp_directory.join(job_id.to_string());
 
+        if nzb.files.iter().any(|f| f.filename == archive::STAGE) {
+            self.fail_job(job_id, "Reserved staging name").await;
+            return;
+        }
         let mut space = self.space.job(job_id);
         let archive = nzb.files.iter().any(|f| {
             let name = f.filename.to_lowercase();
@@ -376,6 +381,10 @@ impl DownloadWorker {
             return;
         }
 
+        if let Err(e) = archive::reset(&temp_path).await {
+            self.pause_storage(job_id, &e.to_string()).await;
+            return;
+        }
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
 
         // Progress reporter
@@ -468,90 +477,21 @@ impl DownloadWorker {
         let total_failed = Arc::new(AtomicUsize::new(0));
         let perm_missing = Arc::new(AtomicUsize::new(0));
 
-        // Count total RAR volumes for direct unpack tracking
-        let total_rar_volumes: usize = essential_files.iter()
-            .filter(|f| f.filename.to_lowercase().ends_with(".rar"))
-            .count();
-        let completed_rar_volumes = Arc::new(AtomicUsize::new(0));
-
-        // Channel to notify when a RAR volume file is written
-        let (rar_done_tx, mut rar_done_rx) = tokio::sync::mpsc::channel::<PathBuf>(total_rar_volumes.max(1));
-
-        // Spawn Direct Unpack task — starts extracting as soon as part01 arrives.
-        // unrar reads volumes sequentially and will block waiting for later parts
-        // to appear on disk as they are downloaded.
-        let unpack_temp = temp_path.clone();
-        let unpack_password = nzb_password.clone();
-        let unpack_handle = if self.config.download.direct_unpack && total_rar_volumes > 0 {
-            Some(tokio::spawn(async move {
-                // Wait until part01 (or the only .rar) arrives, then launch unrar.
-                // unrar will block internally waiting for subsequent volumes.
-                let mut first_rar: Option<PathBuf> = None;
-
-                while let Some(path) = rar_done_rx.recv().await {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                    // Accept a plain .rar or a .part01/.part001 volume as the trigger
-                    let is_first_volume = !name.contains(".part")
-                        || name.contains(".part01.rar")
-                        || name.contains(".part001.rar");
-                    if is_first_volume && first_rar.is_none() {
-                        first_rar = Some(path.clone());
-                        // Start unrar now — it will block waiting for subsequent volumes
-                        break;
-                    }
+        // A JoinSet aborts the reader on every early return. The reader only
+        // ever writes into private staging, leaving PAR2 and resume inputs intact.
+        let mut direct = tokio::task::JoinSet::new();
+        let (rar_done_tx, mut receiver) = tokio::sync::mpsc::channel::<PathBuf>(1);
+        if self.config.download.direct_unpack && essential_files.iter().any(|f| archive::first_rar(&f.filename)) {
+            let password = nzb_password.clone();
+            direct.spawn(async move {
+                if let Some(first) = receiver.recv().await {
+                    return archive::extract(&first, password.as_deref(), output, None).await.is_ok();
                 }
-
-                // If we didn't receive the first volume via channel, scan the directory
-                let rar_file = if let Some(f) = first_rar {
-                    f
-                } else {
-                    match Self::find_first_rar(&unpack_temp).await {
-                        Some(f) => f,
-                        None => return Err("No RAR files found for extraction".to_string()),
-                    }
-                };
-
-                info!("Direct Unpack: starting unrar on {} (remaining volumes download in parallel)", rar_file.display());
-
-                let mut cmd = tokio::process::Command::new("unrar");
-                cmd.kill_on_drop(true);
-                cmd.args(["x", "-y", "-o+"]);
-                if let Some(ref pw) = unpack_password {
-                    cmd.arg(format!("-p{}", pw));
-                } else {
-                    cmd.arg("-p-");
-                }
-                cmd.arg(&rar_file);
-                cmd.arg(format!("{}/", unpack_temp.display()));
-
-                // Use a long timeout — unrar may block waiting for volumes to appear
-                let output = tokio::time::timeout(
-                    Duration::from_secs(3600),
-                    cmd.output(),
-                )
-                .await
-                .map_err(|_| "unrar timed out after 1 hour".to_string())?
-                .map_err(|e| format!("Failed to execute unrar: {}", e))?;
-
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    return Err(format!("RAR extraction failed: {} {}", stdout.trim(), stderr.trim()));
-                }
-
-                info!("Direct Unpack: extraction complete");
-
-                // Clean up archive files
-                Self::cleanup_archives(&unpack_temp).await;
-
-                Ok(())
-            }))
+                false
+            });
         } else {
-            // No Direct Unpack — close the receiver so senders don't buffer forever.
-            // The fallback `extract_archives` path runs after PAR2 repair completes.
-            drop(rar_done_rx);
-            None
-        };
+            drop(receiver);
+        }
 
         // Files download in parallel. Peak RAM is now bounded by the global
         // ArticleCache budget (see downloader/cache.rs), so the old hard cap of
@@ -573,9 +513,7 @@ impl DownloadWorker {
             let groups = file.groups.clone();
             let jobs = self.jobs.clone();
             let jid = job_id;
-            let is_rar = file.filename.to_lowercase().ends_with(".rar");
-            let rar_tx = if is_rar { Some(rar_done_tx.clone()) } else { None };
-            let rar_completed = completed_rar_volumes.clone();
+            let rar_tx = archive::first_rar(&file.filename).then(|| rar_done_tx.clone());
             let pipeline_depth = self.config.nntp.pipeline_requests;
             let file_permit = file_semaphore.clone();
             let cache = self.article_cache.clone();
@@ -741,11 +679,8 @@ impl DownloadWorker {
                 info!("Written file: {}", file_path.display());
 
                 // Notify Direct Unpack that this RAR volume is ready
-                if is_rar {
-                    rar_completed.fetch_add(1, Ordering::Relaxed);
-                    if let Some(tx) = rar_tx {
-                        let _ = tx.send(file_path).await;
-                    }
+                if let Some(tx) = rar_tx {
+                    let _ = tx.try_send(file_path);
                 }
 
                 Ok(())
@@ -759,9 +694,7 @@ impl DownloadWorker {
         while let Some(outcome) = file_handles.join_next().await {
             if !matches!(outcome, Ok(Ok(()))) {
                 file_handles.shutdown().await;
-                if let Some(task) = unpack_handle.as_ref() {
-                    task.abort();
-                }
+                direct.shutdown().await;
             }
             match outcome {
                 Ok(Ok(())) => {}
@@ -793,6 +726,9 @@ impl DownloadWorker {
 
         // --- PAR2: only verify/repair if there were failed segments ---
         // When all CRC32 checks passed, skip PAR2 (like SABnzbd's quick-check)
+        if total_failed_segments > 0 {
+            direct.shutdown().await;
+        }
         if total_failed_segments > 0 && has_par2_files {
             info!("Job {} had {} failed segments ({} missing), running PAR2",
                 job_id, total_failed_segments, permanently_missing);
@@ -824,45 +760,23 @@ impl DownloadWorker {
         }
 
         if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
-            if let Some(task) = unpack_handle.as_ref() {
-                task.abort();
-            }
             return;
         }
-        if let Err(e) = space.check(&temp_path, &dest_path, 0, output).await {
+        let ready = matches!(direct.join_next().await, Some(Ok(true)));
+        if let Err(e) = space.check(&temp_path, &dest_path, 0, if ready { 0 } else { output }).await {
             self.pause_storage(job_id, &e.to_string()).await;
             return;
         }
-        // --- Wait for Direct Unpack to finish (if running) ---
-        if let Some(handle) = unpack_handle {
-            match handle.await {
-                Ok(Ok(())) => {
-                    info!("Job {} Direct Unpack completed", job_id);
-                }
-                Ok(Err(e)) => {
-                    // Direct Unpack failed — try normal extraction as fallback
-                    warn!("Job {} Direct Unpack failed ({}), trying normal extraction", job_id, e);
-                    if let Err(e2) = Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
-                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2)).await;
-                        return;
-                    }
-                }
-                Err(e) => {
-                    warn!("Job {} Direct Unpack panicked ({}), trying normal extraction", job_id, e);
-                    if let Err(e2) = Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
-                        self.fail_job(job_id, &format!("RAR extraction failed: {}", e2)).await;
-                        return;
-                    }
-                }
+        match archive::finish(&temp_path, &dest_path, &mut space, nzb_password.as_deref(), ready).await {
+            Ok(true) => Self::cleanup_archives(&temp_path).await,
+            Ok(false) => {}
+            Err(e) if storage::transient(&e) || e.kind() == std::io::ErrorKind::StorageFull => {
+                self.pause_storage(job_id, &e.to_string()).await;
+                return;
             }
-        } else {
-            // Direct Unpack disabled or no RAR files — extract after download+PAR2 complete.
-            match Self::extract_archives(&temp_path, nzb_password.as_deref()).await {
-                Ok(extracted) => { if extracted { info!("Job {} archive extraction successful", job_id); } }
-                Err(e) => {
-                    self.fail_job(job_id, &format!("Archive extraction failed: {}", e)).await;
-                    return;
-                }
+            Err(e) => {
+                self.fail_job(job_id, &format!("Archive extraction failed: {e}")).await;
+                return;
             }
         }
 
@@ -1096,37 +1010,6 @@ impl DownloadWorker {
         })
     }
 
-    async fn find_first_rar(dir: &Path) -> Option<PathBuf> {
-        let mut read_dir = tokio::fs::read_dir(dir).await.ok()?;
-        let mut first_plain: Option<PathBuf> = None;
-        let mut first_part01: Option<PathBuf> = None;
-
-        while let Ok(Some(entry)) = read_dir.next_entry().await {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let lower = name.to_lowercase();
-            if lower.ends_with(".rar") {
-                if !lower.contains(".part") {
-                    return Some(entry.path());
-                } else if lower.contains(".part01.rar") || lower.contains(".part001.rar") {
-                    first_part01 = Some(entry.path());
-                } else if first_plain.is_none() {
-                    first_plain = Some(entry.path());
-                }
-            }
-        }
-        first_part01.or(first_plain)
-    }
-
-    async fn find_first_zip(dir: &Path) -> Option<PathBuf> {
-        let mut read_dir = tokio::fs::read_dir(dir).await.ok()?;
-        while let Ok(Some(entry)) = read_dir.next_entry().await {
-            if entry.file_name().to_string_lossy().to_lowercase().ends_with(".zip") {
-                return Some(entry.path());
-            }
-        }
-        None
-    }
-
     async fn cleanup_archives(dir: &Path) {
         let Ok(mut read_dir) = tokio::fs::read_dir(dir).await else { return };
         while let Ok(Some(entry)) = read_dir.next_entry().await {
@@ -1308,51 +1191,6 @@ impl DownloadWorker {
             }
             Err(_) => false,
         })
-    }
-
-    async fn extract_archives(dest_path: &Path, password: Option<&str>) -> Result<bool, String> {
-        if let Some(rar_file) = Self::find_first_rar(dest_path).await {
-            info!("Extracting RAR archive: {}", rar_file.display());
-            let mut cmd = tokio::process::Command::new("unrar");
-            cmd.kill_on_drop(true);
-            cmd.args(["x", "-y", "-o+"]);
-            if let Some(pw) = password { cmd.arg(format!("-p{}", pw)); } else { cmd.arg("-p-"); }
-            cmd.arg(&rar_file);
-            cmd.arg(format!("{}/", dest_path.display()));
-            let output = cmd.output().await.map_err(|e| format!("Failed to execute unrar: {}", e))?;
-
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                return Err(format!("RAR extraction failed: {} {}", stdout.trim(), stderr.trim()));
-            }
-
-            info!("RAR extraction complete, cleaning up archive files");
-            Self::cleanup_archives(dest_path).await;
-            return Ok(true);
-        }
-
-        if let Some(zip_file) = Self::find_first_zip(dest_path).await {
-            info!("Extracting ZIP archive: {}", zip_file.display());
-            let mut cmd = tokio::process::Command::new("7z");
-            cmd.args(["x", "-y", "-bd"]);
-            cmd.arg(format!("-o{}", dest_path.display()));
-            if let Some(pw) = password { cmd.arg(format!("-p{}", pw)); }
-            cmd.arg(&zip_file);
-            let output = cmd.output().await.map_err(|e| format!("Failed to execute 7z: {}", e))?;
-
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                return Err(format!("ZIP extraction failed: {} {}", stdout.trim(), stderr.trim()));
-            }
-
-            info!("ZIP extraction complete, cleaning up archive files");
-            Self::cleanup_archives(dest_path).await;
-            return Ok(true);
-        }
-
-        Ok(false)
     }
 
     /// Returns true if the filename stem looks obfuscated (random characters, no real words).

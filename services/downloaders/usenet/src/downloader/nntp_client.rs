@@ -1,3 +1,4 @@
+use super::nntp_args;
 use crate::config::UsenetConfig;
 use crate::error::AppError;
 use chrono::{DateTime, Utc};
@@ -256,11 +257,7 @@ impl NntpClient {
     }
 
     pub async fn body(&mut self, message_id: &str) -> Result<Vec<u8>, AppError> {
-        let cmd = if message_id.starts_with('<') {
-            format!("BODY {}", message_id)
-        } else {
-            format!("BODY <{}>", message_id)
-        };
+        let cmd = format!("BODY <{}>", nntp_args::message_id(message_id)?);
 
         self.send_command(&cmd).await?;
         let response = self.read_line_timeout().await?;
@@ -273,11 +270,7 @@ impl NntpClient {
     }
 
     pub async fn stat(&mut self, message_id: &str) -> Result<bool, AppError> {
-        let cmd = if message_id.starts_with('<') {
-            format!("STAT {}", message_id)
-        } else {
-            format!("STAT <{}>", message_id)
-        };
+        let cmd = format!("STAT <{}>", nntp_args::message_id(message_id)?);
 
         self.send_command(&cmd).await?;
         let response = self.read_line_timeout().await?;
@@ -299,14 +292,13 @@ impl NntpClient {
             return Ok(Vec::new());
         }
 
-        // Send all BODY commands first
-        for mid in message_ids {
-            let cmd = if mid.starts_with('<') {
-                format!("BODY {}\r\n", mid)
-            } else {
-                format!("BODY <{}>\r\n", mid)
-            };
-            debug!("NNTP pipeline > BODY {}", mid);
+        // A bad argument must not leave an incomplete batch on a pooled connection.
+        let ids = message_ids
+            .iter()
+            .map(|mid| nntp_args::message_id(mid))
+            .collect::<Result<Vec<_>, _>>()?;
+        for mid in ids {
+            let cmd = format!("BODY <{mid}>\r\n");
             let bytes = cmd.as_bytes();
             let write_result = match &mut self.writer {
                 Writer::Plain(w) => tokio::time::timeout(self.timeout, async {
@@ -351,7 +343,7 @@ impl NntpClient {
             }
         }
 
-        self.send_command(&format!("GROUP {}", group)).await?;
+        self.send_command(&format!("GROUP {}", nntp_args::group(group)?)).await?;
         let response = self.read_line_timeout().await?;
         if response.starts_with("211") {
             self.current_group = Some(group.to_string());
@@ -368,11 +360,7 @@ impl NntpClient {
     }
 
     pub async fn article(&mut self, message_id: &str) -> Result<Vec<u8>, AppError> {
-        let cmd = if message_id.starts_with('<') {
-            format!("ARTICLE {}", message_id)
-        } else {
-            format!("ARTICLE <{}>", message_id)
-        };
+        let cmd = format!("ARTICLE <{}>", nntp_args::message_id(message_id)?);
 
         self.send_command(&cmd).await?;
         let response = self.read_line_timeout().await?;
@@ -448,6 +436,7 @@ impl NntpClient {
     }
 
     async fn send_command(&mut self, cmd: &str) -> Result<(), AppError> {
+        nntp_args::command(cmd)?;
         debug!(
             "NNTP > {}",
             if cmd.starts_with("AUTHINFO ") {

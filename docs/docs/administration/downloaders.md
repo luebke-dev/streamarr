@@ -28,6 +28,12 @@ The service addresses are for the server containers. Keep them private. You can 
 
 New jobs pick up these settings without a restart. Jobs in progress keep their current connection pool. Leave the password blank to keep it when changing limits. Enter a password when changing the host, port, TLS mode or username.
 
+### Archive limits
+
+The Usenet downloader checks RAR and ZIP contents before importing them, including direct unpack. Each job allows up to 4,096 entries, 512 GiB of extracted data and a 200-fold expansion. The most restrictive limit applies. Archive listings have an 8 MiB limit and a one-minute timeout. Extraction stops after one hour. Leave room for both the original volumes and the extracted files.
+
+An incomplete direct unpack can be retried after download and repair. If a valid archive exceeds these limits, use a smaller release. A failed job never publishes a partially verified archive.
+
 ### Administrator API
 
 | Operation | Purpose |

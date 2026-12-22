@@ -3,8 +3,10 @@
 import base64
 import contextlib
 import hmac
+import io
 import json
 import os
+import shutil
 import socket
 import socketserver
 import sqlite3
@@ -15,6 +17,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -41,12 +44,18 @@ class Articles(socketserver.StreamRequestHandler):
                 self.server.requests.append(number)
                 if number == 37 and self.server.requests.count(number) == 1:
                     return  # Drop a real TCP connection halfway through the transfer.
-                raw = bytes([number % 10 + 30]) * 4096
-                encoded = bytes([raw[0] + 42]) * len(raw)
+                raw = self.server.frames.get(number, bytes([number % 10 + 30]) * 4096)
+                encoded = bytearray()
+                for octet in raw:
+                    value = (octet + 42) & 255
+                    if value in (0, 10, 13, 46, 61):
+                        encoded.append(61)
+                        value = (value + 64) & 255
+                    encoded.append(value)
                 answer = (
-                    b"222 body\r\n=ybegin line=4096 size=4096 name=test.bin\r\n"
+                    f"222 body\r\n=ybegin line=4096 size={len(raw)} name=test.bin\r\n".encode()
                     + encoded
-                    + f"\r\n=yend size=4096 pcrc32={zlib.crc32(raw):08x}\r\n.\r\n".encode()
+                    + f"\r\n=yend size={len(raw)} pcrc32={zlib.crc32(raw):08x}\r\n.\r\n".encode()
                 )
             else:
                 answer = {
@@ -66,6 +75,7 @@ class Restart(unittest.TestCase):
             socketserver.ThreadingTCPServer(("127.0.0.1", 0), Articles) as server,
         ):
             server.requests = []
+            server.frames = {}
             server.offline = threading.Event()
             server.silent = threading.Event()
             server.missing = set()
@@ -155,6 +165,40 @@ class Restart(unittest.TestCase):
             "nzb_content": base64.b64encode(nzb.encode()).decode(),
             "priority": priority,
         }
+
+    @staticmethod
+    def archive_job(name, files):
+        parts = "".join(
+            f'<file subject="&quot;{filename}&quot;"><groups><group>test</group></groups>'
+            f'<segments><segment bytes="{size}" number="1">{n}@test</segment></segments></file>'
+            for n, filename, size in files
+        )
+        return {
+            "name": name,
+            "nzb_content": base64.b64encode(f"<nzb>{parts}</nzb>".encode()).decode(),
+            "priority": 5,
+        }
+
+    @unittest.skipUnless(shutil.which("7z"), "needs the 7z archive reader")
+    def test_archive_budget_and_nested_output(self):
+        with self.server(PATH=os.environ["PATH"]) as ctx:
+            root, _, server, api, wait, running = ctx
+            with running():
+                for n, status in [(20, "completed"), (21, "failed")]:
+                    stream = io.BytesIO()
+                    data = bytes(range(256)) * 2 if n == 20 else bytes(256 * 1024)
+                    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("clips/clip.txt", data)
+                    server.frames[n] = stream.getvalue()
+                    payload = self.archive_job(str(n), [(n, "clips.zip", len(server.frames[n]))])
+                    job = api("jobs", payload)["id"]
+                    wait(lambda: api("jobs/" + job)["status"] in {"completed", "failed"})
+                    self.assertEqual(api("jobs/" + job)["status"], status)
+                    target = root / str(n) / "clips" / "clip.txt"
+                    if status == "completed":
+                        self.assertEqual(target.read_bytes(), data)
+                    else:
+                        self.assertFalse(target.exists())
 
     def test_unavailable_provider_after_restart_does_not_consume_the_queue(self):
         with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="3", NNTP_TIMEOUT_SECS="1") as ctx:

@@ -1,7 +1,9 @@
+mod archive;
 pub mod cache;
 mod completed;
 pub mod control;
 pub mod decoder;
+mod nntp_args;
 pub mod nntp_client;
 pub mod nzb_parser;
 pub mod par2file;
