@@ -879,6 +879,30 @@ class TestAddMediaDownload:
         assert pending.status == "pending"  # still retryable
         assert pending.error_reason
         assert "ReadTimeout" in pending.error_reason
+        with patch.object(svc, "get_downloader_client", return_value=mock_client):
+            again = await svc.add_media_download(release_link.guid, [downloader], "movie")
+        assert again.guid == pending.guid
+        mock_client.add_by_url.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_native_retry_retains_job_key(self, db_session, downloader, release_link):
+        downloader.type = "usenet_downloader"
+        await db_session.commit()
+        svc = _download_service(db_session)
+        client = AsyncMock()
+        client.add_by_url.side_effect = httpx.ReadTimeout("not retained in the database")
+        with patch.object(svc, "get_downloader_client", return_value=client):
+            assert await svc.add_media_download(release_link.guid, [downloader], "movie") is None
+            first_id = client.add_by_url.await_args.kwargs["job_id"]
+            client.add_by_url.side_effect = None
+            client.add_by_url.return_value = {"job_id": first_id}
+            job = await svc.add_media_download(release_link.guid, [downloader], "movie")
+            assert str(job.guid) == first_id == job.external_id
+            assert job.status == "queued" and job.error_reason is None
+            assert (await svc.add_media_download(release_link.guid, [downloader], "movie")).guid == job.guid
+        assert client.add_by_url.await_count == 2
+        assert {call.kwargs["job_id"] for call in client.add_by_url.await_args_list} == {first_id}
+
 
 
 # ===========================================================================
@@ -1221,7 +1245,7 @@ class TestHandleCompletedDownload:
         assert result["error"] == "Download not found"
 
     @pytest.mark.asyncio
-    async def test_path_not_exist_marks_failed(
+    async def test_missing_mount_defers_import(
         self,
         db_session: AsyncSession,
         download_record: Download,
@@ -1235,7 +1259,10 @@ class TestHandleCompletedDownload:
 
         assert result["success"] is False
         await db_session.refresh(download_record)
-        assert download_record.status == "Failed"
+        assert result["deferred"] and not result["blacklisted"]
+        assert download_record.status == "Completed"
+        assert download_record.import_receipt["path"] == "/nonexistent/path/abc"
+        assert download_record.import_due_at is not None
 
 
 # ===========================================================================
@@ -1643,6 +1670,9 @@ async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, 
     report = await service.update_downloads_from_client(downloader, client)
     client.get_downloads.assert_awaited_once()
     assert report.completed == [(download_record, "/downloads/movie")]
+    again = await service.update_downloads_from_client(downloader, client)
+    assert not again.completed
+    assert not again.updated
     assert report.updated == 1
     assert download_record.progress == 100 and download_record.speed_bps == 0
     assert await service.get_by_external_id(key, download_guid=str(download_record.guid)) is download_record

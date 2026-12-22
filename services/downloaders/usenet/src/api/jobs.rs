@@ -14,6 +14,16 @@ pub async fn create_job(
     State(state): State<AppState>,
     Json(request): Json<CreateJobRequest>,
 ) -> Result<(StatusCode, Json<JobResponse>), AppError> {
+    // A previous response may have been lost. The source URL may already have expired.
+    if let Some(id) = request.job_id {
+        if let Some(job) = state
+            .db
+            .get_job(&id)
+            .map_err(|e| AppError::Download(format!("DB error: {e}")))?
+        {
+            return Ok((StatusCode::OK, Json(response(&state, &job))));
+        }
+    }
     if state.provider.provider().is_none() {
         return Err(AppError::Config("Configure the NNTP provider first".into()));
     }
@@ -48,10 +58,16 @@ pub async fn create_job(
     };
 
     // Persist to DB
-    state
+    if state
         .db
         .insert_job(&job)
-        .map_err(|e| AppError::Download(format!("DB error: {}", e)))?;
+        .map_err(|e| AppError::Download(format!("DB error: {}", e)))?
+        == 0
+    {
+        return get_job(State(state), Path(job.id))
+            .await
+            .map(|job| (StatusCode::OK, job));
+    }
 
     // Store in memory cache and enqueue
     {

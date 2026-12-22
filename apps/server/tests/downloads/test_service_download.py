@@ -22,6 +22,9 @@ def _make_download(**overrides):
         type="movie",
         status="queued",
         progress=0.0,
+        is_upgrade=False,
+        import_receipt=None,
+        import_due_at=None,
         downloader_id=uuid.uuid4(),
         media_release_link_guid=str(uuid.uuid4()),
     )
@@ -142,7 +145,7 @@ class TestHandleCompletedDownload:
 
     @pytest.mark.asyncio
     async def test_path_does_not_exist(self, db_session: AsyncSession):
-        """Returns error and blacklists when path doesn't exist."""
+        """Missing storage is not evidence against the release."""
         svc = DownloadService(db_session)
         download = _make_download()
         downloader = _make_downloader()
@@ -158,7 +161,9 @@ class TestHandleCompletedDownload:
             result = await svc.handle_completed_download("ext-123", "/nonexistent/path")
 
         assert result["success"] is False
-        assert result["blacklisted"] is True
+        assert result["blacklisted"] is False
+        assert result["deferred"] is True
+        assert download.status == "Completed"
 
     @pytest.mark.asyncio
     async def test_no_valid_media_files(self, db_session: AsyncSession):
@@ -259,7 +264,7 @@ class TestHandleCompletedDownload:
         assert result["success"] is True
 
     @pytest.mark.asyncio
-    async def test_import_failure_blacklists(self, db_session: AsyncSession):
+    async def test_import_failure_blacklists(self, db_session: AsyncSession, tmp_path):
         """Failed import blacklists the release."""
         svc = DownloadService(db_session)
         download = _make_download()
@@ -270,6 +275,7 @@ class TestHandleCompletedDownload:
 
         mock_media_item = MagicMock()
         mock_media_item.guid = uuid.uuid4()
+        mock_media_item.title = "Test Movie"
         mock_media_item.media_type = "MOVIES"
         mock_media_item.external_ids = []
         mock_release.media_item = mock_media_item
@@ -278,15 +284,7 @@ class TestHandleCompletedDownload:
         mock_release_link.release = mock_release
         download.media_release_link = mock_release_link
 
-        mock_file = MagicMock(spec=Path)
-        mock_file.is_file.return_value = True
-        mock_file.suffix = ".mkv"
-        mock_file.name = "movie.mkv"
-
-        mock_folder = MagicMock()
-        mock_folder.exists.return_value = True
-        mock_folder.is_file.return_value = False
-        mock_folder.rglob.return_value = [mock_file]
+        (tmp_path / "Test.Movie.mkv").write_bytes(b"fixture")
 
         mock_plugin = MagicMock()
         mock_plugin.handle_completed_download = AsyncMock(return_value={
@@ -305,12 +303,12 @@ class TestHandleCompletedDownload:
              patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
              patch.object(svc, "get_media_item_guid_for_download", new_callable=AsyncMock, return_value=uuid.uuid4()), \
              patch.object(svc, "is_valid_media_file", return_value=True), \
-             patch("streamarr.modules.downloads.services.download.Path", return_value=mock_folder), \
              patch("streamarr.modules.downloads.services.download.get_plugin_instance", return_value=mock_plugin):
-            result = await svc.handle_completed_download("ext-123", "/downloads/test")
+            result = await svc.handle_completed_download("ext-123", str(tmp_path))
 
         assert result["success"] is False
         assert result["blacklisted"] is True
+        mock_plugin.handle_completed_download.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

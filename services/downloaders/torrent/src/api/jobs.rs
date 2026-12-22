@@ -13,6 +13,12 @@ pub async fn create_job(
     State(state): State<AppState>,
     Json(request): Json<CreateJobRequest>,
 ) -> Result<(StatusCode, Json<JobResponse>), AppError> {
+    // A previous response may have been lost. The source URL may already have expired.
+    if let Some(id) = request.job_id {
+        if let Some(job) = state.db.get_job(id)? {
+            return Ok((StatusCode::OK, Json(response(&state, &job))));
+        }
+    }
     // Resolve torrent source: magnet_uri, torrent_url, or torrent_content
     let (name, info_hash, magnet_uri, torrent_content) = if let Some(ref magnet) =
         request.magnet_uri
@@ -64,7 +70,11 @@ pub async fn create_job(
         created_at: job.created_at,
     };
 
-    state.db.insert_job(&job)?;
+    if state.db.insert_job(&job)? == 0 {
+        return get_job(State(state), Path(job.id))
+            .await
+            .map(|job| (StatusCode::OK, job));
+    }
     state.queue.push(entry);
 
     Ok((StatusCode::CREATED, Json(response)))

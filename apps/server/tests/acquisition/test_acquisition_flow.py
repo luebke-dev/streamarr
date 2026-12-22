@@ -233,7 +233,11 @@ def local_transfer(tmp_path, scenario, monkeypatch):
             transfers.append(dest)
             self.reply(
                 json.dumps(
-                    {"id": "local-test", "status": "queued", "name": request["name"]}
+                    {
+                        "id": request["job_id"],
+                        "status": "queued",
+                        "name": request["name"],
+                    }
                 ).encode()
             )
 
@@ -373,6 +377,7 @@ async def test_request_download_import(
             job, args = queue.pop(0)
             await job(*args)
             assert pending.error_reason is None
+            assert pending.external_id == str(pending.guid)
         download = (await db.scalars(select(Download))).one()
         assert download.status == DownloadStatus.QUEUED
         assert not queue
@@ -414,11 +419,31 @@ async def test_request_download_import(
                 return response.json()
 
             assert (await post_callback())["action"] == "import_queued"
+            assert (await post_callback())["reason"] == "already_completed"
             submit_import.assert_awaited_once()
+            original = submit_import.await_args.args
+            # A temporary mount outage keeps the original trusted file list.
+            with monkeypatch.context() as storage:
+                storage.setattr(
+                    DownloadService, "_wait_for_mount", AsyncMock(return_value=False)
+                )
+                await worker.handle_completed_download(*original)
+            assert download.status == DownloadStatus.COMPLETED
+            assert download.import_receipt["files"] == original[2]
+            await worker.resume_imports(db, worker.handle_completed_download)
+            submit_import.assert_awaited_once()
+            download.import_due_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+                seconds=1
+            )
+            await db.commit()
+            await worker.resume_imports(db, worker.handle_completed_download)
+            assert submit_import.await_count == 2
+            assert submit_import.await_args.args == original
             await worker.handle_completed_download(*submit_import.await_args.args)
             assert download.status == DownloadStatus.IMPORTED
+            assert download.import_due_at is None and download.import_receipt is None
             assert (await post_callback())["ignored"]
-            submit_import.assert_awaited_once()
+            assert submit_import.await_count == 2
         else:
             result = await service.handle_completed_download(
                 download.external_id, str(dest.parent)

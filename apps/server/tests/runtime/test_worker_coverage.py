@@ -731,6 +731,7 @@ class TestAutoDownloadMediaItem:
         from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 
         session = _mock_session()
+        session.scalar = AsyncMock(return_value=None)  # No existing active reservation
         link = _make_release_link()
         link.blacklisted_reason = None
         release = _make_release(links=[link])

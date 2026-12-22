@@ -96,7 +96,10 @@ class DownloadRefreshWorker:
                     downloader_id, report.updated, len(report.completed), len(report.failed),
                 )
                 for download, path in report.completed:
-                    path = path or await self._completed_download_path(client, download)
+                    if not path:
+                        path = await self._completed_download_path(client, download)
+                        if path and not await download_service.claim_resolved_path(download, path):
+                            continue
                     if path:
                         await handle_completed_download_task.kiq(
                             download.external_id, path, None, str(download.guid)

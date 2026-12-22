@@ -33,12 +33,7 @@ class UsenetDownloader(HttpDownloader):
             payload["name"] = kwargs["name"]
         else:
             payload["name"] = url.split("/")[-1].split("?")[0] or "download"
-        if "category" in kwargs:
-            payload["category"] = kwargs["category"]
-        if "priority" in kwargs:
-            payload["priority"] = kwargs["priority"]
-
-        data = await self._request("POST", "/api/jobs", json=payload)
+        data = await self._create_job(payload, kwargs)
         return {
             "job_id": data.get("id"),
             "name": data.get("name"),

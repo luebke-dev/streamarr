@@ -44,6 +44,7 @@ from streamarr.modules.downloads.service_auth import verify_webhook
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import WEBHOOK_DOWNLOADERS
+from streamarr.modules.downloads.services.import_delivery import claim_import
 
 logger = logging.getLogger(__name__)
 
@@ -140,8 +141,8 @@ async def _queue_import(db, download: Download, downloader_name: str, payload: d
         )
 
     old_status = download.status
-    download.status = DownloadStatus.COMPLETED
-    download.progress = 100.0
+    if not claim_import(download, mapped_path, expected_files):
+        return {"ignored": True, "reason": "already_completed"}
     await db.commit()
     record_download_transition(old_status, download.status, downloader_name)
 

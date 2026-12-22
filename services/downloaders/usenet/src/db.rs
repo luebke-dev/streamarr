@@ -122,12 +122,12 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_job(&self, job: &Job) -> Result<(), rusqlite::Error> {
+    pub fn insert_job(&self, job: &Job) -> Result<usize, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "INSERT INTO jobs (id, name, status, priority, category, destination,
              nzb_content, progress, error, created_at, started_at, completed_at, total_bytes, downloaded_bytes, speed_bps)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) ON CONFLICT(id) DO NOTHING",
             params![
                 job.id.to_string(),
                 job.name,
@@ -145,8 +145,7 @@ impl Database {
                 sql_counter(job.downloaded_bytes)?,
                 sql_counter(job.speed_bps)?,
             ],
-        )?;
-        Ok(())
+        )
     }
 
     pub fn promote(&self, id: &Uuid) -> rusqlite::Result<()> {
@@ -289,5 +288,24 @@ fn status_to_str(status: &JobStatus) -> &'static str {
         JobStatus::Completed => "completed",
         JobStatus::Failed => "failed",
         JobStatus::Cancelled => "cancelled",
+    }
+}
+
+#[cfg(test)]
+mod submission_tests {
+    use super::*;
+    #[test]
+    fn replaying_a_submission_keeps_one_job_and_its_original_payload() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let id = Uuid::new_v4();
+        for (index, label) in ["original", "other"].into_iter().enumerate() {
+            let req: crate::models::job::CreateJobRequest =
+                serde_json::from_value(serde_json::json!({"job_id":id, "name": label})).unwrap();
+            let job = Job::new(req, "test".into());
+            assert_eq!(job.id, id);
+            assert_eq!(db.insert_job(&job).unwrap(), 1 - index);
+        }
+        let stored = db.get_job(&id).unwrap().unwrap();
+        assert_eq!(stored.name, "original");
     }
 }

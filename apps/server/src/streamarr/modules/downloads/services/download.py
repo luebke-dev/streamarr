@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,6 +25,10 @@ from streamarr.infrastructure.observability.metrics import (
 from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.services.dispatch import (
+    lock_submission,
+    reserve_download,
+)
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     note_retry,
@@ -34,6 +39,11 @@ from streamarr.modules.downloads.services.downloader import (
     WEBHOOK_DOWNLOADERS,
     DownloaderClient,
     DownloaderService,
+)
+from streamarr.modules.downloads.services.import_delivery import (
+    claim_import,
+    clear_import,
+    defer_import,
 )
 from streamarr.modules.libraries.types import (
     get_library_type_for_media_item_type,
@@ -79,6 +89,9 @@ _TRANSIENT_ERROR_FRAGMENTS: tuple[str, ...] = (
     "i/o error",
     "input/output error",
     "os error 5",
+    "stale file handle",
+    "transport endpoint is not connected",
+    "no such file or directory",
     "cannot create dest dir",
     "cannot create temp dir",
     "write error",
@@ -437,13 +450,56 @@ class DownloadService:
         return external_id
 
     @staticmethod
-    async def _submit(client, downloader: Downloader, link: str, media_id: uuid.UUID):
-        if (
-            downloader.type.lower() in WEBHOOK_DOWNLOADERS.values()
-            and await playback_requested(media_id)
-        ):
-            return await client.add_by_url(link, priority=PLAY_NOW)
-        return await client.add_by_url(link)
+    async def _submit(
+        client, downloader: Downloader, link: str, media_id: uuid.UUID, job_id: uuid.UUID | None = None
+    ):
+        options: dict[str, int | str] = {}
+        if downloader.type.lower() in WEBHOOK_DOWNLOADERS.values():
+            if job_id is not None:
+                options["job_id"] = str(job_id)
+            if await playback_requested(media_id):
+                options["priority"] = PLAY_NOW
+        return await client.add_by_url(link, **options)
+
+    async def _dispatch_pending(
+        self, job: Download, link: MediaReleaseLink, targets: list[Downloader]
+    ) -> Download | None:
+        for target in targets:
+            if not await lock_submission(self.db, job, target):
+                if job.status != DownloadStatus.PENDING:
+                    return job
+                continue
+            client = self.get_downloader_client(target)
+            try:
+                status = await self._submit(
+                    client, target, link.link, link.release.media_item_guid, job.guid
+                )
+                external_id = await self.extract_external_id_from_response(target, status)
+                if not external_id:
+                    raise ValueError("Missing job acknowledgement")
+            except Exception as exc:
+                job.error_reason = type(exc).__name__
+                logger.warning(
+                    "Downloader %s submission for %s failed (%s)",
+                    target.guid, job.guid, job.error_reason,
+                )
+                if not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    # Ambiguous acceptance. Only replay on this very same
+                    # internal service, with the original idempotency key.
+                    break
+                job.dispatch_started_at = None
+                job.external_id = None
+                continue
+            finally:
+                await client.close()
+            job.external_id = external_id
+            job.status = DownloadStatus.QUEUED
+            job.error_reason = None
+            await self.db.commit()
+            record_download_transition(DownloadStatus.PENDING, job.status, "add_media_download")
+            return job
+        await self.db.commit()
+        return None
 
     async def add_media_download(
         self,
@@ -481,116 +537,28 @@ class DownloadService:
             return None
 
         media_item = release_link.release.media_item
-
-        # Short-circuit any task retry that would otherwise create a second
-        # download row for an already-active job.
-        active_download = await self.db.execute(
-            select(Download)
-            .where(Download.media_release_link_guid == release_link_guid)
-            .where(
-                Download.status.in_(
-                    (
-                        DownloadStatus.QUEUED,
-                        DownloadStatus.DOWNLOADING,
-                        DownloadStatus.COMPLETED,
-                    )
-                )
-            )
-            .limit(1)
-        )
-        already_active = active_download.scalars().first()
-        if already_active:
-            logger.info(
-                "Download for release_link %s already %s, skipping duplicate add",
-                release_link_guid, already_active.status,
-            )
-            return already_active
-
-        pending_result = await self.db.execute(
-            select(Download)
-            .where(Download.media_release_link_guid == release_link_guid)
-            .where(Download.status == DownloadStatus.PENDING)
-        )
-        existing_download = pending_result.scalars().first()
-
-
         compatible = DownloaderService.compatible_clients(downloaders, release_link.link_type)
-        if existing_download:
-            compatible.sort(key=lambda d: d.guid != existing_download.downloader_id)
-
-        # Try each compatible downloader until one succeeds
-        last_error: str | None = None
-        for downloader in compatible:
-            client = self.get_downloader_client(downloader)
-            try:
-                status = await self._submit(
-                    client, downloader, release_link.link, release_link.release.media_item_guid
-                )
-            except Exception as exc:
-                # Repr, not str: a read timeout carries an empty message, which
-                # used to make this failure look like it had no reason at all.
-                last_error = f"{type(exc).__name__}: {exc}".strip(": ")
-                logger.warning(
-                    "Downloader %s failed to accept %s: %s",
-                    downloader.guid, media_item.title, last_error,
-                )
-                continue
-            finally:
-                await client.close()
-            external_id = await self.extract_external_id_from_response(
-                downloader, status
-            )
-
-            if not external_id:
-                continue
-
-            if existing_download:
-                # Update existing pending download
-                existing_download.external_id = external_id
-                old_status = existing_download.status
-                existing_download.status = DownloadStatus.QUEUED
-                existing_download.error_reason = None
-                existing_download.downloader_id = downloader.guid
-                await self.db.commit()
-                record_download_transition(old_status, existing_download.status, "add_media_download")
-                logger.info("Updated existing download for %s", media_item.title)
-                return existing_download
-            else:
-                # Create new download
-                download = Download(
-                    downloader_id=downloader.guid,
-                    external_id=external_id,
-                    # Derive the type from the media item (authoritative) rather
-                    # than the caller's hint — the generic `add_download` task
-                    # hardcodes "movie", which mistyped game/other downloads.
-                    title=media_item.title,
-                    type=getattr(media_item.media_type, "value", media_type),
-                    status=DownloadStatus.QUEUED,
-                    media_release_link_guid=release_link_guid,
-                    user_guid=user_guid,
-                )
-                self.db.add(download)
-                await self.db.commit()
-                await self.db.refresh(download)
-                record_download_transition(None, download.status, "add_media_download")
-                logger.info(
-                    "Added %s download to %s: %s", media_type, downloader.guid, status
-                )
-                return download
-
-        reason = last_error or "No downloader accepted the release"
-        logger.error(
-            "Failed to add %s download for release link %s: %s",
-            media_type, release_link_guid, reason,
+        if not compatible:
+            return None
+        job = await reserve_download(
+            self.db,
+            Download(
+                guid=uuid.uuid4(),
+                downloader_id=compatible[0].guid,
+                title=media_item.title,
+                type=getattr(media_item.media_type, "value", media_type),
+                status=DownloadStatus.PENDING,
+                media_release_link_guid=release_link_guid,
+                user_guid=user_guid,
+            ),
         )
-        if existing_download:
-            # The row stays pending so the retry task can pick it up, but the
-            # reason is recorded: a dispatch that failed used to leave a pending
-            # download with no job behind it and nothing to explain why — it
-            # simply sat in the queue forever, looking like it was still working.
-            existing_download.error_reason = reason
+        if job.status != DownloadStatus.PENDING or (
+            job.dispatch_started_at is not None and job.external_id is None
+        ):
             await self.db.commit()
-        return None
+            return job
+        compatible.sort(key=lambda d: d.guid != job.downloader_id)
+        return await self._dispatch_pending(job, release_link, compatible)
 
     async def update_downloads_from_client(
         self, downloader: Downloader, client: DownloaderClient
@@ -619,16 +587,30 @@ class DownloadService:
             if download.external_id is None or download.status in DownloadStatus.TERMINAL:
                 continue
             item = items[download.external_id]
-            if download.status == DownloadStatus.COMPLETED and item["status"] != DownloadStatus.COMPLETED:
+            if download.status == DownloadStatus.COMPLETED and (
+                item["status"] != DownloadStatus.COMPLETED or download.import_receipt is not None
+            ):
                 continue
             if _apply_poll_item(download, item):
                 report.updated += 1
             if download.status == DownloadStatus.COMPLETED:
-                report.completed.append((download, item.get("path")))
+                path = item.get("path")
+                if not path or claim_import(download, path):
+                    report.completed.append((download, path))
             elif download.status == DownloadStatus.FAILED:
                 report.failed.append(download)
         await self.db.commit()
         return report
+
+    async def claim_resolved_path(self, job: Download, path: str) -> bool:
+        if not job.external_id:
+            return False
+        locked = await self.get_by_external_id(
+            job.external_id, lock=True, download_guid=str(job.guid)
+        )
+        claimed = bool(locked and claim_import(locked, path))
+        await self.db.commit()
+        return claimed
 
     VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
 
@@ -795,7 +777,9 @@ class DownloadService:
             query = query.where(Download.downloader_id.in_(
                 select(Downloader.guid).where(func.lower(Downloader.type) == downloader_type)
             ))
-        result = await self.db.execute(query.with_for_update() if lock else query)
+        result = await self.db.execute(
+            query.with_for_update().execution_options(populate_existing=True) if lock else query
+        )
         return result.scalar_one_or_none()
 
     async def mark_as_imported(self, download: Download) -> None:
@@ -805,6 +789,7 @@ class DownloadService:
             download: The download to mark
         """
         old_status = download.status
+        clear_import(download)
         download.status = DownloadStatus.IMPORTED
         self.db.add(download)
         await self.db.commit()
@@ -818,6 +803,7 @@ class DownloadService:
             reason: Optional failure reason
         """
         old_status = download.status
+        clear_import(download)
         download.status = DownloadStatus.FAILED
         download.error_reason = reason
         if reason:
@@ -974,30 +960,13 @@ class DownloadService:
             if not alt_link:
                 return None
 
-            client = self.get_downloader_client(downloader)
-            try:
-                status = await self._submit(client, downloader, alt_link.link, release.media_item_guid)
-            finally:
-                await client.close()
-            external_id = await self.extract_external_id_from_response(downloader, status)
-            if not external_id:
-                return None
-
-            # Create a new download for the alternative link
-            new_download = Download(
-                downloader_id=downloader.guid,
-                external_id=external_id,
-                title=download.title,
-                type=download.type,
-                status=DownloadStatus.QUEUED,
-                media_release_link_guid=alt_link.guid,
-                user_guid=download.user_guid,
+            replacement = await self.add_media_download(
+                alt_link.guid, [downloader], download.type, download.user_guid
             )
-            self.db.add(new_download)
-            await self.db.commit()
+            if replacement is None:
+                return None
             await note_retry(download.guid, "alternative")
             record_download_retry_event("alternative_link_queued")
-            record_download_transition(None, new_download.status, "alternative_link")
 
             logger.info(
                 "Retrying release '%s' with alternative link %s",
@@ -1136,22 +1105,25 @@ class DownloadService:
             logger.error("Downloader with ID %s not found.", download.downloader_id)
             return {"success": False, "error": "Downloader not found"}
 
-        folder = Path(path)
-        if not await self._wait_for_mount(folder.exists):
-            logger.error(
-                "Download path does not exist: %s for download %s", path, external_id
-            )
-            await self.mark_as_failed(download, f"Path does not exist: {path}")
-            blacklisted = await self.blacklist_download(download, f"Path does not exist: {path}")
-            media_item_guid = await self.get_media_item_guid_for_download(download)
-            return {
-                "success": False,
-                "error": "Path does not exist",
-                "blacklisted": blacklisted,
-                "media_item_guid": str(media_item_guid) if media_item_guid else None,
-            }
+        return await self._import_from_storage(download, path, expected_files)
 
-        # Resolve the relationship chain: Download -> MediaReleaseLink -> Release -> MediaItem
+    async def _import_from_storage(
+        self, download: Download, path: str, expected_files: list[str] | None
+    ) -> dict:
+        external_id = download.external_id
+        receipt = getattr(download, "import_receipt", None)
+        if isinstance(receipt, dict):
+            if receipt.get("waiting"):
+                return {"success": False, "deferred": True, "blacklisted": False}
+            path, expected_files = receipt["path"], receipt["files"]
+        folder = Path(path)
+        try:
+            available = await self._wait_for_mount(folder.exists)
+        except OSError:
+            available = False
+        if not available:
+            return await defer_import(self.db, download, path, expected_files)
+
         await self.db.refresh(download, attribute_names=["media_release_link"])
         if not download.media_release_link:
             logger.error(
@@ -1179,8 +1151,15 @@ class DownloadService:
 
         await self.db.refresh(media_item, attribute_names=["external_ids"])
 
-        files = await self._completed_files(folder, media_item.media_type, expected_files)
-        return await self._import_completed(download, release, media_item, files, folder)
+        try:
+            files = await self._completed_files(folder, media_item.media_type, expected_files)
+            if not files and (
+                expected_files or not await asyncio.to_thread(lambda: any(folder.iterdir()))
+            ):
+                return await defer_import(self.db, download, path, expected_files)
+            return await self._import_completed(download, release, media_item, files, folder)
+        except OSError:
+            return await defer_import(self.db, download, path, expected_files)
 
     @classmethod
     async def _wait_for_mount(cls, probe):
@@ -1349,6 +1328,13 @@ class DownloadService:
                 db=self.db,
             )
 
+        receipt = getattr(download, "import_receipt", None)
+        if (
+            not result.get("success")
+            and isinstance(receipt, dict)
+            and _is_transient_error(result.get("error"))
+        ):
+            return await defer_import(self.db, download, receipt["path"], receipt["files"])
         return await self._finish_import(download, media_item, release, result)
 
     async def _finish_import(self, download, media_item, release, result) -> dict:

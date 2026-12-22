@@ -56,7 +56,7 @@ pub struct Job {
 impl Job {
     pub fn new(request: &CreateJobRequest, name: String, info_hash: Option<String>) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id: request.job_id.unwrap_or_else(Uuid::new_v4),
             name,
             status: JobStatus::Queued,
             priority: request.priority.unwrap_or(5).clamp(1, 10),
@@ -86,6 +86,7 @@ pub use streamarr_downloader_common::queue::QueueEntry;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateJobRequest {
+    pub job_id: Option<Uuid>,
     pub name: Option<String>,
     pub magnet_uri: Option<String>,
     pub torrent_url: Option<String>,

@@ -12,6 +12,7 @@ from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.downloads.services.import_delivery import resume_imports
 from streamarr.modules.libraries.types import get_plugin_instance
 
 # Unified media models
@@ -35,6 +36,11 @@ async def refresh_downloads() -> None:
     10 seconds for the duration of one minute.
 
     """
+    try:
+        async with sessionmanager.session() as db:
+            await resume_imports(db, handle_completed_download)
+    except Exception:
+        logger.exception("Could not resume delayed imports")
     await DownloadRefreshWorker(DownloaderService, DownloadService).refresh_downloads(
         refresh_downloader
     )
@@ -238,6 +244,11 @@ async def handle_completed_download(
                 download_guid=download_guid,
             )
 
+            if result.get("deferred"):
+                logger.info(
+                    "Deferring import of %s until storage is ready", external_id
+                )
+                return
             if result["success"]:
                 logger.info(
                     "Handled completed download %s: %s files imported",
@@ -318,7 +329,10 @@ async def retry_stuck_downloads() -> dict:
         rows = await db.execute(
             select(Download)
             .where(Download.status == DownloadStatus.PENDING)
-            .where(Download.external_id.is_(None))
+            .where(
+                Download.dispatch_started_at.is_(None)
+                | Download.external_id.is_not(None)
+            )
             .where(
                 Download.created_at
                 < now - timedelta(minutes=_STUCK_DOWNLOAD_MIN_AGE_MINUTES)

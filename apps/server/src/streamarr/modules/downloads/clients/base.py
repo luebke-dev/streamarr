@@ -117,6 +117,19 @@ class HttpDownloader(DownloaderBase):
     def _map_status(cls, status: str) -> str:
         return cls.statuses.get(status, status)
 
+    async def _create_job(self, payload: dict, options: dict) -> dict[str, Any]:
+        for key in ("category", "priority"):
+            if key in options:
+                payload[key] = options[key]
+        if "job_id" in options:
+            payload["job_id"] = str(UUID(str(options["job_id"])))
+        result = await self._request("POST", "/api/jobs", json=payload)
+        if not isinstance(result, dict):
+            raise ValueError("Invalid job acknowledgement")
+        if "job_id" in payload and result.get("id") != payload["job_id"]:
+            raise ValueError("Unexpected job ID from internal downloader")
+        return result
+
     async def get_job(self, job_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/api/jobs/{job_id}")
 

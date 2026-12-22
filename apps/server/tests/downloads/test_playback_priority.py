@@ -126,7 +126,10 @@ async def test_internal_priority_payloads(monkeypatch, cls):
     request = AsyncMock(return_value={"id": job, "priority": 10})
     monkeypatch.setattr(client, "_request", request)
     try:
-        await client.add_by_url("https://indexer.invalid/grab/123", priority=PLAY_NOW)
+        await client.add_by_url(
+            "https://indexer.invalid/grab/123", priority=PLAY_NOW, job_id=job
+        )
+        assert request.await_args.kwargs["json"]["job_id"] == job
         assert request.await_args.kwargs["json"]["priority"] == 10
         assert await client.promote_job(job)
         request.assert_awaited_with("POST", f"/api/jobs/{job}/promote")

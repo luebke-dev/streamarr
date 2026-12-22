@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
@@ -508,7 +509,10 @@ class AutoDownloadService:
             is_upgrade=is_upgrade,
             replaces_media_file_guid=replaces_guid,
         )
-        self.db.add(download)
+        active = await reserve_download(self.db, download)
+        if active is not download:
+            await self.db.commit()
+            return active
         from streamarr.modules.acquisition.services.acquisition import record
 
         record(self.db, media_item.guid, "download", f"Download · {best_release.title}")

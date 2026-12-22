@@ -43,7 +43,7 @@ impl Database {
         })
     }
 
-    pub fn insert_job(&self, job: &Job) -> rusqlite::Result<()> {
+    pub fn insert_job(&self, job: &Job) -> rusqlite::Result<usize> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "INSERT INTO jobs (id, name, status, priority, category, destination,
@@ -52,7 +52,7 @@ impl Database {
                               total_bytes, downloaded_bytes, uploaded_bytes,
                               download_speed, upload_speed, peers_connected, seeds_connected)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                     ?15, ?16, ?17, ?18, ?19, ?20, ?21) ON CONFLICT(id) DO NOTHING",
             params![
                 job.id.to_string(),
                 job.name,
@@ -76,8 +76,7 @@ impl Database {
                 job.peers_connected,
                 job.seeds_connected,
             ],
-        )?;
-        Ok(())
+        )
     }
 
     pub fn promote(&self, id: Uuid) -> rusqlite::Result<()> {
@@ -191,6 +190,20 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replaying_a_submission_keeps_one_job_and_its_original_payload() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let id = Uuid::new_v4();
+        for (index, label) in ["original", "other"].into_iter().enumerate() {
+            let req: crate::models::job::CreateJobRequest =
+                serde_json::from_value(serde_json::json!({"job_id":id, "name": label})).unwrap();
+            let job = Job::new(&req, label.into(), None);
+            assert_eq!(job.id, id);
+            assert_eq!(db.insert_job(&job).unwrap(), 1 - index);
+        }
+        let stored = db.get_job(id).unwrap().unwrap();
+        assert_eq!(stored.name, "original");
+    }
 
     #[test]
     fn distinguishes_unknown_jobs_from_storage_failure() {

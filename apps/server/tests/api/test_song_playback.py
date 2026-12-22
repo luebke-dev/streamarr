@@ -142,7 +142,7 @@ async def test_song_acquisition_pause_and_direct_audio(
     )
     assert submitted.guid == job.guid
     queue.add_by_url.assert_awaited_once_with(
-        "https://newznab.example/pack.nzb", priority=10
+        "https://newznab.example/pack.nzb", job_id=str(job.guid), priority=10
     )
     assert (await play())["download_phase"] == "paused"
     queue.promote_job.assert_awaited_once_with(submitted.external_id)

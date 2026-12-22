@@ -40,12 +40,7 @@ class TorrentDownloader(HttpDownloader):
 
         if "name" in kwargs:
             payload["name"] = kwargs["name"]
-        if "category" in kwargs:
-            payload["category"] = kwargs["category"]
-        if "priority" in kwargs:
-            payload["priority"] = kwargs["priority"]
-
-        data = await self._request("POST", "/api/jobs", json=payload)
+        data = await self._create_job(payload, kwargs)
         return {
             "job_id": data.get("id"),
             "info_hash": data.get("info_hash"),
