@@ -9,6 +9,7 @@ export const useRemoteControlStore = defineStore('remoteControl', createRemoteCo
 // Game overlays can own a selection without changing the app-wide cast target.
 export function createRemoteControl() {
   let sessionVersion = 0
+  let latestPlayback = null
   // State
   const targetDevice = ref(null)
   const targetSession = ref(null)
@@ -71,7 +72,9 @@ export function createRemoteControl() {
   // Set target device for remote control
   function setTargetDevice(device) {
     sessionVersion++
+    latestPlayback = null
     targetSessionLoading.value = false
+    targetCastStatusLoading.value = false
     targetDevice.value = device
     targetSession.value = null
     targetSessionError.value = null
@@ -120,7 +123,7 @@ export function createRemoteControl() {
         command,
         payload,
       })
-      await loadCastTargetStatus(target)
+      if (targetDevice.value?.id === target.id) await loadCastTargetStatus(target)
       return true
     } catch (error) {
       logger.error('[RemoteControl] Cast target command failed:', error)
@@ -134,19 +137,22 @@ export function createRemoteControl() {
       targetCastStatusError.value = null
       return null
     }
+    const version = ++sessionVersion
     targetCastStatusLoading.value = true
     targetCastStatusError.value = null
     try {
       const response = await api.get(`/api/cast/targets/${encodeURIComponent(target.id)}/status`)
+      if (version !== sessionVersion) return null
       targetCastStatus.value = response.data || null
       return targetCastStatus.value
     } catch (error) {
+      if (version !== sessionVersion) return null
       targetCastStatus.value = null
       targetCastStatusError.value = error
       logger.warn('[RemoteControl] Failed to load cast target status:', error)
       return null
     } finally {
-      targetCastStatusLoading.value = false
+      if (version === sessionVersion) targetCastStatusLoading.value = false
     }
   }
 
@@ -219,6 +225,7 @@ export function createRemoteControl() {
       return null
     }
 
+    const atRequest = latestPlayback
     targetSessionLoading.value = true
     targetSessionError.value = null
     try {
@@ -227,6 +234,17 @@ export function createRemoteControl() {
       )
       if (version !== sessionVersion) return null
       const session = response.data || null
+      // Keep capabilities/queue from the snapshot, but never undo a newer WebSocket update.
+      if (
+        session &&
+        latestPlayback &&
+        (atRequest !== latestPlayback ||
+          Date.parse(latestPlayback.updated_at) > Date.parse(session.now_playing?.updated_at))
+      ) {
+        session.now_playing = latestPlayback.media_guid ? latestPlayback : null
+      } else {
+        latestPlayback = null
+      }
       targetSession.value = session
       if (targetDevice.value?.device_id === device.device_id && session?.device) {
         targetDevice.value = { ...targetDevice.value, ...session.device }
@@ -234,6 +252,7 @@ export function createRemoteControl() {
       return session
     } catch (error) {
       if (version !== sessionVersion) return null
+      if (latestPlayback !== atRequest) return targetSession.value
       targetSession.value = null
       targetSessionError.value = error
       logger.error('[RemoteControl] Failed to load target session:', error)
@@ -244,15 +263,19 @@ export function createRemoteControl() {
   }
 
   function applyPlayback(status) {
-    if (!targetSession.value || targetDevice.value?.device_id !== status.device_id) return
-    // An older HTTP snapshot must not overwrite live progress.
-    sessionVersion++
-    targetSessionLoading.value = false
+    if (!status?.device_id || targetDevice.value?.device_id !== status.device_id) return false
+    const previous = latestPlayback || targetNowPlaying.value
+    if (Date.parse(status.updated_at) < Date.parse(previous?.updated_at)) return false
+    latestPlayback = status
     targetSessionError.value = null
     targetDevice.value.is_ws_connected = true
     targetDevice.value.is_playing = status.is_playing
     targetDevice.value.current_media_title = status.media_title
-    targetSession.value.now_playing = status.media_guid ? status : null
+    targetSession.value = {
+      ...targetSession.value,
+      now_playing: status.media_guid ? status : null,
+    }
+    return true
   }
 
   async function sendDeviceSessionCommand(command, payload = {}, device = targetDevice.value) {

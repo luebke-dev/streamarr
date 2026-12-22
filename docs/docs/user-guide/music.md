@@ -45,12 +45,14 @@ You can mix songs, albums and artists in a music playlist. When you press **Play
 
 | Action | How it works |
 | --- | --- |
-| Expand or collapse | Select the cover or title in the mini player. Use the down arrow to return to browsing. |
+| Expand or collapse | Select the cover in the mini player. Use the down arrow to return to browsing. |
+| Browse | Select the song title, artist or album in either player to open its details. Links appear when the catalog has a matching entry. |
+| Swipe | Swipe left on the mini player or the large cover for the next song. Swipe right for the previous song, even after three seconds. |
 | Play next | While music is playing, use the queue action beside a song or album to play it next or append it. |
 | Queue | Select another entry to jump there, or remove a track. The queue follows shuffle order. |
 | Previous | Restarts the current song after three seconds. Press again to go back. |
 | Shuffle and repeat | Shuffle upcoming songs or repeat one track or the full queue. The player remembers these settings. |
-| Save | Select the plus in the player to save just the current song to Favorites. Use the list button to add it to a playlist. |
+| Save | Select the heart in the player to save just the current song to Favorites. Use the list button to add it to a playlist. |
 | Lyrics | Open the microphone icon to show available lyrics. Select a line in synchronized lyrics to seek to it. |
 | Change device | Open the [device selector](devices.md) to choose a playback target. Supported Streamarr clients can receive a queue. |
 

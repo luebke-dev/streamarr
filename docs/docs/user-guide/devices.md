@@ -10,29 +10,14 @@ Open **Settings → My Devices**. Choose a device to see its details and the las
 
 ## Remote control
 
-You can control playback on any of your other signed-in devices. Click the **remote icon** in the top toolbar to open the **Remote Control** menu. It lists:
+Open the **remote icon** in the top toolbar. Select one of your other online Streamarr devices or a discovered Chromecast, AirPlay or DLNA target. The menu shows which device is selected and what it is playing.
 
-- Your other devices that are currently connected — including what they are playing right now
-- **Cast targets** on the network: Chromecast, AirPlay, and DLNA devices
+The mini player shows the selected device, current title and progress. Tap the cover to open the full player. The available controls depend on the receiving device. You can play, pause, skip, seek or change volume when supported. For a video, use the ten-second jump buttons. To display a message on a compatible Streamarr device, use the full player's options menu.
 
-Select a target and a **Casting to** entry appears at the bottom of the menu. While a target is selected, pressing **Play** on a media page — a movie, an episode, an album — starts playback *on that device* instead of locally, confirmed by a "Playback started on …" message. Click the **X** next to the target to go back to local playback.
-
-You can also pick up a movie, episode or music track from another device on your account. Music keeps the current queue when the source provides it. The original player waits for playback to advance on the destination before pausing. If playback fails to start, you can keep watching or listening on the original device.
-
-The menu doubles as a remote:
-
-=== "Streamarr devices"
-
-    - **Play/Pause**, **skip ±10 seconds**, and **Previous/Next** when the target supports a play queue
-    - **Volume** slider and **mute** where the target supports it
-    - **Send message** — pop up a short text message on the target's screen
-    - A status line shows the current title, position, and duration
-
-=== "Cast targets (Chromecast / AirPlay / DLNA)"
-
-    - **Play**, **Pause**, and **Stop**
-    - A status line with the transport state and position, plus a refresh button
-    - The server automatically prepares the stream in a format the cast device can play
+- **Play** on a detail page starts playback on the selected device.
+- **Continue here** picks up a movie, episode or song on this device. Music keeps the queue when the source provides it. The original player waits for playback to advance on the destination before pausing.
+- **Disconnect** returns the player to your local queue and leaves the other device playing. You can also select your own device in the menu.
+- **Stop** ends playback on the selected device.
 
 !!! tip "No targets found?"
     Open Streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.

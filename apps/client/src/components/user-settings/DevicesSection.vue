@@ -211,6 +211,7 @@
 </template>
 
 <script setup>
+import { getDeviceIcon } from 'src/utils/onlineDevices'
 import SettingsHeading from './SettingsHeading.vue'
 import ApproveDevice from './ApproveDevice.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
@@ -331,34 +332,6 @@ async function loadDevices() {
   } finally {
     loading.value = false
   }
-}
-
-function getDeviceIcon(device) {
-  const platform = (device?.platform || '').toLowerCase()
-  const browser = (device?.browser || '').toLowerCase()
-  const userAgent = (device?.user_agent || '').toLowerCase()
-
-  const kind = platform + ' ' + userAgent
-  if (/smart.?tv|android tv|tvos|television/.test(kind) || platform.includes('tv')) {
-    return 'mdi-television'
-  }
-  if (/ipad|tablet/.test(kind)) return 'mdi-tablet'
-  if (/android|iphone|mobile/.test(kind) || platform === 'ios') return 'mdi-cellphone'
-  if (platform.includes('mac') || platform.includes('darwin')) {
-    return 'mdi-apple'
-  }
-  if (platform.includes('windows') || platform.includes('win')) {
-    return 'mdi-microsoft-windows'
-  }
-  if (platform.includes('linux')) {
-    return 'mdi-linux'
-  }
-  if (browser.includes('chrome')) return 'mdi-google-chrome'
-  if (browser.includes('firefox')) return 'mdi-firefox'
-  if (browser.includes('safari')) return 'mdi-apple-safari'
-  if (browser.includes('edge')) return 'mdi-microsoft-edge'
-
-  return 'mdi-devices'
 }
 
 function isCurrentDevice(device) {

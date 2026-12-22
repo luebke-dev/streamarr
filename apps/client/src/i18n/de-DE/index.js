@@ -1493,6 +1493,7 @@ export default {
 
   // Remote Control
   remoteControl: {
+    idle: 'Keine aktive Wiedergabe',
     localPlayback: 'Auf diesem Gerät',
     disconnect: 'Fernsteuerung trennen',
     commandFailed: 'Befehl fehlgeschlagen',
@@ -2638,6 +2639,7 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    playingOn: 'Wiedergabe auf',
     listenOn: 'Auf {device} anhören',
     chooseDevice: 'Wo möchtest du Musik hören?',
     currentOnDevice: 'Auf {device} ist „{title}“ geöffnet.',

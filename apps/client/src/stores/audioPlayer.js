@@ -21,6 +21,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     currentTime: 0,
     duration: 0,
     volume: LocalStorage.getItem('audio-player-volume') ?? 0.8,
+    audibleVolume: 0.8,
     // Queue
     queue: [],
     queueIndex: -1,
@@ -59,7 +60,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         ? state._upcoming.length > 0
         : state.queueIndex < state.queue.length - 1)
     },
-    hasPrevious: (state) => state.currentTime > 3 || (state.currentTrack?.bookGuid
+    hasPrevious: (state) => state.currentTime > 3 || state.hasPreviousTrack,
+    hasPreviousTrack: (state) => (state.currentTrack?.bookGuid
       ? state.queueIndex > 0
       : state.shuffle
         ? state._shuffleHistory.length > 0
@@ -471,9 +473,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
-    async previous() {
-      // If more than 3 seconds in, restart current track
-      if (this.currentTime > 3) {
+    async previous({ skip = false } = {}) {
+      // A horizontal swipe always navigates the queue, even mid-track.
+      if (skip && !this.hasPreviousTrack) return
+      if (!skip && this.currentTime > 3) {
         this.seek(0)
         return
       }
@@ -520,6 +523,11 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       if (this._audio && this.duration > 0) {
         this.seek(percent * this.duration)
       }
+    },
+
+    toggleMute() {
+      if (this.volume > 0) this.audibleVolume = this.volume
+      this.setVolume(this.volume ? 0 : this.audibleVolume)
     },
 
     setVolume(vol, persist = true) {

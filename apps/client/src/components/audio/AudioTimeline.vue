@@ -8,7 +8,9 @@
       :model-value="drag ?? player.currentTime"
       :max="player.duration || 1"
       :step="0.1"
-      :disable="!player.duration || !player.currentTrack"
+      :disable="
+        !player.duration || player.canSeek === false || (!player.currentTrack && !player.remote)
+      "
       :track-size="compact ? '3px' : '4px'"
       :thumb-size="compact ? '10px' : '13px'"
       :label="compact"
@@ -27,21 +29,19 @@
 
 <script setup>
 import { ref, watch } from 'vue'
-import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { formatTime } from 'src/composables/useMediaFormatters'
 
-defineProps({ compact: Boolean })
-const player = useAudioPlayerStore()
+const props = defineProps({ compact: Boolean, player: { type: Object, required: true } })
 const drag = ref(null)
 watch(
-  () => player.currentTrack,
+  () => props.player.currentTrack?.guid,
   () => {
     drag.value = null
   },
 )
 
 function commit(seconds) {
-  player.seek(seconds)
+  props.player.seek(seconds)
   drag.value = null
 }
 

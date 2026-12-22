@@ -219,7 +219,10 @@
     </q-page-container>
 
     <!-- Quasar reserves the measured height of the whole stack, including the safe area. -->
-    <q-footer v-if="isMobile || audioPlayerStore.isVisible" class="app-footer bg-dark">
+    <q-footer
+      v-if="isMobile || audioPlayerStore.isVisible || remoteControl.hasRemoteTarget"
+      class="app-footer bg-dark"
+    >
       <AudioPlayer />
       <nav v-if="isMobile" class="mobile-nav__bar" :aria-label="$t('mobileNav.label')">
         <button
@@ -311,6 +314,7 @@ import CouchModeButton from 'components/CouchModeButton.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import AudioPlayer from 'components/AudioPlayer.vue'
+import { useRemoteControlStore } from 'src/stores/remoteControl'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { provideLayoutToolbar } from 'src/composables/useLayoutEditor'
@@ -338,6 +342,7 @@ const authStore = useAuthStore()
 const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
 const audioPlayerStore = useAudioPlayerStore()
+const remoteControl = useRemoteControlStore()
 // Keep the player in one DOM position so the browser retains the decoder and buffer.
 const pinned = shallowRef(null)
 const mini = computed(() => route.name !== 'play' && !!pinned.value)
@@ -587,6 +592,7 @@ watch(
     logger.debug('[MainLayout] Active user changed:', previousGuid, '->', userGuid)
 
     if (userGuid === previousGuid) return
+    if (previousGuid) remoteControl.clearTargetDevice()
 
     if (userGuid) {
       // Fetch library settings when user logs in

@@ -38,7 +38,7 @@
       </q-menu>
     </q-btn>
     <q-btn
-      v-else
+      v-else-if="!player.remote"
       flat
       round
       class="mode"
@@ -47,6 +47,15 @@
       :aria-pressed="player.shuffle"
       :aria-label="$t('audioPlayer.shuffle')"
       @click="player.toggleShuffle()"
+    />
+    <q-btn
+      v-if="player.remote && player.canRewind"
+      flat
+      round
+      class="mode"
+      icon="mdi-rewind-10"
+      :aria-label="$t('remoteControl.skipBackward')"
+      @click="player.rewind()"
     />
     <q-btn
       flat
@@ -79,6 +88,7 @@
         )
       "
       :loading="player.isLoading && !player.isPlaying"
+      :disable="player.canPlay === false"
       @click="player.togglePlay()"
     />
     <q-btn
@@ -91,7 +101,16 @@
       @click="player.next()"
     />
     <q-btn
-      v-if="!book"
+      v-if="player.remote && player.canForward"
+      flat
+      round
+      class="mode"
+      icon="mdi-fast-forward-10"
+      :aria-label="$t('remoteControl.skipForward')"
+      @click="player.forward()"
+    />
+    <q-btn
+      v-if="!book && !player.remote"
       flat
       round
       class="mode"
@@ -107,13 +126,11 @@
 <script setup>
 import { computed } from 'vue'
 import { useQuasar } from 'quasar'
-import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 
-defineProps({ compact: Boolean })
-const player = useAudioPlayerStore()
+const props = defineProps({ compact: Boolean, player: { type: Object, required: true } })
 const $q = useQuasar()
 const narrow = computed(() => $q.screen.width < 700)
-const book = computed(() => !!(player.currentTrack || player.requestedTrack)?.bookGuid)
+const book = computed(() => !!(props.player.currentTrack || props.player.requestedTrack)?.bookGuid)
 </script>
 
 <style lang="scss" scoped>

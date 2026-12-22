@@ -136,13 +136,16 @@ export function controlMusic(player, command, payload) {
       void player.next()
       break
     case 'previous':
-      void player.previous()
+      void player.previous({ skip: true })
       break
     case 'stop':
       player.close()
       break
     case 'seek':
       if (Number.isFinite(payload.position)) player.seek(Math.max(0, payload.position))
+      break
+    case 'mute':
+      player.toggleMute()
       break
     case 'volume':
       if (Number.isFinite(payload.level)) player.setVolume(payload.level)

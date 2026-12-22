@@ -1469,6 +1469,7 @@ export default {
 
   // Remote Control
   remoteControl: {
+    idle: 'No active playback',
     localPlayback: 'On this device',
     disconnect: 'Disconnect remote control',
     commandFailed: 'Command failed',
@@ -2974,6 +2975,7 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    playingOn: 'Playing on',
     listenOn: 'Listen on {device}',
     chooseDevice: 'Where do you want to listen?',
     currentOnDevice: '“{title}” is open on {device}.',

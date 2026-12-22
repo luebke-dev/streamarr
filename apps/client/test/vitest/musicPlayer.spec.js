@@ -77,6 +77,20 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('goes directly to the previous song on swipe without rewinding at the queue boundary', async () => {
+  const player = setup()
+  await player.playAlbum(tracks)
+  await player.next()
+  player.currentTime = 27
+  await player.previous({ skip: true })
+  expect(player.currentTrack.guid).toBe('one')
+  player.currentTime = 43
+  await player.previous({ skip: true })
+  expect(player.currentTime).toBe(43)
+  await player.previous()
+  expect(player.currentTime).toBe(0)
+})
+
 it('plays an entire album, queues next without interrupting, and goes back in shuffled order', async () => {
   const player = setup()
   player.shuffle = true
