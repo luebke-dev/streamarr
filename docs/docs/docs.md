@@ -54,3 +54,5 @@ Streamarr comes without media, indexers or provider accounts. For existing files
 - [Compare deployments](deployment/overview.md) or [build from source](developer-guide/overview.md).
 
 For help, join the [Streamarr Discord](https://discord.gg/q2fNSBRNFC) or [report an issue](https://github.com/luebke-dev/streamarr/issues). Include your app and server versions. Remove private addresses, access tokens and account details from logs and screenshots.
+
+Meet the [projects and communities that made Streamarr possible](acknowledgements.md).

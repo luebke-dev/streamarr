@@ -143,6 +143,7 @@ nav:
     - Android push: developer-guide/android-push.md
     - Desktop releases: developer-guide/desktop-release.md
     - Desktop playback: developer-guide/desktop-playback.md
+  - Acknowledgements: acknowledgements.md
   - Screenshot credits: assets/screenshots/credits.md
 
 extra:
