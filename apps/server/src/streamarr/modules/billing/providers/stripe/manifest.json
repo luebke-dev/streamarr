@@ -7,7 +7,7 @@
   "description": "Payment processing via Stripe for subscription management",
   "author": "Streamarr Team",
   "license": "MIT",
-  "requirements": ["stripe>=7.0.0"],
+  "requirements": ["stripe>=7.14.1"],
   "dependencies": [],
   "config_schema": {
     "type": "object",
