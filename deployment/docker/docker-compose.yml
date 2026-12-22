@@ -242,7 +242,7 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9080/health"]
 
   # Management and configuration always run on the private network.
-  # The default runner handles files and FFmpeg without container privileges.
+  # The trusted runner alone can create sibling FFmpeg and game containers.
   lightrays:
     depends_on:
       init: *ready
@@ -262,12 +262,14 @@ services:
     restart: unless-stopped
     environment:
       LIGHTRAYS_API_PORT: "8009"
+      LIGHTRAYS_RUNTIME: docker
       LIGHTRAYS_MEDIA_ENABLED: "1"
       LIGHTRAYS_GAME_CONTAINERS: "0"
       LIGHTRAYS_CORS_ORIGINS: ""
       XDG_RUNTIME_DIR: /run/lightrays
       LIGHTRAYS_STATE_DIR: /state/lightrays
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:rw
       - ${DATA_DIR:-./data}/secrets/gaming:/keys:ro,z
       - ${DATA_DIR:-./data}/library:/library:ro,z
       - ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:ro,z
@@ -278,7 +280,7 @@ services:
       - ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:rw,z
     healthcheck:
       <<: *check
-      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
 
   sabnzbd:
     profiles: [sabnzbd]

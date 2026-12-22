@@ -204,7 +204,7 @@ class Capabilities(BaseModel):
     transcodes: int = Field(ge=0)
     analysis: int = Field(ge=0)
     encoders: list[str]
-    containers: bool
+    runtime: Literal["docker", "kubernetes"]
 
 
 def _context(id: str, url: str) -> bytes:

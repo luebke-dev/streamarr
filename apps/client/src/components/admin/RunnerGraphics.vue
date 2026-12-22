@@ -25,7 +25,7 @@
 
     <div v-if="caps.roles.includes('video')" class="ffmpeg">
       <q-icon name="mdi-movie-open-outline" size="17px" />
-      {{ t(caps.containers ? 'hosts.sibling' : 'hosts.bundled') }}
+      {{ t(caps.runtime === 'kubernetes' ? 'hosts.ffmpegJobs' : 'hosts.ffmpegContainers') }}
     </div>
   </section>
 </template>

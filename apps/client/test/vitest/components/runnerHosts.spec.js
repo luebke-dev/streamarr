@@ -33,6 +33,7 @@ const gpu = {
 }
 const other = { ...gpu, roles: ['gaming'], id: 'b'.repeat(16) }
 const defaults = {
+  ffmpeg_image: null,
   enabled: true,
   max_resolution: '1080p',
   thread_count: 0,
@@ -57,6 +58,7 @@ const create = (overrides = {}) => ({
   video_gpu: 'auto',
   capabilities: {
     hostname: 'Server',
+    runtime: 'docker',
     devices: [gpu, other],
     roles: ['gaming', 'video', 'analysis', 'files'],
     transcodes: 0,

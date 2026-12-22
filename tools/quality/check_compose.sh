@@ -29,14 +29,14 @@ runner = services["lightrays"]
 env = runner["environment"]
 assert not runner.get("profiles") and env["LIGHTRAYS_MEDIA_ENABLED"] == "1"
 assert {"/cache", "/temp"} <= {v["target"] for v in runner["volumes"] if not v.get("read_only")}
-assert uses_socket == (mode != "standard"), "Unexpected Docker access for Lightrays"
-assert (env["LIGHTRAYS_GAME_CONTAINERS"] == "1") == (mode in ("dev", "gaming", "both"))
-assert (env.get("LIGHTRAYS_MEDIA_RUNTIME") == "docker") == (mode in ("docker", "both"))
+assert uses_socket, "Only Lightrays must be able to start media workers"
+assert env.get("LIGHTRAYS_RUNTIME", "docker") == "docker"
+assert (env["LIGHTRAYS_GAME_CONTAINERS"] == "1") == (mode in ("dev", "gaming"))
 if mode != "dev":
     assert not runner.get("privileged")
     assert "/library" in {v["target"] for v in runner["volumes"] if v.get("read_only")}
     assert not runner.get("devices") and not runner.get("gpus"), "GPU grant must be optional"
-    if mode in ("gaming", "both"):
+    if mode == "gaming":
         assert runner.get("network_mode") == "host" and not runner.get("ports")
     if len(services) > 1:
         for name in ("link-gateway", "torrent-downloader", "usenet-downloader"):
@@ -55,7 +55,5 @@ for base in docker-compose.yml runner.yaml; do
   games=gaming.yaml
   if [[ "$base" == runner.yaml ]]; then games=runner-gaming.yaml; fi
   compose_check standard -f "$dir/$base"
-  compose_check docker -f "$dir/$base" -f "$dir/transcoding.yaml"
   compose_check gaming -f "$dir/$base" -f "$dir/$games"
-  compose_check both -f "$dir/$base" -f "$dir/$games" -f "$dir/transcoding.yaml"
 done

@@ -274,7 +274,7 @@ EOF
 write_docker_compose() {
     install -m 0644 "$SCRIPT_DIR/docker/docker-compose.yml" "$INSTALL_DIR/$COMPOSE_FILE"
     install -m 0755 "$SCRIPT_DIR/docker/manage.sh" "$INSTALL_DIR/manage.sh"
-    install -m 0644 "$SCRIPT_DIR"/docker/{gaming,transcoding,runner,runner-gaming}.yaml "$INSTALL_DIR/"
+    install -m 0644 "$SCRIPT_DIR"/docker/{gaming,runner,runner-gaming}.yaml "$INSTALL_DIR/"
 }
 
 start_services() {

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 const TTL: Duration = Duration::from_secs(15);
 const MAX_PENDING: usize = 256;
-const INPUTS: &[&str] = &[
+pub(super) const INPUTS: &[&str] = &[
     "/library",
     "/downloads",
     "/usenet-downloads",

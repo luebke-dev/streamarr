@@ -62,7 +62,10 @@ The current preview runs without a `.env` file. To override a default, put the s
 
 ### Included services
 
-Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port. Starting the stack does not link an account, enable remote access, select a download client or give Lightrays the Docker socket.
+Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port. Remote access, download client selection and game launches stay under your control.
+
+!!! warning "Trusted runner required"
+    Compose gives Lightrays the Docker socket for isolated media workers. Access to this socket grants control of the Docker host. Keep Lightrays private and trust only reviewed images. The API, Python workers and individual media or game containers never receive the socket.
 
 - **Playback**. One [Lightrays host](../administration/lightrays.md) handles file delivery, media analysis and FFmpeg. It works on the CPU by default. Give Docker access to the GPUs you want to use. Check the detected codecs and choose a GPU for each task in **Administration → Lightrays**.
 - **Games**. Open **Administration → Lightrays** to set a server name, session limits, STUN and TURN. Follow [Game containers](#game-containers) before launching containerized games.
@@ -75,7 +78,7 @@ PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILE
 
 ### Game containers
 
-The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking and gives Lightrays the Docker socket, which grants control of the host. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
+The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking and passes the directories needed for game sessions. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
 
 1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
 2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.
@@ -111,15 +114,9 @@ Both Lightrays and the player must be able to reach the listener and the adverti
 
 ### Transcoding
 
-The included Lightrays service runs FFmpeg directly. CPU and [GPU transcoding](../administration/lightrays.md#give-docker-access-to-a-gpu) work without access to the Docker socket. Choose codecs and playback limits in [Administration → Lightrays → Transcoding defaults](../administration/transcoding.md#transcoding-defaults).
+Lightrays starts a separate worker for each FFmpeg, FFprobe or audio fingerprint task. Compose uses Docker. Helm uses Kubernetes Jobs. If that runtime is unavailable, the task fails. Direct play serves the original file without starting FFmpeg.
 
-For a separate container per conversion, review the [optional override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/transcoding.yaml). It grants Lightrays control of the Docker host. Use it only on a trusted host. The Linux installer supplies the file. For the preview, you can also download it.
-
-```bash
-curl -fsSLo transcoding.yaml https://streamarr.luebke.dev/transcoding.yaml
-```
-
-Set `COMPOSE_FILE=compose.yaml:transcoding.yaml` in `.env`, preserving any other overrides. For the installer use `docker-compose.yml` as the base name. Run `docker compose config -q`, then `docker compose up -d --wait --wait-timeout 300`. Use the same approach on a separate runner with `runner.yaml` as the base.
+The first start may take longer while the runtime downloads the worker image and verifies the encoders. Check the [GPU configuration](../administration/lightrays.md#give-docker-access-to-a-gpu) and choose codecs and playback limits in [Administration → Lightrays → Transcoding defaults](../administration/transcoding.md#transcoding-defaults).
 
 ## Updates and recovery
 

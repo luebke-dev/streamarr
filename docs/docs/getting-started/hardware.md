@@ -36,6 +36,8 @@ If `uname -m` reports `aarch64`, use an x86-64 machine for the prebuilt server. 
 
 The same file may play directly on a TV and need conversion in a browser. A container change or audio conversion can leave the video untouched. Resizing video or burning subtitles into the picture requires video encoding.
 
+In Compose, share the GPU with the Lightrays service. It passes the selected device to the media worker. On Kubernetes, the Job uses the same storage node as Lightrays.
+
 For example, converting a 4K HEVC movie to 1080p H.264 uses **HEVC decoding** and **H.264 encoding**. Check both directions. A GPU that supports one may lack the other. The bundled Lightrays host can also run FFmpeg on the CPU.
 
 1. [Give Lightrays access to the GPU](../administration/lightrays.md#give-docker-access-to-a-gpu) if you want acceleration. The guide covers Intel, AMD and NVIDIA.

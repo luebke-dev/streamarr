@@ -8,6 +8,9 @@ credential=${1:?Provide the credential file created by the disposable browser te
 test -s "$credential"
 primary=$(docker compose ps -q lightrays)
 test -n "$primary"
+# Transcodes and probes must work using isolated workers even though the runner
+# itself no longer contains either media executable.
+docker exec "$primary" sh -ec 'test -S /var/run/docker.sock && ! command -v ffmpeg && ! command -v ffprobe'
 network=$(docker inspect "$primary" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
 [[ $network =~ ^[a-zA-Z0-9._-]+$ && $network != host && $network != bridge ]]
 library=$(docker inspect "$primary" --format '{{range .Mounts}}{{if eq .Destination "/library"}}{{.Source}}{{end}}{{end}}')

@@ -11,9 +11,8 @@ mod sessions;
 mod signaling;
 pub(crate) mod state;
 
-use crate::config::{RuntimeBackend, ServerConfig};
-use crate::runtime::docker::DockerRunner;
-use crate::runtime::Runtime;
+use crate::config::ServerConfig;
+use crate::runtime::Connection;
 use crate::server::state::AppState;
 use crate::stream::pulse;
 
@@ -36,34 +35,29 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let metrics_port = config.metrics_port;
 
     let gaming = crate::games_enabled();
-    let runtime: Option<Arc<dyn Runtime>> = match config.runtime_backend {
-        _ if !gaming => None,
-        RuntimeBackend::Docker => match DockerRunner::new() {
-            Ok(d) => {
-                log::info!("Container runtime: Docker");
-                Some(Arc::new(d) as Arc<dyn Runtime>)
-            }
-            Err(e) => {
-                log::warn!("Docker not available: {} — container runners disabled", e);
+    let media = crate::media::enabled();
+    anyhow::ensure!(
+        !media || !config.jwt_secret.is_empty(),
+        "A media runner requires a signing key"
+    );
+    let connection = if media || gaming {
+        match Connection::open(config.runtime_backend).await {
+            Ok(client) => Some(client),
+            Err(error) if !media => {
+                log::warn!("Game container runtime unavailable: {error}");
                 None
             }
-        },
-        RuntimeBackend::Kubernetes => {
-            match crate::runtime::kubernetes::KubernetesRunner::with_config(&config).await {
-                Ok(k) => {
-                    log::info!("Container runtime: Kubernetes");
-                    Some(Arc::new(k) as Arc<dyn Runtime>)
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Kubernetes not available: {} — container runners disabled",
-                        e
-                    );
-                    None
-                }
+            Err(error) => {
+                return Err(error.context("Media requires a Docker or Kubernetes runtime"))
             }
         }
+    } else {
+        None
     };
+    let runtime = connection
+        .as_ref()
+        .filter(|_| gaming)
+        .map(|c| c.games(&config));
 
     // ── Startup reconciliation ────────────────────────────────────────
     // Session state lives only in-memory, so after a hard crash / restart
@@ -106,6 +100,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     }
 
     let state = Arc::new(AppState {
+        media_encoders: Default::default(),
         launches: Default::default(),
         config,
         sessions: Mutex::new(HashMap::new()),
@@ -115,7 +110,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
 
     // ── API router (management + WebSocket on same port) ──────────────
     let api_app = Router::new()
-        .merge(crate::media::routes(&state).await)
+        .merge(crate::media::routes(&state, connection.filter(|_| media)).await?)
         .merge(if gaming {
             Router::new()
                 .route("/api/launch", post(launch::handle_launch))
@@ -312,6 +307,14 @@ async fn handle_health() -> impl IntoResponse {
 
 /// Readiness probe — pings the configured container runtime.
 async fn handle_ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let media = state.media_encoders.get().is_some();
+    if crate::media::enabled() && !media {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"status":"not_ready", "media":"waiting_for_worker"})),
+        )
+            .into_response();
+    }
     match &state.runtime {
         Some(runtime) => match runtime.ping().await {
             Ok(()) => Json(serde_json::json!({"status": "ready", "runtime": true})).into_response(),
@@ -321,6 +324,6 @@ async fn handle_ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             )
                 .into_response(),
         },
-        None => Json(serde_json::json!({"status": "ready", "runtime": false})).into_response(),
+        None => Json(serde_json::json!({"status": "ready", "runtime": media})).into_response(),
     }
 }

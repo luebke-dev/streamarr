@@ -14,7 +14,7 @@ def capabilities(*, devices=(), roles=runners.ROLES, transcodes=0, games=0):
         transcodes=transcodes,
         analysis=0,
         encoders=["libx264"],
-        containers=False,
+        runtime="docker",
     )
 
 

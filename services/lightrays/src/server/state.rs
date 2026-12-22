@@ -74,6 +74,7 @@ impl Launches {
 }
 
 pub struct AppState {
+    pub media_encoders: std::sync::OnceLock<HashSet<String>>,
     pub launches: Launches,
     pub twitch_control: Mutex<()>,
     pub config: ServerConfig,

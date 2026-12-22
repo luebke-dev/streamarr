@@ -11,6 +11,7 @@ on:
     paths:
       - deployment/install.sh
       - deployment/docker/**
+      - deployment/helm/**
       - tests/**
       - .github/workflows/installer.yml
 
@@ -23,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: bash tests/installation/test-installer.sh
+      - run: bash tests/installation/test-helm.sh
   upgrade:
     if: github.event_name != 'pull_request'
     needs: config

@@ -7,5 +7,6 @@ container/**
 !container/lightrays_saves.py
 !src/
 !src/**/*.rs
+!src/media/executor/worker.sh
 !wayland/
 !wayland/**

@@ -24,7 +24,7 @@ Give the service user (UID 1001 in Compose) permission to read the file and trav
 ## Steps 1–4 · Create the administrator
 
 1. **System Configuration**. Enter the private setup key from your server. To replace a missing or expired key, run the command below in your Compose directory. Choose **Site Name** and **Language**.
-2. **System checks**. Review database access, storage and graphics devices. Check the [Lightrays host](../administration/lightrays.md) and its tested codecs. Direct playback needs a file delivery host. It works without a GPU or Docker socket.
+2. **System checks**. Review database access, storage and graphics devices. Check the [Lightrays host](../administration/lightrays.md) and its tested codecs. Direct playback needs a file delivery host. Direct playback works without a GPU. The included host also runs analysis and conversion jobs through Docker.
 3. **Administrator Account**. Enter your first and last names, email address and password.
 4. **Review account**. Select **Create account and continue**. The first account invalidates the key. If sign-in is interrupted, sign in with that account and resume the unfinished wizard at `/admin/setup`.
 

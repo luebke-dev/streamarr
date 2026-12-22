@@ -1,8 +1,0 @@
-# Optional isolated FFmpeg containers. Only the trusted runner sees Docker.
-# The built-in CPU and GPU encoders work without this overlay.
-services:
-  lightrays:
-    environment:
-      LIGHTRAYS_MEDIA_RUNTIME: docker
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw

@@ -3,7 +3,7 @@
 Follow the [installation guide](../docs/docs/getting-started/installation.md) for a single Linux host.
 
 - [Production Compose](docker/docker-compose.yml) runs standalone. Copy it to an empty directory as `compose.yaml` and run `docker compose up -d --wait --wait-timeout 300`.
-- [Optional configuration](docker/.env.example) covers storage, versions and web ports. Built-in Lightrays handles CPU and GPU transcoding. Only [Docker games](docker/gaming.yaml) and [isolated FFmpeg containers](docker/transcoding.yaml) need the Docker socket on that host.
+- [Optional configuration](docker/.env.example) covers storage, versions and web ports. Compose mounts the Docker socket only into Lightrays. It grants control of the host. Each media job runs in its own unprivileged container. [Games](docker/gaming.yaml) require an additional override.
 - [manage.sh](docker/manage.sh) handles database and key snapshots, updates and restore.
 - [install.sh](install.sh) optionally sets up Docker and systemd around the same production file.
 - [Deployment overview](../docs/docs/deployment/overview.md) covers Compose and Kubernetes. The repository root `compose.yaml` includes the production file. Use [compose.dev.yaml](../compose.dev.yaml) for source builds.

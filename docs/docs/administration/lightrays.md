@@ -4,7 +4,7 @@ description: Choose what each Lightrays host can do, share media storage and ass
 
 # Lightrays hosts
 
-A standard [Compose installation](../getting-started/installation.md) includes one Lightrays host. It serves media, analyzes files and runs FFmpeg on the CPU or a GPU. You can play compatible content without configuring hardware acceleration. Open **Administration → Lightrays** to see the host, available devices and active jobs.
+A standard [Compose installation](../getting-started/installation.md) includes one Lightrays host. It serves media and starts isolated jobs for analysis and transcoding on the CPU or a GPU. Compose requires access to the Docker socket even on a media-only host. Helm uses a Kubernetes service account. You can play compatible content without configuring hardware acceleration. Open **Administration → Lightrays** to see the host, available devices and active jobs.
 
 Streamarr authorizes the user and tracks playback. The web proxy retrieves each authorized media file or segment from Lightrays. Keep the Lightrays API private. Clients connect to the usual Streamarr address.
 
@@ -58,7 +58,7 @@ Grant device access **only to the `lightrays` service**. Save the appropriate ov
 
     With [Compose 2.30 or later](https://github.com/docker/compose/releases/tag/v2.30.0), you can replace the entire `deploy` block with `gpus: all` at the same indentation as `environment`. Keep `NVIDIA_DRIVER_CAPABILITIES` so the container can use the video driver. No GPU IDs are required in Streamarr.
 
-Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Use `docker-compose.yml` as the base name for the Linux installer. Keep any [game container](../getting-started/installation.md#game-containers) or [isolated transcoding](../getting-started/installation.md#transcoding) overrides you already use.
+Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Use `docker-compose.yml` as the base name for the Linux installer. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
 
 ```bash
 docker compose config -q

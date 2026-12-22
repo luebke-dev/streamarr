@@ -1,4 +1,5 @@
 //! Device authority lives on the runner. Never accept device paths from the API.
+use super::executor::{Executor, Work};
 use futures::{
     future::{BoxFuture, Shared},
     FutureExt, StreamExt,
@@ -239,7 +240,7 @@ pub(crate) fn discover(root: &Path) -> Vec<Gpu> {
     devices.into_values().collect()
 }
 
-type Pending = Shared<BoxFuture<'static, Arc<Encoding>>>;
+pub(super) type Pending = Shared<BoxFuture<'static, Arc<Encoding>>>;
 
 #[derive(Default)]
 pub(super) struct Probes {
@@ -249,7 +250,8 @@ pub(super) struct Probes {
 }
 
 #[derive(Default)]
-struct Encoding {
+pub(super) struct Encoding {
+    retry_at: Option<std::time::Instant>,
     vaapi: bool,
     codecs: Vec<&'static str>,
     decode: BTreeMap<&'static str, bool>,
@@ -257,85 +259,90 @@ struct Encoding {
     memory: Option<u64>,
 }
 
-impl Gpu {
-    pub(super) fn bind(&self, cmd: &mut tokio::process::Command) -> std::io::Result<()> {
-        if let Some(path) = self.render.as_ref() {
-            use std::os::unix::fs::MetadataExt;
-            // Command::uid resets supplementary groups. Use the actual render group.
-            if unsafe { libc::geteuid() } == 0 {
-                let gid = std::fs::metadata(path)?.gid();
-                if gid != 0 {
-                    cmd.gid(gid);
+const CODECS: [&str; 4] = ["h264", "hevc", "av1", "vp9"];
+
+impl Encoding {
+    fn parse(results: &[u8]) -> Self {
+        let mut result = Self::default();
+        for line in String::from_utf8_lossy(results).lines() {
+            let mut fields = line.split_whitespace();
+            let kind = fields.next();
+            let Some(name) = fields.next() else { continue };
+            let Some(codec) = CODECS.into_iter().find(|c| *c == name) else {
+                continue;
+            };
+            match (kind, fields.next()) {
+                (Some("encode"), Some(engine @ ("vaapi" | "nvenc" | "qsv"))) => {
+                    result.vaapi = engine == "vaapi";
+                    result.codecs.push(codec);
                 }
+                (Some("decode"), Some(status @ ("yes" | "no"))) => {
+                    result.decode.insert(codec, status == "yes");
+                }
+                _ => (),
             }
         }
-        if let Some(id) = self.nvidia_id() {
-            cmd.env("CUDA_VISIBLE_DEVICES", id);
-        }
-        Ok(())
+        result
     }
+}
 
-    async fn sample(&self, codec: &str, hardware: bool) -> Option<Vec<u8>> {
-        let args = super::recipe::encoder_probe(hardware.then_some(self), codec).ok()?;
-        let mut cmd = super::tool_command("ffmpeg", &args);
-        if hardware {
-            self.bind(&mut cmd).ok()?;
-        }
-        let output = tokio::time::timeout(Duration::from_secs(3), cmd.output())
-            .await
-            .ok()?
-            .ok()?;
-        (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
-    }
-
-    async fn test_decode(&self, codec: &str, sample: &[u8]) -> bool {
-        use tokio::io::AsyncWriteExt;
-        let Ok(args) = super::recipe::decoder_probe(self, codec) else {
-            return false;
-        };
-        let mut cmd = super::tool_command("ffmpeg", &args);
-        let run = async {
-            self.bind(&mut cmd)?;
-            let mut child = cmd.stdin(std::process::Stdio::piped()).spawn()?;
-            child.stdin.take().unwrap().write_all(sample).await?;
-            child.wait_with_output().await
-        };
-        matches!(tokio::time::timeout(Duration::from_secs(3),run).await, Ok(Ok(out))
-                 if out.status.success() && out.stdout.split(|b|*b==b'\n')
-                    .any(|line| line.first().is_some_and(u8::is_ascii_digit)))
-    }
-
-    async fn test_encoding(&self, compiled: &HashSet<String>) -> Encoding {
-        let mut card = self.clone();
-        let mut result = Encoding::default();
-        for codec in ["h264", "hevc", "av1", "vp9"] {
-            let mut sample = None;
+impl Gpu {
+    // All probes use the ordinary recipes, serialized as length-prefixed
+    // arguments. Codecs that cannot be encoded still get a CPU test frame.
+    fn probe(&self, compiled: &HashSet<String>) -> Work {
+        let mut args = vec![];
+        let mut add =
+            |step: &str, codec: &str, engine: &str, recipe: Result<Vec<String>, &'static str>| {
+                if let Ok(cmd) = recipe {
+                    args.extend([
+                        step.into(),
+                        codec.into(),
+                        engine.into(),
+                        cmd.len().to_string(),
+                    ]);
+                    args.extend(cmd);
+                }
+            };
+        for codec in CODECS {
             if codec != "vp9" {
                 for fallback in [false, true] {
-                    if fallback && (card.vendor != "Intel" || !result.codecs.is_empty()) {
+                    if fallback && self.vendor != "Intel" {
                         break;
                     }
-                    card.use_vaapi = result.vaapi || fallback;
-                    if !compiled.contains(&format!("{codec}_{}", card.engine())) {
-                        continue;
-                    }
-                    if let Some(data) = card.sample(codec, true).await {
-                        result.vaapi = card.use_vaapi;
-                        result.codecs.push(codec);
-                        sample = Some(data);
-                        break;
+                    let mut card = self.clone();
+                    card.use_vaapi = fallback;
+                    let engine = card.engine();
+                    if compiled.contains(&format!("{codec}_{engine}")) {
+                        add(
+                            "encode",
+                            codec,
+                            engine,
+                            super::recipe::encoder_probe(Some(&card), codec),
+                        );
                     }
                 }
             }
-            if sample.is_none() {
-                sample = card.sample(codec, false).await;
-            }
-            if let Some(sample) = sample {
-                result
-                    .decode
-                    .insert(codec, card.test_decode(codec, &sample).await);
-            }
+            add(
+                "encode",
+                codec,
+                "cpu",
+                super::recipe::encoder_probe(None, codec),
+            );
+            add(
+                "decode",
+                codec,
+                self.engine(),
+                super::recipe::decoder_probe(self, codec),
+            );
         }
+        Work::codecs(self, args)
+    }
+
+    async fn test_encoding(&self, work: Work, executor: &Arc<Executor>) -> Encoding {
+        let Ok(results) = executor.capture(work).await else {
+            return Encoding::default();
+        };
+        let mut result = Encoding::parse(&results);
         if let Some(id) = self.nvidia_id() {
             if let Ok(Ok(out)) = tokio::time::timeout(
                 Duration::from_secs(1),
@@ -367,7 +374,8 @@ impl Probes {
         format!("{}:{:?}:{:?}", card.id, card.render, card.nvidia_id())
     }
 
-    fn start(card: Gpu, compiled: HashSet<String>) -> Pending {
+    pub(super) fn start(card: Gpu, compiled: &HashSet<String>, executor: Arc<Executor>) -> Pending {
+        let work = card.probe(compiled);
         // A slow driver must not make the entire host unavailable. Spawn once
         // per grant and finish checking even when the caller has disconnected.
         static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -375,21 +383,32 @@ impl Probes {
             let Ok(_slot) = SLOTS.acquire().await else {
                 return Encoding::default();
             };
-            card.test_encoding(&compiled).await
+            card.test_encoding(work, &executor).await
         });
-        async move { Arc::new(task.await.unwrap_or_default()) }
-            .boxed()
-            .shared()
+        async move {
+            let mut result = task.await.unwrap_or_default();
+            if result.tested.is_none() {
+                result.retry_at = Some(std::time::Instant::now() + Duration::from_secs(30));
+            }
+            Arc::new(result)
+        }
+        .boxed()
+        .shared()
     }
 
-    pub(super) async fn populate(&self, cards: &mut [Gpu], compiled: &HashSet<String>) {
-        self.checked
-            .lock()
-            .retain(|id, _| cards.iter().any(|g| Self::key(g) == *id));
+    pub(super) async fn populate(&self, cards: &mut [Gpu], start: impl Fn(Gpu) -> Pending + Sync) {
+        self.checked.lock().retain(|id, pending| {
+            cards.iter().any(|g| Self::key(g) == *id)
+                && pending
+                    .peek()
+                    .and_then(|e| e.retry_at)
+                    .is_none_or(|t| t > std::time::Instant::now())
+        });
         // The API health check has a two-second budget for the complete host.
         // Return the detected device immediately after this shared deadline
         // and advertise codecs only once the real encoder checks have passed.
         let deadline = tokio::time::Instant::now() + Duration::from_millis(850);
+        let start = &start;
         futures::stream::iter(cards.iter_mut())
             .for_each_concurrent(None, |card| async move {
                 if card.vendor == "NVIDIA" && card.nvidia.is_none() {
@@ -399,7 +418,7 @@ impl Probes {
                     .checked
                     .lock()
                     .entry(Self::key(card))
-                    .or_insert_with(|| Self::start(card.clone(), compiled.clone()))
+                    .or_insert_with(|| start(card.clone()))
                     .clone();
                 let Ok(support) = tokio::time::timeout_at(deadline, task).await else {
                     card.probing = true;
@@ -520,6 +539,34 @@ pub(super) async fn encoder_busy(card: &Gpu, active: usize) -> bool {
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn transient_worker_failures_can_be_retested() {
+        let probes = Probes::default();
+        let mut cards = [Gpu::new("AMD", "first", "GPU".into())];
+        probes
+            .populate(&mut cards, |_| {
+                futures::future::ready(Arc::new(Encoding {
+                    retry_at: Some(std::time::Instant::now()),
+                    ..Default::default()
+                }))
+                .boxed()
+                .shared()
+            })
+            .await;
+        probes
+            .populate(&mut cards, |_| {
+                futures::future::ready(Arc::new(Encoding {
+                    tested: Some(12),
+                    ..Default::default()
+                }))
+                .boxed()
+                .shared()
+            })
+            .await;
+        assert_eq!(cards[0].tested, Some(12));
+        probes.populate(&mut cards, |_| unreachable!()).await;
+    }
+
+    #[tokio::test]
     async fn a_delayed_driver_does_not_hide_the_host_or_other_cards() {
         let probes = Probes::default();
         let mut cards = [
@@ -541,17 +588,16 @@ mod tests {
                 futures::future::ready(later.clone()).boxed().shared(),
             );
         }
-        let compiled = HashSet::new();
         tokio::time::timeout(
             Duration::from_secs(2),
-            probes.populate(&mut cards, &compiled),
+            probes.populate(&mut cards, |_| unreachable!()),
         )
         .await
         .unwrap();
         assert!(cards[0].roles.is_empty() && cards[0].probing);
         assert_eq!(cards[1].encoders, ["h264"]);
         assert!(ready.send(later).is_ok());
-        probes.populate(&mut cards[..1], &compiled).await;
+        probes.populate(&mut cards[..1], |_| unreachable!()).await;
         assert!(!cards[0].probing);
         assert_eq!(cards[0].encoders, ["h264"]);
         assert_eq!(probes.checked.lock().len(), 1);

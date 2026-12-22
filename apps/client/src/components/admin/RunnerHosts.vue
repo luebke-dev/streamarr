@@ -32,7 +32,6 @@
     <RunnerTranscodingDefaults
       ref="defaults"
       :initially-open="showDefaults"
-      :containers="rows.some((row) => row.capabilities?.containers)"
       :disabled="Boolean(action || dirty || editingDefaults)"
       @saved="showSaved"
     />
@@ -231,7 +230,7 @@
               <TranscodingOptions
                 v-model="draft.transcoding"
                 local
-                :containers="Boolean(caps?.containers)"
+                :runtime="caps?.runtime"
                 :defaults="defaults?.settings"
               />
             </q-expansion-item>

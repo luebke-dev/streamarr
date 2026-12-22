@@ -1,21 +1,5 @@
-//! Abstract container runtime — pluggable backend that spawns and
-//! manages the per-session "app" workloads.
-//!
-//! Two implementations live alongside this module:
-//!
-//! * [`crate::runtime::docker`] uses bollard to talk to a local Docker daemon.
-//!   This is the developer-laptop and local-host path.
-//! * [`crate::runtime::kubernetes`] uses the kube crate to spawn Kubernetes Pods
-//!   in a namespace it has been granted RBAC access to. This is the
-//!   production path; Lightrays does not need ambient privileges on the
-//!   host because the cluster API enforces the boundary.
-//!
-//! The trait is intentionally narrow — the abstraction is "spawn a
-//! short-lived workload from a server-resolved config and observe its
-//! lifecycle." Each backend resolves its own per-workload privileges;
-//! the GOW Steam image still needs SYS_ADMIN to bind-mount apps_state
-//! inside its own filesystem, but that lives in the runtime config,
-//! not in Lightrays' own pod.
+//! One runtime connection per host. Game sessions and media jobs share
+//! the connection, but have separate lifecycle and permission requirements.
 
 pub(crate) mod docker;
 pub(crate) mod kubernetes;
@@ -28,13 +12,34 @@ use anyhow::Result;
 use async_trait::async_trait;
 use workload::{ContainerConfig, ContainerSession, ContainerStats};
 
-#[async_trait]
-pub trait Runtime: Send + Sync {
-    /// Reuse the configured daemon for isolated, server-defined FFmpeg jobs.
-    fn docker_client(&self) -> Option<bollard::Docker> {
-        None
+use crate::config::{RuntimeBackend, ServerConfig};
+use std::sync::Arc;
+
+pub(crate) enum Connection {
+    Docker(bollard::Docker),
+    Kubernetes(kube::Client),
+}
+
+impl Connection {
+    pub async fn open(backend: RuntimeBackend) -> Result<Self> {
+        match backend {
+            RuntimeBackend::Docker => Ok(Self::Docker(docker::DockerRunner::connect()?)),
+            RuntimeBackend::Kubernetes => Ok(Self::Kubernetes(kube::Client::try_default().await?)),
+        }
     }
 
+    pub fn games(&self, config: &ServerConfig) -> Arc<dyn Runtime> {
+        match self {
+            Self::Docker(client) => Arc::new(docker::DockerRunner::new(client.clone())),
+            Self::Kubernetes(client) => {
+                Arc::new(kubernetes::KubernetesRunner::new(client.clone(), config))
+            }
+        }
+    }
+}
+
+#[async_trait]
+pub trait Runtime: Send + Sync {
     /// Health check — returns `Ok(())` if the backend is reachable.
     async fn ping(&self) -> Result<()>;
 

@@ -1,6 +1,9 @@
 //! Bound jobs to an individual runner. Shared storage leases prevent a new
 //! dispatch from overwriting an HLS playlist or a sprite set still being built.
-use super::{files, gpu, process, recipe, sibling, Media, Runner};
+use super::{
+    executor::{Source, Work, LOG_BYTES},
+    files, gpu, recipe, Media, Runner,
+};
 use axum::{
     extract::{Path as Param, State},
     http::{HeaderMap, StatusCode},
@@ -16,12 +19,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tokio::{io::AsyncReadExt, sync::oneshot};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 const MAX_ACTIVE: usize = 64;
 const MAX_RECORDS: usize = 512;
-const LOG_BYTES: usize = 16384;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,7 +150,7 @@ pub(super) fn reap_abandoned(directory: &Path, age: Duration) {
         let path = entry.path();
         if !matches!(
             path.extension().and_then(|s| s.to_str()),
-            Some("lock" | "writer")
+            Some("lock" | "writer" | "result")
         ) {
             continue;
         }
@@ -168,7 +170,13 @@ pub(super) fn reap_abandoned(directory: &Path, age: Duration) {
                 .and_then(|v| v.elapsed().ok())
                 .is_some_and(|v| v >= age)
         {
-            drop(Lease::acquire(directory, key));
+            if path.extension().is_some_and(|ext| ext == "result") {
+                if files::cache_id(key) {
+                    drop(Lease::exclusive(path, false));
+                }
+            } else {
+                drop(Lease::acquire(directory, key));
+            }
         }
     }
 }
@@ -179,7 +187,7 @@ struct Lease {
     child: Option<PathBuf>,
 }
 
-fn same_file(file: &File, path: &Path) -> bool {
+pub(super) fn same_file(file: &File, path: &Path) -> bool {
     matches!((file.metadata(), path.symlink_metadata()),(Ok(fd),Ok(entry))
         if fd.is_file() && fd.dev() == entry.dev() && fd.ino() == entry.ino())
 }
@@ -187,7 +195,7 @@ fn same_file(file: &File, path: &Path) -> bool {
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(path) = self.child.take() {
-            // If Docker disconnected, an orphan may still own this lock.
+            // If the engine disconnected, an orphan may still own this lock.
             // Leave it in place until the next launcher can take it.
             let _ = Lease::exclusive(path, false);
         }
@@ -226,7 +234,7 @@ impl Lease {
     fn acquire(dir: &Path, key: &str) -> Result<Self, StatusCode> {
         let path = dir.join(format!(".runner-{key}.lock"));
         let lease = Self::exclusive(path, true)?.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        // Process and Docker jobs must both respect orphaned children.
+        // Check the worker lock as well as the coordinator lock.
         drop(Self::exclusive(lease.path.with_extension("writer"), false)?);
         Ok(lease)
     }
@@ -286,10 +294,11 @@ pub(super) async fn start(
         .transpose()
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     let key = spec.cache_key.as_ref().unwrap_or(&spec.session_id).clone();
-    let path = spec.input_path.clone();
+    let executor = runner.executor()?.clone();
+    let path = spec.input_path;
     let (source, mut lease) = tokio::task::spawn_blocking(move || {
         Ok::<_, StatusCode>((
-            files::open_input(Path::new(&path), false)?,
+            Source::open(path)?,
             Lease::acquire(Path::new("/temp"), &key)?,
         ))
     })
@@ -298,7 +307,6 @@ pub(super) async fn start(
     let mut labels = HashMap::new();
     let mut gpu = None;
     let args;
-    let mut sibling = None;
     if let Some(hls) = spec.hls {
         labels.insert("transcode.session_id", spec.session_id.clone());
         labels.insert("transcode.type", "hls".into());
@@ -325,26 +333,8 @@ pub(super) async fn start(
         } else {
             false
         };
-        if sibling::required() {
-            let docker = runner
-                .docker
-                .as_ref()
-                .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            sibling = Some(docker.plan(&spec.input_path, spec.image.as_deref(), gpu.as_ref())?);
-        }
-        let input = if sibling.is_some() {
-            recipe::CONTAINER_INPUT
-        } else {
-            recipe::PROCESS_INPUT
-        };
         args = hls
-            .command(
-                &spec.session_id,
-                input,
-                gpu.as_ref(),
-                fast,
-                Path::new("/temp"),
-            )
+            .command(&spec.session_id, gpu.as_ref(), fast, Path::new("/temp"))
             .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     } else {
         labels.insert("trickplay.session_id", spec.session_id);
@@ -352,13 +342,11 @@ pub(super) async fn start(
         labels.insert("trickplay.cache_key", spec.cache_key.unwrap());
         let target = folder.clone().unwrap();
         args = recipe::sprites(&target);
-        tokio::task::spawn_blocking(move || prepare_sprites(&target))
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
+    let device = gpu.as_ref().map(|g| g.id.clone());
+    let work = Work::video(source, args, gpu, spec.image.as_deref(), folder.is_some())?;
+    let id = work.id().to_owned();
     let (tx, rx) = oneshot::channel();
-    let id = Uuid::new_v4().simple().to_string();
     let job = Job {
         status: "running",
         started: Instant::now(),
@@ -366,7 +354,7 @@ pub(super) async fn start(
         cancel: Some(tx),
         labels,
         log: String::new(),
-        gpu: gpu.as_ref().map(|g| g.id.clone()),
+        gpu: device,
     };
     let response = job.info(&id);
     {
@@ -397,14 +385,14 @@ pub(super) async fn start(
     }
     let (ready, started) = oneshot::channel();
     tokio::spawn(async move {
-        let result = if let Some(plan) = sibling {
-            match lease.prepare_child(&id) {
-                Ok(witness) => plan.run(&id, witness, args, rx, ready).await,
-                Err(err) => Err(err.into()),
+        let result = async {
+            let witness = lease.prepare_child(&id)?;
+            if let Some(target) = folder.clone() {
+                tokio::task::spawn_blocking(move || prepare_sprites(&target)).await??;
             }
-        } else {
-            run_process(source, args, gpu.as_ref(), rx, ready).await
-        };
+            executor.launch(work, witness, rx, ready).await
+        }
+        .await;
         let (ok, log) = match result {
             Ok((true, log)) => {
                 let success = match folder {
@@ -431,43 +419,6 @@ pub(super) async fn start(
     });
     started.await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok((StatusCode::CREATED, Json(response)))
-}
-
-async fn run_process(
-    source: File,
-    args: Vec<String>,
-    gpu: Option<&gpu::Gpu>,
-    mut rx: oneshot::Receiver<()>,
-    ready: oneshot::Sender<()>,
-) -> anyhow::Result<(bool, String)> {
-    let mut cmd = process("ffmpeg", source, &args);
-    cmd.stdout(std::process::Stdio::null());
-    if let Some(card) = gpu {
-        card.bind(&mut cmd)?;
-    }
-    let mut child = cmd.spawn()?;
-    let mut stderr = child.stderr.take().unwrap();
-    let reader = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let mut buf = [0; 4096];
-        while let Ok(n) = stderr.read(&mut buf).await {
-            if n == 0 {
-                break;
-            }
-            bytes.extend_from_slice(&buf[..n]);
-            if bytes.len() > LOG_BYTES {
-                bytes.drain(..bytes.len() - LOG_BYTES);
-            }
-        }
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
-    let _ = ready.send(());
-    let ok = tokio::select! {
-        finished=child.wait()=>finished?.success(),
-        _=&mut rx=>{child.kill().await?; false},
-        _=tokio::time::sleep(Duration::from_secs(24*60*60))=>{child.kill().await?;false},
-    };
-    Ok((ok, reader.await.unwrap_or_default()))
 }
 
 #[cfg(test)]

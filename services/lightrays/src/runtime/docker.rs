@@ -176,10 +176,8 @@ fn pick_session_network(
 }
 
 impl DockerRunner {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
-            docker: Self::connect()?,
-        })
+    pub(super) fn new(docker: Docker) -> Self {
+        Self { docker }
     }
 
     pub(crate) fn connect() -> Result<Docker> {
@@ -687,10 +685,6 @@ impl DockerRunner {
 
 #[async_trait]
 impl Runtime for DockerRunner {
-    fn docker_client(&self) -> Option<Docker> {
-        Some(self.docker.clone())
-    }
-
     async fn ping(&self) -> Result<()> {
         self.docker.ping().await.context("Docker ping failed")?;
         Ok(())

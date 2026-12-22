@@ -1,15 +1,16 @@
 # Lightrays
 
 Lightrays is Streamarr’s Rust service for media delivery and game streaming.
-It serves authorized file ranges, runs FFmpeg and FFprobe, and extracts
-Chromaprint fingerprints. For games it runs a Wayland compositor and streams
+It serves authorized file ranges and launches FFmpeg, FFprobe and Chromaprint
+in Docker containers or Kubernetes Jobs. For games it runs a Wayland compositor and streams
 video, audio and input over WebRTC using GStreamer.
 
 ## Getting started
 
 The [Streamarr Compose stack](../../docs/docs/getting-started/installation.md)
 includes one host. Use **Administration → Lightrays** to choose its tasks
-and GPUs. Media-only hosts need no Docker socket. Keep the management API
+and GPUs. Compose gives this trusted service control of the Docker daemon.
+Helm grants a namespaced role for media Jobs. Keep the management API
 private and give each host its own signing key.
 
 - [Configure a host or add another one](../../docs/docs/administration/lightrays.md)

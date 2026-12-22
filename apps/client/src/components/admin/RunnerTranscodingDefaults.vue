@@ -35,7 +35,7 @@
               :hint="t('transcoding.totalHint')"
             />
           </div>
-          <TranscodingOptions v-model="draft" :containers="containers">
+          <TranscodingOptions v-model="draft">
             <template #bitrates>
               <div class="global-fields rates">
                 <q-select
@@ -113,7 +113,7 @@ import { getTranscodingSettings, saveTranscodingSettings } from 'src/services/li
 import TranscodingOptions from './TranscodingOptions.vue'
 import { formatSummary, validTuning } from './transcoding'
 
-const props = defineProps({ containers: Boolean, disabled: Boolean, initiallyOpen: Boolean })
+const props = defineProps({ disabled: Boolean, initiallyOpen: Boolean })
 const emit = defineEmits(['saved'])
 const { t } = useI18n()
 const settings = ref(null)
@@ -140,8 +140,7 @@ const valid = computed(() => {
     values.max_concurrent_transcodes >= 0 &&
     Number.isFinite(values.trickplay_cache_max_gb) &&
     values.trickplay_cache_max_gb >= 0 &&
-    values.trickplay_cache_max_gb <= 1000 &&
-    (!props.containers || Boolean(values.ffmpeg_image))
+    values.trickplay_cache_max_gb <= 1000
   )
 })
 const summary = computed(() => {

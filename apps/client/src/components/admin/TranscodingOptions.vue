@@ -47,7 +47,9 @@
     <div class="format-group">
       <div class="row items-center q-gutter-x-sm">
         <h3>FFmpeg</h3>
-        <span v-if="local && containers" class="runtime">Docker</span>
+        <span v-if="local && runtime" class="runtime">{{
+          runtime === 'kubernetes' ? 'Kubernetes' : 'Docker'
+        }}</span>
       </div>
       <p>{{ t('transcoding.qualityHint') }}</p>
       <div class="fields">
@@ -75,7 +77,6 @@
           @update:model-value="set(key, $event === '' || $event == null ? null : Number($event))"
         />
         <q-input
-          v-if="containers || (local && model.ffmpeg_image != null)"
           :model-value="model.ffmpeg_image"
           dark
           outlined
@@ -87,8 +88,7 @@
           autocapitalize="off"
           :label="t('transcoding.image')"
           :hint="t('transcoding.imageHint')"
-          :clearable="local"
-          :required="!local"
+          clearable
           maxlength="255"
           :placeholder="local ? defaults?.ffmpeg_image : ''"
           @update:model-value="set('ffmpeg_image', $event?.trim() || null)"
@@ -117,7 +117,7 @@ const { t } = useI18n()
 const model = defineModel({ type: Object, required: true })
 const props = defineProps({
   local: Boolean,
-  containers: Boolean,
+  runtime: String,
   defaults: Object,
 })
 

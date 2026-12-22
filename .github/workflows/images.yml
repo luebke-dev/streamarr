@@ -411,4 +411,4 @@ jobs:
           (cd signed && sha256sum * >SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example deployment/docker/{manage.sh,gaming.yaml,transcoding.yaml,runner.yaml,runner-gaming.yaml} signed/*
+            compose.yaml streamarr.env.example deployment/docker/{manage.sh,gaming.yaml,runner.yaml,runner-gaming.yaml} signed/*

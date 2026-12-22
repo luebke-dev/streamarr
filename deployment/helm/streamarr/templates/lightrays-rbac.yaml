@@ -1,19 +1,4 @@
-{{- if and (include "streamarr.games" .) (eq .Values.lightrays.runtime "kubernetes") -}}
 {{- $name := printf "%s-lightrays" (include "streamarr.fullname" .) -}}
-{{/*
-RBAC for the Kubernetes session runtime.
-
-Lightrays uses a dedicated ServiceAccount and a Role scoped to the
-session namespace. The Role grants exactly the pod-lifecycle verbs the
-KubernetesRunner needs (see ``src/k8s_runtime.rs``). Nothing in this set
-allows operations on other workloads — a compromised Lightrays cannot
-stop the database, exec into another pod, modify Services, or pull
-images. That's the whole point of moving off the host Docker socket.
-
-When ``lightrays.runtime`` is anything other than ``kubernetes`` this
-file renders empty; the legacy Docker socket mount in
-``lightrays.yaml`` still applies in that case.
-*/}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -21,6 +6,52 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "streamarr.componentLabels" (dict "ctx" . "component" "lightrays") | nindent 4 }}
+---
+# Discover the runner's storage mounts and supervise short-lived media Jobs.
+# Keep this Role in the release namespace. Game pods use a separate Role below.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "lightrays") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "lightrays") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-media
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "lightrays") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: lightrays-media
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+{{- if include "streamarr.games" . }}
 {{- if .Values.lightrays.k8s.createSessionNamespace }}
 ---
 apiVersion: v1

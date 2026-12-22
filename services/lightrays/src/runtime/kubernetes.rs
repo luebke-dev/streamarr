@@ -57,15 +57,7 @@ pub struct KubernetesRunner {
 }
 
 impl KubernetesRunner {
-    /// Construct a runner from explicit config — used by tests and the
-    /// production wiring in [`crate::server::run_server`].
-    pub async fn with_config(config: &ServerConfig) -> Result<Self> {
-        // `infer` tries in-cluster first, then falls back to kubeconfig
-        // — the local-dev story is `kubectl proxy && kubectl config use`.
-        let client = Client::try_default()
-            .await
-            .context("kube client init failed (no in-cluster config and no kubeconfig)")?;
-
+    pub(super) fn new(client: Client, config: &ServerConfig) -> Self {
         let node_selector = parse_node_selector(&config.k8s_session_node_selector);
         let host_xdg = std::env::var("LIGHTRAYS_HOST_XDG_RUNTIME_DIR")
             .unwrap_or_else(|_| "/tmp/lightrays-runtime".into());
@@ -73,13 +65,13 @@ impl KubernetesRunner {
             std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/etc/lightrays".into())
         });
 
-        Ok(Self {
+        Self {
             client,
             namespace: config.k8s_session_namespace.clone(),
             node_selector,
             host_xdg,
             host_state_dir,
-        })
+        }
     }
 
     fn pods(&self) -> Api<Pod> {

@@ -10,7 +10,7 @@ Open **Administration → Lightrays**. Set defaults for all hosts, then select a
 
 The server considers the client’s capabilities, source file, selected tracks and playback limits. A compatible file can play directly. The server can also repackage a compatible stream or convert incompatible tracks with FFmpeg.
 
-[Lightrays](lightrays.md) runs FFmpeg and FFprobe in the included service on Docker Compose and Kubernetes. Keep at least one reachable host enabled for transcoding and one for file delivery. Media analysis can use another host with the same storage. For [isolated FFmpeg containers](../getting-started/installation.md#transcoding) give only that runner the Docker socket.
+[Lightrays](lightrays.md) starts each analysis or conversion in a [Docker container or Kubernetes Job](../getting-started/installation.md#transcoding). Keep at least one reachable host enabled for transcoding and one for file delivery. Media analysis can use another host with the same storage.
 
 ## Transcoding defaults
 
@@ -18,7 +18,7 @@ Expand **Transcoding defaults** at the top of the Lightrays page. The playback s
 
 - Turn on **Enable transcoding** for files that need conversion. Set **Total concurrent transcodes** to cap work across all hosts. Zero removes the shared limit.
 - Choose the video and audio codecs the server can offer, the highest output resolution and the default audio and video bitrates. Select **Variable (CRF)** for quality-based video encoding.
-- Set CPU threads, quality, HLS segment length and the Docker image here to give all hosts the same starting values.
+- Set CPU threads, quality, HLS segment length and the FFmpeg image here to give all hosts the same starting values.
 - **Prefer compatible codecs when downloading** influences automatic release selection. **Shared preview cache** sets one budget for the timeline images on shared storage. Zero removes this storage limit.
 
 Save the defaults before editing a host. [User and group restrictions](user-management.md) also apply. A group limit of zero concurrent transcodes blocks transcoding for that group.
@@ -34,7 +34,7 @@ Select a host, enable **Transcoding** under **Tasks**, then choose the GPU and t
 | CPU threads | Enter 0 to let FFmpeg decide, or choose 1–128. |
 | Quality (CRF) | Choose 0–51. The default is 23. Lower values improve quality and usually increase bandwidth. A fixed bitrate takes precedence. |
 | HLS segment length | Choose 2–60 seconds. The default is 6 seconds. Shorter segments can reduce seek delays and increase request volume. |
-| Docker image for FFmpeg | For isolated conversions, use `lscr.io/linuxserver/ffmpeg` with an optional tag or SHA-256 digest. |
+| FFmpeg image | Leave empty to inherit the server setting. An empty server setting selects the release image pinned by Lightrays. For a custom conversion image use `lscr.io/linuxserver/ffmpeg` with an optional tag or SHA-256 digest. |
 
 Clear a field to follow the defaults again. Resetting the rules clears only this host's format and FFmpeg overrides. Its GPU, roles and concurrency limit stay in place. Select **Save** before switching hosts. Changes apply when a new conversion starts. A seek or recovery that starts a replacement job checks the current rules again.
 
@@ -62,6 +62,6 @@ Use [Active Sessions](dashboard.md#active-playbacks) for playback details and [L
 
 Episode analysis can compare audio fingerprints across a season. Movie credits and episode markers are separate from chapter and thumbnail generation. The [player settings](../user-guide/settings.md#playback) determine how a detected segment is used. Missing markers can reflect insufficient matching material or an analysis failure.
 
-The worker requests audio fingerprints from a host with **Media analysis** enabled. The Lightrays image includes Chromaprint. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.
+The worker requests audio fingerprints from a host with **Media analysis** enabled. A separate worker uses Chromaprint from the Lightrays image. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.
 
 The play response includes a single `markers` array. The player fetches the same array from `GET /api/media/{media_id}/markers` when analysis finishes later. Each entry has a type (`marker_type`), a start and end in seconds (`start`, `end`) and an optional `label`. The timeline and skip controls use the same entries.

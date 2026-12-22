@@ -111,7 +111,7 @@ class OIDCSettingsUpdate(BaseModel):
 class TranscodingSettingsResponse(BaseModel):
     enabled: bool
     max_resolution: str
-    ffmpeg_image: str
+    ffmpeg_image: str | None
     allowed_video_codecs: list[str]
     allowed_audio_codecs: list[str]
     default_video_bitrate: str | None

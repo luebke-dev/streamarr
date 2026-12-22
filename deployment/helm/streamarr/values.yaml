@@ -251,16 +251,8 @@ lightrays:
     # Leave unset to let the image's USER directive apply. Override only
     # if the operator pins to a non-root UID (e.g. with userns-remap).
     runAsUser: null
-  # Session-spawning backend.
-  #
-  #   * ``kubernetes`` (recommended for prod) — Lightrays spawns each
-  #     session as a Pod via a ServiceAccount + Role + RoleBinding in
-  #     ``k8s.sessionNamespace``. No host Docker socket. See the
-  #     ``lightrays-rbac.yaml`` template.
-  #   * ``docker`` — Lightrays mounts the host's Docker socket and
-  #     spawns containers via the local Docker daemon. Reasonable on
-  #     single-node setups; not recommended on shared clusters because
-  #     the SA/RBAC isolation is bypassed.
+  # Every media operation uses a Kubernetes Job. Optional game sessions use Pods.
+  # Docker is available through the separate Compose deployment.
   runtime: kubernetes
   k8s:
     sessionNamespace: lightrays-sessions
@@ -274,10 +266,6 @@ lightrays:
     # you want; the wayland hostPath requires co-location with the
     # lightrays pod).
     sessionNodeSelector: ""
-  # Only used when ``runtime: docker``. Mounts /var/run/docker.sock from
-  # the host into the lightrays pod so the bollard client can talk to
-  # the local Docker daemon.
-  hostDockerSocket: true
   # Pin the pod to a node that has the GPU device + state dir.
   nodeSelector: {}
   tolerations: []

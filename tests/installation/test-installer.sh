@@ -25,7 +25,6 @@ unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG COMPOSE_ENV_FILES
 cmp "$tmp/gaming.yaml" "$SCRIPT_DIR/docker/gaming.yaml"
 cmp "$tmp/runner.yaml" "$SCRIPT_DIR/docker/runner.yaml"
 cmp "$tmp/runner-gaming.yaml" "$SCRIPT_DIR/docker/runner-gaming.yaml"
-cmp "$tmp/transcoding.yaml" "$SCRIPT_DIR/docker/transcoding.yaml"
 [ "$(grep -c '^[A-Z_]*=' "$SCRIPT_DIR/docker/.env.example")" = 4 ]
 test ! -f .env
 docker compose config --format json | python3 -c '
@@ -37,7 +36,7 @@ for name,svc in services.items():
     assert not svc.get("privileged")
     assert svc.get("network_mode") != "host"
     assert not svc.get("profiles")
-    assert not any("docker.sock" in v["target"] for v in svc.get("volumes",[]))
+    assert any("docker.sock" in v["target"] for v in svc.get("volumes",[])) == (name == "lightrays")
     if name not in ("init","migrate"):
         assert svc["healthcheck"],name
     if name != "frontend":
@@ -98,11 +97,11 @@ for svc in services.values():
     for port in svc.get("ports",[]):
         assert port["host_ip"]=="127.0.0.1"
 '
-docker compose -f docker-compose.yml -f "$SCRIPT_DIR/docker/transcoding.yaml" config --format json | python3 -c '
+docker compose -f docker-compose.yml config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 runner=services["lightrays"]
-assert runner["environment"]["LIGHTRAYS_MEDIA_RUNTIME"]=="docker"
+assert runner["environment"]["LIGHTRAYS_RUNTIME"]=="docker"
 assert any(v["target"]=="/var/run/docker.sock" for v in runner["volumes"])
 for name in ("backend","worker"):
     targets={v["target"] for v in services[name]["volumes"]}
@@ -110,7 +109,7 @@ for name in ("backend","worker"):
     assert "/var/run/docker.sock" not in targets
     assert services[name]["environment"]["REDIS_URL"]
 '
-docker compose -f docker-compose.yml -f gaming.yaml -f transcoding.yaml config --format json | python3 -c '
+docker compose -f docker-compose.yml -f gaming.yaml config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 runner=services["lightrays"]

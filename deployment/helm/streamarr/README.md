@@ -46,7 +46,7 @@ The hook uses the backend Python image. Only set `migrations.enabled: false` if 
 
 ## Persistence and media processing
 
-The chart starts a Lightrays service for playback, file delivery, FFmpeg and media analysis. The API and worker send it authenticated requests. Neither needs permission to launch Kubernetes Jobs or Docker containers.
+The chart uses Kubernetes Jobs for media work. The Lightrays service account can read Pods and create, inspect and delete Jobs in the release namespace. Treat workload creation as a powerful permission. Install in a dedicated namespace with admission controls and a CNI that enforces NetworkPolicy. Media Pods receive only the required data volumes, run without a service account token and have ingress and egress blocked. Neither the Python API nor the background worker needs these permissions. The chart rejects the Docker runtime. Use Compose on Docker hosts.
 
 | Mode | Shared storage |
 | --- | --- |
@@ -57,6 +57,6 @@ Use `lightrays.nodeSelector` to place the runner on the node with your GPU. For 
 
 ## Optional services
 
-- **Game streaming**. Enable `lightrays.gaming` and choose `lightrays.runtime`. The default `kubernetes` runtime launches session pods in `lightrays.k8s.sessionNamespace`. Review [session RBAC](templates/lightrays-rbac.yaml), GPU access, state and runtime paths. Keep each session on the host with the compositor sockets. With `docker`, review `lightrays.hostDockerSocket` and schedule on a trusted Docker host.
+- **Game streaming**. Enable `lightrays.gaming` for additional session Pods in `lightrays.k8s.sessionNamespace`. Review the [session permissions](templates/lightrays-rbac.yaml) and [host settings](values.yaml) before enabling it.
 - **Usenet**. Set `downloaders.usenet.enabled`, the image and `downloaders.usenet.existingSecret`. The [deployment](templates/usenet.yaml) imports provider variables such as `USENET_HOST`, `USENET_USERNAME` and `USENET_PASSWORD` from that Secret. Keep persistent queue state at `/data` and ensure the backend and worker can read completed downloads at `/downloads`.
 - **Ingress**. Check host, TLS Secret and WebSocket routing. Inspect [the template](templates/ingress.yaml) before enabling it. Public game access may also require [a relay](../../../docs/docs/getting-started/installation.md#your-own-turn-server).

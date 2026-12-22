@@ -262,7 +262,7 @@ class SettingsSections:
     async def get_transcoding_settings(self) -> dict[str, Any]:
         """Read all exposed fields in one cache-aware query."""
         defaults = {
-            "ffmpeg_image": "lscr.io/linuxserver/ffmpeg:latest",
+            "ffmpeg_image": None,
             "allowed_video_codecs": ["h264", "h265", "av1", "vp9"],
             "allowed_audio_codecs": ["aac", "opus", "mp3"],
             "default_audio_bitrate": "128k",
@@ -288,7 +288,7 @@ class SettingsSections:
         # from setup) must leave a previously configured fixed rate alone.
         await self._set_section(
             "transcoding",
-            nullable=("default_video_bitrate",),
+            nullable=("default_video_bitrate", "ffmpeg_image"),
             **update.model_dump(exclude_unset=True),
         )
         return await self.get_transcoding_settings()

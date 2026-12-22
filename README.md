@@ -36,7 +36,7 @@ Paste the setup key from the last command into the wizard. It expires after 30 m
 
 Open [Streamarr](http://localhost:3000/install) on the host to create your admin account and scan your first library. Streamarr generates its keys on first start and listens on localhost by default.
 
-Compose starts one [Lightrays host](https://streamarr.luebke.dev/administration/lightrays/) for playback, media analysis and transcoding, plus the Link gateway and both built-in downloaders. CPU playback works out of the box. Give Lightrays access to GPUs in Docker and assign them to tasks in Streamarr. Running game containers requires [host permission](https://streamarr.luebke.dev/getting-started/installation/#game-containers). Remote access and downloads stay under your control.
+Compose starts one [Lightrays host](https://streamarr.luebke.dev/administration/lightrays/) for playback, media analysis and transcoding, plus the Link gateway and both built-in downloaders. Only the trusted Lightrays service receives the Docker socket. This grants control of the host and lets it launch a private container for each FFmpeg task. CPU playback works out of the box. Give Lightrays access to GPUs in Docker and assign them to tasks in Streamarr. Running game containers requires [host permission](https://streamarr.luebke.dev/getting-started/installation/#game-containers). Remote access and downloads stay under your control.
 
 [Remote setup, gaming and transcoding](https://streamarr.luebke.dev/getting-started/installation/) · [Compose file](deployment/docker/docker-compose.yml)
 

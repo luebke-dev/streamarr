@@ -253,7 +253,7 @@ services:
       - LIGHTRAYS_STATE_DIR=/state/lightrays
       - RUST_LOG=info
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw,z
+      - /var/run/docker.sock:/var/run/docker.sock:rw
       - ${MOVIES_DIR:-${DATA_DIR:-./data}/library/movies}:/library/movies:ro,z
       - ${SHOWS_DIR:-${DATA_DIR:-./data}/library/shows}:/library/shows:ro,z
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:ro,z

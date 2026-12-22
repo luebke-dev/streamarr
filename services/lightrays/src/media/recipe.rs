@@ -58,8 +58,7 @@ fn push(cmd: &mut Vec<String>, options: &[&str]) {
     cmd.extend(options.iter().map(|s| s.to_string()));
 }
 
-pub(super) const PROCESS_INPUT: &str = "fd:";
-pub(super) const CONTAINER_INPUT: &str = "/tmp/streamarr-input";
+const CONTAINER_INPUT: &str = "/tmp/streamarr-input";
 
 fn configure_device(cmd: &mut Vec<String>, gpu: Option<&Gpu>) -> Result<(), &'static str> {
     if let Some(device) = gpu {
@@ -120,7 +119,7 @@ pub(super) fn encoder_probe(gpu: Option<&Gpu>, codec: &str) -> Result<Vec<String
             video_codec: Some(codec.to_owned()),
             ..Hls::default()
         }
-        .video(&mut cmd, Some(device), false, PROCESS_INPUT)?;
+        .video(&mut cmd, Some(device), false)?;
     } else {
         // Generate a tiny independent reference for decode-only hardware.
         let encoder = match codec {
@@ -197,7 +196,6 @@ impl Hls {
         cmd: &mut Vec<String>,
         gpu: Option<&Gpu>,
         fast: bool,
-        input: &str,
     ) -> Result<(), &'static str> {
         let codec = self.codec()?;
         if codec == "copy" {
@@ -307,13 +305,7 @@ impl Hls {
         }
         if self.burn_subtitles {
             if let Some(si) = self.subtitle_stream_index {
-                // Both paths are fixed and have no FFmpeg filter metacharacters.
-                let source = if input == PROCESS_INPUT {
-                    "/proc/self/fd/0"
-                } else {
-                    CONTAINER_INPUT
-                };
-                filters.push(format!("subtitles='{source}':si={si}"));
+                filters.push(format!("subtitles='{CONTAINER_INPUT}':si={si}"));
             }
         }
         if matches!(engine, Some("vaapi" | "qsv")) {
@@ -330,7 +322,6 @@ impl Hls {
     pub fn command(
         &self,
         id: &str,
-        input: &str,
         gpu: Option<&Gpu>,
         fast: bool,
         out: &std::path::Path,
@@ -358,8 +349,10 @@ impl Hls {
                 push(&mut cmd, &["-ss", &offset.to_string()]);
             }
         }
-        let protocols = if input == PROCESS_INPUT { "fd" } else { "file" };
-        push(&mut cmd, &["-protocol_whitelist", protocols, "-i", input]);
+        push(
+            &mut cmd,
+            &["-protocol_whitelist", "file", "-i", CONTAINER_INPUT],
+        );
         if !self.audio_only {
             push(&mut cmd, &["-map", "0:v:0"]);
         }
@@ -374,7 +367,7 @@ impl Hls {
         if self.audio_only {
             cmd.push("-vn".into());
         } else {
-            self.video(&mut cmd, gpu, fast, input)?;
+            self.video(&mut cmd, gpu, fast)?;
             if self.codec()? != "copy" {
                 push(
                     &mut cmd,
@@ -457,9 +450,9 @@ impl Analyze {
                         "-show_streams",
                         "-show_chapters",
                         "-protocol_whitelist",
-                        "fd",
+                        "file",
                         "-i",
-                        "fd:",
+                        CONTAINER_INPUT,
                     ],
                 );
                 ("ffprobe", 30)
@@ -472,9 +465,9 @@ impl Analyze {
                         "error",
                         "-nostdin",
                         "-protocol_whitelist",
-                        "fd",
+                        "file",
                         "-i",
-                        "fd:",
+                        CONTAINER_INPUT,
                         "-map",
                         &format!("0:{index}"),
                         "-frames:v",
@@ -495,7 +488,7 @@ impl Analyze {
                         "-length",
                         &duration.clamp(&1, &86400).to_string(),
                         "-raw",
-                        "/proc/self/fd/0",
+                        CONTAINER_INPUT,
                     ],
                 );
                 ("fpcalc", 300)
@@ -511,9 +504,9 @@ impl Analyze {
                         "-t",
                         &duration.clamp(&1, &86400).to_string(),
                         "-protocol_whitelist",
-                        "fd",
+                        "file",
                         "-i",
-                        "fd:",
+                        CONTAINER_INPUT,
                         "-vf",
                         "blackdetect=d=0.1:pix_th=0.10:pic_th=0.98",
                         "-an",
@@ -543,9 +536,9 @@ impl Analyze {
                         "-t",
                         &duration.to_string(),
                         "-protocol_whitelist",
-                        "fd",
+                        "file",
                         "-i",
-                        "fd:",
+                        CONTAINER_INPUT,
                         "-vn",
                         "-ac",
                         "1",
@@ -580,9 +573,9 @@ pub(super) fn sprites(output: &std::path::Path) -> Vec<String> {
             "-nostdin",
             "-y",
             "-protocol_whitelist",
-            "fd",
+            "file",
             "-i",
-            "fd:",
+            CONTAINER_INPUT,
             "-vf",
             "fps=1/10,scale=320:-1,tile=10x10",
             "-c:v",
@@ -602,7 +595,7 @@ mod tests {
     use std::path::Path;
 
     fn recipe(spec: &Hls, device: Option<&Gpu>) -> Result<Vec<String>, &'static str> {
-        spec.command("watch", PROCESS_INPUT, device, false, Path::new("/temp"))
+        spec.command("watch", device, false, Path::new("/temp"))
     }
 
     fn option<'a>(cmd: &'a [String], name: &str) -> Option<&'a str> {
@@ -631,8 +624,8 @@ mod tests {
         }
         let cmd = recipe(&request, None).unwrap();
         assert_eq!(option(&cmd, "-c:v"), Some("libx264"));
-        assert_eq!(option(&cmd, "-protocol_whitelist"), Some("fd"));
-        assert_eq!(option(&cmd, "-i"), Some(PROCESS_INPUT));
+        assert_eq!(option(&cmd, "-protocol_whitelist"), Some("file"));
+        assert_eq!(option(&cmd, "-i"), Some(CONTAINER_INPUT));
         assert_eq!(
             option(&cmd, "-hls_segment_filename"),
             Some("/temp/watch_%03d.ts")
@@ -659,16 +652,11 @@ mod tests {
             "scale=1280:720",
             "tonemap=",
             "pad=1280:720",
-            "subtitles='/proc/self/fd/0':si=3",
+            "subtitles='/tmp/streamarr-input':si=3",
             "hwupload",
         ]
         .map(|s| filters.find(s).unwrap());
         assert!(indices.windows(2).all(|p| p[0] < p[1]));
-        let sibling = request
-            .command("watch", CONTAINER_INPUT, None, false, Path::new("/temp"))
-            .unwrap();
-        assert!(option(&sibling, "-vf").unwrap().contains(CONTAINER_INPUT));
-        assert_eq!(option(&sibling, "-protocol_whitelist"), Some("file"));
     }
 
     #[test]
@@ -712,7 +700,7 @@ mod tests {
         }
         assert!(serde_json::from_value::<Hls>(json!({"args":["-i"]})).is_err());
         assert!(Hls::default()
-            .command("../watch", PROCESS_INPUT, None, false, Path::new("/temp"))
+            .command("../watch", None, false, Path::new("/temp"))
             .is_err());
         assert!(sprite_folder("../sprites").is_err());
         assert!(Analyze::AudioSample {
@@ -725,6 +713,6 @@ mod tests {
         let (tool, cmd, _) = Analyze::Cover { index: 3 }.command().unwrap();
         assert_eq!(tool, "ffmpeg");
         assert_eq!(option(&cmd, "-map"), Some("0:3"));
-        assert_eq!(option(&cmd, "-protocol_whitelist"), Some("fd"));
+        assert_eq!(option(&cmd, "-protocol_whitelist"), Some("file"));
     }
 }

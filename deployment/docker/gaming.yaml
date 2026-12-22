@@ -21,5 +21,4 @@ services:
       LIGHTRAYS_HOST_STATE_DIR: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/state
       LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/library/games
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw
       - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime:/run/lightrays:rw,z

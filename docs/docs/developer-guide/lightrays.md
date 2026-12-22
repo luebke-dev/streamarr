@@ -93,7 +93,10 @@ The table lists standalone defaults. Compose and Helm may override them. After t
 | `LIGHTRAYS_TURN_PASSWORD` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_CORS_ORIGINS` | `*` | Comma-separated allowed CORS origins |
 | `LIGHTRAYS_RUNTIME` | `docker` | Runtime backend, `docker` or `kubernetes` |
-| `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker socket path |
+| `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for the trusted coordinator |
+| `LIGHTRAYS_MEDIA_ENABLED` | unset | Set to `1` with a signing key and a container runtime for media work |
+| `LIGHTRAYS_GAME_CONTAINERS` | `1` | Set to `0` to disable game launches independently of media jobs |
+| `LIGHTRAYS_K8S_POD_NAME` | pod hostname | Runner Pod used to discover shared mounts and assign a Job owner |
 | `LIGHTRAYS_STATE_DIR` | `/etc/lightrays` | Persistent state directory |
 | `LIGHTRAYS_GOW_IMAGE` | `ghcr.io/games-on-whales/steam:edge` | Image used by the built-in `gow-steam` runtime profile |
 | `LIGHTRAYS_GOW_COMPOSITOR` | `gamescope` | Default compositor for new sessions (`gamescope` or `sway`) |
