@@ -41,6 +41,8 @@ _SENSITIVE_KEY_FRAGMENTS = (
     "credential",
     "private_key",
     "ticket",
+    "webhook",
+    "sec_websocket_protocol",
     "jwt",
 )
 
@@ -55,11 +57,16 @@ _QUERY_SECRET = re.compile(
     r"(?i)([?&](?:[a-z0-9_-]*token|api[_-]?key|authorization|password|"
     r"secret|code|state|ticket|grant|verifier|signature|x-amz-signature)=)[^&\s#\"'<>]*"
 )
-_BEARER = re.compile(r"(?i)(\bBearer\s+)[a-z0-9._~+/-]+=*")
+_BEARER = re.compile(r"(?i)(\bBearer\s+|\bauth\.eyJ)[a-z0-9._~+/-]+=*")
+_HOOK = re.compile(
+    r"(?i)(https?://(?:hooks\.slack(?:-gov)?\.com/services/|"
+    r"[^/?#\s]+/(?:api/(?:v\d+/)?)?webhooks?/))[^'\"<>\s]+"
+)
 
 
 def redact_secrets(text: str) -> str:
-    return _BEARER.sub(r"\1***", _QUERY_SECRET.sub(r"\1***", text))
+    cleaned = _HOOK.sub(r"\1***", _QUERY_SECRET.sub(r"\1***", text))
+    return _BEARER.sub(r"\1***", cleaned)
 
 
 def _safe_value(value, depth=0):

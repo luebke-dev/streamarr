@@ -23,6 +23,10 @@ Choose a component below or run the development stack on a dedicated Linux machi
 
 The API serves HTTP under `/api` and WebSockets under `/api/ws` and feature-specific routes. The development stack uses PostgreSQL for application data, Redis for tasks, caching and messaging, and Elasticsearch for search.
 
+Connect the event socket at `/api/ws` over TLS. Offer `streamarr.v1` and `auth.<access token>` in `Sec-WebSocket-Protocol`. The server selects `streamarr.v1` only. The optional `device_id` query parameter must match the signed device. Upgrade the server and clients together when moving from URL authentication.
+
+Keep query strings, request headers and referrers out of proxy logs. Some native players need scoped playback tickets in media URLs. The built-in proxy records the HTTP method, status and elapsed time.
+
 The [Apple targets](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/apple) are in development. iOS reuses the Quasar UI through Capacitor. macOS and tvOS share a SwiftUI application. For supported packages, see [versioning and releases](releases.md).
 
 ## Server modules

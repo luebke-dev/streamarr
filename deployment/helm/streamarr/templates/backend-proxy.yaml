@@ -9,7 +9,7 @@
     http {
       log_format minimal '$request_method $status $request_time';
       access_log /dev/stdout minimal;
-      error_log /dev/stderr info;
+      error_log /dev/stderr crit;
       resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
 
       # Map Upgrade through to the upstream so /api/ws and Lightrays signaling

@@ -29,6 +29,8 @@ from streamarr.shared.remote_control import (
 
 logger = logging.getLogger(__name__)
 
+SOCKET_PROTOCOL = "streamarr.v1"
+
 _PERSONAL_CHANNELS = {"user", "download", "library"}
 _CLIENT_CHANNELS = _PERSONAL_CHANNELS | {"episode", "media", "media_item", "movie", "show", "party", "transcode"}
 
@@ -131,7 +133,8 @@ class WebSocketManager:
         Returns:
             The WebSocketConnection object
         """
-        await websocket.accept()
+        # Select only the public subprotocol. Never echo the credential.
+        await websocket.accept(subprotocol=SOCKET_PROTOCOL)
 
         connection = WebSocketConnection(websocket, user_id, device_id)
         connection_id = connection.connection_id

@@ -472,35 +472,11 @@ class NotificationDispatchService:
         event_type: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
-        provider_id = provider.get("id")
-        config = provider.get("config") if isinstance(provider.get("config"), dict) else {}
-        url = config.get("url")
-        if not url:
-            return {
-                "provider_id": provider_id,
-                "status": "failed",
-                "detail": "Webhook URL is missing",
-            }
-        try:
-            await assert_safe_url(url)
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.post(
-                    url,
-                    json={"event_type": event_type, "payload": payload},
-                    follow_redirects=False,
-                )
-                if response.is_redirect:
-                    raise UnsafeUrlError("Webhook target attempted a redirect")
-                response.raise_for_status()
-        except Exception as exc:
-            logger.warning("Webhook notification provider %s failed: %s", provider_id, exc)
-            return {
-                "provider_id": provider_id,
-                "status": "failed",
-                "detail": str(exc),
-            }
-        return {
-            "provider_id": provider_id,
+        failure = await self._post_webhook_payload(
+            provider, {"event_type": event_type, "payload": payload}
+        )
+        return failure or {
+            "provider_id": provider.get("id"),
             "status": "sent",
             "detail": "Webhook delivered",
         }
@@ -527,11 +503,11 @@ class NotificationDispatchService:
                     raise UnsafeUrlError("Webhook target attempted a redirect")
                 response.raise_for_status()
         except Exception as exc:
-            logger.warning("Notification provider %s failed: %s", provider_id, exc)
+            logger.warning("Notification provider %s failed (%s)", provider_id, type(exc).__name__)
             return {
                 "provider_id": provider_id,
                 "status": "failed",
-                "detail": str(exc),
+                "detail": "Webhook delivery failed",
             }
         return None
 

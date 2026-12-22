@@ -407,6 +407,8 @@ configs:
       }
   gateway:
     content: |
+      # Never record the request URL or Referer (scoped playback tickets).
+      log_format streamarr '$$request_method $$status $$request_time';
       # Keep the SPA, media, API and WebSocket signaling on the same origin.
       map $$http_upgrade $$connection_upgrade {
           default upgrade;
@@ -421,6 +423,8 @@ configs:
 
       server {
           listen 3000;
+          access_log /dev/stdout streamarr;
+          error_log /dev/stderr crit;
           root /usr/share/nginx/html;
           index index.html;
           resolver $${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;

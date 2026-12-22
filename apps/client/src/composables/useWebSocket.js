@@ -69,7 +69,6 @@ const currentPlayback = ref(emptyPlayback())
  * Get the WebSocket URL from the stored server URL (same source as axios baseURL).
  */
 function getWebSocketUrl() {
-  const token = getAccessToken()
   const deviceId = getStoredDeviceId()
 
   // Derive host + protocol from the stored server URL (set on the login page),
@@ -92,24 +91,12 @@ function getWebSocketUrl() {
     host = window.location.host
   }
 
-  let url = `${protocol}//${host}/api/ws?token=${encodeURIComponent(token)}`
-  if (deviceId) {
-    url += `&device_id=${encodeURIComponent(deviceId)}`
-  }
-  return url
+  const url = new URL('/api/ws', `${protocol}//${host}`)
+  if (deviceId) url.searchParams.set('device_id', deviceId)
+  return url.href
 }
 
-/**
- * Build a copy of the WS URL with the token redacted, safe for logging.
- * The raw token must never reach logs/consoles/screenshares.
- */
-function redactWebSocketUrl(url) {
-  return url.replace(/([?&]token=)[^&]*/i, '$1<redacted>')
-}
-
-/**
- * Connect to the WebSocket server.
- */
+/** Connect the authenticated session once. */
 function connect(options) {
   if (options?.recoverSession) recoverSession = options.recoverSession
   if (globalSocket?.readyState === WebSocket.OPEN) {
@@ -131,10 +118,10 @@ function connect(options) {
   globalState.value = ConnectionState.CONNECTING
   const wsUrl = getWebSocketUrl()
 
-  logger.debug('[WebSocket] Connecting to:', redactWebSocketUrl(wsUrl))
+  logger.debug('[WebSocket] Connecting')
 
   try {
-    const socket = new WebSocket(wsUrl)
+    const socket = new WebSocket(wsUrl, ['streamarr.v1', `auth.${token}`])
     globalSocket = socket
     let opened = false
     expectResponse(socket)

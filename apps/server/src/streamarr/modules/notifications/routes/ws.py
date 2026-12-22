@@ -6,10 +6,18 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    WebSocketException,
+)
 
 from streamarr.core.database import get_db_session
 from streamarr.infrastructure.messaging.websocket import (
+    SOCKET_PROTOCOL,
     get_websocket_manager,
     set_device_status_callback,
 )
@@ -206,16 +214,27 @@ async def _receive_messages(manager, connection, websocket: WebSocket) -> None:
         await manager.handle_message(connection, data)
 
 
+def _socket_credential(websocket: WebSocket) -> str:
+    """Browsers cannot set Authorization on a WebSocket handshake."""
+    protocols = websocket.scope.get("subprotocols", [])
+    if len(protocols) == 2 and protocols[0] == SOCKET_PROTOCOL:
+        prefix, separator, token = protocols[1].partition(".")
+        if prefix == "auth" and separator and token:
+            return token
+    raise WebSocketException(code=1008, reason="Authentication required")
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
-    token: str = Query(..., description="JWT access token for authentication"),
+    token: str = Depends(_socket_credential),
     device_id: str | None = None,
 ):
     """
     WebSocket endpoint for real-time updates.
 
-    Connect with: ws://host/api/ws?token=<jwt_token>&device_id=<device_uuid>
+    Connect to /api/ws with the optional device_id and offer the streamarr.v1
+    and auth.<access token> subprotocols. Only streamarr.v1 is selected.
 
     After connecting, send JSON messages to subscribe/unsubscribe:
 

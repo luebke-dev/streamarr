@@ -273,7 +273,7 @@ async def request_context_middleware(request: Request, call_next):
                 "HTTP request completed",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": getattr(request.scope.get("route"), "path", "<unmatched>"),
                     "status_code": status_code,
                     "duration_ms": duration_ms,
                     "client_ip": request.client.host if request.client else None,
