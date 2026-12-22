@@ -4,16 +4,18 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
+from collections import Counter
 from pathlib import Path
 
 import httpx
 from sqlalchemy import select
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.http.http import get_pinned_async_client
 from streamarr.modules.computing.services import runners
 from streamarr.modules.indexers.models.indexer import Indexer
-from streamarr.modules.setup.services.setup_graphics import gaming_ready
 
 logger = logging.getLogger(__name__)
 _HISTORY = "admin:metrics:history:v1"
@@ -90,38 +92,100 @@ def local_sample(root=Path("/")):
     return sample
 
 
-async def _gpu_samples():
-    """Only show devices a registered runner can actually use."""
+def _counter(value, limit=2**64 - 1):
+    return value if type(value) is int and 0 <= value <= limit else None
 
-    async def read(host):
-        try:
-            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-                response = await client.get(
-                    host.url + "/api/gpu-samples",
-                    headers=host.headers("system-monitor", "lightrays:metrics"),
-                )
-                response.raise_for_status()
-                devices = response.json()
-                name = host.policy.name or host.id[:8]
-                return [
-                    {
-                        "name": f"{name} · {row['name']}"
-                        if len(nodes) > 1
-                        else row["name"],
-                        **{
-                            k: row[k] if type(row.get(k)) is int else None
-                            for k in ("busy", "used", "total")
-                        },
-                    }
-                    for row in devices[:128]
-                    if isinstance(row, dict) and isinstance(row.get("name"), str)
-                ]
-        except (httpx.HTTPError, ValueError, TypeError, runners.Unavailable):
-            return []
 
+def _devices(rows):
+    """Keep only public readings and the opaque inventory ID, never device paths."""
+    devices = []
+    for row in rows[:128]:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            continue
+        device = {
+            "name": name[:180],
+            "busy": _counter(row.get("busy"), 100),
+            "used": _counter(row.get("used")),
+            "total": _counter(row.get("total")),
+        }
+        ident = row.get("id")
+        if isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{16}", ident):
+            device["id"] = ident
+        devices.append(device)
+    return devices
+
+
+async def _runner_sample(host):
+    point = {
+        "id": host.id,
+        "name": host.policy.name or "Lightrays",
+        "status": "unavailable",
+        "gpus": [],
+    }
+    try:
+        async with asyncio.timeout(2.5):
+            client = await get_pinned_async_client(host.url, runner=True)
+            response = await client.get(
+                host.url + "/api/gpu-samples",
+                params={"system": "true"},
+                headers=host.headers("system-monitor", "lightrays:metrics"),
+                timeout=2,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        # Runners predating host counters ignore the query and return the GPU array.
+        if isinstance(payload, list):
+            return {**point, "status": "gpu_only", "gpus": _devices(payload)}
+        if not isinstance(payload, dict) or not isinstance(payload.get("gpus"), list):
+            return point
+        point["gpus"] = _devices(payload["gpus"])
+        hostname = payload.get("hostname")
+        if (
+            not host.policy.name
+            and isinstance(hostname, str)
+            and hostname.isprintable()
+        ):
+            point["name"] = hostname.strip()[:80] or point["name"]
+        counts = payload.get("counters")
+        if not isinstance(counts, dict):
+            point["status"] = "gpu_only"
+            return point
+        point["status"] = "ok"
+        for field in ("ticks", "idle", "ram_total", "ram_used", "rx", "tx"):
+            if (value := _counter(counts.get(field))) is not None:
+                point[field] = value
+        instance = counts.get("instance")
+        if isinstance(instance, str) and re.fullmatch(r"[a-f0-9-]{36}", instance):
+            point["node"] = instance
+        return point
+    except (TimeoutError, httpx.HTTPError, ValueError, TypeError, runners.Unavailable):
+        return point
+
+
+async def _runner_samples():
+    """Sample all registered hosts, including draining hosts, once per interval."""
     nodes = await runners.hosts()
-    samples = await asyncio.gather(*(read(n) for n in nodes))
-    return [gpu for sample in samples for gpu in sample]
+    samples = await asyncio.gather(*(_runner_sample(host) for host in nodes))
+    names = Counter(host["name"] for host in samples)
+    for host in samples:
+        if names[host["name"]] > 1:
+            host["name"] += f" · {host['id'][:8]}"
+    return samples
+
+
+async def label_playback_hosts(rows):
+    """Direct players may have no known runner. Never assume the default host."""
+    if not any(row.get("runner_id") for row in rows):
+        return
+    latest = await latest_point()
+    labels = {h["id"]: h["name"] for h in (latest or {}).get("hosts", [])}
+    for row in rows:
+        if name := labels.get(row.get("runner_id")):
+            row["runner_name"] = name
 
 
 def rates(sample, previous):
@@ -131,7 +195,7 @@ def rates(sample, previous):
     if sample.get("node") != previous.get("node"):
         return
     ticks = sample.get("ticks", 0) - previous.get("ticks", 0)
-    if ticks > 0 and "idle" in previous and "idle" in sample:
+    if ticks > 0 and "ticks" in previous and "idle" in previous and "idle" in sample:
         idle = sample["idle"] - previous["idle"]
         if 0 <= idle <= ticks:
             sample["cpu"] = round(100 * (1 - idle / ticks), 1)
@@ -140,22 +204,34 @@ def rates(sample, previous):
             sample[field + "_bps"] = round((sample[field] - previous[field]) / elapsed)
 
 
+def _update_rates(point, previous, interval):
+    """Keep raw counters only in the private, short-lived baseline."""
+    if point.get("node") and point["at"] - previous.get("at", 0) <= interval * 3:
+        rates(point, previous)
+    baseline = {"at": point["at"]}
+    for key in ("ticks", "idle", "rx", "tx", "node"):
+        if key in point:
+            baseline[key] = point.pop(key)
+    return baseline
+
+
 async def sample_resources(redis, storage, downloaders, interval):
-    point, devices = await asyncio.gather(
-        asyncio.to_thread(local_sample), _gpu_samples()
+    point, hosts = await asyncio.gather(
+        asyncio.to_thread(local_sample), _runner_samples()
     )
-    point["gpus"].extend(devices)
     point["node"] = os.uname().nodename
-    last = await redis.get(_LAST)
-    if last:
-        rates(point, json.loads(last))
-    latest = json.dumps(
-        {k: point.pop(k) for k in ("ticks", "idle", "rx", "tx", "node") if k in point}
-        | {"at": point["at"]}
-    )
+    last = json.loads(await redis.get(_LAST) or "{}")
+    latest = _update_rates(point, last, interval)
+    latest["hosts"] = {}
+    for host in hosts:
+        host["at"] = point["at"]
+        previous = last.get("hosts", {}).get(host["id"], {})
+        latest["hosts"][host["id"]] = _update_rates(host, previous, interval)
+        del host["at"]
+    point["hosts"] = hosts
     point["storage"] = storage
     async with redis.pipeline() as pipe:
-        pipe.set(_LAST, latest, ex=int(interval * 4))
+        pipe.set(_LAST, json.dumps(latest), ex=int(interval * 4))
         pipe.lpush(_HISTORY, json.dumps(point))
         pipe.ltrim(_HISTORY, 0, 119)
         pipe.expire(_HISTORY, max(7200, int(interval * 120)))
@@ -181,7 +257,26 @@ async def probe(check):
         return False
 
 
-async def monitor_snapshot(db, interval):
+async def latest_point():
+    """Read one cached measurement. Opening a dashboard never polls a runner."""
+    try:
+        async with asyncio.timeout(0.5):
+            redis = await get_redis()
+            raw = await redis.lindex(_HISTORY, 0)
+        return json.loads(raw) if raw else None
+    except Exception:
+        logger.debug("Latest admin metrics unavailable", exc_info=True)
+        return None
+
+
+async def monitor_snapshot(db, interval, *, latest=False):
+    if latest:
+        point = await latest_point()
+        return {
+            "at": time.time(),
+            "interval": interval,
+            "history": [point] if point else [],
+        }
     from streamarr.infrastructure.observability import readiness
 
     checks = {
@@ -189,7 +284,6 @@ async def monitor_snapshot(db, interval):
         "redis": readiness.check_redis,
         "elasticsearch": readiness.check_elasticsearch,
         "worker": _worker,
-        "lightrays": gaming_ready,
     }
     status = dict(
         zip(
@@ -215,6 +309,13 @@ async def monitor_snapshot(db, interval):
                     indexers = await indexer_health(db)
         except Exception:
             logger.warning("Admin metrics partially unavailable", exc_info=True)
+    sample = history[-1] if history else {}
+    hosts = sample.get("hosts")
+    status["lightrays"] = (
+        all(host["status"] != "unavailable" for host in hosts)
+        if hosts and 0 <= time.time() - sample["at"] <= 3 * interval
+        else None
+    )
     return {
         "at": time.time(),
         "interval": interval,
@@ -223,26 +324,3 @@ async def monitor_snapshot(db, interval):
         "downloaders": downloaders,
         "indexers": indexers,
     }
-
-
-async def playback_resources():
-    """Only expose recent host counters, without probing devices on every poll."""
-    from streamarr.infrastructure.observability.sampler import _sampler_interval
-
-    try:
-        async with asyncio.timeout(0.3):
-            redis = await get_redis()
-            point = json.loads(await redis.lindex(_HISTORY, 0) or "null")
-        if point and 0 <= time.time() - point["at"] <= 3 * _sampler_interval():
-            return {
-                "at": point["at"],
-                "tx_bps": point.get("tx_bps"),
-                "gpus": [
-                    {"name": gpu["name"], "busy": gpu["busy"]}
-                    for gpu in point.get("gpus", [])
-                    if gpu.get("busy") is not None
-                ],
-            }
-    except Exception:
-        logger.debug("Playback counters unavailable", exc_info=True)
-    return None

@@ -8,6 +8,25 @@ import de from 'src/i18n/de-DE'
 
 vi.mock('src/services/systemAdminService', () => ({
   getActivePlaybacks: async () => ({ sessions: [] }),
+  getSystemMonitor: async () => ({
+    at: 100,
+    interval: 30,
+    history: [
+      {
+        at: 100,
+        cpu: 20,
+        hosts: [
+          {
+            id: 'default',
+            name: 'Lab',
+            status: 'ok',
+            cpu: 10,
+            gpus: [{ id: 'a', name: 'Example GPU', busy: 33 }],
+          },
+        ],
+      },
+    ],
+  }),
 }))
 vi.mock('src/services/lightraysService', () => ({ gameContainerStats: vi.fn() }))
 vi.mock('src/services/acquisitionAdminService', () => ({
@@ -50,6 +69,11 @@ it('shows counts and storage together and loads disk details only on demand', as
     expect(wrapper.text()).not.toContain('Waiting file')
     expect(wrapper.text()).not.toContain('Warteschlange')
     expect(wrapper.text()).not.toContain('Letzte Downloads')
+    const system = wrapper.get('[aria-labelledby="system-load"]')
+    expect(system.text()).toContain('Systemauslastung')
+    expect(system.text()).toContain('Example GPU')
+    expect(system.text()).toContain('33 %')
+    expect(wrapper.get('.playbacks').text()).not.toContain('Example GPU')
     const card = wrapper.get('aside section')
     expect(card.get('h2').text()).toBe('Medienkatalog')
     expect(card.findAll('.catalog-row.entry')).toHaveLength(6)

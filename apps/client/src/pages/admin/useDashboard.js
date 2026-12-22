@@ -5,7 +5,7 @@ import {
   getDownloadOverview,
   getOnlineUsers,
 } from 'src/services/acquisitionAdminService'
-import { getActivePlaybacks } from 'src/services/systemAdminService'
+import { getActivePlaybacks, getSystemMonitor } from 'src/services/systemAdminService'
 import { logger } from 'src/utils/logger'
 
 const categories = [
@@ -26,6 +26,7 @@ const sources = {
   summary: getDashboardSummary,
   queue: () => getDownloadOverview(),
   sessions: getActivePlaybacks,
+  resources: () => getSystemMonitor({ latest: true }),
   online: getOnlineUsers,
 }
 
@@ -83,7 +84,7 @@ export function useDashboard() {
           errors[key] = false
         })
         .catch((error) => {
-          if (key === 'sessions' || key === 'queue') delete data[key]
+          if (key === 'sessions' || key === 'queue' || key === 'resources') delete data[key]
           errors[key] = true
           logger.warn('Admin dashboard request failed', key, error)
         })
@@ -116,6 +117,7 @@ export function useDashboard() {
     if (!connected.value || tick % 3 === 0) load('sessions')
     if (tick % 3 === 0) {
       load('online')
+      load('resources')
     }
     if (tick % 12 === 0) load('summary')
   }

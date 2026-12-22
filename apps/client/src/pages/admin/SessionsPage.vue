@@ -45,7 +45,6 @@
         <ActivePlaybackList
           ref="list"
           :rows="rows"
-          :resources="result.resources"
           :unavailable="result.unavailable"
           @refresh="load"
         />

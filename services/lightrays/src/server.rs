@@ -1120,10 +1120,18 @@ async fn handle_stop(
 }
 
 mod gpu;
+mod resources;
 use gpu::{gpu_samples, server_gpu_percent};
+
+#[derive(Deserialize)]
+struct SampleQuery {
+    #[serde(default)]
+    system: bool,
+}
 
 async fn handle_gpu_samples(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<SampleQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let cfg = &state.config;
@@ -1131,7 +1139,20 @@ async fn handle_gpu_samples(
         return forbidden("Signed request required").into_response();
     }
     match auth::verify_bearer(&headers, &cfg.jwt_secret, &cfg.jwt_audience) {
-        Ok(p) if p.has_scope("lightrays:metrics") => Json(gpu_samples().await).into_response(),
+        Ok(p) if p.has_scope("lightrays:metrics") => {
+            // Older Streamarr servers consume an array. Keep the same scope,
+            // endpoint and GPU cache for the optional, richer snapshot.
+            if !query.system {
+                return Json(gpu_samples().await).into_response();
+            }
+            let (gpus, counters) = tokio::join!(gpu_samples(), resources::read());
+            Json(serde_json::json!({
+                "hostname": cfg.runner.get().hostname(),
+                "counters": counters,
+                "gpus": gpus,
+            }))
+            .into_response()
+        }
         Ok(_) => forbidden("Missing metrics scope").into_response(),
         Err(e) => e.into_response(),
     }

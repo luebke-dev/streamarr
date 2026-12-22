@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { useDashboard } from 'src/pages/admin/useDashboard'
-import { getActivePlaybacks } from 'src/services/systemAdminService'
+import { getActivePlaybacks, getSystemMonitor } from 'src/services/systemAdminService'
 import * as api from 'src/services/acquisitionAdminService'
 
 const events = vi.hoisted(() => ({ on: vi.fn(), off: vi.fn() }))
@@ -11,6 +11,7 @@ vi.mock('src/composables/useWebSocket', async () => {
 })
 vi.mock('src/services/systemAdminService', () => ({
   getActivePlaybacks: vi.fn(async () => ({ sessions: [] })),
+  getSystemMonitor: vi.fn(async () => ({ history: [] })),
 }))
 vi.mock('src/services/acquisitionAdminService', () => ({
   getDashboardSummary: vi.fn(async () => ({ users: 83 })),
@@ -96,6 +97,24 @@ it('polls one playback list and clears stale rows on failure', async () => {
   await vi.advanceTimersByTimeAsync(5000)
   expect(vm.data.sessions.sessions).toEqual([])
   expect(vm.failures).toEqual([])
+})
+
+it('refreshes only the latest system reading independently of idle or failed players', async () => {
+  const vm = await start()
+  expect(getSystemMonitor).toHaveBeenCalledWith({ latest: true })
+  expect(vm.data.sessions.sessions).toEqual([])
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(getSystemMonitor).toHaveBeenCalledOnce()
+  getActivePlaybacks.mockRejectedValueOnce(new Error('offline'))
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(vm.data.sessions).toBeUndefined()
+  expect(getSystemMonitor).toHaveBeenCalledTimes(2)
+  expect(vm.data.resources.history).toEqual([])
+  getSystemMonitor.mockRejectedValueOnce(new Error('host down'))
+  await vm.refresh()
+  expect(vm.data.resources).toBeUndefined()
+  expect(vm.failures).toEqual(['resources'])
+  expect(vm.data.sessions.sessions).toEqual([])
 })
 
 it('combines catalog counts and indexed storage without counting episodes as shows', async () => {

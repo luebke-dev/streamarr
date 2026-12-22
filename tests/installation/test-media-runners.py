@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import streamarr.runtime.models  # noqa: F401
 from streamarr.core.database import sessionmanager
+from streamarr.modules.admin.services.system_monitor import _runner_samples
 from streamarr.modules.computing.services import runners
 from streamarr.modules.computing.services.computing import ComputingService, job_request
 from streamarr.modules.playback.schemas.play_token import PlayTokenCreate
@@ -294,6 +295,9 @@ async def main():
                 and secondary["url"] == "http://media-secondary:8009"
             )
             assert secondary["capabilities"] is None
+            samples = {host["id"]: host for host in await _runner_samples()}
+            assert samples[primary["id"]]["status"] == "ok"
+            assert samples[secondary["id"]]["status"] == "unavailable"
             try:
                 await verify_recovery(api, owner)
                 await test_job(api, owner, primary["id"])
@@ -322,6 +326,12 @@ async def main():
         print("Authenticated discovery and independent credentials OK", flush=True)
         off = before[0]
         try:
+            samples = {host["id"]: host for host in await _runner_samples()}
+            assert set(samples) == {off["id"], other["id"]}
+            assert all(
+                s["status"] == "ok" and s["ram_total"] > 0 for s in samples.values()
+            )
+            assert all("secret" not in s and "url" not in s for s in samples.values())
             check(await api.delete(HOSTS + "/default"), 409)
             check(await api.delete(other_url), 409)
             check(

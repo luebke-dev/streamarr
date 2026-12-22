@@ -251,8 +251,11 @@ export function messageGame(id, text) {
   return api.post('/api/sessions/active/game/' + encodeURIComponent(id) + '/message', { text })
 }
 
-export async function getSystemMonitor() {
-  const { data } = await api.get('/api/system/monitor', { timeout: 10000 })
+export async function getSystemMonitor({ latest = false } = {}) {
+  const { data } = await api.get('/api/system/monitor', {
+    timeout: latest ? 5000 : 10000,
+    params: latest ? { latest: true } : undefined,
+  })
   return data
 }
 

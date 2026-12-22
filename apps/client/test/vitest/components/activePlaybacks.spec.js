@@ -84,8 +84,9 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
     await flushPromises()
     expect(wrapper.findAll('.playbacks .q-expansion-item')).toHaveLength(3)
     expect(wrapper.text()).toContain('Aktive Wiedergaben · 3')
-    expect(wrapper.text()).toContain('10.0 Mbit/s')
-    expect(wrapper.text()).toContain('Test GPU · 42 %')
+    // Older servers still include host counters in the sessions response.
+    expect(wrapper.text()).not.toContain('10.0 Mbit/s')
+    expect(wrapper.text()).not.toContain('Test GPU')
     expect(wrapper.text()).toContain('Eindeutige Benutzer · 2')
     expect(wrapper.text()).not.toContain('Geräte-Sitzungen')
     expect(wrapper.text()).toContain('Direktstream')

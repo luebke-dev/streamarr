@@ -3,6 +3,8 @@ import { it, expect, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import de from 'src/i18n/de-DE'
 import Monitor from 'src/pages/admin/SystemMonitorPage.vue'
+import SystemResources from 'src/pages/admin/SystemResources.vue'
+import { resourceGroups } from 'src/pages/admin/systemResources'
 import Tasks from 'src/pages/admin/TasksPage.vue'
 import { getSystemMonitor, getRunningTasks } from 'src/services/systemAdminService'
 
@@ -47,6 +49,54 @@ function show(page) {
   }
   return mount(page, { global })
 }
+it('keeps runners and identically named GPUs separate across reordering and outages', () => {
+  const card = (id, busy) => ({ id, name: 'Card', busy })
+  const node = (id, ...gpus) => ({ id, name: 'Lab', status: 'ok', gpus })
+  const first = node('a', card('01', 10), card('02', 20))
+  const second = node('b', card('01', 80))
+  const down = { ...first, status: 'unavailable', gpus: [] }
+  const history = [
+    { hosts: [first, second] },
+    { hosts: [second, down] },
+    { hosts: [second, node('a', card('02', 25), card('01', 0))] },
+  ]
+  const [, b, a] = resourceGroups(history, (key) => key)
+  expect(a.rows[1].metrics[0].values).toEqual([20, undefined, 25])
+  expect(a.rows[2].metrics[0].values).toEqual([10, undefined, 0])
+  expect(a.rows[1].name).not.toEqual(a.rows[2].name)
+  expect(b.rows[1].metrics[0].values).toEqual([80, 80, 80])
+  expect(resourceGroups(history.slice(0, 2), (key) => key)[2].rows[1].metrics[0].value).toBe('–')
+})
+it('hides stale dashboard readings and distinguishes zero, missing and GPU-only hosts', async () => {
+  const view = show(SystemResources)
+  const point = {
+    at: 100,
+    tx_bps: 0,
+    cpu: 8,
+    hosts: [
+      { id: 'a', name: 'Rack A', status: 'gpu_only', gpus: [{ name: 'Card A', busy: 0 }] },
+      { id: 'b', name: 'Rack B', status: 'unavailable', gpus: [] },
+    ],
+  }
+  const snapshot = { at: 120, interval: 30, history: [point] }
+  try {
+    await view.setProps({ snapshot })
+    const [api, legacy, offline] = view.findAll('.node')
+    expect(api.text()).toContain('0 B/s')
+    expect(legacy.text()).toContain('Nur GPU-Daten')
+    expect(legacy.text()).toContain('0 %')
+    expect(legacy.text()).not.toContain('CPU')
+    expect(offline.text()).toContain('Messwerte nicht verfügbar')
+    expect(offline.find('progress').exists()).toBe(false)
+    await view.setProps({ snapshot: { ...snapshot, at: 191 } })
+    expect(view.text()).toContain('veraltet')
+    expect(view.find('.node').exists()).toBe(false)
+    await view.setProps({ snapshot: { ...snapshot, history: [] } })
+    expect(view.text()).toContain('Noch keine Messwerte')
+  } finally {
+    view.unmount()
+  }
+})
 it('shows GPU, history and service failures separately from unavailable checks', async () => {
   const sample = {
     at: 100,

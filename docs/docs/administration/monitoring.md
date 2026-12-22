@@ -10,9 +10,13 @@ Open **Administration → System health**. The page refreshes while visible. Use
 
 | Panel | How to read it |
 | --- | --- |
-| Resources | CPU and memory describe the host. Network traffic covers the API. |
+| Resources | Compare CPU, RAM, traffic and individual GPUs. With multiple Lightrays hosts, use **All hosts** to select a single host. |
 | Disk usage | Multiple directories can share one disk. Check free space before starting a large job. |
 | Services | Review database, Redis, search and configured download integrations. An indexer with no search or RSS sample in the past 24 hours can appear as **Unknown**. |
+
+The API and Lightrays can run on the same machine. They then see the same host CPU and RAM. Network rates cover each service's network namespace. Avoid adding readings from shared hosts or interfaces.
+
+CPU and traffic need two samples after a restart. Missing readings leave gaps. If a runner reports **GPU data only**, update that Lightrays instance for CPU, RAM and network counters. A host that misses a sample stays visible. Check its connection and credentials under [Lightrays](lightrays.md).
 
 For a current session, open [Active Sessions](dashboard.md#active-playbacks). For an individual download, open [Downloads](downloaders.md#monitoring-the-download-queue). **Parties** lists shared video sessions and participants. **Devices** lists registered clients.
 

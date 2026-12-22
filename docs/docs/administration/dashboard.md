@@ -16,6 +16,12 @@ The dashboard combines direct playback, direct streams, transcodes and games. Us
 
 For shared games, the last reporting device supplies the measurements. Samples expire after 15 seconds and disappear on disconnect. An empty value can mean no client has reported recently. Viewing these metrics gives no access to the game screen.
 
+## System usage
+
+The dashboard shows the latest sample even when nobody is playing anything. Each [Lightrays host](lightrays.md) has its own CPU, memory, network and GPU readings. Each GPU shows its load and video memory separately. Streamarr also reports the API host and its network traffic.
+
+Choose **History** to [compare hosts](monitoring.md#system-health). When a game or transcode has a known host, its name appears in **Active playbacks**. The CPU and RAM in the expanded game details belong to the game container.
+
 ## Active downloads
 
 This panel contains active transfers ordered by progress. Open [Downloads](downloaders.md#monitoring-the-download-queue) to see queued or paused transfers and speed controls. An empty dashboard panel does not imply an empty queue.
@@ -26,6 +32,6 @@ Compare the library total with the number of items that have files. For music th
 
 Expand **Analyze disk usage** for the storage breakdown. Library, download and transcode directories can share a filesystem. Avoid adding their free-space readings together. A warning here is a reason to check [System health](monitoring.md) and [storage maintenance](maintenance.md) before starting more downloads.
 
-## System information
+## Configuration
 
-Use the links to inspect indexers, downloaders and library configuration. If data appears stale, select **Refresh** and check **Tasks** for a failed or delayed scan.
+Use the links to inspect indexers, downloaders and [Lightrays hosts](lightrays.md). Open a library from the media catalog to change its settings. If data appears stale, select **Refresh** and check **Tasks** for a failed or delayed scan.

@@ -5,11 +5,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from streamarr.modules.admin.routes import admin_playbacks as api
+from streamarr.modules.admin.services import admin_playbacks
+from streamarr.modules.admin.services.admin_playbacks import playback_ref
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.transcoding.schemas.transcoding import TranscodingSessionRead
-from streamarr.modules.admin.services import admin_playbacks
-from streamarr.modules.admin.services.admin_playbacks import playback_ref
 
 from .test_sessions_api import _make_session
 
@@ -60,13 +60,26 @@ async def test_admin_only(client, user_headers):
 async def test_unified_active_only(
     client, admin_headers, live, db_session, monkeypatch
 ):
+    from streamarr.modules.admin.services import system_monitor
+
+    point = {
+        "hosts": [{"id": "default", "name": "Games"}, {"id": "other", "name": "Video"}]
+    }
+    monkeypatch.setattr(system_monitor, "latest_point", AsyncMock(return_value=point))
     live.games.extend(
         [
-            {"user_id": live.owner, "session_id": "g", "devices": 2, "title": "Test"},
+            {
+                "user_id": live.owner,
+                "session_id": "g",
+                "devices": 2,
+                "title": "Test",
+                "runner_id": "default",
+            },
             {"user_id": live.owner, "session_id": "parked", "devices": 0},
         ]
     )
     trans = TranscodingSessionRead.from_session(_make_session(live.owner))
+    trans.runner_id = "other"
     live.sessions.extend(
         [
             trans,
@@ -100,6 +113,12 @@ async def test_unified_active_only(
         active_only=True, auto_cleanup=False
     )
     assert data["active_count"] == 3
+    assert "resources" not in data
+    assert {s["kind"]: s.get("runner_name") for s in data["sessions"]} == {
+        "game": "Games",
+        "transcode": "Video",
+        "direct": None,
+    }
     assert sorted(s["kind"] for s in data["sessions"]) == [
         "direct",
         "game",

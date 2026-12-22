@@ -12,6 +12,7 @@ fn gpu_percent(output: &str) -> Option<u8> {
 pub(super) struct GpuSample {
     #[serde(skip)]
     render: Option<String>,
+    id: String,
     name: String,
     busy: Option<u8>,
     used: Option<u64>,
@@ -34,6 +35,7 @@ fn parse_gpu_samples(text: &str, devices: &[Gpu]) -> Vec<GpuSample> {
             let name = fields.next()?.to_owned();
             Some(GpuSample {
                 render: card.render.clone(),
+                id: card.id.clone(),
                 name,
                 busy,
                 used,
@@ -55,6 +57,7 @@ fn drm_samples(root: &std::path::Path, devices: &[Gpu]) -> Vec<GpuSample> {
             let read = |key| std::fs::read_to_string(path.join(key)).unwrap_or_default();
             Some(GpuSample {
                 render: g.render.clone(),
+                id: g.id.clone(),
                 name: g.name.clone(),
                 busy: gpu_percent(&read("gpu_busy_percent")),
                 used: read("mem_info_vram_used").trim().parse().ok(),
@@ -98,6 +101,19 @@ pub(super) async fn gpu_samples() -> Vec<GpuSample> {
         .map(|r| parse_gpu_samples(&String::from_utf8_lossy(&r.stdout), &cards))
         .unwrap_or_default();
         value.extend(samples);
+        // A missing NVML reading is not a measurement of 0% or a removed GPU.
+        for card in cards.iter().filter(|c| c.nvidia_uuid.is_some()) {
+            if !value.iter().any(|sample| sample.id == card.id) {
+                value.push(GpuSample {
+                    render: card.render.clone(),
+                    id: card.id.clone(),
+                    name: card.name.clone(),
+                    busy: None,
+                    used: None,
+                    total: card.memory.and_then(|mib| mib.checked_mul(1_048_576)),
+                });
+            }
+        }
     }
     *cache = Some((Instant::now(), value.clone()));
     value
@@ -140,6 +156,9 @@ fn gpu_memory_and_load_are_separate_for_each_card() {
     let response = serde_json::to_string(&rows).unwrap();
     assert!(!response.contains("renderD") && !response.contains("GPU-"));
     assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, allowed[1].id);
+    assert_eq!(rows[1].id, allowed[0].id);
+    assert_ne!(rows[0].id, rows[1].id);
     assert_eq!(rows[0].busy, Some(74));
     assert_eq!(rows[0].used, Some(512 * 1024 * 1024));
     assert_eq!(rows[1].busy, None);

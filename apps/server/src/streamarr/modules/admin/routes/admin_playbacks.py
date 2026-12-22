@@ -18,7 +18,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
-from streamarr.modules.admin.services.system_monitor import playback_resources
+from streamarr.modules.admin.services.system_monitor import label_playback_hosts
 from streamarr.modules.devices.schemas.device import DeviceCommandCreate
 from streamarr.modules.devices.services import commands
 from streamarr.modules.gaming.services import session_control
@@ -79,11 +79,11 @@ async def active_playbacks(
                 }
             )
     rows.sort(key=lambda row: row.get("duration_seconds") or 0, reverse=True)
+    await label_playback_hosts(rows)
     return {
         "sessions": rows,
         "active_count": len(rows),
         "unavailable": unavailable,
-        "resources": await playback_resources() if rows else None,
     }
 
 

@@ -262,9 +262,15 @@ async def homepage_smoke(
 
 
 @router.get("/monitor")
-async def system_monitor(db: DatabaseSession,current_user: CurrentSuperuser):
+async def system_monitor(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    response: Response,
+    latest: bool = False,
+):
     """Check current services and read recent metrics without triggering a scan."""
     from streamarr.infrastructure.observability.sampler import _sampler_interval
     from streamarr.modules.admin.services.system_monitor import monitor_snapshot
 
-    return await monitor_snapshot(db,_sampler_interval())
+    response.headers["Cache-Control"] = "private, no-store"
+    return await monitor_snapshot(db, _sampler_interval(), latest=latest)

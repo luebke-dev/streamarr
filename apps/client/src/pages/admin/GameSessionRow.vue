@@ -12,6 +12,7 @@
           </span>
           {{ game.user_name || game.user_id }} ·
           {{ game.devices ? tr('gameDevices') + ' ' + game.devices : tr('parked') }}
+          <template v-if="game.runner_name"> · {{ game.runner_name }}</template>
         </q-item-label>
         <q-item-label v-if="summary" caption class="text-grey-4">{{ summary }}</q-item-label>
       </q-item-section>
@@ -40,9 +41,6 @@
         }}<template v-if="resources.mem_limit">
           / {{ formatFileSize(resources.mem_limit) }}</template
         ></span
-      >
-      <span v-if="resources?.gpu_percent != null"
-        >{{ tr('hostGpu') }} {{ resources.gpu_percent }} %</span
       >
       <span v-if="failed" class="text-warning">{{ tr('resourcesUnavailable') }}</span>
       <q-spinner v-else-if="!resources" />

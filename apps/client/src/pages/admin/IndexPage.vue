@@ -51,11 +51,18 @@
           </div>
           <ActivePlaybackList
             :rows="sessions"
-            :resources="data.sessions?.resources"
             :unavailable="data.sessions?.unavailable"
             :limit="5"
             @refresh="refresh"
           />
+        </section>
+
+        <section class="admin-card" aria-labelledby="system-load">
+          <div class="panel-head">
+            <h2 id="system-load">{{ tr('systemLoad') }}</h2>
+            <router-link to="/admin/monitor">{{ tr('history') }}</router-link>
+          </div>
+          <SystemResources :snapshot="data.resources" :failed="errors.resources" />
         </section>
 
         <section class="admin-card">
@@ -184,19 +191,22 @@
         <section class="admin-card">
           <div class="panel-head">
             <h2>{{ tr('systemInfo') }}</h2>
-            <router-link to="/admin/monitor">{{ t('adminMenu.monitor') }}</router-link>
             <router-link to="/admin/settings">{{ t('adminMenu.settings') }}</router-link>
           </div>
           <router-link
             class="entry"
             v-for="item in system"
-            :key="item.key"
+            :key="item.path"
             :to="'/admin/' + item.path"
           >
             <span class="copy">{{ tr(item.label) }}</span
-            ><b>{{ number(data.summary?.[item.key]) }}</b
+            ><b>{{ number(item.count) }}</b
             ><q-icon class="muted" name="mdi-chevron-right" />
           </router-link>
+          <div class="entry">
+            <span class="copy">{{ tr('libraries') }}</span>
+            <b>{{ number(data.summary?.libraries) }}</b>
+          </div>
         </section>
       </aside>
     </div>
@@ -210,6 +220,7 @@ import { getStorageOverview } from 'src/services/acquisitionAdminService'
 import { formatFileSize, formatSpeed, formatTime } from 'src/composables/useMediaFormatters'
 import { downloadEta, downloadStatusIcon, isKnownStatus } from './downloadStatus'
 import ActivePlaybackList from './ActivePlaybackList.vue'
+import SystemResources from './SystemResources.vue'
 import { useDashboard } from './useDashboard'
 
 const { t, locale } = useI18n()
@@ -232,6 +243,7 @@ const sourceLabels = {
   queue: 'activeDownloads',
   online: 'activeUsers',
   sessions: 'activeStreams',
+  resources: 'systemLoad',
 }
 const sessions = computed(() => data.sessions?.sessions || [])
 const metrics = computed(() => [
@@ -251,11 +263,15 @@ const metrics = computed(() => [
     value: data.sessions?.sessions?.length,
   },
 ])
-const system = [
-  { key: 'indexers', label: 'activeIndexers', path: 'indexers' },
-  { key: 'downloaders', label: 'configured', path: 'downloaders' },
-  { key: 'libraries', label: 'libraries', path: 'setup' },
-]
+const system = computed(() => [
+  { count: data.summary?.indexers, label: 'activeIndexers', path: 'indexers' },
+  { count: data.summary?.downloaders, label: 'configured', path: 'downloaders' },
+  {
+    count: data.resources?.history?.at(-1)?.hosts?.length,
+    label: 'runnerCount',
+    path: 'lightrays',
+  },
+])
 const storage = ref(null)
 const loadingStorage = ref(false)
 async function loadStorage() {
