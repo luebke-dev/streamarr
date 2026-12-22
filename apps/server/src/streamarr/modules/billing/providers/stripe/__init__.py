@@ -17,10 +17,6 @@ from streamarr.modules.billing.providers.base import PaymentProviderPlugin
 
 logger = logging.getLogger(__name__)
 
-# Webhook events this plugin has already processed, keyed by event id with a
-# TTL so Stripe can't deliver the same event twice and double-credit an account.
-_WEBHOOK_IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60  # 24h, matches Stripe's retry window
-
 
 async def _stripe_call(func, /, *args, **kwargs):
     """Run a blocking synchronous Stripe SDK call in a worker thread.
@@ -33,16 +29,14 @@ async def _stripe_call(func, /, *args, **kwargs):
 
 
 def _validate_checkout_url(url: str | None, field: str) -> str | None:
-    """Reject ``javascript:`` / data URLs and schemes other than http(s)."""
+    """Require HTTPS for browser checkout redirects."""
     if url is None:
         return None
     if not isinstance(url, str):
         raise ValueError(f"{field} must be a string")
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"{field} must be an http(s) URL: {url!r}")
-    if not parsed.netloc:
-        raise ValueError(f"{field} must include a host: {url!r}")
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+        raise ValueError(f"{field} must be an HTTPS URL without embedded credentials")
     return url
 
 
@@ -69,6 +63,7 @@ class Stripe(PaymentProviderPlugin):
             webhook_secret: Stripe webhook signing secret
         """
         self.secret_key = secret_key
+        self.live_mode = secret_key.startswith(("sk_live_", "rk_live_"))
         self.publishable_key = publishable_key
         self.webhook_secret = webhook_secret
         stripe.api_key = secret_key
@@ -86,33 +81,16 @@ class Stripe(PaymentProviderPlugin):
         pass
 
     async def create_customer(
-        self,
-        email: str,
-        name: str | None = None,
-        metadata: dict[str, str] | None = None,
-    ) -> dict[str, Any]:
-        """
-        Create a new Stripe customer.
-
-        Args:
-            email: Customer email
-            name: Customer name
-            metadata: Additional metadata
-
-        Returns:
-            dict: Customer information including ID
-        """
+        self, *, email: str | None, metadata: dict[str, str], idempotency_key: str
+    ) -> str:
+        """Create a dedicated customer. An email address can never select one."""
         customer = await _stripe_call(
             stripe.Customer.create,
-            email=email,
-            name=name,
-            metadata=metadata or {},
+            **({"email": email} if email else {}),
+            metadata=metadata,
+            idempotency_key=idempotency_key,
         )
-        return {
-            "id": customer.id,
-            "email": customer.email,
-            "name": customer.name,
-        }
+        return customer.id
 
     async def create_product_and_price(
         self,
@@ -214,65 +192,22 @@ class Stripe(PaymentProviderPlugin):
         }
 
     async def create_subscription(
-        self,
-        user_email: str,
-        price_id: str,
+        self, *, customer_id: str, price_id: str, reference: str,
         payment_method_id: str | None = None,
-        customer_id: str | None = None,
-        metadata: dict[str, str] | None = None,
     ) -> Any:
-        """
-        Create a new subscription for a user.
-
-        Args:
-            user_email: User's email address
-            price_id: Stripe price ID
-            payment_method_id: Stripe payment method ID
-            customer_id: Existing Stripe customer ID
-            metadata: Additional metadata
-
-        Returns:
-            Stripe subscription object
-        """
-        # Get or create customer
-        if not customer_id:
-            customers = await _stripe_call(
-                stripe.Customer.list, email=user_email, limit=1
-            )
-            if customers.data:
-                customer_id = customers.data[0].id
-            else:
-                customer = await _stripe_call(
-                    stripe.Customer.create, email=user_email
-                )
-                customer_id = customer.id
-
-        # Attach payment method if provided
-        if payment_method_id:
-            await _stripe_call(
-                stripe.PaymentMethod.attach,
-                payment_method_id,
-                customer=customer_id,
-            )
-            await _stripe_call(
-                stripe.Customer.modify,
-                customer_id,
-                invoice_settings={"default_payment_method": payment_method_id},
-            )
-
-        # Create subscription
-        subscription = await _stripe_call(
+        """Bill a known customer and replay a single immutable checkout."""
+        if not customer_id or not reference or not price_id:
+            raise ValueError("Missing subscription details")
+        return await _stripe_call(
             stripe.Subscription.create,
             customer=customer_id,
             items=[{"price": price_id}],
             payment_behavior="default_incomplete",
             payment_settings={"save_default_payment_method": "on_subscription"},
-            expand=["latest_invoice.payment_intent"],
-            metadata=metadata or {},
+            metadata={"streamarr_subscription": reference},
+            idempotency_key=f"streamarr-subscription-{reference}",
+            **({"default_payment_method": payment_method_id} if payment_method_id else {}),
         )
-
-        logger.info("Created Stripe subscription %s", subscription.id)
-        return subscription
 
     async def cancel_subscription(
         self,
@@ -364,132 +299,13 @@ class Stripe(PaymentProviderPlugin):
                 self.webhook_secret,
             )
         except stripe.SignatureVerificationError as e:
-            logger.error("Webhook signature verification failed: %s", e)
-            raise ValueError("Invalid signature")
+            raise ValueError("Invalid signature") from e
 
-        # Replay protection: Stripe retries failed deliveries with the same
-        # event ``id``. We only *read* the processed-marker here and refuse
-        # events that were already handled successfully; the marker is written
-        # by :meth:`mark_event_processed` *after* the handler commits (see the
-        # webhook router). Marking on receipt would permanently drop an event
-        # whose handler later raised (DB hiccup, deploy restart), because the
-        # Stripe retry would then be rejected as a duplicate before it is ever
-        # applied.
-        event_id = event.get("id") if isinstance(event, dict) else getattr(event, "id", None)
-        if event_id:
-            try:
-                from streamarr.infrastructure.cache.redis_client import get_redis
-
-                redis = await get_redis()
-                key = f"streamarr:stripe_event:{event_id}"
-                if await redis.get(key):
-                    logger.warning(
-                        "Refusing replayed Stripe webhook event id=%s", event_id,
-                    )
-                    raise ValueError("Duplicate webhook event")
-            except ValueError:
-                raise
-            except Exception as e:
-                # Redis down → fail open on idempotency (accept the event) but
-                # warn so ops notices. Signature is still verified above.
-                logger.warning(
-                    "Webhook idempotency check unavailable (%s); accepting event %s",
-                    e, event_id,
-                )
-
+        if hasattr(event, "to_dict_recursive"):
+            event = event.to_dict_recursive()
+        if event.get("livemode") != self.live_mode or not event.get("id"):
+            raise ValueError("Invalid event mode or ID")
         return event
-
-    async def mark_event_processed(self, event_id: str | None) -> None:
-        """Record a webhook event id as successfully processed.
-
-        Called by the webhook router only after the handler has committed its
-        state change, so a transient handler failure leaves the event eligible
-        for Stripe's retry. Best-effort: if Redis is unavailable we skip the
-        marker (the DB-level idempotency guards still prevent double writes).
-        """
-        if not event_id:
-            return
-        try:
-            from streamarr.infrastructure.cache.redis_client import get_redis
-
-            redis = await get_redis()
-            key = f"streamarr:stripe_event:{event_id}"
-            await redis.set(
-                key, "1", nx=True, ex=_WEBHOOK_IDEMPOTENCY_TTL_SECONDS,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to record Stripe webhook idempotency marker for %s: %s",
-                event_id, e,
-            )
-
-    async def handle_webhook(
-        self,
-        event_type: str,
-        payload: dict[str, Any],
-        **kwargs,
-    ) -> bool:
-        """
-        Handle webhook events from Stripe.
-
-        Args:
-            event_type: The type of webhook event
-            payload: The webhook payload
-            **kwargs: Additional parameters
-
-        Returns:
-            bool: True if webhook was processed successfully
-        """
-        handlers = {
-            "invoice.payment_succeeded": self._handle_payment_succeeded,
-            "invoice.payment_failed": self._handle_payment_failed,
-            "customer.subscription.updated": self._handle_subscription_updated,
-            "customer.subscription.deleted": self._handle_subscription_deleted,
-        }
-
-        handler = handlers.get(event_type)
-        if handler:
-            return await handler(payload, **kwargs)
-
-        logger.debug("Unhandled webhook event type: %s", event_type)
-        return True
-
-    async def _handle_payment_succeeded(
-        self,
-        invoice: dict[str, Any],
-        **kwargs,
-    ) -> bool:
-        """Handle successful payment webhook."""
-        logger.info("Payment succeeded for invoice %s", invoice.get('id'))
-        # Return payment data for service layer to process
-        return True
-
-    async def _handle_payment_failed(
-        self,
-        invoice: dict[str, Any],
-        **kwargs,
-    ) -> bool:
-        """Handle failed payment webhook."""
-        logger.warning("Payment failed for invoice %s", invoice.get('id'))
-        return True
-
-    async def _handle_subscription_updated(
-        self,
-        subscription: dict[str, Any],
-        **kwargs,
-    ) -> bool:
-        """Handle subscription updated webhook."""
-        logger.info("Subscription updated: %s", subscription.get('id'))
-        return True
-
-    async def _handle_subscription_deleted(
-        self,
-        subscription: dict[str, Any],
-        **kwargs,
-    ) -> bool:
-        """Handle subscription deleted webhook."""
-        logger.info("Subscription deleted: %s", subscription.get('id'))
-        return True
 
     async def get_customer(self, customer_id: str) -> dict[str, Any]:
         """
@@ -580,34 +396,6 @@ class Stripe(PaymentProviderPlugin):
             }
             for pm in payment_methods.data
         ]
-
-    async def get_or_create_customer(
-        self,
-        email: str,
-        name: str | None = None,
-        metadata: dict[str, str] | None = None,
-    ) -> str:
-        """
-        Look up a Stripe customer by email, creating one if none exists.
-
-        Args:
-            email: Customer email
-            name: Optional customer name (used only when creating)
-            metadata: Optional metadata (used only when creating)
-
-        Returns:
-            str: Stripe customer ID
-        """
-        existing = await _stripe_call(stripe.Customer.list, email=email, limit=1)
-        if existing.data:
-            return existing.data[0].id
-        customer = await _stripe_call(
-            stripe.Customer.create,
-            email=email,
-            name=name,
-            metadata=metadata or {},
-        )
-        return customer.id
 
     async def create_setup_intent(
         self,

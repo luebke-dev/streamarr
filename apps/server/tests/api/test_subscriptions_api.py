@@ -550,6 +550,8 @@ class TestSubscribeWithPayment:
         mock_subscription.customer = "cus_test123"
 
         mock_payment_service = AsyncMock()
+        mock_payment_service.customer_for_user.return_value = mock_subscription.customer
+        mock_payment_service.owns_method.return_value = True
         mock_payment_service.create_subscription = AsyncMock(
             return_value=mock_subscription
         )
@@ -882,6 +884,30 @@ class TestStripeWebhookWithPayment:
                     headers=self._SIG_HEADERS,
                 )
             assert resp.status_code == 400
+        finally:
+            app.dependency_overrides.pop(get_payment_service, None)
+
+    async def test_early_webhook_is_retryable(self, client: AsyncClient):
+        from streamarr.api.dependencies import get_payment_service
+        from streamarr.modules.billing.services.payment import SubscriptionNotReady
+        from streamarr.runtime.api import app
+
+        service = AsyncMock()
+        service.provider.verify_webhook_signature.return_value = {
+            "id": "evt_early", "type": "invoice.payment_succeeded",
+            "data": {"object": {"subscription": "sub_pending"}},
+        }
+        service.handle_payment_succeeded.side_effect = SubscriptionNotReady
+        app.dependency_overrides[get_payment_service] = lambda: service
+        try:
+            with patch.object(settings.payment, "stripe_webhook_secret", "whsec_test"):
+                response = await client.post(
+                    "/api/subscriptions/webhooks/stripe", json={}, headers=self._SIG_HEADERS
+                )
+            assert response.status_code == 503
+            service.handle_payment_succeeded.assert_awaited_once_with(
+                {"subscription": "sub_pending"}, event_id="evt_early"
+            )
         finally:
             app.dependency_overrides.pop(get_payment_service, None)
 

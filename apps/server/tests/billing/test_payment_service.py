@@ -15,7 +15,7 @@ from streamarr.modules.billing.models.subscription import (
     UserSubscription,
 )
 from streamarr.modules.users.models.user import User
-from streamarr.modules.billing.services.payment import PaymentService
+from streamarr.modules.billing.services.payment import PaymentService, SubscriptionNotReady
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +88,7 @@ class TestProviderDelegation:
         self, service: PaymentService, provider: MockPaymentProvider
     ):
         result = await service.create_subscription(
-            user_email="user@example.com", price_id="price_1"
+            customer_id="cus_owned", price_id="price_1", reference="op_1"
         )
         assert result["id"] == "sub_provider_1"
         provider.create_subscription.assert_awaited_once()
@@ -145,7 +145,8 @@ class TestWebhookHandlers:
     async def test_handle_payment_succeeded_unknown_subscription(
         self, service: PaymentService
     ):
-        await service.handle_payment_succeeded({"subscription": "sub_unknown"})
+        with pytest.raises(SubscriptionNotReady):
+            await service.handle_payment_succeeded({"subscription": "sub_unknown"})
 
     @pytest.mark.asyncio
     async def test_handle_payment_failed(
@@ -241,4 +242,5 @@ class TestWebhookHandlers:
 
     @pytest.mark.asyncio
     async def test_handle_subscription_deleted_unknown(self, service: PaymentService):
-        await service.handle_subscription_deleted({"id": "sub_unknown"})
+        with pytest.raises(SubscriptionNotReady):
+            await service.handle_subscription_deleted({"id": "sub_unknown"})

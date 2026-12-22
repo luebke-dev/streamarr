@@ -26,8 +26,27 @@ class PaymentProviderPlugin(ABC):
     async def get_subscription_status(self, subscription_id: str) -> dict[str, Any]:
         pass
 
+    live_mode: bool
+
     @abstractmethod
-    async def handle_webhook(
-        self, event_type: str, payload: dict[str, Any], **kwargs
-    ) -> bool:
-        pass
+    def get_name(self) -> str: ...
+
+    @abstractmethod
+    async def create_customer(
+        self, *, email: str | None, metadata: dict[str, str], idempotency_key: str
+    ) -> str: ...
+
+    @abstractmethod
+    async def create_subscription(
+        self,
+        *,
+        customer_id: str,
+        price_id: str,
+        reference: str,
+        payment_method_id: str | None = None,
+    ) -> Any: ...
+
+    @abstractmethod
+    async def verify_webhook_signature(
+        self, payload: bytes, signature: str
+    ) -> dict[str, Any]: ...

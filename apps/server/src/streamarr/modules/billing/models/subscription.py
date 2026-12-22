@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, ForeignKey, func, text, types
+from sqlalchemy import JSON, ForeignKey, UniqueConstraint, func, text, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
@@ -75,6 +75,29 @@ class SubscriptionStatus(StrEnum):
     FAILED = "failed"
 
 
+class BillingCustomer(Base):
+    """Only locally created customers confer access to provider data."""
+
+    __tablename__ = "billing_customer"
+    __table_args__ = (
+        UniqueConstraint("provider", "live", "customer_id", name="uq_billing_customer_external"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user.guid", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(types.String(48), primary_key=True)
+    live: Mapped[bool] = mapped_column(primary_key=True)
+    customer_id: Mapped[str] = mapped_column(types.String(255))
+
+
+class BillingReceipt(Base):
+    """Delivery IDs only. Never persist full signed payloads."""
+
+    __tablename__ = "billing_receipt"
+
+    event_id: Mapped[str] = mapped_column(types.String(255), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class UserSubscription(Base):
     """User subscriptions to packages"""
 
@@ -109,6 +132,9 @@ class UserSubscription(Base):
     # Stripe integration
     stripe_subscription_id: Mapped[str | None] = mapped_column(unique=True)
     stripe_customer_id: Mapped[str | None] = mapped_column()
+
+    checkout: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    last_provider_change: Mapped[int | None] = mapped_column(types.BigInteger)
 
     # Current usage tracking
     current_sessions: Mapped[int] = mapped_column(default=0)

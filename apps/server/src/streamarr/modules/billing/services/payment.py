@@ -14,14 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.modules.billing.models.subscription import (
+    BillingCustomer,
+    BillingReceipt,
     PaymentHistory,
     SubscriptionStatus,
     UserSubscription,
 )
 from streamarr.modules.billing.providers.base import PaymentProviderPlugin
 from streamarr.modules.users.models.group import UserGroupLink
+from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+class SubscriptionNotReady(Exception):
+    """The provider webhook preceded the local subscription binding."""
 
 
 class PaymentService:
@@ -80,29 +87,12 @@ class PaymentService:
         )
 
     async def create_subscription(
-        self,
-        user_email: str,
-        price_id: str,
+        self, *, customer_id: str, price_id: str, reference: str,
         payment_method_id: str | None = None,
-        customer_id: str | None = None,
     ) -> Any:
-        """
-        Create a new subscription for a user.
-
-        Args:
-            user_email: User's email address
-            price_id: Price ID from payment provider
-            payment_method_id: Payment method ID
-            customer_id: Existing customer ID
-
-        Returns:
-            Subscription object from payment provider
-        """
         return await self.provider.create_subscription(
-            user_email=user_email,
-            price_id=price_id,
-            payment_method_id=payment_method_id,
-            customer_id=customer_id,
+            customer_id=customer_id, price_id=price_id,
+            reference=reference, payment_method_id=payment_method_id,
         )
 
     async def cancel_subscription(
@@ -144,16 +134,35 @@ class PaymentService:
     # Stripe.js / Elements support
     # ------------------------------------------------------------------
 
-    async def get_or_create_customer(
-        self,
-        email: str,
-        name: str | None = None,
-        metadata: dict[str, str] | None = None,
-    ) -> str:
-        """Look up the Stripe customer for ``email`` or create one."""
-        return await self.provider.get_or_create_customer(
-            email=email, name=name, metadata=metadata,
+    async def customer_for_user(self, user: User, *, create: bool = False) -> str | None:
+        """A contact address and a legacy subscription are not proof of ownership."""
+        provider = self.provider.get_name().casefold()
+        live = self.provider.live_mode
+        if create:
+            await self.db.execute(select(User.guid).where(User.guid == user.guid).with_for_update())
+        binding = await self.db.get(BillingCustomer, (user.guid, provider, live))
+        if binding:
+            return binding.customer_id
+        if not create:
+            return None
+        identifier = await self.provider.create_customer(
+            email=user.email if user.email_verified else None,
+            metadata={"user_id": str(user.guid)},
+            idempotency_key=f"streamarr-customer-{provider}-{int(live)}-{user.guid}",
         )
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError("Invalid customer response")
+        self.db.add(BillingCustomer(
+            user_id=user.guid, provider=provider, live=live, customer_id=identifier
+        ))
+        await self.db.commit()
+        return identifier
+
+    async def owns_method(self, customer_id: str | None, method_id: str) -> bool:
+        if not customer_id:
+            return False
+        methods = await self.list_payment_methods(customer_id)
+        return any(method["id"] == method_id for method in methods)
 
     async def create_setup_intent(
         self,
@@ -225,154 +234,103 @@ class PaymentService:
                 )
             )
 
-    async def handle_payment_succeeded(
-        self,
-        event_data: dict[str, Any],
-    ) -> None:
-        """
-        Handle successful payment webhook.
-
-        Args:
-            event_data: Payment event data from provider
-        """
-        subscription_id = event_data.get("subscription")
+    async def _lock_event(
+        self, subscription_id: str | None, data: dict, event_id: str | None,
+        changed_at: int | None = None,
+    ) -> UserSubscription | None:
         if not subscription_id:
-            logger.warning("No subscription ID in payment succeeded event")
-            return
-
-        # Find user subscription (eager-load package for group_id)
-        result = await self.db.execute(
+            return None  # An invoice unrelated to a subscription.
+        subscription = await self.db.scalar(
             select(UserSubscription)
-            .options(selectinload(UserSubscription.package))
             .where(UserSubscription.stripe_subscription_id == subscription_id)
+            .options(selectinload(UserSubscription.package))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        user_subscription = result.scalar_one_or_none()
-
-        if not user_subscription:
-            logger.warning("No subscription found for provider subscription %s", subscription_id)
-            return
-
-        if user_subscription.status != SubscriptionStatus.CANCELLED:
-            user_subscription.status = SubscriptionStatus.ACTIVE
-            period_end = self._invoice_period_end(event_data)
-            if period_end is not None:
-                user_subscription.expires_at = datetime.fromtimestamp(period_end, tz=UTC)
-            await self._grant_group_link(user_subscription)
-
-        # Idempotency guard: Stripe may re-deliver invoice.payment_succeeded
-        # (and the Redis webhook dedupe fails open when Redis is down). A missing
-        # payment_intent means the unique constraint on stripe_payment_intent_id
-        # can't catch the duplicate (NULLs are distinct), so guard on the invoice
-        # id explicitly and skip the second insert to avoid inflating revenue.
-        invoice_id = event_data.get("id")
-        if invoice_id is not None:
-            existing = await self.db.execute(
-                select(PaymentHistory).where(
-                    PaymentHistory.stripe_invoice_id == invoice_id,
-                    PaymentHistory.status == "succeeded",
-                )
-            )
-            if existing.scalar_one_or_none() is not None:
-                logger.info(
-                    "Invoice %s already recorded as succeeded; skipping duplicate",
-                    invoice_id,
-                )
-                # Persist the idempotent subscription/group updates made above.
+        if not subscription:
+            raise SubscriptionNotReady
+        if data.get("customer") and data["customer"] != subscription.stripe_customer_id:
+            raise ValueError("Wrong customer for subscription")
+        if event_id:
+            if await self.db.get(BillingReceipt, event_id):
+                return None
+            self.db.add(BillingReceipt(event_id=event_id))
+        if changed_at:
+            if (subscription.last_provider_change or 0) > changed_at:
                 await self.db.commit()
-                return
+                return None
+            subscription.last_provider_change = changed_at
+        return subscription
 
-        # Create payment history record
-        payment_history = PaymentHistory(
-            user_id=user_subscription.user_id,
-            subscription_id=user_subscription.guid,
-            stripe_payment_intent_id=event_data.get("payment_intent"),
-            amount_cents=event_data.get("amount_paid", 0),
-            currency=event_data.get("currency", "usd"),
-            status="succeeded",
-            stripe_invoice_id=event_data.get("id"),
-        )
-
-        self.db.add(payment_history)
-        await self.db.commit()
-
-        logger.info("Payment succeeded for subscription %s", user_subscription.guid)
+    async def handle_payment_succeeded(
+        self, event_data: dict[str, Any], *, event_id: str | None = None
+    ) -> None:
+        await self._record_invoice(event_data, event_id, succeeded=True)
 
     async def handle_payment_failed(
-        self,
-        event_data: dict[str, Any],
+        self, event_data: dict[str, Any], *, event_id: str | None = None
     ) -> None:
-        """
-        Handle failed payment webhook.
+        await self._record_invoice(event_data, event_id, succeeded=False)
 
-        Args:
-            event_data: Payment event data from provider
-        """
-        subscription_id = event_data.get("subscription")
-        if not subscription_id:
-            logger.warning("No subscription ID in payment failed event")
+    async def _record_invoice(
+        self, data: dict[str, Any], event_id: str | None, *, succeeded: bool
+    ) -> None:
+        details = (data.get("parent") or {}).get("subscription_details") or {}
+        ref = data.get("subscription") or details.get("subscription")
+        sub = await self._lock_event(ref, data, event_id)
+        if sub is None:
             return
-
-        # Find user subscription
-        result = await self.db.execute(
-            select(UserSubscription).where(
-                UserSubscription.stripe_subscription_id == subscription_id
+        invoice = data.get("id")
+        intent = data.get("payment_intent")
+        existing = await self._payment_record(sub, invoice, intent)
+        if existing and existing.status == "succeeded":
+            await self.db.commit()
+            return
+        if sub.status not in (SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED):
+            await self._apply_invoice_status(sub, data, succeeded)
+        if existing is None:
+            existing = PaymentHistory(
+                user_id=sub.user_id, subscription_id=sub.guid,
+                stripe_payment_intent_id=intent, stripe_invoice_id=invoice,
             )
-        )
-        user_subscription = result.scalar_one_or_none()
-
-        if not user_subscription:
-            logger.warning("No subscription found for provider subscription %s", subscription_id)
-            return
-
-        # Update subscription status
-        user_subscription.status = SubscriptionStatus.FAILED
-
-        # Create payment history record
-        payment_history = PaymentHistory(
-            user_id=user_subscription.user_id,
-            subscription_id=user_subscription.guid,
-            stripe_payment_intent_id=event_data.get("payment_intent"),
-            amount_cents=event_data.get("amount_due", 0),
-            currency=event_data.get("currency", "usd"),
-            status="failed",
-            stripe_invoice_id=event_data.get("id"),
-        )
-
-        self.db.add(payment_history)
+            self.db.add(existing)
+        existing.status = "succeeded" if succeeded else "failed"
+        existing.amount_cents = data.get("amount_paid" if succeeded else "amount_due", 0)
+        existing.currency = data.get("currency", "usd")
         await self.db.commit()
 
-        logger.warning("Payment failed for subscription %s", user_subscription.guid)
+    async def _payment_record(self, sub, invoice, intent):
+        if not invoice and not intent:
+            return None
+        match = (PaymentHistory.stripe_invoice_id == invoice if invoice
+                 else PaymentHistory.stripe_payment_intent_id == intent)
+        return await self.db.scalar(select(PaymentHistory).where(
+            PaymentHistory.subscription_id == sub.guid, match
+        ).order_by((PaymentHistory.status == "succeeded").desc()).limit(1))
+
+    async def _apply_invoice_status(self, sub, data, succeeded):
+        period = self._invoice_period_end(data)
+        if period and sub.expires_at:
+            end = sub.expires_at
+            if (end if end.tzinfo else end.replace(tzinfo=UTC)).timestamp() > period:
+                return
+        if not succeeded:
+            sub.status = SubscriptionStatus.FAILED
+            return
+        sub.status = SubscriptionStatus.ACTIVE
+        if period is not None:
+            sub.expires_at = datetime.fromtimestamp(period, tz=UTC)
+        await self._grant_group_link(sub)
 
     async def handle_subscription_updated(
-        self,
-        event_data: dict[str, Any],
+        self, event_data: dict[str, Any], *, event_id: str | None = None,
+        changed_at: int | None = None,
     ) -> None:
-        """
-        Handle subscription updated webhook.
-
-        Args:
-            event_data: Subscription event data from provider
-        """
-        provider_subscription_id = event_data.get("id")
-        if not provider_subscription_id:
-            logger.warning("No subscription ID in subscription updated event")
+        user_subscription = await self._lock_event(event_data.get("id"), event_data, event_id, changed_at)
+        if user_subscription is None:
             return
-
-        # Find user subscription (eager-load package for group_id)
-        result = await self.db.execute(
-            select(UserSubscription)
-            .options(selectinload(UserSubscription.package))
-            .where(
-                UserSubscription.stripe_subscription_id == provider_subscription_id
-            )
-        )
-        user_subscription = result.scalar_one_or_none()
-
-        if not user_subscription:
-            logger.warning(
-                "No subscription found for provider subscription %s",
-                provider_subscription_id,
-            )
+        if user_subscription.status == SubscriptionStatus.CANCELLED:
+            await self.db.commit()
             return
 
         # Update subscription details
@@ -425,37 +383,12 @@ class PaymentService:
         )
 
     async def handle_subscription_deleted(
-        self,
-        event_data: dict[str, Any],
+        self, event_data: dict[str, Any], *, event_id: str | None = None,
+        changed_at: int | None = None,
     ) -> None:
-        """
-        Handle subscription deleted webhook.
-
-        Args:
-            event_data: Subscription event data from provider
-        """
-        provider_subscription_id = event_data.get("id")
-        if not provider_subscription_id:
-            logger.warning("No subscription ID in subscription deleted event")
+        user_subscription = await self._lock_event(event_data.get("id"), event_data, event_id, changed_at)
+        if user_subscription is None:
             return
-
-        # Find user subscription (eager-load package for group_id)
-        result = await self.db.execute(
-            select(UserSubscription)
-            .options(selectinload(UserSubscription.package))
-            .where(
-                UserSubscription.stripe_subscription_id == provider_subscription_id
-            )
-        )
-        user_subscription = result.scalar_one_or_none()
-
-        if not user_subscription:
-            logger.warning(
-                "No subscription found for provider subscription %s",
-                provider_subscription_id,
-            )
-            return
-
         # Update subscription status
         user_subscription.status = SubscriptionStatus.CANCELLED
         user_subscription.cancelled_at = datetime.now(UTC)

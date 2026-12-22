@@ -1646,7 +1646,10 @@ class TestPaymentWebhookUnpaid:
 
         provider = AsyncMock()
         svc = PaymentService(db=db_session, payment_provider=provider)
-        await svc.handle_subscription_updated({"id": "sub_unknown_xyz"})
+        from streamarr.modules.billing.services.payment import SubscriptionNotReady
+
+        with pytest.raises(SubscriptionNotReady):
+            await svc.handle_subscription_updated({"id": "sub_unknown_xyz"})
 
 
 async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, downloader, download_record):

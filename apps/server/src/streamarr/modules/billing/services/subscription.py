@@ -1,5 +1,6 @@
 """Subscription service for managing subscription packages, user subscriptions, sessions, and payments."""
 
+import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -15,8 +16,14 @@ from streamarr.modules.billing.models.subscription import (
     UserSession,
     UserSubscription,
 )
+from streamarr.modules.billing.services.payment import PaymentService
+from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+class CheckoutConflict(ValueError):
+    """A pending operation cannot be replayed with different inputs."""
 
 
 class SubscriptionService:
@@ -183,6 +190,7 @@ class SubscriptionService:
         package_id: UUID,
         stripe_subscription_id: str | None = None,
         stripe_customer_id: str | None = None,
+        checkout: dict | None = None,
     ) -> UserSubscription:
         """Create a new user subscription.
 
@@ -204,12 +212,74 @@ class SubscriptionService:
             expires_at=now,
             stripe_subscription_id=stripe_subscription_id,
             stripe_customer_id=stripe_customer_id,
+            checkout=checkout,
         )
         self.db.add(subscription)
         await self.db.commit()
         await self.db.refresh(subscription)
         logger.info("Created subscription user_id=%s package_id=%s id=%s", user_id, package_id, subscription.guid)
         return subscription
+
+    async def _reserve_checkout(
+        self, user_id: UUID, package: SubscriptionPackage, customer_id: str, details: dict
+    ) -> UserSubscription:
+        await self.db.execute(select(User.guid).where(User.guid == user_id).with_for_update())
+        if await self.get_user_active_subscription(user_id):
+            raise CheckoutConflict("User already has an active subscription")
+        pending = await self.db.scalar(
+            select(UserSubscription)
+            .where(UserSubscription.user_id == user_id, UserSubscription.status == SubscriptionStatus.PENDING)
+            .order_by(UserSubscription.created_at.desc())
+            .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if pending is None:
+            return await self.create_subscription(
+                user_id, package.guid, stripe_customer_id=customer_id, checkout=details
+            )
+        if (pending.package_id, pending.stripe_customer_id, pending.checkout) != (
+            package.guid, customer_id, details
+        ):
+            raise CheckoutConflict("Another subscription is pending")
+        if not pending.stripe_subscription_id:
+            # Stripe can forget idempotency keys after 24 hours. An ambiguous
+            # checkout older than that requires reconciliation, never a new POST.
+            created = pending.created_at
+            if (created if created.tzinfo else created.replace(tzinfo=UTC)) < datetime.now(UTC) - timedelta(hours=23):
+                raise CheckoutConflict("Pending subscription requires reconciliation")
+        return pending
+
+    async def checkout(
+        self, payment: PaymentService, user: User, package: SubscriptionPackage, method: str | None,
+    ) -> UserSubscription:
+        if not package.stripe_price_id:
+            raise CheckoutConflict("Subscription package has no payment price")
+        customer = await payment.customer_for_user(user, create=not method)
+        if not customer or (method and not await payment.owns_method(customer, method)):
+            raise CheckoutConflict("Payment method not found")
+        details = {
+            "price": package.stripe_price_id,
+            "method": hashlib.sha256(method.encode()).hexdigest() if method else None,
+        }
+        local = await self._reserve_checkout(user.guid, package, customer, details)
+        # Reacquire after the reservation commit. A simultaneous click may have
+        # finished this checkout; its result must be returned without charging.
+        await self.db.refresh(local, with_for_update=True)
+        if local.stripe_subscription_id:
+            return local
+        if local.status != SubscriptionStatus.PENDING:
+            raise CheckoutConflict("Checkout is no longer pending")
+        remote = await payment.create_subscription(
+            customer_id=customer, price_id=package.stripe_price_id,
+            payment_method_id=method, reference=str(local.guid),
+        )
+        if remote.customer != customer or not remote.id:
+            raise ValueError("Incorrect payment provider subscription")
+        local.stripe_subscription_id = remote.id
+        await self.db.commit()
+        await self.db.refresh(local)
+        return local
 
     async def get_user_subscription(
         self, subscription_id: UUID

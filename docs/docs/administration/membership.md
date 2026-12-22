@@ -31,6 +31,14 @@ The subscription feature switch and the payment provider configuration are separ
 
 The Streamarr callback is `/api/subscriptions/webhooks/stripe` on the public HTTPS server. The payment integration handles invoice payment success and failure and subscription changes. Keep test and live credentials separate. The API reads payment configuration at startup. Verify with a test configuration before offering plans to users.
 
+### Customer access and delivery
+
+Streamarr links each Stripe customer to a local user ID and keeps test and live customers separate. Changing an email address cannot transfer saved cards or invoices. Existing subscriptions retain their provider references. A legacy customer found by email alone grants no access to billing data. Users may need to add their payment method again.
+
+If checkout loses its response, retry with the same package and payment method. Streamarr reuses the pending operation. After 23 hours, reconcile an unresolved request against the Stripe dashboard before attempting another charge. The provider subscription includes the local subscription ID in `streamarr_subscription`.
+
+A signed notification can reach the server before Stripe returns the subscription ID. The endpoint returns HTTP 503 in this case. Stripe can retry delivery. The server records the event ID in the transaction that updates the subscription. Check webhook deliveries if access stays pending.
+
 ## Vouchers
 
 Open **Vouchers → Create Code**. Choose a package, **Duration (days)** and maximum **Uses**. **Valid until** controls the deadline for redemption. It is separate from the membership duration. Leave **Custom code** empty for a generated code. **Note** is for administrators.

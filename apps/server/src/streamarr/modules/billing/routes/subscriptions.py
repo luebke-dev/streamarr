@@ -33,7 +33,11 @@ from streamarr.modules.billing.schemas.subscription import (
     UserSubscriptionResponse,
     UserSubscriptionWithUsage,
 )
-from streamarr.modules.billing.services.subscription import SubscriptionService
+from streamarr.modules.billing.services.payment import SubscriptionNotReady
+from streamarr.modules.billing.services.subscription import (
+    CheckoutConflict,
+    SubscriptionService,
+)
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
@@ -107,7 +111,7 @@ async def create_subscription_package(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to create subscription package: %s", e)
+        logger.error("Failed to create subscription package (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to create subscription package",
@@ -198,7 +202,7 @@ async def update_subscription_package(
         return SubscriptionPackageResponse.model_validate(updated_package)
 
     except Exception as e:
-        logger.error("Failed to update subscription package: %s", e)
+        logger.error("Failed to update subscription package (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to update subscription package",
@@ -265,25 +269,14 @@ async def create_user_subscription(
         )
 
     try:
-        # Create subscription via payment provider
-        stripe_subscription = await payment_service.create_subscription(
-            user_email=current_user.email,
-            price_id=package.stripe_price_id,
-            payment_method_id=subscription_data.payment_method_id,
+        subscription = await service.checkout(
+            payment_service, current_user, package, subscription_data.payment_method_id
         )
-
-        # Create subscription in database (PENDING until payment confirmed)
-        subscription = await service.create_subscription(
-            user_id=current_user.guid,
-            package_id=subscription_data.package_id,
-            stripe_subscription_id=stripe_subscription.id,
-            stripe_customer_id=stripe_subscription.customer,
-        )
-
         return UserSubscriptionResponse.model_validate(subscription)
-
+    except CheckoutConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as e:
-        logger.error("Failed to create subscription: %s", e)
+        logger.error("Failed to create subscription (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to create subscription",
@@ -372,7 +365,7 @@ async def cancel_my_subscription(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to cancel subscription: %s", e)
+        logger.error("Failed to cancel subscription (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to cancel subscription",
@@ -601,7 +594,7 @@ async def handle_stripe_webhook(
             payload, signature
         )
     except ValueError as e:
-        logger.warning("Stripe webhook verification failed: %s", e)
+        logger.warning("Stripe webhook verification failed (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Webhook signature verification failed",
@@ -610,30 +603,34 @@ async def handle_stripe_webhook(
     event_type = event.get("type")
     event_data = event.get("data", {}).get("object", {})
     event_id = event.get("id")
-
     try:
         if event_type == "invoice.payment_succeeded":
-            await payment_service.handle_payment_succeeded(event_data)
+            await payment_service.handle_payment_succeeded(
+                event_data, event_id=event_id
+            )
         elif event_type == "invoice.payment_failed":
-            await payment_service.handle_payment_failed(event_data)
+            await payment_service.handle_payment_failed(event_data, event_id=event_id)
         elif event_type == "customer.subscription.updated":
-            await payment_service.handle_subscription_updated(event_data)
+            await payment_service.handle_subscription_updated(
+                event_data, event_id=event_id, changed_at=event.get("created")
+            )
         elif event_type == "customer.subscription.deleted":
-            await payment_service.handle_subscription_deleted(event_data)
-
-    except Exception as e:
-        # Do NOT record the idempotency marker: returning 400 makes Stripe retry
-        # the event, and the retry must be allowed to re-run the handler.
-        logger.error("Webhook processing failed: %s", e)
+            await payment_service.handle_subscription_deleted(
+                event_data, event_id=event_id, changed_at=event.get("created")
+            )
+    except SubscriptionNotReady as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Webhook processing failed",
-        )
-
-    # Handler committed successfully — only now mark the event processed so a
-    # Stripe retry of this same event id is treated as a duplicate.
-    await payment_service.provider.mark_event_processed(event_id)
-
+            status_code=503, detail="Subscription binding pending"
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail="Webhook processing failed"
+        ) from exc
+    except Exception as exc:
+        logger.error("Webhook processing failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="Webhook processing failed"
+        ) from exc
     return {"status": "success"}
 
 
@@ -661,7 +658,7 @@ async def extend_subscription(
         return UserSubscriptionResponse.model_validate(subscription)
 
     except Exception as e:
-        logger.error("Failed to extend subscription: %s", e)
+        logger.error("Failed to extend subscription (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to extend subscription",
@@ -706,17 +703,15 @@ async def create_setup_intent(
         )
 
     try:
-        customer_id = await payment_service.get_or_create_customer(
-            email=current_user.email,
-            name=current_user.preferred_username,
-            metadata={"user_id": str(current_user.guid)},
-        )
+        customer_id = await payment_service.customer_for_user(current_user, create=True)
+        if not customer_id:
+            raise ValueError("Missing customer binding")
         intent = await payment_service.create_setup_intent(
             customer_id=customer_id,
             metadata={"user_id": str(current_user.guid)},
         )
     except Exception as e:
-        logger.error("Failed to create setup intent: %s", e)
+        logger.error("Failed to create setup intent (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to create setup intent",
@@ -744,14 +739,12 @@ async def list_payment_methods(
         )
 
     try:
-        customer_id = await payment_service.get_or_create_customer(
-            email=current_user.email,
-            name=current_user.preferred_username,
-            metadata={"user_id": str(current_user.guid)},
-        )
+        customer_id = await payment_service.customer_for_user(current_user)
+        if not customer_id:
+            return []
         methods = await payment_service.list_payment_methods(customer_id)
     except Exception as e:
-        logger.error("Failed to list payment methods: %s", e)
+        logger.error("Failed to list payment methods (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to list payment methods",
@@ -783,13 +776,10 @@ async def delete_payment_method(
     try:
         # Authorisation: make sure the payment method belongs to *this* user
         # by checking it appears in their customer's list.
-        customer_id = await payment_service.get_or_create_customer(
-            email=current_user.email,
-            name=current_user.preferred_username,
-            metadata={"user_id": str(current_user.guid)},
-        )
-        owned = await payment_service.list_payment_methods(customer_id)
-        if not any(m["id"] == payment_method_id for m in owned):
+        customer_id = await payment_service.customer_for_user(current_user)
+        if not customer_id or not await payment_service.owns_method(
+            customer_id, payment_method_id
+        ):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Payment method not found",
@@ -798,7 +788,7 @@ async def delete_payment_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to detach payment method %s: %s", payment_method_id, e)
+        logger.error("Failed to detach payment method (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to detach payment method",
@@ -822,13 +812,10 @@ async def set_default_payment_method(
         )
 
     try:
-        customer_id = await payment_service.get_or_create_customer(
-            email=current_user.email,
-            name=current_user.preferred_username,
-            metadata={"user_id": str(current_user.guid)},
-        )
-        owned = await payment_service.list_payment_methods(customer_id)
-        if not any(m["id"] == payment_method_id for m in owned):
+        customer_id = await payment_service.customer_for_user(current_user)
+        if not customer_id or not await payment_service.owns_method(
+            customer_id, payment_method_id
+        ):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Payment method not found",
@@ -840,9 +827,7 @@ async def set_default_payment_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(
-            "Failed to set default payment method %s: %s", payment_method_id, e
-        )
+        logger.error("Failed to set default payment method (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to set default payment method",
@@ -866,14 +851,12 @@ async def list_my_invoices(
         )
 
     try:
-        customer_id = await payment_service.get_or_create_customer(
-            email=current_user.email,
-            name=current_user.preferred_username,
-            metadata={"user_id": str(current_user.guid)},
-        )
+        customer_id = await payment_service.customer_for_user(current_user)
+        if not customer_id:
+            return []
         invoices = await payment_service.list_invoices(customer_id, limit=limit)
     except Exception as e:
-        logger.error("Failed to list invoices: %s", e)
+        logger.error("Failed to list invoices (%s)", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to list invoices",
