@@ -15,6 +15,8 @@ use workload::{ContainerConfig, ContainerSession, ContainerStats};
 use crate::config::{RuntimeBackend, ServerConfig};
 use std::sync::Arc;
 
+mod game_network;
+
 pub(crate) enum Connection {
     Docker(bollard::Docker),
     Kubernetes(kube::Client),
@@ -50,6 +52,9 @@ pub trait Runtime: Send + Sync {
     /// Block until the workload exits and return its exit code. Returns
     /// `137` (SIGKILL) when the runtime can't determine an exit code.
     async fn wait_for_exit(&self, name: &str) -> i64;
+
+    /// Address assigned by the runtime to this session's RetroArch receiver.
+    async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr>;
 
     /// Append the tail of the workload's logs to the lightrays log
     /// stream. No-op when the runtime exposes log dumps as opt-in only.

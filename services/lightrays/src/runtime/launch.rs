@@ -20,7 +20,7 @@ pub type JsonError = (StatusCode, Json<serde_json::Value>);
 
 /// A single sanctioned, admin-gated bind mount for the generic `gow-app`
 /// runtime profile. Exposes a host directory (e.g. a Wine game folder) inside
-/// the privileged streaming container. This is deliberately a distinct,
+/// the trusted streaming service. This is deliberately a distinct,
 /// structured type — NOT the deprecated raw `mounts: Vec<String>` field, which
 /// is still rejected outright by [`reject_raw_docker_fields`]. Every field is
 /// re-validated server-side against the deployment mount allowlist
@@ -516,7 +516,7 @@ pub fn build_container_config(
             &HashMap::new(),
             &[],
         ))),
-        // Generic, GOW-agnostic profile: same privileged base + streaming
+        // Generic, GOW-agnostic profile: same session isolation and streaming
         // contract as gow-steam, but additionally merges the sanctioned
         // `app_env` (e.g. a Steam AppID) into the container env and appends the
         // strictly-validated sanctioned bind mounts.
@@ -591,7 +591,6 @@ fn build_gow_container_config(
         // Standard binds are added by `build_volume_binds`; the sanctioned
         // app_mounts (empty for gow-steam) are appended after them there.
         mounts: app_mount_binds.to_vec(),
-        base_create_json: gow_base_create_json(),
         app_id: launch.app_id.clone(),
         owner_sub: owner_sub.to_string(),
     }
@@ -611,31 +610,6 @@ fn env_set(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 /// Remove any entry with the given key from an ordered env list.
 fn env_remove(env: &mut Vec<(String, String)>, key: &str) {
     env.retain(|(k, _)| k != key);
-}
-
-fn gow_base_create_json() -> String {
-    // Isolation-hardened GOW HostConfig (see S-H2 / S-H3):
-    //  * IpcMode is intentionally omitted so each session gets a private
-    //    IPC namespace (override with LIGHTRAYS_IPC_MODE=host if a future
-    //    GOW feature needs the host IPC).
-    //  * DeviceCgroupRules allow /dev/uinput (major 10, minor 223) so GOW
-    //    can create virtual input devices, but NOT the physical host input
-    //    devices (major 13). Major 244 is kept for GOW's uhid/hidraw path.
-    serde_json::json!({
-        "HostConfig": {
-            "CapAdd": [
-                "SYS_ADMIN",
-                "SYS_NICE",
-                "SYS_PTRACE",
-                "NET_RAW",
-                "MKNOD",
-                "NET_ADMIN"
-            ],
-            "SecurityOpt": ["seccomp=unconfined", "apparmor=unconfined"],
-            "DeviceCgroupRules": ["c 10:223 rmw", "c 244:* rmw"]
-        }
-    })
-    .to_string()
 }
 
 /// Build the ICE servers array for the browser RTCPeerConnection.

@@ -20,6 +20,8 @@ for gaming in false true; do
     exit 1
   fi
   if [[ $gaming == true ]]; then
+    grep -q 'name: LIGHTRAYS_K8S_NODE_NAME' <<<"$manifest"
+    grep -q 'protocol: UDP, port: 55400' <<<"$manifest"
     grep -q 'name: streamarr-lightrays-session-runner' <<<"$manifest"
   elif grep -q 'session-runner' <<<"$manifest"; then
     echo "Unexpected game permissions in a media-only release" >&2

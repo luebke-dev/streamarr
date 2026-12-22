@@ -231,19 +231,12 @@ services:
       # node" otherwise. So card nodes are exposed by default for the Docker
       # GOW path. (The renderD-only hardening only fits non-gamescope workloads.)
       - LIGHTRAYS_ALLOW_CARD_NODES=${LIGHTRAYS_ALLOW_CARD_NODES:-true}
-      # Steam/gamescope rely on host System-V/POSIX shared memory; with private
-      # IPC Steam starts and then exits cleanly (~15s). Host IPC matches the
-      # original GOW model and is required for the Steam profile. (The private-
-      # IPC hardening only fits non-Steam/non-gamescope workloads.)
-      - LIGHTRAYS_IPC_MODE=${LIGHTRAYS_IPC_MODE:-host}
       # Host-path prefixes an admin-gated app_mounts bind may expose inside a
       # game container (e.g. a downloaded Wine game dir). Empty = feature off
       # (fail-closed). Comma-separated absolute host paths.
       - LIGHTRAYS_ALLOWED_MOUNT_PREFIXES=${LIGHTRAYS_ALLOWED_MOUNT_PREFIXES:-}
-      # Network session containers join. Unset = lightrays detects its own
-      # compose network; browser controllers need UDP to reach the game
-      # container (RetroArch remote gamepad), so both ends must share one.
-      - LIGHTRAYS_SESSION_NETWORK=${LIGHTRAYS_SESSION_NETWORK:-}
+      # RetroArch receives UDP only on a separate internal bridge.
+      - LIGHTRAYS_RETRO_NETWORK=${COMPOSE_PROJECT_NAME:-streamarr}-retro
       - LIGHTRAYS_HOST_XDG_RUNTIME_DIR=${LIGHTRAYS_HOST_XDG_RUNTIME_DIR}
       - LIGHTRAYS_HOST_STATE_DIR=${LIGHTRAYS_HOST_STATE_DIR}
       - LIGHTRAYS_DOCKER_SOCKET=/var/run/docker.sock
@@ -270,6 +263,7 @@ services:
     ports:
       - "${LIGHTRAYS_PORT:-8009}:8080"
       - "8099:8081"
+    networks: [default, retro]
 
   # ---------------------------------------------------------------------------
   # Torrent downloader
@@ -412,6 +406,13 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+
+networks:
+  retro:
+    name: ${COMPOSE_PROJECT_NAME:-streamarr}-retro
+    internal: true
+    labels:
+      io.streamarr.lightrays.retro: "true"
 
 volumes:
   torrent-state:

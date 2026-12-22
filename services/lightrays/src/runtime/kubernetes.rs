@@ -5,9 +5,8 @@
 //! dedicated namespace, and each session spawns one session Pod. There
 //! is no host Docker socket; the cluster API is the boundary.
 //!
-//! The session Pod still needs SYS_ADMIN inside its own filesystem (the
-//! gow entrypoint performs internal bind mounts), but Lightrays' own pod
-//! does not — see the Helm chart's `lightrays.securityContext`.
+//! Keep untrusted session workloads separate from the runner's credentials.
+//! Images must work without in-container mounts or host administration.
 
 use crate::config::ServerConfig;
 use crate::runtime::workload::{
@@ -27,19 +26,22 @@ use kube::Client;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// Capabilities the gow container image needs to bind-mount inside its
-/// own tree. Mirrors the docker base_create_json HostConfig.CapAdd.
-const SESSION_CAPABILITIES: &[&str] = &[
-    "SYS_ADMIN",
-    "SYS_NICE",
-    "SYS_PTRACE",
-    "NET_RAW",
-    "MKNOD",
-    "NET_ADMIN",
-];
-
-/// GOW creates virtual devices via uinput. It never needs physical inputs.
-const HOST_UINPUT_PATH: &str = "/dev/uinput";
+fn session_security() -> SecurityContext {
+    SecurityContext {
+        allow_privilege_escalation: Some(false),
+        privileged: Some(false),
+        run_as_non_root: Some(true),
+        capabilities: Some(Capabilities {
+            drop: Some(vec!["ALL".into()]),
+            ..Default::default()
+        }),
+        seccomp_profile: Some(k8s_openapi::api::core::v1::SeccompProfile {
+            type_: "RuntimeDefault".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
 
 #[derive(Clone)]
 pub struct KubernetesRunner {
@@ -103,6 +105,7 @@ impl KubernetesRunner {
             self.host_state_dir, owner_key, app_key
         );
         let container_xdg = "/tmp/sockets";
+        let session_dir = super::sockets::session_socket_dir(&self.host_xdg, &session.session_id);
 
         let env: Vec<EnvVar> = build_container_env(app, session, container_xdg)
             .into_iter()
@@ -122,7 +125,7 @@ impl KubernetesRunner {
             Volume {
                 name: "wayland".into(),
                 host_path: Some(HostPathVolumeSource {
-                    path: self.host_xdg.clone(),
+                    path: session_dir.clone(),
                     type_: Some("Directory".into()),
                 }),
                 ..Default::default()
@@ -132,16 +135,6 @@ impl KubernetesRunner {
                 host_path: Some(HostPathVolumeSource {
                     path: host_app_state.clone(),
                     type_: Some("DirectoryOrCreate".into()),
-                }),
-                ..Default::default()
-            },
-            // uinput lets GOW create its own virtual input devices without
-            // exposing the host's physical /dev/input (S-H3).
-            Volume {
-                name: "uinput".into(),
-                host_path: Some(HostPathVolumeSource {
-                    path: HOST_UINPUT_PATH.into(),
-                    type_: Some("CharDevice".into()),
                 }),
                 ..Default::default()
             },
@@ -158,12 +151,41 @@ impl KubernetesRunner {
                 mount_path: "/home/retro".into(),
                 ..Default::default()
             },
-            VolumeMount {
-                name: "uinput".into(),
-                mount_path: HOST_UINPUT_PATH.into(),
-                ..Default::default()
-            },
         ];
+
+        // Only pass nodes provisioned by this runner for the current player.
+        for (index, node) in session.pad_devices.iter().enumerate() {
+            let name = format!("pad-{index}");
+            volumes.push(Volume {
+                name: name.clone(),
+                host_path: Some(HostPathVolumeSource {
+                    path: node.clone(),
+                    type_: Some("CharDevice".into()),
+                }),
+                ..Default::default()
+            });
+            volume_mounts.push(VolumeMount {
+                name,
+                mount_path: node.clone(),
+                ..Default::default()
+            });
+        }
+        if !session.pad_devices.is_empty() {
+            volumes.push(Volume {
+                name: "udev".into(),
+                host_path: Some(HostPathVolumeSource {
+                    path: format!("{session_dir}/udev"),
+                    type_: Some("Directory".into()),
+                }),
+                ..Default::default()
+            });
+            volume_mounts.push(VolumeMount {
+                name: "udev".into(),
+                mount_path: "/run/udev".into(),
+                read_only: Some(true),
+                ..Default::default()
+            });
+        }
 
         if let Some(device) = app.gpu.as_ref().and_then(|g| g.render.clone()) {
             volumes.push(Volume {
@@ -181,14 +203,7 @@ impl KubernetesRunner {
             });
         }
 
-        let security_context = SecurityContext {
-            capabilities: Some(Capabilities {
-                add: Some(SESSION_CAPABILITIES.iter().map(|s| s.to_string()).collect()),
-                drop: None,
-            }),
-            ..Default::default()
-        };
-
+        let security_context = session_security();
         let (memory, cpu, _) = crate::runtime::workload::session_limits(app.runner_limits);
         let mut limits = BTreeMap::new();
         use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
@@ -226,8 +241,11 @@ impl KubernetesRunner {
             },
             spec: Some(PodSpec {
                 containers: vec![container],
+                enable_service_links: Some(false),
+                automount_service_account_token: Some(false),
                 volumes: Some(volumes),
                 restart_policy: Some("Never".into()),
+                node_name: std::env::var("LIGHTRAYS_K8S_NODE_NAME").ok(),
                 node_selector: if self.node_selector.is_empty() {
                     None
                 } else {
@@ -298,6 +316,11 @@ impl Runtime for KubernetesRunner {
         self.wait_for_running(&name).await?;
         log::info!("Session pod Running: {}/{}", self.namespace, name);
         Ok(name)
+    }
+
+    async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
+        let ip = self.pods().get(name).await?.status.and_then(|s| s.pod_ip);
+        super::game_network::address(ip.as_deref())
     }
 
     async fn wait_for_exit(&self, name: &str) -> i64 {
@@ -401,6 +424,63 @@ fn parse_node_selector(raw: &str) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn game_pod_contains_only_session_sockets_and_its_own_input() {
+        let config = kube::Config::new("http://127.0.0.1:8001".parse().unwrap());
+        let runner = KubernetesRunner {
+            client: Client::try_from(config).unwrap(),
+            namespace: "games".into(),
+            node_selector: Default::default(),
+            host_xdg: "/state/runtime".into(),
+            host_state_dir: "/state/data".into(),
+        };
+        let app = ContainerConfig {
+            gpu: None,
+            runner_limits: Default::default(),
+            title: "Test".into(),
+            image: "local/test".into(),
+            env: vec![],
+            devices: vec![],
+            mounts: vec![],
+            app_id: None,
+            owner_sub: "tester".into(),
+        };
+        let session = ContainerSession {
+            pad_devices: vec!["/dev/input/event8".into()],
+            session_id: "one".into(),
+            width: 1280,
+            height: 720,
+            fps: 60,
+            wayland_display: None,
+            xdg_runtime_dir: "/tmp/xdg".into(),
+            audio_sink: None,
+        };
+        let spec = runner.build_pod(&app, &session).spec.unwrap();
+        assert_eq!(spec.automount_service_account_token, Some(false));
+        let paths: Vec<_> = spec
+            .volumes
+            .unwrap()
+            .into_iter()
+            .filter_map(|v| v.host_path.map(|p| p.path))
+            .collect();
+        assert!(paths
+            .iter()
+            .any(|path| path == "/state/runtime/sessions/one"));
+        assert!(paths.iter().any(|path| path == "/dev/input/event8"));
+        assert!(paths.iter().all(|path| !matches!(
+            path.as_str(),
+            "/dev/uinput" | "/state/runtime" | "/dev/input"
+        )));
+        let security = spec.containers[0].security_context.as_ref().unwrap();
+        assert_eq!(security.allow_privilege_escalation, Some(false));
+        assert_eq!(security.run_as_non_root, Some(true));
+        assert_eq!(
+            security.seccomp_profile.as_ref().unwrap().type_,
+            "RuntimeDefault"
+        );
+        assert!(security.capabilities.as_ref().unwrap().add.is_none());
+    }
 
     #[test]
     fn parses_json_node_selector() {

@@ -136,6 +136,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             {{- if $gaming }}
+            - name: LIGHTRAYS_K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: LIGHTRAYS_K8S_SESSION_NAMESPACE
               value: {{ .Values.lightrays.k8s.sessionNamespace | quote }}
             {{- with .Values.lightrays.k8s.sessionNodeSelector }}

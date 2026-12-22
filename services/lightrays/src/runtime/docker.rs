@@ -3,7 +3,7 @@
 //! Manages GOW (Games on Whales) application containers using the bollard
 //! Docker API.
 
-use super::sockets::SESSION_DIR;
+use super::sockets::session_socket_dir;
 use super::workload::{
     build_container_env, sanitize_title, session_limits, ContainerConfig, ContainerSession,
     ContainerStats,
@@ -17,8 +17,6 @@ use bollard::container::{
     StatsOptions, StopContainerOptions,
 };
 use bollard::image::CreateImageOptions;
-#[cfg(test)]
-use bollard::models::EndpointSettings;
 use bollard::models::{DeviceMapping, HostConfig};
 use bollard::Docker;
 use futures::StreamExt;
@@ -104,77 +102,6 @@ pub(crate) async fn inspect_self(
     Ok(docker.inspect_container(id, None).await?)
 }
 
-/// Docker network a session container should join, or `None` for Docker's
-/// default (`bridge`).
-///
-/// Remote-gamepad input (see [`crate::input::gamepad`]) is UDP from Lightrays to the
-/// game container, so the two have to share a network. Lightrays cannot reach
-/// a container on the plain `bridge` network from the compose network, so
-/// sessions are attached to Lightrays' own network instead.
-///
-/// Resolution order:
-/// 1. `LIGHTRAYS_SESSION_NETWORK`, an explicit override.
-/// 2. Auto-detection: inspect our own container (the hostname is the short
-///    container id under Docker) and reuse its network. This makes the
-///    default compose deployment work with no extra configuration.
-/// 3. `None`, meaning no network is pinned and Docker uses `bridge`.
-///
-/// Detection failure is not fatal: input simply will not arrive, which is the
-/// status quo for any deployment that does not use the remote gamepad.
-async fn session_network(docker: &Docker) -> Option<String> {
-    if let Ok(name) = std::env::var("LIGHTRAYS_SESSION_NETWORK") {
-        let name = name.trim().to_string();
-        if !name.is_empty() {
-            return Some(name);
-        }
-    }
-
-    match inspect_self(docker).await {
-        Ok(info) => {
-            let networks = info.network_settings.and_then(|ns| ns.networks);
-            let network = pick_session_network(networks.as_ref());
-            match network {
-                Some(ref n) => log::info!("Sessions will join Docker network '{n}'"),
-                None => log::warn!(
-                    "Could not determine a session network for this container; \
-                     remote gamepad input will not reach the game container. \
-                     Set LIGHTRAYS_SESSION_NETWORK to override."
-                ),
-            }
-            network
-        }
-        Err(e) => {
-            log::warn!(
-                "Could not inspect own container to detect the session \
-                 network ({e}); remote gamepad input may not arrive. \
-                 Set LIGHTRAYS_SESSION_NETWORK to override."
-            );
-            None
-        }
-    }
-}
-
-/// Choose which of the container's networks a session should join.
-///
-/// `host` and `none` are Docker's special modes and are not joinable from
-/// another container, so they are skipped. When several real networks exist
-/// the alphabetically first is used: the choice only has to be stable, and
-/// sorting keeps it deterministic across restarts instead of depending on
-/// HashMap iteration order.
-///
-/// Returns `None` when there is nothing usable, which leaves Docker's own
-/// default in place.
-fn pick_session_network(
-    networks: Option<&std::collections::HashMap<String, bollard::models::EndpointSettings>>,
-) -> Option<String> {
-    let mut names: Vec<&String> = networks?
-        .keys()
-        .filter(|n| n.as_str() != "host" && n.as_str() != "none")
-        .collect();
-    names.sort();
-    names.first().map(|n| (*n).clone())
-}
-
 impl DockerRunner {
     pub(super) fn new(docker: Docker) -> Self {
         Self { docker }
@@ -214,11 +141,7 @@ impl DockerRunner {
         // hard-links the shared compositor/pulse sockets into it beforehand.
         let host_xdg_base = std::env::var("LIGHTRAYS_HOST_XDG_RUNTIME_DIR")
             .unwrap_or_else(|_| session.xdg_runtime_dir.clone());
-        let host_xdg = format!(
-            "{}/{SESSION_DIR}/{}",
-            host_xdg_base.trim_end_matches('/'),
-            session.session_id
-        );
+        let host_xdg = session_socket_dir(&host_xdg_base, &session.session_id);
         let host_state_dir = std::env::var("LIGHTRAYS_HOST_STATE_DIR").unwrap_or_else(|_| {
             std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/etc/lightrays".to_string())
         });
@@ -277,23 +200,12 @@ impl DockerRunner {
             mappings.extend(session.pad_devices.iter().map(|p| format!("{p}:{p}:rw")));
         }
         let devices = build_device_mappings(&mappings, app.gpu.as_ref());
-        let (cap_add, security_opt, device_cgroup_rules, ipc_mode) =
-            parse_host_config_overrides(&app.base_create_json);
-
         log::debug!("Container '{}' binds: {:?}", container_name, binds);
         log::debug!(
             "Container '{}' devices: {} entries",
             container_name,
             devices.len()
         );
-        log::debug!(
-            "Container '{}' cap_add: {:?}, security_opt: {:?}",
-            container_name,
-            cap_add,
-            security_opt
-        );
-
-        // Ensure image is available
         self.ensure_image(&app.image).await?;
 
         // Serialize the check and start for private writable profiles.
@@ -343,15 +255,12 @@ impl DockerRunner {
         // leaves the field at Docker's default (unlimited).
         let (memory, nano_cpus, pids_limit) = session_limits(app.runner_limits);
 
-        // Attach the session container to the same Docker network Lightrays
-        // itself runs on, so the remote-gamepad UDP packets (see gamepad.rs)
-        // can reach RetroArch. The default `bridge` network is isolated from
-        // the compose network, so without this the game receives no input and
-        // every session looks frozen.
-        //
-        // Explicit override wins; otherwise detect our own network so a
-        // standard compose deployment needs no extra configuration.
-        let network_name = session_network(&self.docker).await;
+        let network = super::game_network::session_bridge(
+            &self.docker,
+            container_prefix(),
+            app.needs_remote_gamepad(),
+        )
+        .await?;
 
         // Create and start
         let host_config = HostConfig {
@@ -360,33 +269,17 @@ impl DockerRunner {
                 .as_ref()
                 .and_then(|g| g.request())
                 .map(|request| vec![request]),
-            network_mode: network_name.clone(),
+            network_mode: Some(network),
             binds: Some(binds),
             devices: if devices.is_empty() {
                 None
             } else {
                 Some(devices)
             },
-            cap_add: if cap_add.is_empty() {
-                None
-            } else {
-                Some(cap_add)
-            },
-            security_opt: if security_opt.is_empty() {
-                None
-            } else {
-                Some(security_opt)
-            },
-            device_cgroup_rules: if device_cgroup_rules.is_empty() {
-                None
-            } else {
-                Some(device_cgroup_rules)
-            },
             memory,
             nano_cpus,
             pids_limit,
-            ipc_mode,
-            ..Default::default()
+            ..game_sandbox()
         };
 
         let config = Config {
@@ -694,6 +587,15 @@ impl Runtime for DockerRunner {
         self.start_container(config, session).await
     }
 
+    async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
+        let session = self.docker.inspect_container(name, None).await?;
+        let endpoints = session
+            .network_settings
+            .and_then(|ns| ns.networks)
+            .unwrap_or_default();
+        super::game_network::address(endpoints.values().filter_map(|e| e.ip_address.as_deref()))
+    }
+
     async fn wait_for_exit(&self, name: &str) -> i64 {
         DockerRunner::wait_for_exit(self, name).await
     }
@@ -859,55 +761,18 @@ fn build_device_mappings(
     devices
 }
 
-/// Parse HostConfig overrides from base_create_json.
-/// Returns (cap_add, security_opt, device_cgroup_rules, ipc_mode).
-fn parse_host_config_overrides(
-    base_create_json: &str,
-) -> (Vec<String>, Vec<String>, Vec<String>, Option<String>) {
-    let mut cap_add = Vec::new();
-    let mut security_opt = Vec::new();
-    let mut device_cgroup_rules = Vec::new();
-    // S-H2: default to a private per-container IPC namespace. Only use host
-    // IPC when an operator explicitly opts in with LIGHTRAYS_IPC_MODE=host
-    // (or another value understood by Docker). `None` means private.
-    let mut ipc_mode = match std::env::var("LIGHTRAYS_IPC_MODE") {
-        Ok(v) if !v.trim().is_empty() && !v.eq_ignore_ascii_case("private") => {
-            Some(v.trim().to_string())
-        }
-        _ => None,
-    };
-
-    if !base_create_json.is_empty() {
-        if let Ok(bcj) = serde_json::from_str::<serde_json::Value>(base_create_json) {
-            if let Some(hc) = bcj.get("HostConfig") {
-                if let Some(caps) = hc.get("CapAdd").and_then(|v| v.as_array()) {
-                    cap_add = caps
-                        .iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect();
-                }
-                if let Some(secs) = hc.get("SecurityOpt").and_then(|v| v.as_array()) {
-                    security_opt = secs
-                        .iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect();
-                }
-                if let Some(rules) = hc.get("DeviceCgroupRules").and_then(|v| v.as_array()) {
-                    device_cgroup_rules = rules
-                        .iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect();
-                }
-                if let Some(ipc) = hc.get("IpcMode").and_then(|v| v.as_str()) {
-                    ipc_mode = Some(ipc.to_string());
-                }
-            }
-        } else {
-            log::warn!("Failed to parse base_create_json");
-        }
+/// The image may set up its own user and persistent home. Session input
+/// devices are mapped individually by the coordinator. Keep the engine's
+/// default seccomp and AppArmor profiles and a private shared-memory area.
+fn game_sandbox() -> HostConfig {
+    HostConfig {
+        privileged: Some(false),
+        cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
+        security_opt: Some(vec!["no-new-privileges".into()]),
+        ipc_mode: Some("private".into()),
+        shm_size: Some(1024 * 1024 * 1024),
+        ..Default::default()
     }
-
-    (cap_add, security_opt, device_cgroup_rules, ipc_mode)
 }
 
 fn parse_device_mapping(s: &str) -> Option<DeviceMapping> {
@@ -942,59 +807,14 @@ mod tests {
         assert_eq!(sanitize_title("User-1_Game.2"), "User-1_Game_2");
     }
 
-    fn networks(names: &[&str]) -> std::collections::HashMap<String, EndpointSettings> {
-        names
-            .iter()
-            .map(|n| {
-                (
-                    (*n).to_string(),
-                    EndpointSettings {
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect()
-    }
-
     #[test]
-    fn picks_the_joinable_network() {
-        let nets = networks(&["app_default"]);
-        assert_eq!(
-            pick_session_network(Some(&nets)).as_deref(),
-            Some("app_default")
-        );
-    }
-
-    #[test]
-    fn skips_host_and_none_networks() {
-        // `host` and `none` cannot be joined by another container, so a
-        // session must never be pointed at them.
-        let nets = networks(&["host", "none"]);
-        assert_eq!(pick_session_network(Some(&nets)), None);
-    }
-
-    #[test]
-    fn prefers_a_real_network_over_host_and_none() {
-        let nets = networks(&["host", "app_default", "none"]);
-        assert_eq!(
-            pick_session_network(Some(&nets)).as_deref(),
-            Some("app_default")
-        );
-    }
-
-    #[test]
-    fn multiple_networks_pick_deterministically() {
-        // Deterministic so a restart cannot silently move sessions to a
-        // different network.
-        let a = networks(&["zeta", "alpha", "mid"]);
-        let b = networks(&["mid", "zeta", "alpha"]);
-        assert_eq!(pick_session_network(Some(&a)).as_deref(), Some("alpha"));
-        assert_eq!(pick_session_network(Some(&b)).as_deref(), Some("alpha"));
-    }
-
-    #[test]
-    fn no_networks_yields_none() {
-        assert_eq!(pick_session_network(Some(&networks(&[]))), None);
-        assert_eq!(pick_session_network(None), None);
+    fn game_sessions_keep_engine_isolation_and_explicit_device_access() {
+        let sandbox = game_sandbox();
+        assert_eq!(sandbox.privileged, Some(false));
+        assert!(sandbox.cap_add.is_none());
+        assert!(sandbox.device_cgroup_rules.is_none());
+        assert!(sandbox.cap_drop.unwrap().contains(&"NET_RAW".to_string()));
+        assert_eq!(sandbox.security_opt.unwrap(), ["no-new-privileges"]);
+        assert_eq!(sandbox.ipc_mode.as_deref(), Some("private"));
     }
 }

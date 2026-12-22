@@ -25,9 +25,6 @@ services:
       - /run/user/1000/pulse:/run/user/1000/pulse
     devices:
       - /dev/dri:/dev/dri
-    cap_add:
-      - SYS_ADMIN
-      - NET_ADMIN
     ulimits:
       nofile:
         soft: 65536

@@ -13,6 +13,14 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and refresh its inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
 4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.
 
+## Session isolation
+
+Docker starts games on a dedicated bridge with container-to-container traffic disabled. Game sessions keep the default seccomp and AppArmor policies, a private IPC namespace and only the devices selected for the session. Use images that can start without mounting filesystems or administering the network. Test your Steam, Wine or custom launcher after an update. A driver or launcher that needs extra permissions can fail during initialization.
+
+The trusted Lightrays coordinator controls the Docker daemon. Run it on a separate host or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
+
+On Kubernetes the chart adds a policy for the session namespace. It allows input from the runner on UDP 55400, cluster DNS and public IPv4 destinations. Use a network plugin that enforces policies. Review your DNS pod labels and address ranges if they differ from the chart defaults.
+
 ## PC games and launch profiles
 
 Open **Administration → Game profiles**. Profiles are shared across hosts. Reuse an existing profile if it already supplies the launcher and storage you want. To add one, select **New game profile**. Give it a unique name, a kind, an image allowed by the server and a launch mode.
@@ -188,7 +196,7 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 ## Controllers
 
-Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Lightrays can send RetroPad input over the session network. Make sure the game container is reachable from Lightrays. In a custom Docker deployment with several networks, `LIGHTRAYS_SESSION_NETWORK` can select the session network.
+Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Lightrays sends RetroPad packets to the session IP assigned by the container runtime. Keep port 55400 private. The development stack has a separate internal bridge for RetroArch.
 
 Check the client settings under **Settings → Cloud Gaming → Controls → Controller**. Test the D-pad and analog sticks separately. See [desktop gamepads](../user-guide/desktop.md#gamepads) and [touch controls](../user-guide/games.md#controller-and-touch-input).
 

@@ -293,14 +293,12 @@ pub(super) async fn handle_launch(
 
         let mut pad_devices = Vec::new();
         if std::env::var("LIGHTRAYS_VIRTUAL_PAD").as_deref() == Ok("1")
-            && !container_config
-                .env
-                .iter()
-                .any(|e| e.starts_with("RETRO_ROM="))
+            && !container_config.needs_remote_gamepad()
         {
-            let dir = std::path::Path::new(&xdg_runtime)
-                .join("sessions")
-                .join(&session_id);
+            let dir = std::path::PathBuf::from(crate::runtime::sockets::session_socket_dir(
+                &xdg_runtime,
+                &session_id,
+            ));
             for _ in 0..launch.controllers {
                 let dir = dir.clone();
                 match tokio::task::spawn_blocking(move || {
@@ -338,17 +336,24 @@ pub(super) async fn handle_launch(
 
                 // All virtual pads use the user's deadzone. Only RetroArch
                 // also listens for remote gamepad packets over UDP.
-                let retro = container_config
-                    .env
-                    .iter()
-                    .any(|e| e.starts_with("RETRO_ROM="));
+                let receiver = if container_config.needs_remote_gamepad() {
+                    match runtime.gamepad_address(&name).await {
+                        Ok(ip) => Some(ip.to_string()),
+                        Err(e) => {
+                            log::warn!("No remote gamepad endpoint for session {name}: {e}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 let deadzone = container_config
                     .env
                     .iter()
                     .find_map(|e| e.strip_prefix("RETRO_ANALOG_DEADZONE="))
                     .and_then(|v| v.parse::<f64>().ok())
                     .unwrap_or(crate::stream::DEFAULT_GAMEPAD_DEADZONE);
-                stream.configure_gamepad(retro.then_some(name.as_str()), deadzone);
+                stream.configure_gamepad(receiver.as_deref(), deadzone);
 
                 container_name = Some(name);
             }

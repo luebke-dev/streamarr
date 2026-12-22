@@ -57,6 +57,6 @@ Use `lightrays.nodeSelector` to place the runner on the node with your GPU. For 
 
 ## Optional services
 
-- **Game streaming**. Enable `lightrays.gaming` for additional session Pods in `lightrays.k8s.sessionNamespace`. Review the [session permissions](templates/lightrays-rbac.yaml) and [host settings](values.yaml) before enabling it.
+- **Game streaming**. Enable `lightrays.gaming` for additional session Pods in `lightrays.k8s.sessionNamespace`. Game Pods run on the runner node with private sockets, a limited network policy and no API token. Review the [session permissions](templates/lightrays-rbac.yaml) and [host settings](values.yaml) before enabling it.
 - **Usenet**. Set `downloaders.usenet.enabled`, the image and `downloaders.usenet.existingSecret`. The [deployment](templates/usenet.yaml) imports provider variables such as `USENET_HOST`, `USENET_USERNAME` and `USENET_PASSWORD` from that Secret. Keep persistent queue state at `/data` and ensure the backend and worker can read completed downloads at `/downloads`.
 - **Ingress**. Check host, TLS Secret and WebSocket routing. Inspect [the template](templates/ingress.yaml) before enabling it. Public game access may also require [a relay](../../../docs/docs/getting-started/installation.md#your-own-turn-server).

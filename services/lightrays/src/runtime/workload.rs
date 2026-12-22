@@ -11,7 +11,6 @@ pub struct ContainerConfig {
     pub env: Vec<String>,
     pub devices: Vec<String>,
     pub mounts: Vec<String>,
-    pub base_create_json: String,
     /// Optional stable identifier used to derive per-app persistent state
     /// (`apps_state/<owner>/<app_id>`). Falls back to `sanitize_title(title)`
     /// when unset. Callers use this to scope state per user (e.g.
@@ -22,6 +21,12 @@ pub struct ContainerConfig {
     /// namespaced under this so user A can never mount user B's
     /// `/home/retro` by guessing an `app_id`/title (S-M1).
     pub owner_sub: String,
+}
+
+impl ContainerConfig {
+    pub fn needs_remote_gamepad(&self) -> bool {
+        self.env.iter().any(|entry| entry.starts_with("RETRO_ROM="))
+    }
 }
 
 /// Display, sound and input configuration shared by the game backends.
