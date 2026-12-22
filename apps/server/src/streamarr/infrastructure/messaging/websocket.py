@@ -21,6 +21,7 @@ from streamarr.infrastructure.observability.metrics import (
 from streamarr.shared.remote_control import (
     MAX_PLAY_MEDIA_TITLE,
     MAX_PLAY_QUEUE_ITEMS,
+    PLAYER_ACTIONS,
     DeviceSessionPlayCommand,
     DeviceSessionPlayQueueCreate,
     RemoteControlCommand,
@@ -805,6 +806,11 @@ class WebSocketManager:
         """Validate and normalize a remote-control command payload."""
         payload = payload or {}
 
+        if model := PLAYER_ACTIONS.get(command):
+            try:
+                return model.model_validate(payload).model_dump(mode="json", exclude_none=True)
+            except ValidationError as exc:
+                raise RemoteControlError("Invalid player options") from exc
         if command in {"play", "play_media"}:
             return self._play_payload(command, payload)
         if command == "play_command":

@@ -414,6 +414,8 @@ const {
   onSelectQuality: (level) => emit('select-quality', level),
 })
 
+defineExpose({ selectAudioTrack, selectSubtitle })
+
 // Computed
 const realCurrentTime = computed(() => {
   return transcodeStartPosition.value + streamPosition.value

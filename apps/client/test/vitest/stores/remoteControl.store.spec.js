@@ -491,6 +491,30 @@ describe('useRemoteControlStore', () => {
       expect(router.push).not.toHaveBeenCalled()
     })
 
+    it('joins an existing game only from a free client for the same account', async () => {
+      mockAuthStore.user = { guid: 'user-abc' }
+      const { router, handler } = registerBootHandler()
+      const command = {
+        command: 'play_game',
+        from_user_id: 'user-abc',
+        payload: { media_guid: video, session_id: 'active' },
+      }
+      router.currentRoute = { value: { path: '/library' } }
+      await handler({ ...command, from_user_id: 'different' })
+      mockMedia.inParty = true
+      await handler(command)
+      mockMedia.inParty = false
+      router.currentRoute.value = { path: '/play/already-open' }
+      await handler(command)
+      expect(router.push).not.toHaveBeenCalled()
+      router.currentRoute.value = { path: '/library' }
+      await handler(command)
+      expect(router.push).toHaveBeenCalledExactlyOnceWith({
+        path: '/play/' + video,
+        query: { type: 'game', session: 'active', mode: 'join' },
+      })
+    })
+
     it('accepts play commands from the same user and navigates to the player', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
       const store = useRemoteControlStore()

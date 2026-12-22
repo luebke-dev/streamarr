@@ -85,12 +85,26 @@ async def update(
     user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
+    return await update_case(
+        guid, body, db, user, permissions, own_only=not user.is_superuser
+    )
+
+
+async def update_case(
+    guid: UUID,
+    body: Update,
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+    *,
+    own_only: bool,
+):
     case = await db.scalar(select(MediaCase).filter_by(guid=guid).with_for_update())
-    if not case or (not user.is_superuser and case.user_guid != user.guid):
+    if not case or (own_only and case.user_guid != user.guid):
         raise HTTPException(404)
     item = await get_visible_media_item(db, case.media_item_guid, user, permissions)
     action = body.action
-    if action not in ("comment", "cancel") and not user.is_superuser:
+    if action not in ("comment", "cancel") and own_only:
         raise HTTPException(403)
     await ac.transition(db, case, item, user.guid, action, body.text)
     return case

@@ -3170,7 +3170,18 @@ export default {
   // Installation Page
   mcp: {
     title: 'MCP access',
-    hint: 'Connect an assistant to this account. It can search the library and read title details. Give each client its own key.',
+    hint: 'Each key can search the library and read title details. Enable only the extra actions this assistant needs. Account restrictions apply.',
+    grants: 'Optional permissions',
+    catalog: 'Read catalog',
+    permissions: {
+      activity: 'Read my devices, playback, progress and lists',
+      control: 'Play and control media on my devices',
+      groups: 'Join and manage my group sessions',
+      organize: 'Change my favorites, lists and watched status',
+      requests: 'Manage my media requests',
+      downloads: 'Start allowed on-demand downloads with confirmation',
+      games: 'Manage my own game sessions',
+    },
     https: 'For remote clients, first configure HTTPS and the public server address.',
     name: 'Client name',
     create: 'Create key',

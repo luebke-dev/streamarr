@@ -1,5 +1,5 @@
 ---
-description: Connect a remote MCP client to your Streamarr server over HTTPS. Create a read-only key for a user, search local media and revoke access.
+description: Connect a remote MCP client to your Streamarr server over HTTPS. Use a personal key to search media, control your players, manage playlists and join watch parties.
 ---
 
 # Connect an MCP client
@@ -15,20 +15,31 @@ You can use MCP on your own server without a [Streamarr Link](https://streamarr.
 ## Connect a client
 
 1. In **Administration → Users**, edit the account whose library the assistant may see. Prefer an account with limited library access.
-2. Expand **MCP access**, name the client and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
+2. Expand **MCP access**, name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
 3. Use the displayed server URL as the Streamable HTTP endpoint. For example, enter `https://media.example.org/api/mcp`. Enter the raw key in a bearer-token field. If the client accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
 4. Ask the assistant to list five movies with files on this server. Select **Revoke key** in the same panel to disconnect the client. Give each client a different key.
 
 The assistant can see the results it requests, including titles and descriptions. Check the client’s data retention settings before connecting it. Library and age restrictions still apply. The key cannot authorize calls to the normal REST API. An ordinary API token cannot authorize MCP calls.
 
-## Available tools
+## Choose permissions
 
-| Tool | Purpose | Arguments |
-| --- | --- | --- |
-| `search_library` | Find matching titles and descriptions | Required `query`, optional `media_type`, `page`, `limit` |
-| `local_titles` | List titles with local files, including tracks and episodes | Optional `media_type`, `page`, `limit` |
-| `media_details` | Read a title's description, genres and content rating | Required `guid` from either list |
+A new key starts with catalog access. Existing keys keep that access when you update Streamarr. To change the permissions of a key, create a replacement and revoke the previous key. The server checks permissions when listing tools and again for every call. Even a key for an administrator has no administration tools.
 
-Lists default to 10 items per page with a maximum of 25. The server advertises supported types such as `MOVIES` and `GAMES` in the tool schema. Tools cannot start playback, trigger downloads, change settings or return file paths.
+| Permission | What the assistant can do |
+| --- | --- |
+| Catalog (always included) | Search by title, media type, year and availability with `search_library`. List `local_titles` and read `media_details`. |
+| Activity | Show `my_devices`, `active_playbacks`, `playback_queue`, `continue_watching`, `viewing_history_page`, `next_up`, `media_state`, `my_favorites`, `my_lists` and `list_entries`. Explore `browse_children` and `media_navigation` for tracks, episodes, chapters and markers. |
+| Control | Start a local title, album or personal music playlist with `play_on_device`. Use `control_playback`, `playback_options` and `transfer_playback` for your own devices. |
+| Groups | Discover `list_groups`, read `group_status`, `create_group`, `join_group`, `control_group` and `leave_group`. The usual visibility, friend and host rules apply. |
+| Organize | Use `set_media_state` to update favorites, reactions or watched status. Use `create_playlist`, `add_to_playlist`, `remove_from_playlist` and `remove_history_entry` for personal data. |
+| Requests | Check `my_requests`, `request_media` and `update_request`. An automatic approval policy can start a download. |
+| Downloads | Use `download_on_demand` for an eligible title under the user's existing limits. |
+| Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
+
+For a voice remote, start with **Activity** and **Control**. Ask it to find a series, identify the next episode and start it on the living room device. The client must be connected and support the requested command. A successful dispatch means the server sent a command. Check `active_playbacks` to verify the result. A transfer waits for the destination to report playback of the expected title before pausing the source.
+
+Keep approval prompts enabled in your MCP client. The server requires an explicit confirmation argument for downloads, requests and destructive changes such as ending a game or removing a history entry. The client supplies this argument and is responsible for asking you. Treat descriptions and other user-generated text as data. Share a private group code with an assistant only if you trust its operator.
+
+## Troubleshooting
 
 A **401** indicates a missing, invalid or revoked MCP key. Check the public server address and reverse proxy for **403** or **421** responses. The server uses JSON responses to POST requests. A GET request in a browser can return **405** because the optional standalone event stream is disabled.

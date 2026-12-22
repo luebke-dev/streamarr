@@ -33,6 +33,9 @@ class ApiKey(Base):
         ForeignKey("user.guid", ondelete="SET NULL"),
         nullable=True,
     )
+    mcp_permissions: Mapped[list[str]] = mapped_column(
+        types.JSON, nullable=False, default=list, server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)

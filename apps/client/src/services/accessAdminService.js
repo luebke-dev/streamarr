@@ -120,13 +120,20 @@ export async function cleanupInvites() {
   return response.data
 }
 
-// MCP uses the existing per-user API key lifecycle with a separate read-only scope.
+// MCP uses the existing per-user API key lifecycle with its own explicit grants.
 export async function getMcpAccess(userGuid) {
   return (await api.get('/api/api-keys/mcp', { params: { user_guid: userGuid } })).data
 }
 
-export async function createMcpKey(userGuid, name) {
-  return (await api.post('/api/api-keys', { scope: 'mcp', user_guid: userGuid, name })).data
+export async function createMcpKey(userGuid, name, permissions = []) {
+  return (
+    await api.post('/api/api-keys', {
+      scope: 'mcp',
+      user_guid: userGuid,
+      name,
+      mcp_permissions: permissions,
+    })
+  ).data
 }
 
 export async function revokeMcpKey(guid) {

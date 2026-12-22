@@ -42,7 +42,7 @@ export async function sendPlayback(remote, device, guid, position, signal, queue
 
 let pending
 let revision = 0
-export async function receivePlayback(device, router) {
+export async function receivePlayback(device, router, expectedGuid = null) {
   const request = ++revision
   pending = null
   const { data } = await api.get(endpoint(device) + '/session')
@@ -50,6 +50,7 @@ export async function receivePlayback(device, router) {
   if (
     request !== revision ||
     !playing?.media_guid ||
+    (expectedGuid && (!playing.is_playing || playing.media_guid !== expectedGuid)) ||
     !['episode', 'movie', 'audio', 'music'].includes(playing.media_type)
   )
     return false

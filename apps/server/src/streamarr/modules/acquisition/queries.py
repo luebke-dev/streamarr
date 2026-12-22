@@ -54,13 +54,13 @@ async def episode_titles(db, items, user, permissions):
     return titles
 
 
-async def cases_page(db, user, permissions, offset):
+async def cases_page(db, user, permissions, offset, *, own_only: bool = False):
     query = (
         select(MediaCase, MediaItem, User.preferred_username)
         .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
         .join(User, User.guid == MediaCase.user_guid)
     )
-    if not user.is_superuser:
+    if own_only or not user.is_superuser:
         query = query.where(MediaCase.user_guid == user.guid)
     rows = (
         await db.execute(

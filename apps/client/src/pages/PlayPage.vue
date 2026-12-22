@@ -206,6 +206,7 @@
         />
       </div>
       <CustomPlayerControls
+        ref="webControls"
         v-show="!mini"
         :item-guid="uuid"
         :markers="markers"
@@ -1455,6 +1456,7 @@ const playbackStatus = usePlaybackStatus({
  * file's tracks or none at all. That is why this is a `watch` on the loaded flag
  * rather than a call in `startNativePlayback`.
  */
+const webControls = ref(null)
 const nativeTracks = ref(null)
 
 watch(
@@ -1742,6 +1744,15 @@ const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl
     wsStore,
     videoJsPlayer,
     nativePlayer,
+    async onTrackOptions({ audio_track: audio, subtitle_track: subs }) {
+      if (nativePlayer?.state?.value?.active) {
+        if (Number.isInteger(audio)) await onSelectAudioTrack(audio)
+        if (Number.isInteger(subs)) await onSelectSubtitleTrack(subs < 0 ? null : subs)
+      } else {
+        if (Number.isInteger(audio)) webControls.value?.selectAudioTrack(audio)
+        if (Number.isInteger(subs)) webControls.value?.selectSubtitle(subs)
+      }
+    },
     onNativeVolume: (value) => nativeView.value?.reflectVolume(value),
     router: playbackNavigation,
     remoteControlStore,

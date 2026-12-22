@@ -154,7 +154,7 @@ async def delete_my_device(
     logger.info("User %s deleted device %s", current_user.guid, device_guid)
 
 
-def _device_capabilities_payload(device) -> DeviceCapabilitiesResponse:
+def device_capabilities_payload(device) -> DeviceCapabilitiesResponse:
     device_info = (
         dict(device.device_info) if isinstance(device.device_info, dict) else {}
     )
@@ -182,7 +182,7 @@ async def get_my_device_capabilities(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found",
         )
-    return _device_capabilities_payload(device)
+    return device_capabilities_payload(device)
 
 
 @router.put("/me/{device_guid}/capabilities", response_model=DeviceCapabilitiesResponse)
@@ -229,7 +229,7 @@ async def update_my_device_capabilities(
         actor_guid=current_user.guid,
     )
 
-    return _device_capabilities_payload(device)
+    return device_capabilities_payload(device)
 
 
 def _get_session_user_ids(device) -> list[str]:
@@ -341,7 +341,7 @@ def _progress_percentage(position: int, duration: int) -> float | None:
     return round(max(0, min(position, duration)) / duration * 100, 2)
 
 
-def _now_playing_for_device(device: Device) -> DeviceNowPlayingRead | None:
+def now_playing_for_device(device: Device) -> DeviceNowPlayingRead | None:
     if (
         not device.current_media_guid
         and not device.current_media_title
@@ -368,7 +368,7 @@ def _now_playing_for_device(device: Device) -> DeviceNowPlayingRead | None:
     )
 
 
-def _queue_state_for_device(device: Device) -> DeviceSessionQueueState:
+def queue_state_for_device(device: Device) -> DeviceSessionQueueState:
     device_info = device.device_info if isinstance(device.device_info, dict) else {}
     raw_queue = device_info.get("queue_state") or device_info.get("current_queue") or {}
     if not isinstance(raw_queue, dict):
@@ -429,9 +429,9 @@ async def _device_session_contract_response(
             user_guid=device.user_id,
             device_id=device.device_id,
         ),
-        capabilities=_device_capabilities_payload(device),
-        now_playing=_now_playing_for_device(device),
-        queue_state=_queue_state_for_device(device),
+        capabilities=device_capabilities_payload(device),
+        now_playing=now_playing_for_device(device),
+        queue_state=queue_state_for_device(device),
         recent_commands=[ActivityLogRead.model_validate(entry) for entry in entries],
     )
 

@@ -26,7 +26,7 @@ router = APIRouter()
 
 # Throttle join attempts per client so party codes cannot be enumerated by
 # unthrottled online guessing.
-_join_rate_limit = rate_limit(max_calls=10, window_seconds=60, scope="party-join")
+join_rate_limit = rate_limit(max_calls=10, window_seconds=60, scope="party-join")
 
 
 # Centralised mapping so the same ValueError phrase always produces the same
@@ -75,7 +75,7 @@ async def create_watch_party(
 @router.post(
     "/join",
     response_model=WatchPartyResponse,
-    dependencies=[Depends(_join_rate_limit)],
+    dependencies=[Depends(join_rate_limit)],
 )
 async def join_watch_party(
     data: WatchPartyJoin,

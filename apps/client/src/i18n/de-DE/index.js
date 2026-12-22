@@ -2832,7 +2832,18 @@ export default {
   // Installation Page
   mcp: {
     title: 'MCP-Zugriff',
-    hint: 'Ein Assistent kann die Bibliothek dieses Kontos durchsuchen und Titeldetails lesen. Erstelle für jeden Client einen eigenen Schlüssel.',
+    hint: 'Jeder Schlüssel erlaubt die Suche in der Bibliothek und das Lesen von Titeldetails. Gib nur die benötigten Aktionen frei. Die Kontoeinschränkungen gelten weiterhin.',
+    grants: 'Zusätzliche Berechtigungen',
+    catalog: 'Katalog lesen',
+    permissions: {
+      activity: 'Eigene Geräte, Wiedergaben, Fortschritt und Listen ansehen',
+      control: 'Medien auf eigenen Geräten abspielen und steuern',
+      groups: 'Gruppen beitreten und eigene Sitzungen verwalten',
+      organize: 'Favoriten, Listen und Gesehen-Status ändern',
+      requests: 'Eigene Medienwünsche verwalten',
+      downloads: 'Erlaubte Sofortdownloads mit Bestätigung starten',
+      games: 'Eigene Spielsitzungen verwalten',
+    },
     https: 'Richte für externe Clients zuerst HTTPS und die öffentliche Serveradresse ein.',
     name: 'Name des Clients',
     create: 'Schlüssel erstellen',

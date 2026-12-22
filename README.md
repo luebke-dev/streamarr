@@ -55,7 +55,7 @@ The native apps support media playback and native game streaming. On Windows, in
 - **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
-- **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Connect remote assistants over HTTPS with read-only keys scoped to individual users.
+- **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Connect assistants over HTTPS. Each key starts with catalog access. Choose whether it can also control your players, join groups or manage personal media.
 
 The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev/docs/).
 

@@ -707,3 +707,37 @@ async def test_party_socket_rechecks_membership_and_new_title(db_session, test_u
         await manager.handle_message(conn, message)
         assert channel not in conn.subscriptions
         await manager.disconnect(conn)
+
+
+@pytest.mark.parametrize(("command", "payload"), [
+    ("playback_options", {"audio_track": 0, "subtitle_track": -1}),
+    ("playback_options", {"shuffle": False, "repeat": "all", "sleep_minutes": 5}),
+    ("receive_playback", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "source_device_id": "desktop"}),
+    ("play_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871"}),
+    ("park_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active"}),
+    ("game_media", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active", "action": "volume", "level": 0.25}),
+])
+def test_player_controls_have_one_validated_wire_format(command, payload):
+    from streamarr.infrastructure.messaging.websocket import RemoteControlError
+
+    manager = WebSocketManager()
+    assert command in manager._VALID_RC_COMMANDS
+    assert manager._sanitize_remote_control_payload(command, payload) == payload
+    with pytest.raises(RemoteControlError):
+        manager._sanitize_remote_control_payload(command, {**payload, "admin_control": True})
+
+
+@pytest.mark.parametrize(("command", "payload"), [
+    ("playback_options", {"audio_track": True}),
+    ("playback_options", {"subtitle_track": -2}),
+    ("playback_options", {"shuffle": True, "audio_track": 1}),
+    ("playback_options", {"sleep_minutes": -1}),
+    ("play_game", {}),
+    ("park_game", {"session_id": "active"}),
+    ("game_media", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active", "action": "seek"}),
+])
+def test_incomplete_or_conflicting_player_commands_are_rejected(command, payload):
+    from streamarr.infrastructure.messaging.websocket import RemoteControlError
+
+    with pytest.raises(RemoteControlError):
+        WebSocketManager()._sanitize_remote_control_payload(command, payload)

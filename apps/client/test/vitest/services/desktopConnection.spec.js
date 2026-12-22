@@ -60,7 +60,7 @@ describe('desktop connection metadata', () => {
       expect.objectContaining({
         supported_video_codecs: ['h264'],
         supports_remote_play_media: true,
-        supports_play_queue: false,
+        supports_play_queue: true,
       }),
     )
     expect(api.put.mock.calls[0][1].supported_commands).toContain('pause')

@@ -22,6 +22,11 @@ RemoteControlCommand = Literal[
     "play_media",
     "play_command",
     "play_queue",
+    "playback_options",
+    "receive_playback",
+    "play_game",
+    "park_game",
+    "game_media",
     "message",
     "browse",
 ]
@@ -37,6 +42,71 @@ DeviceSessionPlayCommand = Literal[
 
 MAX_PLAY_QUEUE_ITEMS = 500
 MAX_PLAY_MEDIA_TITLE = 200
+
+
+class PlaybackOptions(BaseModel, extra="forbid"):
+    """Provider-independent options shared by remote clients and personal tools."""
+
+    audio_track: int | None = Field(default=None, ge=0, le=999, strict=True)
+    subtitle_track: int | None = Field(default=None, ge=-1, le=999, strict=True)
+    shuffle: bool | None = Field(default=None, strict=True)
+    repeat: Literal["off", "one", "all"] | None = None
+    sleep_minutes: int | None = Field(default=None, ge=0, le=720, strict=True)
+
+    @model_validator(mode="after")
+    def check_player(self) -> PlaybackOptions:
+        video = self.audio_track is not None or self.subtitle_track is not None
+        audio = (
+            self.shuffle is not None
+            or self.repeat is not None
+            or self.sleep_minutes is not None
+        )
+        if video == audio:
+            raise ValueError("Provide either audio player or video player settings")
+        return self
+
+
+class ReceivePlayback(BaseModel, extra="forbid"):
+    source_device_id: str = Field(min_length=1, max_length=255)
+    media_guid: uuid.UUID
+
+
+class PlayGame(BaseModel, extra="forbid"):
+    media_guid: uuid.UUID
+    session_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+
+class ParkGame(BaseModel, extra="forbid"):
+    session_id: str = Field(min_length=1, max_length=160)
+    media_guid: uuid.UUID
+
+
+class GameMedia(ParkGame):
+    action: Literal[
+        "play", "pause", "resume", "seek", "next", "previous", "stop", "volume"
+    ]
+    item_guid: uuid.UUID | None = None
+    position: int | None = Field(default=None, ge=0, le=864000, strict=True)
+    level: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_action(self) -> GameMedia:
+        if (
+            (self.action == "play") != (self.item_guid is not None)
+            or (self.action == "seek") != (self.position is not None)
+            or (self.action == "volume") != (self.level is not None)
+        ):
+            raise ValueError("Invalid game media parameters")
+        return self
+
+
+PLAYER_ACTIONS = {
+    "playback_options": PlaybackOptions,
+    "receive_playback": ReceivePlayback,
+    "play_game": PlayGame,
+    "park_game": ParkGame,
+    "game_media": GameMedia,
+}
 
 
 class DeviceSessionPlayQueueItem(BaseModel):

@@ -116,10 +116,12 @@ async def _resolve_user_from_api_key(
     raw_key: str,
     session: AsyncSession,
     *,
-    mcp: bool = False,
+    mcp_request: Request | None = None,
 ) -> User | None:
     """Load the active user for an unrevoked API key."""
-    if not raw_key.startswith(MCP_KEY_PREFIX if mcp else API_KEY_PREFIX):
+    if not raw_key.startswith(
+        MCP_KEY_PREFIX if mcp_request is not None else API_KEY_PREFIX
+    ):
         return None
 
     key_hash = hash_api_key(raw_key)
@@ -134,6 +136,8 @@ async def _resolve_user_from_api_key(
     if not user or not user.is_active:
         return None
 
+    if mcp_request is not None:
+        mcp_request.state.mcp_permissions = frozenset(api_key.mcp_permissions)
     api_key.last_used_at = datetime.now(UTC)
     await session.commit()
     return user
@@ -283,7 +287,7 @@ async def get_mcp_user(
     user = None
     if credentials:
         user = await _resolve_user_from_api_key(
-            credentials.credentials, session, mcp=True
+            credentials.credentials, session, mcp_request=request
         )
     if not user:
         raise HTTPException(

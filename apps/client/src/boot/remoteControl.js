@@ -7,6 +7,7 @@
  */
 
 import { useAudioPlayerStore } from 'stores/audioPlayer'
+import { receivePlayback } from 'src/services/mediaHandoff'
 import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
 import { Notify } from 'quasar'
 import { watch } from 'vue'
@@ -96,6 +97,20 @@ export default boot(({ router, app }) => {
     if (!payload) return
     const route = router.currentRoute?.value
     const playerOpen = /^\/(offline\/)?play\//.test(route?.path || '')
+    if (command === 'receive_playback' || command === 'play_game') {
+      if (playerOpen || !payload?.media_guid || usePartyStore().isInParty || !(await revealDesktop())) return
+      if (route !== router.currentRoute?.value || authStore.user?.guid !== from_user_id) return
+      if (command === 'receive_playback') {
+        if (payload.source_device_id) {
+          await receivePlayback({ device_id: payload.source_device_id }, router, payload.media_guid)
+        }
+      } else {
+        const query = { type: 'game' }
+        if (payload.session_id) Object.assign(query, { session: payload.session_id, mode: 'join' })
+        await router.push({ path: '/play/' + encodeURIComponent(payload.media_guid), query })
+      }
+      return
+    }
     const queue = musicQueueIds(command, payload)
     if (queue) {
       // Only an explicit confirmation for the still-open video can leave
@@ -116,7 +131,7 @@ export default boot(({ router, app }) => {
           if (usePartyStore().isInParty) return false
           const failure = await router.replace({ path: `/media/${replacement}` })
           return !failure && owner === authStore.user?.guid
-        })
+        }, payload.play_command)
       } catch (error) {
         logger.warn('[RemoteControl] Music queue unavailable', error)
       }

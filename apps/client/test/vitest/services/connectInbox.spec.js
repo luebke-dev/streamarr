@@ -112,3 +112,28 @@ it('accepts both music payloads in the same order and leaves mixed queues alone'
   expect(musicQueueIds('play_queue', { items: [] })).toBeNull()
   expect(musicQueueIds('pause', { items })).toBeNull()
 })
+
+it('appends or inserts music without interrupting playback and applies options idempotently', async () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const player = {
+    _loadId: 1,
+    currentTrack: { guid: id },
+    play: vi.fn(),
+    addToQueue: vi.fn(),
+    shuffle: false,
+    toggleShuffle: vi.fn(),
+    setRepeat: vi.fn(),
+    setSleepTimer: vi.fn(),
+  }
+  expect(await playMusicQueue(player, [id], 0, 0, null, 'play_next')).toBe(true)
+  expect(player.addToQueue).toHaveBeenLastCalledWith([expect.objectContaining({ guid: id })], true)
+  expect(await playMusicQueue(player, [id], 0, 0, null, 'play_last')).toBe(true)
+  expect(player.addToQueue).toHaveBeenLastCalledWith([expect.objectContaining({ guid: id })], false)
+  expect(player.play).not.toHaveBeenCalled()
+  expect(
+    controlMusic(player, 'playback_options', { shuffle: false, repeat: 'all', sleep_minutes: 20 }),
+  ).toBe(true)
+  expect(player.toggleShuffle).not.toHaveBeenCalled()
+  expect(player.setRepeat).toHaveBeenCalledWith('all')
+  expect(player.setSleepTimer).toHaveBeenCalledWith(20)
+})

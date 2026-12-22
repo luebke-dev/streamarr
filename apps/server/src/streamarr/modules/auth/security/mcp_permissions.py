@@ -1,0 +1,13 @@
+"""Optional capabilities of one MCP key. Catalog access is the fixed baseline."""
+
+from enum import StrEnum
+
+
+class McpPermission(StrEnum):
+    ACTIVITY = "activity"
+    CONTROL = "control"
+    GROUPS = "groups"
+    ORGANIZE = "organize"
+    REQUESTS = "requests"
+    DOWNLOADS = "downloads"
+    GAMES = "games"

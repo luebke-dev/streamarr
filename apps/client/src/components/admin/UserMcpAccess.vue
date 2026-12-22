@@ -28,6 +28,7 @@
               <q-item-section>
                 <q-item-label>{{ item.name }}</q-item-label>
                 <q-item-label caption>{{ item.key_prefix }}…</q-item-label>
+                <q-item-label caption>{{ permissionSummary(item) }}</q-item-label>
               </q-item-section>
               <q-item-section side>
                 <q-btn
@@ -41,23 +42,44 @@
               </q-item-section>
             </q-item>
           </q-list>
-          <q-form v-if="!secret" class="row items-center q-gutter-sm q-mt-sm" @submit="issue">
-            <q-input
-              class="col"
-              outlined
-              dense
-              v-model.trim="name"
-              maxlength="100"
-              :label="t('mcp.name')"
-            />
-            <q-btn
-              no-caps
-              unelevated
-              color="primary"
-              type="submit"
-              :disable="busy || !name"
-              :label="t('mcp.create')"
-            />
+          <q-form v-if="!secret" class="q-mt-sm" @submit="issue">
+            <q-list v-if="access.available_permissions?.length" class="q-mb-md" dense>
+              <q-item-label header class="q-px-none">{{ t('mcp.grants') }}</q-item-label>
+              <q-item
+                v-for="grant in access.available_permissions"
+                :key="grant"
+                tag="label"
+                class="q-px-none"
+              >
+                <q-item-section avatar>
+                  <q-checkbox
+                    v-model="permissions"
+                    :val="grant"
+                    :disable="busy"
+                    :aria-label="t('mcp.permissions.' + grant)"
+                  />
+                </q-item-section>
+                <q-item-section>{{ t('mcp.permissions.' + grant) }}</q-item-section>
+              </q-item>
+            </q-list>
+            <div class="row items-center q-gutter-sm">
+              <q-input
+                class="col"
+                outlined
+                dense
+                v-model.trim="name"
+                maxlength="100"
+                :label="t('mcp.name')"
+              />
+              <q-btn
+                no-caps
+                unelevated
+                color="primary"
+                type="submit"
+                :disable="busy || !name"
+                :label="t('mcp.create')"
+              />
+            </div>
           </q-form>
           <div v-else class="q-mt-md">
             <p role="status">{{ t('mcp.once') }}</p>
@@ -90,6 +112,15 @@ const access = ref(null)
 const busy = ref(false)
 const failed = ref(false)
 const name = ref('')
+const permissions = ref([])
+
+function permissionSummary(item) {
+  return [
+    t('mcp.catalog'),
+    ...(item.mcp_permissions ?? []).map((p) => t('mcp.permissions.' + p)),
+  ].join(' · ')
+}
+
 const secret = ref('')
 
 async function attempt(action) {
@@ -114,10 +145,11 @@ function load() {
 function issue() {
   if (!name.value || secret.value) return
   return attempt(async () => {
-    const { key, ...item } = await createMcpKey(props.userGuid, name.value)
+    const { key, ...item } = await createMcpKey(props.userGuid, name.value, [...permissions.value])
     access.value.keys.unshift(item)
     secret.value = key
     name.value = ''
+    permissions.value = []
   })
 }
 

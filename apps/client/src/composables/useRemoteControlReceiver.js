@@ -47,6 +47,7 @@ const KNOWN_COMMANDS = new Set([
   'skip_backward',
   'play_media',
   'play_command',
+  'playback_options',
 ])
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
@@ -73,6 +74,7 @@ export function useRemoteControlReceiver({
   videoJsPlayer,
   nativePlayer = null,
   onNativeVolume,
+  onTrackOptions,
   router,
   remoteControlStore,
   transcodeStartPosition,
@@ -100,6 +102,12 @@ export function useRemoteControlReceiver({
       return
     }
 
+    if (command === 'playback_options') {
+      if (Number.isInteger(payload?.audio_track) || Number.isInteger(payload?.subtitle_track)) {
+        await onTrackOptions?.(payload)
+      }
+      return
+    }
     if (nativePlayer?.state?.value?.active && ['pause', 'resume', 'play', 'stop', 'seek', 'volume', 'mute', 'skip_forward', 'skip_backward'].includes(command)) {
       try {
         if (!await applyNativeRemoteCommand(nativePlayer, command, payload || {})) return

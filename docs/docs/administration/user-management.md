@@ -56,4 +56,4 @@ Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#acti
 
 ## API keys
 
-For a read-only assistant, use [MCP access](mcp.md) on the user edit page. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.
+Use [MCP access](mcp.md) on the user edit page to give an assistant catalog access and choose any additional permissions. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.

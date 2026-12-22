@@ -1545,7 +1545,37 @@ const picker = ref(null)
 function navigate(action) {
   picker.value?.navigate(action)
 }
+// Keep game companion commands on this player. Never relay to another selected device.
+async function remoteCommand({ action: command, item_guid: guid, position, level }) {
+  if (props.editing || remoteDock.value || busy.value) return
+  if (command === 'play') {
+    if (!guid || music.value || current) return
+    const id = generation
+    const media = await getMediaItem(guid).catch(() => null)
+    if (!media || id !== generation || current || music.value || remoteDock.value) return
+    const entry = await resumeItem({
+      movie_guid: guid,
+      episode_guid: media.media_type === 'EPISODES' ? guid : null,
+      media_item: media,
+    })
+    if (entry && id === generation && !remoteDock.value) await chooseMedia(entry)
+    return
+  }
+  if (!music.value && !current) return
+  if (command === 'stop') return close()
+  if (command === 'next' || command === 'previous') return action(command)
+  if (command === 'seek' && Number.isFinite(position)) return seekTo(position)
+  if (command === 'volume' && level >= 0 && level <= 1) {
+    if (music.value) return adjustMusic(level)
+    return adjust('pipVideoVolume', Math.round(level * 100))
+  }
+  if (command === 'pause' || command === 'resume') {
+    const isPaused = music.value ? !music.value.isPlaying : paused.value
+    if (isPaused !== (command === 'pause')) return action('pause')
+  }
+}
 defineExpose({
+  remoteCommand,
   nowPlaying,
   optionsOpen,
   moving,

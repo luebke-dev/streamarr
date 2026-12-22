@@ -21,6 +21,7 @@ from streamarr.modules.auth.security.api_key_utils import (
     generate_api_key,
     hash_api_key,
 )
+from streamarr.modules.auth.security.mcp_permissions import McpPermission
 from streamarr.modules.users.models.user import User
 
 router = APIRouter()
@@ -30,6 +31,9 @@ class ApiKeyCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     user_guid: uuid.UUID | None = None
     scope: Literal["api", "mcp"] = "api"
+    mcp_permissions: list[McpPermission] = Field(
+        default_factory=list, max_length=len(McpPermission)
+    )
 
 
 class ApiKeyRead(BaseModel):
@@ -38,6 +42,7 @@ class ApiKeyRead(BaseModel):
     guid: uuid.UUID
     name: str
     key_prefix: str
+    mcp_permissions: list[McpPermission]
     user_guid: uuid.UUID
     created_by_guid: uuid.UUID | None
     created_at: datetime
@@ -57,6 +62,7 @@ async def list_api_keys(db: DatabaseSession, current_user: CurrentSuperuser):
 
 
 class MCPAccess(BaseModel):
+    available_permissions: list[McpPermission]
     endpoint: str
     keys: list[ApiKeyRead]
 
@@ -76,6 +82,7 @@ async def mcp_access(
         .order_by(ApiKey.created_at.desc())
     )
     return MCPAccess(
+        available_permissions=list(McpPermission),
         endpoint=f"{get_app_url()}/api/mcp",
         keys=[ApiKeyRead.model_validate(row) for row in result.scalars()],
     )
@@ -95,12 +102,17 @@ async def create_api_key(
     if not user or not user.is_active:
         raise HTTPException(status_code=404, detail="User not found")
 
+    if payload.mcp_permissions and payload.scope != "mcp":
+        raise HTTPException(
+            status_code=422, detail="Only MCP keys have MCP permissions"
+        )
     raw_key = generate_api_key(mcp=payload.scope == "mcp")
     api_key = ApiKey(
         guid=uuid.uuid4(),
         name=payload.name,
         key_prefix=api_key_display_prefix(raw_key),
         key_hash=hash_api_key(raw_key),
+        mcp_permissions=sorted(set(payload.mcp_permissions)),
         user_guid=user.guid,
         created_by_guid=current_user.guid,
     )

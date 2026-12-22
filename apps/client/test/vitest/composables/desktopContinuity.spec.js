@@ -142,6 +142,17 @@ describe('handoff', () => {
       },
     },
   })
+  it('keeps both players intact if the requested source has changed or paused', async () => {
+    const push = vi.fn()
+    const paused = playing('a')
+    paused.data.now_playing.is_playing = false
+    mocks.get.mockResolvedValueOnce(playing('b')).mockResolvedValueOnce(paused)
+    expect(await receivePlayback(device, { push }, 'a')).toBe(false)
+    expect(await receivePlayback(device, { push }, 'a')).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
   it('pauses only after a confirmed start and checks the source again', async () => {
     mocks.get.mockResolvedValue(playing('a'))
     const push = vi.fn()

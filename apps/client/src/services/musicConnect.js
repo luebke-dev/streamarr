@@ -17,7 +17,7 @@ export function musicQueueIds(command, payload) {
 
 // Queue metadata is reconstructed locally. Only IDs travel between devices.
 let loading = 0
-export async function playMusicQueue(player, ids, index, seconds, beforePlay) {
+export async function playMusicQueue(player, ids, index, seconds, beforePlay, mode = 'play_now') {
   if (
     !Array.isArray(ids) ||
     !Number.isInteger(index) ||
@@ -39,6 +39,12 @@ export async function playMusicQueue(player, ids, index, seconds, beforePlay) {
   if (!current() || !item?.title || item.media_type !== 'SONGS') return false
   queue[index] = playerTrack({ ...item, guid })
   if (beforePlay && (!(await beforePlay(item)) || !current())) return false
+  if (mode === 'play_next' || mode === 'play_last') {
+    if (!player.currentTrack || player.currentTrack.bookGuid) return false
+    player.addToQueue(queue.slice(index), mode === 'play_next')
+    return true
+  }
+  if (mode === 'play_shuffle' && !player.shuffle) player.toggleShuffle()
   await player.play(queue[index], queue, seconds, index)
   return player.currentTrack?.guid === guid && !player.error
 }
@@ -126,6 +132,14 @@ export function syncMusic(player, ws, route, auth) {
 export function controlMusic(player, command, payload) {
   if (!player.currentTrack) return false
   switch (command) {
+    case 'playback_options':
+      if (Number.isInteger(payload.sleep_minutes)) player.setSleepTimer(payload.sleep_minutes)
+      if (!player.currentTrack.bookGuid) {
+        if (typeof payload.shuffle === 'boolean' && player.shuffle !== payload.shuffle)
+          player.toggleShuffle()
+        if (payload.repeat) player.setRepeat(payload.repeat)
+      }
+      break
     case 'pause':
       player.pause()
       break

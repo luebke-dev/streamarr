@@ -40,6 +40,25 @@ async def local_source(
     return None
 
 
+async def available_local_items(db: AsyncSession, guids: Iterable[UUID]) -> set[UUID]:
+    """Batch-check a queue on disk before asking a client to start local playback."""
+
+    def on_disk(rows):
+        return {guid for guid, path in rows if path and Path(path).is_file()}
+
+    result = set()
+    for batch in batched(dict.fromkeys(guids), 500, strict=False):
+        rows = (
+            await db.execute(
+                select(MediaFile.media_item_guid, MediaFile.file_path).where(
+                    MediaFile.media_item_guid.in_(batch)
+                )
+            )
+        ).all()
+        result.update(await asyncio.to_thread(on_disk, rows))
+    return result
+
+
 async def registered_files(
     db: AsyncSession, paths: Iterable[Path]
 ) -> dict[Path, list[MediaFile]]:

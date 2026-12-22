@@ -200,7 +200,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this.sleepMinutes = minutes
       if (minutes) this._sleepTimer = setTimeout(() => {
         this.sleepMinutes = 0
-        if (this.currentTrack?.bookGuid) this.pause()
+        if (this.currentTrack) this.pause()
       }, minutes * 60000)
     },
 
@@ -272,11 +272,11 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
         // Now switch to the new track
         this.requestedTrack = null
+        if (Boolean(this.currentTrack?.bookGuid) !== Boolean(track.bookGuid)) this.setSleepTimer(0)
         this.currentTrack = track
         this.duration = track.duration || 0
         this._lastProgressReport = this._reportedSecond = null
         this.currentTime = Number.isFinite(start) && start > 0 ? start : 0
-        if (!track.bookGuid) this.setSleepTimer(0)
         this._audio.src = audioUrl
         this._audio.playbackRate = track.bookGuid ? this.bookSpeed : 1
         if (this.currentTime) this._audio.currentTime = this.currentTime
@@ -539,7 +539,12 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     toggleRepeat() {
       const modes = ['off', 'all', 'one']
       const idx = modes.indexOf(this.repeat)
-      this.repeat = modes[(idx + 1) % modes.length]
+      this.setRepeat(modes[(idx + 1) % modes.length])
+    },
+
+    setRepeat(mode) {
+      if (!['off', 'all', 'one'].includes(mode)) return
+      this.repeat = mode
       LocalStorage.set('audio-player-repeat', this.repeat)
     },
 

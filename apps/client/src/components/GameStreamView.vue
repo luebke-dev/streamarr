@@ -1876,6 +1876,16 @@ const stopAdminMessages = useWebSocket().on('game_admin_message', (data) => {
 })
 onBeforeUnmount(stopAdminMessages)
 
+const stopGameControls = useWebSocket().on('remote_control', async (data) => {
+  const { command, payload } = data
+  if (!auth.user?.guid || data.from_user_id !== auth.user.guid ||
+      !props.sessionId || props.sessionId !== payload?.session_id ||
+      props.gameId !== payload.media_guid) return
+  if (command === 'park_game') await confirmExit('keep', 'keep', true)
+  if (command === 'game_media') await gameVideo.value?.remoteCommand(payload)
+})
+onBeforeUnmount(stopGameControls)
+
 // A native session ID may arrive after mount. Keep the notification filter in
 // sync across all players, including browser reconnects and late IDs.
 watch(

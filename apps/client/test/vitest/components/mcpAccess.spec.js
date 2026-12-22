@@ -30,7 +30,7 @@ it('issues a key for the selected user, hides the secret and revokes it', async 
   await vm.load()
   vm.name = 'Client'
   await vm.issue()
-  expect(svc.createMcpKey).toHaveBeenCalledWith('chosen', 'Client')
+  expect(svc.createMcpKey).toHaveBeenCalledWith('chosen', 'Client', [])
   expect(vm.secret).toBe('pmcp_only_once')
   expect(vm.access.keys[0]).not.toHaveProperty('key')
   vm.revoke(vm.access.keys[0])
