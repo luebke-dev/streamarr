@@ -1,5 +1,7 @@
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { h } from 'vue'
+import { providePartyConnection } from 'src/composables/usePartyWebSocket'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -30,11 +32,22 @@ async function mountEpisode() {
     routes: [{ path: '/play/:id', component: PlayPage }],
   })
   await router.push('/play/test?type=episode')
-  const view = shallowMount(PlayPage, {
-    global: {
-      plugins: [createPinia(), router, createI18n({ legacy: false, missingWarn: false })],
+  // MainLayout owns the party connection across player navigations.
+  const layout = shallowMount(
+    {
+      setup() {
+        providePartyConnection()
+        return () => h(PlayPage)
+      },
     },
-  })
+    {
+      global: {
+        stubs: { PlayPage: false },
+        plugins: [createPinia(), router, createI18n({ legacy: false, missingWarn: false })],
+      },
+    },
+  )
+  const view = { vm: layout.getComponent(PlayPage).vm, unmount: () => layout.unmount() }
   return { view, router }
 }
 
