@@ -292,7 +292,61 @@ jobs:
     secrets:
       ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
 
-  sign:
+  sign-desktop:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [installation, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: desktop-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.24.0
+      - name: Install the locked Tauri CLI and the independent verifier
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign
+          yarn --cwd apps/client install --frozen-lockfile --ignore-scripts --non-interactive
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: streamarr-linux
+          path: builds/streamarr-linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: streamarr-windows
+          path: builds/streamarr-windows
+      - name: Bind each package to its version and create the update manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: python3 -m tools.release.desktop
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+      - name: Sign installers and manifest with the release workflow identity
+        run: |
+          set -euo pipefail
+          for file in signed/Streamarr* signed/latest.json; do
+            [[ "$file" != *.sig ]] || continue
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-desktop
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-android:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [installation, desktop, android]
     runs-on: ubuntu-24.04
@@ -300,29 +354,11 @@ jobs:
     environment: android-release
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: streamarr-*
+          pattern: streamarr-*-unsigned
           path: builds
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: 'v3.1.7'
-      - name: Sign each desktop installer and verify its workflow identity
-        run: |
-          set -euo pipefail
-          mkdir signed
-          for ext in deb rpm exe; do
-            mapfile -t files < <(find builds/streamarr-{linux,windows} -type f -name "*.$ext")
-            test "${#files[@]}" -eq 1
-            file="signed/$(basename "${files[0]}")"
-            cp -- "${files[0]}" "$file"
-            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
-            cosign verify-blob --bundle "$file.sigstore.json" \
-              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
-          done
       - name: Sign both APKs outside the build containers
         env:
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -330,6 +366,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          mkdir signed
           keystore=$(mktemp "$RUNNER_TEMP/streamarr.XXXXXXXX")
           trap 'unlink "$keystore"' EXIT
           printf %s "$STORE" | base64 --decode >"$keystore"
@@ -346,7 +383,7 @@ jobs:
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: signed-clients
+          name: signed-android
           path: signed/*
           if-no-files-found: error
           retention-days: 7
@@ -355,8 +392,8 @@ jobs:
     if: >-
       always() && !cancelled() && github.event_name == 'push' &&
       needs.installation.result == 'success' &&
-      (github.ref_type == 'branch' || needs.sign.result == 'success')
-    needs: [installation, sign]
+      (github.ref_type == 'branch' || (needs.sign-desktop.result == 'success' && needs.sign-android.result == 'success'))
+    needs: [installation, sign-desktop, sign-android]
     runs-on: ubuntu-latest
     concurrency:
       group: streamarr-publish-${{ github.ref_type }}
@@ -378,7 +415,8 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: github.ref_type == 'tag'
         with:
-          name: signed-clients
+          pattern: signed-*
+          merge-multiple: true
           path: signed
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
