@@ -18,7 +18,7 @@
  * Inputs:
  *   - partyStore: pinia store with isInParty, isHost, activeParty,
  *       syncState
- *   - partyWs: from usePartyWebSocket() — exposes initialize,
+ *   - partyWs: from usePartyConnection() — exposes
  *       syncPlayback, requestSync, onSyncRequested
  *   - videoJsPlayer: ref to the Video.js player (used by host poller +
  *       host onSyncRequested handler)
@@ -71,11 +71,13 @@ export function usePartySync({
   const hostPoller = useInterval(() => hostTick?.(), HOST_SYNC_INTERVAL_MS)
   const syncTimers = useTimeoutRegistry()
 
-  const realPlayerTime = (vjsPlayer) =>
-    computeRealPlayerTime(vjsPlayer, transcodeStartPosition)
+  const realPlayerTime = (vjsPlayer) => computeRealPlayerTime(vjsPlayer, transcodeStartPosition)
 
   const applyResumePosition = (lastPositionRef) => {
-    if (partyStore.isInParty && partyStore.activeParty?.current_time > 0) {
+    if (
+      partyStore.activeParty?.media_id === uuid.value &&
+      partyStore.activeParty?.current_time > 0
+    ) {
       lastPositionRef.value =
         partyStore.activeParty.adjusted_current_time ?? partyStore.activeParty.current_time
       return true
@@ -84,8 +86,6 @@ export function usePartySync({
   }
 
   const initialize = () => {
-    partyWs.initialize()
-
     // Host: update party media when navigating to a new PlayPage
     if (partyStore.isInParty && partyStore.isHost && uuid.value) {
       const currentMediaId = partyStore.activeParty?.media_id
@@ -179,6 +179,7 @@ export function usePartySync({
   }
 
   onUnmounted(() => {
+    partyWs.onSyncRequested(null)
     if (stopSyncWatcher) {
       stopSyncWatcher()
       stopSyncWatcher = null

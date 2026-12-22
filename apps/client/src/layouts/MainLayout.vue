@@ -304,6 +304,7 @@ import { useSettingsStore } from 'src/stores/settings'
 import DrawerItem from 'components/DrawerItem.vue'
 import NotificationCenter from 'components/NotificationCenter.vue'
 import UserMenu from 'components/UserMenu.vue'
+import { providePartyConnection } from 'src/composables/usePartyWebSocket'
 import PartyButton from 'components/PartyButton.vue'
 import RemoteControlButton from 'components/RemoteControlButton.vue'
 import CouchModeButton from 'components/CouchModeButton.vue'
@@ -327,6 +328,7 @@ const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
 const { t } = useI18n()
+providePartyConnection()
 const layoutEditor = provideLayoutToolbar()
 const layoutEditMode = computed(() => layoutEditor.value?.editMode.value)
 const layoutEditLabel = computed(() =>

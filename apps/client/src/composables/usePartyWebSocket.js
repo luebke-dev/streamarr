@@ -5,12 +5,25 @@
  * playback state, member updates, and automatic subscription management.
  */
 
-import { onUnmounted, watch } from 'vue'
+import { inject, onUnmounted, provide, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWebSocket } from './useWebSocket'
 import { usePartyStore } from 'stores/party'
 import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
+
+const partyConnection = Symbol('partyConnection')
+
+// A group can start without a title. Keep its one subscription across the library and player.
+export function providePartyConnection() {
+  const party = usePartyWebSocket()
+  party.initialize()
+  provide(partyConnection, party)
+}
+
+export function usePartyConnection() {
+  return inject(partyConnection)
+}
 
 export function usePartyWebSocket() {
   const ws = useWebSocket()
@@ -79,9 +92,16 @@ export function usePartyWebSocket() {
     logger.debug('[WatchParty] Media changed:', data)
 
     const currentUserId = authStore.user?.guid
-    if (data.from_user_id === currentUserId) return
-
-    if (data.media_id && data.media_type) {
+    if (!partyStore.activeParty || !data.media_id || !data.media_type) return
+    Object.assign(partyStore.activeParty, {
+      media_id: data.media_id,
+      media_type: data.media_type,
+      media_title: data.media_title,
+      current_time: 0,
+      adjusted_current_time: 0,
+      is_playing: false,
+    })
+    if (data.from_user_id !== currentUserId) {
       logger.info('[WatchParty] Navigating to new media:', data.media_id)
       router.push(`/play/${data.media_id}?type=${data.media_type}`)
     }
@@ -117,7 +137,10 @@ export function usePartyWebSocket() {
     logger.debug('[WatchParty] Subscribing to party:', partyId)
 
     partyEventHandler = (event, data) => {
-      if (event === 'party_sync') {
+      if (data?.party_id !== partyStore.activeParty?.guid) return
+      if (event === 'party_access_lost') {
+        partyStore.resetState()
+      } else if (event === 'party_sync') {
         handlePartySync(event, data)
       } else if (event === 'party_member_update') {
         handlePartyMemberUpdate(event, data)
@@ -218,6 +241,12 @@ export function usePartyWebSocket() {
    * Automatically subscribes/unsubscribes based on active party.
    */
   function initialize() {
+    watch(
+      () => authStore.user?.guid,
+      (id, previous) => {
+        if (previous && previous !== id) partyStore.resetState()
+      },
+    )
     // Auto-subscribe when party becomes active
     watch(
       () => partyStore.activeParty?.guid,

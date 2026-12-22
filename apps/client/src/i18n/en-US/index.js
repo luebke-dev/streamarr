@@ -1275,7 +1275,8 @@ export default {
     },
     friends: {
       title: 'Friends',
-      description: 'Let users send and accept friend requests.',
+      description:
+        'Enable friendships and limit group discovery to friends. Other users can still join by invitation code. When off, everyone can see open groups for media they can access.',
     },
     subscriptions: {
       title: 'Subscriptions',
@@ -4002,12 +4003,23 @@ export default {
   // Party
   watchParty: {
     // General
-    title: 'Party',
-    watchParty: 'Party',
-    createParty: 'Create Party',
-    createPartyHint: 'Start watching together with friends',
-    joinParty: 'Join Party',
-    joinPartyHint: 'Enter code to join a party',
+    title: 'Watch Together',
+    watchParty: 'Watch Together',
+    createParty: 'Create group',
+    joinParty: 'Join group',
+    groups: 'Groups',
+    openParties: 'Open groups',
+    friendsParties: 'Groups hosted by friends',
+    yourGroup: 'Your group',
+    resume: 'Rejoin',
+    openHint: 'All open groups for videos you can watch appear here.',
+    friendsHint:
+      'You can see groups hosted by friends and groups you’ve joined. Enter a code to join another group.',
+    createOpen: 'Anyone with access to the video can find and join your group.',
+    createFriends: 'Your friends can find the group. Others need the code and access to the video.',
+    noParties: 'No open groups right now.',
+    loadError: 'Could not load groups. Try again.',
+    unavailable: 'Group unavailable. Check your code and access to the video.',
     leaveParty: 'Leave Party',
     endParty: 'End Party',
     partyCode: 'Party Code',
@@ -4048,7 +4060,6 @@ export default {
     copyError: 'Failed to copy code',
     someoneJoined: 'Someone joined the party',
     someoneLeft: 'Someone left the party',
-    friendsParties: "Friends' Parties",
     kickMember: 'Remove Member',
     confirmKick: 'Do you really want to remove {name} from the party?',
     kick: 'Remove',

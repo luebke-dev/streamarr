@@ -139,7 +139,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Favorites Settings
     "favorites.permanent": False,
     # Friends Settings
-    "friends.enabled": True,
+    "friends.enabled": False,
     # Invite Settings
     "invites.enabled": True,
     "invites.default_expiry_hours": 72,

@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
 from streamarr.api.rate_limit import rate_limit
@@ -13,8 +13,8 @@ from streamarr.modules.watchparty.schemas.party import (
     PlaybackSync,
     WatchPartyAdminResponse,
     WatchPartyCreate,
+    WatchPartyDirectory,
     WatchPartyJoin,
-    WatchPartyListResponse,
     WatchPartyResponse,
     WatchPartyUpdate,
 )
@@ -82,46 +82,27 @@ async def join_watch_party(
     db: DatabaseSession,
     current_user: CurrentUser,
 ) -> WatchPartyResponse:
-    """
-    Join an existing group session via code.
-
-    Allows users to join a session by entering the 6-character session code.
-    """
+    """Join a currently discoverable party by ID or present a private invitation code."""
     service = WatchPartyService(db)
     try:
-        result = await service.join_session(current_user.guid, data.party_code)
-        logger.info("User %s joined watch party via code %s", current_user.guid, data.party_code)
+        result = await service.join_session(
+            current_user.guid, data.party_code, party_id=data.party_id
+        )
+        logger.info("User %s joined watch party %s", current_user.guid, result.guid)
         return result
     except ValueError as e:
         raise HTTPException(status_code=_party_value_error_status(e), detail=str(e))
 
 
-@router.get("", response_model=list[WatchPartyListResponse])
-async def get_user_sessions(
+@router.get("", response_model=WatchPartyDirectory)
+async def list_watch_parties(
     db: DatabaseSession,
     current_user: CurrentUser,
-) -> list[WatchPartyListResponse]:
-    """
-    Get all active group sessions for the current user.
-
-    Returns sessions where the user is currently a member.
-    """
-    service = WatchPartyService(db)
-    return await service.get_user_sessions(current_user.guid)
-
-
-@router.get("/friends", response_model=list[WatchPartyListResponse])
-async def get_friends_watch_parties(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-) -> list[WatchPartyListResponse]:
-    """
-    Get active watch parties from friends.
-
-    Returns active sessions hosted by friends of the current user.
-    """
-    service = WatchPartyService(db)
-    return await service.get_friends_sessions(current_user.guid)
+    response: Response,
+) -> WatchPartyDirectory:
+    """List active groups available to this viewer under the current server policy."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await WatchPartyService(db).directory(current_user.guid)
 
 
 @router.get("/{session_id}", response_model=WatchPartyResponse)
@@ -136,24 +117,15 @@ async def get_watch_party(
     Includes current playback state and member list.
     """
     service = WatchPartyService(db)
-    session = await service.get_session(session_id)
+    try:
+        session = await service.get_session(session_id, current_user.guid)
+    except ValueError as exc:
+        raise HTTPException(_party_value_error_status(exc), detail=str(exc)) from exc
 
     if not session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
         )
-
-    # Check if user is the owner or a *connected* member. Kicked/departed
-    # members keep their row with is_connected=False and must not retain access.
-    is_connected_member = any(
-        m.user_id == current_user.guid and m.is_connected for m in session.members
-    )
-    if session.owner_id != current_user.guid and not is_connected_member:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not a member of this session",
-        )
-
     return session
 
 
@@ -231,7 +203,7 @@ async def update_watch_party(
                     data={
                         "party_id": str(session_id),
                         "media_id": str(data.media_id),
-                        "media_type": data.media_type or result.media_type,
+                        "media_type": result.media_type,
                         "media_title": result.media_title,
                         "from_user_id": str(current_user.guid),
                     },
@@ -255,7 +227,8 @@ async def session_heartbeat(
     connection status.
     """
     service = WatchPartyService(db)
-    await service.heartbeat(session_id, current_user.guid)
+    if not await service.heartbeat(session_id, current_user.guid):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
 
 
 @router.delete(

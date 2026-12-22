@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from streamarr.modules.watchparty.models.party import SESSION_CODE_LENGTH
 
@@ -19,10 +19,19 @@ class WatchPartyCreate(BaseModel):
     media_type: Literal["movie", "episode"] | None = None
 
 
-class WatchPartyJoin(BaseModel):
-    """Schema for joining a watch party via code."""
+class WatchPartyJoin(BaseModel, extra="forbid"):
+    """Choose one method. A code is never proof of access to a different party."""
 
-    party_code: str = Field(pattern=rf"^(?:[A-Za-z0-9]{{6}}|[A-Za-z0-9]{{{SESSION_CODE_LENGTH}}})$")
+    party_id: uuid.UUID | None = None
+    party_code: str | None = Field(
+        default=None, pattern=rf"^(?:[A-Za-z0-9]{{6}}|[A-Za-z0-9]{{{SESSION_CODE_LENGTH}}})$"
+    )
+
+    @model_validator(mode="after")
+    def one_method(self):
+        if (self.party_id is None) == (self.party_code is None):
+            raise ValueError("Provide either party_id or party_code")
+        return self
 
 
 class WatchPartyUpdate(BaseModel):
@@ -79,17 +88,21 @@ class WatchPartyResponse(BaseModel):
 
 
 class WatchPartyListResponse(BaseModel):
-    """Schema for listing watch parties."""
+    """Discovery never returns a transferable invitation or a roster."""
 
     guid: uuid.UUID
-    party_code: str
     name: str | None
-    owner_name: str | None = None
+    owner_name: str
     media_title: str | None
     member_count: int
-    is_active: bool
     is_owner: bool
+    is_member: bool
     created_at: datetime
+
+
+class WatchPartyDirectory(BaseModel):
+    friends_only: bool
+    parties: list[WatchPartyListResponse]
 
 
 class WatchPartyAdminResponse(BaseModel):

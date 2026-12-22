@@ -8,6 +8,8 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
 from streamarr.modules.users.models.user import User
@@ -518,7 +520,10 @@ class TestWatchPartyServiceCreate:
     @pytest.mark.asyncio
     async def test_create_session(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
-        data = WatchPartyCreate(name="Movie Night", media_id=uuid.uuid4(), media_type="movie")
+        movie = MediaItem(title="Movie", media_type=MediaType.MOVIES)
+        db_session.add(movie)
+        await db_session.flush()
+        data = WatchPartyCreate(name="Movie Night", media_id=movie.guid, media_type="movie")
         result = await service.create_session(test_user.guid, data)
 
         assert result.name == "Movie Night"
@@ -759,7 +764,10 @@ class TestWatchPartyServiceUpdate:
     @pytest.mark.asyncio
     async def test_update_media(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
-        new_media = uuid.uuid4()
+        item = MediaItem(title="Opening", media_type=MediaType.EPISODES)
+        db_session.add(item)
+        await db_session.flush()
+        new_media = item.guid
         created = await service.create_session(test_user.guid, WatchPartyCreate(name="MU"))
         updated = await service.update_session(
             created.guid, test_user.guid, WatchPartyUpdate(media_id=new_media, media_type="episode")
@@ -815,13 +823,13 @@ class TestWatchPartyServiceSync:
             )
 
     @pytest.mark.asyncio
-    async def test_sync_non_member(self, db_session: AsyncSession, test_user: User):
+    async def test_sync_non_member(self, db_session: AsyncSession, test_user: User, test_user2: User):
         service = WatchPartyService(db_session)
         created = await service.create_session(test_user.guid, WatchPartyCreate(name="NM"))
 
         with pytest.raises(ValueError, match="not a member"):
             await service.sync_playback(
-                created.guid, uuid.uuid4(), PlaybackSync(current_time=10.0, is_playing=True)
+                created.guid, test_user2.guid, PlaybackSync(current_time=10.0, is_playing=True)
             )
 
     @pytest.mark.asyncio
@@ -843,27 +851,27 @@ class TestWatchPartyServiceGetSession:
     async def test_get_session(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
         created = await service.create_session(test_user.guid, WatchPartyCreate(name="Get"))
-        result = await service.get_session(created.guid)
+        result = await service.get_session(created.guid, test_user.guid)
         assert result is not None
         assert result.guid == created.guid
         assert result.name == "Get"
 
     @pytest.mark.asyncio
-    async def test_get_nonexistent_session(self, db_session: AsyncSession):
+    async def test_get_nonexistent_session(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
-        result = await service.get_session(uuid.uuid4())
+        result = await service.get_session(uuid.uuid4(), test_user.guid)
         assert result is None
 
 
 class TestWatchPartyServiceUserSessions:
-    """Tests for WatchPartyService.get_user_sessions."""
+    """Directory membership and ownership."""
 
     @pytest.mark.asyncio
     async def test_get_user_sessions(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
         await service.create_session(test_user.guid, WatchPartyCreate(name="S1"))
         await service.create_session(test_user.guid, WatchPartyCreate(name="S2"))
-        sessions = await service.get_user_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert len(sessions) == 2
         names = {s.name for s in sessions}
         assert "S1" in names
@@ -876,7 +884,7 @@ class TestWatchPartyServiceUserSessions:
         s2 = await service.create_session(test_user.guid, WatchPartyCreate(name="Ended"))
         await service.end_session(s2.guid)
 
-        sessions = await service.get_user_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         names = [s.name for s in sessions]
         assert "Active" in names
         assert "Ended" not in names
@@ -889,14 +897,15 @@ class TestWatchPartyServiceUserSessions:
         created = await service.create_session(test_user.guid, WatchPartyCreate(name="Joined"))
         await service.join_session(test_user2.guid, created.party_code)
 
-        sessions = await service.get_user_sessions(test_user2.guid)
+        sessions = (await service.directory(test_user2.guid)).parties
         assert len(sessions) == 1
         assert sessions[0].is_owner is False
+        assert sessions[0].is_member is True
 
     @pytest.mark.asyncio
     async def test_user_sessions_empty(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
-        sessions = await service.get_user_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert sessions == []
 
 
@@ -919,15 +928,18 @@ class TestWatchPartyServiceHeartbeat:
         assert member.last_heartbeat is not None
 
     @pytest.mark.asyncio
-    async def test_heartbeat_nonexistent_member(self, db_session: AsyncSession, test_user: User):
+    async def test_heartbeat_nonexistent_member(self, db_session, test_user, test_user2):
         service = WatchPartyService(db_session)
         created = await service.create_session(test_user.guid, WatchPartyCreate(name="HBN"))
-        # Should not raise
-        await service.heartbeat(created.guid, uuid.uuid4())
+        assert not await service.heartbeat(created.guid, test_user2.guid)
 
 
 class TestWatchPartyServiceFriends:
-    """Tests for WatchPartyService.get_friends_sessions."""
+    """Directory restricted to friends."""
+
+    @pytest.fixture(autouse=True)
+    async def restrict_directory(self, db_session):
+        await SettingsService(db_session).set("friends.enabled", True)
 
     @pytest.mark.asyncio
     async def test_friends_sessions(self, db_session: AsyncSession, test_user: User, test_user2: User):
@@ -943,7 +955,7 @@ class TestWatchPartyServiceFriends:
         service = WatchPartyService(db_session)
         await service.create_session(test_user2.guid, WatchPartyCreate(name="Friend Party"))
 
-        sessions = await service.get_friends_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert len(sessions) == 1
         assert sessions[0].name == "Friend Party"
         assert sessions[0].is_owner is False
@@ -964,13 +976,13 @@ class TestWatchPartyServiceFriends:
         service = WatchPartyService(db_session)
         await service.create_session(test_user2.guid, WatchPartyCreate(name="Rev"))
 
-        sessions = await service.get_friends_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert len(sessions) == 1
 
     @pytest.mark.asyncio
     async def test_no_friends(self, db_session: AsyncSession, test_user: User):
         service = WatchPartyService(db_session)
-        sessions = await service.get_friends_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert sessions == []
 
     @pytest.mark.asyncio
@@ -989,7 +1001,7 @@ class TestWatchPartyServiceFriends:
         created = await service.create_session(test_user2.guid, WatchPartyCreate(name="FE"))
         await service.end_session(created.guid)
 
-        sessions = await service.get_friends_sessions(test_user.guid)
+        sessions = (await service.directory(test_user.guid)).parties
         assert sessions == []
 
 

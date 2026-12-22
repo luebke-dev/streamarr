@@ -275,6 +275,21 @@ class WebSocketManager:
         async def handler(message: dict[str, Any]):
             """Handler for Redis messages - forwards to WebSocket."""
             try:
+                if resource_type == "party":
+                    # Membership and media access can change during an open socket.
+                    data = message.get("data") or {}
+                    kicked = (
+                        message.get("event") == "party_member_kicked"
+                        and data.get("kicked_user_id") == connection.user_id
+                    )
+                    if kicked or not await self._party_access(
+                        connection.user_id, resource_id, media_id=data.get("media_id")
+                    ):
+                        await self._unsubscribe_from_channel(connection, channel)
+                        await connection.send_event(
+                            event="party_access_lost", data={"party_id": str(resource_id)}
+                        )
+                        return
                 await connection.send_event(
                     event=message.get("event", "unknown"),
                     data=message.get("data", {}),
@@ -1069,108 +1084,30 @@ class WebSocketManager:
                 return False
             return True
 
-    async def _is_party_member(
-        self, user_id: str, party_id: str | UUID
+    @staticmethod
+    async def _party_access(
+        user_id: str, party_id: str | UUID, *, control: bool = False, media_id: str | None = None
     ) -> bool:
-        """Return True if the user owns or is a *connected* member of the party.
-
-        Kicked or departed members have ``is_connected=False`` (their row is
-        kept for history), so they must not pass the membership gate — otherwise
-        a kick would not actually revoke channel access.
-        """
-        try:
-            party_uuid = UUID(str(party_id))
-            user_uuid = UUID(str(user_id))
-        except (ValueError, TypeError):
-            return False
-
-        from sqlalchemy import and_, or_, select
-
         from streamarr.core.database import sessionmanager
-        from streamarr.modules.watchparty.models.party import (
-            WatchParty,
-            WatchPartyMember,
-        )
+        from streamarr.modules.watchparty.services.access import may_participate
 
         try:
             async with sessionmanager.session() as db:
-                stmt = (
-                    select(WatchParty.guid)
-                    .outerjoin(
-                        WatchPartyMember,
-                        WatchPartyMember.party_id == WatchParty.guid,
-                    )
-                    .where(WatchParty.guid == party_uuid)
-                    .where(
-                        or_(
-                            WatchParty.owner_id == user_uuid,
-                            and_(
-                                WatchPartyMember.user_id == user_uuid,
-                                WatchPartyMember.is_connected,
-                            ),
-                        )
-                    )
-                    .limit(1)
+                return await may_participate(
+                    db, UUID(str(user_id)), UUID(str(party_id)),
+                    control=control, media_id=UUID(str(media_id)) if media_id is not None else None,
                 )
-                result = await db.execute(stmt)
-                return result.first() is not None
-        except Exception as e:
-            logger.warning("Party membership check failed for %s: %s", party_id, e)
-            return False
-
-    async def _can_control_party(
-        self, user_id: str, party_id: str | UUID
-    ) -> bool:
-        """Return True if the user may control playback for the given party.
-
-        Mirrors :meth:`WatchPartyService.sync_playback`: the host controls
-        always, other connected members only when ``allow_control`` is set, and
-        disconnected/kicked members never do. This is the single authorization
-        rule the WebSocket sync path must share with the REST endpoint.
-        """
-        try:
-            party_uuid = UUID(str(party_id))
-            user_uuid = UUID(str(user_id))
         except (ValueError, TypeError):
             return False
-
-        from sqlalchemy import select
-
-        from streamarr.core.database import sessionmanager
-        from streamarr.modules.watchparty.models.party import (
-            WatchParty,
-            WatchPartyMember,
-        )
-
-        try:
-            async with sessionmanager.session() as db:
-                stmt = (
-                    select(
-                        WatchParty.allow_control,
-                        WatchParty.owner_id,
-                        WatchPartyMember.is_host,
-                    )
-                    .join(
-                        WatchPartyMember,
-                        WatchPartyMember.party_id == WatchParty.guid,
-                    )
-                    .where(
-                        WatchParty.guid == party_uuid,
-                        WatchParty.is_active,
-                        WatchPartyMember.user_id == user_uuid,
-                        WatchPartyMember.is_connected,
-                    )
-                    .limit(1)
-                )
-                result = await db.execute(stmt)
-                row = result.first()
-                if row is None:
-                    return False
-                allow_control, owner_id, is_host = row
-                return bool(allow_control or is_host or owner_id == user_uuid)
-        except Exception as e:
-            logger.warning("Party control check failed for %s: %s", party_id, e)
+        except Exception:
+            logger.exception("Could not verify watch party access")
             return False
+
+    async def _is_party_member(self, user_id: str, party_id: str | UUID) -> bool:
+        return await self._party_access(user_id, party_id)
+
+    async def _can_control_party(self, user_id: str, party_id: str | UUID) -> bool:
+        return await self._party_access(user_id, party_id, control=True)
 
     async def _handle_party_sync(
         self,

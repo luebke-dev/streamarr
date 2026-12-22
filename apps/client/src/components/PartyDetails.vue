@@ -8,7 +8,7 @@
     <q-item-section>
       <q-item-label>{{ partyStore.activeParty?.name || $t('watchParty.unnamed') }}</q-item-label>
       <q-item-label caption>
-        {{ $t('watchParty.members') }}: {{ partyStore.members.length }}
+        {{ $t('watchParty.members') }}: {{ partyStore.connectedMembers.length }}
       </q-item-label>
     </q-item-section>
   </q-item>
@@ -25,7 +25,15 @@
       </q-item-label>
     </q-item-section>
     <q-item-section side>
-      <q-btn flat dense round icon="mdi-content-copy" size="sm" @click.stop="copyCode">
+      <q-btn
+        flat
+        dense
+        round
+        :aria-label="$t('watchParty.copyCode')"
+        icon="mdi-content-copy"
+        size="sm"
+        @click.stop="copyCode"
+      >
         <q-tooltip>{{ $t('watchParty.copyCode') }}</q-tooltip>
       </q-btn>
     </q-item-section>
@@ -35,10 +43,10 @@
 
   <!-- Member List -->
   <q-item-label header
-    >{{ $t('watchParty.members') }} ({{ partyStore.members.length }})</q-item-label
+    >{{ $t('watchParty.members') }} ({{ partyStore.connectedMembers.length }})</q-item-label
   >
 
-  <q-item v-for="member in partyStore.members" :key="member.guid" dense>
+  <q-item v-for="member in partyStore.connectedMembers" :key="member.guid" dense>
     <q-item-section avatar>
       <q-avatar :color="member.is_connected ? 'primary' : 'grey'" text-color="white" size="28px">
         <q-icon name="mdi-account" size="16px" />
@@ -77,7 +85,9 @@
       <q-icon name="mdi-exit-to-app" color="negative" />
     </q-item-section>
     <q-item-section>
-      <q-item-label>{{ $t('watchParty.leaveParty') }}</q-item-label>
+      <q-item-label>{{
+        $t(partyStore.isHost ? 'watchParty.endParty' : 'watchParty.leaveParty')
+      }}</q-item-label>
     </q-item-section>
   </q-item>
 </template>

@@ -4,21 +4,30 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
+from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
 from streamarr.modules.watchparty.schemas.party import (
     PlaybackSync,
     WatchPartyAdminResponse,
     WatchPartyCreate,
+    WatchPartyDirectory,
     WatchPartyListResponse,
     WatchPartyMemberResponse,
     WatchPartyResponse,
     WatchPartyUpdate,
+)
+from streamarr.modules.watchparty.services.access import (
+    active_party,
+    discoverable,
+    participating,
+    playable_party,
+    set_party_media,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,11 +55,11 @@ class WatchPartyService:
         # Create session
         session = WatchParty(
             owner_id=user_id,
-            media_id=data.media_id,
-            media_type=data.media_type,
             name=data.name,
             allow_control=data.allow_control,
         )
+        if data.media_id is not None:
+            await set_party_media(self.db, session, user_id, data.media_id)
         self.db.add(session)
         await self.db.flush()
 
@@ -64,39 +73,33 @@ class WatchPartyService:
         await self.db.commit()
         await self.db.refresh(session, ["members"])
 
-        logger.info(
-            "Created group session %s (code: %s) for user %s",
-            session.guid, session.party_code, user_id,
-        )
+        logger.info("Created group session %s for user %s", session.guid, user_id)
 
         return await self._session_to_response(session)
 
     async def join_session(
-        self, user_id: uuid.UUID, party_code: str
+        self,
+        user_id: uuid.UUID,
+        party_code: str | None = None,
+        *,
+        party_id: uuid.UUID | None = None,
     ) -> WatchPartyResponse:
-        """
-        Join an existing session via code.
-
-        Args:
-            user_id: ID of the user joining
-            party_code: Session code to join
-
-        Returns:
-            Session information
-
-        Raises:
-            ValueError: If session not found, inactive, full, or user already joined
-        """
-        # Find session
+        """Recheck visibility on every join, even if the group was just listed."""
+        if (party_id is None) == (party_code is None):
+            raise ValueError("Provide either party_id or party_code")
         stmt = (
             select(WatchParty)
-            .where(
-                WatchParty.party_code == party_code.upper(),
-                WatchParty.is_active,
-                WatchParty.expires_at > datetime.now(UTC),
-            )
+            .where(active_party(), await playable_party(self.db, user_id))
             .options(selectinload(WatchParty.members))
+            .with_for_update(of=WatchParty)
         )
+        if party_code is not None:
+            stmt = stmt.where(WatchParty.party_code == party_code.upper())
+        else:
+            friends_only = await SettingsService(self.db).is_friends_enabled()
+            stmt = stmt.where(
+                WatchParty.guid == party_id, discoverable(user_id, friends_only)
+            )
         result = await self.db.execute(stmt)
         session = result.scalar_one_or_none()
 
@@ -109,6 +112,8 @@ class WatchPartyService:
         )
         if existing_member:
             if existing_member.is_connected:
+                if party_id is not None:
+                    return await self._session_to_response(session)
                 raise ValueError("You are already in this session")
             # Rejoin - mark as connected again
             existing_member.is_connected = True
@@ -175,7 +180,11 @@ class WatchPartyService:
         """
         stmt = (
             select(WatchParty)
-            .where(WatchParty.guid == party_id, WatchParty.is_active)
+            .where(
+                WatchParty.guid == party_id,
+                active_party(),
+                await playable_party(self.db, host_id),
+            )
             .options(selectinload(WatchParty.members))
         )
         result = await self.db.execute(stmt)
@@ -250,7 +259,11 @@ class WatchPartyService:
         """
         stmt = (
             select(WatchParty)
-            .where(WatchParty.guid == party_id)
+            .where(
+                WatchParty.guid == party_id,
+                active_party(),
+                await playable_party(self.db, host_id),
+            )
             .options(selectinload(WatchParty.members))
         )
         result = await self.db.execute(stmt)
@@ -268,22 +281,11 @@ class WatchPartyService:
         if data.allow_control is not None:
             session.allow_control = data.allow_control
 
-        media_changed = data.media_id is not None and data.media_id != session.media_id
-        if data.media_id is not None:
-            session.media_id = data.media_id
-        if data.media_type is not None:
-            session.media_type = data.media_type
-
-        # Reset playback state when media changes
-        if media_changed:
+        if data.media_id is not None and data.media_id != session.media_id:
+            await set_party_media(self.db, session, host_id, data.media_id)
             session.current_time = 0
             session.is_playing = False
             session.last_sync_at = datetime.now(UTC)
-            # Update cached media title
-            from streamarr.modules.media.models.media import MediaItem
-            item = await self.db.get(MediaItem, data.media_id)
-            if item:
-                session.media_title = item.title
 
         await self.db.commit()
         await self.db.refresh(session, ["members"])
@@ -311,7 +313,11 @@ class WatchPartyService:
         """
         stmt = (
             select(WatchParty)
-            .where(WatchParty.guid == party_id, WatchParty.is_active)
+            .where(
+                WatchParty.guid == party_id,
+                active_party(),
+                await playable_party(self.db, user_id),
+            )
             .options(selectinload(WatchParty.members))
         )
         result = await self.db.execute(stmt)
@@ -344,87 +350,79 @@ class WatchPartyService:
 
         return await self._session_to_response(session)
 
-    async def get_session(self, party_id: uuid.UUID) -> WatchPartyResponse | None:
-        """
-        Get session information.
-
-        Args:
-            party_id: ID of the session
-
-        Returns:
-            Session information or None if not found
-        """
+    async def get_session(
+        self, party_id: uuid.UUID, user_id: uuid.UUID
+    ) -> WatchPartyResponse | None:
         stmt = (
             select(WatchParty)
-            .where(WatchParty.guid == party_id)
+            .where(
+                WatchParty.guid == party_id,
+                active_party(),
+                await playable_party(self.db, user_id),
+            )
             .options(selectinload(WatchParty.members))
         )
-        result = await self.db.execute(stmt)
-        session = result.scalar_one_or_none()
-
-        if not session:
+        session = await self.db.scalar(stmt)
+        if session is None:
             return None
-
+        if session.owner_id != user_id and not any(
+            m.user_id == user_id and m.is_connected for m in session.members
+        ):
+            raise ValueError("You are not a member of this session")
         return await self._session_to_response(session)
 
-    async def get_user_sessions(
-        self, user_id: uuid.UUID
-    ) -> list[WatchPartyListResponse]:
-        """
-        Get all active sessions for a user.
-
-        Args:
-            user_id: ID of the user
-
-        Returns:
-            List of sessions the user is part of
-        """
-        # Get sessions where user is a member
+    async def directory(self, user_id: uuid.UUID) -> WatchPartyDirectory:
+        """List eligible parties in one projection without loading secrets or rosters."""
+        friends_only = await SettingsService(self.db).is_friends_enabled()
+        connected = (
+            select(func.count(WatchPartyMember.guid))
+            .where(WatchPartyMember.party_id == WatchParty.guid, WatchPartyMember.is_connected)
+            .scalar_subquery()
+        )
         stmt = (
-            select(WatchParty)
-            .join(WatchParty.members)
+            select(
+                WatchParty.guid,
+                WatchParty.name,
+                User.first_name.label("owner_name"),
+                MediaItem.title.label("media_title"),
+                connected.label("member_count"),
+                (WatchParty.owner_id == user_id).label("is_owner"),
+                participating(user_id).label("is_member"),
+                WatchParty.created_at,
+            )
+            .select_from(WatchParty)
+            .join(User, User.guid == WatchParty.owner_id)
+            .outerjoin(MediaItem, MediaItem.guid == WatchParty.media_id)
             .where(
+                active_party(),
+                await playable_party(self.db, user_id),
+                discoverable(user_id, friends_only),
+            )
+            .order_by(WatchParty.created_at.desc(), WatchParty.guid)
+        )
+        rows = (await self.db.execute(stmt)).mappings()
+        return WatchPartyDirectory(
+            friends_only=friends_only,
+            parties=[WatchPartyListResponse.model_validate(row) for row in rows],
+        )
+
+    async def heartbeat(self, party_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        """Only renew a connected membership while the title remains accessible."""
+        visible = select(WatchParty.guid).where(
+            WatchParty.guid == party_id, active_party(), await playable_party(self.db, user_id)
+        )
+        renewed = await self.db.scalar(
+            update(WatchPartyMember)
+            .where(
+                WatchPartyMember.party_id.in_(visible),
                 WatchPartyMember.user_id == user_id,
                 WatchPartyMember.is_connected,
-                WatchParty.is_active,
-                WatchParty.expires_at > datetime.now(UTC),
             )
-            .options(selectinload(WatchParty.members))
+            .values(last_heartbeat=datetime.now(UTC))
+            .returning(WatchPartyMember.guid)
         )
-        result = await self.db.execute(stmt)
-        sessions = result.scalars().all()
-
-        return [
-            WatchPartyListResponse(
-                guid=s.guid,
-                party_code=s.party_code,
-                name=s.name,
-                media_title=s.media_title,
-                member_count=sum(1 for m in s.members if m.is_connected),
-                is_active=s.is_active,
-                is_owner=s.owner_id == user_id,
-                created_at=s.created_at,
-            )
-            for s in sessions
-        ]
-
-    async def heartbeat(self, party_id: uuid.UUID, user_id: uuid.UUID):
-        """
-        Update member heartbeat to show they're still connected.
-
-        Only updates if the user is actually a connected member of the session.
-        """
-        stmt = select(WatchPartyMember).where(
-            WatchPartyMember.party_id == party_id,
-            WatchPartyMember.user_id == user_id,
-            WatchPartyMember.is_connected,
-        )
-        result = await self.db.execute(stmt)
-        member = result.scalar_one_or_none()
-
-        if member:
-            member.last_heartbeat = datetime.now(UTC)
-            await self.db.commit()
+        await self.db.commit()
+        return renewed is not None
 
     async def _session_to_response(self, session: WatchParty) -> WatchPartyResponse:
         """Convert session model to response schema."""
@@ -484,70 +482,6 @@ class WatchPartyService:
             members=members,
         )
 
-    async def get_friends_sessions(
-        self, user_id: uuid.UUID
-    ) -> list[WatchPartyListResponse]:
-        """
-        Get active watch parties hosted by friends of the user.
-
-        Args:
-            user_id: ID of the current user
-
-        Returns:
-            List of active watch parties from friends
-        """
-        # Get friend user IDs
-        friend_stmt = select(Friendship).where(
-            or_(
-                Friendship.requester_id == user_id,
-                Friendship.addressee_id == user_id,
-            ),
-            Friendship.status == FriendshipStatus.accepted,
-        )
-        result = await self.db.execute(friend_stmt)
-        friendships = result.scalars().all()
-
-        friend_ids = []
-        for f in friendships:
-            if f.requester_id == user_id:
-                friend_ids.append(f.addressee_id)
-            else:
-                friend_ids.append(f.requester_id)
-
-        if not friend_ids:
-            return []
-
-        # Get active sessions owned by friends
-        stmt = (
-            select(WatchParty)
-            .where(
-                WatchParty.owner_id.in_(friend_ids),
-                WatchParty.is_active,
-                WatchParty.expires_at > datetime.now(UTC),
-            )
-            .options(
-                selectinload(WatchParty.members),
-                selectinload(WatchParty.owner),
-            )
-        )
-        result = await self.db.execute(stmt)
-        sessions = result.scalars().all()
-
-        return [
-            WatchPartyListResponse(
-                guid=s.guid,
-                party_code=s.party_code,
-                name=s.name,
-                owner_name=f"{s.owner.first_name} {s.owner.last_name}",
-                media_title=s.media_title,
-                member_count=sum(1 for m in s.members if m.is_connected),
-                is_active=s.is_active,
-                is_owner=False,
-                created_at=s.created_at,
-            )
-            for s in sessions
-        ]
-
     async def get_all_active_sessions(self) -> list[WatchPartyAdminResponse]:
         """
         Get all active watch parties (admin only).
@@ -558,8 +492,7 @@ class WatchPartyService:
         stmt = (
             select(WatchParty)
             .where(
-                WatchParty.is_active,
-                WatchParty.expires_at > datetime.now(UTC),
+                active_party(),
             )
             .options(
                 selectinload(WatchParty.members),

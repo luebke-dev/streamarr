@@ -1,16 +1,19 @@
 """Tests for the Watch Party API endpoints (/api/parties/*)."""
 
 import uuid
-from unittest.mock import patch, AsyncMock, MagicMock
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.users.models.user import User
+from streamarr.modules.watchparty.models.party import WatchParty
 
 from .conftest import auth_headers
 
@@ -53,7 +56,8 @@ class TestGetWatchParties:
     ):
         resp = await client.get("/api/parties", headers=user_headers)
         assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+        assert resp.json() == {"friends_only": False, "parties": []}
+        assert "no-store" in resp.headers["cache-control"]
 
     async def test_get_session_not_found(
         self, client: AsyncClient, test_user: User, user_headers
@@ -63,12 +67,8 @@ class TestGetWatchParties:
         )
         assert resp.status_code == 404
 
-    async def test_get_friends_sessions(
-        self, client: AsyncClient, test_user: User, user_headers
-    ):
-        resp = await client.get("/api/parties/friends", headers=user_headers)
-        assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+    async def test_directory_requires_login(self, client):
+        assert (await client.get("/api/parties")).status_code == 401
 
 
 class TestWatchPartyLifecycle:
@@ -566,6 +566,7 @@ class TestFriendsWatchParties:
         self, client: AsyncClient, db_session: AsyncSession,
         test_user: User, user_headers, movie, test_user2
     ):
+        await SettingsService(db_session).set("friends.enabled", True)
         # Create friendship
         friendship = Friendship(
             requester_id=test_user.guid,
@@ -588,11 +589,150 @@ class TestFriendsWatchParties:
         )
 
         # user1 sees friend's party
-        resp = await client.get("/api/parties/friends", headers=user_headers)
+        resp = await client.get("/api/parties", headers=user_headers)
         assert resp.status_code == 200
-        data = resp.json()
+        assert resp.json()["friends_only"] is True
+        data = resp.json()["parties"]
         assert len(data) >= 1
         assert any(p["name"] == "Friend Party" for p in data)
+
+
+@pytest_asyncio.fixture
+async def open_party(client, user_headers, movie):
+    response = await client.post(
+        "/api/parties", headers=user_headers,
+        json={"name": "Open screening", "media_id": str(movie.guid), "allow_control": True},
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+class TestPartyDirectoryAccess:
+    async def test_open_by_default_without_invites_or_rosters(
+        self, client, open_party, test_user, user_headers, test_user2, movie
+    ):
+        guest = auth_headers(test_user2)
+        response = await client.get("/api/parties", headers=guest)
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        assert response.json()["friends_only"] is False
+        [entry] = response.json()["parties"]
+        assert entry["guid"] == open_party["guid"]
+        assert entry["owner_name"] == test_user.first_name
+        assert entry["media_title"] == movie.title
+        assert not entry["is_member"] and not entry["is_owner"]
+        assert not {"party_code", "members", "owner_id", "media_id"}.intersection(entry)
+        assert open_party["party_code"] not in response.text
+        target = f"/api/parties/{entry['guid']}"
+        assert (await client.get(target, headers=guest)).status_code == 403
+        assert (await client.post(f"{target}/heartbeat", headers=guest)).status_code == 404
+
+        # A second device of the same participant can resume without a duplicate row.
+        for headers in (guest, guest, user_headers):
+            joined = await client.post(
+                "/api/parties/join", headers=headers, json={"party_id": entry["guid"]}
+            )
+            assert joined.status_code == 200
+            assert len(joined.json()["members"]) == 2
+        [entry] = (await client.get("/api/parties", headers=guest)).json()["parties"]
+        assert entry["is_member"] and entry["member_count"] == 2
+
+    async def test_stale_id_cannot_bypass_friends_mode_but_code_can(
+        self, db_session, client, test_user2, open_party, user_headers
+    ):
+        guest = auth_headers(test_user2)
+        [entry] = (await client.get("/api/parties", headers=guest)).json()["parties"]
+        await SettingsService(db_session).set("friends.enabled", True)
+        result = await client.get("/api/parties?friends_only=false", headers=guest)
+        assert result.json() == {"friends_only": True, "parties": []}
+        [own] = (await client.get("/api/parties", headers=user_headers)).json()["parties"]
+        assert own["is_owner"] and own["is_member"]
+        by_id = {"party_id": entry["guid"]}
+        by_code = {"party_code": open_party["party_code"].lower()}
+        for bad in ({}, by_id | by_code, by_id | {"friends_only": False}):
+            assert (await client.post("/api/parties/join", headers=guest, json=bad)).status_code == 422
+        assert (await client.post("/api/parties/join", headers=guest, json=by_id)).status_code == 404
+        assert (await client.post("/api/parties/join", headers=guest, json=by_code)).status_code == 200
+        assert (await client.post("/api/parties/join", headers=guest, json=by_id)).status_code == 200
+        path = f"/api/parties/{entry['guid']}"
+        assert (await client.delete(f"{path}/leave", headers=guest)).status_code == 204
+        assert (await client.post("/api/parties/join", headers=guest, json=by_id)).status_code == 404
+        await SettingsService(db_session).set("friends.enabled", False)
+        assert (await client.post("/api/parties/join", headers=guest, json=by_id)).status_code == 200
+
+    async def test_only_accepted_friendship_with_host_counts(
+        self, db_session, client, test_user, test_user2, open_party
+    ):
+        guest = auth_headers(test_user2)
+        await SettingsService(db_session).set("friends.enabled", True)
+        link = Friendship(requester_id=test_user.guid, addressee_id=test_user2.guid)
+        db_session.add(link)
+        for status in (FriendshipStatus.pending, FriendshipStatus.accepted, FriendshipStatus.blocked):
+            link.status = status
+            await db_session.commit()
+            listing = (await client.get("/api/parties", headers=guest)).json()["parties"]
+            if status == FriendshipStatus.accepted:
+                assert listing[0]["guid"] == open_party["guid"]
+            else:
+                assert listing == []
+                response = await client.post(
+                    "/api/parties/join", headers=guest, json={"party_id": open_party["guid"]}
+                )
+                assert response.status_code == 404
+        link.status = FriendshipStatus.accepted
+        await db_session.commit()
+        response = await client.post(
+            "/api/parties/join", headers=guest, json={"party_id": open_party["guid"]}
+        )
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("reason", ["library", "age", "expiry", "disabled_host", "ended"])
+    async def test_invite_and_existing_membership_never_override_access(
+        self, client, db_session, open_party, test_user, test_user2, movie, reason
+    ):
+        guest = auth_headers(test_user2)
+        by_id = {"party_id": open_party["guid"]}
+        by_code = {"party_code": open_party["party_code"]}
+        path = f"/api/parties/{open_party['guid']}"
+        assert (await client.post("/api/parties/join", headers=guest, json=by_id)).status_code == 200
+        party = await db_session.get(WatchParty, uuid.UUID(open_party["guid"]))
+        if reason == "library":
+            test_user2.allowed_libraries = ["series"]
+        elif reason == "age":
+            movie.min_age = 18
+            test_user2.parental_max_age = 12
+        elif reason == "expiry":
+            party.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        elif reason == "disabled_host":
+            test_user.is_active = False
+        else:
+            party.is_active = False
+        await db_session.commit()
+        assert (await client.get("/api/parties", headers=guest)).json()["parties"] == []
+        assert (await client.get(path, headers=guest)).status_code == 404
+        assert (await client.post(f"{path}/heartbeat", headers=guest)).status_code == 404
+        sync = {"current_time": 30, "is_playing": True}
+        assert (await client.post(f"{path}/sync", headers=guest, json=sync)).status_code == 404
+        for method in (by_id, by_code):
+            response = await client.post("/api/parties/join", headers=guest, json=method)
+            assert response.status_code == 404
+            assert open_party["party_code"] not in response.text
+
+    async def test_host_cannot_share_denied_media_or_spoof_its_type(
+        self, client, db_session, movie, test_user, user_headers
+    ):
+        empty = (await client.post("/api/parties", headers=user_headers, json={})).json()
+        path = f"/api/parties/{empty['guid']}"
+        media = {"media_id": str(movie.guid), "media_type": "episode"}
+        test_user.allowed_libraries = ["series"]
+        await db_session.commit()
+        assert (await client.post("/api/parties", headers=user_headers, json=media)).status_code == 403
+        assert (await client.patch(path, headers=user_headers, json=media)).status_code == 403
+        test_user.allowed_libraries = ["movies"]
+        await db_session.commit()
+        updated = await client.patch(path, headers=user_headers, json=media)
+        assert updated.status_code == 200
+        assert updated.json()["media_type"] == "movie"
+        assert updated.json()["media_title"] == movie.title
 
 
 class TestAdminWatchPartiesExtended:
@@ -746,7 +886,7 @@ class TestCreateWatchPartyError:
     async def test_create_with_invalid_media_id(
         self, client: AsyncClient, test_user: User, user_headers
     ):
-        """Create watch party with non-existent media_id may raise ValueError."""
+        """Missing media cannot be attached to a party."""
         resp = await client.post(
             "/api/parties",
             headers=user_headers,
@@ -756,8 +896,7 @@ class TestCreateWatchPartyError:
                 "media_type": "movie",
             },
         )
-        # Service may raise ValueError -> 400, or succeed anyway
-        assert resp.status_code in (201, 400)
+        assert resp.status_code == 404
 
 
 class TestSyncPlaybackError:

@@ -374,8 +374,8 @@ class SettingsService:
         return await self.get("invites.enabled", True)
 
     async def is_friends_enabled(self) -> bool:
-        """Check if friends system is enabled."""
-        return await self.get("friends.enabled", True)
+        """Check the current discovery policy even if a cache invalidation was missed."""
+        return (await self.get_all("friends."))["friends.enabled"]
 
 
 # Standalone helper functions for use in workers/tasks

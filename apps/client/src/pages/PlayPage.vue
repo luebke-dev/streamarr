@@ -297,7 +297,7 @@ import { Dialog, Notify } from 'quasar'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
 import PartyDialog from 'components/PartyDialog.vue'
 import { usePartyStore } from 'stores/party'
-import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
+import { usePartyConnection } from 'src/composables/usePartyWebSocket'
 import {
   startPlayback as startUnifiedPlayback,
   getDirectFileUrl,
@@ -403,7 +403,7 @@ const wsStore = useWebSocket()
 const offlineStore = useOfflineStore()
 const remoteControlStore = useRemoteControlStore()
 const partyStore = usePartyStore()
-const partyWs = usePartyWebSocket()
+const partyWs = usePartyConnection()
 const playbackTimers = useTimeoutRegistry()
 const { waitForHlsStreamReady } = useStreamReadiness()
 
@@ -1043,7 +1043,6 @@ async function openPlayerDialog(transfer) {
   let sent = false
   const mediaId = uuid.value
   try {
-    if (partyStore.isInParty) await partyStore.fetchPartyDetails()
     if (!desktop) {
       document.body.classList.add('streamarr-player-party')
       await player.partyDialog(true)

@@ -479,6 +479,7 @@ const partyEvents = new Set([
   'party_sync',
   'party_member_update',
   'party_member_kicked',
+  'party_access_lost',
   'party_sync_requested',
   'party_media_changed',
 ])

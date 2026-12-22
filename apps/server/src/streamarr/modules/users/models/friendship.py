@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import ForeignKey, UniqueConstraint, func, text, types
+from sqlalchemy import ForeignKey, UniqueConstraint, and_, func, or_, text, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
@@ -21,6 +21,14 @@ class Friendship(Base):
     __table_args__ = (
         UniqueConstraint("requester_id", "addressee_id", name="uq_friendship_pair"),
     )
+
+    @classmethod
+    def between(cls, user_a, user_b):
+        """Match a pair in either request direction, including in correlated queries."""
+        return or_(
+            and_(cls.requester_id == user_a, cls.addressee_id == user_b),
+            and_(cls.requester_id == user_b, cls.addressee_id == user_a),
+        )
 
     guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid,

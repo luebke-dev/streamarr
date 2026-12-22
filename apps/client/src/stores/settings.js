@@ -62,7 +62,7 @@ export const useSettingsStore = defineStore('settings', {
     invitesLoaded: false,
     invitesError: null,
     // Friends settings
-    friendsEnabled: true,
+    friendsEnabled: false,
     friendsLoaded: false,
     friendsError: null,
   }),

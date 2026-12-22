@@ -1,201 +1,264 @@
 <template>
-  <q-dialog
-    ref="dialogRef"
-    :position="fromPlayer ? 'right' : 'standard'"
-    @hide="onDialogHide"
-  >
-    <q-card dark :style="{ width: fromPlayer ? 'min(380px, 60vw)' : '440px', maxWidth: '94vw' }">
-      <q-list v-if="partyStore.isInParty">
+  <q-dialog ref="dialogRef" :position="fromPlayer ? 'right' : 'standard'" @hide="onDialogHide">
+    <q-card
+      class="party-dialog column no-wrap"
+      :class="{ 'party-dialog--player': fromPlayer }"
+      dark
+    >
+      <q-card-section class="row items-center no-wrap q-py-sm">
+        <div class="col text-h6">{{ $t('watchParty.title') }}</div>
+        <q-btn
+          flat
+          round
+          dense
+          icon="mdi-close"
+          :aria-label="$t('common.close')"
+          @click="onDialogCancel"
+        />
+      </q-card-section>
+
+      <q-list v-if="partyStore.isInParty" class="scroll">
         <PartyDetails />
-        <q-item clickable v-close-popup
-          ><q-item-section>{{ $t('watchParty.cancel') }}</q-item-section></q-item
-        >
       </q-list>
       <template v-else>
-        <q-card-section>
-          <div class="text-h6">{{ $t('watchParty.title') }}</div>
-        </q-card-section>
-
         <q-tabs
           v-model="tab"
           dense
-          class="text-grey"
-          active-color="primary"
-          indicator-color="primary"
+          no-caps
           align="justify"
+          active-color="white"
+          indicator-color="primary"
         >
+          <q-tab name="join" :label="$t('watchParty.groups')" />
           <q-tab name="create" :label="$t('watchParty.create')" />
-          <q-tab name="join" :label="$t('watchParty.join')" />
         </q-tabs>
-
-        <q-separator />
-
-        <q-tab-panels v-model="tab" animated>
-          <!-- Create Watch Party -->
-          <q-tab-panel name="create">
-            <div class="q-gutter-md">
-              <q-input
-                v-model="partyName"
-                :label="$t('watchParty.partyName')"
-                outlined
-                dense
-                :placeholder="$t('watchParty.partyNamePlaceholder')"
-              />
-
-              <q-toggle
-                v-model="allowControl"
-                :label="$t('watchParty.allowControl')"
-                color="primary"
-              />
-
-              <div class="text-caption text-grey">
-                {{ $t('watchParty.allowControlHint') }}
-              </div>
-            </div>
-          </q-tab-panel>
-
-          <!-- Join Watch Party -->
-          <q-tab-panel name="join">
-            <div class="q-gutter-md">
+        <q-separator dark />
+        <q-card-section class="scroll">
+          <template v-if="tab === 'join'">
+            <q-form class="row items-center no-wrap q-gutter-x-sm" @submit="joinWithCode">
               <q-input
                 v-model="joinCode"
-                :label="$t('watchParty.partyCode')"
+                class="col"
                 outlined
                 dense
+                dark
                 mask="XXXXXXXX"
-                :placeholder="$t('watchParty.enterCode')"
-                :rules="[(val) => validCode(val) || $t('watchParty.codeRequired')]"
+                :label="$t('watchParty.partyCode')"
+                autocomplete="off"
+                autocapitalize="characters"
+                :disable="busy"
+                @update:model-value="error = ''"
               >
-                <template v-slot:prepend>
-                  <q-icon name="mdi-tag" />
-                </template>
+                <template #prepend><q-icon name="mdi-key-outline" size="sm" /></template>
               </q-input>
-
-              <div class="text-caption text-grey">
-                {{ $t('watchParty.codeHint') }}
+              <q-btn
+                no-caps
+                unelevated
+                type="submit"
+                color="primary"
+                :label="$t('watchParty.join')"
+                :disable="busy || !validCode"
+                :loading="pending === 'code'"
+              />
+            </q-form>
+            <div v-if="error" class="text-negative q-mt-sm" role="alert">{{ error }}</div>
+            <div class="row items-center no-wrap q-mt-md">
+              <div class="col text-subtitle2">
+                {{ $t(friendsOnly ? 'watchParty.friendsParties' : 'watchParty.openParties') }}
               </div>
+              <q-btn
+                flat
+                round
+                dense
+                icon="mdi-refresh"
+                :aria-label="$t('common.refresh')"
+                :loading="loading"
+                :disable="busy"
+                @click="loadDirectory"
+              />
             </div>
-          </q-tab-panel>
-        </q-tab-panels>
-
-        <q-separator />
-
-        <q-card-actions align="right">
-          <q-btn flat :label="$t('watchParty.cancel')" color="grey-7" @click="onDialogCancel" />
-          <q-btn
-            flat
-            :label="tab === 'create' ? $t('watchParty.create') : $t('watchParty.join')"
-            color="primary"
-            :loading="loading"
-            @click="submit"
-          />
-        </q-card-actions>
+            <p v-if="directory" class="text-caption text-grey-5 q-mb-sm">
+              {{ $t(friendsOnly ? 'watchParty.friendsHint' : 'watchParty.openHint') }}
+            </p>
+            <p v-if="loadError" role="alert" class="text-negative q-mb-none">
+              {{ $t('watchParty.loadError') }}
+            </p>
+            <q-list v-else-if="directory?.parties.length" separator dark>
+              <q-item
+                v-for="group in directory.parties"
+                :key="group.guid"
+                clickable
+                class="q-px-xs q-py-sm"
+                :disable="busy"
+                @click="submit({ party_id: group.guid })"
+              >
+                <q-item-section>
+                  <q-item-label class="text-weight-medium ellipsis">
+                    {{ group.name || group.media_title || $t('watchParty.unnamed') }}
+                  </q-item-label>
+                  <q-item-label v-if="group.name && group.media_title" class="ellipsis">
+                    {{ group.media_title }}
+                  </q-item-label>
+                  <q-item-label caption class="ellipsis">
+                    {{ group.is_owner ? $t('watchParty.yourGroup') : group.owner_name }}
+                    · {{ group.member_count }} {{ $t('watchParty.members') }}
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <q-spinner v-if="pending === group.guid" color="primary" />
+                  <span v-else class="text-weight-medium text-light-blue-3">
+                    {{ $t(group.is_member ? 'watchParty.resume' : 'watchParty.join') }}
+                  </span>
+                </q-item-section>
+              </q-item>
+            </q-list>
+            <p v-else-if="!loading" class="q-my-lg text-grey-5 text-center" role="status">
+              {{ $t('watchParty.noParties') }}
+            </p>
+          </template>
+          <q-form v-else @submit="submit()">
+            <q-input
+              v-model.trim="partyName"
+              outlined
+              dense
+              dark
+              :label="$t('watchParty.partyName')"
+              :placeholder="$t('watchParty.partyNamePlaceholder')"
+              maxlength="100"
+            />
+            <q-toggle
+              v-model="allowControl"
+              class="q-mt-sm"
+              :label="$t('watchParty.allowControl')"
+              color="primary"
+            />
+            <p class="text-caption text-grey-5">{{ $t('watchParty.allowControlHint') }}</p>
+            <p v-if="directory" class="text-caption text-grey-5">
+              {{ $t(friendsOnly ? 'watchParty.createFriends' : 'watchParty.createOpen') }}
+            </p>
+            <p v-if="error" class="text-negative" role="alert">{{ error }}</p>
+            <div class="row justify-end">
+              <q-btn
+                type="submit"
+                color="primary"
+                :label="$t('watchParty.createParty')"
+                unelevated
+                no-caps
+                :disable="busy"
+                :loading="pending === 'create'"
+              />
+            </div>
+          </q-form>
+        </q-card-section>
       </template>
     </q-card>
   </q-dialog>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import PartyDetails from './PartyDetails.vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useDialogPluginComponent } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { usePartyStore } from 'stores/party'
-import { useRoute, useRouter } from 'vue-router'
-import { logger } from 'src/utils/logger'
+import PartyDetails from './PartyDetails.vue'
 
 const props = defineProps({
   fromPlayer: Boolean,
-  initialTab: {
-    type: String,
-    default: 'create',
-  },
-  mediaId: {
-    type: String,
-    default: null,
-  },
-  mediaType: {
-    type: String,
-    default: null,
-  },
+  mediaId: { type: String, default: null },
+  mediaType: { type: String, default: null },
 })
-
 defineEmits([...useDialogPluginComponent.emits])
-
 const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } = useDialogPluginComponent()
-useI18n()
-const route = useRoute()
+const { t } = useI18n()
 const router = useRouter()
 const partyStore = usePartyStore()
-
-const tab = ref(props.initialTab)
-const loading = ref(false)
-
-// Create party fields
+const tab = ref('join')
 const partyName = ref('')
 const allowControl = ref(false)
-
-// Join party fields
 const joinCode = ref('')
-const validCode = (code) => /^[a-z0-9]{6}(?:[a-z0-9]{2})?$/i.test(code || '')
+const validCode = computed(() => /^[a-z0-9]{6}(?:[a-z0-9]{2})?$/i.test(joinCode.value || ''))
+const directory = ref(null)
+const friendsOnly = computed(() => directory.value?.friends_only)
+const loading = ref(false)
+const loadError = ref(false)
+const error = ref('')
+const pending = ref('')
+const busy = computed(() => Boolean(pending.value))
+watch(tab, () => {
+  error.value = ''
+})
 
-async function submit() {
+async function loadDirectory() {
+  if (loading.value) return
   loading.value = true
-
+  loadError.value = false
   try {
-    if (tab.value === 'create') {
-      await createParty()
-    } else {
-      await joinParty()
-    }
-
-    onDialogOK()
-    reset()
-  } catch (error) {
-    logger.error('Watch party action failed:', error)
+    directory.value = await partyStore.fetchDirectory()
+  } catch {
+    directory.value = null
+    loadError.value = true
   } finally {
     loading.value = false
   }
 }
 
-async function createParty() {
-  // Try to get media info from props, then fall back to route
-  let mediaId = props.mediaId
-  let mediaType = props.mediaType
+onMounted(async () => {
+  if (partyStore.isInParty) await partyStore.fetchPartyDetails()
+  if (!partyStore.isInParty) await loadDirectory()
+})
 
-  if (!mediaId && route.params.id) {
-    mediaId = route.params.id
-    mediaType = route.path.includes('/movies/') ? 'movie' : 'episode'
-  }
-
-  // Create party with or without media info
-  await partyStore.createParty(mediaId, mediaType, {
-    name: partyName.value || null,
-    allowControl: allowControl.value,
-  })
+function joinWithCode() {
+  if (validCode.value) submit({ party_code: joinCode.value.toUpperCase() })
 }
 
-async function joinParty() {
-  if (!validCode(joinCode.value)) {
-    return
+async function submit(invitation) {
+  if (busy.value) return
+  pending.value = invitation ? invitation.party_id || 'code' : 'create'
+  error.value = ''
+  try {
+    if (!invitation) {
+      await partyStore.createParty(props.mediaId, props.mediaType, {
+        name: partyName.value || null,
+        allowControl: allowControl.value,
+      })
+      return
+    }
+    const party = await partyStore.joinParty(invitation)
+    onDialogOK()
+    if (party.media_id && party.media_id !== props.mediaId) {
+      await router.push({
+        name: 'play',
+        params: { id: party.media_id },
+        query: { type: party.media_type },
+      })
+    }
+  } catch (reason) {
+    const unavailable = [403, 404].includes(reason.response?.status)
+    error.value = t(
+      !invitation
+        ? 'watchParty.createError'
+        : unavailable
+          ? 'watchParty.unavailable'
+          : 'watchParty.joinError',
+    )
+    if (invitation?.party_id && unavailable) await loadDirectory()
+  } finally {
+    pending.value = ''
   }
-
-  const partyData = await partyStore.joinParty(joinCode.value.toUpperCase())
-
-  // Navigate to PlayPage if the party has active media
-  if (partyData?.media_id) {
-    router.push({
-      name: 'play',
-      params: { id: partyData.media_id },
-      query: { type: partyData.media_type || 'movie' },
-    })
-  }
-}
-
-function reset() {
-  partyName.value = ''
-  allowControl.value = false
-  joinCode.value = ''
-  tab.value = 'create'
 }
 </script>
+
+<style scoped>
+.party-dialog {
+  width: 460px;
+  max-width: 94vw;
+  max-height: 90dvh;
+  background: #111;
+  border: 1px solid #ffffff20;
+  border-radius: 16px;
+}
+.party-dialog--player {
+  width: min(390px, 94vw);
+}
+</style>

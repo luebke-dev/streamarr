@@ -227,17 +227,6 @@ class FriendshipService:
         self, user_a: uuid.UUID, user_b: uuid.UUID
     ) -> Friendship | None:
         result = await self.db.execute(
-            select(Friendship).where(
-                or_(
-                    and_(
-                        Friendship.requester_id == user_a,
-                        Friendship.addressee_id == user_b,
-                    ),
-                    and_(
-                        Friendship.requester_id == user_b,
-                        Friendship.addressee_id == user_a,
-                    ),
-                )
-            )
+            select(Friendship).where(Friendship.between(user_a, user_b))
         )
         return result.scalar_one_or_none()

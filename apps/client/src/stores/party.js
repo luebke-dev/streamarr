@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api } from 'boot/axios'
+import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
 
 export const usePartyStore = defineStore('watchParty', () => {
@@ -23,47 +24,29 @@ export const usePartyStore = defineStore('watchParty', () => {
   const connectedMembers = computed(() => members.value.filter((m) => m.is_connected))
 
   // Actions
-  async function createParty(mediaId = null, mediaType = null, options = {}) {
-    try {
-      const payload = {
-        name: options.name || null,
-        allow_control: options.allowControl || false,
-      }
-
-      // Add media info only if provided
-      if (mediaId && mediaType) {
-        payload.media_id = mediaId
-        payload.media_type = mediaType
-      }
-
-      const response = await api.post('/api/parties', payload)
-
-      activeParty.value = response.data
-      members.value = response.data.members || []
-      isHost.value = true
-
-      return response.data
-    } catch (error) {
-      logger.error('Failed to create party:', error)
-      throw error
-    }
+  function activate(party, host) {
+    activeParty.value = party
+    members.value = party.members || []
+    isHost.value = host
+    return party
   }
 
-  async function joinParty(partyCode) {
-    try {
-      const response = await api.post('/api/parties/join', {
-        party_code: partyCode,
-      })
-
-      activeParty.value = response.data
-      members.value = response.data.members || []
-      isHost.value = false
-
-      return response.data
-    } catch (error) {
-      logger.error('Failed to join party:', error)
-      throw error
+  async function createParty(mediaId = null, mediaType = null, options = {}) {
+    const payload = {
+      name: options.name || null,
+      allow_control: options.allowControl || false,
     }
+    if (mediaId && mediaType) {
+      payload.media_id = mediaId
+      payload.media_type = mediaType
+    }
+    const { data } = await api.post('/api/parties', payload)
+    return activate(data, true)
+  }
+
+  async function joinParty(invitation) {
+    const { data } = await api.post('/api/parties/join', invitation)
+    return activate(data, Boolean(data.owner_id && data.owner_id === useAuthStore().user?.guid))
   }
 
   async function leaveParty() {
@@ -92,61 +75,32 @@ export const usePartyStore = defineStore('watchParty', () => {
     }
   }
 
-  async function sendHeartbeat() {
-    if (!activeParty.value) return
-
+  async function refreshMembership(heartbeat) {
+    const id = activeParty.value?.guid
+    if (!id) return
     try {
-      await api.post(`/api/parties/${activeParty.value.guid}/heartbeat`)
+      if (heartbeat) {
+        await api.post(`/api/parties/${id}/heartbeat`)
+        return
+      }
+      const { data } = await api.get(`/api/parties/${id}`)
+      if (activeParty.value?.guid !== id) return
+      activeParty.value = data
+      members.value = data.members || []
     } catch (error) {
-      logger.error('Failed to send heartbeat:', error)
-      // If heartbeat fails, we might be disconnected
-      if (error.response?.status === 404 || error.response?.status === 403) {
+      if (activeParty.value?.guid === id && [403, 404].includes(error.response?.status)) {
         resetState()
       }
+      logger.warn('Failed to refresh watch party membership', error.response?.status)
     }
   }
 
-  async function fetchPartyDetails() {
-    if (!activeParty.value) return
+  const sendHeartbeat = () => refreshMembership(true)
+  const fetchPartyDetails = () => refreshMembership(false)
 
-    try {
-      const response = await api.get(`/api/parties/${activeParty.value.guid}`)
-      activeParty.value = response.data
-      members.value = response.data.members || []
-
-      // Update sync state from server
-      syncState.value = {
-        currentTime: response.data.current_time,
-        isPlaying: response.data.is_playing,
-        playbackRate: response.data.playback_rate,
-        lastSyncAt: new Date(response.data.last_sync_at),
-      }
-    } catch (error) {
-      logger.error('Failed to fetch party details:', error)
-      if (error.response?.status === 404) {
-        resetState()
-      }
-    }
-  }
-
-  async function fetchMyParties() {
-    try {
-      const response = await api.get('/api/parties')
-      return response.data
-    } catch (error) {
-      logger.error('Failed to fetch my parties:', error)
-      return []
-    }
-  }
-
-  async function fetchFriendsParties() {
-    try {
-      const response = await api.get('/api/parties/friends')
-      return response.data
-    } catch (error) {
-      logger.error('Failed to fetch friends parties:', error)
-      return []
-    }
+  async function fetchDirectory() {
+    const { data } = await api.get('/api/parties')
+    return data
   }
 
   async function kickMember(userId) {
@@ -193,6 +147,7 @@ export const usePartyStore = defineStore('watchParty', () => {
   }
 
   function resetState() {
+    stopHeartbeat()
     activeParty.value = null
     members.value = []
     isHost.value = false
@@ -247,8 +202,7 @@ export const usePartyStore = defineStore('watchParty', () => {
     endParty,
     sendHeartbeat,
     fetchPartyDetails,
-    fetchMyParties,
-    fetchFriendsParties,
+    fetchDirectory,
     updateMemberStatus,
     addMember,
     kickMember,

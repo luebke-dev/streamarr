@@ -180,7 +180,7 @@ describe('usePartyStore', () => {
       mockApi.post.mockResolvedValue({ data: partyData })
 
       const store = usePartyStore()
-      const result = await store.joinParty('JOIN1')
+      const result = await store.joinParty({ party_code: 'JOIN1' })
 
       expect(store.activeParty).toEqual(partyData)
       expect(store.isHost).toBe(false)
@@ -190,7 +190,7 @@ describe('usePartyStore', () => {
     it('sends party_code in request body', async () => {
       mockApi.post.mockResolvedValue({ data: { party_code: 'JOIN1', members: [] } })
       const store = usePartyStore()
-      await store.joinParty('JOIN1')
+      await store.joinParty({ party_code: 'JOIN1' })
 
       expect(mockApi.post).toHaveBeenCalledWith('/api/parties/join', {
         party_code: 'JOIN1',
@@ -200,7 +200,7 @@ describe('usePartyStore', () => {
     it('rethrows on failure', async () => {
       mockApi.post.mockRejectedValue({ response: { data: { detail: 'Party not found' } } })
       const store = usePartyStore()
-      await expect(store.joinParty('INVALID')).rejects.toBeTruthy()
+      await expect(store.joinParty({ party_code: 'INVALID' })).rejects.toBeTruthy()
     })
   })
 
@@ -338,6 +338,19 @@ describe('usePartyStore', () => {
       view.unmount()
     })
 
+    it('ignores a stale revocation and clears the active group on access loss', () => {
+      const store = usePartyStore()
+      store.activeParty = { guid: 'active' }
+      const view = mountSync()
+      view.vm.subscribe('active')
+      const receive = ws.subscribe.mock.calls[0][2]
+      receive('party_access_lost', { party_id: 'previous' })
+      expect(store.isInParty).toBe(true)
+      receive('party_access_lost', { party_id: 'active' })
+      expect(store.isInParty).toBe(false)
+      view.unmount()
+    })
+
     it('sends position and speed and applies sync from another participant', () => {
       const store = usePartyStore()
       store.activeParty = { guid: 'p-guid' }
@@ -347,6 +360,7 @@ describe('usePartyStore', () => {
       expect(ws.sendWatchPartySync).toHaveBeenCalledWith('p-guid', 120, true, 1.25)
       const receive = ws.subscribe.mock.calls[0][2]
       receive('party_sync', {
+        party_id: 'p-guid',
         from_user_id: 'other',
         current_time: 125,
         is_playing: true,
@@ -357,28 +371,35 @@ describe('usePartyStore', () => {
         isPlaying: true,
         playbackRate: 1.25,
       })
-      receive('party_sync', { from_user_id: 'self', current_time: 0 })
+      receive('party_sync', { party_id: 'p-guid', from_user_id: 'self', current_time: 0 })
       expect(store.syncState.currentTime).toBe(125)
       view.unmount()
       expect(ws.unsubscribe).toHaveBeenCalledWith('party', 'p-guid', receive)
     })
   })
 
-  describe('fetchMyParties', () => {
+  describe('fetchDirectory', () => {
     it('calls GET /api/parties and returns data', async () => {
-      const parties = [{ guid: 'p1' }]
+      const parties = { friends_only: true, parties: [{ guid: 'p1' }] }
       mockApi.get.mockResolvedValue({ data: parties })
       const store = usePartyStore()
-      const result = await store.fetchMyParties()
+      const result = await store.fetchDirectory()
       expect(mockApi.get).toHaveBeenCalledWith('/api/parties')
       expect(result).toEqual(parties)
     })
 
-    it('returns empty array on error', async () => {
+    it('distinguishes an empty directory from a network failure', async () => {
       mockApi.get.mockRejectedValue(new Error('Network error'))
       const store = usePartyStore()
-      const result = await store.fetchMyParties()
-      expect(result).toEqual([])
+      await expect(store.fetchDirectory()).rejects.toThrow('Network error')
+    })
+
+    it('sends only an ID to resume a visible group as its owner', async () => {
+      const store = usePartyStore()
+      mockApi.post.mockResolvedValue({ data: { guid: 'p1', owner_id: 'self', members: [] } })
+      await store.joinParty({ party_id: 'p1' })
+      expect(mockApi.post).toHaveBeenCalledWith('/api/parties/join', { party_id: 'p1' })
+      expect(store.isHost).toBe(true)
     })
   })
 })

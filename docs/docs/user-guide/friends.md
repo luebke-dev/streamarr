@@ -8,6 +8,8 @@ Use **Friends** if someone already has an account on your server. Use **Invite F
 
 ## Friends
 
+Friends is off by default. When an administrator enables it, you can send requests and find groups hosted by accepted friends. An invitation code lets you join other groups. Library permissions and age restrictions always apply.
+
 Open **User menu → Friends** (or navigate to `/friends`).
 
 ### Sending a friend request
@@ -30,7 +32,7 @@ Accepted friends are listed with their avatar, display name, and email address. 
 
 | Feature | What it does |
 |---------|--------------|
-| **Friends' Parties** | Active watch parties of your friends show up in the watch-party menu, ready to join with one click — see [Watch Parties](watch-parties.md) |
+| **Watch Together** | Find groups hosted by friends and [join without a code](watch-parties.md). |
 | **Friends are watching** | Friend activity feeds your personal recommendations, including a *"Friends are watching"* row — see [Home and libraries](dashboard.md) |
 | **Instant friendship on invites** | Anyone who registers through your invite link becomes your friend automatically |
 

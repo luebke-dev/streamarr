@@ -1,0 +1,106 @@
+"""Watch party audience and playback access, shared by HTTP and WebSocket."""
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.services.media_access import (
+    get_visible_media_item,
+    visible_items,
+)
+from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
+from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.permission import PermissionService
+from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
+
+_VIDEO = {MediaType.MOVIES: "movie", MediaType.EPISODES: "episode"}
+
+
+def active_party():
+    return and_(
+        WatchParty.is_active,
+        WatchParty.expires_at > datetime.now(UTC),
+        WatchParty.owner.has(User.is_active),
+    )
+
+
+def participating(user_id: uuid.UUID, *, control: bool = False):
+    """A past membership grants neither read access nor control."""
+    member = WatchParty.members.any(
+        and_(WatchPartyMember.user_id == user_id, WatchPartyMember.is_connected)
+    )
+    if control:
+        member = and_(member, WatchParty.allow_control)
+    return or_(WatchParty.owner_id == user_id, member)
+
+
+def discoverable(user_id: uuid.UUID, friends_only: bool):
+    """Use the same predicate when listing a party and when joining by its ID."""
+    if not friends_only:
+        return True
+    friend = (
+        select(Friendship.guid)
+        .where(
+            Friendship.between(user_id, WatchParty.owner_id),
+            Friendship.status == FriendshipStatus.accepted,
+        )
+        .exists()
+    )
+    # A guest already admitted by code may return on another device.
+    return or_(participating(user_id), friend)
+
+
+async def _viewer(db: AsyncSession, user_id: uuid.UUID):
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise ValueError("Not authorized")
+    return user, await PermissionService(db).resolve_user_permissions(user_id)
+
+
+async def playable_party(db: AsyncSession, user_id: uuid.UUID):
+    """A party code can replace a friendship, never a library or age grant."""
+    user, permissions = await _viewer(db, user_id)
+    title = visible_items(
+        select(MediaItem.guid)
+        .where(MediaItem.guid == WatchParty.media_id, MediaItem.media_type.in_(_VIDEO))
+        .correlate(WatchParty),
+        user,
+        permissions,
+    )
+    return or_(WatchParty.media_id.is_(None), title.exists())
+
+
+async def set_party_media(
+    db: AsyncSession, party: WatchParty, user_id: uuid.UUID, media_id: uuid.UUID
+) -> None:
+    """Only share the type and title resolved from the host's available media."""
+    user, permissions = await _viewer(db, user_id)
+    item = await get_visible_media_item(db, media_id, user, permissions)
+    if item.media_type not in _VIDEO:
+        raise ValueError("Watch parties require a movie or episode")
+    party.media_id = item.guid
+    party.media_type = _VIDEO[item.media_type]
+    party.media_title = item.title
+
+
+async def may_participate(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    party_id: uuid.UUID,
+    *,
+    control: bool = False,
+    media_id: uuid.UUID | None = None,
+) -> bool:
+    stmt = select(WatchParty.guid).where(
+        WatchParty.guid == party_id,
+        active_party(),
+        participating(user_id, control=control),
+        await playable_party(db, user_id),
+    )
+    if media_id is not None:
+        # A queued media change must still describe the currently authorized title.
+        stmt = stmt.where(WatchParty.media_id == media_id)
+    return bool(await db.scalar(stmt))

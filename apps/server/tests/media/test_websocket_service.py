@@ -649,3 +649,56 @@ async def test_media_item_channel_checks_access_and_forwards_availability(db_ses
         await manager.handle_message(conn, {**message, "action": "unsubscribe"})
         assert channel not in conn.subscriptions
         await manager.disconnect(conn)
+
+
+@pytest.mark.asyncio
+async def test_party_socket_rechecks_membership_and_new_title(db_session, test_user, test_user2):
+    from contextlib import asynccontextmanager
+
+    from streamarr.modules.media.models.media import MediaItem, MediaType
+    from streamarr.modules.watchparty.schemas.party import WatchPartyCreate, WatchPartyUpdate
+    from streamarr.modules.watchparty.services.party import WatchPartyService
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    test_user2.parental_max_age = 12
+    title = MediaItem(title="Restricted", media_type=MediaType.MOVIES, min_age=18)
+    db_session.add(title)
+    service = WatchPartyService(db_session)
+    party = await service.create_session(test_user.guid, WatchPartyCreate())
+    uid, pid = str(test_user2.guid), str(party.guid)
+    with (
+        patch("streamarr.infrastructure.messaging.websocket.get_redis_event_service", return_value=AsyncMock()),
+        patch("streamarr.core.database.sessionmanager.session", session),
+    ):
+        manager = WebSocketManager()
+        socket = _make_ws()
+        conn = await manager.connect(socket, user_id=uid)
+        message = {"action": "subscribe", "resource_type": "party", "resource_id": pid}
+        channel = f"party:{pid}"
+        await manager.handle_message(conn, message)
+        assert channel not in conn.subscriptions
+        await service.join_session(test_user2.guid, party_id=party.guid)
+        await manager.handle_message(conn, message)
+        assert channel in conn.subscriptions
+        assert not await manager._can_control_party(uid, pid)
+        await service.update_session(party.guid, test_user.guid, WatchPartyUpdate(allow_control=True))
+        assert await manager._can_control_party(uid, pid)
+        await conn._handlers[channel]({"event": "party_sync", "data": {"party_id": pid}})
+        assert socket.send_json.await_args.args[0]["event"] == "party_sync"
+
+        await service.update_session(party.guid, test_user.guid, WatchPartyUpdate(media_id=title.guid))
+        await conn._handlers[channel]({
+            "event": "party_media_changed",
+            "data": {"party_id": pid, "media_id": str(title.guid), "media_title": title.title},
+        })
+        result = socket.send_json.await_args.args[0]
+        assert result["event"] == "party_access_lost"
+        assert result["data"] == {"party_id": pid}
+        assert channel not in conn.subscriptions
+        assert not await manager._can_control_party(uid, pid)
+        await manager.handle_message(conn, message)
+        assert channel not in conn.subscriptions
+        await manager.disconnect(conn)
