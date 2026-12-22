@@ -31,6 +31,10 @@ the matching Compose file, installation tools and signed clients.
 
 ### Added
 
+- Desktop updates use the connected server's supported version range.
+  The app can download signed Stable or Beta packages automatically and
+  asks before installing and restarting. Existing desktop installations
+  need one [manual upgrade](docs/docs/user-guide/desktop.md#updates).
 - The [music library and player](docs/docs/user-guide/music.md) now support
   album shortcuts, a mini player, timed lyrics and sending a queue to
   another signed-in device. Songs resume at the saved position after reconnecting.

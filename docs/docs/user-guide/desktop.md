@@ -173,4 +173,13 @@ See the [development setup](../developer-guide/overview.md) and [desktop playbac
 
 ## Updates
 
-Use the matching installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases) and check its signature as described under [Installation](#installation). For local builds and packaging, see [Desktop releases](../developer-guide/desktop-release.md).
+Open **Settings → Desktop updates** to check the installed version, the server's recommendation and the minimum version it supports. If the section is missing, install the first updater-enabled build manually from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases) using the [installation instructions](#installation). Your server also needs an update if it cannot provide a version range.
+
+Streamarr checks after sign-in and every six hours while idle. It downloads the newest compatible signed package for your installation, up to the version recommended by the connected server. You can turn off automatic checks and downloads on this computer and use **Check now** instead.
+
+- **Stable** offers stable releases only.
+- **Beta** also offers prereleases. Switching back to Stable keeps the current app until a newer compatible stable version is available.
+
+After the signature check, Streamarr asks before installing and restarting. Choose **Later** to keep using the app. You can return to **Desktop updates** and choose **Review update**. A pending download stays in memory until you quit. When you accept, Streamarr checks the server's version range again. The operating system may ask you to authorize package installation.
+
+A server upgrade can make a newer client available. A server rollback never downgrades the desktop app. If the installed version is below the minimum and no release fits the selected channel, ask the server operator which version to use.
