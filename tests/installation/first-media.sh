@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Generate synthetic fixtures using the runner image. The API has no FFmpeg.
+# Generate fixtures with the same pinned worker as a fresh Lightrays install.
 set -euo pipefail
 primary=$(docker compose ps -q lightrays)
 test -n "$primary"
 library=$(docker inspect "$primary" --format '{{range .Mounts}}{{if eq .Destination "/library"}}{{.Source}}{{end}}{{end}}')
 [[ $library == /*/library && -d $library/movies ]]
-image=$(docker inspect "$primary" --format '{{.Image}}')
-docker run --network=none --pull=never --rm -i --user 1001:1001 \
+here=$(cd "$(dirname "$0")" && pwd)
+image=$(awk -F '"' '/^const DEFAULT_IMAGE:/ {print $2}' "$here/../../services/lightrays/src/media/executor/mod.rs")
+[[ $image =~ ^lscr.io/linuxserver/ffmpeg:[[:alnum:]._-]+@sha256:[a-f0-9]{64}$ ]]
+docker run --network=none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --rm -i --user 1001:1001 \
   -v "$library/movies:/library/movies:rw,z" --entrypoint /bin/sh "$image" <<'SH'
 set -eu
 cd /library/movies
