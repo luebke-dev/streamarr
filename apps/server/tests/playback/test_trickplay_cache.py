@@ -73,7 +73,9 @@ def test_purge_of_uncached_file_is_a_no_op(tmp_path):
 def test_purge_orphans_keeps_known_files_and_drops_the_rest(tmp_path):
     """A file moved or renamed outside the app leaves an entry nobody claims."""
     with _cache_root(tmp_path):
-        known = "/library/movies/keep.mkv"
+        source = tmp_path / "keep.mkv"
+        source.write_bytes(b"movie")
+        known = str(source)
         moved_away = "/library/movies/old-name.mkv"
         for path in (known, moved_away):
             directory = trickplay.cache_dir(path)
@@ -87,6 +89,27 @@ def test_purge_orphans_keeps_known_files_and_drops_the_rest(tmp_path):
         assert result["bytes_freed"] == 10
         assert trickplay.cache_dir(known).exists()
         assert not trickplay.cache_dir(moved_away).exists()
+
+
+def test_missing_mount_defers_the_whole_snapshot(tmp_path):
+    with _cache_root(tmp_path):
+        mount = tmp_path / "library"
+        mount.mkdir()
+        source = mount / "video.mkv"
+        source.write_bytes(b"video")
+        cache = trickplay.cache_dir(str(source))
+        orphan = trickplay.cache_dir("orphan")
+        cache.mkdir()
+        orphan.mkdir()
+        mount.rename(tmp_path / "offline")
+        result = trickplay.purge_orphans([str(source)])
+        assert result["deferred"] == 1
+        assert result["deleted"] == 0
+        assert cache.exists() and orphan.exists()
+        (tmp_path / "offline").rename(mount)
+        result = trickplay.purge_orphans([str(source)])
+        assert result["deleted"] == 1
+        assert cache.exists() and not orphan.exists()
 
 
 def test_purge_orphans_on_empty_cache_is_a_no_op(tmp_path):

@@ -43,6 +43,9 @@ async def cleanup_trickplay_cache() -> dict:
 
         result = await asyncio.to_thread(trickplay.purge_orphans, known_paths)
 
+        if result.get("deferred"):
+            return {**result, "evicted": 0}
+
         # Orphans first: they are worthless, so evicting a usable entry before
         # dropping them would be wasted work.
         evicted = await asyncio.to_thread(trickplay.enforce_size_limit, budget)

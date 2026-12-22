@@ -49,18 +49,20 @@ def bytes_for_gb(limit_gb: float | None) -> int:
         return int(DEFAULT_MAX_CACHE_GB * 1024**3)
 
 
-def cache_key(file_path: str) -> str:
+def cache_key(file_path: str, *, require_source: bool = False) -> str:
     """Content-versioned per-file cache key.
 
     Derived from the path rather than the media-file GUID so that the cache can
     be located (and purged) by callers that only hold a path — every deletion
     site does, not all of them hold the row.
     """
-    path = Path(file_path).resolve(strict=False)
+    path = Path(file_path).resolve(strict=require_source)
     try:
         stat = path.stat()
         identity = f"{path}:{stat.st_size}:{stat.st_mtime_ns}"
     except OSError:
+        if require_source:
+            raise
         identity = str(path)
     return hashlib.sha256(identity.encode()).hexdigest()[:32]
 
@@ -234,11 +236,27 @@ def purge_orphans(known_paths: Iterable[str]) -> dict[str, int]:
     if not root.is_dir():
         return result
 
-    keep = {cache_key(path) for path in known_paths if path}
+    entries = [
+        entry
+        for entry in root.iterdir()
+        if len(entry.name) == 32
+        and all(c in "0123456789abcdef" for c in entry.name)
+        and not entry.is_symlink()
+        and entry.is_dir()
+    ]
+    if not entries:
+        return result
 
-    for entry in root.iterdir():
-        if not entry.is_dir():
-            continue
+    # A missing mount changes stat-based cache keys. Establish the entire
+    # keep-set before deleting anything, even when only one library is offline.
+    try:
+        keep = {cache_key(path, require_source=True) for path in known_paths if path}
+    except (OSError, RuntimeError, ValueError):
+        logger.warning("Postponing trickplay cleanup because a source is unavailable")
+        result["deferred"] = 1
+        return result
+
+    for entry in entries:
         result["scanned"] += 1
         if entry.name in keep:
             continue
