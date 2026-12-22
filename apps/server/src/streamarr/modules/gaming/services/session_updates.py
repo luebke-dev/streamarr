@@ -16,6 +16,15 @@ from streamarr.shared.age_rating import age_filter_clause
 logger = logging.getLogger(__name__)
 
 
+async def personal_session_cards(
+    current_user, permissions, session, previews: bool = False
+):
+    """Gate the personal session list equally for the app and remote assistants."""
+    if not permissions or permissions.max_game_streams <= 0:
+        return []
+    return await session_cards(str(current_user.guid), session, previews)
+
+
 async def session_cards(owner: str, session, previews: bool):
     try:
         items, _ = await owned_sessions(owner, previews=previews)

@@ -8,8 +8,8 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, StrictBool
 
 from streamarr.modules.collections.models.list import ListType
-from streamarr.modules.collections.routes import lists
 from streamarr.modules.collections.schemas.list import AddItemToListRequest
+from streamarr.modules.collections.services import playlists as lists
 from streamarr.modules.collections.services.list import (
     MEDIA_TYPE_TO_ITEM_TYPE,
     ListService,

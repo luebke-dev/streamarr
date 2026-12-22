@@ -61,3 +61,7 @@ def rate_limit(
             )
 
     return dependency
+
+
+# The HTTP API and MCP share one bucket for joining a watch party.
+join_rate_limit = rate_limit(max_calls=10, window_seconds=60, scope="party-join")

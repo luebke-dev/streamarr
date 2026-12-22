@@ -57,7 +57,10 @@ from streamarr.modules.gaming.services.session_control import (
     check_session_access,
     stop_game,
 )
-from streamarr.modules.gaming.services.session_updates import queue_sync, session_cards
+from streamarr.modules.gaming.services.session_updates import (
+    personal_session_cards,
+    queue_sync,
+)
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
@@ -532,10 +535,8 @@ async def active_sessions(
     live_preview: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    if not permissions or permissions.max_game_streams <= 0:
-        return []
     owner = str(current_user.guid)
-    cards = await session_cards(owner, session, previews)
+    cards = await personal_session_cards(current_user, permissions, session, previews)
     if live_preview and previews:
         # Active games may have fallen out of the limited continue-watching history.
         ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]

@@ -739,7 +739,7 @@ class TestLightraysReconnect:
     async def test_live_preview_ticket_is_bound_to_owner_and_preview(self, client, user_headers, test_user):
         with (
             patch(
-                "streamarr.modules.gaming.routes.lightrays.session_cards",
+                "streamarr.modules.gaming.services.session_updates.session_cards",
                 return_value=[{"session_id": "s1"}],
             ),
             patch(
@@ -768,7 +768,7 @@ class TestLightraysReconnect:
         game_media.release_date = datetime(2018, 10, 26)
         await db_session.commit()
         card = {"session_id": "s1", "media_id": str(game_media.guid)}
-        with patch("streamarr.modules.gaming.routes.lightrays.session_cards", return_value=[card]):
+        with patch("streamarr.modules.gaming.services.session_updates.session_cards", return_value=[card]):
             result = await client.get(
                 "/api/lightrays/sessions?previews=true&live_preview=true", headers=user_headers
             )

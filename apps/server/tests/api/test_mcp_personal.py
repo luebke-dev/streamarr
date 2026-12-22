@@ -258,7 +258,7 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
     from unittest.mock import AsyncMock
 
     from streamarr.infrastructure.messaging import websocket
-    from streamarr.modules.gaming.routes import lightrays
+    from streamarr.modules.gaming.services import session_control, session_updates
     from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 
     from .test_devices_api import _create_device, _FakeRemoteControlManager
@@ -284,9 +284,9 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
             }
         ]
 
-    monkeypatch.setattr(lightrays, "session_cards", cards)
+    monkeypatch.setattr(session_updates, "session_cards", cards)
     stop = AsyncMock()
-    monkeypatch.setattr(lightrays, "stop_game", stop)
+    monkeypatch.setattr(session_control, "stop_game", stop)
     async with assistant(test_superuser, "games") as session:
         tools = {t.name for t in (await session.list_tools()).tools}
         assert "game_media" not in tools

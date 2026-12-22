@@ -13,6 +13,7 @@ from mcp.types import Tool, ToolAnnotations
 from pydantic import ValidationError
 
 from streamarr.api.dependencies import DatabaseSession, get_user_permissions
+from streamarr.api.rate_limit import join_rate_limit
 from streamarr.core.config import get_app_url
 from streamarr.modules.auth.security.dependencies import get_mcp_user
 from streamarr.modules.auth.security.mcp_permissions import McpPermission as Grant
@@ -101,6 +102,8 @@ class StreamarrMCP(FastMCP):
         if not self._allowed(name):
             raise ToolError("Tool unavailable for this key.")
         try:
+            if name == groups.join_group.__name__:
+                await join_rate_limit(self.get_context().request_context.request)
             return await super().call_tool(name, arguments)
         except Exception as exc:
             # The SDK wraps tool errors. Never return exception text, URLs, paths,

@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, StrictBool
 
 from streamarr.modules.acquisition import queries
-from streamarr.modules.acquisition.routes import acquisition
+from streamarr.modules.acquisition.services import requests as acquisition
 from streamarr.modules.acquisition.services.acquisition import instant
 from streamarr.modules.mcp.access import Page, account
 from streamarr.modules.media.models.media import MediaType

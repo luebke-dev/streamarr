@@ -15,7 +15,7 @@ from streamarr.modules.users.models.user import User
 
 
 def test_album_expansion_preserves_selected_song_within_device_limit():
-    from streamarr.modules.collections.routes.lists import (
+    from streamarr.modules.collections.services.playlists import (
         PlaylistPlayOnDeviceRequest,
         PlaylistQueueItem,
         PlaylistQueueResponse,

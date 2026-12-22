@@ -2,12 +2,11 @@
 
 import logging
 import uuid
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
-from streamarr.api.rate_limit import rate_limit
+from streamarr.api.rate_limit import join_rate_limit
 from streamarr.infrastructure.messaging.websocket import get_websocket_manager
 from streamarr.modules.watchparty.schemas.party import (
     PlaybackSync,
@@ -18,37 +17,13 @@ from streamarr.modules.watchparty.schemas.party import (
     WatchPartyResponse,
     WatchPartyUpdate,
 )
+from streamarr.modules.watchparty.services import playback as party_controls
 from streamarr.modules.watchparty.services.party import WatchPartyService
+from streamarr.modules.watchparty.services.playback import _party_value_error_status
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-# Throttle join attempts per client so party codes cannot be enumerated by
-# unthrottled online guessing.
-join_rate_limit = rate_limit(max_calls=10, window_seconds=60, scope="party-join")
-
-
-# Centralised mapping so the same ValueError phrase always produces the same
-# HTTP status. The service layer still raises ``ValueError`` with a
-# human-readable message; the endpoint layer translates.
-_PARTY_ERROR_RULES: tuple[tuple[str, int], ...] = (
-    # Authorization errors → 403
-    ("only the host", status.HTTP_403_FORBIDDEN),
-    ("not a member", status.HTTP_403_FORBIDDEN),
-    ("not authorized", status.HTTP_403_FORBIDDEN),
-    # Resource existence → 404
-    ("session not found", status.HTTP_404_NOT_FOUND),
-    ("member not found", status.HTTP_404_NOT_FOUND),
-)
-
-
-def _party_value_error_status(exc: ValueError) -> int:
-    msg = str(exc).lower()
-    for needle, code in _PARTY_ERROR_RULES:
-        if needle in msg:
-            return code
-    return status.HTTP_400_BAD_REQUEST
 
 
 @router.post("", response_model=WatchPartyResponse, status_code=status.HTTP_201_CREATED)
@@ -83,15 +58,7 @@ async def join_watch_party(
     current_user: CurrentUser,
 ) -> WatchPartyResponse:
     """Join a currently discoverable party by ID or present a private invitation code."""
-    service = WatchPartyService(db)
-    try:
-        result = await service.join_session(
-            current_user.guid, data.party_code, party_id=data.party_id
-        )
-        logger.info("User %s joined watch party %s", current_user.guid, result.guid)
-        return result
-    except ValueError as e:
-        raise HTTPException(status_code=_party_value_error_status(e), detail=str(e))
+    return await party_controls.join_watch_party(data, db, current_user)
 
 
 @router.get("", response_model=WatchPartyDirectory)
@@ -144,36 +111,7 @@ async def sync_playback(
 
     Only the host (or members if allow_control is enabled) can update playback.
     """
-    service = WatchPartyService(db)
-    try:
-        result = await service.sync_playback(session_id, current_user.guid, sync_data)
-        logger.info("User %s synced playback for party %s", current_user.guid, session_id)
-
-        # Broadcast sync to all party members via WebSocket
-        try:
-            ws_manager = get_websocket_manager()
-            await ws_manager.broadcast_to_resource(
-                resource_type="party",
-                resource_id=str(session_id),
-                event="party_sync",
-                data={
-                    "party_id": str(session_id),
-                    "current_time": sync_data.current_time,
-                    "is_playing": sync_data.is_playing,
-                    "playback_rate": sync_data.playback_rate,
-                    "from_user_id": str(current_user.guid),
-                    "timestamp": datetime.now(UTC).isoformat(),
-                },
-            )
-        except Exception:
-            logger.warning("Failed to broadcast sync for party %s", session_id)
-
-        return result
-    except ValueError as e:
-        raise HTTPException(
-            status_code=_party_value_error_status(e),
-            detail=str(e),
-        )
+    return await party_controls.sync_playback(session_id, sync_data, db, current_user)
 
 
 @router.patch("/{session_id}", response_model=WatchPartyResponse)
@@ -246,7 +184,12 @@ async def kick_member(
     service = WatchPartyService(db)
     try:
         await service.kick_member(session_id, current_user.guid, user_id)
-        logger.info("User %s kicked user %s from party %s", current_user.guid, user_id, session_id)
+        logger.info(
+            "User %s kicked user %s from party %s",
+            current_user.guid,
+            user_id,
+            session_id,
+        )
     except ValueError as e:
         raise HTTPException(status_code=_party_value_error_status(e), detail=str(e))
 
@@ -329,6 +272,4 @@ async def admin_end_watch_party(
         await service.admin_end_session(session_id)
         logger.info("Admin force-ended watch party %s", session_id)
     except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

@@ -8,7 +8,6 @@ from pydantic import BaseModel
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     DatabaseSession,
-    get_user_permissions,
 )
 from streamarr.core.config import get_app_url
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
@@ -18,7 +17,6 @@ from streamarr.modules.auth.security.dependencies import (
 )
 from streamarr.modules.collections.models.list import (
     List,
-    ListItemType,
     ListType,
     ListVisibility,
     UserListInteractionType,
@@ -38,18 +36,23 @@ from streamarr.modules.collections.schemas.list import (
     SystemListCreate,
     UserListInteractionCreate,
 )
+from streamarr.modules.collections.services import playlists as personal_playlists
 from streamarr.modules.collections.services.list import ListService
-from streamarr.modules.devices.schemas.device import DeviceCommandResponse
-from streamarr.modules.libraries.services.library import LibraryService
-from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
-from streamarr.modules.media.schemas.media import MediaItemRead
-from streamarr.shared.extra_data import load_extra_data
-from streamarr.shared.remote_control import (
-    MAX_PLAY_MEDIA_TITLE,
-    MAX_PLAY_QUEUE_ITEMS,
-    DeviceSessionPlayQueueCreate,
-    DeviceSessionPlayQueueItem,
+from streamarr.modules.collections.services.playlists import (
+    PLAYLIST_TAG,
+    PlaylistCreate,
+    PlaylistPlayOnDeviceRequest,
+    PlaylistQueueResponse,
+    add_tagged_item,
+    build_playlist_queue,
+    ensure_playlist_access,
+    ensure_playlist_owner,
+    get_playlist_or_404,
+    strip_tag,
+    tagged,
 )
+from streamarr.modules.devices.schemas.device import DeviceCommandResponse
+from streamarr.modules.media.schemas.media import MediaItemRead
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +68,18 @@ async def get_lists(
     list_type: ListType | None = Query(None, description="Filter by list type"),
     visibility: ListVisibility | None = Query(None, description="Filter by visibility"),
     owner_guid: str | None = Query(None, description="Filter by owner GUID"),
-    owner: str | None = Query(None, description="Shortcut: 'me' resolves to the current user's GUID"),
-    content_type: str | None = Query(None, description="Filter lists containing this item type (movie, show, game)"),
-    update_source: str | None = Query(None, description="Exact match on List.update_source"),
-    update_source_prefix: str | None = Query(None, description="Prefix match on List.update_source"),
+    owner: str | None = Query(
+        None, description="Shortcut: 'me' resolves to the current user's GUID"
+    ),
+    content_type: str | None = Query(
+        None, description="Filter lists containing this item type (movie, show, game)"
+    ),
+    update_source: str | None = Query(
+        None, description="Exact match on List.update_source"
+    ),
+    update_source_prefix: str | None = Query(
+        None, description="Prefix match on List.update_source"
+    ),
     current_user=Depends(get_current_user_optional),
 ):
     """Get all lists with optional filtering"""
@@ -169,7 +180,9 @@ async def update_list(
             status_code=403, detail="You can only update your own lists"
         )
 
-    updated_list = await ListService(db, viewer=current_user).update(list_obj, list_update)
+    updated_list = await ListService(db, viewer=current_user).update(
+        list_obj, list_update
+    )
     logger.info("User %s updated list %s", current_user.guid, list_id)
     await clear_rendered_layout_cache("list_changed")
     return ListRead.model_validate(updated_list)
@@ -240,7 +253,9 @@ async def get_list_items(
         and list_obj.update_source.startswith("rec:friends_watching:")
     ):
         friend_watchers_for_user = str(current_user.guid)
-    enriched_items, total = await ListService(db, viewer=current_user).get_items_with_data(
+    enriched_items, total = await ListService(
+        db, viewer=current_user
+    ).get_items_with_data(
         str(list_id),
         skip,
         per_page,
@@ -290,7 +305,9 @@ async def get_list_items_optimized(
         if current_user and getattr(current_user, "ui_language", None)
         else None
     )
-    return await ListService(db, viewer=current_user).get_items_optimized(list_id, language=language)
+    return await ListService(db, viewer=current_user).get_items_optimized(
+        list_id, language=language
+    )
 
 
 @router.post("/{list_id}/items", response_model=ListItemRead)
@@ -329,7 +346,12 @@ async def add_item_to_list(
         item = await ListService(db).add_item(
             str(list_id), item_data, str(current_user.guid)
         )
-        logger.info("User %s added item %s to list %s", current_user.guid, item_request.item_guid, list_id)
+        logger.info(
+            "User %s added item %s to list %s",
+            current_user.guid,
+            item_request.item_guid,
+            list_id,
+        )
         await clear_rendered_layout_cache("list_items_changed")
         return ListItemRead.model_validate(item)
     except ValueError as e:
@@ -363,7 +385,9 @@ async def remove_item_from_list(
 
     try:
         await ListService(db).remove_item(str(list_id), str(item_id))
-        logger.info("User %s removed item %s from list %s", current_user.guid, item_id, list_id)
+        logger.info(
+            "User %s removed item %s from list %s", current_user.guid, item_id, list_id
+        )
         await clear_rendered_layout_cache("list_items_changed")
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -384,9 +408,7 @@ async def create_list_interaction(
 
     # Can't like your own lists
     if str(list_obj.owner_guid) == str(current_user.guid):
-        raise HTTPException(
-            status_code=400, detail="Cannot like your own list"
-        )
+        raise HTTPException(status_code=400, detail="Cannot like your own list")
 
     # Can't interact with private lists you don't own
     if list_obj.visibility == ListVisibility.PRIVATE:
@@ -587,6 +609,7 @@ async def get_list_stats(
         last_auto_update=list_obj.last_auto_update,
     )
 
+
 # Collections endpoints backed by the List model/service.
 collections_router = APIRouter()
 
@@ -601,22 +624,9 @@ class CollectionCreate(BaseModel):
     poster_path: str | None = None
 
 
-def _tagged(tags: str | None, marker: str) -> str:
-    if not tags:
-        return marker
-    if marker in (tag.strip() for tag in tags.split(",")):
-        return tags
-    return f"{tags},{marker}"
-
-
-def _strip_tag(tags: str | None, marker: str) -> str | None:
-    if not tags:
-        return tags
-    values = (tag.strip() for tag in tags.split(","))
-    return ",".join(tag for tag in values if tag and tag != marker) or None
-
-
-async def _tagged_page(db, marker, page, per_page, owner, owner_guid, visibility, current_user):
+async def _tagged_page(
+    db, marker, page, per_page, owner, owner_guid, visibility, current_user
+):
     skip = (page - 1) * per_page
     current_user_guid = current_user.guid if current_user else None
 
@@ -639,7 +649,7 @@ async def _tagged_page(db, marker, page, per_page, owner, owner_guid, visibility
 
     items = await ListService(db).get_lists_with_item_types(rows)
     for item in items:
-        item.tags = _strip_tag(item.tags, marker)
+        item.tags = strip_tag(item.tags, marker)
 
     return PaginatedListsResponse(
         items=items,
@@ -670,40 +680,15 @@ async def _tagged_items(db, list_id, page, per_page, current_user):
     )
 
 
-async def _add_tagged_item(db, list_id, item_request, current_user, kind):
-    try:
-        item_data = ListItemCreate(
-            item_type=item_request.item_type,
-            item_guid=item_request.item_guid,
-            notes=item_request.notes,
-            order_index=item_request.order_index,
-        )
-        item = await ListService(db).add_item(
-            str(list_id), item_data, str(current_user.guid)
-        )
-        item.added_by = current_user
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    logger.info(
-        "User %s added item %s to %s %s",
-        current_user.guid,
-        item_request.item_guid,
-        kind,
-        list_id,
-    )
-    return ListItemRead.model_validate(item)
-
-
 def _to_collection_summary(list_obj: List) -> ListSummaryRead:
     summary = ListSummaryRead.model_validate(list_obj)
-    summary.tags = _strip_tag(summary.tags, COLLECTION_TAG)
+    summary.tags = strip_tag(summary.tags, COLLECTION_TAG)
     return summary
 
 
 def _to_collection_read(list_obj: List) -> ListRead:
     collection = ListRead.model_validate(list_obj)
-    collection.tags = _strip_tag(collection.tags, COLLECTION_TAG)
+    collection.tags = strip_tag(collection.tags, COLLECTION_TAG)
     return collection
 
 
@@ -738,7 +723,9 @@ async def get_collections(
     db: DatabaseSession,
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
-    owner: str | None = Query(None, description="Shortcut: 'me' resolves to the current user's GUID"),
+    owner: str | None = Query(
+        None, description="Shortcut: 'me' resolves to the current user's GUID"
+    ),
     owner_guid: str | None = Query(None, description="Filter by owner GUID"),
     visibility: ListVisibility | None = Query(None, description="Filter by visibility"),
     current_user=Depends(get_current_user_optional),
@@ -759,7 +746,7 @@ async def create_collection(
         description=collection_data.description,
         list_type=ListType.USER,
         visibility=collection_data.visibility,
-        tags=_tagged(collection_data.tags, COLLECTION_TAG),
+        tags=tagged(collection_data.tags, COLLECTION_TAG),
         poster_path=collection_data.poster_path,
     )
     collection = await ListService(db).create(list_data, str(current_user.guid))
@@ -778,7 +765,9 @@ async def get_collection(
     return _to_collection_read(collection)
 
 
-@collections_router.get("/{collection_id}/items", response_model=PaginatedListItemsWithDataResponse)
+@collections_router.get(
+    "/{collection_id}/items", response_model=PaginatedListItemsWithDataResponse
+)
 async def get_collection_items(
     db: DatabaseSession,
     collection_id: UUID,
@@ -800,7 +789,9 @@ async def add_item_to_collection(
 ):
     collection = await _get_collection_or_404(db, collection_id)
     _ensure_collection_owner(collection, current_user)
-    return await _add_tagged_item(db, collection_id, item_request, current_user, "collection")
+    return await add_tagged_item(
+        db, collection_id, item_request, current_user, "collection"
+    )
 
 
 @collections_router.delete("/{collection_id}/items/{item_id}", status_code=204)
@@ -829,16 +820,6 @@ async def remove_item_from_collection(
 # Playlists endpoints backed by the List model/service.
 playlists_router = APIRouter()
 
-PLAYLIST_TAG = "streamarr:playlist"
-
-
-class PlaylistCreate(BaseModel):
-    name: str
-    description: str | None = None
-    visibility: ListVisibility = ListVisibility.PRIVATE
-    tags: str | None = None
-    poster_path: str | None = None
-
 
 class PlaylistUpdate(BaseModel):
     name: str | None = None
@@ -861,97 +842,14 @@ class PlaylistShareResponse(BaseModel):
     share_url: str | None = None
 
 
-class PlaylistPlayOnDeviceRequest(BaseModel):
-    device_id: str
-    start_item_guid: UUID | None = None
-    start_index: int = 0
-    start_position_seconds: int | None = None
-    from_device_id: str | None = None
-
-
 class PlaylistReorderRequest(BaseModel):
     item_ids: list[UUID]
 
 
-class PlaylistQueueItem(BaseModel):
-    playlist_item_id: UUID
-    media_item_guid: UUID
-    item_type: str
-    queue_index: int
-    title: str | None = None
-    poster_path: str | None = None
-    backdrop_path: str | None = None
-    duration_seconds: int | None = None
-    artist: str | None = None
-    album_title: str | None = None
-    parent_guid: UUID | None = None
-    is_current: bool = False
-
-
-class PlaylistQueueResponse(BaseModel):
-    playlist_id: UUID
-    playlist_name: str
-    start_index: int
-    current_item: PlaylistQueueItem | None = None
-    previous_item: PlaylistQueueItem | None = None
-    next_item: PlaylistQueueItem | None = None
-    items: list[PlaylistQueueItem]
-    total: int
-
-    def for_device(self, request: PlaylistPlayOnDeviceRequest) -> DeviceSessionPlayQueueCreate:
-        """Keep the selected title and as many following tracks as the receiver accepts."""
-        offset = max(0, min(self.start_index, len(self.items) - MAX_PLAY_QUEUE_ITEMS))
-        return DeviceSessionPlayQueueCreate(
-            items=[
-                DeviceSessionPlayQueueItem(
-                    media_guid=item.media_item_guid,
-                    media_type=item.item_type,
-                    media_title=item.title[:MAX_PLAY_MEDIA_TITLE] if item.title else None,
-                )
-                for item in self.items[offset : offset + MAX_PLAY_QUEUE_ITEMS]
-            ],
-            start_index=self.start_index - offset,
-            start_position_seconds=request.start_position_seconds,
-            from_device_id=request.from_device_id,
-        )
-
-
-def _to_playlist_summary(list_obj: List) -> ListSummaryRead:
-    summary = ListSummaryRead.model_validate(list_obj)
-    summary.tags = _strip_tag(summary.tags, PLAYLIST_TAG)
-    return summary
-
-
 def _to_playlist_read(list_obj: List) -> ListRead:
     playlist = ListRead.model_validate(list_obj)
-    playlist.tags = _strip_tag(playlist.tags, PLAYLIST_TAG)
+    playlist.tags = strip_tag(playlist.tags, PLAYLIST_TAG)
     return playlist
-
-
-async def _get_playlist_or_404(
-    db: DatabaseSession,
-    playlist_id: UUID,
-    viewer=None,
-) -> List:
-    playlist = await ListService(db, viewer=viewer).get_by_id(str(playlist_id))
-    if not playlist or PLAYLIST_TAG not in (playlist.tags or ""):
-        raise HTTPException(status_code=404, detail="Playlist not found")
-    return playlist
-
-
-def _ensure_playlist_access(playlist: List, current_user) -> None:
-    if playlist.visibility == ListVisibility.PRIVATE:
-        if not current_user or str(current_user.guid) != str(playlist.owner_guid):
-            raise HTTPException(status_code=403, detail="Access denied")
-
-
-def _ensure_playlist_owner(playlist: List, current_user) -> None:
-    if current_user.is_superuser:
-        return
-    if str(playlist.owner_guid) != str(current_user.guid):
-        raise HTTPException(
-            status_code=403, detail="You can only modify your own playlists"
-        )
 
 
 def _playlist_share_response(playlist: List) -> PlaylistShareResponse:
@@ -961,99 +859,6 @@ def _playlist_share_response(playlist: List) -> PlaylistShareResponse:
         is_shared=is_shared,
         visibility=playlist.visibility,
         share_url=f"{get_app_url()}/playlists/{playlist.guid}" if is_shared else None,
-    )
-
-
-async def _playlist_entries(db, playlist, current_user):
-    service = ListService(db, viewer=current_user)
-    items = await service.get_ordered_list_items(playlist.guid)
-    media = await service.get_media_items_by_guids([item.item_guid for item in items])
-    if not current_user or not items or not all(item.item_type == ListItemType.MUSIC for item in items):
-        # A public playlist does not grant access to the contents of its albums.
-        return [(item, media.get(item.item_guid)) for item in items]
-
-    permissions = await get_user_permissions(current_user, db)
-    tracks = await LibraryService(db).get_music_tracks_bulk(
-        list(media.values()), current_user, permissions
-    )
-    # A user can deliberately add a missing song. Expanding a whole artist
-    # or album must never start downloads for every missing track.
-    return [
-        (item, song)
-        for item in items
-        for song in tracks.get(item.item_guid, [])
-        if song.guid == item.item_guid or song.availability_status == AvailabilityStatus.AVAILABLE
-    ]
-
-
-def _playlist_queue_row(item, media, index):
-    song = media is not None and media.media_type == MediaType.SONGS
-    tags = load_extra_data(media) if song else {}
-    duration = tags.get("duration_ms")
-    artist, album = tags.get("artist"), tags.get("album")
-    if song and (not isinstance(artist, str) or not artist):
-        artist = media.description
-    return PlaylistQueueItem(
-        playlist_item_id=item.guid,
-        media_item_guid=media.guid if media else item.item_guid,
-        item_type=item.item_type.value.lower(),
-        queue_index=index,
-        title=media.title if media else None,
-        poster_path=media.poster_path if media else None,
-        backdrop_path=media.backdrop_path if media else None,
-        duration_seconds=duration // 1000 if isinstance(duration, int) and duration > 0 else None,
-        artist=artist,
-        album_title=album if isinstance(album, str) else None,
-        parent_guid=media.parent_guid if song else None,
-    )
-
-
-async def _build_playlist_queue(
-    db: DatabaseSession,
-    playlist: List,
-    *,
-    current_user,
-    start_item_guid: UUID | None = None,
-    start_index: int = 0,
-) -> PlaylistQueueResponse:
-    entries = await _playlist_entries(db, playlist, current_user)
-    queue_items = [
-        _playlist_queue_row(item, media, index)
-        for index, (item, media) in enumerate(entries)
-    ]
-
-    if start_item_guid:
-        for index, (item, _) in enumerate(entries):
-            if start_item_guid in (item.item_guid, queue_items[index].media_item_guid):
-                start_index = index
-                break
-        else:
-            raise HTTPException(status_code=404, detail="Start item not found")
-
-    if queue_items:
-        if start_index < 0 or start_index >= len(queue_items):
-            raise HTTPException(status_code=400, detail="start_index is out of range")
-        queue_items[start_index].is_current = True
-        current_item = queue_items[start_index]
-        previous_item = queue_items[start_index - 1] if start_index > 0 else None
-        next_item = (
-            queue_items[start_index + 1]
-            if start_index + 1 < len(queue_items)
-            else None
-        )
-    else:
-        current_item = previous_item = next_item = None
-        start_index = 0
-
-    return PlaylistQueueResponse(
-        playlist_id=playlist.guid,
-        playlist_name=playlist.name,
-        start_index=start_index,
-        current_item=current_item,
-        previous_item=previous_item,
-        next_item=next_item,
-        items=queue_items,
-        total=len(queue_items),
     )
 
 
@@ -1080,17 +885,7 @@ async def create_playlist(
     playlist_data: PlaylistCreate,
     current_user=Depends(get_current_user),
 ):
-    list_data = ListCreate(
-        name=playlist_data.name,
-        description=playlist_data.description,
-        list_type=ListType.USER,
-        visibility=playlist_data.visibility,
-        tags=_tagged(playlist_data.tags, PLAYLIST_TAG),
-        poster_path=playlist_data.poster_path,
-    )
-    playlist = await ListService(db).create(list_data, str(current_user.guid))
-    logger.info("User %s created playlist %s", current_user.guid, playlist.guid)
-    return _to_playlist_summary(playlist)
+    return await personal_playlists.create_playlist(db, playlist_data, current_user)
 
 
 @playlists_router.get("/{playlist_id}", response_model=ListRead)
@@ -1099,8 +894,8 @@ async def get_playlist(
     playlist_id: UUID,
     current_user=Depends(get_current_user_optional),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id, viewer=current_user)
-    _ensure_playlist_access(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id, viewer=current_user)
+    ensure_playlist_access(playlist, current_user)
     return _to_playlist_read(playlist)
 
 
@@ -1112,12 +907,14 @@ async def update_playlist(
     current_user=Depends(get_current_user),
 ):
     """Update playlist metadata. Owners and admins may update user playlists."""
-    playlist = await _get_playlist_or_404(db, playlist_id, viewer=current_user)
-    _ensure_playlist_owner(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id, viewer=current_user)
+    ensure_playlist_owner(playlist, current_user)
     update_data = playlist_update.model_dump(exclude_unset=True)
     if "tags" in update_data:
-        update_data["tags"] = _tagged(update_data["tags"], PLAYLIST_TAG)
-    updated = await ListService(db, viewer=current_user).update(playlist, ListUpdate(**update_data))
+        update_data["tags"] = tagged(update_data["tags"], PLAYLIST_TAG)
+    updated = await ListService(db, viewer=current_user).update(
+        playlist, ListUpdate(**update_data)
+    )
     await clear_rendered_layout_cache("list_changed")
     logger.info("User %s updated playlist %s", current_user.guid, playlist_id)
     return _to_playlist_read(updated)
@@ -1130,8 +927,8 @@ async def get_playlist_share(
     current_user=Depends(get_current_user),
 ):
     """Return playlist sharing state."""
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_owner(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id)
+    ensure_playlist_owner(playlist, current_user)
     return _playlist_share_response(playlist)
 
 
@@ -1143,8 +940,8 @@ async def update_playlist_share(
     current_user=Depends(get_current_user),
 ):
     """Enable or disable public sharing for a playlist."""
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_owner(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id)
+    ensure_playlist_owner(playlist, current_user)
     visibility = (
         ListVisibility.PUBLIC if share_update.enabled else ListVisibility.PRIVATE
     )
@@ -1161,7 +958,9 @@ async def update_playlist_share(
     return _playlist_share_response(updated)
 
 
-@playlists_router.get("/{playlist_id}/items", response_model=PaginatedListItemsWithDataResponse)
+@playlists_router.get(
+    "/{playlist_id}/items", response_model=PaginatedListItemsWithDataResponse
+)
 async def get_playlist_items(
     db: DatabaseSession,
     playlist_id: UUID,
@@ -1169,8 +968,8 @@ async def get_playlist_items(
     per_page: int = Query(50, ge=1, le=100, description="Items per page"),
     current_user=Depends(get_current_user_optional),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_access(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id)
+    ensure_playlist_access(playlist, current_user)
     return await _tagged_items(db, playlist_id, page, per_page, current_user)
 
 
@@ -1183,18 +982,14 @@ async def get_playlist_queue(
     current_user=Depends(get_current_user_optional),
 ):
     """Return an ordered playback queue for a playlist."""
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_access(playlist, current_user)
-    return await _build_playlist_queue(
-        db,
-        playlist,
-        current_user=current_user,
-        start_item_guid=start_item_guid,
-        start_index=start_index,
+    return await personal_playlists.get_playlist_queue(
+        db, playlist_id, start_item_guid, start_index, current_user
     )
 
 
-@playlists_router.post("/{playlist_id}/play-on-device", response_model=DeviceCommandResponse)
+@playlists_router.post(
+    "/{playlist_id}/play-on-device", response_model=DeviceCommandResponse
+)
 async def play_playlist_on_device(
     db: DatabaseSession,
     playlist_id: UUID,
@@ -1206,9 +1001,9 @@ async def play_playlist_on_device(
         send_device_session_play_queue,
     )
 
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_access(playlist, current_user)
-    queue = await _build_playlist_queue(
+    playlist = await get_playlist_or_404(db, playlist_id)
+    ensure_playlist_access(playlist, current_user)
+    queue = await build_playlist_queue(
         db,
         playlist,
         current_user=current_user,
@@ -1233,20 +1028,22 @@ async def add_item_to_playlist(
     item_request: AddItemToListRequest,
     current_user=Depends(get_current_user),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_owner(playlist, current_user)
-    return await _add_tagged_item(db, playlist_id, item_request, current_user, "playlist")
+    return await personal_playlists.add_item_to_playlist(
+        db, playlist_id, item_request, current_user
+    )
 
 
-@playlists_router.patch("/{playlist_id}/items/order", response_model=PaginatedListItemsWithDataResponse)
+@playlists_router.patch(
+    "/{playlist_id}/items/order", response_model=PaginatedListItemsWithDataResponse
+)
 async def reorder_playlist_items(
     db: DatabaseSession,
     playlist_id: UUID,
     reorder: PlaylistReorderRequest,
     current_user=Depends(get_current_user),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_owner(playlist, current_user)
+    playlist = await get_playlist_or_404(db, playlist_id)
+    ensure_playlist_owner(playlist, current_user)
 
     if len(set(reorder.item_ids)) != len(reorder.item_ids):
         raise HTTPException(status_code=400, detail="Duplicate playlist item ids")
@@ -1280,17 +1077,6 @@ async def remove_item_from_playlist(
     item_id: UUID,
     current_user=Depends(get_current_user),
 ):
-    playlist = await _get_playlist_or_404(db, playlist_id)
-    _ensure_playlist_owner(playlist, current_user)
-
-    try:
-        await ListService(db).remove_item(str(playlist_id), str(item_id))
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-
-    logger.info(
-        "User %s removed item %s from playlist %s",
-        current_user.guid,
-        item_id,
-        playlist_id,
+    return await personal_playlists.remove_item_from_playlist(
+        db, playlist_id, item_id, current_user
     )

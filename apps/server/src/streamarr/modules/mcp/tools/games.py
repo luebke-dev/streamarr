@@ -3,13 +3,12 @@
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import Response
 from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import StrictBool
 
 from streamarr.modules.auth.security.mcp_permissions import McpPermission
-from streamarr.modules.gaming.routes import lightrays
+from streamarr.modules.gaming.services import session_control, session_updates
 from streamarr.modules.mcp.access import Account, account
 from streamarr.modules.mcp.tools.devices import Seconds, Volume, own_device, send
 from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
@@ -18,9 +17,7 @@ from streamarr.shared.remote_control import GameMedia, ParkGame, PlayGame
 
 
 async def _owned_games(a: Account):
-    cards = await lightrays.active_sessions(
-        a.db, a.user, a.permissions, Response(), False, False
-    )
+    cards = await session_updates.personal_session_cards(a.user, a.permissions, a.db)
     media = await a.visible_many(
         [UUID(c["media_id"]) for c in cards if c.get("media_id")]
     )
@@ -133,7 +130,5 @@ async def end_game(
         raise ToolError("Explicit confirmation required before ending a game.")
     a = account(ctx)
     await _owned_game(a, session_id)
-    await lightrays.end_own_session(
-        lightrays.SessionRequest(session_id=session_id), a.db, a.user
-    )
+    await session_control.stop_game(session_id, a.db, a.user, end=True)
     return {"session_id": session_id, "status": "end_requested"}

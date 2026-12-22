@@ -10,7 +10,7 @@ from streamarr.modules.mcp.access import Limit, Page, account
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.services.catalog_queries import get_media_item, media_page
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.playback.routes.chapters import get_media_chapters
+from streamarr.modules.playback.services.chapters import read_chapters
 from streamarr.modules.playback.services.media_marker import MediaMarkerService
 
 Query = Annotated[
@@ -133,9 +133,7 @@ async def media_navigation(ctx: Context, guid: UUID) -> dict[str, Any]:
     """Get previous and next episodes, chapters and intro or credits times in seconds."""
     access = account(ctx)
     item = await access.visible(guid)
-    chapters = await get_media_chapters(
-        access.db, access.user, access.permissions, guid
-    )
+    chapters = read_chapters(item)
     markers = await MediaMarkerService(access.db).get_effective_markers(guid)
     result = {
         "chapters": [c.model_dump(exclude={"image_path"}) for c in chapters],

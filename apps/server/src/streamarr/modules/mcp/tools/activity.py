@@ -8,11 +8,11 @@ from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import StrictBool
 
-from streamarr.modules.collections.routes.favorites import list_favorites
+from streamarr.modules.collections.services.favorite import FavoriteService
 from streamarr.modules.mcp.access import Limit, Page, account
-from streamarr.modules.playback.routes import viewing_history
 from streamarr.modules.playback.schemas.viewing_history import ViewingHistoryWithContent
-from streamarr.modules.users.routes.user_data import (
+from streamarr.modules.playback.services import history_views as viewing_history
+from streamarr.modules.users.services.media_state import (
     MediaUserDataUpdate,
     get_media_user_data,
     update_media_user_data,
@@ -152,7 +152,9 @@ async def my_favorites(
 ) -> dict[str, Any]:
     """List my favorites within the libraries and age ratings I can access."""
     a = account(ctx)
-    rows = await list_favorites(a.db, a.user)
+    rows = await FavoriteService(a.db, viewer=a.user).list_favorites(
+        a.user.guid, ui_language=a.user.ui_language
+    )
     visible = await a.visible_many([row.media_item_guid for row in rows.items])
     items = [row for row in rows.items if row.media_item_guid in visible]
     offset = (page - 1) * limit

@@ -7,18 +7,18 @@ from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from streamarr.modules.collections.routes import lists
-from streamarr.modules.devices.routes import devices
+from streamarr.modules.collections.services import playlists as lists
 from streamarr.modules.devices.schemas.device import (
     DeviceCommandCreate,
     DeviceSessionPlayCommandCreate,
 )
+from streamarr.modules.devices.services import sessions as devices
 from streamarr.modules.devices.services.commands import send_device_command_by_device_id
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.mcp.access import Account, Limit, Page, account
 from streamarr.modules.mcp.tools.personal_lists import owned_list
 from streamarr.modules.media.models.media import MediaType
-from streamarr.modules.playback.routes import viewing_history
+from streamarr.modules.playback.services import history_views as viewing_history
 from streamarr.modules.playback.services.source_selection import available_local_items
 from streamarr.shared.remote_control import (
     MAX_PLAY_QUEUE_ITEMS,

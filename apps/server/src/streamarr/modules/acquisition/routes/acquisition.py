@@ -19,26 +19,17 @@ from streamarr.api.dependencies import (
 from streamarr.infrastructure.observability.monitoring import configure_monitor
 from streamarr.infrastructure.storage.roots import get_allowed_roots, is_under_allowed
 from streamarr.modules.acquisition import queries as queries
-from streamarr.modules.acquisition.models.media_watch import ArchivedFile, MediaCase
+from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.services import acquisition as ac
+from streamarr.modules.acquisition.services import requests as media_requests
+from streamarr.modules.acquisition.services.requests import Request, Update, update_case
 from streamarr.modules.libraries.services.video_import import restore
 from streamarr.modules.media.models.media import MediaFile, MediaItem
-from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.group import Group
 from streamarr.modules.users.models.user import User
 
 router = APIRouter()
-
-
-class Request(BaseModel):
-    quality: Literal["auto", "hd", "4k"] = "auto"
-    text: str = Field("", max_length=1500)
-
-
-class Update(BaseModel):
-    action: Literal["approve", "decline", "resolve", "comment", "cancel"]
-    text: str = Field("", max_length=1500)
 
 
 class Monitor(BaseModel):
@@ -63,8 +54,7 @@ async def request(
     user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
-    item = await get_visible_media_item(db, guid, user, permissions)
-    return await ac.submit(db, user, item, "request", body.text, body.quality)
+    return await media_requests.request(guid, body, db, user, permissions)
 
 
 @router.get("/cases")
@@ -88,26 +78,6 @@ async def update(
     return await update_case(
         guid, body, db, user, permissions, own_only=not user.is_superuser
     )
-
-
-async def update_case(
-    guid: UUID,
-    body: Update,
-    db: DatabaseSession,
-    user: CurrentUser,
-    permissions: UserPermissionsDep,
-    *,
-    own_only: bool,
-):
-    case = await db.scalar(select(MediaCase).filter_by(guid=guid).with_for_update())
-    if not case or (own_only and case.user_guid != user.guid):
-        raise HTTPException(404)
-    item = await get_visible_media_item(db, case.media_item_guid, user, permissions)
-    action = body.action
-    if action not in ("comment", "cancel") and own_only:
-        raise HTTPException(403)
-    await ac.transition(db, case, item, user.guid, action, body.text)
-    return case
 
 
 @router.get("/policy")

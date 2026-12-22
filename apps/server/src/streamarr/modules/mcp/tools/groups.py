@@ -8,13 +8,13 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, StrictBool
 
 from streamarr.modules.mcp.access import account
-from streamarr.modules.watchparty.routes import parties
 from streamarr.modules.watchparty.schemas.party import (
     PlaybackSync,
     WatchPartyCreate,
     WatchPartyJoin,
     WatchPartyResponse,
 )
+from streamarr.modules.watchparty.services import playback as parties
 from streamarr.modules.watchparty.services.party import WatchPartyService
 
 
@@ -68,7 +68,6 @@ async def join_group(
 ) -> dict[str, Any]:
     """Join by visible group GUID or by a code explicitly supplied by the user."""
     a = account(ctx)
-    await parties.join_rate_limit(ctx.request_context.request)
     data = WatchPartyJoin(party_id=group_guid, party_code=code)
     result = await parties.join_watch_party(data, a.db, a.user)
     return _summary(result, a.user.guid)

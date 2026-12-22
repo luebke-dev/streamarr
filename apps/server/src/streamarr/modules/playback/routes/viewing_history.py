@@ -21,9 +21,8 @@ from streamarr.modules.admin.services.admin_playbacks import (
 )
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services.game_push import media_changed
-from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.schemas.media import MediaItemRead
-from streamarr.modules.media.schemas.person import MediaItemBrief
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.schemas.viewing_history import (
@@ -33,27 +32,21 @@ from streamarr.modules.playback.schemas.viewing_history import (
     UserViewingStats,
     ViewingHistoryCreate,
     ViewingHistoryRead,
-    ViewingHistoryWithContent,
+)
+from streamarr.modules.playback.services import history_views as history_views
+from streamarr.modules.playback.services.history_views import (
+    NextUpItem,
+    playlist_context,
 )
 from streamarr.modules.playback.services.viewing_history import (
-    Continuation,
     ViewingHistoryService,
     _extract_episode_hierarchy,
 )
+from streamarr.shared.extra_data import load_json_object
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-class NextUpItem(BaseModel):
-    show_guid: uuid.UUID
-    show_title: str
-    season_number: int | None = None
-    episode_number: int | None = None
-    action: str
-    progress_seconds: int = 0
-    episode: MediaItemRead
 
 
 class PlaystateReport(BaseModel):
@@ -135,16 +128,6 @@ class PlaystateSessionsResponse(BaseModel):
     total: int
 
 
-def _load_extra_data(raw_extra_data: str | None) -> dict:
-    if not raw_extra_data:
-        return {}
-    try:
-        parsed = json.loads(raw_extra_data)
-    except (TypeError, ValueError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def _ticks_to_seconds(ticks: int | None) -> int | None:
     if ticks is None:
         return None
@@ -155,7 +138,7 @@ def _item_playstate_extra_data(data: ItemPlaystateReport) -> str | None:
     if isinstance(data.extra_data, dict):
         extra_data = dict(data.extra_data)
     else:
-        extra_data = _load_extra_data(data.extra_data)
+        extra_data = load_json_object(data.extra_data)
 
     extra_data["route_source"] = "item_playstate_route"
     for key, value in {
@@ -232,32 +215,13 @@ def _item_playstate_report(
     )
 
 
-def _playlist_context(extra_data: dict) -> tuple[uuid.UUID | None, int | None]:
-    raw_playlist_guid = extra_data.get("playlist_guid") or extra_data.get("playlist_id")
-    playlist_guid = None
-    if raw_playlist_guid:
-        try:
-            playlist_guid = uuid.UUID(str(raw_playlist_guid))
-        except ValueError:
-            playlist_guid = None
-
-    raw_index = extra_data.get("playlist_index")
-    playlist_index = None
-    if raw_index is not None:
-        try:
-            playlist_index = int(raw_index)
-        except (TypeError, ValueError):
-            playlist_index = None
-    return playlist_guid, playlist_index
-
-
 def _merge_playstate_extra_data(
     existing: ViewingHistory | None,
     data: PlaystateReport,
     event_time: datetime,
 ) -> str:
-    extra_data = _load_extra_data(existing.extra_data if existing else None)
-    incoming = _load_extra_data(data.extra_data)
+    extra_data = load_json_object(existing.extra_data if existing else None)
+    incoming = load_json_object(data.extra_data)
     extra_data.update(incoming)
     if data.playlist_guid:
         extra_data["playlist_guid"] = str(data.playlist_guid)
@@ -296,7 +260,7 @@ def _merge_playstate_extra_data(
 
 def _history_to_read(item, data: ViewingHistoryCreate) -> ViewingHistoryRead:
     """Convert a ViewingHistory model to ViewingHistoryRead schema."""
-    playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
+    playlist_guid, playlist_index = playlist_context(load_json_object(item.extra_data))
     return ViewingHistoryRead(
         guid=item.guid,
         user_guid=item.user_guid,
@@ -316,114 +280,13 @@ def _history_to_read(item, data: ViewingHistoryCreate) -> ViewingHistoryRead:
     )
 
 
-def _media_item_read_shallow(item: MediaItem) -> MediaItemRead:
-    return MediaItemRead(
-        guid=item.guid,
-        title=item.title,
-        original_title=item.original_title,
-        description=item.description,
-        tagline=item.tagline,
-        release_date=item.release_date,
-        poster_path=item.poster_path,
-        backdrop_path=item.backdrop_path,
-        content_rating=item.content_rating,
-        min_age=item.min_age,
-        extra_data=item.extra_data,
-        media_type=item.media_type,
-        parent_guid=item.parent_guid,
-        sequence_number=item.sequence_number,
-        availability_status=item.availability_status,
-        created_at=item.created_at,
-        updated_at=item.updated_at,
-        last_searched_at=item.last_searched_at,
-        last_metadata_updated_at=item.last_metadata_updated_at,
-    )
-
-
-def _history_to_content(item) -> ViewingHistoryWithContent:
-    """Convert a ViewingHistory model to ViewingHistoryWithContent schema."""
-    hierarchy = _extract_episode_hierarchy(item.media_item)
-    media_item_data = (
-        MediaItemRead.model_validate(item.media_item) if item.media_item else None
-    )
-    extra = _load_extra_data(item.extra_data)
-    playlist_guid, playlist_index = _playlist_context(extra)
-    is_book = hierarchy["content_type"] == "books"
-    cfi = extra.get("cfi") if is_book else None
-    marks = extra.get("marks") if is_book else None
-
-    return ViewingHistoryWithContent(
-        reading_cfi=cfi if isinstance(cfi, str) else None,
-        reading_marks=[
-            {"position": mark["position"], "label": mark["label"][:120]}
-            for mark in marks[:100]
-            if isinstance(mark, dict)
-            and isinstance(mark.get("position"), str)
-            and len(mark["position"]) <= 4096
-            and isinstance(mark.get("label"), str)
-        ]
-        if isinstance(marks, list)
-        else None,
-        guid=item.guid,
-        user_guid=item.user_guid,
-        content_type=hierarchy["content_type"],
-        movie_guid=hierarchy["movie_guid"],
-        episode_guid=hierarchy["episode_guid"],
-        playlist_guid=playlist_guid,
-        playlist_index=playlist_index,
-        progress_seconds=item.progress_seconds,
-        duration_seconds=item.duration_seconds,
-        progress_percentage=item.progress_percentage,
-        is_completed=item.is_completed,
-        created_at=item.created_at,
-        updated_at=item.updated_at,
-        last_watched_at=item.last_watched_at,
-        media_item=media_item_data,
-        show_title=hierarchy["show_title"],
-        show_guid=hierarchy.get("show_guid"),
-        season_number=hierarchy["season_number"],
-        episode_number=hierarchy["episode_number"],
-    )
-
-
-def _history_to_continue_watching(item: Continuation) -> ContinueWatchingItem:
-    """New episodes never inherit a position, duration or playlist from the previous one."""
-    hierarchy = _extract_episode_hierarchy(item.media_item)
-    song = item.media_item.media_type == MediaType.SONGS
-    context = item.music_context
-    history = item.history
-    playlist_guid, playlist_index = _playlist_context(
-        _load_extra_data(history.extra_data if history else None)
-    )
-
-    return ContinueWatchingItem(
-        guid=history.guid if history else item.media_item.guid,
-        content_type=hierarchy["content_type"],
-        movie_guid=None if song else hierarchy["movie_guid"],
-        song_guid=item.media_item.guid if song else None,
-        music_context=MediaItemBrief.model_validate(context) if context else None,
-        episode_guid=hierarchy["episode_guid"],
-        playlist_guid=playlist_guid,
-        playlist_index=playlist_index,
-        progress_seconds=history.progress_seconds if history else 0,
-        duration_seconds=history.duration_seconds if history else None,
-        progress_percentage=history.progress_percentage if history else 0,
-        last_watched_at=item.last_watched_at,
-        media_item=MediaItemRead.model_validate(item.media_item),
-        show_title=hierarchy["show_title"],
-        show_guid=hierarchy.get("show_guid"),
-        season_number=hierarchy["season_number"],
-        episode_number=hierarchy["episode_number"],
-    )
-
-
 def _history_to_recently_watched(item) -> RecentlyWatchedItem:
     """Convert a ViewingHistory model to RecentlyWatchedItem schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
     media_item_data = (
         MediaItemRead.model_validate(item.media_item) if item.media_item else None
     )
-    playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
+    playlist_guid, playlist_index = playlist_context(load_json_object(item.extra_data))
 
     return RecentlyWatchedItem(
         guid=item.guid,
@@ -448,7 +311,7 @@ def _history_to_recently_watched(item) -> RecentlyWatchedItem:
 def _history_to_playstate_session(
     item: ViewingHistory,
 ) -> PlaystateSessionRead | None:
-    extra_data = _load_extra_data(item.extra_data)
+    extra_data = load_json_object(item.extra_data)
     playstate = extra_data.get("playstate")
     if not isinstance(playstate, dict):
         return None
@@ -481,8 +344,8 @@ def _history_to_playstate_session(
         or (str(device_guid) if device_guid else None)
         or str(item.guid)
     )
-    playlist_guid, playlist_index = _playlist_context(extra_data)
-    event_playlist, event_index = _playlist_context(last_event)
+    playlist_guid, playlist_index = playlist_context(extra_data)
+    event_playlist, event_index = playlist_context(last_event)
     playlist_guid = event_playlist or playlist_guid
     if event_index is not None:
         playlist_index = event_index
@@ -526,23 +389,15 @@ async def list_viewing_history(
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
 ):
     """List viewing history for the current user."""
-    service = ViewingHistoryService(db)
-    result = await service.get_paginated(
-        user=current_user,
-        permissions=permissions,
-        content_guid=content_guid,
-        content_type=content_type,
-        status=status,
-        page=page,
-        per_page=per_page,
-    )
-
-    return PaginatedViewingHistoryResponse(
-        items=[_history_to_content(item) for item in result["items"]],
-        total=result["total"],
-        page=result["page"],
-        per_page=result["per_page"],
-        total_pages=result["total_pages"],
+    return await history_views.list_viewing_history(
+        db,
+        current_user,
+        permissions,
+        content_type,
+        status,
+        content_guid,
+        page,
+        per_page,
     )
 
 
@@ -713,7 +568,7 @@ async def _record_playstate(
         history=_history_to_read(item, history_data),
         device_guid=updated_device_guid,
         client_session_id=data.client_session_id
-        or _load_extra_data(data.extra_data).get("client_session_id"),
+        or load_json_object(data.extra_data).get("client_session_id"),
         is_playing=is_playing,
         event_name=data.event_name,
         is_paused=data.event_name == "pause",
@@ -819,16 +674,7 @@ async def delete_viewing_history(
     history_guid: uuid.UUID,
 ):
     """Delete a viewing history record."""
-    service = ViewingHistoryService(db)
-    try:
-        await service.delete(user_guid=current_user.guid, history_guid=history_guid)
-        logger.debug(
-            "User %s deleted viewing history %s", current_user.guid, history_guid
-        )
-    except ValueError as e:
-        if str(e) == "not_found":
-            raise HTTPException(status_code=404, detail="Viewing history not found")
-        raise
+    return await history_views.delete_viewing_history(db, current_user, history_guid)
 
 
 @router.get("/continue-watching", response_model=list[ContinueWatchingItem])
@@ -842,14 +688,9 @@ async def get_continue_watching(
     limit: int = Query(10, ge=1, le=50, description="Number of items to return"),
 ):
     """Get continue watching list for the current user."""
-    service = ViewingHistoryService(db)
-    items = await service.get_continue_watching(
-        current_user,
-        permissions,
-        content_type=content_type,
-        limit=limit,
+    return await history_views.get_continue_watching(
+        db, current_user, permissions, content_type, limit
     )
-    return [_history_to_continue_watching(item) for item in items]
 
 
 @router.get("/next-up", response_model=list[NextUpItem])
@@ -862,27 +703,9 @@ async def get_next_up(
     include_unwatched: bool = Query(True),
 ):
     """Return one next actionable episode per show."""
-    service = ViewingHistoryService(db)
-    shows = await service.list_top_level_shows(
-        current_user, permissions, show_guid, limit
+    return await history_views.get_next_up(
+        db, current_user, permissions, show_guid, limit, include_unwatched
     )
-    if show_guid and not shows:
-        raise HTTPException(status_code=404, detail="Show not found")
-    choices = await service.next_up_for_shows(
-        current_user, permissions, shows, include_unwatched=include_unwatched
-    )
-    return [
-        NextUpItem(
-            show_guid=show.guid,
-            show_title=show.title,
-            season_number=number,
-            episode_number=episode.sequence_number,
-            action=action,
-            progress_seconds=progress,
-            episode=_media_item_read_shallow(episode),
-        )
-        for show, episode, number, action, progress in choices
-    ]
 
 
 @router.get("/recently-watched", response_model=list[RecentlyWatchedItem])
