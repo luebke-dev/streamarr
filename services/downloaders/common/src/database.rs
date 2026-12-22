@@ -62,6 +62,18 @@ pub fn lock(conn: &Mutex<Connection>) -> Result<MutexGuard<'_, Connection>> {
     conn.lock().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
+/// Both downloaders persist the scheduling decision before waking the queue.
+pub fn promote(conn: &Connection, id: uuid::Uuid) -> Result<()> {
+    let updated = conn.execute(
+        "UPDATE jobs SET priority=?1 WHERE id=?2 AND status IN ('queued','downloading')",
+        rusqlite::params![crate::queue::PLAY_NOW, id.to_string()],
+    )?;
+    if updated == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
 /// Recover queue metadata before starting the API. Job payloads stay on disk
 /// until a worker picks a job. Do not persist a half-restored queue on error.
 pub fn restore(conn: &Connection, reset: &str) -> Result<Vec<crate::queue::QueueEntry>> {
@@ -122,6 +134,43 @@ mod tests {
         );
         assert_eq!(restore(&db, reset).unwrap()[0].job_id, id);
     }
+    #[test]
+    fn promotion_survives_restart_without_resuming_paused_jobs() {
+        let db = open(Path::new(":memory:")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE jobs (id TEXT, priority INTEGER, created_at TEXT, status TEXT)",
+        )
+        .unwrap();
+        for status in [
+            "queued",
+            "downloading",
+            "paused",
+            "failed",
+            "cancelled",
+            "completed",
+        ] {
+            let id = uuid::Uuid::new_v4();
+            db.execute(
+                "INSERT INTO jobs VALUES (?1, 5, '2026-01-02T03:04:05Z', ?2)",
+                [id.to_string(), status.to_string()],
+            )
+            .unwrap();
+            assert_eq!(
+                promote(&db, id).is_ok(),
+                matches!(status, "queued" | "downloading")
+            );
+        }
+        let jobs = restore(
+            &db,
+            "UPDATE jobs SET status = 'queued' WHERE status = 'downloading'",
+        )
+        .unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs
+            .iter()
+            .all(|job| job.priority == crate::queue::PLAY_NOW));
+    }
+
     #[test]
     fn opens_with_outbox() {
         let conn = open(Path::new(":memory:")).unwrap();

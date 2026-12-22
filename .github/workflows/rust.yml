@@ -1,8 +1,7 @@
 name: Rust CI
 
-# There is no cargo workspace: services/lightrays/ and the two downloader services are
-# three independent crates, each with its own Cargo.toml and committed Cargo.lock.
-# Hence a matrix rather than one `cargo --workspace` invocation.
+# Lightrays, the shared downloader library and both downloaders each have a
+# Cargo.toml and a committed Cargo.lock. Test them independently in the matrix.
 #
 # System dependencies were derived from each crate's own build recipe and the
 # `*-sys` crates in its Cargo.lock:
@@ -95,3 +94,8 @@ jobs:
         # `cargo test` compiles the lib, the bin and the test targets, so this
         # doubles as the "it still builds" gate.
         run: cargo test --locked --all-targets
+      - name: Exercise Usenet scheduling, provider outages and restart recovery
+        if: matrix.name == 'usenet-downloader'
+        run: |
+          cargo build --locked
+          python3 tests/test_resume.py

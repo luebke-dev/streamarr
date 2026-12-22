@@ -82,6 +82,11 @@ impl Database {
         Ok(())
     }
 
+    pub fn promote(&self, id: Uuid) -> rusqlite::Result<()> {
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        streamarr_downloader_common::database::promote(&conn, id)
+    }
+
     pub fn update_job(&self, job: &Job) -> rusqlite::Result<()> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
@@ -91,7 +96,7 @@ impl Database {
                             download_speed = ?9, upload_speed = ?10,
                             peers_connected = ?11, seeds_connected = ?12,
                             info_hash = ?13
-             WHERE id = ?14",
+             WHERE id = ?14 AND status <> 'cancelled'",
             params![
                 job.status.as_str(),
                 job.progress,

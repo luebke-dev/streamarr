@@ -72,21 +72,29 @@ impl DownloadWorker {
     }
 
     pub async fn run(self: Arc<Self>) {
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(
-            self.config.download.max_concurrent_jobs,
-        ));
-
+        let mut active = tokio::task::JoinSet::new();
         loop {
-            let entry = self.queue.pop_wait().await;
-            let permit = semaphore.clone().acquire_owned().await.unwrap();
-            let worker = self.clone();
-
-            tokio::spawn(async move {
-                if let Err(error) = worker.process_job(entry.job_id).await {
-                    tracing::error!("Job {} storage failure: {error}", entry.job_id);
+            if let Some(slot) = self
+                .queue
+                .next(self.config.download.max_concurrent_jobs, true)
+            {
+                let worker = self.clone();
+                active.spawn(async move {
+                    if let Err(error) = worker.process_job(slot.job_id).await {
+                        tracing::error!("Job {} storage failure: {error}", slot.job_id);
+                    }
+                    drop(slot);
+                });
+                continue;
+            }
+            tokio::select! {
+                _ = self.queue.changed() => {}
+                done = active.join_next(), if !active.is_empty() => {
+                    if let Some(Err(error)) = done {
+                        error!("Torrent task failed: {error}");
+                    }
                 }
-                drop(permit);
-            });
+            }
         }
     }
 
@@ -101,7 +109,7 @@ impl DownloadWorker {
             }
         };
 
-        if job.status == JobStatus::Cancelled {
+        if job.status != JobStatus::Queued {
             return Ok(());
         }
 
@@ -180,6 +188,7 @@ impl DownloadWorker {
         handle: &TorrentHandle,
         webhook_url: &str,
     ) -> rusqlite::Result<()> {
+        let mut parked = false;
         loop {
             tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
 
@@ -194,6 +203,18 @@ impl DownloadWorker {
                 return Ok(());
             }
 
+            let preempted = self.queue.is_preempted(job_id);
+            if preempted != parked {
+                // Torrent metadata can still be initializing. Retry the
+                // transition on the next poll without discarding pieces.
+                match self.engine.set_preempted(handle, preempted).await {
+                    Ok(()) => parked = preempted,
+                    Err(e) => warn!("Could not change priority for {job_id}: {e}"),
+                }
+            }
+            if parked {
+                continue;
+            }
             let status = match self.engine.get_status(handle) {
                 Ok(s) => s,
                 Err(e) => {
@@ -224,6 +245,7 @@ impl DownloadWorker {
                     let seed_ratio = self.config.torrent.seed_ratio;
                     if seed_ratio > 0.0 {
                         job.status = JobStatus::Seeding;
+                        self.queue.seeding(job_id);
                     } else {
                         job.status = JobStatus::Completed;
                         job.completed_at = Some(Utc::now());

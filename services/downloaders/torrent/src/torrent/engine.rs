@@ -139,6 +139,20 @@ impl TorrentEngine {
         })
     }
 
+    pub async fn set_preempted(&self, handle: &TorrentHandle, parked: bool) -> Result<(), AppError> {
+        let managed = self.session.get(handle.id.into())
+            .ok_or_else(|| AppError::Engine("Torrent not found in session".into()))?;
+        if managed.is_paused() == parked {
+            return Ok(());
+        }
+        let result = if parked {
+            self.session.pause(&managed).await
+        } else {
+            self.session.unpause(&managed).await
+        };
+        result.map_err(|e| AppError::Engine(format!("Changing torrent state: {e}")))
+    }
+
     pub async fn cancel(&self, handle: &TorrentHandle) -> Result<(), AppError> {
         self.session
             .delete(handle.id.into(), false)

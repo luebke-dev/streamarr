@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import json
+import os
 import socket
 import socketserver
 import sqlite3
@@ -19,9 +20,21 @@ from pathlib import Path
 
 class Articles(socketserver.StreamRequestHandler):
     def handle(self):
+        if self.server.silent.is_set():
+            # The port accepts TCP but the server never sends its greeting.
+            self.request.settimeout(4)
+            with contextlib.suppress(OSError):
+                self.request.recv(1)
+            return
         self.wfile.write(b"200 ready\r\n")
         for line in self.rfile:
             command = line.split()[0]
+            if self.server.offline.is_set() and command in {b"BODY", b"STAT"}:
+                self.wfile.write(b"400 temporarily unavailable\r\n")
+                continue
+            if command in {b"BODY", b"STAT"} and line.split()[1] in self.server.missing:
+                self.wfile.write(b"430 no such article\r\n")
+                continue
             if command == b"BODY":
                 number = int(line.split()[1].strip(b"<>").split(b"@")[0])
                 self.server.requests.append(number)
@@ -45,12 +58,16 @@ class Articles(socketserver.StreamRequestHandler):
 
 
 class Restart(unittest.TestCase):
-    def test_partial_file(self):
+    @contextlib.contextmanager
+    def server(self, **overrides):
         with (
             tempfile.TemporaryDirectory() as folder,
             socketserver.ThreadingTCPServer(("127.0.0.1", 0), Articles) as server,
         ):
             server.requests = []
+            server.offline = threading.Event()
+            server.silent = threading.Event()
+            server.missing = set()
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.addCleanup(server.shutdown)
             root = Path(folder)
@@ -83,7 +100,7 @@ class Restart(unittest.TestCase):
                     / "target/debug/usenet-downloader"
                 )
                 proc = subprocess.Popen(
-                    [binary],
+                    [os.environ.get("USENET_TEST_BINARY", binary)],
                     cwd=root,
                     env={
                         "SERVER_HOST": "127.0.0.1",
@@ -99,6 +116,7 @@ class Restart(unittest.TestCase):
                         "USENET_CONNECTIONS": "2",
                         "NNTP_PIPELINE_REQUESTS": "4",
                         "SPEED_LIMIT_KBPS": "64",
+                        **overrides,
                     },
                 )
                 try:
@@ -116,6 +134,183 @@ class Restart(unittest.TestCase):
                     proc.kill()
                     proc.wait()
 
+            yield root, database, server, api, wait, running
+
+    @staticmethod
+    def job(name, start, count, priority=5):
+        parts = "".join(
+            f'<segment bytes="4096" number="{n}">{n}@test</segment>'
+            for n in range(start, start + count)
+        )
+        nzb = f'<nzb><file subject="&quot;test.bin&quot;"><groups><group>test</group></groups><segments>{parts}</segments></file></nzb>'
+        return {
+            "name": name,
+            "nzb_content": base64.b64encode(nzb.encode()).decode(),
+            "priority": priority,
+        }
+
+    def test_unavailable_provider_after_restart_does_not_consume_the_queue(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="3", NNTP_TIMEOUT_SECS="1") as ctx:
+            _, database, server, api, wait, running = ctx
+            with running():
+                api("control/pause", {})
+                jobs = [
+                    api("jobs", self.job(str(start), start, 8))["id"]
+                    for start in range(101, 1000, 100)
+                ]
+                api(f"jobs/{jobs[0]}/pause", {})
+                api(f"jobs/{jobs[-1]}/promote", {})
+            server.silent.set()
+            with running():
+                self.assertTrue(api("control")["paused"])
+                self.assertEqual(api(f"jobs/{jobs[-1]}")["priority"], 10)
+                api("control/resume", {})
+                wait(lambda: api(f"jobs/{jobs[-1]}").get("error") is not None)
+                self.assertEqual(api(f"jobs/{jobs[0]}")["status"], "paused")
+                for job in jobs[1:]:
+                    self.assertEqual(api("jobs/" + job)["status"], "queued")
+                with contextlib.closing(sqlite3.connect(database)) as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_webhooks").fetchone()[0], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], len(jobs))
+            server.silent.clear()
+            with running():
+                api("control/speedlimit", {"kbps": 0})
+                wait(lambda: all(api("jobs/" + job)["status"] == "completed" for job in jobs[1:]))
+                self.assertEqual(server.requests[:8], list(range(901, 909)))
+                self.assertEqual(api(f"jobs/{jobs[0]}")["status"], "paused")
+
+    def test_playback_retries_automatically_on_the_same_job_after_short_outage(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            root, _, server, api, wait, running = ctx
+            server.offline.set()
+            with running():
+                urgent = api("jobs", self.job("urgent", 101, 8, 10))["id"]
+                wait(lambda: api("jobs/" + urgent).get("error") is not None)
+                self.assertEqual(api("jobs/" + urgent)["status"], "queued")
+                server.offline.clear()
+                wait(lambda: api("jobs/" + urgent)["status"] == "completed")
+                self.assertEqual([row["id"] for row in api("jobs")], [urgent])
+                self.assertEqual((root / "urgent/test.bin").stat().st_size, 8 * 4096)
+
+    def test_explicit_missing_status_still_rejects_an_unavailable_release(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            _, _, server, api, wait, running = ctx
+            server.missing = {f"<{n}@test>".encode() for n in range(101, 109)}
+            with running():
+                first = api("jobs", self.job("first", 101, 8))["id"]
+                second = api("jobs", self.job("second", 301, 8))["id"]
+                wait(lambda: api("jobs/" + second)["status"] == "completed")
+                self.assertEqual(api("jobs/" + first)["status"], "failed")
+
+    def test_outage_keeps_queue_and_checkpoints(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            root, database, server, api, wait, running = ctx
+            with running():
+                active = api("jobs", self.job("first", 101, 80))["id"]
+                pending = api("jobs", self.job("second", 301, 8))["id"]
+                file = root / "stage" / active / "test.bin"
+                wait(lambda: file.exists() and file.stat().st_size >= 6 * 4096)
+                server.offline.set()
+                wait(lambda: api("jobs/" + active)["status"] == "queued")
+                time.sleep(0.3)
+                for job in (active, pending):
+                    self.assertEqual(api("jobs/" + job)["status"], "queued")
+                with contextlib.closing(sqlite3.connect(database)) as conn:
+                    count = conn.execute("SELECT segments FROM file_prefix WHERE job=?", (active,)).fetchone()[0]
+                    self.assertGreaterEqual(count, 4)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_webhooks").fetchone()[0], 0)
+                self.assertTrue(file.exists())
+            server.offline.clear()
+            server.requests.clear()
+            with running():
+                api("control/speedlimit", {"kbps": 0})
+                wait(lambda: api("jobs/" + pending)["status"] == "completed")
+                self.assertEqual(api("jobs/" + active)["status"], "completed")
+                self.assertEqual(server.requests[0], 101 + count)
+                self.assertEqual((root / "first/test.bin").stat().st_size, 80 * 4096)
+
+    def test_playback_preempts_full_slots_and_preserves_manual_pause(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="3") as ctx:
+            root, _, server, api, wait, running = ctx
+            with running():
+                def add(start, priority=5):
+                    return api("jobs", self.job(str(start), start, 80, priority))["id"]
+
+                def status(job):
+                    return api(f"jobs/{job}")["status"]
+
+                background = [add(start) for start in (101, 201, 301)]
+                wait(lambda: all(api(f"jobs/{job}")["downloaded_bytes"] > 0 for job in background))
+                paused = add(401)
+                self.assertEqual(api(f"jobs/{paused}/pause", {})["status"], "paused")
+                queued = add(501)
+                album = add(601)
+                for _ in range(2):
+                    self.assertEqual(api(f"jobs/{album}/promote", {})["priority"], 10)
+                wait(lambda: any(n >= 601 for n in server.requests))
+                self.assertTrue(all(status(job) == "queued" for job in background))
+                self.assertEqual(status(queued), "queued")
+                self.assertEqual(api(f"jobs/{paused}/promote", {})["status"], "paused")
+                self.assertEqual(api(f"jobs/{paused}")["priority"], 5)
+                self.assertEqual(len(api("jobs")), 6)
+                checkpoint = len(server.requests)
+                wait(lambda: len(server.requests) >= checkpoint + 8)
+                self.assertTrue(all(n >= 601 for n in server.requests[checkpoint:]))
+                self.assertFalse(api("control")["paused"])
+                api("control/speedlimit", {"kbps": 0})
+                wait(lambda: status(album) == "completed")
+                wait(lambda: status(queued) == "completed")
+                for job, start in zip(background, (101, 201, 301)):
+                    wait(lambda: status(job) == "completed")
+                    expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(start, start + 80))
+                    self.assertEqual((root / str(start) / "test.bin").read_bytes(), expected)
+                    self.assertEqual(server.requests.count(start), 1)
+                self.assertEqual(status(paused), "paused")
+                self.assertFalse(any(401 <= n < 501 for n in server.requests))
+
+    def test_cancel_foreground_does_not_resume_user_paused_jobs(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            _, _, server, api, wait, running = ctx
+            with running():
+                first = api("jobs", self.job("first", 101, 80))["id"]
+                wait(lambda: len(server.requests) >= 8)
+                api("control/pause", {})
+                urgent = api("jobs", self.job("urgent", 201, 80, 10))["id"]
+                time.sleep(0.2)
+                self.assertEqual(api(f"jobs/{urgent}")["status"], "queued")
+                self.assertFalse(any(n >= 201 for n in server.requests))
+                api("control/resume", {})
+                wait(lambda: any(n >= 201 for n in server.requests))
+                api(f"jobs/{first}/pause", {})
+                api(f"jobs/{urgent}/pause", {})
+                self.assertEqual(api(f"jobs/{first}")["status"], "paused")
+                api(f"jobs/{first}/resume", {})
+                wait(lambda: api(f"jobs/{first}")["status"] == "downloading")
+                self.assertEqual(api(f"jobs/{urgent}")["status"], "paused")
+
+    def test_paused_playback_frees_a_full_queue_without_losing_its_prefix(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            root, _, server, api, wait, running = ctx
+            with running():
+                background = api("jobs", self.job("background", 101, 80))["id"]
+                wait(lambda: api("jobs/" + background)["downloaded_bytes"] > 0)
+                album = api("jobs", self.job("album", 201, 80, 10))["id"]
+                wait(lambda: api("jobs/" + album)["downloaded_bytes"] > 0)
+                api(f"jobs/{album}/pause", {})
+                next_album = api("jobs", self.job("next", 401, 16, 10))["id"]
+                wait(lambda: api("jobs/" + next_album)["status"] == "completed")
+                self.assertEqual(api("jobs/" + album)["status"], "paused")
+                api(f"jobs/{album}/resume", {})
+                api("control/speedlimit", {"kbps": 0})
+                wait(lambda: api("jobs/" + album)["status"] == "completed")
+                wait(lambda: api("jobs/" + background)["status"] == "completed")
+                self.assertEqual(server.requests.count(201), 1)
+                expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(201, 281))
+                self.assertEqual((root / "album/test.bin").read_bytes(), expected)
+
+    def test_partial_file(self):
+        with self.server() as ctx:
+            root, database, server, api, wait, running = ctx
             parts = "".join(
                 f'<segment bytes="4096" number="{n}">{n}@test</segment>'
                 for n in range(1, 81)

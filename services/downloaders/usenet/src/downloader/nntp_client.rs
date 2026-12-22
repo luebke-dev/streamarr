@@ -15,15 +15,14 @@ type TlsWriter = WriteHalf<TlsStream<TcpStream>>;
 type PlainReader = BufReader<tokio::net::tcp::OwnedReadHalf>;
 type PlainWriter = tokio::net::tcp::OwnedWriteHalf;
 
-/// NNTP error codes that mean "article not found" — should trigger backup server fallback.
-/// 411 = no such group, 423 = no article with that number, 430 = no article with that message-id,
-/// 451 = server internal fault (SABnzbd treats as missing to allow retry on another server)
-const ARTICLE_MISSING_CODES: &[&str] = &["411", "423", "430", "451"];
-
-/// Check if an error string indicates an article-not-found condition.
-pub fn is_article_missing(err: &str) -> bool {
-    ARTICLE_MISSING_CODES.iter().any(|code| err.contains(code))
-        || err.contains("not found on any server")
+/// Only a status at the start of the server response identifies a missing
+/// article. Never classify a release by searching arbitrary error text.
+fn body_error(message_id: &str, response: &str) -> AppError {
+    let detail = format!("BODY failed for {}: {}", message_id, response.trim());
+    match response.split_ascii_whitespace().next() {
+        Some("423" | "430") => AppError::ArticleMissing(detail),
+        _ => AppError::Nntp(detail),
+    }
 }
 
 // --- Server penalty model (mirrors SABnzbd downloader.py:44-51) ---
@@ -31,18 +30,20 @@ pub fn is_article_missing(err: &str) -> bool {
 // articles don't each pay the full connect/read timeout on a dead server.
 const PENALTY_UNKNOWN: Duration = Duration::from_secs(3 * 60);
 const PENALTY_502: Duration = Duration::from_secs(5 * 60);
-const PENALTY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const MAX_NETWORK_DELAY: Duration = Duration::from_secs(10 * 60);
 const PENALTY_TOOMANY: Duration = Duration::from_secs(10 * 60);
 const PENALTY_PERM: Duration = Duration::from_secs(10 * 60);
 
 /// What to do with a server pool after a failure.
 enum Penalty {
-    /// Article-level (411/423/430/451): the server is healthy, just fetch
+    /// Article-level (423/430): the server is healthy, just fetch
     /// the article elsewhere. Never blocks the server.
     ArticleLevel,
     /// One-off request failure (single read/body error). Counts toward the
     /// bad-connection tally but does not block on its own.
     Transient,
+    /// Connection-level outage. Retry the provider, with increasing delays.
+    Network,
     /// Block the server pool for this long, then auto-resume.
     Block(Duration),
     /// Permanent problem (bad credentials): deactivate for this long.
@@ -85,7 +86,7 @@ fn nntp_code(err: &str) -> Option<u16> {
 
 /// Classify an NNTP/connection error into a server penalty.
 fn classify_error(err: &str) -> Penalty {
-    if is_article_missing(err) {
+    if matches!(nntp_code(err), Some(423 | 430)) {
         return Penalty::ArticleLevel;
     }
     let code = nntp_code(err);
@@ -111,8 +112,10 @@ fn classify_error(err: &str) -> Penalty {
         || err.contains("Connection timeout")
         || err.contains("TLS handshake")
         || err.contains("Connection refused")
+        || is(400)
+        || is(451)
     {
-        return Penalty::Block(PENALTY_TIMEOUT);
+        return Penalty::Network;
     }
     if is(502) || is(482) {
         return Penalty::Block(PENALTY_502);
@@ -149,10 +152,25 @@ pub struct NntpClient {
 impl NntpClient {
     pub async fn connect(config: &UsenetConfig, timeout: Duration) -> Result<Self, AppError> {
         let addr = format!("{}:{}", config.host, config.port);
-        let tcp_stream = tokio::time::timeout(
-            timeout,
-            TcpStream::connect(&addr),
-        )
+        // A provider can return several IPs. One unresponsive address must
+        // not use the entire connect budget before the others get a turn.
+        let tcp_stream = tokio::time::timeout(timeout, async {
+            let peers: Vec<_> = tokio::net::lookup_host((config.host.as_str(), config.port))
+                .await?
+                .collect();
+            let deadline = tokio::time::Instant::now() + timeout;
+            let mut last = std::io::ErrorKind::AddrNotAvailable.into();
+            for (index, peer) in peers.iter().enumerate() {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let budget = left / (peers.len() - index) as u32;
+                match tokio::time::timeout(budget, TcpStream::connect(peer)).await {
+                    Ok(Ok(stream)) => return Ok(stream),
+                    Ok(Err(err)) => last = err,
+                    Err(_) => last = std::io::ErrorKind::TimedOut.into(),
+                }
+            }
+            Err::<_, std::io::Error>(last)
+        })
         .await
         .map_err(|_| AppError::Nntp(format!("Connection timeout to {}", addr)))?
         .map_err(|e| AppError::Nntp(format!("Failed to connect to {}: {}", addr, e)))?;
@@ -197,8 +215,17 @@ impl NntpClient {
             }
         };
 
-        let greeting = client.read_line_timeout().await?;
-        debug!("NNTP greeting: {}", greeting.trim());
+        // A silent socket during connection setup is a provider outage. Do
+        // not retry it for every article as if a single body read had stalled.
+        let greeting = client.read_line_timeout().await.map_err(|e| {
+            AppError::Nntp(format!("Failed to connect: NNTP greeting ({e})"))
+        })?;
+        if !matches!(greeting.split_ascii_whitespace().next(), Some("200" | "201")) {
+            return Err(AppError::Nntp(format!(
+                "Failed to connect: NNTP greeting rejected: {}",
+                greeting.trim()
+            )));
+        }
         Ok(client)
     }
 
@@ -239,11 +266,7 @@ impl NntpClient {
         let response = self.read_line_timeout().await?;
 
         if !response.starts_with("222") {
-            return Err(AppError::Nntp(format!(
-                "BODY failed for {}: {}",
-                message_id,
-                response.trim()
-            )));
+            return Err(body_error(message_id, &response));
         }
 
         self.read_multiline_body().await
@@ -258,7 +281,11 @@ impl NntpClient {
 
         self.send_command(&cmd).await?;
         let response = self.read_line_timeout().await?;
-        Ok(response.starts_with("223"))
+        match response.split_ascii_whitespace().next() {
+            Some("223") => Ok(true),
+            Some("423" | "430") => Ok(false),
+            _ => Err(AppError::Nntp(format!("STAT failed: {}", response.trim()))),
+        }
     }
 
     /// Send multiple BODY commands and read all responses without waiting between each.
@@ -310,14 +337,7 @@ impl NntpClient {
                 let body = self.read_multiline_body().await?;
                 results.push((mid.clone(), Ok(body)));
             } else {
-                results.push((
-                    mid.clone(),
-                    Err(AppError::Nntp(format!(
-                        "BODY failed for {}: {}",
-                        mid,
-                        response.trim()
-                    ))),
-                ));
+                results.push((mid.clone(), Err(body_error(mid, &response))));
             }
         }
 
@@ -430,8 +450,8 @@ impl NntpClient {
     async fn send_command(&mut self, cmd: &str) -> Result<(), AppError> {
         debug!(
             "NNTP > {}",
-            if cmd.starts_with("AUTHINFO PASS") {
-                "AUTHINFO PASS ***"
+            if cmd.starts_with("AUTHINFO ") {
+                "AUTHINFO ***"
             } else {
                 cmd
             }
@@ -545,6 +565,22 @@ async fn read_until_newline<R: AsyncBufReadExt + Unpin>(
     Ok(())
 }
 
+#[derive(Default)]
+struct Backoff {
+    until: Option<Instant>,
+    outages: u8,
+}
+
+impl Backoff {
+    fn network_delay(&mut self) -> Duration {
+        // A brief outage shouldn't consume the player's entire wait window.
+        // Count consecutive retry windows, not the number of open sockets.
+        let delay = Duration::from_secs(5 << self.outages.min(7));
+        self.outages = self.outages.saturating_add(1);
+        delay.min(MAX_NETWORK_DELAY)
+    }
+}
+
 /// Single-server connection pool with health/penalty tracking.
 struct SingleServerPool {
     control: Option<std::sync::Arc<super::control::DownloadControl>>,
@@ -554,8 +590,7 @@ struct SingleServerPool {
     semaphore: tokio::sync::Semaphore,
     /// `false` after a permanent (auth) failure until the penalty elapses.
     active: AtomicBool,
-    /// Wall-clock instant before which this server is skipped entirely.
-    blocked_until: std::sync::Mutex<Option<Instant>>,
+    backoff: std::sync::Mutex<Backoff>,
     /// Consecutive one-off connection failures (drives the optional-server
     /// auto-deactivate / required-server block thresholds).
     bad_cons: AtomicUsize,
@@ -573,7 +608,7 @@ impl SingleServerPool {
             connections: tokio::sync::Mutex::new(Vec::new()),
             semaphore: tokio::sync::Semaphore::new(max_conns),
             active: AtomicBool::new(true),
-            blocked_until: std::sync::Mutex::new(None),
+            backoff: std::sync::Mutex::new(Backoff::default()),
             bad_cons: AtomicUsize::new(0),
             block_logged: AtomicBool::new(false),
         }
@@ -583,11 +618,10 @@ impl SingleServerPool {
     /// counters) once a block window has elapsed — SABnzbd's scheduled
     /// `trigger_server` re-enable, without a separate scheduler.
     fn available(&self) -> bool {
-        let mut bu = self.blocked_until.lock().unwrap();
-        if let Some(t) = *bu {
+        let mut state = self.backoff.lock().unwrap();
+        if let Some(t) = state.until {
             if Instant::now() >= t {
-                *bu = None;
-                drop(bu);
+                state.until = None;
                 self.bad_cons.store(0, Ordering::Relaxed);
                 self.active.store(true, Ordering::Release);
                 self.block_logged.store(false, Ordering::Relaxed);
@@ -599,25 +633,23 @@ impl SingleServerPool {
             }
             return false;
         }
-        drop(bu);
         self.active.load(Ordering::Acquire)
     }
 
-    /// Block this server for `d`; `deactivate` also flips the active flag
-    /// (used for permanent auth errors). The longer of any existing window
-    /// and the new one wins.
-    fn block_for(&self, d: Duration, deactivate: bool, err: &str) {
+    /// Fixed account restrictions always override a shorter network delay.
+    fn block_for(&self, fixed: Option<Duration>, deactivate: bool, err: &str) {
+        let mut state = self.backoff.lock().unwrap();
+        let d = match fixed {
+            Some(duration) => duration,
+            None if state.until.is_some() => return,
+            None => state.network_delay(),
+        };
         let until = Instant::now() + d;
-        {
-            let mut bu = self.blocked_until.lock().unwrap();
-            *bu = Some(match *bu {
-                Some(existing) if existing > until => existing,
-                _ => until,
-            });
-        }
+        state.until = Some(state.until.map_or(until, |existing| existing.max(until)));
         if deactivate {
             self.active.store(false, Ordering::Release);
         }
+        drop(state);
         if !self.block_logged.swap(true, Ordering::Relaxed) {
             let snippet: String = err.chars().take(120).collect();
             warn!(
@@ -645,16 +677,18 @@ impl SingleServerPool {
                     self.config.connections.max(4) * 3
                 };
                 if n >= threshold.max(1) {
-                    self.block_for(PENALTY_TIMEOUT, self.config.optional, err);
+                    self.block_for(None, self.config.optional, err);
                 }
             }
-            Penalty::Block(d) => self.block_for(d, false, err),
-            Penalty::Deactivate(d) => self.block_for(d, true, err),
+            Penalty::Network => self.block_for(None, false, err),
+            Penalty::Block(d) => self.block_for(Some(d), false, err),
+            Penalty::Deactivate(d) => self.block_for(Some(d), true, err),
         }
     }
 
     /// A request succeeded — clear the recent-failure tally.
     fn note_success(&self) {
+        self.backoff.lock().unwrap().outages = 0;
         self.bad_cons.store(0, Ordering::Relaxed);
         self.block_logged.store(false, Ordering::Relaxed);
     }
@@ -819,6 +853,10 @@ impl SingleServerPool {
         if let Some(control) = &self.control {
             control.wait_if_paused().await;
         }
+        // The socket occupying this permit may have just blocked the pool.
+        if !self.available() {
+            return Err(AppError::Nntp("Provider temporarily blocked".into()));
+        }
         let client = {
             let mut conns = self.connections.lock().await;
             conns.pop()
@@ -946,7 +984,7 @@ impl NntpPool {
             (0..SAMPLE_SIZE).map(|i| &message_ids[i * step]).collect()
         };
 
-        let sampled = sample.len();
+        let mut sampled = 0;
         let mut missing = 0usize;
 
         for mid in &sample {
@@ -959,16 +997,19 @@ impl NntpPool {
             match guard.client_mut().stat(mid).await {
                 Ok(true) => {
                     guard.release().await;
+                    sampled += 1;
                 }
                 Ok(false) => {
                     guard.release().await;
+                    sampled += 1;
                     missing += 1;
                     debug!("pre_check: STAT 430 for {}", mid);
                 }
                 Err(e) => {
                     guard.discard();
                     // Connection error during pre-check — treat as inconclusive, not missing
-                    warn!("pre_check STAT error for {}: {}", mid, e);
+                    self.primary.penalize(&e.to_string());
+                    return Err(e);
                 }
             }
         }
@@ -989,8 +1030,8 @@ impl NntpPool {
         groups: &[String],
         publish_date: Option<DateTime<Utc>>,
     ) -> Result<Vec<u8>, AppError> {
-        let mut last_err: Option<AppError> = None;
-        let mut tried_any = false;
+        let mut unavailable = None;
+        let mut missing = None;
 
         for (pool, cfg) in self.ordered_servers() {
             if server_expired(cfg, publish_date) {
@@ -1002,31 +1043,32 @@ impl NntpPool {
             }
             if !pool.available() {
                 debug!("Skipping {} for {} — server blocked", cfg.host, message_id);
+                unavailable = Some(AppError::Nntp("Provider temporarily blocked".into()));
                 continue;
             }
-            tried_any = true;
             match self.try_fetch_with_group(pool, message_id, groups).await {
                 Ok(body) => return Ok(body),
+                Err(e @ AppError::ArticleMissing(_)) => missing = Some(e),
                 Err(e) => {
                     debug!("Article {} failed on {}: {}", message_id, cfg.host, e);
-                    last_err = Some(e);
+                    unavailable = Some(e);
                 }
             }
         }
 
-        if !tried_any {
-            return Err(AppError::Nntp(format!(
-                "Article {}: no servers available (all blocked or retention-expired)",
-                message_id
-            )));
-        }
-        // Keeps the "not found on any server" marker that worker::fetch_segment
-        // matches via is_article_missing().
-        Err(AppError::Nntp(format!(
-            "Article {} not found on any server: {}",
-            message_id,
-            last_err.map(|e| e.to_string()).unwrap_or_default()
-        )))
+        // Even a confirmed miss on one provider is inconclusive while a
+        // second eligible provider is unreachable.
+        Err(unavailable.or(missing).unwrap_or_else(|| {
+            AppError::Nntp("Article outside retention on every server".into())
+        }))
+    }
+
+    pub fn available(&self) -> bool {
+        self.primary.available() || self.backups.iter().any(SingleServerPool::available)
+    }
+
+    pub fn within_retention(&self, date: Option<DateTime<Utc>>) -> bool {
+        self.ordered_servers().iter().any(|(_, cfg)| !server_expired(cfg, date))
     }
 
     /// Fetch a batch of articles using pipelining on a single connection.
@@ -1081,7 +1123,9 @@ impl NntpPool {
         match guard.client_mut().fetch_pipelined(message_ids).await {
             Ok(results) => {
                 guard.release().await;
-                pool.note_success();
+                if results.iter().any(|(_, result)| result.is_ok()) {
+                    pool.note_success();
+                }
                 Ok(results)
             }
             Err(e) => {
@@ -1239,6 +1283,47 @@ mod tests {
     }
 
     #[test]
+    fn only_a_definitive_article_status_means_missing() {
+        for reply in ["430 no such article", "423 no article"] {
+            assert!(matches!(body_error("<x@y>", reply), AppError::ArticleMissing(_)));
+        }
+        for reply in ["451 unavailable", "400 retry in 430 seconds", "upstream: 423 missing", ""] {
+            assert!(matches!(body_error("<430@x>", reply), AppError::Nntp(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_greeting_blocks_the_pool_before_login() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let config = UsenetConfig {
+            host: address.ip().to_string(),
+            port: address.port(),
+            tls: false,
+            ..cfg(false)
+        };
+        let pool = SingleServerPool::new(config, Duration::from_secs(2));
+        let rejected = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"400 temporarily unavailable\r\n").await.unwrap();
+            socket.read(&mut [0u8; 1]).await.unwrap()
+        });
+        assert!(pool.acquire().await.is_err());
+        assert_eq!(rejected.await.unwrap(), 0, "client sent login after rejection");
+        assert!(!pool.available());
+    }
+
+    #[tokio::test]
+    async fn blocked_providers_are_inconclusive_even_for_a_numeric_id() {
+        let pool = NntpPool::new(cfg(false), Duration::from_secs(1));
+        pool.primary.block_for(Some(Duration::from_secs(60)), false, "timeout");
+        assert!(!pool.available());
+        let err = pool.fetch_article("430", &[], None).await.unwrap_err();
+        assert!(matches!(err, AppError::Nntp(_)));
+    }
+
+    #[test]
     fn nntp_code_ignores_message_ids() {
         assert_eq!(nntp_code("Authentication failed: 481 No permission"), Some(481));
         assert_eq!(nntp_code("BODY failed for <abc123@host>: 430 no such article"), Some(430));
@@ -1259,7 +1344,7 @@ mod tests {
         ));
         assert!(matches!(
             classify_error("Failed to connect to news.x:563: connection refused"),
-            Penalty::Block(d) if d == PENALTY_TIMEOUT
+            Penalty::Network
         ));
         assert!(matches!(
             classify_error("BODY failed for <x@y>: 502 too many connections"),
@@ -1277,7 +1362,7 @@ mod tests {
         assert!(pool.available());
 
         // A short block makes it unavailable...
-        pool.block_for(Duration::from_millis(60), false, "boom");
+        pool.block_for(Some(Duration::from_millis(60)), false, "boom");
         assert!(!pool.available());
 
         // ...and it auto-resumes once the window elapses, clearing bad_cons.
@@ -1285,6 +1370,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         assert!(pool.available());
         assert_eq!(pool.bad_cons.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn repeated_network_failures_back_off_per_window_until_a_success() {
+        let pool = SingleServerPool::new(cfg(false), Duration::from_secs(1));
+        for _ in 0..10 {
+            pool.penalize("Connection timeout");
+        }
+        let mut state = pool.backoff.lock().unwrap();
+        assert_eq!(state.outages, 1);
+        assert_eq!(state.network_delay(), Duration::from_secs(10));
+        for _ in 0..300 {
+            assert!(state.network_delay() <= MAX_NETWORK_DELAY);
+        }
+        assert_eq!(state.network_delay(), MAX_NETWORK_DELAY);
+        state.until = None;
+        drop(state);
+        pool.note_success();
+        assert_eq!(pool.backoff.lock().unwrap().network_delay(), Duration::from_secs(5));
+        pool.penalize("400 too many connections");
+        assert!(pool.backoff.lock().unwrap().until.unwrap() > Instant::now() + Duration::from_secs(500));
     }
 
     #[test]

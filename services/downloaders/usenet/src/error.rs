@@ -12,6 +12,9 @@ pub enum AppError {
     #[error("NNTP error: {0}")]
     Nntp(String),
 
+    #[error("NNTP article missing: {0}")]
+    ArticleMissing(String),
+
     #[error("Download error: {0}")]
     Download(String),
 

@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
+use streamarr_downloader_common::queue::PLAY_NOW;
 use uuid::Uuid;
 
 pub async fn create_job(
@@ -69,9 +70,19 @@ pub async fn create_job(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
+fn response(state: &AppState, job: &Job) -> JobResponse {
+    let mut row = JobResponse::from(job);
+    if job.status == JobStatus::Downloading && state.queue.is_preempted(job.id) {
+        row.status = JobStatus::Queued;
+        row.download_speed = 0;
+        row.upload_speed = 0;
+    }
+    row
+}
+
 pub async fn list_jobs(State(state): State<AppState>) -> Result<Json<Vec<JobResponse>>, AppError> {
     let jobs = state.db.get_all_jobs()?;
-    Ok(Json(jobs.iter().map(JobResponse::from).collect()))
+    Ok(Json(jobs.iter().map(|job| response(&state, job)).collect()))
 }
 
 pub async fn get_job(
@@ -82,7 +93,23 @@ pub async fn get_job(
         .db
         .get_job(id)?
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    Ok(Json(JobResponse::from(&job)))
+    Ok(Json(response(&state, &job)))
+}
+
+pub async fn promote_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<JobResponse>, AppError> {
+    let mut job = state
+        .db
+        .get_job(id)?
+        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
+    if job.priority < PLAY_NOW && matches!(job.status, JobStatus::Queued | JobStatus::Downloading) {
+        state.db.promote(id)?;
+        job.priority = PLAY_NOW;
+        state.queue.promote(id);
+    }
+    Ok(Json(response(&state, &job)))
 }
 
 pub async fn cancel_job(

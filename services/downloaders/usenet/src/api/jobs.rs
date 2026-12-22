@@ -7,6 +7,7 @@ use axum::Json;
 use base64::Engine;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use streamarr_downloader_common::queue::PLAY_NOW;
 use uuid::Uuid;
 
 pub async fn create_job(
@@ -62,6 +63,15 @@ pub async fn create_job(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
+fn response(state: &AppState, job: &Job) -> JobResponse {
+    let mut row = JobResponse::from(job);
+    if job.status == JobStatus::Downloading && state.queue.is_preempted(job.id) {
+        row.status = JobStatus::Queued;
+        row.speed_bps = 0;
+    }
+    row
+}
+
 pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> {
     // Read from DB for complete history (includes completed/failed from previous runs)
     match state.db.get_all_jobs() {
@@ -72,7 +82,7 @@ pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> 
                 .iter()
                 .map(|db_job| {
                     if let Some(mem_job) = mem_jobs.get(&db_job.id) {
-                        JobResponse::from(mem_job)
+                        response(&state, mem_job)
                     } else {
                         JobResponse::from(db_job)
                     }
@@ -84,7 +94,8 @@ pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> 
         Err(_) => {
             // Fallback to memory
             let jobs = state.jobs.read().await;
-            let mut responses: Vec<JobResponse> = jobs.values().map(JobResponse::from).collect();
+            let mut responses: Vec<JobResponse> =
+                jobs.values().map(|job| response(&state, job)).collect();
             responses.sort_by(|a, b| b.created_at.cmp(&a.created_at));
             Json(responses)
         }
@@ -98,7 +109,7 @@ pub async fn get_job(
     // Try memory first (has live progress)
     let jobs = state.jobs.read().await;
     if let Some(job) = jobs.get(&id) {
-        return Ok(Json(JobResponse::from(job)));
+        return Ok(Json(response(&state, job)));
     }
     drop(jobs);
 
@@ -111,8 +122,30 @@ pub async fn get_job(
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))
 }
 
-/// Pause a job. A running job parks at the next batch boundary (connections
-/// kept); a still-queued job is removed from the queue so the worker skips it.
+/// Promote the original job, even if it is already transferring. Never
+/// unpause, recreate, or enqueue a second copy of an in-flight job.
+pub async fn promote_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<JobResponse>, AppError> {
+    let mut jobs = state.jobs.write().await;
+    let Some(job) = jobs.get_mut(&id) else {
+        drop(jobs);
+        return get_job(State(state), Path(id)).await;
+    };
+    if job.priority < PLAY_NOW && matches!(job.status, JobStatus::Downloading | JobStatus::Queued) {
+        state
+            .db
+            .promote(&id)
+            .map_err(|e| AppError::Download(e.to_string()))?;
+        job.priority = PLAY_NOW;
+        state.queue.promote(id);
+    }
+    Ok(Json(response(&state, job)))
+}
+
+/// A running job releases its resources at the next checkpoint. A queued
+/// job is removed from the scheduler immediately.
 pub async fn pause_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -137,8 +170,9 @@ pub async fn pause_job(
         job.status = JobStatus::Paused;
         job.started_at = started;
         job.speed_bps = 0;
+        state.queue.set_paused(id, true);
     }
-    Ok(Json(JobResponse::from(&*job)))
+    Ok(Json(response(&state, job)))
 }
 
 /// Serialize both paths so concurrent requests cannot enqueue a restored job twice.
@@ -177,6 +211,7 @@ pub async fn resume_job(
         job.error = None;
         job.started_at = started;
         job.speed_bps = 0;
+        state.queue.set_paused(id, false);
         if !parked {
             state.queue.push(QueueEntry {
                 job_id: id,
@@ -185,7 +220,7 @@ pub async fn resume_job(
             });
         }
     }
-    Ok(Json(JobResponse::from(&*job)))
+    Ok(Json(response(&state, job)))
 }
 
 #[derive(Serialize)]
@@ -263,8 +298,8 @@ pub async fn cancel_job(
             job.status = JobStatus::Cancelled;
             job.speed_bps = 0;
             state.queue.remove(&id);
-            Ok(Json(JobResponse::from(&*job)))
+            Ok(Json(response(&state, job)))
         }
-        _ => Ok(Json(JobResponse::from(&*job))),
+        _ => Ok(Json(response(&state, job))),
     }
 }

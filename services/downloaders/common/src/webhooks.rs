@@ -77,10 +77,6 @@ impl WebhookClient {
         files: Vec<String>,
         error: Option<String>,
     ) {
-        if url.is_empty() {
-            return;
-        }
-
         self.send(
             url,
             &WebhookPayload {
@@ -146,6 +142,11 @@ impl WebhookClient {
     /// if all live attempts fail the event is persisted to the outbox so it can
     /// be redelivered after backend downtime rather than being lost.
     pub async fn send(&self, url: &str, payload: &WebhookPayload) {
+        // Standalone downloaders and tests may intentionally have no receiver.
+        // Never block a download slot or fill the retry outbox with empty URLs.
+        if url.is_empty() {
+            return;
+        }
         let body = match serde_json::to_string(payload) {
             Ok(b) => b,
             Err(e) => {

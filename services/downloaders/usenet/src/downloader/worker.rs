@@ -4,11 +4,12 @@ use crate::db::Database;
 use crate::downloader::cache::ArticleCache;
 use crate::downloader::control::DownloadControl;
 use crate::downloader::decoder::{decode_yenc, is_dmca_content};
-use crate::downloader::nntp_client::{is_article_missing, NntpPool};
+use crate::downloader::nntp_client::NntpPool;
 use crate::downloader::nzb_parser::parse_nzb;
 use crate::downloader::par2file::{
     classify_par2_output, recovery_blocks_in_volume, Par2Outcome,
 };
+use crate::error::AppError;
 use crate::models::job::{Job, JobStatus};
 use crate::queue::priority_queue::PriorityQueue;
 use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
@@ -23,6 +24,33 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 use uuid::Uuid;
+
+// Internal, never sent as a failed-release webhook. The worker keeps the
+// flushed prefix and retries the same immutable job after provider recovery.
+const PROVIDER_UNAVAILABLE: &str = "NNTP provider temporarily unavailable";
+
+#[derive(Debug, thiserror::Error)]
+enum SegmentFailure {
+    #[error("{0}")]
+    Missing(String),
+    #[error("{0}")]
+    Corrupt(String),
+    #[error("NNTP provider temporarily unavailable")]
+    Unavailable,
+}
+
+impl SegmentFailure {
+    fn account(self, missing: &AtomicUsize, failed: &AtomicUsize) -> Result<(), String> {
+        match self {
+            Self::Unavailable => return Err(PROVIDER_UNAVAILABLE.into()),
+            Self::Missing(_) => { missing.fetch_add(1, Ordering::Relaxed); }
+            Self::Corrupt(_) => {}
+        }
+        failed.fetch_add(1, Ordering::Relaxed);
+        warn!("Unrecoverable segment: {self}");
+        Ok(())
+    }
+}
 
 /// Resolve a caller-supplied destination path against the configured download
 /// root. Rejects absolute paths, traversal segments, and anything that resolves
@@ -145,42 +173,39 @@ impl DownloadWorker {
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
         keepalive.tick().await;
         loop {
-            // Don't start new jobs while globally paused (queued jobs wait).
             self.control.wait_if_paused().await;
-            let entry = tokio::select! {
-                entry = self.queue.pop_wait() => entry,
-                _ = keepalive.tick() => {
-                    let pool = self.nntp_pool.clone();
-                    tokio::spawn(async move { pool.keepalive_all().await });
-                    continue;
-                }
+            let ready = if let Some((provider, settings)) = defaults.usenet.provider() {
+                self.apply_settings(&defaults, provider, settings);
+                self.nntp_pool.available()
+            } else {
+                false
             };
-            // Read one atomic snapshot before each job. Lowering the limit
-            // drains running jobs, raising it unblocks a waiting queue.
-            loop {
-                self.control.wait_if_paused().await;
-                while let Some(done) = active.try_join_next() {
-                    if let Err(e) = done {
+            if let Some(slot) = self.queue.next(
+                self.config.download.max_concurrent_jobs,
+                ready && !self.control.is_paused(),
+            ) {
+                let worker = self.clone();
+                active.spawn(async move {
+                    worker.process_job(slot.job_id).await;
+                    drop(slot);
+                });
+                continue;
+            }
+
+            // Even a full queue wakes immediately for a playback request.
+            tokio::select! {
+                done = active.join_next(), if !active.is_empty() => {
+                    if let Some(Err(e)) = done {
                         error!("Download task failed: {e}");
                     }
                 }
-                if let Some((provider, settings)) = defaults.usenet.provider() {
-                    self.apply_settings(&defaults, provider, settings);
-                    if active.len() < self.config.download.max_concurrent_jobs.max(1) {
-                        break;
-                    }
+                _ = self.queue.changed() => {}
+                _ = keepalive.tick() => {
+                    let pool = self.nntp_pool.clone();
+                    tokio::spawn(async move { pool.keepalive_all().await });
                 }
-                tokio::select! {
-                    done = active.join_next(), if !active.is_empty() => {
-                        if let Some(Err(e)) = done {
-                            error!("Download task failed: {e}");
-                        }
-                    }
-                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-                }
+                _ = tokio::time::sleep(Duration::from_secs(2)), if !self.queue.is_empty() => {}
             }
-            let worker = self.clone();
-            active.spawn(async move { worker.process_job(entry.job_id).await });
         }
     }
 
@@ -196,6 +221,35 @@ impl DownloadWorker {
             self.config.usenet = provider;
             // Each in-flight job holds its previous pool until it finishes.
             self.nntp_pool = Self::pool(&self.config, &self.control);
+        }
+    }
+
+    /// Connection failures are not evidence about the contents of an NZB.
+    /// Keep the same ID, data and prefix records. Never emit a failure webhook
+    /// or let a concurrent cancel/manual pause be undone by this retry.
+    async fn defer_job(&self, id: Uuid) {
+        let mut jobs = self.jobs.write().await;
+        let Some(job) = jobs.get_mut(&id) else { return };
+        let status = match job.status {
+            JobStatus::Downloading => JobStatus::Queued,
+            JobStatus::Paused => JobStatus::Paused,
+            _ => return,
+        };
+        if let Err(e) = self.db.update_job_status(&id, &status, Some(PROVIDER_UNAVAILABLE), None, None) {
+            error!("Cannot preserve deferred job {id}: {e}");
+            self.control.set_paused(true);
+        }
+        job.status = status;
+        job.started_at = None;
+        job.speed_bps = 0;
+        job.error = Some(PROVIDER_UNAVAILABLE.into());
+        if job.status == JobStatus::Queued {
+            warn!("Keeping job {id} queued until NNTP recovers");
+            self.queue.push(crate::models::job::QueueEntry {
+                job_id: id,
+                priority: job.priority,
+                created_at: job.created_at,
+            });
         }
     }
 
@@ -243,6 +297,7 @@ impl DownloadWorker {
                 return;
             }
             job.status = JobStatus::Downloading;
+            job.error = None;
             job.started_at = Some(started);
             job.speed_bps = 0;
             let webhook = job.webhook_url.clone()
@@ -268,6 +323,10 @@ impl DownloadWorker {
         };
 
         let publish_date: Option<DateTime<Utc>> = nzb.publish_date;
+        if !self.nntp_pool.within_retention(publish_date) {
+            self.fail_job(job_id, "Outside retention on all configured providers", &webhook_url).await;
+            return;
+        }
 
         // --- Pre-check: STAT a sample of segments to detect dead/DMCA'd releases ---
         // Collect all message IDs and groups from the first data file for sampling.
@@ -282,14 +341,14 @@ impl DownloadWorker {
             (ids, groups)
         };
 
-        if Self::paused_or_cancelled(&self.control, &self.jobs, job_id).await {
+        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
             return;
         }
         if !precheck_ids.is_empty() && !self.db.has_prefix(job_id).unwrap_or(false) {
             match self.nntp_pool.pre_check(&precheck_ids, &precheck_groups).await {
                 Ok((missing, sampled)) if sampled > 0 => {
                     let pct = (missing as f64 / sampled as f64) * 100.0;
-                    if pct > 50.0 {
+                    if pct > 50.0 && self.nntp_pool.server_count() == 1 {
                         self.fail_job(
                             job_id,
                             &format!("Pre-check failed: {}/{} sampled articles missing ({:.0}%) — release is likely dead or DMCA'd", missing, sampled, pct),
@@ -304,9 +363,11 @@ impl DownloadWorker {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => {
-                    warn!("Job {}: pre-check error ({}), continuing anyway", job_id, e);
+                Err(_) if !self.nntp_pool.available() => {
+                    self.defer_job(job_id).await;
+                    return;
                 }
+                Err(_) => warn!("Job {job_id}: STAT inconclusive, checking article bodies"),
             }
         }
 
@@ -365,6 +426,7 @@ impl DownloadWorker {
         let network_bytes = Arc::new(AtomicU64::new(0));
         let progress_network = network_bytes.clone();
         let progress_control = self.control.clone();
+        let progress_queue = self.queue.clone();
         let progress_counter = downloaded_bytes.clone();
         let progress_total = total_bytes;
         let progress_handle = tokio::spawn(async move {
@@ -391,7 +453,7 @@ impl DownloadWorker {
                     ) {
                         break;
                     }
-                    if progress_control.is_paused() || job.status == JobStatus::Paused {
+                    if progress_control.is_paused() || job.status == JobStatus::Paused || progress_queue.is_preempted(job_id) {
                         speed_ewma = 0.0;
                     }
                     job.downloaded_bytes = bytes;
@@ -560,6 +622,7 @@ impl DownloadWorker {
             let file_permit = file_semaphore.clone();
             let cache = self.article_cache.clone();
             let control = self.control.clone();
+            let queue = self.queue.clone();
 
             file_handles.spawn(async move {
                 let _permit = file_permit.acquire().await
@@ -595,68 +658,45 @@ impl DownloadWorker {
                     // Pause/cancel checkpoint at each batch boundary. Parks
                     // here (no pool connections held between batches) while
                     // the job or whole downloader is paused.
-                    if Self::paused_or_cancelled(&control, &jobs, jid).await {
-                        return Err("Cancelled".to_string());
-                    }
-                    // Reserve the RAM budget for this batch before fetching.
-                    // Blocks here when the network is ahead of the disk writer,
-                    // capping total in-flight decoded data across all jobs.
                     let chunk_bytes: usize = chunk.iter().map(|s| s.bytes as usize).sum();
-                    let _reservation = cache.reserve(chunk_bytes).await;
-
-                    if Self::paused_or_cancelled(&control,&jobs,jid).await {return Err("Cancelled".into())}
+                    let _reservation = loop {
+                        if Self::wait_for_job(&control, &jobs, jid, Some(&queue)).await {
+                            return Err("Cancelled".to_string());
+                        }
+                        let reservation = cache.reserve(chunk_bytes).await;
+                        // A request can arrive while awaiting the cache. Never
+                        // park a background task holding the next batch's RAM.
+                        let state = jobs.read().await;
+                        if state.get(&jid).is_some_and(|job|
+                            job.status == JobStatus::Downloading && !queue.is_preempted(jid)
+                        ) && !control.is_paused() {
+                            break reservation;
+                        }
+                    };
                     if pipeline_depth > 1 && segments.len() > 1 {
                         let mids: Vec<String> = chunk.iter().map(|s| s.message_id.clone()).collect();
                         let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date).await;
                         for (seg, (_, result)) in chunk.iter().zip(results.into_iter()) {
-                            let data = match result {
-                                Ok(raw_body) => {
-                                    if is_dmca_content(&raw_body) {
-                                        missing_counter.fetch_add(1, Ordering::Relaxed);
-                                        failed_counter.fetch_add(1, Ordering::Relaxed);
-                                        file_failed += 1;
-                                        warn!("DMCA/takedown detected for segment {}", seg.number);
-                                        None
-                                    } else {
-                                        match decode_yenc(&raw_body).and_then(|d| if d.crc_valid {Ok(d)} else {Err(crate::error::AppError::Download("CRC mismatch".into()))}) {
-                                            Ok(decoded) => {
-                                                counter.fetch_add(decoded.data.len() as u64, Ordering::Relaxed);
-                                                Some(decoded.data)
-                                            }
-                                            Err(e) => {
-                                                match Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await {
-                                                    Ok((_n, d)) => Some(d),
-                                                    Err(e2) => {
-                                                        if e2.starts_with("MISSING:") { missing_counter.fetch_add(1, Ordering::Relaxed); }
-                                                        failed_counter.fetch_add(1, Ordering::Relaxed);
-                                                        file_failed += 1;
-                                                        warn!("Segment {} fallback failed: {} / {}", seg.number, e, e2);
-                                                        None
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                            let decoded = match result {
+                                Ok(body) if is_dmca_content(&body) => {
+                                    Err(SegmentFailure::Missing(format!("Takedown for segment {}", seg.number)))
                                 }
-                                Err(e) => {
-                                    let err_str = e.to_string();
-                                    if is_article_missing(&err_str) {
-                                        match Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await {
-                                            Ok((_n, d)) => Some(d),
-                                            Err(e2) => {
-                                                if e2.starts_with("MISSING:") { missing_counter.fetch_add(1, Ordering::Relaxed); }
-                                                failed_counter.fetch_add(1, Ordering::Relaxed);
-                                                file_failed += 1;
-                                                warn!("Segment {} retry failed: {}", seg.number, e2);
-                                                None
-                                            }
-                                        }
-                                    } else {
-                                        failed_counter.fetch_add(1, Ordering::Relaxed);
-                                        file_failed += 1;
-                                        warn!("Pipelined segment {} failed: {}", seg.number, e);
-                                        None
+                                Ok(body) => match decode_yenc(&body) {
+                                    Ok(d) if d.crc_valid => {
+                                        counter.fetch_add(d.data.len() as u64, Ordering::Relaxed);
+                                        Ok(d.data)
                                     }
+                                    _ => Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await.map(|(_, d)| d),
+                                },
+                                Err(_) if !pool.available() => Err(SegmentFailure::Unavailable),
+                                Err(_) => Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await.map(|(_, d)| d),
+                            };
+                            let data = match decoded {
+                                Ok(data) => Some(data),
+                                Err(failure) => {
+                                    failure.account(&missing_counter, &failed_counter)?;
+                                    file_failed += 1;
+                                    None
                                 }
                             };
                             if let Some(data) = data {
@@ -682,18 +722,11 @@ impl DownloadWorker {
                             let data = match handle.await {
                                 Ok(Ok((_num, d))) => Some(d),
                                 Ok(Err(e)) => {
-                                    if e.starts_with("MISSING:") { missing_counter.fetch_add(1, Ordering::Relaxed); }
-                                    failed_counter.fetch_add(1, Ordering::Relaxed);
+                                    e.account(&missing_counter, &failed_counter)?;
                                     file_failed += 1;
-                                    warn!("Segment failed: {}", e);
                                     None
                                 }
-                                Err(e) => {
-                                    failed_counter.fetch_add(1, Ordering::Relaxed);
-                                    file_failed += 1;
-                                    warn!("Segment task panicked: {}", e);
-                                    None
-                                }
+                                Err(_) => return Err(PROVIDER_UNAVAILABLE.into()),
                             };
                             if let Some(data) = data {
                                 Self::write_segment(&mut prefix,&file_path,&data,&control,&jobs,jid).await?;
@@ -777,6 +810,10 @@ impl DownloadWorker {
                 Ok(Err(e)) => {
                     if e == "Cancelled" { progress_handle.abort(); return; }
                     progress_handle.abort();
+                    if e == PROVIDER_UNAVAILABLE {
+                        self.defer_job(job_id).await;
+                        return;
+                    }
                     if e.starts_with("DISKFULL:") || e.starts_with("STORAGE:") {
                         self.pause_storage(job_id, &e).await;
                         return;
@@ -805,6 +842,10 @@ impl DownloadWorker {
                 .par2_repair_with_volumes(&temp_path, &par2_volumes, publish_date)
                 .await
             {
+                if e == PROVIDER_UNAVAILABLE {
+                    self.defer_job(job_id).await;
+                    return;
+                }
                 // "post incomplete…" already says what is wrong; wrapping it in
                 // "PAR2 repair failed" made a dead upload look like a repair bug.
                 let msg = if e.starts_with("post incomplete") {
@@ -824,7 +865,10 @@ impl DownloadWorker {
             info!("Job {} all CRC32 checks passed — skipping PAR2 verify", job_id);
         }
 
-        if Self::paused_or_cancelled(&self.control, &self.jobs, job_id).await {
+        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
+            if let Some(task) = unpack_handle.as_ref() {
+                task.abort();
+            }
             return;
         }
         if let Err(e) = space.check(&temp_path, &dest_path, 0, output).await {
@@ -929,14 +973,14 @@ impl DownloadWorker {
         }).await;
     }
 
-    /// Batch-boundary checkpoint: parks while the whole downloader (global
-    /// pause) or this job (`JobStatus::Paused`) is paused, returning only
-    /// when runnable again. Returns true if the job was cancelled or dropped
-    /// (caller should stop). No pool connections are held while parked.
-    async fn paused_or_cancelled(
+    /// Global pause and preemption park the task in memory. Individual
+    /// pauses release the slot and cache for other work. On resume the
+    /// same ID continues from its last committed prefix.
+    async fn wait_for_job(
         control: &Arc<DownloadControl>,
         jobs: &JobStore,
         jid: Uuid,
+        before_fetch: Option<&PriorityQueue>,
     ) -> bool {
         loop {
             if control.is_paused() {
@@ -945,14 +989,28 @@ impl DownloadWorker {
             }
             let status = {
                 let j = jobs.read().await;
-                j.get(&jid).map(|x| x.status.clone())
+                j.get(&jid).map(|x| (x.status.clone(), before_fetch.is_some_and(|q| q.is_preempted(jid))))
             };
             match status {
-                Some(JobStatus::Cancelled) | None => return true,
-                Some(JobStatus::Paused) => {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                Some((JobStatus::Downloading, false)) => return false,
+                Some((JobStatus::Paused, _)) => {
+                    // Serialize with resume_job. Once this marker is cleared,
+                    // resume must enqueue the task instead of waking it.
+                    let mut jobs = jobs.write().await;
+                    if let Some(job) = jobs.get_mut(&jid) {
+                        if job.status == JobStatus::Downloading {
+                            continue;
+                        }
+                        if job.status == JobStatus::Paused {
+                            job.started_at = None;
+                        }
+                    }
+                    return true;
                 }
-                _ => return false,
+                Some((JobStatus::Downloading, true)) => {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+                _ => return true,
             }
         }
     }
@@ -967,7 +1025,9 @@ impl DownloadWorker {
     ) -> Result<(), String> {
         control.throttle(data.len() as u64).await;
         for attempt in 0.. {
-            if Self::paused_or_cancelled(control, jobs, jid).await {
+            // Finish already received bytes and release the cache permit
+            // before yielding. Explicit pauses and cancellation still win.
+            if Self::wait_for_job(control, jobs, jid, None).await {
                 return Err("Cancelled".into());
             }
             match prefix.append(path, data).await {
@@ -997,14 +1057,15 @@ impl DownloadWorker {
         pool: Arc<NntpPool>, msg_id: String, seg_num: u32,
         counter: Arc<AtomicU64>, groups: Vec<String>,
         publish_date: Option<DateTime<Utc>>,
-    ) -> Result<(u32, Vec<u8>), String> {
+    ) -> Result<(u32, Vec<u8>), SegmentFailure> {
         const MAX_RETRIES: u32 = 6;
-        // Mirrors SABnzbd's `max_art_tries=3`. 411/423/430/451 can be transient under
+        // Mirrors SABnzbd's `max_art_tries=3`. Even 423/430 can be transient under
         // server load (dropped connections, overload); give them a few retries before
         // declaring the article permanently missing.
         const MAX_MISSING_TRIES: u32 = 3;
         let mut last_err = String::new();
         let mut is_missing = false;
+        let mut unavailable = false;
         let mut missing_attempts: u32 = 0;
 
         for attempt in 0..MAX_RETRIES {
@@ -1015,10 +1076,12 @@ impl DownloadWorker {
             }
 
             let raw_body = match pool.fetch_article(&msg_id, &groups, publish_date).await {
-                Ok(b) => b,
+                Ok(b) => {
+                    unavailable = false;
+                    b
+                }
                 Err(e) => {
-                    let err_str = e.to_string();
-                    if is_article_missing(&err_str) {
+                    if let AppError::ArticleMissing(err_str) = e {
                         missing_attempts += 1;
                         last_err = format!(
                             "Article missing for segment {} (missing attempt {}/{}): {}",
@@ -1030,7 +1093,10 @@ impl DownloadWorker {
                         }
                         continue;
                     }
-                    last_err = format!("NNTP error for segment {} (attempt {}): {}", seg_num, attempt + 1, e);
+                    if !pool.available() {
+                        return Err(SegmentFailure::Unavailable);
+                    }
+                    unavailable = true;
                     continue;
                 }
             };
@@ -1063,7 +1129,13 @@ impl DownloadWorker {
             }
         }
 
-        if is_missing { Err(format!("MISSING:{}", last_err)) } else { Err(last_err) }
+        Err(if is_missing {
+            SegmentFailure::Missing(last_err)
+        } else if unavailable {
+            SegmentFailure::Unavailable
+        } else {
+            SegmentFailure::Corrupt(last_err)
+        })
     }
 
     async fn find_first_rar(dir: &Path) -> Option<PathBuf> {
@@ -1207,7 +1279,7 @@ impl DownloadWorker {
                     while acquired < needed && !remaining.is_empty() {
                         let vol = remaining.remove(0);
                         let blocks = recovery_blocks_in_volume(&vol.filename).unwrap_or(0);
-                        if self.download_nzb_file(vol, temp_path, publish_date).await {
+                        if self.download_nzb_file(vol, temp_path, publish_date).await? {
                             acquired += blocks;
                             fetched_any = true;
                             info!(
@@ -1238,43 +1310,46 @@ impl DownloadWorker {
         file: &crate::models::nzb::NzbFile,
         dir: &Path,
         publish_date: Option<DateTime<Utc>>,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let bytes: usize = file.segments.iter().map(|s| s.bytes as usize).sum();
         let _reservation = self.article_cache.reserve(bytes).await;
 
         let mut data: Vec<(u32, Vec<u8>)> = Vec::new();
         for seg in &file.segments {
             self.control.wait_if_paused().await;
-            if let Ok(raw) = self
+            let raw = match self
                 .nntp_pool
                 .fetch_article(&seg.message_id, &file.groups, publish_date)
                 .await
             {
-                if let Ok(result) = decode_yenc(&raw) {
-                    if result.crc_valid {
-                        self.control.throttle(result.data.len() as u64).await;
-                        self.control.wait_if_paused().await;
-                        data.push((seg.number, result.data));
-                    }
+                Ok(raw) => raw,
+                Err(AppError::ArticleMissing(_)) => return Ok(false),
+                Err(_) => return Err(PROVIDER_UNAVAILABLE.into()),
+            };
+            if let Ok(result) = decode_yenc(&raw) {
+                if result.crc_valid {
+                    self.control.throttle(result.data.len() as u64).await;
+                    self.control.wait_if_paused().await;
+                    data.push((seg.number, result.data));
                 }
             }
         }
         if data.is_empty() {
-            return false;
+            return Ok(false);
         }
         data.sort_by_key(|(n, _)| *n);
         let dest_file = dir.join(&file.filename);
-        match tokio::fs::File::create(&dest_file).await {
+        Ok(match tokio::fs::File::create(&dest_file).await {
             Ok(mut f) => {
                 for (_, d) in &data {
                     if f.write_all(d).await.is_err() {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 f.flush().await.is_ok()
             }
             Err(_) => false,
-        }
+        })
     }
 
     async fn extract_archives(dest_path: &Path, password: Option<&str>) -> Result<bool, String> {

@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/jobs/{id}", delete(jobs::cancel_job))
         .route("/api/jobs/{id}/pause", post(jobs::pause_job))
         .route("/api/jobs/{id}/resume", post(jobs::resume_job))
+        .route("/api/jobs/{id}/promote", post(jobs::promote_job))
         .route("/api/control", get(jobs::get_control))
         .route("/api/control/pause", post(jobs::pause_all))
         .route("/api/control/resume", post(jobs::resume_all))
