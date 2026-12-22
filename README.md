@@ -13,6 +13,7 @@
   <a href="https://streamarr.luebke.dev/apps/">Apps</a> ·
   <a href="https://streamarr.luebke.dev/docs/">Documentation</a> ·
   <a href="https://discord.gg/q2fNSBRNFC">Join our Discord</a> ·
+  <a href="https://github.com/sponsors/luebke-dev">Sponsor Streamarr</a> ·
   <a href="https://github.com/luebke-dev/streamarr/issues">Report an issue</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
