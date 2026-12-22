@@ -716,14 +716,28 @@ class AuthService:
     # ── OIDC User Management ─────────────────────────────────────────────
 
     async def _update_user_from_oidc(self, user: User, user_data: dict[str, Any]) -> User:
-        """Apply OIDC claim fields to an existing user, update last_login, and commit."""
-        for field, value in user_data.items():
-            if hasattr(user, field) and value is not None:
-                if field == "email" and isinstance(value, str):
-                    value = value.strip().lower()
-                setattr(user, field, value)
+        """Refresh profile claims without changing the owner of the account."""
+        if not user.is_active:
+            raise ValueError("user_inactive")
+        for field in ("first_name", "last_name", "preferred_username", "picture", "locale", "groups"):
+            if user_data.get(field) is not None:
+                setattr(user, field, user_data[field])
+        if user_data.get("email_verified") is True and user_data.get("email"):
+            email = user_data["email"].strip().lower()
+            if email != user.email.lower():
+                occupied = await self.db.scalar(
+                    select(User.guid).where(func.lower(User.email) == email, User.guid != user.guid)
+                )
+                if occupied:
+                    raise ValueError("oidc_identity_conflict")
+                user.email = email
+            user.email_verified = True
         user.last_login = datetime.now(UTC)
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise ValueError("oidc_identity_conflict") from exc
         await self.db.refresh(user)
         return user
 
@@ -736,70 +750,68 @@ class AuthService:
             first_name=user_data.get("first_name") or fallback_name,
             last_name=user_data.get("last_name") or "",
             oidc_sub=user_data["oidc_sub"],
-            oidc_provider=user_data.get("oidc_provider", "unknown"),
+            oidc_provider=user_data["oidc_provider"],
             preferred_username=user_data.get("preferred_username"),
             picture=user_data.get("picture"),
             locale=user_data.get("locale"),
             groups=user_data.get("groups"),
             is_active=settings.oidc.default_user_active,
             is_superuser=settings.oidc.default_user_superuser,
-            email_verified=True,
+            email_verified=user_data.get("email_verified") is True,
             last_login=datetime.now(UTC),
         )
 
     async def get_or_create_oidc_user(self, user_data: dict[str, Any]) -> User:
+        """Resolve by issuer and subject. Only an unclaimed OIDC-only account
+        may be activated by its matching provider-verified address.
         """
-        Find an existing user by OIDC sub or email, or create a new one.
-
-        Raises ValueError with codes:
-            "missing_oidc_sub", "registration_disabled", "email_required"
-        """
-        oidc_sub = user_data.get("oidc_sub")
-        if not oidc_sub:
+        subject = user_data.get("oidc_sub")
+        if not isinstance(subject, str) or not subject.strip():
             raise ValueError("missing_oidc_sub")
-
-        # Search by OIDC subject
-        stmt = select(User).where(User.oidc_sub == oidc_sub)
-        result = await self.db.execute(stmt)
-        user = result.scalar_one_or_none()
+        issuer = user_data.get("oidc_provider")
+        user = await self.db.scalar(
+            select(User).where(User.oidc_sub == subject)
+            .with_for_update().execution_options(populate_existing=True)
+        )
         if user:
+            if not issuer or issuer != user.oidc_provider:
+                raise ValueError("oidc_identity_conflict")
             return await self._update_user_from_oidc(user, user_data)
 
-        # Search by email
         email = user_data.get("email")
         if isinstance(email, str):
             email = email.strip().lower()
-            user_data["email"] = email
         if email:
-            stmt = select(User).where(func.lower(User.email) == email)
-            result = await self.db.execute(stmt)
-            existing_user = result.scalar_one_or_none()
-            if existing_user:
-                # Auto-linking an OIDC identity into a pre-existing account that
-                # has a local password is an account-takeover vector: an
-                # attacker who registers the victim's email at a provider that
-                # doesn't assert email_verified could otherwise seize the local
-                # account. Require an explicit verified-email claim before
-                # linking to a password-bearing account. Absence of the claim is
-                # treated as unverified.
-                email_verified = user_data.get("email_verified") is True
-                if existing_user.hashed_password and not email_verified:
-                    logger.warning(
-                        "Refused OIDC auto-link to local account (email not "
-                        "verified by provider) email=%s",
-                        email,
-                    )
+            provisioned = await self.db.scalar(
+                select(User).where(func.lower(User.email) == email)
+                .with_for_update().execution_options(populate_existing=True)
+            )
+            if provisioned:
+                if user_data.get("email_verified") is not True:
                     raise ValueError("oidc_email_unverified")
-                return await self._update_user_from_oidc(existing_user, user_data)
+                if not issuer or provisioned.oidc_sub or provisioned.oidc_provider or provisioned.hashed_password:
+                    raise ValueError("oidc_identity_conflict")
+                if not provisioned.is_active:
+                    raise ValueError("user_inactive")
+                provisioned.oidc_sub = subject
+                provisioned.oidc_provider = issuer
+                return await self._update_user_from_oidc(provisioned, user_data)
 
-        # Create new user
         if not settings.oidc.auto_register_users:
             raise ValueError("registration_disabled")
         if not email:
             raise ValueError("email_required")
+        if not issuer:
+            raise ValueError("oidc_identity_conflict")
+        if user_data.get("email_verified") is not True:
+            raise ValueError("oidc_email_unverified")
 
         new_user = self._create_oidc_user_model(user_data)
         self.db.add(new_user)
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise ValueError("oidc_identity_conflict") from exc
         await self.db.refresh(new_user)
         return new_user

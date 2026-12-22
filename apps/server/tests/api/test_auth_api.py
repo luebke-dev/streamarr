@@ -542,6 +542,7 @@ class TestGetOrCreateUser:
             first_name="OIDC",
             last_name="Existing",
             oidc_sub="oidc-sub-123",
+            oidc_provider="https://login.example.org",
             is_active=True,
         )
         db_session.add(user)
@@ -550,6 +551,7 @@ class TestGetOrCreateUser:
         result = await AuthService(db_session).get_or_create_oidc_user(
             {
                 "oidc_sub": "oidc-sub-123",
+                "oidc_provider": "https://login.example.org",
                 "email": "oidcexisting@example.com",
                 "first_name": "Updated",
             },
@@ -573,6 +575,8 @@ class TestGetOrCreateUser:
         result = await AuthService(db_session).get_or_create_oidc_user(
             {
                 "oidc_sub": "new-oidc-sub",
+                "oidc_provider": "https://login.example.org",
+                "email_verified": True,
                 "email": "linkemail@example.com",
                 "first_name": "Link",
             },
@@ -594,7 +598,8 @@ class TestGetOrCreateUser:
                     "email": "brandnew@example.com",
                     "first_name": "Brand",
                     "last_name": "New",
-                    "oidc_provider": "keycloak",
+                    "oidc_provider": "https://login.example.org",
+                    "email_verified": True,
                 },
             )
             assert result.email == "brandnew@example.com"
@@ -1208,3 +1213,41 @@ class TestResendVerification:
         """The public endpoint validates its body: missing email -> 422."""
         resp = await client.post("/api/auth/resend-verification", json={})
         assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("verified", [None, False, "true", 1])
+async def test_oidc_first_binding_requires_boolean_verified_email(db_session, verified):
+    from streamarr.modules.auth.services.auth import AuthService
+
+    user = User(email="pending@example.org", first_name="Pending", last_name="Example")
+    db_session.add(user)
+    await db_session.commit()
+    with pytest.raises(ValueError, match="oidc_email_unverified"):
+        await AuthService(db_session).get_or_create_oidc_user({
+            "email": user.email, "email_verified": verified, "oidc_sub": "one",
+            "oidc_provider": "https://id.example.org"
+        })
+    await db_session.refresh(user)
+    assert not user.oidc_sub and not user.oidc_provider
+
+
+async def test_oidc_identity_stays_bound_to_the_original_provider_and_subject(db_session, test_user):
+    from streamarr.modules.auth.services.auth import AuthService
+
+    service = AuthService(db_session)
+    claims = {
+        "email": test_user.email, "email_verified": True, "oidc_sub": "one",
+        "oidc_provider": "https://id.example.org",
+    }
+    with pytest.raises(ValueError, match="oidc_identity_conflict"):
+        await service.get_or_create_oidc_user(claims)
+    test_user.oidc_provider = claims["oidc_provider"]
+    test_user.oidc_sub = claims["oidc_sub"]
+    await db_session.commit()
+    for change in ({"oidc_provider": "https://other.example.org"}, {"oidc_sub": "other"}):
+        with pytest.raises(ValueError, match="oidc_identity_conflict"):
+            await service.get_or_create_oidc_user({**claims, **change})
+    profile = await service.get_or_create_oidc_user({
+        **claims, "email_verified": False, "email": "new@example.org", "is_superuser": True,
+    })
+    assert profile.email == claims["email"] and not profile.is_superuser

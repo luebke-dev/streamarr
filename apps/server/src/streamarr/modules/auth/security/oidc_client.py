@@ -216,13 +216,19 @@ class OIDCClient:
 
                 user_data[local_field] = value
 
-        if claims.get("iss") and "oidc_provider" not in user_data:
+        # Only the standard identity claims can bind an account. Profile
+        # mappings must never replace them with aliases or role attributes.
+        for key in ("oidc_provider", "oidc_sub", "email_verified"):
+            user_data.pop(key, None)
+        if claims.get("iss"):
             user_data["oidc_provider"] = claims["iss"]
+        if claims.get("sub"):
+            user_data["oidc_sub"] = claims["sub"]
 
         # Pass through the verified-email claim so account linking can require
         # it (guards against takeover via an unverified email claim).
         if "email_verified" in claims:
-            user_data["email_verified"] = claims["email_verified"]
+            user_data["email_verified"] = (claims["email_verified"] is True and user_data.get("email") == claims.get("email"))
 
         return user_data
 

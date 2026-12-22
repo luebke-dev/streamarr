@@ -87,7 +87,8 @@ _ERROR_MAP: dict[str, tuple[int, str]] = {
     "missing_oidc_sub": (status.HTTP_400_BAD_REQUEST, "Missing OIDC subject identifier"),
     "registration_disabled": (status.HTTP_403_FORBIDDEN, "User registration is disabled"),
     "email_required": (status.HTTP_400_BAD_REQUEST, "Email is required for user creation"),
-    "oidc_email_unverified": (status.HTTP_403_FORBIDDEN, "The identity provider did not verify this email address, so it cannot be linked to an existing account."),
+    "oidc_email_unverified": (status.HTTP_403_FORBIDDEN, "The identity provider must verify the email address first."),
+    "oidc_identity_conflict": (status.HTTP_403_FORBIDDEN, "Sign in with the method originally associated with this account."),
 }
 
 
@@ -263,6 +264,10 @@ async def auth_callback(
         else:
             access_token = token_response["access_token"]
             id_claims = await oidc_client.get_userinfo(access_token)
+            issuer = (await oidc_client.get_provider_metadata())["issuer"]
+            if id_claims.get("iss", issuer) != issuer:
+                raise HTTPException(403, "Unexpected identity provider")
+            id_claims = {**id_claims, "iss": issuer}
 
         user_data = oidc_client.map_claims_to_user_data(id_claims)
 

@@ -16,7 +16,9 @@ Open **Administration → Settings**. This page affects the whole server. Person
 
 ## Sign-in
 
-Local sign-in and OpenID Connect (OIDC) can coexist. Keep a working administrator session open while testing a new provider.
+Local sign-in and OpenID Connect (OIDC) can coexist. Keep a working local administrator account while testing a new provider.
+
+Streamarr checks the issuer and subject on every OIDC sign-in. Your provider must send a verified email address when creating an account or claiming a preconfigured OIDC-only account. To prepare an account, create it without a password using that address. An existing password account or an account linked to a different identity cannot be claimed by matching its email address. Check the original issuer before changing a provider or its public URL.
 
 1. At your identity provider, register the Streamarr application. For a server at `https://media.example.org`, use `https://media.example.org/api/auth/callback` as the redirect URI. Register the intended post-logout URI too.
 2. Open **Sign-in**. Fill in the client ID, secret, discovery URL, redirect URI and post-logout URI. Use the exact values registered at the provider. Scopes are space-separated, for example `openid profile email`.
