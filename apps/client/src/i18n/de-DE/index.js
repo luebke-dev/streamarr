@@ -684,7 +684,6 @@ export default {
     settings: 'Einstellungen',
     tasks: 'Aufgaben',
     logs: 'Protokolle',
-    gameRuntimes: 'Lightrays',
     lightrays: 'Lightrays',
     parties: 'Parties',
     packages: 'Abo-Pakete',
@@ -776,8 +775,7 @@ export default {
     linked: 'Das Konto ist bereits mit einem Server verbunden.',
   },
   hosts: {
-    intro:
-      'Wähle für jeden Host die Aufgaben und die GPU. Alle Hosts greifen auf dieselben Medien und Arbeitsverzeichnisse zu.',
+    intro: 'Lege fest, welcher Host Medien verarbeitet und Spiele startet.',
     configure: 'Hosts und GPUs verwalten',
     add: 'Host hinzufügen',
     remove: 'Host entfernen',
@@ -798,7 +796,7 @@ export default {
     files: 'Dateien ausliefern',
     filesHint: 'Direktwiedergabe, Downloads, Videosegmente und Vorschaubilder.',
     analysis: 'Medienanalyse',
-    analysisHint: 'Dateiinformationen, Vorschaubilder und Audio-Fingerabdrücke erstellen.',
+    analysisHint: 'Dateiinformationen, Vorschaubilder und Audio-Fingerabdrücke.',
     video: 'Transcoding',
     videoHint: 'Bild und Ton für das Wiedergabegerät umwandeln.',
     gaming: 'Gaming',
@@ -808,8 +806,7 @@ export default {
     ai: 'Lokale KI',
     notReady: 'Diese Aufgabe ist auf dem Host noch nicht verfügbar.',
     devices: 'Grafikgeräte',
-    autoHint:
-      'Lightrays erkennt die in Docker freigegebenen Geräte. Die automatische Auswahl verwendet bei Bedarf die CPU.',
+    autoHint: 'Geräte aus Docker. Bei automatischer Auswahl kann die CPU einspringen.',
     noTasks: 'Für die aktuellen Aufgaben nicht verwendbar',
     noGpu: 'Keine GPU freigegeben. Für die Videoumwandlung steht die CPU zur Verfügung.',
     gamingGpu: 'GPU für Spiele',
@@ -822,7 +819,7 @@ export default {
     cpu: 'Nur CPU',
     missing: 'Zugewiesene GPU fehlt',
     registrationHint:
-      'Gib die interne Adresse des Hosts an. Die API, die Worker und der Webserver müssen ihn erreichen können. Wähle nach dem Verbinden seine Aufgaben.',
+      'Alle Hosts benötigen dieselben Medien- und Arbeitsverzeichnisse. API, Worker und Webserver müssen die interne Adresse erreichen können. Wähle nach dem Verbinden die Aufgaben aus.',
     keyHint:
       'Verwende einen eigenen Schlüssel mit mindestens 32 Zeichen pro Host. Streamarr speichert ihn verschlüsselt.',
     confirm:
@@ -833,6 +830,17 @@ export default {
     saveError: 'Speichern fehlgeschlagen. Prüfe, ob die GPU noch verfügbar ist.',
     alreadyExists: 'Der Host ist bereits registriert oder das Host-Limit ist erreicht.',
     pairError: 'Verbindung fehlgeschlagen. Prüfe Adresse, Schlüssel und Version von Lightrays.',
+    select: 'Host auswählen',
+    empty: 'Noch kein Host verbunden. Füge den ersten Lightrays-Host hinzu.',
+    drainHint: 'Ohne Aufgaben erhält dieser Host keine neuen Aufträge.',
+    discardTitle: 'Änderungen verwerfen?',
+    discardHint:
+      'Wenn du die Seite verlässt, gehen deine ungespeicherten Änderungen am Host verloren.',
+    discard: 'Verwerfen',
+    limitRange: 'Ganze Zahl von 0 bis 64',
+    reload: 'Verwerfen und neu laden',
+    unsaved: 'Ungespeicherte Änderungen',
+    codecs: 'Codecs',
   },
   runner: {
     hostname: 'Name des Spielservers',
@@ -843,12 +851,12 @@ export default {
     needsDocker:
       'Lightrays ist erreichbar. Für Spielcontainer fehlt der Docker-Zugriff. Prüfe auf dem Server die Freigabe mit gaming.yaml.',
     noRuntime: 'Lightrays ist erreichbar. Die Laufzeitumgebung für Spiele ist nicht verfügbar.',
-    settings: 'Netzwerk und Serverlimits',
+    settings: 'Host-Einstellungen',
     initialValues:
       'Aktuell gelten die Startwerte von Lightrays. Du kannst sie direkt speichern und danach hier verwalten.',
     customRelay: 'Eigener TURN-Server aktiv',
     noRelay: 'Kein eigener TURN-Server',
-    network: 'WebRTC-Verbindungen',
+    network: 'Netzwerk',
     networkHelp:
       'STUN hilft den Geräten, eine direkte Verbindung aufzubauen. Ein leeres Feld schaltet STUN aus. Für neue Verbindungen hat ein erreichbarer eigener TURN-Server Vorrang. Alternativ kann Streamarr Link den Datenverkehr weiterleiten, wenn dort das Relay aktiviert ist.',
     ownRelay: 'Eigenen TURN-Server verwenden',
@@ -866,7 +874,7 @@ export default {
     broadcast: 'Übertragung fortsetzen',
     timeout: 'Inaktivitätsgrenze',
     ticket: 'Gültigkeit des Verbindungstickets',
-    hostDefaults: 'Neue Spiele starten',
+    hostDefaults: 'Spielstart',
     vulkan: 'Vulkan Video bevorzugen (experimentell)',
     vulkanHelp:
       'Bei jedem neuen Spiel prüft Lightrays die gewählte GPU mit einem Testbild. Falls Vulkan nicht funktioniert, startet das Spiel mit dem bisherigen Verfahren.',
@@ -906,7 +914,7 @@ export default {
     on: 'Ein',
     off: 'Aus',
     auto: 'Automatisch',
-    bindings: 'Private Zuordnungen',
+    bindings: '{count} Zuordnung | {count} Zuordnungen',
     refresh: 'Neu laden',
     unavailable:
       'Serverinventar nicht verfügbar. Lightrays-Version und signierte Verbindung prüfen.',
@@ -920,7 +928,7 @@ export default {
     sessions: 'Sitzungen gesamt',
     user: 'Pro Nutzer',
     grace: 'Wiederverbindung',
-    clone: 'Runner duplizieren',
+    clone: 'Spielprofil duplizieren',
     missing: 'Das ausgewählte Profil fehlt. Bitte Zuordnung prüfen.',
     STEAM_STARTUP_FLAGS: 'Steam-Startoptionen',
     GAME_EXE: 'Ausführbare Datei im Container',
@@ -934,6 +942,8 @@ export default {
     RETROARCH_ARGS: 'RetroArch-Argumente',
     RETRO_N64_VULKAN: 'Vulkan für N64',
     GAMESCOPE_ARGS: 'Gamescope-Argumente',
+    sessionSummary: '{total} gesamt · {perUser} pro Nutzer · {wait} für Wiederverbindung',
+    noMatch: 'Keine passende Spielumgebung gefunden.',
   },
   adminRuntimes: {
     inactivity: 'Android bei Inaktivität benachrichtigen',
@@ -942,12 +952,13 @@ export default {
     idleMinutes: 'Minuten ohne Eingabe',
     idleRange: 'Gib 1 bis 1440 ganze Minuten ein.',
     title: 'Spielprofile',
-    subtitle: 'Container-Images und geteilte Umgebungen, in denen Spiele starten',
-    createRuntime: 'Neue Runtime',
-    editRuntime: 'Runtime bearbeiten',
-    deleteRuntime: 'Runtime löschen',
+    subtitle:
+      'Lege fest, wie Spiele starten und welche Daten sie teilen. Die Profile gelten für alle Hosts.',
+    createRuntime: 'Neues Spielprofil',
+    editRuntime: 'Spielprofil bearbeiten',
+    deleteRuntime: 'Spielprofil löschen',
     deleteConfirm:
-      'Runtime „{name}" löschen? Spiele, die sie nutzen, fallen auf die Standard-Runtime zurück.',
+      'Spielprofil „{name}“ löschen? Zugeordnete Spiele nutzen anschließend das Standardprofil.',
     name: 'Name',
     nameHint: 'Eindeutiger Bezeichner, den Spiele referenzieren (z. B. steam, wine)',
     kind: 'Art',
@@ -955,9 +966,9 @@ export default {
     dockerImage: 'Docker-Image',
     dockerImageHint: 'z. B. ghcr.io/luebke-dev/streamarr-wine:latest',
     invalidDockerImage: 'Ungültige Docker-Image-Referenz',
-    runtimeProfile: 'Runtime-Profil',
+    runtimeProfile: 'Startmodus',
     runtimeProfileHint: 'Wie Lightrays den Container startet',
-    stateScope: 'Status-Bereich',
+    stateScope: 'Spielstände und Daten',
     stateScopeHint:
       'Für eine Spielesammlung mit gemeinsamem Starter „Pro Nutzer“ auswählen. Andere Nutzer behalten eigene Daten.',
     scope: {
@@ -965,7 +976,7 @@ export default {
       user: 'Pro Nutzer (geteilt)',
     },
     env: 'Umgebung',
-    envHint: 'Geteilte Container-Variablen, die in jedes Spiel dieser Runtime einfließen',
+    envHint: 'Umgebungsvariablen für alle Spiele, die dieses Profil nutzen',
     addVar: 'Variable hinzufügen',
     envKey: 'SCHLÜSSEL',
     envValue: 'Wert',
@@ -973,13 +984,14 @@ export default {
     oneVar: '1 Variable',
     nVars: '{n} Variablen',
     builtin: 'integriert',
-    builtinLocked: 'Integrierte Runtimes können nicht gelöscht werden',
+    builtinLocked: 'Integrierte Spielprofile können nicht gelöscht werden',
     required: 'Pflichtfeld',
-    saved: 'Runtime gespeichert',
-    saveFailed: 'Runtime konnte nicht gespeichert werden',
-    deleted: 'Runtime gelöscht',
-    deleteFailed: 'Runtime konnte nicht gelöscht werden',
-    loadFailed: 'Runtimes konnten nicht geladen werden',
+    saved: 'Spielprofil gespeichert',
+    saveFailed: 'Spielprofil konnte nicht gespeichert werden',
+    deleted: 'Spielprofil gelöscht',
+    deleteFailed: 'Spielprofil konnte nicht gelöscht werden',
+    loadFailed: 'Spielprofile konnten nicht geladen werden',
+    sessionAlerts: 'Spielsitzungen',
   },
 
   adminPackages: {
@@ -3408,7 +3420,6 @@ export default {
     pcStorage: 'PC-Speicher nach Ordner',
     shared: 'Gemeinsame Dateien',
     results: 'Prüfergebnisse',
-    runtimes: 'Startprofile',
     clear: 'Keine Auffälligkeiten gefunden.',
     sample: 'Erste {count} Treffer',
     running: 'Eine Prüfung läuft bereits. Bitte später erneut versuchen.',

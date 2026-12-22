@@ -1,70 +1,34 @@
 <template>
-  <q-page class="q-pa-md">
-    <RunnerHosts @use-image="createFromImage" />
-    <div class="row items-center justify-between q-mb-md q-gutter-y-sm">
+  <q-page class="admin-config">
+    <header class="config-heading">
       <div>
-        <div class="text-h4">{{ $t('adminRuntimes.title') }}</div>
-        <div class="text-caption text-grey-5">{{ $t('adminRuntimes.subtitle') }}</div>
+        <h1>{{ t('adminRuntimes.title') }}</h1>
+        <p>{{ t('adminRuntimes.subtitle') }}</p>
       </div>
       <q-btn
+        unelevated
         color="primary"
         icon="mdi-plus"
-        :label="$t('adminRuntimes.createRuntime')"
+        :label="t('adminRuntimes.createRuntime')"
         no-caps
         @click="openCreate"
       />
-    </div>
+    </header>
 
-    <q-card v-if="idle" flat bordered dark class="q-mb-md">
-      <q-card-section class="row items-center q-col-gutter-md">
-        <div class="col-12 col-md">
-          <q-toggle
-            v-model="idle.enabled"
-            :label="t('adminRuntimes.inactivity')"
-            :disable="idleSaving"
-          />
-          <div class="text-caption text-grey-5 q-ml-sm">
-            {{ t('adminRuntimes.inactivityHint') }}
-          </div>
-        </div>
-        <div class="col col-md-3">
-          <q-input
-            v-model.number="idle.minutes"
-            dense
-            outlined
-            dark
-            type="number"
-            min="1"
-            max="1440"
-            :label="t('adminRuntimes.idleMinutes')"
-            :disable="!idle.enabled || idleSaving"
-            :error="idle.enabled && !validMinutes"
-            :error-message="t('adminRuntimes.idleRange')"
-            hide-bottom-space
-          />
-        </div>
-        <div class="col-auto">
-          <q-btn
-            color="primary"
-            no-caps
-            :label="t('common.save')"
-            :loading="idleSaving"
-            :disable="!idleChanged || (idle.enabled && !validMinutes)"
-            @click="saveIdle"
-          />
-        </div>
-      </q-card-section>
-    </q-card>
-
-    <!-- Loading State -->
-    <div v-if="loading" class="flex flex-center" style="min-height: 400px">
+    <q-banner v-if="failed" rounded class="bg-grey-10 text-warning" role="alert">
+      {{ t('adminRuntimes.loadFailed') }}
+      <template #action>
+        <q-btn flat no-caps icon="mdi-refresh" :label="t('common.refresh')" @click="load" />
+      </template>
+    </q-banner>
+    <div v-else-if="loading" class="flex flex-center" style="min-height: 400px">
       <q-spinner color="primary" size="3em" />
     </div>
 
     <!-- Runtimes List -->
     <q-table
       v-else
-      class="profiles"
+      class="admin-card profiles"
       :rows="runtimes"
       :columns="columns"
       row-key="guid"
@@ -333,7 +297,7 @@
 </template>
 
 <script setup>
-import RunnerHosts from 'src/components/admin/RunnerHosts.vue'
+import { useRouter } from 'vue-router'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
 import { imageDefaults, runnerFields, validLimits } from 'src/components/admin/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
@@ -341,8 +305,6 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
 import {
-  getInactivitySettings,
-  saveInactivitySettings,
   listRuntimes,
   createRuntime,
   updateRuntime,
@@ -354,7 +316,9 @@ const $q = useQuasar()
 
 const DOCKER_IMAGE_PATTERN = /^[A-Za-z0-9._/:@-]+$/
 
-const loading = ref(false)
+const router = useRouter()
+const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const runtimes = ref([])
@@ -479,11 +443,19 @@ function clone(row) {
 
 const load = async () => {
   loading.value = true
+  failed.value = false
   try {
     runtimes.value = await listRuntimes()
+    // Consume this once, even when reloading or revisiting the history entry.
+    const { history } = router.options
+    const image = history.state?.profileImage
+    if (typeof image === 'string') {
+      history.replace(history.location, { profileImage: null })
+      if (image && !validateDockerImage(image)) createFromImage(image)
+    }
   } catch (error) {
     logger.error('Error loading game runtimes:', error)
-    $q.notify({ type: 'negative', message: t('adminRuntimes.loadFailed') })
+    failed.value = true
   } finally {
     loading.value = false
   }
@@ -573,44 +545,7 @@ async function deleteRuntime() {
   }
 }
 
-const idle = ref(null)
-const savedIdle = ref(null)
-const idleSaving = ref(false)
-const validMinutes = computed(() => {
-  const minutes = idle.value.minutes
-  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440
-})
-const idleChanged = computed(
-  () =>
-    idle.value.enabled !== savedIdle.value.enabled ||
-    idle.value.minutes !== savedIdle.value.minutes,
-)
-
-async function saveIdle() {
-  idleSaving.value = true
-  try {
-    savedIdle.value = await saveInactivitySettings({
-      enabled: idle.value.enabled,
-      minutes: validMinutes.value ? idle.value.minutes : savedIdle.value.minutes,
-    })
-    idle.value = { ...savedIdle.value }
-    $q.notify({ type: 'positive', message: t('adminRuntimes.saved') })
-  } catch {
-    $q.notify({ type: 'negative', message: t('adminRuntimes.saveFailed') })
-  } finally {
-    idleSaving.value = false
-  }
-}
-
-onMounted(async () => {
-  load()
-  try {
-    savedIdle.value = await getInactivitySettings()
-    idle.value = { ...savedIdle.value }
-  } catch {
-    $q.notify({ type: 'negative', message: t('adminRuntimes.loadFailed') })
-  }
-})
+onMounted(load)
 </script>
 
 <style scoped>
@@ -622,6 +557,7 @@ onMounted(async () => {
 /* Keep one set of sortable rows and actions at every drawer width. */
 .profiles {
   container-type: inline-size;
+  overflow: hidden;
 }
 .compact-label {
   display: none;

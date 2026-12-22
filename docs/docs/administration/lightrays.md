@@ -10,7 +10,9 @@ Streamarr authorizes the user and tracks playback. The web proxy retrieves each 
 
 ## Choose tasks
 
-Select a host, give it a recognizable name and save the tasks it should handle. Changes apply to new work. You can keep a game on one machine and send video conversions to another.
+With one host, its settings open directly. With several, select a host at the top. The overview shows reachability, the server address and active jobs. Use the pencil by the name to set a display name.
+
+Under **Tasks**, enable the work this host should handle. Choose the GPU next to **Gaming** and **Transcoding** and set a limit for concurrent conversions. Select **Save** before switching hosts. Changes apply to new work. Existing sessions stay on their current host.
 
 | Task | Work assigned to this host |
 | --- | --- |
@@ -63,7 +65,7 @@ docker compose config -q
 docker compose up -d --wait --wait-timeout 300
 ```
 
-Lightrays detects accessible devices and checks encoding and decoding in the background. Setup and **Administration → Lightrays** refresh the results automatically. File delivery stays available while a driver is starting. A check confirms a codec on a small synthetic sample. Test your actual resolution, HDR profile and frame rate on the target device.
+Lightrays detects accessible devices and checks encoding and decoding in the background. In **Administration → Lightrays → Graphics devices**, expand a GPU to see its codec results. Setup and the host page refresh pending results automatically. File delivery stays available while a driver is starting. A check confirms a codec on a small synthetic sample. Test your actual resolution, HDR profile and frame rate on the target device.
 
 - **Automatic** picks an available device for the job and can fall back to the CPU.
 - **CPU only** requests software processing.

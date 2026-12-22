@@ -115,6 +115,46 @@
       </div>
       <div v-if="opened.has('automation')" v-show="active === 'automation'">
         <FavoritesAutomationCard ref="automation" />
+        <div class="feature-section">
+          <h3>{{ t('adminRuntimes.sessionAlerts') }}</h3>
+          <SettingsForm
+            ref="inactivity"
+            :load="loadInactivity"
+            :save="saveInactivity"
+            :label="t('common.save')"
+            v-slot="{ values, saving }"
+          >
+            <div class="switch-list">
+              <q-toggle
+                v-model="values.enabled"
+                dense
+                left-label
+                :disable="saving"
+                :aria-label="t('adminRuntimes.inactivity')"
+              >
+                <span class="switch-copy">
+                  <strong>{{ t('adminRuntimes.inactivity') }}</strong>
+                  <span>{{ t('adminRuntimes.inactivityHint') }}</span>
+                </span>
+              </q-toggle>
+            </div>
+            <div class="fields">
+              <q-input
+                v-model.number="values.minutes"
+                dense
+                outlined
+                type="number"
+                min="1"
+                max="1440"
+                step="1"
+                :label="t('adminRuntimes.idleMinutes')"
+                :disable="!values.enabled || saving"
+                :rules="[(n) => validMinutes(n) || t('adminRuntimes.idleRange')]"
+                hide-bottom-space
+              />
+            </div>
+          </SettingsForm>
+        </div>
       </div>
       <div v-if="opened.has('backups')" v-show="active === 'backups'">
         <BackupRestoreCard :reload-settings="reloadSettings" />
@@ -131,6 +171,7 @@ import { useQuasar } from 'quasar'
 import { useSettingsStore } from 'stores/settings'
 import { publicOrigin } from 'src/utils/publicOrigin'
 import { getFavoritesSettings, saveFavoritesSettings } from 'src/services/systemAdminService'
+import { getInactivitySettings, saveInactivitySettings } from 'src/services/gameRuntimesService'
 import SettingsForm from 'src/components/admin/settings/SettingsForm.vue'
 import OidcSettingsCard from 'src/components/admin/settings/OidcSettingsCard.vue'
 import PermissionDefaultsCard from 'src/components/admin/settings/PermissionDefaultsCard.vue'
@@ -167,6 +208,7 @@ const opened = reactive(new Set())
 watch(active, (key) => opened.add(key), { immediate: true })
 const systemForm = ref(null),
   automation = ref(null),
+  inactivity = ref(null),
   oidc = ref(null),
   permissions = ref(null)
 function serverValues() {
@@ -233,10 +275,28 @@ async function toggle(item, value) {
     pending.delete(item.name)
   }
 }
+const validMinutes = (n) => Number.isInteger(n) && n >= 1 && n <= 1440
+let savedMinutes
+async function loadInactivity() {
+  const values = await getInactivitySettings()
+  savedMinutes = values.minutes
+  return values
+}
+async function saveInactivity({ enabled, minutes }) {
+  // Disabling alerts with an unfinished input must retain the saved interval.
+  const values = await saveInactivitySettings({
+    enabled,
+    minutes: !enabled && !validMinutes(minutes) ? savedMinutes : minutes,
+  })
+  savedMinutes = values.minutes
+  return values
+}
 function reloadSettings() {
   return Promise.all([
     ...features.map(loadFlag),
-    ...[systemForm, automation, oidc, permissions].map((section) => section.value?.reload()),
+    ...[systemForm, automation, inactivity, oidc, permissions].map((section) =>
+      section.value?.reload(),
+    ),
   ])
 }
 onMounted(() => Promise.all(features.map(loadFlag)))

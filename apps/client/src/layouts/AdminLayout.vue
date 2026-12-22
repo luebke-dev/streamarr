@@ -191,7 +191,12 @@ const groups = [
         label: 'adminMenu.transcoding',
         icon: 'mdi-file-arrow-left-right',
       },
-      { to: '/admin/game-runtimes', label: 'adminMenu.gameRuntimes', icon: 'mdi-server-network' },
+      { to: '/admin/lightrays', label: 'adminMenu.lightrays', icon: 'mdi-server-network' },
+      {
+        to: '/admin/game-profiles',
+        label: 'adminRuntimes.title',
+        icon: 'mdi-gamepad-variant-outline',
+      },
       { to: '/admin/link', label: 'Streamarr Link', icon: 'mdi-link-variant' },
     ],
   },

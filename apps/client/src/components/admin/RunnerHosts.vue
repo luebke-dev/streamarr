@@ -1,204 +1,237 @@
 <template>
-  <div class="q-mb-lg runner-pool">
-    <div class="row items-center q-col-gutter-md q-mb-md">
-      <div class="col-12 col-sm">
-        <h1 class="text-h4 q-ma-none">Lightrays</h1>
-        <div class="text-caption text-grey-5">{{ t('hosts.intro') }}</div>
+  <div class="runner-pool" :class="{ single: !caps }">
+    <header class="config-heading">
+      <div>
+        <h1>Lightrays</h1>
+        <p>{{ t('hosts.intro') }}</p>
       </div>
-      <div class="col-auto">
+      <div class="row items-center q-gutter-x-sm">
         <q-btn
           round
           flat
           icon="mdi-refresh"
           :aria-label="t('runner.refresh')"
-          :loading="busy"
-          :disable="dirty"
+          :loading="action === 'load'"
+          :disable="busy || hasChanges"
           @click="load()"
-        />
+        >
+          <q-tooltip>{{ t('runner.refresh') }}</q-tooltip>
+        </q-btn>
         <q-btn
           color="primary"
+          unelevated
           no-caps
           icon="mdi-server-plus"
           :label="t('hosts.add')"
-          :disable="busy || dirty"
-          @click="dialog = 'add'"
+          :disable="busy || hasChanges"
+          @click="openDialog('add')"
         />
       </div>
-    </div>
+    </header>
 
-    <q-banner v-if="issue && !dialog" rounded class="bg-transparent text-amber" role="alert">
-      {{ t('hosts.' + issue) }}
+    <q-banner v-if="issue === 'loadError'" rounded class="bg-grey-10 text-warning" role="alert">
+      {{ t('hosts.loadError') }}
+      <template #action>
+        <q-btn flat no-caps icon="mdi-refresh" :label="t('runner.refresh')" @click="load()" />
+      </template>
     </q-banner>
     <q-skeleton v-if="busy && !rows.length" type="rect" height="250px" />
-    <div v-if="current" class="panels">
-      <q-list dark bordered separator class="runner-list rounded-borders">
+    <div v-else-if="!rows.length && !issue" class="admin-card empty">
+      <q-icon name="mdi-server-network-off" size="32px" />
+      {{ t('hosts.empty') }}
+    </div>
+
+    <template v-if="current">
+      <q-list v-if="rows.length > 1" class="runner-list" :aria-label="t('hosts.select')">
         <q-item
           v-for="row in rows"
           :key="row.id"
           clickable
+          role="button"
+          :aria-pressed="current.id === row.id"
           :active="current.id === row.id"
           active-class="selected"
-          :disable="busy || (dirty && current.id !== row.id)"
-          @click="select(row)"
+          :disable="busy || (hasChanges && current.id !== row.id)"
+          @click="switchHost(row)"
         >
-          <q-item-section avatar>
-            <q-icon name="mdi-server" :color="row.capabilities ? 'primary' : 'grey-6'" />
-          </q-item-section>
           <q-item-section>
             <q-item-label class="text-weight-medium ellipsis" :title="label(row)">{{
               label(row)
             }}</q-item-label>
-            <q-item-label
-              v-if="duplicateNames.has(label(row))"
-              caption
-              class="host-origin text-grey-5"
-              >{{ row.url }}</q-item-label
-            >
-            <q-item-label caption class="text-grey-5">
-              {{
-                t(
-                  'hosts.' +
-                    (!row.capabilities ? 'offline' : row.roles.length ? 'online' : 'drain'),
-                )
-              }}
-              <span v-if="row.capabilities" class="text-no-wrap">
-                · {{ t('hosts.gpuCount', row.capabilities.devices.length) }}
-              </span>
+            <q-item-label v-if="duplicateNames.has(label(row))" caption class="host-origin">{{
+              row.url
+            }}</q-item-label>
+            <q-item-label caption class="host-state">
+              <span :class="['dot', status(row)]" />
+              {{ t('hosts.' + status(row)) }}
+              <span v-if="row.capabilities">
+                · {{ t('hosts.gpuCount', row.capabilities.devices.length) }}</span
+              >
             </q-item-label>
           </q-item-section>
-          <q-item-section side v-if="row.id === current.id">
-            <q-icon name="mdi-chevron-right" color="primary" />
+          <q-item-section v-if="current.id === row.id" side>
+            <q-icon name="mdi-check" color="primary" size="20px" />
           </q-item-section>
         </q-item>
       </q-list>
-      <section>
-        <q-card flat dark bordered class="q-mb-md">
-          <q-form @submit.prevent="save" class="host-form">
-            <q-card-section>
-              <div class="row items-center q-gutter-x-sm">
-                <div class="text-h6 col ellipsis">{{ label(current) }}</div>
-                <q-badge v-if="current.builtin" outline color="primary">{{
-                  t('hosts.builtIn')
-                }}</q-badge>
+
+      <q-form class="host-form" @submit.prevent="save">
+        <section class="admin-card overview">
+          <div class="identity">
+            <q-icon class="host-icon" name="mdi-server-network" size="24px" />
+            <div class="host-name">
+              <div class="row items-center q-gutter-x-xs">
+                <q-input
+                  v-if="renaming"
+                  v-model.trim="draft.name"
+                  dark
+                  dense
+                  outlined
+                  autofocus
+                  class="col"
+                  :label="t('hosts.alias')"
+                  maxlength="80"
+                  :disable="busy"
+                  :placeholder="caps?.hostname"
+                  hide-bottom-space
+                  @keydown.esc.prevent.stop="cancelRename"
+                />
+                <h2 v-else>{{ label(current) }}</h2>
                 <q-btn
-                  v-else
+                  v-if="!renaming"
                   flat
                   round
+                  dense
                   size="sm"
-                  icon="mdi-delete-outline"
-                  :disable="busy || dirty || !canRemove"
-                  :aria-label="t('hosts.remove')"
-                  @click="dialog = 'delete'"
+                  icon="mdi-pencil-outline"
+                  :aria-label="t('hosts.alias')"
+                  :disable="busy"
+                  @click="renaming = true"
                 >
-                  <q-tooltip>{{ t(canRemove ? 'hosts.remove' : 'hosts.emptyFirst') }}</q-tooltip>
+                  <q-tooltip>{{ t('hosts.alias') }}</q-tooltip>
                 </q-btn>
               </div>
-              <div class="text-caption text-grey-5 ellipsis">{{ current.url }}</div>
-              <div v-if="caps" class="summary text-caption q-mt-md">
-                <span v-for="item in loadItems" :key="item.key">
-                  <q-icon :name="item.icon" size="18px" />
-                  {{ t('hosts.' + item.key) }} <strong>{{ caps[item.key] }}</strong>
-                </span>
+              <div class="origin">{{ current.url }}</div>
+              <div class="host-state">
+                <span :class="['dot', status(current)]" />
+                <span>{{ t('hosts.' + status(current)) }}</span>
+                <span v-if="current.builtin"> · {{ t('hosts.builtIn') }}</span>
               </div>
-              <div v-else class="text-amber text-caption q-mt-sm">{{ t('hosts.offlineHint') }}</div>
-              <q-input
-                v-model.trim="draft.name"
-                dark
-                dense
+            </div>
+          </div>
+          <div v-if="caps" class="summary">
+            <div v-for="item in loadItems" :key="item.key">
+              <span>{{ t('hosts.' + item.key) }}</span>
+              <strong><q-icon :name="item.icon" size="18px" />{{ caps[item.key] }}</strong>
+            </div>
+          </div>
+          <div v-else class="offline-help text-warning" role="status">
+            {{ t('hosts.offlineHint') }}
+          </div>
+          <q-btn
+            v-if="!current.builtin"
+            flat
+            round
+            dense
+            icon="mdi-delete-outline"
+            class="remove"
+            :disable="busy || hasChanges || !canRemove"
+            :aria-label="t('hosts.remove')"
+            @click="openDialog('delete')"
+          >
+            <q-tooltip>{{ t(canRemove ? 'hosts.remove' : 'hosts.emptyFirst') }}</q-tooltip>
+          </q-btn>
+        </section>
+
+        <section class="admin-card tasks">
+          <div class="task-heading">
+            <h2>{{ t('hosts.tasks') }}</h2>
+            <p>{{ t('hosts.tasksHint') }}</p>
+          </div>
+          <div v-for="role in roles" :key="role" class="task" :data-role="role">
+            <q-toggle
+              :model-value="draft.roles"
+              @update:model-value="setRoles"
+              :val="role"
+              dense
+              left-label
+              :aria-label="t('hosts.' + role)"
+              :disable="busy || (!caps && !current.roles.includes(role))"
+            >
+              <span class="task-copy">
+                <q-icon :name="roleIcons[role]" size="21px" />
+                <span>
+                  <strong>{{ t('hosts.' + role) }}</strong>
+                  <span>{{ t('hosts.' + role + 'Hint') }}</span>
+                </span>
+              </span>
+            </q-toggle>
+            <div
+              v-if="caps && draft.roles.includes(role) && !caps.roles.includes(role)"
+              class="text-caption text-warning q-mt-sm"
+            >
+              {{ t('hosts.notReady') }}
+            </div>
+            <div
+              v-if="draft.roles.includes(role) && (role === 'video' || role === 'gaming')"
+              class="gpu-policy"
+            >
+              <q-select
+                v-if="caps"
                 outlined
-                class="q-mt-md"
-                :label="t('hosts.alias')"
-                maxlength="80"
+                dense
+                dark
+                emit-value
+                map-options
+                v-model="draft[role + '_gpu']"
+                :label="t('hosts.' + role + 'Gpu')"
+                :options="choices(role)"
                 :disable="busy"
-                :placeholder="caps?.hostname"
+                :error="choices(role).some((option) => option.disable)"
                 hide-bottom-space
               />
-            </q-card-section>
-            <q-separator />
-            <q-card-section>
-              <div class="text-subtitle1 text-weight-medium">{{ t('hosts.tasks') }}</div>
-              <div class="text-caption text-grey-5">{{ t('hosts.tasksHint') }}</div>
-              <div class="role-grid q-mt-md">
-                <div v-for="role in roles" :key="role" class="task">
-                  <q-toggle
-                    v-model="draft.roles"
-                    :val="role"
-                    :label="t('hosts.' + role)"
-                    color="primary"
-                    :disable="busy || (!caps && !current.roles.includes(role))"
-                  />
-                  <div class="text-caption text-grey-5">{{ t('hosts.' + role + 'Hint') }}</div>
-                  <div
-                    v-if="caps && draft.roles.includes(role) && !caps.roles.includes(role)"
-                    class="text-caption text-amber"
-                  >
-                    {{ t('hosts.notReady') }}
-                  </div>
-                </div>
-              </div>
-            </q-card-section>
-            <q-separator />
-            <q-card-section>
-              <div class="text-subtitle1 text-weight-medium">{{ t('hosts.devices') }}</div>
-              <p class="text-caption text-grey-5 q-mb-sm">{{ t('hosts.autoHint') }}</p>
-              <q-list v-if="caps?.devices.length" separator dense>
-                <q-item v-for="gpu in caps.devices" :key="gpu.id" class="q-px-none q-py-sm">
-                  <q-item-section avatar
-                    ><q-icon name="mdi-expansion-card-variant"
-                  /></q-item-section>
-                  <q-item-section>
-                    <q-item-label class="text-weight-medium">
-                      {{ gpuLabel(caps.devices, gpu) }}
-                      <span v-if="gpu.memory"> · {{ (gpu.memory / 1024).toFixed(1) }} GiB</span>
-                    </q-item-label>
-                    <q-item-label caption class="text-grey-5">
-                      {{ gpu.roles.map((k) => t('hosts.' + k)).join(' · ') || t('hosts.noTasks') }}
-                      <span v-if="gpu.encoder"> · {{ gpu.encoder.toUpperCase() }}</span>
-                    </q-item-label>
-                    <GpuCodecs :device="gpu" />
-                  </q-item-section>
-                </q-item>
-              </q-list>
-              <div v-else-if="caps" class="text-caption text-grey-4">{{ t('hosts.noGpu') }}</div>
-              <div class="role-grid q-mt-md">
-                <q-select
-                  v-for="role in ['gaming', 'video']"
-                  :key="role"
-                  outlined
-                  dense
-                  dark
-                  emit-value
-                  map-options
-                  v-model="draft[role + '_gpu']"
-                  :label="t('hosts.' + role + 'Gpu')"
-                  :options="choices(role)"
-                  :disable="busy || !caps || !draft.roles.includes(role)"
-                />
-                <q-input
-                  v-model.number="draft.max_transcodes"
-                  type="number"
-                  outlined
-                  dense
-                  dark
-                  min="0"
-                  max="64"
-                  step="1"
-                  :label="t('hosts.limit')"
-                  :hint="t('hosts.limitHint')"
-                  :disable="busy || !draft.roles.includes('video')"
-                />
-                <div class="text-caption text-grey-5" v-if="caps && caps.roles.includes('video')">
-                  <q-icon name="mdi-movie-open-outline" size="18px" />
-                  {{ t(caps.containers ? 'hosts.sibling' : 'hosts.bundled') }}
-                </div>
-              </div>
-            </q-card-section>
-            <q-card-actions align="right" class="q-pa-md q-pt-none">
+              <q-input
+                v-if="role === 'video'"
+                v-model.number="draft.max_transcodes"
+                type="number"
+                outlined
+                dense
+                dark
+                min="0"
+                max="64"
+                step="1"
+                :label="t('hosts.limit')"
+                :hint="t('hosts.limitHint')"
+                :disable="busy"
+                :error="!valid"
+                :error-message="t('hosts.limitRange')"
+              />
+            </div>
+          </div>
+          <div v-if="!draft.roles.length" class="notice">{{ t('hosts.drainHint') }}</div>
+          <div
+            v-if="dirty || renaming || issue === 'saveError' || issue === 'stale'"
+            class="save-bar"
+          >
+            <p v-if="issue && !dialog && issue !== 'loadError'" role="alert" class="text-warning">
+              {{ t('hosts.' + issue) }}
+            </p>
+            <span v-else-if="dirty" role="status">{{ t('hosts.unsaved') }}</span>
+            <q-btn
+              v-if="issue === 'stale'"
+              flat
+              no-caps
+              icon="mdi-refresh"
+              :disable="busy"
+              :label="t('hosts.reload')"
+              @click="reloadPolicy"
+            />
+            <template v-else>
               <q-btn
                 flat
                 no-caps
                 :label="t('common.cancel')"
-                :disable="!dirty || busy"
+                :disable="busy"
                 @click="select(current)"
               />
               <q-btn
@@ -207,22 +240,28 @@
                 no-caps
                 type="submit"
                 :label="t('common.save')"
-                :loading="busy"
-                :disable="!dirty || !valid"
+                :loading="action === 'save'"
+                :disable="busy || !dirty || !valid"
               />
-            </q-card-actions>
-          </q-form>
-        </q-card>
-        <RunnerInventory
-          v-if="caps"
-          :host="current.id"
-          :gaming="draft.roles.includes('gaming') || caps.games > 0"
-          :key="current.id"
-          @use-image="emit('use-image', $event)"
-          @saved="updatedDefaults"
-        />
-      </section>
-    </div>
+            </template>
+          </div>
+        </section>
+
+        <RunnerGraphics v-if="caps" :key="current.id" :caps="caps" />
+      </q-form>
+      <RunnerInventory
+        v-if="caps"
+        :inert="busy"
+        :host="current.id"
+        :gaming="current.roles.includes('gaming') || caps.games > 0"
+        :key="current.id + ':' + inventoryVersion"
+        @use-image="emit('use-image', $event)"
+        @saved="updatedDefaults"
+        @editing="editingDefaults = $event"
+        @saving="savingDefaults = $event"
+      />
+    </template>
+
     <q-dialog :model-value="Boolean(dialog)" :persistent="busy" @hide="close">
       <q-card dark class="dialog">
         <q-form @submit.prevent="submitDialog">
@@ -306,8 +345,8 @@ import {
   removeRunnerHost,
 } from 'src/services/gameRuntimesService'
 import RunnerInventory from './RunnerInventory.vue'
-import GpuCodecs from '../GpuCodecs.vue'
-import { gpuLabel, gpuChoices, useGpuRefresh } from '../gpuChoices'
+import RunnerGraphics from './RunnerGraphics.vue'
+import { gpuChoices, useGpuRefresh } from '../gpuChoices'
 const emit = defineEmits(['use-image'])
 const { t } = useI18n()
 const $q = useQuasar()
@@ -316,9 +355,20 @@ const current = ref(null)
 const draft = ref(null)
 const dialog = ref('')
 const issue = ref('')
-const busy = ref(false)
+const action = ref('')
+const busy = computed(() => Boolean(action.value))
+const inventoryVersion = ref(0)
+const renaming = ref(false)
+const editingDefaults = ref(false)
+const savingDefaults = ref(false)
 const registration = ref({})
-const roles = ['files', 'analysis', 'video', 'gaming']
+const roleIcons = {
+  files: 'mdi-folder-play-outline',
+  analysis: 'mdi-magnify',
+  video: 'mdi-movie-open-outline',
+  gaming: 'mdi-gamepad-variant-outline',
+}
+const roles = Object.keys(roleIcons)
 const loadItems = [
   { key: 'transcodes', icon: 'mdi-movie-play' },
   { key: 'analysis', icon: 'mdi-magnify' },
@@ -354,6 +404,16 @@ const dirty = computed(
   () =>
     current.value && JSON.stringify(policy(current.value)) !== JSON.stringify(policy(draft.value)),
 )
+const hasChanges = computed(() => Boolean(dirty.value || editingDefaults.value))
+const saving = computed(() =>
+  Boolean((action.value && action.value !== 'load') || savingDefaults.value),
+)
+defineExpose({ hasChanges, saving })
+
+function status(row) {
+  if (!row.capabilities) return 'offline'
+  return row.roles.length ? 'online' : 'drain'
+}
 function label(row) {
   return row.name || row.capabilities?.hostname || (row.builtin ? 'Lightrays' : row.url)
 }
@@ -371,13 +431,42 @@ const duplicateNames = computed(() => {
 function choices(role) {
   return gpuChoices(caps.value?.devices || [], role, t, draft.value[role + '_gpu'])
 }
+function setRoles(roles) {
+  // A hidden invalid limit must not prevent disabling transcoding.
+  if (!roles.includes('video') && !valid.value) {
+    draft.value.max_transcodes = current.value.max_transcodes
+  }
+  draft.value.roles = roles
+}
+function switchHost(item) {
+  if (!busy.value && !hasChanges.value && item.id !== current.value?.id) select(item)
+}
+function cancelRename() {
+  draft.value.name = current.value.name
+  renaming.value = false
+}
 function select(item) {
+  renaming.value = false
   issue.value = ''
   current.value = item
   draft.value = item ? policy(item) : null
 }
 function updatedDefaults(settings) {
-  if (caps.value) caps.value.hostname = settings.hostname
+  if (caps.value && settings.hostname) caps.value.hostname = settings.hostname
+  showSaved()
+}
+function showSaved() {
+  $q?.notify?.({
+    type: 'positive',
+    message: t('common.saved'),
+    position: 'top',
+    classes: 'no-pointer-events',
+    timeout: 1800,
+  })
+}
+function openDialog(kind) {
+  issue.value = ''
+  dialog.value = kind
 }
 function close() {
   registration.value = {}
@@ -385,35 +474,47 @@ function close() {
   issue.value = ''
 }
 async function load() {
-  busy.value = true
+  if (busy.value || hasChanges.value) return
+  action.value = 'load'
   issue.value = ''
   try {
     rows.value = await listRunnerHosts()
+    inventoryVersion.value++
     select(rows.value.find((h) => h.id === current.value?.id) || rows.value[0])
   } catch {
     issue.value = 'loadError'
   } finally {
-    busy.value = false
+    action.value = ''
   }
 }
+function reloadPolicy() {
+  select(current.value)
+  return load()
+}
 async function save() {
-  if (!valid.value || !dirty.value || busy.value) return
-  busy.value = true
+  if (!valid.value || !dirty.value || busy.value || issue.value === 'stale') return
+  action.value = 'save'
   issue.value = ''
   try {
     const updated = await updateRunnerHost(policy(draft.value))
     rows.value = rows.value.map((row) => (row.id === updated.id ? updated : row))
     select(updated)
-    $q?.notify?.({ type: 'positive', message: t('common.saved') })
+    showSaved()
   } catch (e) {
     issue.value = e.response?.status === 409 ? 'stale' : 'saveError'
   } finally {
-    busy.value = false
+    action.value = ''
   }
 }
 async function submitDialog() {
-  if (busy.value || !dialog.value || (dialog.value === 'delete' && !canRemove.value)) return
-  busy.value = true
+  if (
+    busy.value ||
+    hasChanges.value ||
+    !dialog.value ||
+    (dialog.value === 'delete' && !canRemove.value)
+  )
+    return
+  action.value = 'dialog'
   const add = dialog.value === 'add'
   try {
     if (add) {
@@ -431,7 +532,7 @@ async function submitDialog() {
     registration.value.secret = ''
     issue.value = add ? (e.response?.status === 409 ? 'alreadyExists' : 'pairError') : 'emptyFirst'
   } finally {
-    busy.value = false
+    action.value = ''
   }
 }
 useGpuRefresh(
@@ -448,67 +549,305 @@ useGpuRefresh(
 )
 onMounted(load)
 </script>
-<style scoped>
-.panels {
+<style scoped lang="scss">
+.runner-pool {
   display: grid;
-  grid-template-columns: minmax(230px, 1fr) minmax(0, 3fr);
-  gap: 18px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: 16px;
+  color: #f7f8fb;
+  --muted: #a7acb6;
+  --line: #ffffff17;
+  --space: clamp(16px, 2vw, 23px);
+  > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .config-heading {
+    margin-bottom: 4px;
+  }
+  :deep(.admin-card h2) {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  :deep(.host-form p) {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 48px 20px;
+  gap: 12px;
 }
 .runner-list {
-  overflow: hidden;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 10px;
+  max-height: 236px;
+  overflow: auto;
+  .q-item {
+    min-width: 0;
+    background: var(--admin-panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: inherit;
+    padding: 13px 15px;
+    &.selected {
+      background: rgba(57, 141, 244, 0.1);
+      border-color: var(--q-primary);
+    }
+  }
+  .q-item__section--side {
+    padding-left: 6px;
+  }
 }
-.runner-list :deep(.q-item__section--avatar) {
-  min-width: 38px;
-  padding-right: 10px;
-}
-.runner-list :deep(.q-item__section--side:last-child) {
-  padding-left: 4px;
-}
-.host-origin {
+.host-origin,
+.host-state,
+.origin {
+  color: var(--muted);
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
-.selected {
-  background: rgba(var(--q-primary-rgb, 83, 168, 250), 0.1);
-  box-shadow: inset 3px 0 var(--q-primary);
-}
-.role-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.summary,
-.summary span {
+.host-state {
+  margin-top: 5px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
+  font-size: 12px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  background: #eab75d;
+  border-radius: 50%;
+  margin-right: 2px;
+  &.online {
+    background: #52dba3;
+  }
+  &.offline {
+    background: #f27b76;
+  }
+}
+.host-form {
+  display: contents;
+}
+.overview {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 18px var(--space);
+  position: relative;
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 246px;
+  min-width: 0;
+}
+.host-icon {
+  border-radius: 12px;
+  width: 46px;
+  height: 46px;
+  background: #419fff1a;
+  color: #72baff;
+}
+.host-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  .q-btn {
+    color: var(--muted);
+  }
+}
+.origin {
+  margin-top: 2px;
+}
+.offline-help {
+  font-size: 13px;
+  flex: 1 1 220px;
 }
 .summary {
-  gap: 12px 24px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+  > div {
+    padding: 0 16px;
+    color: var(--muted);
+    font-size: 12px;
+    & + div {
+      border-left: 1px solid var(--line);
+    }
+  }
+  strong {
+    color: #f7f8fb;
+    font-variant-numeric: tabular-nums;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .q-icon {
+    color: var(--muted);
+  }
+}
+.tasks {
+  grid-column: 1;
+  grid-row: span 2;
+  align-self: start;
+  min-width: 0;
+  container: tasks / inline-size;
+}
+.task-heading {
+  padding: var(--space);
 }
 .task {
-  padding: 8px 12px 12px;
-  border-radius: 9px;
-  background: #ffffff06;
-  border: 1px solid #ffffff0f;
+  padding: 18px var(--space);
+  border-top: 1px solid var(--line);
+  .q-toggle {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    font-size: 36px;
+  }
+  :deep(.q-toggle__label) {
+    padding-right: 14px;
+    min-width: 0;
+  }
 }
-.task .q-toggle {
-  margin-left: -9px;
-  font-weight: 500;
+.task-copy {
+  display: flex;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  .q-icon {
+    color: #bdc3cf;
+    margin-top: 1px;
+  }
+  strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 550;
+    color: #f7f8fb;
+    margin-bottom: 3px;
+  }
+}
+.gpu-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 14px 0 0 33px;
+  .q-field {
+    min-width: 0;
+  }
+  .q-select {
+    flex: 1.45 1 210px;
+  }
+  .q-input {
+    flex: 1 1 155px;
+  }
+  :deep(.q-field__native > span) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+.notice {
+  font-size: 13px;
+  color: #eab75d;
+  padding: 0 var(--space) var(--space);
+}
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--admin-panel);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 15px 15px;
+  padding: 12px var(--space);
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  span,
+  p {
+    flex: 1 1 160px;
+    font-size: 13px;
+    color: var(--muted);
+    margin: 0;
+  }
+}
+.host-form > .devices,
+.runner-pool > .inventory {
+  grid-column: 2;
+  min-width: 0;
+}
+.single .tasks {
+  grid-column: 1/-1;
 }
 .dialog {
   width: 465px;
   max-width: 95vw;
 }
-@media (max-width: 1050px) {
-  .panels {
+@container admin-config (max-width: 870px) {
+  .runner-pool {
     grid-template-columns: minmax(0, 1fr);
   }
+  .host-form > .devices,
+  .runner-pool > .inventory {
+    grid-column: 1;
+  }
+  .tasks {
+    grid-row: auto;
+  }
 }
-@media (max-width: 640px) {
-  .role-grid {
-    grid-template-columns: minmax(0, 1fr);
+@container admin-config (max-width: 690px) {
+  .summary {
+    width: 100%;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    > div {
+      padding: 0 3px;
+      overflow-wrap: anywhere;
+    }
+  }
+  .identity {
+    padding-right: 24px;
+  }
+  .remove {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+}
+@container tasks (max-width: 460px) {
+  .gpu-policy {
+    margin-left: 0;
+  }
+}
+@container admin-config (max-width: 350px) {
+  .host-icon {
+    display: none;
+  }
+  .identity {
+    flex-basis: 100%;
+  }
+  .summary > div {
+    font-size: 11px;
   }
 }
 </style>

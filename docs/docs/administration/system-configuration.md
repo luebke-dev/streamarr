@@ -30,7 +30,7 @@ Set **Allowed Libraries**, streaming limits and video and audio quality limits. 
 
 ## Automation
 
-Changes here save automatically. Enable only the jobs you need.
+Changes to automatic updates save immediately. Enable only the jobs you need.
 
 | Setting | Also check |
 | --- | --- |
@@ -38,6 +38,8 @@ Changes here save automatically. Enable only the jobs you need.
 | **Download better versions of favorites** | Review each library’s quality profile, titles per search and concurrent upgrades. |
 | **Check indexers for new releases via RSS** | Enable RSS on the individual indexers too. The interval is in minutes. |
 | **Monitor library folders in real time** | Keep a scheduled scan for changes the filesystem watcher could miss. The scan interval is in hours. |
+
+Under **Game sessions**, enable **Notify on Android after inactivity**, set the minutes without input and select **Save**. This applies to all hosts. Each player receives one reminder per idle period. Input from any connected device counts and the game keeps running.
 
 For a specific title, use [Requests and reports](acquisition.md). For naming rules, paths and on-demand settings, open the relevant [library](libraries.md).
 

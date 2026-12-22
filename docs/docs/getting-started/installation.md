@@ -92,13 +92,13 @@ Run `bash manage.sh fetch-link /path/to/snapshot` and enter the recovery key whe
 
 Lightrays can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
 
-1. Open **Administration → Lightrays → Network and server limits**.
+1. In **Administration → Lightrays**, select your host and open **Host settings → Network**.
 2. Enable **Use my own TURN server** and enter its endpoint, for example `turn:relay.example.org:3478`. Use a dedicated TURN username and password. WebRTC clients receive these credentials. Never enter an administrator password or a TURN signing secret.
 3. Save and connect from a second network. A reachable private relay takes priority. If you have enabled the Link relay it can supply short-lived credentials. For direct connections only, leave both relays off.
 
 Keep the password field empty to retain the saved password for the same endpoint and username. Changing either requires you to enter the password again. Turning off your own relay and saving clears its credentials.
 
-This panel also controls STUN, global and per-user session limits, disconnect and broadcast grace periods, the idle timeout, WebSocket ticket lifetime, the default game image and the compositor. The running service applies saved settings immediately. New connections pick up the ICE settings and new game launches use the updated image and compositor. The operator controls the set of permitted registries and host mounts.
+**Network** also controls STUN. Use **Sessions and disconnections** for session limits, grace periods, idle timeout and WebSocket ticket lifetime. Use **Game launch defaults** for the default game image and compositor. New connections pick up saved ICE settings and new launches use the updated image and compositor. The operator controls the set of permitted registries and host mounts.
 
 Lightrays stores the configuration in `runner-settings.json` in its persistent state directory. Treat this file as a secret. Keep this directory in your deployment backup. Link database backups exclude it.
 

@@ -29,7 +29,7 @@ const settings = {
   ws_ticket_ttl_secs: 120,
 }
 
-it('offers Vulkan on updated runners and deduplicates per-device encoders', () => {
+it('offers Vulkan in launch defaults and deduplicates per-device encoders', async () => {
   const wrapper = mount(RunnerDefaults, {
     props: {
       settings: { ...settings, prefer_vulkan: false },
@@ -37,20 +37,48 @@ it('offers Vulkan on updated runners and deduplicates per-device encoders', () =
     },
   })
   expect(wrapper.vm.codecs).toEqual(['H.264', 'AV1'])
-  expect(wrapper.text()).toContain('runner.vulkanFound')
+  expect(wrapper.text()).not.toContain('runner.vulkanFound')
+  await wrapper.get('[data-section="hostDefaults"]').trigger('click')
+  await flushPromises()
+  expect(document.querySelector('.runner-dialog')?.textContent).toContain('runner.vulkanFound')
   expect(wrapper.vm.dirty).toBe(false)
   wrapper.vm.form.prefer_vulkan = true
   expect(wrapper.vm.body.prefer_vulkan).toBe(true)
   expect(wrapper.vm.dirty).toBe(true)
+  wrapper.unmount()
 })
 
-it('keeps new options out of writes to an older runner', () => {
+it('keeps new options out of writes to an older runner', async () => {
   const wrapper = mount(RunnerDefaults, {
     props: { settings: { ...settings, prefer_vulkan: null } },
   })
-  expect(wrapper.text()).not.toContain('runner.vulkanHelp')
+  await wrapper.get('[data-section="hostDefaults"]').trigger('click')
+  await flushPromises()
+  const content = document.querySelector('.runner-dialog')?.textContent
+  expect(content).toContain('runner.hostHelp')
+  expect(content).not.toContain('runner.vulkanHelp')
   expect(wrapper.vm.body).not.toHaveProperty('prefer_vulkan')
   expect(wrapper.vm.dirty).toBe(false)
+  wrapper.unmount()
+})
+
+it('keeps each host dialog scoped and clears discarded TURN credentials', async () => {
+  const wrapper = mount(RunnerDefaults, { props: { settings } })
+  await wrapper.get('[data-section="network"]').trigger('click')
+  await flushPromises()
+  const dialog = () => document.querySelector('.runner-dialog')
+  expect(dialog().querySelector('input[type=password]')).toBeTruthy()
+  expect(dialog().querySelector('input[type=number]')).toBeNull()
+  wrapper.vm.password = 'discard-me'
+  wrapper.vm.form.turn_username = 'changed'
+  await flushPromises()
+  expect(wrapper.emitted('editing').at(-1)).toEqual([true])
+  wrapper.vm.close()
+  await flushPromises()
+  expect(wrapper.vm.password).toBe('')
+  expect(wrapper.vm.body.turn_username).toBe(settings.turn_username)
+  expect(wrapper.emitted('editing').at(-1)).toEqual([false])
+  wrapper.unmount()
 })
 
 it('sends changes without a password placeholder and renders the new limits', async () => {

@@ -78,8 +78,8 @@
           no-caps
           color="primary"
           icon-right="mdi-chevron-right"
-          to="/admin/game-runtimes"
-          :label="tr('runtimes')"
+          to="/admin/game-profiles"
+          :label="t('adminRuntimes.title')"
         />
       </div>
       <div v-if="!data.issues.length && !data.incomplete" class="q-px-md q-pb-md text-teal-4">

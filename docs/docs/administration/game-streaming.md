@@ -15,9 +15,9 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 
 ## PC games and launch profiles
 
-Use an existing runtime if it already supplies the launcher and storage you want. To add one, select **New Runtime**. Give it a unique name, a kind, an image allowed by the server and a runtime profile.
+Open **Administration → Game profiles**. Profiles are shared across hosts. Reuse an existing profile if it already supplies the launcher and storage you want. To add one, select **New game profile**. Give it a unique name, a kind, an image allowed by the server and a launch mode.
 
-| Runtime profile | Intended use |
+| Launch mode | Intended use |
 | --- | --- |
 | `gow-app` | A generic application launcher. The image must support the supplied environment and launch target. |
 | `gow-steam` | Steam Big Picture. Use the built-in Steam profile when appropriate. |
@@ -32,19 +32,19 @@ Use an existing runtime if it already supplies the launcher and storage you want
 3. Leave image and resource overrides empty to inherit the profile defaults. Save and launch a new session.
 4. To expose multiple entries for one launcher, repeat this on each title with the shared profile. The launcher must understand each target to start different games directly.
 
-Private bindings belong to the game server. Creating a profile from a listed image does not copy the existing mounts, account details or assignments.
+Private bindings belong to the game server. Under **Administration → Lightrays → Host settings → Private game environments**, select the new profile icon beside an image to open **Game profiles** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
 
 ## Network and server limits
 
-Expand **Network and server limits** under **Lightrays**. Use **Refresh** if another administrator has changed the settings. Save the defaults here for the running Lightrays service.
+In **Administration → Lightrays**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. Use **Refresh** to reload the host and its settings after another administrator makes changes.
 
-- **WebRTC connections** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
+- **Network** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
 - **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.
 - **Game launch defaults** includes the display name for the server, the built-in Steam image and the compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Lightrays test the selected GPU before launch and fall back when necessary.
 
 Enable **Include recent container logs when a game exits** only while troubleshooting. The last 80 lines of a game container can include private information. Turn it off when finished.
 
-**Notify on Android after inactivity** sends a reminder after the configured minutes without input. Input from any attached device counts. This notification leaves the game running.
+Set the Android inactivity reminder for all hosts in [Settings → Automation](system-configuration.md#automation).
 
 ## RetroArch
 

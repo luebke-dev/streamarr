@@ -60,9 +60,13 @@ async function checkRuntimeConfiguration(page) {
   assert.equal((await save(form)).pipeline_requests, 4)
 
   const endpoint = base + '/api/computing/hosts'
+  const requests = []
+  const track = request => requests.push(new URL(request.url()).pathname)
+  page.on('request', track)
   const inventory = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/inventory')
   const listing = page.waitForResponse(r => r.url() === endpoint)
   await page.goto(base + '/admin/game-runtimes')
+  await page.waitForURL(base + '/admin/lightrays')
   const hosts = await (await listing).json()
   assert.equal(hosts.length, 1)
   assert.equal(hosts[0].builtin, true)
@@ -77,13 +81,18 @@ async function checkRuntimeConfiguration(page) {
   const runner = await (await inventory).json()
   assert.equal(runner.runtime_available, false)
   assert.equal(runner.settings.turn_password_set, false)
-  await page.locator('.inventory .q-expansion-item .q-item').first().click()
+  await page.locator('.inventory [data-section="hostDefaults"]').click()
   await page.locator('.runner-form input[maxlength="80"]').fill('Test runner')
   const updated = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/settings' &&
     r.request().method() === 'PUT')
   await page.locator('.runner-form button[type=submit]').click()
   assert.equal((await updated).status(), 200)
   assert.equal((await (await updated).json()).hostname, 'Test runner')
+  await page.locator('.runner-form').waitFor({ state: 'hidden' })
+  assert.ok(!requests.includes('/api/game-runtimes'))
+  assert.ok(!requests.includes('/api/lightrays/inactivity'))
+  requests.length = 0
+  await page.goto(base + '/admin/game-profiles')
   const viewport = page.viewportSize()
   await page.setViewportSize({ width: 320, height: 720 })
   try {
@@ -93,7 +102,12 @@ async function checkRuntimeConfiguration(page) {
     assert.equal(await actions.locator('button').count(), 3)
     assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     assert.ok(await actions.evaluate(el => el.getBoundingClientRect().right <= innerWidth))
+    assert.ok(requests.includes('/api/game-runtimes'))
+    assert.ok(!requests.includes('/api/computing/hosts'))
+    assert.ok(!requests.includes('/api/game-runtimes/inventory'))
+    assert.ok(!requests.includes('/api/lightrays/inactivity'))
   } finally {
+    page.off('request', track)
     await page.setViewportSize(viewport)
   }
   console.log('Private downloaders, runner configuration and mobile profiles passed')

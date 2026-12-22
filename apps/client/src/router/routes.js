@@ -338,7 +338,15 @@ const routes = [
         component: () => import('src/pages/admin/MassOperationsPage.vue'),
       },
       {
-        path: 'game-runtimes',
+        path: 'lightrays',
+        name: 'admin-lightrays',
+        component: () => import('src/pages/admin/LightraysPage.vue'),
+      },
+      // Old host bookmarks, including the return step of the setup wizard.
+      { path: 'game-runtimes', redirect: { name: 'admin-lightrays' } },
+      {
+        path: 'game-profiles',
+        name: 'admin-game-profiles',
         component: () => import('src/pages/admin/GameRuntimesPage.vue'),
       },
     ],

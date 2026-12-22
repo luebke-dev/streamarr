@@ -1,202 +1,207 @@
 <template>
-  <q-expansion-item
-    dark
-    icon="mdi-tune"
-    :label="t('runner.settings')"
-    :caption="t(settings.turn_server ? 'runner.customRelay' : 'runner.noRelay')"
-    expand-separator
+  <q-item
+    v-for="group in sections"
+    :key="group.key"
+    clickable
+    :data-section="group.key"
+    @click="section = group.key"
   >
-    <q-form class="runner-form q-px-md q-pb-md" @submit.prevent="save">
-      <p v-if="settings.revision === 0" class="q-mt-sm">{{ t('runner.initialValues') }}</p>
-      <section>
-        <h3>{{ t('runner.network') }}</h3>
-        <p>{{ t('runner.networkHelp') }}</p>
-        <q-input
-          outlined
-          dense
-          dark
-          :disable="busy"
-          maxlength="320"
-          v-model.trim="form.stun_server"
-          label="STUN"
-          placeholder="stun:stun.example.org:3478"
-        />
-        <q-toggle
-          dark
-          dense
-          :disable="busy"
-          v-model="relay"
-          class="q-mt-md"
-          :label="t('runner.ownRelay')"
-        />
-        <div v-if="relay" class="fields q-mt-md">
-          <q-input
-            outlined
-            dense
-            dark
-            :disable="busy"
-            class="wide"
-            maxlength="320"
-            v-model.trim="form.turn_server"
-            :label="t('runner.relayHost')"
-            placeholder="turn:relay.example.org:3478"
+    <q-item-section avatar><q-icon :name="group.icon" /></q-item-section>
+    <q-item-section>
+      <q-item-label>{{ t('runner.' + group.key) }}</q-item-label>
+      <q-item-label caption>{{ group.summary }}</q-item-label>
+    </q-item-section>
+    <q-item-section side><q-icon name="mdi-chevron-right" /></q-item-section>
+  </q-item>
+  <q-dialog :model-value="Boolean(section)" :persistent="busy || dirty" @hide="close">
+    <q-card class="runner-dialog" dark>
+      <q-form class="runner-form" @submit.prevent="save">
+        <q-card-section v-if="section">
+          <h2>{{ t('runner.' + section) }}</h2>
+          <p v-if="settings.revision === 0" class="q-mt-sm">{{ t('runner.initialValues') }}</p>
+
+          <section v-if="section === 'network'">
+            <p>{{ t('runner.networkHelp') }}</p>
+            <q-input
+              outlined
+              dense
+              dark
+              :disable="busy"
+              maxlength="320"
+              v-model.trim="form.stun_server"
+              label="STUN"
+              placeholder="stun:stun.example.org:3478"
+            />
+            <q-toggle
+              dark
+              dense
+              :disable="busy"
+              v-model="relay"
+              class="q-mt-md"
+              :label="t('runner.ownRelay')"
+            />
+            <div v-if="relay" class="fields q-mt-md">
+              <q-input
+                outlined
+                dense
+                dark
+                :disable="busy"
+                class="wide"
+                maxlength="320"
+                v-model.trim="form.turn_server"
+                :label="t('runner.relayHost')"
+                placeholder="turn:relay.example.org:3478"
+              />
+              <q-input
+                outlined
+                dense
+                dark
+                :disable="busy"
+                maxlength="256"
+                v-model.trim="form.turn_username"
+                autocomplete="off"
+                :label="t('runner.relayUser')"
+              />
+              <q-input
+                outlined
+                dense
+                dark
+                :disable="busy"
+                maxlength="1024"
+                v-model="password"
+                type="password"
+                autocomplete="new-password"
+                :label="t('runner.relayPass')"
+                :placeholder="sameRelay ? t('runner.retained') : ''"
+              />
+              <p class="wide">{{ t('runner.credentialHelp') }}</p>
+            </div>
+            <p v-else-if="settings.turn_server" class="text-amber q-mt-sm">
+              {{ t('runner.clearsRelay') }}
+            </p>
+          </section>
+          <section v-if="section === 'sessionLimits'">
+            <p>{{ t('runner.limitHelp') }}</p>
+            <div class="fields">
+              <q-input
+                v-for="[key, label, min, max] in limits"
+                :key="key"
+                outlined
+                dense
+                dark
+                :disable="busy"
+                v-model.number="form[key]"
+                type="number"
+                step="1"
+                :min="min"
+                :max="max"
+                :label="t('runner.' + label)"
+                :suffix="key.endsWith('_secs') ? 's' : ''"
+              />
+            </div>
+          </section>
+          <section v-if="section === 'hostDefaults'">
+            <p>{{ t('runner.hostHelp') }}</p>
+            <div class="fields">
+              <q-input
+                v-if="typeof form.hostname === 'string'"
+                v-model.trim="form.hostname"
+                class="wide"
+                outlined
+                dense
+                dark
+                required
+                maxlength="80"
+                :disable="busy"
+                :label="t('runner.hostname')"
+              />
+              <q-input
+                outlined
+                dense
+                dark
+                :disable="busy"
+                maxlength="255"
+                v-model.trim="form.gow_image"
+                :label="t('runner.steamImage')"
+              />
+              <q-select
+                outlined
+                dense
+                dark
+                :disable="busy"
+                v-model="form.gow_compositor"
+                :options="['gamescope', 'sway']"
+                :label="t('runner.compositor')"
+              />
+            </div>
+            <div v-if="typeof form.dump_container_logs === 'boolean'" class="q-mt-md">
+              <q-toggle
+                dark
+                dense
+                v-model="form.dump_container_logs"
+                :disable="busy"
+                :label="t('runner.includeLogs')"
+              />
+              <p>{{ t('runner.logHint') }}</p>
+            </div>
+            <div v-if="typeof form.prefer_vulkan === 'boolean'" class="q-mt-sm">
+              <q-toggle
+                v-model="form.prefer_vulkan"
+                :disable="busy"
+                :label="t('runner.vulkan')"
+                color="primary"
+                dense
+              />
+              <p class="q-mt-sm">
+                {{ t('runner.vulkanHelp') }}
+                {{
+                  codecs.length
+                    ? t('runner.vulkanFound', { codecs: codecs.join(', ') })
+                    : t('runner.vulkanUnavailable')
+                }}
+              </p>
+            </div>
+          </section>
+          <div v-if="problem || issue" role="alert" class="text-warning q-pt-md">
+            {{ t('runner.' + (problem || issue)) }}
+          </div>
+        </q-card-section>
+        <q-card-actions align="right" class="actions">
+          <q-btn flat no-caps :disable="busy" :label="t('common.cancel')" @click="close" />
+          <q-btn
+            v-if="issue === 'stale'"
+            no-caps
+            flat
+            icon="mdi-refresh"
+            :label="t('runner.refresh')"
+            @click="emit('refresh')"
           />
-          <q-input
-            outlined
-            dense
-            dark
-            :disable="busy"
-            maxlength="256"
-            v-model.trim="form.turn_username"
-            autocomplete="off"
-            :label="t('runner.relayUser')"
-          />
-          <q-input
-            outlined
-            dense
-            dark
-            :disable="busy"
-            maxlength="1024"
-            v-model="password"
-            type="password"
-            autocomplete="new-password"
-            :label="t('runner.relayPass')"
-            :placeholder="sameRelay ? t('runner.retained') : ''"
-          />
-          <p class="wide">{{ t('runner.credentialHelp') }}</p>
-        </div>
-        <p v-else-if="settings.turn_server" class="text-amber q-mt-sm">
-          {{ t('runner.clearsRelay') }}
-        </p>
-      </section>
-      <section>
-        <h3>{{ t('runner.sessionLimits') }}</h3>
-        <p>{{ t('runner.limitHelp') }}</p>
-        <div class="fields">
-          <q-input
-            v-for="[key, label, min, max] in limits"
-            :key="key"
-            outlined
-            dense
-            dark
-            :disable="busy"
-            v-model.number="form[key]"
-            type="number"
-            step="1"
-            :min="min"
-            :max="max"
-            :label="t('runner.' + label)"
-            :suffix="key.endsWith('_secs') ? 's' : ''"
-          />
-        </div>
-      </section>
-      <section>
-        <h3>{{ t('runner.hostDefaults') }}</h3>
-        <p>{{ t('runner.hostHelp') }}</p>
-        <div class="fields">
-          <q-input
-            v-if="typeof form.hostname === 'string'"
-            v-model.trim="form.hostname"
-            class="wide"
-            outlined
-            dense
-            dark
-            required
-            maxlength="80"
-            :disable="busy"
-            :label="t('runner.hostname')"
-          />
-          <q-input
-            outlined
-            dense
-            dark
-            :disable="busy"
-            maxlength="255"
-            v-model.trim="form.gow_image"
-            :label="t('runner.steamImage')"
-          />
-          <q-select
-            outlined
-            dense
-            dark
-            :disable="busy"
-            v-model="form.gow_compositor"
-            :options="['gamescope', 'sway']"
-            :label="t('runner.compositor')"
-          />
-        </div>
-        <div v-if="typeof form.dump_container_logs === 'boolean'" class="q-mt-md">
-          <q-toggle
-            dark
-            dense
-            v-model="form.dump_container_logs"
-            :disable="busy"
-            :label="t('runner.includeLogs')"
-          />
-          <p>{{ t('runner.logHint') }}</p>
-        </div>
-        <div v-if="typeof form.prefer_vulkan === 'boolean'" class="q-mt-sm">
-          <q-toggle
-            v-model="form.prefer_vulkan"
-            :disable="busy"
-            :label="t('runner.vulkan')"
+          <q-btn
+            v-else
+            unelevated
+            no-caps
             color="primary"
-            dense
+            icon="mdi-content-save-outline"
+            type="submit"
+            :loading="busy"
+            :disable="!canSave"
+            :label="t('common.save')"
           />
-          <p class="q-mt-sm">
-            {{ t('runner.vulkanHelp') }}
-            {{
-              codecs.length
-                ? t('runner.vulkanFound', { codecs: codecs.join(', ') })
-                : t('runner.vulkanUnavailable')
-            }}
-          </p>
-        </div>
-      </section>
-      <div v-if="problem || issue" role="alert" class="text-amber q-pb-md">
-        {{ t('runner.' + (problem || issue)) }}
-      </div>
-      <div class="row justify-end items-center q-gutter-sm">
-        <q-btn
-          v-if="issue === 'stale'"
-          no-caps
-          flat
-          icon="mdi-refresh"
-          :label="t('runner.refresh')"
-          @click="emit('refresh')"
-        />
-        <q-btn
-          v-else
-          no-caps
-          flat
-          :disable="busy || !dirty"
-          :label="t('common.reset')"
-          @click="reset"
-        />
-        <q-btn
-          unelevated
-          no-caps
-          color="primary"
-          icon="mdi-content-save-outline"
-          type="submit"
-          :loading="busy"
-          :disable="!canSave"
-          :label="t('common.save')"
-        />
-      </div>
-    </q-form>
-  </q-expansion-item>
+        </q-card-actions>
+      </q-form>
+    </q-card>
+  </q-dialog>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { saveRunnerSettings } from 'src/services/gameRuntimesService'
 
 const props = defineProps({
   host: { type: String, default: 'default' },
   settings: { type: Object, required: true },
+  runtime: { type: String, default: '' },
   vulkanEncoders: { type: Array, default: () => [] },
 })
 const codecs = computed(() =>
@@ -208,9 +213,34 @@ const codecs = computed(() =>
     .filter(([prefix]) => props.vulkanEncoders.some((name) => name.startsWith(prefix)))
     .map(([, label]) => label),
 )
-const emit = defineEmits(['saved', 'refresh'])
+const emit = defineEmits(['saved', 'refresh', 'editing', 'saving'])
 const { t } = useI18n()
-const $q = useQuasar()
+const section = ref('')
+const sections = computed(() => {
+  const s = props.settings
+  const secs = s.reconnect_grace_secs
+  return [
+    {
+      key: 'network',
+      icon: 'mdi-lan-connect',
+      summary: t(s.turn_server ? 'runner.customRelay' : 'runner.noRelay'),
+    },
+    {
+      key: 'sessionLimits',
+      icon: 'mdi-timer-outline',
+      summary: t('runner.sessionSummary', {
+        total: s.max_sessions_global || '∞',
+        perUser: s.max_sessions_per_user || '∞',
+        wait: secs && secs % 60 === 0 ? secs / 60 + ' min' : secs + ' s',
+      }),
+    },
+    {
+      key: 'hostDefaults',
+      icon: 'mdi-controller',
+      summary: [s.hostname, props.runtime, s.gow_compositor].filter(Boolean).join(' · '),
+    },
+  ]
+})
 const form = ref({})
 const relay = ref(false)
 const password = ref('')
@@ -225,6 +255,11 @@ const limits = [
   ['ws_ticket_ttl_secs', 'ticket', 10, 600],
 ]
 
+function close() {
+  if (busy.value) return
+  section.value = ''
+  reset()
+}
 function reset() {
   form.value = { ...props.settings }
   delete form.value.turn_password_set
@@ -254,6 +289,9 @@ const dirty = computed(
     relay.value !== Boolean(props.settings.turn_server) ||
     Object.entries(body.value).some(([k, v]) => v !== props.settings[k]),
 )
+watch(dirty, (value) => emit('editing', value))
+watch(busy, (value) => emit('saving', value))
+
 const problem = computed(() => {
   const v = body.value
   if (relay.value && !v.turn_server) return 'requiredRelay'
@@ -286,8 +324,8 @@ async function save() {
   try {
     const updated = await saveRunnerSettings(body.value, props.host)
     password.value = ''
+    section.value = ''
     emit('saved', updated)
-    $q?.notify?.({ type: 'positive', message: t('common.saved') })
   } catch (error) {
     const status = error.response?.status
     issue.value = { 409: 'stale', 422: 'checkValues' }[status] || 'saveError'
@@ -299,15 +337,23 @@ async function save() {
 </script>
 
 <style scoped>
-.runner-form {
-  max-width: 930px;
+.runner-dialog {
+  width: 690px;
+  max-width: 95vw;
 }
-.runner-form section {
-  padding: 20px 0;
+.runner-form > .q-card__section {
+  padding: clamp(16px, 3vw, 24px);
+}
+.actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background-color: var(--q-dark);
+  padding: 12px 16px;
   border-top: 1px solid #ffffff15;
 }
-h3 {
-  font-size: 16px;
+h2 {
+  font-size: 20px;
   line-height: 1.35;
   font-weight: 600;
   letter-spacing: normal;
@@ -322,7 +368,7 @@ p {
 }
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   gap: 16px;
 }
 .wide {

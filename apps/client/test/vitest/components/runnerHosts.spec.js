@@ -100,6 +100,51 @@ it('leaves a missing assignment visible without enabling it or switching to a di
   expect(choices.at(-1)).toEqual({ value: gpu.id, label: 'hosts.missing', disable: true })
 })
 
+it('skips the picker for one host and keeps the GPU assignment inside its task', async () => {
+  const view = await page()
+  expect(view.find('.runner-list').exists()).toBe(false)
+  expect(view.findAll('.device')).toHaveLength(2)
+  expect(view.get('[data-role="gaming"]').findAll('.q-select')).toHaveLength(1)
+  const video = view.get('[data-role="video"]')
+  expect(video.findAll('.q-select')).toHaveLength(1)
+  await video.get('input[type="number"]').setValue('')
+  expect(view.vm.valid).toBe(false)
+  await video.get('.q-toggle').trigger('click')
+  expect(video.find('.q-select').exists()).toBe(false)
+  expect(view.vm.valid).toBe(true)
+  expect(view.vm.hasChanges).toBe(true)
+  expect(view.vm.draft.max_transcodes).toBe(0)
+  view.unmount()
+})
+
+it('preserves host edits across reselect, switch and reload until saved or discarded', async () => {
+  api.listRunnerHosts.mockResolvedValue([
+    create(),
+    create({ builtin: false, id: 'b'.repeat(32), name: 'Secondary', capabilities: null }),
+  ])
+  const view = await page()
+  const vm = view.vm
+  vm.draft.name = 'Edited'
+  vm.switchHost(vm.rows[0])
+  vm.switchHost(vm.rows[1])
+  await vm.load()
+  expect(api.listRunnerHosts).toHaveBeenCalledTimes(1)
+  expect(vm.draft.name).toBe('Edited')
+  expect(vm.current.id).toBe('default')
+  api.updateRunnerHost.mockRejectedValueOnce({ response: { status: 409 } })
+  await vm.save()
+  await vm.save()
+  expect(api.updateRunnerHost).toHaveBeenCalledTimes(1)
+  await vm.reloadPolicy()
+  expect(vm.hasChanges).toBe(false)
+  expect(vm.current.name).toBe('Home')
+  vm.switchHost(vm.rows[1])
+  await flushPromises()
+  expect(vm.current.name).toBe('Secondary')
+  expect(view.find('.devices').exists()).toBe(false)
+  view.unmount()
+})
+
 it('sends only an independent revisioned policy, never a secret or the inventory', async () => {
   const view = await page()
   const vm = view.vm

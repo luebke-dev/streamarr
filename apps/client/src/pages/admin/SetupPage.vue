@@ -167,7 +167,7 @@
             no-caps
             icon="mdi-gamepad-variant"
             label="Lightrays"
-            to="/admin/game-runtimes?setup=extensions"
+            to="/admin/lightrays?setup=extensions"
           />
         </div>
       </template>

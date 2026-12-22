@@ -105,6 +105,38 @@
   --admin-line: #ffffff12;
   background: var(--admin-bg);
   color: #f5f5f5;
+  .admin-config {
+    width: min(1180px, 100%);
+    margin-inline: auto;
+    padding: clamp(16px, 3vw, 36px);
+    container: admin-config / inline-size;
+    .config-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+      > div:first-child {
+        flex: 1 1 320px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(23px, 3vw, 32px);
+        line-height: 1.24;
+        letter-spacing: -0.02em;
+        font-weight: 600;
+      }
+      p {
+        color: #a7acb6;
+        margin: 6px 0 0;
+        max-width: 76ch;
+      }
+      .q-btn:not(.q-btn--round) {
+        border-radius: 9px;
+      }
+    }
+  }
   .admin-header,
   .q-drawer {
     background: #000;

@@ -11,7 +11,7 @@
             color="primary"
             icon="mdi-server-network"
             class="q-px-sm"
-            to="/admin/game-runtimes"
+            to="/admin/lightrays"
             :label="$t('hosts.configure')"
           />
         </div>
