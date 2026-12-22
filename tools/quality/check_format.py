@@ -1,5 +1,6 @@
 """Read-only formatting checks. Enforce clean files without reformatting legacy ones."""
 
+import json
 import os
 import subprocess
 import sys
@@ -17,6 +18,7 @@ def mismatches(tool: str, paths: list[Path], cwd: Path) -> set[Path]:
             ROOT / "apps/server/.venv/bin/ruff",
             "format",
             "--check",
+            "--output-format=json",
             "--config",
             ROOT / "apps/server/pyproject.toml",
         ]
@@ -33,15 +35,21 @@ def mismatches(tool: str, paths: list[Path], cwd: Path) -> set[Path]:
             tool,
         ]
     result = subprocess.run(
-        [*command, *paths], cwd=cwd, stdout=subprocess.PIPE, text=True
+        [*command, *paths], check=False, cwd=cwd, stdout=subprocess.PIPE, text=True
     )
     if result.returncode == 0:
         return set()
+    if tool == "python" and result.returncode == 1:
+        # Ruff 0.17 reports diagnostics rather than "Would reformat: <path>".
+        diagnostics = json.loads(result.stdout)
+        if any(item["code"] != "unformatted" for item in diagnostics):
+            sys.exit(f"Unexpected Ruff diagnostic: {result.stdout[:300]}")
+        files = [item["filename"] for item in diagnostics]
+    else:
+        files = result.stdout.splitlines()
     changed = {
-        Path(os.path.relpath(line.removeprefix("Would reformat: "), cwd))
-        if line.startswith("/")
-        else Path(line.removeprefix("Would reformat: "))
-        for line in result.stdout.splitlines()
+        Path(os.path.relpath(name, cwd)) if os.path.isabs(name) else Path(name)
+        for name in files
     }.intersection(paths)
     if result.returncode != 1 or not changed:
         sys.exit(f"{tool} formatter failed: {result.stdout[:300]}")
@@ -79,6 +87,7 @@ def check(tool: str, paths: list[Path]) -> set[Path]:
                     "blob",
                     f"HEAD:{renamed.get(path, path).as_posix()}",
                 ],
+                check=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
             )
