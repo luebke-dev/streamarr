@@ -14,6 +14,7 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, Field
+from redis.asyncio import Redis
 
 from streamarr.core.config import settings
 from streamarr.infrastructure.cache.redis_client import get_redis
@@ -69,6 +70,22 @@ def _cipher() -> AESGCM:
 def _firebase_token(key: str, ciphertext: str) -> bytes:
     data = urlsafe_b64decode(ciphertext)
     return _cipher().decrypt(data[:12], data[12:], key.encode())
+
+
+def _push_id(value: object) -> str:
+    """The push pool decodes text and our sorted-set queries never request scores."""
+    if not isinstance(value, str):
+        raise TypeError("Expected a text identifier in the push registry")
+    return value
+
+
+async def _device_ids(redis: Redis, key: str, *, active_only: bool) -> list[str]:
+    members = (
+        await redis.zrangebyscore(key, time.time(), "+inf")
+        if active_only
+        else await redis.zrange(key, 0, -1)
+    )
+    return [_push_id(member) for member in members]
 
 
 async def _registrations(redis, owner: str, names: list[str]):
@@ -128,7 +145,7 @@ async def register(
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
         await redis.zremrangebyscore(devices, "-inf", now)
         ref = PREFIX + owner + ":" + device
-        names = await redis.zrange(devices, 0, -1)
+        names = await _device_ids(redis, devices, active_only=False)
         pipe = redis.pipeline()
         retained = 0
         # Older clients generated a new installation UUID on every LAN/Link switch.
@@ -188,7 +205,7 @@ async def revoke_owner(owner: str) -> None:
     redis = await get_redis()
     devices = PREFIX + "devices:" + owner
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
-        names = await redis.zrange(devices, 0, -1)
+        names = await _device_ids(redis, devices, active_only=False)
         refs = [PREFIX + owner + ":" + name for name in names]
         keys = [key for key in await redis.mget(refs) if key] if refs else []
         pipe = redis.pipeline()
@@ -260,7 +277,7 @@ async def device_changed(owner: str, login_device: str, guid: str, removed: bool
         return
     wake = False
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
-        names = await redis.zrangebyscore(devices, time.time(), "+inf")
+        names = await _device_ids(redis, devices, active_only=True)
         for name, ref, key, record in await _registrations(redis, owner, names):
             if not record or record[:2] != [owner, name]:
                 continue
@@ -324,9 +341,7 @@ async def _deliver(owner: str, redis, scope: str = "games") -> bool:
     await redis.publish(channel(owner), "media" if scope == "media" else "sync")
     if not bridge_url():
         return True
-    devices = await redis.zrangebyscore(
-        PREFIX + "devices:" + owner, time.time(), "+inf"
-    )
+    devices = await _device_ids(redis, PREFIX + "devices:" + owner, active_only=True)
     if not devices:
         return True
     async with httpx.AsyncClient(timeout=7, trust_env=False) as client:
@@ -346,7 +361,7 @@ async def _wake_device(
         if await redis.exists(cooldown):
             return False
         bridge = bridge_url()
-        payload = {"token": token}
+        payload: dict[str, object] = {"token": token}
         if bridge == DEFAULT_BRIDGE:
             private = cloud.key()
             if private is None:
@@ -442,11 +457,21 @@ async def sync_registered(policy: InactivitySettings) -> None:
     now = time.time()
     await redis.zremrangebyscore(OWNERS, "-inf", now)
     for offset in range(0, await redis.zcard(OWNERS), 8):
-        owners = await redis.zrange(OWNERS, offset, offset + 7)
-        pending = await redis.mget([PREFIX + "pending-media:" + owner for owner in owners]) if owners else []
+        owners = [
+            _push_id(owner) for owner in await redis.zrange(OWNERS, offset, offset + 7)
+        ]
+        if not owners:
+            continue
+        pending = await redis.mget([PREFIX + "pending-media:" + uid for uid in owners])
+        revisions = {
+            owner: _push_id(rev)
+            for owner, rev in zip(owners, pending, strict=True)
+            if rev
+        }
         results = await asyncio.gather(
-            *(_send_media(owner, redis, rev) for owner, rev in zip(owners, pending, strict=True) if rev),
-            *(sync_owner(owner, policy) for owner in owners), return_exceptions=True
+            *(_send_media(owner, redis, rev) for owner, rev in revisions.items()),
+            *(sync_owner(owner, policy) for owner in owners),
+            return_exceptions=True,
         )
         for result in results:
             if isinstance(result, Exception):

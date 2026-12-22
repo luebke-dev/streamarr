@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import time
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -265,6 +266,43 @@ async def test_live_socket_uses_redis_owner_channel(
         finally:
             server.should_exit = True
             await task
+
+
+@pytest.mark.asyncio
+async def test_push_reconciliation_rejects_binary_identifiers():
+    redis = await get_redis()
+    await redis.zadd(push.OWNERS, {"owner": time.time() + 3600})
+    with (
+        patch.object(redis, "zrange", new_callable=AsyncMock, return_value=[b"owner"]),
+        patch.object(push, "sync_owner", new_callable=AsyncMock) as sync,
+        pytest.raises(TypeError, match="text identifier"),
+    ):
+        await push.sync_registered(push.InactivitySettings())
+    sync.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_push_reconciliation_keeps_pending_revisions_with_their_owners():
+    redis = await get_redis()
+    owners = [str(uuid4()) for _ in range(10)]
+    expires = time.time() + 3600
+    await redis.zadd(
+        push.OWNERS, {owner: expires + i for i, owner in enumerate(owners)}
+    )
+    pending = {owners[1]: "first", owners[7]: "boundary", owners[9]: "last"}
+    await redis.mset(
+        {push.PREFIX + "pending-media:" + owner: rev for owner, rev in pending.items()}
+    )
+    with (
+        patch.object(push, "_send_media", new_callable=AsyncMock) as send,
+        patch.object(push, "sync_owner", new_callable=AsyncMock) as sync,
+    ):
+        await push.sync_registered(push.InactivitySettings())
+
+    assert {args.args[0] for args in sync.await_args_list} == set(owners)
+    assert send.await_count == len(pending)
+    for owner, revision in pending.items():
+        send.assert_any_await(owner, redis, revision)
 
 
 @pytest.mark.asyncio
