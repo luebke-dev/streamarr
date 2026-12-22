@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
-# Render both supported storage modes offline. No cluster credentials required.
+# Offline rendering checks only. These do not exercise a live Kubernetes deployment.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 chart=deployment/helm/streamarr
 args=(--namespace streamarr-test --set secrets.existingSecret=streamarr-test)
 helm lint "$chart" "${args[@]}"
+
+# Exercise the exact external database example from the advanced admin guide.
+# shellcheck disable=SC2016 # Literal Markdown fences.
+example=$(sed -n '/^```yaml title="my-values.yaml"$/,/^```$/p' docs/docs/administration/advanced/helm.md | sed '1d;$d')
+test -n "$example"
+rendered=$(helm template streamarr "$chart" --namespace streamarr -f - <<<"$example")
+for expected in 'database.example.org' 'streamarr-database' 'name: streamarr-frontend' 'name: streamarr-backend-python' 'pre-install,pre-upgrade'; do
+    grep -Fq "$expected" <<<"$rendered"
+done
+if grep -qE 'type: NodePort|kind: Ingress|name: streamarr-postgres$' <<<"$rendered"; then
+    echo "The documented test configuration must use private services and external PostgreSQL." >&2
+    exit 1
+fi
+
 for gaming in false true; do
   mode=pvc
   if [[ $gaming == true ]]; then mode=hostPath; fi

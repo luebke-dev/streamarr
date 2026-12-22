@@ -120,6 +120,8 @@ nav:
       - Updates and recovery: administration/updates.md
       - Maintenance and backups: administration/maintenance.md
       - Monitoring: administration/monitoring.md
+    - Advanced:
+      - Kubernetes with Helm (experimental): administration/advanced/helm.md
   - User guide:
     - Signing in: user-guide/account.md
     - Home and navigation: user-guide/dashboard.md

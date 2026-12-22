@@ -1,30 +1,8 @@
 # Streamarr Helm chart
 
-The [deployment guide](../../../docs/docs/deployment/overview.md#kubernetes-helm) contains a minimal example for an existing PostgreSQL database. The chart is intended for administrators who manage images, credentials, placement and storage. For a single Linux host, see [Compose installation](../../../docs/docs/getting-started/installation.md).
+> **Experimental and untested.** The offline checks render the chart. There is no verified end-to-end Kubernetes deployment. Use [Docker Compose](../../../docs/docs/getting-started/installation.md) for a regular installation.
 
-## Quick start
-
-Work from the repository root. Start with the guide's `my-values.yaml` and review [values.yaml](values.yaml) for each service. Keep passwords in Kubernetes Secrets. Do not put credential values in a Helm command or a committed values file.
-
-1. Prepare the namespace, application Secret, database and database password Secret. The migration Job is a **pre-install and pre-upgrade hook**. On a first install, ordinary resources from the same release are unavailable at that point. A chart-managed database needs a separate bootstrap and migration plan before workloads start.
-2. Select images and versions. Several defaults expect local names or legacy registries. With an empty `global.imageRegistry`, use the complete repository names in the table below. Set a published tag for each. Check the image pull secrets in the target namespace.
-3. Review storage, resource limits, access to the game host, and ingress. Choose a valid DHT NodePort or set `downloaders.torrent.service.dhtNodePort` to `0` to keep it internal.
-4. Render the chart locally and review the Job, Secrets references, image names, volumes and services. Avoid sending rendered manifests containing secrets to shared logs.
-
-```sh
-helm lint ./deployment/helm/streamarr -f my-values.yaml
-helm template streamarr ./deployment/helm/streamarr \
-  --namespace streamarr -f my-values.yaml
-```
-
-Once the prerequisites are in place, use the reviewed values for the target cluster.
-
-```sh
-helm upgrade --install streamarr ./deployment/helm/streamarr \
-  --namespace streamarr -f my-values.yaml --wait
-```
-
-Back up the database and application keys before upgrading. An application rollback does not undo a schema migration.
+[Administration → Advanced → Kubernetes with Helm](../../../docs/docs/administration/advanced/helm.md) covers the prerequisites, sample values, migration hook, test deployment and recovery. Review [values.yaml](values.yaml) for your revision.
 
 ## Image mapping
 

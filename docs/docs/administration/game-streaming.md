@@ -8,7 +8,7 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 
 ## Prepare the host
 
-1. Compose starts Lightrays automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [Helm runtime](../deployment/overview.md#kubernetes-helm). A reachable API can accept settings before the host is ready to launch games.
+1. Compose starts Lightrays automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [experimental Helm runtime](advanced/helm.md#workload-placement). A reachable API can accept settings before the host is ready to launch games.
 2. Open **Administration → Libraries → Games**. Enable the library, check the mounted path and choose any platform filters.
 3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and refresh its inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
 4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.

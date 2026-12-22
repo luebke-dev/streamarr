@@ -59,7 +59,7 @@ GitHub creates release notes from changes and attaches the production Compose fi
 
 ## Upgrade notes and migrations
 
-Treat schema changes as forward migrations. Run `alembic upgrade head` before starting the new application processes. Compose runs its `migrate` service once. Helm uses a [migration hook](../deployment/overview.md#migrations-secrets-elasticsearch).
+Treat schema changes as forward migrations. Run `alembic upgrade head` before starting the new application processes. Compose runs its `migrate` service once. Helm uses a [migration hook](../administration/advanced/helm.md#database-migrations).
 
 Record each migration and any operator actions under **Upgrade notes** in `CHANGELOG.md`. Include the data changes in the migration. When extending the media type enum, run `apps/server/tests/migrations/test_mediatype_enum_migrations.py` and verify the upgrade on PostgreSQL.
 
