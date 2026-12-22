@@ -95,8 +95,8 @@ class Stripe(PaymentProviderPlugin):
     async def create_product_and_price(
         self,
         name: str,
-        description: str,
-        price: float,
+        description: str | None,
+        price: Decimal,
         currency: str = "usd",
         interval: str = "month",
         interval_count: int = 1,

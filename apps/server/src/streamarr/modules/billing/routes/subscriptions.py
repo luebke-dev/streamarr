@@ -351,6 +351,10 @@ async def cancel_my_subscription(
         )
 
     try:
+        if not subscription.stripe_subscription_id:
+            raise HTTPException(
+                status_code=409, detail="No provider subscription to cancel"
+            )
         await payment_service.cancel_subscription(subscription.stripe_subscription_id)
 
         updated_subscription = await service.cancel_subscription(subscription.guid)

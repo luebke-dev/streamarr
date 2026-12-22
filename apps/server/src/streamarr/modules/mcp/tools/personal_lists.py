@@ -7,7 +7,7 @@ from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, StrictBool
 
-from streamarr.modules.collections.models.list import ListType
+from streamarr.modules.collections.models.list import ListItemType, ListType
 from streamarr.modules.collections.schemas.list import AddItemToListRequest
 from streamarr.modules.collections.services import playlists as lists
 from streamarr.modules.collections.services.list import (
@@ -99,7 +99,8 @@ async def add_to_playlist(
     await owned_list(a, playlist_guid, editable=True)
     item = await a.visible(guid)
     data = AddItemToListRequest(
-        item_guid=guid, item_type=MEDIA_TYPE_TO_ITEM_TYPE[item.media_type.value]
+        item_guid=guid,
+        item_type=ListItemType(MEDIA_TYPE_TO_ITEM_TYPE[item.media_type.value]),
     )
     entry = await lists.add_item_to_playlist(a.db, playlist_guid, data, a.user)
     return {"entry_guid": str(entry.guid), "guid": str(guid)}

@@ -1,6 +1,6 @@
 """End-user remote controls using Streamarr's device and queue contracts."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from uuid import UUID
 
 from mcp.server.fastmcp import Context
@@ -25,6 +25,7 @@ from streamarr.shared.remote_control import (
     PLAYER_ACTIONS,
     PlaybackOptions,
     ReceivePlayback,
+    RemoteControlCommand,
 )
 
 Seconds = Annotated[int, Field(ge=0, le=864000)]
@@ -42,20 +43,7 @@ Action = Literal[
     "skip_backward",
 ]
 QueueMode = Literal["play_now", "play_next", "play_last", "play_shuffle"]
-BASIC = {
-    "pause",
-    "resume",
-    "stop",
-    "seek",
-    "volume",
-    "mute",
-    "next",
-    "previous",
-    "skip_forward",
-    "skip_backward",
-    "play_command",
-    "play_queue",
-}
+BASIC = {*get_args(Action), "play_command", "play_queue"}
 
 
 async def own_device(a: Account, guid: UUID):
@@ -66,7 +54,7 @@ async def own_device(a: Account, guid: UUID):
 
 
 async def send(
-    a: Account, device, command: str, payload: dict[str, Any]
+    a: Account, device, command: RemoteControlCommand, payload: dict[str, Any]
 ) -> dict[str, Any]:
     result = await send_device_command_by_device_id(
         device.device_id,
@@ -138,10 +126,10 @@ async def active_playbacks(ctx: Context) -> dict[str, Any]:
         item = items.get(session.current_media_guid)
         if not item or item.media_type == MediaType.GAMES:
             continue
-        parent = parents.get(item.parent_guid)
+        parent = parents.get(item.parent_guid) if item.parent_guid else None
         show = (
             shows.get(parent.parent_guid)
-            if parent and parent.media_type == MediaType.SEASONS
+            if parent and parent.parent_guid and parent.media_type == MediaType.SEASONS
             else parent
         )
         result.append(
@@ -191,7 +179,7 @@ async def playback_queue(
 
 
 async def _playable_ids(a: Account, guid: UUID | None, playlist_guid: UUID | None):
-    if (guid is None) == (playlist_guid is None):
+    if guid is not None and playlist_guid is not None:
         raise ToolError("Select exactly one title or playlist.")
     if playlist_guid:
         await owned_list(a, playlist_guid)
@@ -204,6 +192,8 @@ async def _playable_ids(a: Account, guid: UUID | None, playlist_guid: UUID | Non
         ):
             raise ToolError("Select a personal music playlist.")
         return ids, True
+    if guid is None:
+        raise ToolError("Select exactly one title or playlist.")
     item = await a.visible(guid)
     if item.media_type == MediaType.SHOWS:
         episodes = await viewing_history.get_next_up(

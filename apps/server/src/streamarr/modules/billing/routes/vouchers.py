@@ -60,7 +60,7 @@ async def create_voucher(
     """Create a single voucher (admin only)."""
     service = VoucherService(db)
     try:
-        voucher = await service.create_voucher(
+        created = await service.create_voucher(
             package_id=data.package_id,
             duration_days=data.duration_days,
             max_uses=data.max_uses,
@@ -74,7 +74,9 @@ async def create_voucher(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
-    voucher = await service.get_voucher(voucher.guid)  # eager-load package
+    voucher = await service.get_voucher(created.guid)
+    if voucher is None:
+        raise HTTPException(status_code=404, detail="Voucher no longer exists")
     return _to_response(voucher)
 
 

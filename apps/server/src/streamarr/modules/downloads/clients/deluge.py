@@ -99,7 +99,7 @@ class Deluge(DownloaderBase):
 
         return data.get("result")
 
-    async def add_by_url(self, url: str, priority: int | None = 0):
+    async def add_by_url(self, url: str, priority: int | None = 0, **kwargs):
         """
         Add a torrent by URL or magnet link.
 
@@ -113,7 +113,7 @@ class Deluge(DownloaderBase):
         Raises:
             Exception: If torrent addition fails
         """
-        logger.info(f"Adding torrent with URL: {url}")
+        logger.info("Adding torrent via Deluge")
 
         # Deluge's web.add_torrents method
         # Returns the torrent hash if successful

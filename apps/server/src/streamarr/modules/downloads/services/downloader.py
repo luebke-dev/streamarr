@@ -44,17 +44,9 @@ class DownloaderService:
 
     @staticmethod
     def _to_read(db_downloader: Downloader) -> DownloaderRead:
-        return DownloaderRead(
-            guid=db_downloader.guid,
-            created_at=db_downloader.created_at,
-            updated_at=db_downloader.updated_at,
-            host=db_downloader.host,
-            ssl=db_downloader.ssl,
-            verify_ssl=db_downloader.verify_ssl,
-            type=db_downloader.type,
-            label=db_downloader.label,
-            api_key_configured=bool(db_downloader.api_key),
-        )
+        result = DownloaderRead.model_validate(db_downloader)
+        result.api_key_configured = bool(db_downloader.api_key)
+        return result
 
     async def get_all(self) -> list[DownloaderRead]:
         """Get all configured downloaders (with api_key redacted)."""
@@ -127,13 +119,13 @@ class DownloaderService:
         if downloader_type == "deluge":
             return Deluge(
                 base_url=downloader.host,
-                api_key=downloader.api_key,
+                api_key=downloader.api_key or "",
                 verify_ssl=downloader.verify_ssl,
             )
         elif downloader_type == "sabnzbd":
             return Sabnzbd(
                 base_url=downloader.host,
-                api_key=downloader.api_key,
+                api_key=downloader.api_key or "",
                 verify_ssl=downloader.verify_ssl,
             )
         elif downloader_type == "torrent_downloader":

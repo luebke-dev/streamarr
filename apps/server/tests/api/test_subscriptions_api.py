@@ -641,6 +641,25 @@ class TestCancelWithPayment:
         finally:
             app.dependency_overrides.pop(get_payment_service, None)
 
+    async def test_local_subscription_never_contacts_payment_provider(
+        self, client: AsyncClient, db_session, test_user, user_headers
+    ):
+        from unittest.mock import AsyncMock
+
+        from streamarr.api.dependencies import get_payment_service
+        from streamarr.runtime.api import app
+
+        package = await _create_package(db_session, name="Voucher package")
+        await _create_subscription(db_session, test_user.guid, package.guid)
+        provider = AsyncMock()
+        app.dependency_overrides[get_payment_service] = lambda: provider
+        try:
+            response = await client.post("/api/subscriptions/cancel", headers=user_headers)
+            assert response.status_code == 409
+            provider.cancel_subscription.assert_not_awaited()
+        finally:
+            app.dependency_overrides.pop(get_payment_service, None)
+
     async def test_cancel_no_active_subscription(
         self, client: AsyncClient, user_headers
     ):

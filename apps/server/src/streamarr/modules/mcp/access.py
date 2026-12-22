@@ -49,4 +49,7 @@ class Account:
 
 
 def account(ctx: Context) -> Account:
-    return ctx.request_context.request.state.mcp_access
+    request = ctx.request_context.request
+    if request is None:
+        raise ToolError("A signed-in request is required.")
+    return request.state.mcp_access

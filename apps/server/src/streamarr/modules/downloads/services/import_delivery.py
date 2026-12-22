@@ -45,6 +45,8 @@ async def defer_import(
     """Preserve the exact file list across mount outages, without another grab."""
     claim_import(job, path, expected)
     receipt = job.import_receipt
+    if not receipt or job.status != DownloadStatus.COMPLETED:
+        raise ValueError("Only completed downloads with a receipt can be deferred")
     delay = min(30, 2 ** (receipt["attempt"] - 1))
     job.import_due_at = _now() + timedelta(minutes=delay)
     job.import_receipt = {**receipt, "waiting": True}

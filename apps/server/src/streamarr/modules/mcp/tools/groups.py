@@ -85,10 +85,9 @@ async def control_group(
     state = await WatchPartyService(a.db).get_session(group_guid, a.user.guid)
     if not state or (action == "seek") != (position_seconds is not None):
         raise ToolError("Choose a joined group and provide a position only for seek.")
+    position = position_seconds if action == "seek" else state.adjusted_current_time
     data = PlaybackSync(
-        current_time=position_seconds
-        if position_seconds is not None
-        else state.adjusted_current_time,
+        current_time=position if position is not None else state.current_time,
         is_playing=state.is_playing if action == "seek" else action == "resume",
         playback_rate=state.playback_rate,
     )

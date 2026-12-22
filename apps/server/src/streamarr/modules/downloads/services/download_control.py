@@ -61,8 +61,7 @@ async def prioritize_playback(media_id: UUID, download: Download | None = None) 
     ):
         return
     job = download.external_id
-    key = (downloader.guid, job)
-    if job and key in _promoted:
+    if job and (downloader.guid, job) in _promoted:
         return
     await note_playback_request(media_id)
     if not job:
@@ -72,7 +71,7 @@ async def prioritize_playback(media_id: UUID, download: Download | None = None) 
         client = DownloaderService.get_client(downloader)
         async with asyncio.timeout(1):
             if await client.promote_job(job):
-                _promoted[key] = True
+                _promoted[downloader.guid, job] = True
     except Exception:
         # Older/offline downloaders still own the transfer. Never re-submit it.
         logger.debug("Could not promote job on downloader %s", downloader.guid)
@@ -135,7 +134,7 @@ class DownloadControlService:
             .where(status.in_(_ACTIVE_STATUSES))
             .group_by(status)
         )
-        counts = dict(rows.all())
+        counts = dict(rows.tuples().all())
         return {
             "queued": counts.get("queued", 0) + counts.get("pending", 0),
             "downloading": counts.get("downloading", 0) + counts.get("in_progress", 0),

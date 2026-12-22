@@ -135,7 +135,7 @@ async def media_navigation(ctx: Context, guid: UUID) -> dict[str, Any]:
     item = await access.visible(guid)
     chapters = read_chapters(item)
     markers = await MediaMarkerService(access.db).get_effective_markers(guid)
-    result = {
+    result: dict[str, Any] = {
         "chapters": [c.model_dump(exclude={"image_path"}) for c in chapters],
         "markers": [m.model_dump() for m in markers],
     }

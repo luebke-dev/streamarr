@@ -42,7 +42,7 @@ class SubscriptionService:
     async def create_package(
         self,
         name: str,
-        description: str,
+        description: str | None,
         price_cents: int,
         group_id: UUID,
         currency: str = "EUR",
@@ -687,7 +687,6 @@ class SubscriptionService:
             return None
 
         payment.status = status
-        payment.updated_at = datetime.now(UTC)
         await self.db.commit()
         await self.db.refresh(payment)
         logger.info("Updated payment status id=%s new_status=%s", payment_id, status)

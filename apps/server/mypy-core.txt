@@ -42,12 +42,10 @@ src/streamarr/modules/playback/services/session.py
 src/streamarr/modules/playback/services/decision.py
 src/streamarr/modules/transcoding/services/transcode_lifecycle.py
 src/streamarr/modules/collections/services/list.py
-src/streamarr/modules/downloads/services/download.py
 src/streamarr/modules/acquisition/tasks.py
 src/streamarr/modules/artwork/tasks.py
 src/streamarr/modules/automation/tasks.py
 src/streamarr/modules/collections/tasks.py
-src/streamarr/modules/downloads/tasks.py
 src/streamarr/modules/gaming/tasks.py
 src/streamarr/modules/libraries/tasks.py
 src/streamarr/modules/media/tasks.py
@@ -58,3 +56,6 @@ src/streamarr/modules/recommendations/tasks.py
 src/streamarr/modules/search/tasks.py
 src/streamarr/modules/storage/tasks.py
 src/streamarr/modules/transcoding/tasks.py
+src/streamarr/modules/billing
+src/streamarr/modules/downloads
+src/streamarr/modules/mcp

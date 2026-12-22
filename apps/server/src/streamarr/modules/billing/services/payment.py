@@ -7,6 +7,7 @@ delegating to payment provider plugins (Stripe, PayPal, etc.).
 
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -57,8 +58,8 @@ class PaymentService:
     async def create_product_and_price(
         self,
         name: str,
-        description: str,
-        price: float,
+        description: str | None,
+        price: Decimal,
         currency: str = "usd",
         interval: str = "month",
         metadata: dict[str, str] | None = None,

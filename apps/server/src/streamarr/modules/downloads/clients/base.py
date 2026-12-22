@@ -50,6 +50,10 @@ class DownloaderBase(ABC):
         """Resume all downloads."""
         pass
 
+    async def promote_job(self, job_id: str) -> bool:
+        """External clients do not support in-place playback priority."""
+        return False
+
     async def get_control(self) -> dict[str, Any] | None:
         """Queue control state (``paused``, ``speed_limit_kbps``).
 
@@ -131,7 +135,10 @@ class HttpDownloader(DownloaderBase):
         return result
 
     async def get_job(self, job_id: str) -> dict[str, Any]:
-        return await self._request("GET", f"/api/jobs/{job_id}")
+        job = await self._request("GET", f"/api/jobs/{job_id}")
+        if not isinstance(job, dict):
+            raise ValueError("Invalid job details")
+        return job
 
     async def promote_job(self, job_id: str) -> bool:
         """Boost the existing transfer without resuming paused jobs."""
