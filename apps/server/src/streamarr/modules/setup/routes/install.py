@@ -439,7 +439,13 @@ async def update_install_wizard_user(
             user.first_name = name
             user.preferred_username = name
 
-    user.hashed_password = jwt_handler.get_password_hash(user_data.password)
+    from streamarr.modules.auth.security.password import validate_password_strength
+
+    try:
+        validate_password_strength(user_data.password)
+    except ValueError as exc:
+        raise HTTPException(400, "Password does not meet the password policy") from exc
+    user.hashed_password = await jwt_handler.hash_password_async(user_data.password)
     db.add(user)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

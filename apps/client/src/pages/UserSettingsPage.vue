@@ -646,6 +646,7 @@ async function changePassword() {
 
     resetPassword()
     Notify.create({ type: 'positive', message: t('settings.passwordChanged') })
+    onCurrentDeviceRemoved()
   } catch (error) {
     Notify.create({ type: 'negative', message: t('settings.passwordChangeError') })
     logger.error('Error changing password:', error)

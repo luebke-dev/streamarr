@@ -237,7 +237,7 @@ async def change_password(
         )
 
     service = UserService(db)
-    user = await service.get_by_guid(user_guid)
+    user = await service.get_by_guid(user_guid, for_update=True)
 
     if not user:
         raise HTTPException(
@@ -270,7 +270,7 @@ async def change_password(
                 detail="Current password is required",
             )
 
-        if not jwt_handler.verify_password(
+        if not await jwt_handler.verify_password_async(
             password_change.current_password, user.hashed_password
         ):
             raise HTTPException(
@@ -279,7 +279,12 @@ async def change_password(
             )
 
     # Hash and persist the new password.
-    await service.change_password(user, password_change.new_password)
+    try:
+        await service.change_password(user, password_change.new_password)
+    except ValueError as exc:
+        if str(exc) != "weak_password":
+            raise
+        raise HTTPException(400, "The new password does not meet the password policy") from exc
     logger.info("User %s changed password for user %s", current_user.guid, user_guid)
 
     return {"message": "Password updated successfully"}

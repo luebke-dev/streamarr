@@ -234,7 +234,7 @@ class TestRegisterWithInvite:
             mock_settings.oidc.local_auth_enabled = True
             mock_settings.oidc.min_password_length = 8
             mock_jwt.verify_invite_token.return_value = {"invite_id": "abc"}
-            mock_jwt.get_password_hash.return_value = "$2b$hashed"
+            mock_jwt.hash_password_async = AsyncMock(return_value="$2b$hashed")
             mock_jwt.create_access_token.return_value = "access"
             mock_jwt.create_refresh_token.return_value = "refresh"
             mock_settings.oidc.jwt_access_token_expire_minutes = 30

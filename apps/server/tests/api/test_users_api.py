@@ -928,3 +928,60 @@ class TestLanguageSettingsEdge:
         assert resp.status_code == 200
         data = resp.json()
         assert data["ui_language"] == "ja-JP"
+
+
+@pytest.mark.parametrize("data", [None, {"is_active": False}, {"is_superuser": False}])
+async def test_last_active_admin_is_preserved(
+    client, db_session, admin_headers, test_superuser, test_user, data
+):
+    test_user.is_superuser = True
+    test_user.is_active = False
+    await db_session.commit()
+    url = f"/api/users/{test_superuser.guid}"
+    if data is None:
+        reply = await client.delete(url, headers=admin_headers)
+    else:
+        reply = await client.put(url, headers=admin_headers, json=data)
+    assert reply.status_code == 409
+    await db_session.refresh(test_superuser)
+    assert test_superuser.is_superuser and test_superuser.is_active
+
+
+async def test_admin_can_hand_over_administration(
+    client, admin_headers, test_superuser, test_user
+):
+    for user, value in [(test_user, True), (test_superuser, False)]:
+        result = await client.put(
+            f"/api/users/{user.guid}", headers=admin_headers, json={"is_superuser": value}
+        )
+        assert result.status_code == 200
+        assert result.json()["is_superuser"] is value
+
+
+async def test_normal_change_applies_policy_and_revokes_prior_sign_ins(
+    client, db_session, user_headers, test_user, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from streamarr.modules.auth.security.dependencies import resolve_verified_user
+    from streamarr.modules.users.services import user as service
+
+    revoke = AsyncMock()
+    monkeypatch.setattr(service, "revoke_user_refresh_tokens", revoke)
+    guid = str(test_user.guid)
+    password = {"current_password": "TestPassword123", "new_password": "x"}
+    early = [make({"sub": guid}) for make in (
+        jwt_handler.create_access_token, jwt_handler.create_refresh_token
+    )]
+    denied = await client.put(f"/api/users/{guid}/password", headers=user_headers, json=password)
+    assert denied.status_code == 400
+    revoke.assert_not_awaited()
+    password["new_password"] = "ValidTestPassword456"
+    ok = await client.put(f"/api/users/{guid}/password", headers=user_headers, json=password)
+    assert ok.status_code == 200
+    revoke.assert_awaited_once_with(test_user.guid)
+    await db_session.refresh(test_user)
+    for token in early:
+        assert await resolve_verified_user(jwt_handler.verify_token(token), db_session) is None
+    fresh = jwt_handler.create_access_token({"sub": guid})
+    assert (await resolve_verified_user(jwt_handler.verify_token(fresh), db_session)).guid == test_user.guid

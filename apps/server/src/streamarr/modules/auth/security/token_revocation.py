@@ -24,8 +24,8 @@ return 0
 """
 
 
-async def consume_refresh(user_guid, jti: str, iat: int | None) -> None:
-    if not jti or not isinstance(iat, int):
+async def consume_refresh(user_guid, jti: str, iat: int | float | None) -> None:
+    if not jti or type(iat) not in (int, float):
         raise HTTPException(401, "Invalid refresh token")
     try:
         redis = await get_redis()

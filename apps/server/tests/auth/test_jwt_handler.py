@@ -428,3 +428,15 @@ class TestPasswordHashing:
         hashed = jwt.get_password_hash("")
         assert jwt.verify_password("", hashed) is True
         assert jwt.verify_password("notempty", hashed) is False
+
+
+async def test_async_password_work_runs_outside_event_loop(monkeypatch):
+    import threading
+
+    from streamarr.modules.auth.security.jwt_handler import jwt_handler
+
+    loop_tid = threading.get_ident()
+    monkeypatch.setattr(jwt_handler, "get_password_hash", lambda _p: threading.get_ident())
+    monkeypatch.setattr(jwt_handler, "verify_password", lambda _p, _h: threading.get_ident())
+    assert await jwt_handler.hash_password_async("example") != loop_tid
+    assert await jwt_handler.verify_password_async("example", "stored") != loop_tid

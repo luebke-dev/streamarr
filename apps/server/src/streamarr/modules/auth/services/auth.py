@@ -306,7 +306,7 @@ class AuthService:
             # Spend the same hashing work as a real verify so the response time
             # doesn't distinguish unknown emails from registered ones, and use
             # the same generic error code.
-            jwt_handler.verify_password(password, _DUMMY_PASSWORD_HASH)
+            await jwt_handler.verify_password_async(password, _DUMMY_PASSWORD_HASH)
             logger.info("Local login failed (unknown email) email=%s ip=%s", email, client_ip or "-")
             raise ValueError("invalid_credentials")
 
@@ -314,11 +314,11 @@ class AuthService:
             # Account exists but is OIDC-only. Don't reveal that distinction:
             # equalize timing and return the same generic error as a bad
             # password / unknown email.
-            jwt_handler.verify_password(password, _DUMMY_PASSWORD_HASH)
+            await jwt_handler.verify_password_async(password, _DUMMY_PASSWORD_HASH)
             logger.info("Local login refused (no local password) user=%s", user.guid)
             raise ValueError("invalid_credentials")
 
-        if not jwt_handler.verify_password(password, user.hashed_password):
+        if not await jwt_handler.verify_password_async(password, user.hashed_password):
             logger.warning(
                 "Local login failed (bad password) user=%s ip=%s",
                 user.guid, client_ip or "-",
@@ -432,7 +432,7 @@ class AuthService:
         )
 
         if password and settings.oidc.local_auth_enabled:
-            new_user.hashed_password = jwt_handler.get_password_hash(password)
+            new_user.hashed_password = await jwt_handler.hash_password_async(password)
 
         self.db.add(new_user)
         try:
@@ -680,7 +680,7 @@ class AuthService:
             logger.warning("Password reset token has incomplete payload")
             raise ValueError("invalid_token_payload")
 
-        stmt = select(User).where(User.guid == uuid_mod.UUID(user_id))
+        stmt = select(User).where(User.guid == uuid_mod.UUID(user_id)).with_for_update().execution_options(populate_existing=True)
         result = await self.db.execute(stmt)
         user = result.scalar_one_or_none()
 
@@ -708,25 +708,9 @@ class AuthService:
             )
             raise ValueError("invalid_or_expired_token")
 
-        from streamarr.modules.auth.security.password import validate_password_strength
-        validate_password_strength(new_password)
+        from streamarr.modules.users.services.user import UserService
 
-        user.hashed_password = jwt_handler.get_password_hash(new_password)
-        # Instant revocation of every outstanding session: any access OR refresh
-        # token issued before now is rejected (see dependencies token_valid_after
-        # check), so a leaked token cannot survive the reset — not even for the
-        # short access-token window.
-        user.token_valid_after = datetime.now(UTC)
-        await self.db.commit()
-
-        # Also drop the refresh-token allowlist entries in Redis.
-        from streamarr.modules.auth.security.token_revocation import (
-            revoke_user_refresh_tokens,
-        )
-
-        await revoke_user_refresh_tokens(user.guid)
-
-        logger.info("Password reset completed for user %s (%s)", user.guid, user.email)
+        await UserService(self.db).change_password(user, new_password)
         return {"message": "Password has been reset successfully"}
 
     # ── OIDC User Management ─────────────────────────────────────────────

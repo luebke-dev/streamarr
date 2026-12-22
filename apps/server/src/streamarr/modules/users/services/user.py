@@ -6,11 +6,15 @@ Handles all user-related business logic and database operations.
 
 import logging
 import uuid
+from datetime import UTC, datetime
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.auth.security.password import validate_password_strength
+from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.users.models.user import User
@@ -32,9 +36,11 @@ class UserService:
         )
         return list(result.scalars().all())
 
-    async def get_by_guid(self, user_guid: uuid.UUID) -> User | None:
+    async def get_by_guid(self, user_guid: uuid.UUID, *, for_update: bool = False) -> User | None:
         """Fetch a single user by GUID, or None if not found."""
         stmt = select(User).where(User.guid == user_guid)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -43,7 +49,7 @@ class UserService:
         user_data = user_create.model_dump(exclude={"password"})
 
         if user_create.password:
-            user_data["hashed_password"] = jwt_handler.get_password_hash(
+            user_data["hashed_password"] = await jwt_handler.hash_password_async(
                 user_create.password
             )
 
@@ -54,11 +60,31 @@ class UserService:
         logger.info("Created user %s (%s)", db_user.guid, db_user.email)
         return db_user
 
+    async def _protect_last_admin(self, user: User) -> None:
+        """Serialize removals in a consistent order, including concurrent demotions."""
+        admins = (await self.db.execute(
+            select(User.guid, (User.hashed_password.is_not(None) | User.oidc_sub.is_not(None)))
+            .where(User.is_active, User.is_superuser)
+            .order_by(User.guid)
+            .with_for_update()
+        )).all()
+        if any(guid == user.guid for guid, _ in admins) and not any(
+            guid != user.guid and can_sign_in for guid, can_sign_in in admins
+        ):
+            raise HTTPException(409, "Keep at least one active administrator who can sign in")
+
     async def update_user(
         self, user: User, user_update: UserUpdate
     ) -> User:
         """Apply partial updates to an existing user model and persist."""
         update_data = user_update.model_dump(exclude_unset=True)
+        for flag in ("is_active", "is_superuser"):
+            if flag in update_data and update_data[flag] is None:
+                raise HTTPException(422, "Account flags must be booleans")
+        if update_data.get("is_active") is False or update_data.get("is_superuser") is False:
+            await self._protect_last_admin(user)
+        if update_data.get("is_active") is False:
+            user.token_valid_after = datetime.now(UTC)
 
         for field, value in update_data.items():
             if hasattr(user, field):
@@ -71,14 +97,17 @@ class UserService:
 
     async def delete_user(self, user: User) -> None:
         """Delete a user from the database."""
-        logger.info("Deleted user %s (%s)", user.guid, user.email)
+        await self._protect_last_admin(user)
         await self.db.delete(user)
         await self.db.commit()
 
     async def change_password(self, user: User, new_password: str) -> None:
-        """Hash and persist a new password for the given user."""
-        user.hashed_password = jwt_handler.get_password_hash(new_password)
+        """Apply the same policy and account-wide revocation to changes and resets."""
+        validate_password_strength(new_password)
+        user.hashed_password = await jwt_handler.hash_password_async(new_password)
+        user.token_valid_after = datetime.now(UTC)
         await self.db.commit()
+        await revoke_user_refresh_tokens(user.guid)
         logger.info("Changed password for user %s", user.guid)
 
     async def update_language_settings(

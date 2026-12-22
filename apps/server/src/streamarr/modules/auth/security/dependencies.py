@@ -268,10 +268,10 @@ async def get_pairing_session(
     user, claims = await _resolve_user_from_token(
         credentials.credentials, "access", session
     )
-    if not user or not claims or not isinstance(claims.get("iat"), int):
+    if not user or not claims or type(claims.get("iat")) not in (int, float):
         raise HTTPException(401, "Interactive sign-in required")
     await enforce_user_policy(user, session, request)
-    return user, claims["iat"], device_claims(claims)
+    return user, int(claims["iat"]), device_claims(claims)
 
 
 def device_claims(payload: dict) -> dict:

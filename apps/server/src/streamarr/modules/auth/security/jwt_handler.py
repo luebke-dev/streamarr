@@ -6,12 +6,17 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 from jose import JWTError, jwt
 
 from streamarr.core.config import settings
 from streamarr.modules.auth.security.password import password_service
 
 logger = logging.getLogger(__name__)
+
+
+# Limit password work independently of file serving and the event loop.
+_PASSWORD_WORK = anyio.CapacityLimiter(4)
 
 
 class JWTHandler:
@@ -36,7 +41,9 @@ class JWTHandler:
                 minutes=self.access_token_expire_minutes
             )
 
-        to_encode.update({"exp": expire, "iat": datetime.now(UTC), "type": "access"})
+        to_encode.update(
+            {"exp": expire, "iat": datetime.now(UTC).timestamp(), "type": "access"}
+        )
 
         encoded_jwt = jwt.encode(to_encode, self.secret_key, algorithm=self.algorithm)
         return encoded_jwt
@@ -49,7 +56,7 @@ class JWTHandler:
         to_encode.update(
             {
                 "exp": expire,
-                "iat": datetime.now(UTC),
+                "iat": datetime.now(UTC).timestamp(),
                 "type": "refresh",
                 "jti": str(uuid.uuid4()),
             }
@@ -84,6 +91,16 @@ class JWTHandler:
             return payload
         except JWTError:
             return None
+
+    async def verify_password_async(self, password: str, stored_hash: str) -> bool:
+        return await anyio.to_thread.run_sync(
+            self.verify_password, password, stored_hash, limiter=_PASSWORD_WORK
+        )
+
+    async def hash_password_async(self, password: str) -> str:
+        return await anyio.to_thread.run_sync(
+            self.get_password_hash, password, limiter=_PASSWORD_WORK
+        )
 
     def verify_password(self, plain_password: str, hashed_password: str) -> bool:
         """Verify a password against its hash. Delegates to PasswordService."""

@@ -1,5 +1,4 @@
 import json
-import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -26,19 +25,9 @@ class UserCreate(UserBase):
         if v is None:
             return v
 
-        from streamarr.core.config import settings
+        from streamarr.modules.auth.security.password import validate_password_strength
 
-        if len(v) < settings.oidc.min_password_length:
-            raise ValueError(
-                f"Password must be at least {settings.oidc.min_password_length} characters long"
-            )
-
-        if settings.oidc.require_password_complexity:
-            if not re.match(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)", v):
-                raise ValueError(
-                    "Password must contain at least one lowercase letter, one uppercase letter, and one digit"
-                )
-
+        validate_password_strength(v)
         return v
 
 

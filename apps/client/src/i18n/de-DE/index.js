@@ -1671,7 +1671,7 @@ export default {
 
     // Messages
     profileUpdated: 'Profil erfolgreich aktualisiert',
-    passwordChanged: 'Passwort erfolgreich geändert',
+    passwordChanged: 'Passwort geändert. Bitte melde dich erneut an.',
     accountDeleted: 'Konto wurde erfolgreich gelöscht',
     languageChanged: 'Sprache erfolgreich geändert',
 

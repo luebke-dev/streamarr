@@ -84,7 +84,7 @@ class InstallationService:
         validate_password_strength(password)
 
         # Create the first admin user
-        hashed_password = jwt_handler.get_password_hash(password)
+        hashed_password = await jwt_handler.hash_password_async(password)
 
         admin_user = User(
             email=email,
