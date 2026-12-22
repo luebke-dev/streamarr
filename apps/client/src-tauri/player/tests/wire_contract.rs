@@ -676,7 +676,8 @@ fn the_progress_report_fields_match_the_server() {
 /// the next launch.
 #[test]
 fn the_stored_track_preferences_match_the_server() {
-    let Some(source) = read("apps/server/src/streamarr/modules/users/routes/user_data.py") else {
+    let Some(source) = read("apps/server/src/streamarr/modules/users/services/media_state.py")
+    else {
         return;
     };
     for field in [

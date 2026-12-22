@@ -824,6 +824,10 @@ class WebSocketManager:
             return self._message_payload(payload)
         if command == "browse":
             return self._browse_payload(payload)
+        return self._transport_payload(command, payload)
+
+    @staticmethod
+    def _transport_payload(command: str, payload: dict[str, Any]) -> dict[str, Any]:
         if command in {"seek", "volume"}:
             key = "position" if command == "seek" else "level"
             value = payload.get(key)

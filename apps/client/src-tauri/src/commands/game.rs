@@ -1242,11 +1242,11 @@ mod reconnect_tests {
         dead.on_message(&ServerMessage::ContainerDied { exit_code: Some(1) });
 
         assert!(matches!(
-            policy.decide(&live, 1, true),
+            policy.decide(&live.state, 1, true),
             ReconnectDecision::Retry { .. }
         ));
         assert!(matches!(
-            policy.decide(&dead, 1, true),
+            policy.decide(&dead.state, 1, true),
             ReconnectDecision::GiveUp(_)
         ));
     }
