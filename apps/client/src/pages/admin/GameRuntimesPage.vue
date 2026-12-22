@@ -145,6 +145,7 @@
           <q-card-section class="q-gutter-md">
             <q-input
               v-model.trim="form.name"
+              maxlength="64"
               dense
               outlined
               dark
@@ -155,6 +156,7 @@
             />
             <q-input
               v-model.trim="form.kind"
+              maxlength="32"
               dense
               outlined
               dark
@@ -559,6 +561,13 @@ onMounted(load)
   container-type: inline-size;
   overflow: hidden;
 }
+.profiles :deep(tbody td:not(.profile-actions)) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.profiles :deep(.profile-actions) {
+  white-space: nowrap;
+}
 .compact-label {
   display: none;
 }
@@ -580,7 +589,7 @@ onMounted(load)
   .profiles :deep(tbody tr) {
     height: auto;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(104px, 0.6fr);
     gap: 8px;
     align-items: center;
     padding: 12px;
@@ -590,15 +599,10 @@ onMounted(load)
     height: auto;
     padding: 0;
     border: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
     text-align: left;
   }
   .profiles :deep(.profile-image) {
     grid-column: 1 / -1;
-  }
-  .profiles :deep(.profile-actions) {
-    white-space: nowrap;
   }
   .compact-label {
     display: block;

@@ -94,14 +94,26 @@ async function checkRuntimeConfiguration(page) {
   requests.length = 0
   await page.goto(base + '/admin/game-profiles')
   const viewport = page.viewportSize()
-  await page.setViewportSize({ width: 320, height: 720 })
   try {
     const table = page.locator('.profiles .q-table__middle')
     const actions = table.locator('.profile-actions').first()
     await actions.waitFor()
-    assert.equal(await actions.locator('button').count(), 3)
-    assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
-    assert.ok(await actions.evaluate(el => el.getBoundingClientRect().right <= innerWidth))
+    // Exercise the longest supported labels without changing a real profile.
+    await table.locator('tbody tr').first().evaluate(row => {
+      row.querySelector('td .text-weight-medium').textContent = 'W'.repeat(64)
+      row.querySelector('.runtime-image').textContent = 'x'.repeat(255)
+    })
+    for (const width of [320, 1371, 1440]) {
+      await page.setViewportSize({ width, height: 720 })
+      // Quasar opens or closes the drawer when crossing the desktop breakpoint.
+      await page.waitForFunction(expected => {
+        const table = document.querySelector('.profiles .q-table__middle')
+        return innerWidth === expected && table?.clientWidth > 0 &&
+          table.scrollWidth <= table.clientWidth + 1 &&
+          table.querySelector('.profile-actions')?.getBoundingClientRect().right <= innerWidth
+      }, width)
+      assert.equal(await actions.locator('button').count(), 3)
+    }
     assert.ok(requests.includes('/api/game-runtimes'))
     assert.ok(!requests.includes('/api/computing/hosts'))
     assert.ok(!requests.includes('/api/game-runtimes/inventory'))
