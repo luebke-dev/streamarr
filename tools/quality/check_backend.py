@@ -15,11 +15,12 @@ SERVER = Path(__file__).resolve().parents[2] / "apps/server"
 
 def diagnostics(tool: str, folder: Path) -> Counter[tuple[str, str, str]]:
     args = {
-        "mypy": ["-O", "json", "src"],
+        "mypy": ["--no-error-summary", "-O", "json", "src"],
         "ruff": ["check", "--output-format=json", "tests", "migrations"],
     }
     result = subprocess.run(
         [sys.executable, "-m", tool, *args[tool]],
+        check=False,
         cwd=folder,
         stdout=subprocess.PIPE,
         text=True,
@@ -27,7 +28,7 @@ def diagnostics(tool: str, folder: Path) -> Counter[tuple[str, str, str]]:
     if result.returncode not in (0, 1):
         result.check_returncode()
     rows = (
-        (json.loads(line) for line in result.stdout.splitlines())
+        (json.loads(line) for line in result.stdout.splitlines() if line.strip())
         if tool == "mypy"
         else json.loads(result.stdout)
     )

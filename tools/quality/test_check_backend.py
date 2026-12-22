@@ -39,6 +39,11 @@ class BackendDiagnosticsTest(unittest.TestCase):
                 self.assertEqual(check(base, head), success)
 
     @patch("subprocess.run")
+    def test_clean_mypy_can_emit_a_blank_line(self, run):
+        run.return_value = subprocess.CompletedProcess("mypy", 0, "\n")
+        self.assertFalse(diagnostics("mypy", Path("/a")))
+
+    @patch("subprocess.run")
     def test_notes_are_not_errors(self, run):
         note = {"severity": "note"}
         error = {
