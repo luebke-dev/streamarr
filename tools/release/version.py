@@ -4,6 +4,7 @@
 Usage:
     tools/release/version.py show          # print the product version
     tools/release/version.py check         # exit 1 if any manifest disagrees
+    tools/release/version.py notes         # render this version's GitHub release notes
     tools/release/version.py next beta|stable|patch  # prepare a release locally
     tools/release/version.py set 2026.12.0-beta.1  # write the version everywhere
 """
@@ -122,7 +123,9 @@ def _read_json_version(path: Path) -> str | None:
 
 
 def _package_section(text: str) -> str | None:
-    match = re.search(r"^\[package\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    match = re.search(
+        r"^\[package\]\s*$(.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL
+    )
     return match.group(1) if match else None
 
 
@@ -130,14 +133,16 @@ def _read_toml_version(path: Path) -> str | None:
     if not path.exists():
         return None
     text = path.read_text(encoding="utf-8")
-    section = re.search(r"^\[project\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    section = re.search(
+        r"^\[project\]\s*$(.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL
+    )
     if section:
-        match = re.search(r'^version\s*=\s*"([^"]+)"', section.group(1), re.M)
+        match = re.search(r'^version\s*=\s*"([^"]+)"', section.group(1), re.MULTILINE)
         if match:
             return match.group(1)
     package = _package_section(text)
     if package:
-        match = re.search(r'^version\s*=\s*"([^"]+)"', package, re.M)
+        match = re.search(r'^version\s*=\s*"([^"]+)"', package, re.MULTILINE)
         if match:
             return match.group(1)
     return None
@@ -170,7 +175,7 @@ def _write_toml_version(path: Path, version: str) -> None:
         lambda m: f"{m.group(1)}{version}{m.group(3)}",
         text,
         count=1,
-        flags=re.M,
+        flags=re.MULTILINE,
     )
     if count != 1:
         sys.exit(f"no version line found in {path.relative_to(ROOT)}")
@@ -183,7 +188,7 @@ def _all_versions() -> dict[str, str | None]:
         found[str(path.relative_to(ROOT))] = _read_json_version(path)
     for path in TOML_TARGETS:
         found[str(path.relative_to(ROOT))] = _read_toml_version(path)
-    match = re.search(r'^appVersion: "([^"]+)"', CHART.read_text(), re.M)
+    match = re.search(r'^appVersion: "([^"]+)"', CHART.read_text(), re.MULTILINE)
     found["Helm appVersion"] = match[1] if match else None
     return found
 
@@ -191,6 +196,24 @@ def _all_versions() -> dict[str, str | None]:
 def cmd_show() -> int:
     print(read_version())
     return 0
+
+
+def release_notes(version: str, changelog: str) -> str:
+    """Include the operator steps even when changes landed directly on main."""
+    parse(version)
+    entries = []
+    for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
+        heading, _, body = section.partition("\n")
+        if heading.split(" ", 1)[0] == f"[{version}]":
+            entries.append(body.strip())
+    if len(entries) != 1 or "### Upgrade notes" not in entries[0].splitlines():
+        raise ValueError(
+            f"Expected one changelog entry with upgrade notes for {version}"
+        )
+    base = f"https://github.com/luebke-dev/streamarr/blob/v{version}/"
+    return re.sub(
+        r"\]\((?=(?:docs|apps|deployment|services)/)", f"]({base}", entries[0]
+    )
 
 
 def cmd_check() -> int:
@@ -243,7 +266,7 @@ def cmd_set(new_version: str) -> int:
             r"^appVersion: .*$",
             f'appVersion: "{new_version}"',
             CHART.read_text(),
-            flags=re.M,
+            flags=re.MULTILINE,
         )
     )
     VERSION_FILE.write_text(f"{new_version}\n", encoding="utf-8")
@@ -277,6 +300,9 @@ def main(argv: list[str]) -> int:
         return 0
     if command == "show":
         return cmd_show()
+    if command == "notes":
+        print(release_notes(read_version(), (ROOT / "CHANGELOG.md").read_text()))
+        return 0
     if command == "check":
         return cmd_check()
     if command == "next" and len(argv) == 3:

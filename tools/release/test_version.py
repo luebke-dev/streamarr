@@ -13,6 +13,30 @@ from . import version
 
 
 class CalendarTests(unittest.TestCase):
+    def test_release_notes_use_exact_tag_and_keep_upgrade_steps(self):
+        body = (
+            "### Upgrade notes\n\n[Steps](docs/setup.md#backup)\n\n"
+            "### Added\n\n[Guide](https://example.org/)\n"
+        )
+        entry = "## [2026.12.0-beta.3] - 2026-12-23\n\n" + body
+        log = (
+            "## [Unreleased]\nNew work\n\n" + entry + "\n## [2026.12.0-beta.2]\nOlder\n"
+        )
+        self.assertEqual(
+            version.release_notes("2026.12.0-beta.3", log),
+            body.strip().replace(
+                "(docs/",
+                "(https://github.com/luebke-dev/streamarr/blob/v2026.12.0-beta.3/docs/",
+            ),
+        )
+        for invalid in (
+            entry + entry,
+            entry.replace("Upgrade notes", "Changes"),
+            entry.replace("beta.3", "beta.30"),
+        ):
+            with self.assertRaises(ValueError):
+                version.release_notes("2026.12.0-beta.3", invalid)
+
     def test_calendar_and_canonical_spelling(self):
         for value in (
             "2026.0.0",
@@ -96,14 +120,14 @@ class CalendarTests(unittest.TestCase):
                 )
             self.assertNotEqual(
                 subprocess.run(
-                    [*command, "check", "v2027.2.0"], capture_output=True
+                    [*command, "check", "v2027.2.0"], check=False, capture_output=True
                 ).returncode,
                 0,
             )
             (root / "apps/server/uv.lock").write_text("")
             self.assertNotEqual(
                 subprocess.run(
-                    [*command, "check"], env=env, capture_output=True
+                    [*command, "check"], env=env, check=False, capture_output=True
                 ).returncode,
                 0,
             )

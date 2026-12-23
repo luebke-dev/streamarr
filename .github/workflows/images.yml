@@ -94,6 +94,9 @@ jobs:
       - name: Check version, tag and release rules
         run: |
           python3 tools/release/version.py check
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 tools/release/version.py notes > /dev/null
+          fi
           python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Every Compose build target resolves to an existing Containerfile
         run: |
@@ -458,10 +461,14 @@ jobs:
           elif [[ " $TAGS " == *" stable "* ]]; then
             flags=(--latest)
           fi
-          notes="Compose and runner files pin the signed manifests of ${GITHUB_REF_NAME#v}. Leave IMAGE_TAG unset to use them."
+          python3 tools/release/version.py notes > release-notes.md
           bash deployment/streamarr.sh --bundle "$PWD" >signed/streamarr.sh
           bash -n signed/streamarr.sh
-          (cd signed && sha256sum * >SHA256SUMS)
+          cp compose.yaml streamarr.env.example runner.yaml deployment/docker/{gaming.yaml,runner-gaming.yaml} signed/
+          (cd signed && sha256sum * > SHA256SUMS)
+          cosign sign-blob --yes --bundle signed/SHA256SUMS.sigstore.json signed/SHA256SUMS
+          cosign verify-blob --bundle signed/SHA256SUMS.sigstore.json \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/images.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com signed/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example runner.yaml deployment/docker/{gaming.yaml,runner-gaming.yaml} signed/*
+            --title "Streamarr ${GITHUB_REF_NAME#v}" --notes-file release-notes.md "${flags[@]}" signed/*
