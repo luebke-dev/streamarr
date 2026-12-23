@@ -28,6 +28,32 @@ from streamarr.modules.media.models.media import MediaFile
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROFILE_NAME = "steam"
+_SEEDED_RETRO_IMAGE = "ghcr.io/luebke-dev/streamarr-retro:latest"
+
+
+def effective_image(profile: ContainerProfile) -> str:
+    """Follow the installation's release only while the original builtin is untouched."""
+    if (
+        profile.docker_image == _SEEDED_RETRO_IMAGE
+        and profile.name == "retro"
+        and profile.is_builtin
+    ):
+        return (
+            os.environ.get("STREAMARR_RETRO_IMAGE", "").strip() or profile.docker_image
+        )
+    return profile.docker_image
+
+
+def valid_image_reference(image: str) -> bool:
+    """Use the same reference rules when editing a profile and launching a game."""
+    return (
+        0 < len(image) <= 255
+        and not image.startswith(("-", "/", ":"))
+        and not image.endswith("/")
+        and "//" not in image
+        and ".." not in image
+        and all(ch.isascii() and (ch.isalnum() or ch in "._-/:@") for ch in image)
+    )
 
 
 # ── CRUD ────────────────────────────────────────────────────────────────────
@@ -657,7 +683,7 @@ async def resolve_launch_config(
                 derived_mounts.append(bios_mount)
 
     return {
-        "docker_image": per_game_image or profile.docker_image,
+        "docker_image": per_game_image or effective_image(profile),
         "runtime_profile": profile.runtime_profile,
         "app_env": _apply_app_ref(
             {**profile_env, **derived_env, **per_game_env}, app_ref

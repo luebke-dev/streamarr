@@ -29,6 +29,7 @@ for gaming in false true; do
   grep -Fq 'resources: ["jobs"]' <<<"$manifest"
   grep -Fq 'policyTypes: [Ingress, Egress]' <<<"$manifest"
   grep -q 'path: /ready' <<<"$manifest"
+  grep -Eq 'value: "ghcr.io/luebke-dev/streamarr-retro:sha-[a-f0-9]{40}@sha256:[a-f0-9]{64}"' <<<"$manifest"
   if grep -Fq '/var/run/docker.sock' <<<"$manifest"; then
     echo "Unexpected host daemon access in Helm" >&2
     exit 1

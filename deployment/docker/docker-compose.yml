@@ -20,6 +20,7 @@ x-app: &app
     APP_URL: ${APP_URL:-http://localhost:${FRONTEND_PORT:-3000}}
     STREAMARR_MEDIA_PROXY: nginx
     STREAMARR_COMPOSE: "true"
+    STREAMARR_RETRO_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-retro:${IMAGE_TAG:-sha-7257270b3bf22619f13964d7a331ba2ca480a928@sha256:ea04532508c55251af4a8086519f84e27935077cdb3f74eb5ab81cf95091af37}
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
     STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
     LIGHTRAYS_URL: http://lightrays:8009

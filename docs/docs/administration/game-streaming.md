@@ -68,6 +68,8 @@ If a game starts but you receive no video, check the [UDP port table](../getting
 
 The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/retroarch). Supply your own game files and any required firmware.
 
+Compose and Helm select the RetroArch image shipped with your Streamarr version. Check the image under **Administration → Game profiles**. Editing other settings keeps the profile on the installation's release channel. A custom image on the profile or a specific game takes precedence.
+
 ## Library layout
 
 Organize ROMs into system directories under the mounted Games library. Streamarr uses unambiguous file extensions directly. For shared extensions such as `.bin`, the nearest recognized system directory helps select the core.

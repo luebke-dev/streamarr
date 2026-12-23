@@ -2,6 +2,8 @@
 
 The [RetroArch runtime](../../docs/docs/administration/game-streaming.md#retroarch) starts one game per container. Streamarr resolves a core and a ROM and launches them directly in kiosk mode. RetroArch quits when you close the game. Like [the Wine image](../wine), it runs through gamescope on a nested Wayland display.
 
+Compose and Helm pin the bundled RetroArch image with the other Streamarr services. For a local build, select your own image in the game profile. The example tag below is local and can differ from the tags published during the beta.
+
 ## Launch contract
 
 [Lightrays](../../services/lightrays) supplies the following values and devices.

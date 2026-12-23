@@ -68,6 +68,8 @@ the matching Compose file, installation tools and signed clients.
 
 ### Changed
 
+- Compose and Helm select the matching RetroArch image for the built-in
+  profile. Custom images keep their existing settings.
 - Music searches use each indexer's artist and album fields when available.
   Text search covers indexers without those fields and missing results.
   Completed albums can satisfy a request for a single track.

@@ -28,6 +28,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.gaming.services import container_profiles as cp
+from streamarr.modules.gaming.routes import game_runtimes as runtime_api
 
 RETRO_IMAGE = "ghcr.io/luebke-dev/streamarr-retro:latest"
 
@@ -42,6 +43,7 @@ async def retro_profile(db_session: AsyncSession) -> ContainerProfile:
         docker_image=RETRO_IMAGE,
         runtime_profile="gow-app",
         env={"RETRO_ROM": "{app_ref}", "RETRO_SYSTEM_DIR": "/system"},
+        is_builtin=True,
         state_scope="game",
     )
 
@@ -71,9 +73,37 @@ async def _game_with_rom(db: AsyncSession, rom_path: str) -> MediaItem:
 
 
 def _mount_for(cfg: dict, container_dir: str) -> dict | None:
-    return next(
-        (m for m in cfg["app_mounts"] if m["container"] == container_dir), None
-    )
+    return next((m for m in cfg["app_mounts"] if m["container"] == container_dir), None)
+
+
+@pytest.mark.asyncio
+async def test_builtin_tracks_the_release_until_an_admin_changes_the_image(
+    db_session, retro_profile, monkeypatch
+):
+    pinned = f"registry.example.org:5000/streamarr-retro:beta@sha256:{'a' * 64}"
+    monkeypatch.setenv("STREAMARR_RETRO_IMAGE", pinned)
+    game = await _game_with_rom(db_session, "/library/games/roms/nes/Game.nes")
+    assert (await cp.resolve_launch_config(db_session, game))["docker_image"] == pinned
+
+    async def save(image):
+        body = runtime_api.RuntimeUpdateRequest(docker_image=image)
+        return await runtime_api.update_runtime(
+            retro_profile.guid, body, db_session, None
+        )
+
+    assert (await save(pinned)).docker_image == pinned
+    assert retro_profile.docker_image == RETRO_IMAGE
+    monkeypatch.setenv("STREAMARR_RETRO_IMAGE", "registry.example.org/retro:next")
+    assert cp.effective_image(retro_profile) == "registry.example.org/retro:next"
+    custom = "registry.example.org/retro:custom"
+    assert (await save(custom)).docker_image == custom
+    assert (await cp.resolve_launch_config(db_session, game))["docker_image"] == custom
+
+
+def test_a_custom_profile_keeps_its_own_image(monkeypatch):
+    monkeypatch.setenv("STREAMARR_RETRO_IMAGE", "registry.example.org/retro:beta")
+    profile = SimpleNamespace(name="retro", is_builtin=False, docker_image=RETRO_IMAGE)
+    assert cp.effective_image(profile) == RETRO_IMAGE
 
 
 class TestCoreIsPinned:

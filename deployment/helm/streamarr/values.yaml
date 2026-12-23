@@ -231,6 +231,9 @@ frontend:
 ## ---------------------------------------------------------------------------
 lightrays:
   gaming: false
+  retroImage:
+    repository: streamarr-retro
+    tag: "sha-7257270b3bf22619f13964d7a331ba2ca480a928@sha256:ea04532508c55251af4a8086519f84e27935077cdb3f74eb5ab81cf95091af37"
   extraEnv: []
   image:
     repository: streamarr-lightrays

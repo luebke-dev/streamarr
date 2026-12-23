@@ -79,7 +79,7 @@ def _serialize(profile: Any) -> RuntimeResponse:
         guid=profile.guid,
         name=profile.name,
         kind=profile.kind,
-        docker_image=profile.docker_image,
+        docker_image=profiles.effective_image(profile),
         runtime_profile=profile.runtime_profile,
         state_scope=getattr(profile, "state_scope", "game") or "game",
         env=dict(profile.env or {}),
@@ -90,19 +90,11 @@ def _serialize(profile: Any) -> RuntimeResponse:
 
 
 def _validate_docker_image(value: str) -> str:
-    """Validate a Docker image reference (mirrors the launch-time check)."""
+    """Require a non-empty image when saving a profile."""
     image = str(value).strip()
     if not image:
         raise HTTPException(status_code=400, detail="Docker image is required")
-    allowed = set("._-/:@")
-    if (
-        len(image) > 255
-        or image.startswith(("-", "/", ":"))
-        or image.endswith("/")
-        or "//" in image
-        or ".." in image
-        or not all(ch.isascii() and (ch.isalnum() or ch in allowed) for ch in image)
-    ):
+    if not profiles.valid_image_reference(image):
         raise HTTPException(status_code=400, detail="Invalid Docker image reference")
     return image
 
@@ -359,7 +351,10 @@ async def update_runtime(
     if body.kind is not None:
         fields["kind"] = body.kind.strip()
     if body.docker_image is not None:
-        fields["docker_image"] = _validate_docker_image(body.docker_image)
+        image = _validate_docker_image(body.docker_image)
+        # Saving unrelated settings must not freeze the builtin on today's digest.
+        if image != profiles.effective_image(profile):
+            fields["docker_image"] = image
     if body.runtime_profile is not None:
         fields["runtime_profile"] = _validate_runtime_profile(body.runtime_profile)
     if body.state_scope is not None:

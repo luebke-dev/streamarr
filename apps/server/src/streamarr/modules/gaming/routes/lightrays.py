@@ -32,6 +32,7 @@ from streamarr.modules.gaming.services.container_profiles import (
     available_platforms,
     compute_app_id,
     resolve_launch_config,
+    valid_image_reference,
 )
 from streamarr.modules.gaming.services.game_push import (
     INACTIVITY_KEY as _INACTIVITY_KEY,
@@ -161,15 +162,7 @@ def _validate_lightrays_docker_image(value: Any) -> str | None:
     image = str(value).strip()
     if not image:
         return None
-    allowed = set("._-/:@")
-    if (
-        len(image) > 255
-        or image.startswith(("-", "/", ":"))
-        or image.endswith("/")
-        or "//" in image
-        or ".." in image
-        or not all(ch.isascii() and (ch.isalnum() or ch in allowed) for ch in image)
-    ):
+    if not valid_image_reference(image):
         raise HTTPException(status_code=400, detail="Invalid Lightrays Docker image")
     return image
 

@@ -96,7 +96,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(call.args[0][:2], ["cosign", "verify"])
 
     def test_release_bundles_pin_all_app_images_and_allow_an_explicit_override(self):
-        for name, count in (("docker-compose.yml", 5), ("runner.yaml", 1)):
+        for name, count in (("docker-compose.yml", 6), ("runner.yaml", 1)):
             with self.subTest(file=name):
                 template = (images.DEPLOY / name).read_text()
                 pins = {key: "2026.1.0@" + DIGEST for key in images.IMAGES}
@@ -105,6 +105,11 @@ class ManifestTests(unittest.TestCase):
                     result.count("${IMAGE_TAG:-2026.1.0@" + DIGEST + "}"), count
                 )
                 self.assertEqual(images.pin_compose(result, pins), result)
+                if name == "docker-compose.yml":
+                    self.assertIn(
+                        "/streamarr-retro:${IMAGE_TAG:-2026.1.0@" + DIGEST + "}",
+                        result,
+                    )
 
     def test_promotion_uses_manifest_digest_and_checks_registry_result(self):
         target = "ghcr.io/example/streamarr-backend@" + DIGEST

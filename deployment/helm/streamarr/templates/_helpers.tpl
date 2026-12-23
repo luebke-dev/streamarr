@@ -202,6 +202,8 @@ Pulls passwords from the Secret produced by secrets.yaml.
   value: {{ .Values.elasticsearch.service.port | quote }}
 - name: LIGHTRAYS_URL
   value: "http://{{ include "streamarr.lightraysHost" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:{{ .Values.lightrays.service.apiPort }}"
+- name: STREAMARR_RETRO_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.lightrays.retroImage) | quote }}
 - name: LIGHTRAYS_PUBLIC_URL
   value: {{ .Values.lightrays.publicUrl | quote }}
 - name: LIGHTRAYS_DEFAULT_RUNTIME_PROFILE

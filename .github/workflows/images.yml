@@ -15,10 +15,8 @@ name: Build and publish images
 #   for migrate/worker/scheduler, which are that Containerfile with a different
 #   command.
 #
-#   retro: pushed as well. It is not in the prod Compose file, but the `retro`
-#   container profile is seeded into the database by migration ctnprof004 and
-#   names ghcr.io/luebke-dev/streamarr-retro, so a deployment that never built
-#   it locally has a profile pointing at nothing.
+#   retro: Compose and Helm pass the selected image to the backend for
+#   the builtin profile. Lightrays pulls it at the first launch.
 #
 #   wine: build-on-demand only, and never pushed. images/wine/README.md
 #   states it explicitly ("Do not push ... is never pulled"); its ghcr.io tag
