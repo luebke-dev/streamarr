@@ -187,7 +187,37 @@ async function checkMobileHistory(page) {
   }
 }
 
-async function checkFirstPlayback(page) {
+async function checkRemotePlayback(page, email, password, title) {
+  // A second context must sign in as a separate device with its own socket.
+  const phone = await page.context().browser().newPage({
+    locale: 'en-US', viewport: { width: 412, height: 906 },
+  })
+  try {
+    await phone.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
+    await phone.goto(base)
+    await phone.locator('input[type=email]').fill(email)
+    await phone.locator('input[type=password]').fill(password)
+    await phone.locator('button[type=submit]').first().click()
+    const [discovery] = await Promise.all([
+      phone.waitForResponse(r => new URL(r.url()).pathname === '/api/cast/discover'),
+      phone.getByRole('button', { name: /^(Remote Control|Fernsteuerung)$/i }).click(),
+    ])
+    assert.equal(discovery.status(), 200)
+    await phone.locator('.q-menu .q-item').filter({ hasText: title }).click()
+    const mini = phone.locator('.audio-player .mini')
+    await mini.getByRole('button', { name: /^(Pause|Pausieren)$/ }).click()
+    await page.waitForFunction(() => document.querySelector('.player-wrapper video')?.paused)
+    const time = await page.locator('.player-wrapper video').evaluate(v => v.currentTime)
+    await mini.getByRole('button', { name: /^(Play|Abspielen)$/ }).click()
+    await page.waitForFunction(before => {
+      const video = document.querySelector('.player-wrapper video')
+      return video && !video.paused && video.currentTime > before + 0.25
+    }, time)
+    console.log('Second device paused and resumed playback in the original player')
+  } finally { await phone.close() }
+}
+
+async function checkFirstPlayback(page, email, password) {
   const scan = page.url()
   const open = async (title) => {
     await page.locator('.scan-panel a[href^="/media/"]').filter({ hasText: title }).click({ timeout: 60000 })
@@ -227,6 +257,7 @@ async function checkFirstPlayback(page) {
     assert.ok(position > 0)
     await play.click()
     await playing(position + 0.25)
+    await checkRemotePlayback(page, email, password, 'Motion Study')
   } catch (error) {
     // Keep signed media URLs out of public CI logs.
     console.error('First playback state', await video.evaluateAll(elements => elements.map(v => ({
@@ -334,7 +365,7 @@ async function main() {
     await page.getByRole('button',{name:/Scan starten|start scan/i}).click()
     assert.ok((await queued).ok())
     await page.waitForURL(url => url.pathname.startsWith('/admin/tasks/scan/'))
-    if (process.env.CHECK_FIRST_PLAYBACK) await checkFirstPlayback(page)
+    if (process.env.CHECK_FIRST_PLAYBACK) await checkFirstPlayback(page, email, password)
     if (process.env.CHECK_EMPTY_SCAN) await checkEmptyScan(page, folder)
     await page.getByRole('link',{name:/Zur Startseite|Go to home/i}).click()
     await page.waitForURL(base+'/')
