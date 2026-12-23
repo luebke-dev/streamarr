@@ -75,6 +75,11 @@ const api = axios.create({
     'X-Client-Platform': isNative ? 'native' : 'web',
   },
   ...(isNative || usesShellTransport ? { adapter: 'fetch' } : {}),
+  // CapacitorHttp reads init.body or Request.body. On older WebViews the
+  // latter is missing, so let Axios pass the URL and init to fetch directly.
+  ...(isNative && !('body' in (globalThis.Request?.prototype ?? {}))
+    ? { env: { Request: null } }
+    : {}),
 })
 
 // The default instance matters too, and this is not cosmetic: the login page calls

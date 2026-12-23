@@ -175,10 +175,18 @@ import { isServerAddress } from 'src/utils/serverAddress'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
 import PairingCode from 'src/components/PairingCode.vue'
-import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
 import FormBanner from 'src/components/FormBanner.vue'
 import StreamarrBrand from 'src/components/StreamarrBrand.vue'
+
+// Axios errors include the posted credentials. Only use the HTTP status
+// here. The auth store already records the status for failed sign-ins.
+const loginErrors = {
+  401: 'auth.invalidCredentials',
+  403: 'auth.verifyBeforeLogin',
+  429: 'auth.loginRateLimited',
+  501: 'auth.localLoginDisabled',
+}
 
 export default defineComponent({
   name: 'LoginPage',
@@ -222,23 +230,34 @@ export default defineComponent({
       return isServerAddress(value, { requireHttps: isNativePlatform() || isDesktopApp() })
     }
 
+    const prepareLoginServer = async () => {
+      if (!isValidUrl(serverUrl.value)) {
+        error.value = t('auth.serverAddressInvalid')
+        return false
+      }
+      if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
+      lockServerUrl(serverUrl.value)
+      return true
+    }
+
     const handleLocalLogin = async () => {
       try {
         showQr.value = false
         loading.value = true
         error.value = ''
 
-        if (!isValidUrl(serverUrl.value)) throw new Error(t('auth.serverAddressInvalid'))
-        if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
-        lockServerUrl(serverUrl.value)
+        if (!(await prepareLoginServer())) return
 
         await authStore.localLogin(email.value, password.value)
 
         const redirect = sanitizeRedirect(route.query.redirect)
         router.push(redirect)
       } catch (err) {
-        logger.error('Local login error:', err)
-        error.value = err.response?.data?.detail || err.message || t('auth.loginFailed')
+        error.value = t(
+          !err.response && (err.request || err.code === 'ERR_NETWORK')
+            ? 'auth.loginOffline'
+            : loginErrors[err.response?.status] || 'auth.loginFailed',
+        )
       } finally {
         loading.value = false
       }
@@ -250,15 +269,10 @@ export default defineComponent({
         oidcLoading.value = true
         error.value = ''
 
-        if (isDesktopApp() || isNativePlatform()) {
-          if (!isValidUrl(serverUrl.value)) throw new Error(t('auth.serverAddressInvalid'))
-          if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
-          lockServerUrl(serverUrl.value)
-        }
+        if ((isDesktopApp() || isNativePlatform()) && !(await prepareLoginServer())) return
         await authStore.login(route.query.redirect || '/')
-      } catch (err) {
-        logger.error('OIDC login error:', err)
-        error.value = err.message || t('auth.oidcLoginFailed')
+      } catch {
+        error.value = t('auth.oidcLoginFailed')
       } finally {
         oidcLoading.value = false
       }

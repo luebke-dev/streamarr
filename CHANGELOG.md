@@ -84,6 +84,8 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- Android devices with older WebViews send the complete sign-in form and other
+  requests through the native HTTPS client.
 - Resuming a movie or episode in a browser starts at the saved position even
   when the server has already prepared several more video segments.
 - In **Books**, use **Listen** for audiobooks and **Read** for ebooks.

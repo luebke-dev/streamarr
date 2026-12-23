@@ -1894,6 +1894,10 @@ export default {
 
     // Error messages
     loginFailed: 'Login failed',
+    verifyBeforeLogin: 'Check your inbox and verify your email address before signing in.',
+    loginRateLimited: 'Too many sign-in attempts. Wait a moment and try again.',
+    localLoginDisabled: 'Password sign-in is disabled on this server.',
+    loginOffline: 'Unable to reach the server. Check the address and your connection.',
     oidcLoginFailed: 'OIDC login failed',
     unknownError: 'Unknown error',
 

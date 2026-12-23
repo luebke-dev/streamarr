@@ -1804,6 +1804,11 @@ export default {
 
     // Error messages
     loginFailed: 'Anmeldung fehlgeschlagen',
+    verifyBeforeLogin:
+      'Bestätige vor der Anmeldung deine E-Mail-Adresse. Prüfe deinen Posteingang.',
+    loginRateLimited: 'Zu viele Anmeldeversuche. Bitte warte kurz und versuche es erneut.',
+    localLoginDisabled: 'Auf diesem Server ist die Anmeldung mit Passwort deaktiviert.',
+    loginOffline: 'Server nicht erreichbar. Prüfe die Adresse und deine Verbindung.',
     oidcLoginFailed: 'OIDC-Anmeldung fehlgeschlagen',
     unknownError: 'Unbekannter Fehler',
 
