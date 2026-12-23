@@ -5,52 +5,16 @@
     </div>
 
     <div v-else class="genre-sections">
-      <div v-for="genre in visibleGenres" :key="genre.id" class="section-container">
-        <div class="section-header">
-          <h4 class="section-title">{{ genre.name }}</h4>
-          <q-btn
-            flat
-            dense
-            color="grey-4"
-            icon="mdi-arrow-right"
-            :label="$t('common.seeAll', 'See all')"
-            class="see-all-btn"
-            @click="viewAllGenre(genre.id)"
-          />
-        </div>
-
-        <!-- Sentinel element observed by IntersectionObserver -->
-        <div :ref="(el) => setSentinel(genre.id, el)" class="media-row">
-          <div v-if="genre.loading" class="skeleton-row">
-            <q-skeleton
-              v-for="n in 6"
-              :key="n"
-              type="rect"
-              width="150px"
-              height="225px"
-              class="q-mr-sm"
-            />
-          </div>
-          <div v-else-if="genre.items?.length" class="media-scrollable-row">
-            <div v-for="item in genre.items" :key="item.guid" class="media-item">
-              <PosterCard
-                :media="item"
-                style="margin-bottom: 0"
-                :type="getItemType(item)"
-                :title="item.title"
-                :image-url="getPosterUrl(item)"
-                :subtitle="getItemSubtitle(item)"
-                :rating="item.rating"
-                :platforms="item.platforms"
-                :content-rating="item.content_rating"
-                :min-age="item.min_age"
-                class="genre-media-card"
-                @click="$emit('navigate-to-item', item)"
-              />
-              <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
-            </div>
-          </div>
-        </div>
+      <div v-for="genre in visibleGenres" :key="genre.id" :ref="(el) => setSentinel(genre.id, el)">
+        <MediaRowSection
+          :title="genre.name"
+          :items="genre.items || []"
+          :loading="genre.items === null"
+          show-see-all
+          @see-all="viewAllGenre(genre.id)"
+          @item-click="$emit('navigate-to-item', $event)"
+          @play-item="$emit('play-item', $event)"
+        />
       </div>
     </div>
   </div>
@@ -60,10 +24,8 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { searchMedia, getGenresWithItems, getGenres } from 'src/services/mediaComponentsService'
-import { useMediaHelpers } from 'src/composables/useMediaHelpers'
-import { getItemType } from 'src/composables/useMediaFormatters'
-import PosterCaption from 'src/components/PosterCaption.vue'
-import PosterCard from 'src/components/PosterCard.vue'
+import { getMediaImageUrl } from 'src/composables/useMediaFormatters'
+import MediaRowSection from './MediaRowSection.vue'
 import { logger } from 'src/utils/logger'
 
 const props = defineProps({
@@ -71,10 +33,9 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-defineEmits(['navigate-to-item'])
+defineEmits(['navigate-to-item', 'play-item'])
 
 const router = useRouter()
-const { getPosterUrl: getMediaPosterUrl, formatYear } = useMediaHelpers()
 
 const genres = ref([])
 const loadingGenres = ref(false)
@@ -95,15 +56,6 @@ const visibleGenres = computed(() =>
 const loadedGenres = new Set()
 const sentinelElements = new Map()
 let observer = null
-
-function getPosterUrl(item) {
-  if (item.cover_url) return item.cover_url
-  return getMediaPosterUrl(item)
-}
-
-function getItemSubtitle(item) {
-  return formatYear(item.release_date || item.first_air_date)
-}
 
 function viewAllGenre(genreId) {
   const params = new URLSearchParams()
@@ -167,8 +119,6 @@ async function loadGenreItems(genreId) {
   const genre = genres.value.find((g) => g.id === genreId)
   if (!genre) return
 
-  genre.loading = true
-
   try {
     const f = filters.value
     const payload = {
@@ -187,13 +137,15 @@ async function loadGenreItems(genreId) {
     if (f.platform_id) payload.platform_id = f.platform_id
 
     const res = await searchMedia(payload)
-    genre.items = (res.hits || []).filter((item) => getPosterUrl(item))
+    genre.items = (res.hits || []).filter(
+      (item) =>
+        props.mediaType === 'MUSIC' ||
+        getMediaImageUrl(item, { preferBackdrop: false, fallback: null }),
+    )
   } catch (error) {
     logger.error(`Error loading items for genre ${genreId}:`, error)
     genre.items = []
   } finally {
-    genre.loading = false
-
     // Stop observing this sentinel since it is loaded
     const el = sentinelElements.get(genreId)
     if (el && observer) {
@@ -216,7 +168,6 @@ async function loadAllGenresWithItems() {
       reactive({
         id: g.id,
         name: g.name,
-        loading: false,
         items: g.items || [],
       }),
     )
@@ -239,7 +190,6 @@ async function loadGenreList() {
       reactive({
         id: g.id,
         name: g.name,
-        loading: false,
         items: null,
       }),
     )

@@ -2,7 +2,13 @@ import { useRouter } from 'vue-router'
 import { getShowResume } from 'src/services/mediaComponentsService'
 import { getMediaItemChildren } from 'src/composables/useUnifiedMedia'
 import { logger } from 'src/utils/logger'
-import { getItemType, getMediaImageUrl, formatYear } from 'src/composables/useMediaFormatters'
+import {
+  getItemType,
+  getMediaImageUrl,
+  formatYear,
+  libraryForType,
+} from 'src/composables/useMediaFormatters'
+import { musicPerformer } from 'src/utils/musicTracks'
 
 export function useMediaSection() {
   function getPosterUrl(item) {
@@ -11,7 +17,7 @@ export function useMediaSection() {
 
   function getItemSubtitle(item) {
     if (['album', 'song'].includes(getItemType(item))) {
-      const byline = item.artist || item.description
+      const byline = musicPerformer(item)
       if (byline) return byline
     }
     const date = item.release_date || item.first_air_date
@@ -42,7 +48,7 @@ export function useMediaRowActions() {
     }
     const type = getItemType(item)
 
-    if (['album', 'artist', 'song', 'music'].includes(type)) {
+    if (libraryForType(type) === 'MUSIC') {
       try {
         const { playLibraryMusic } = await import('src/services/musicPlayback')
         if (!(await playLibraryMusic(item))) navigateToItem(item)

@@ -6,6 +6,7 @@
 </template>
 <script setup>
 import { computed } from 'vue'
+import { getItemType } from 'src/composables/useMediaFormatters'
 const props = defineProps({
   item: { type: Object, required: true },
   subtitle: String,
@@ -15,9 +16,13 @@ const platform = computed(() => props.item.platforms?.map?.((p) => p.name || p).
 const year = computed(() =>
   String(props.item.release_date || props.item.first_air_date || props.item.year || '').slice(0, 4),
 )
-const caption = computed(() =>
-  [platform.value || year.value || props.subtitle, props.credit].filter(Boolean).join(' · '),
-)
+const caption = computed(() => {
+  const music = ['album', 'song'].includes(getItemType(props.item))
+  const details = music
+    ? [props.subtitle, year.value]
+    : [platform.value || year.value || props.subtitle]
+  return [...new Set([...details, props.credit].filter(Boolean))].join(' · ')
+})
 </script>
 <style scoped>
 .poster-caption {

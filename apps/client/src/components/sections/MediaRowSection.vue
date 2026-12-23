@@ -1,7 +1,8 @@
 <template>
   <div v-if="visible" class="section-container">
-    <div class="section-header">
+    <div class="section-header" :class="{ 'with-actions': $slots.actions }">
       <h4 class="section-title">{{ title }}</h4>
+      <slot name="actions" />
       <q-btn
         v-if="showSeeAll"
         flat
@@ -62,6 +63,7 @@ import { computed } from 'vue'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { useMediaSection } from 'src/composables/useMediaSection'
+import { libraryForType } from 'src/composables/useMediaFormatters'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -78,7 +80,10 @@ function play(item) {
   if (!guid) return
   const type = (item.media_type || item.type || '').toUpperCase()
   if (['GAME', 'GAMES'].includes(type) && item.availability_status !== 'available') return
-  if (!['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type))
+  if (
+    libraryForType(type) !== 'MUSIC' &&
+    !['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type)
+  )
     return
   emit('play-item', item.guid ? item : { ...item, guid })
 }
@@ -88,3 +93,10 @@ const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
 // Hide entirely when there is no content and no placeholder configured
 const visible = computed(() => props.loading || props.items.length > 0 || !!props.emptyText)
 </script>
+
+<style scoped>
+.with-actions {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+</style>

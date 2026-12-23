@@ -66,10 +66,13 @@ export function trackSeconds(track) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 0
 }
 
+export function musicPerformer(track, tags = musicTags(track)) {
+  return tags.artist || track.artist || track.description || tags.album_artist || ''
+}
+
 export function playerTrack(track, { album, artist, getPosterUrl } = {}) {
   const tags = musicTags(track)
-  const performer =
-    tags.artist || track.artist || track.description || tags.album_artist || artist?.title || ''
+  const performer = musicPerformer(track, tags) || artist?.title || ''
   const artistName = artist?.title || tags.album_artist
   const poster =
     getPosterUrl ||

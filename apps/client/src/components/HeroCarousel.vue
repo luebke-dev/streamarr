@@ -11,7 +11,7 @@
       swipeable
       animated
       v-model="slide"
-      :autoplay="autoplay && !hasFocus"
+      :autoplay="items.length > 1 && autoplay && !hasFocus"
       ref="carousel"
       infinite
       :height="carouselHeight"
@@ -22,21 +22,25 @@
         :key="heroSlide.key"
         :name="index + 1"
         class="hero-slide"
+        :class="{ 'hero-music': isMusic }"
       >
         <ArtworkImage
           v-if="heroSlide.background"
           :src="heroSlide.background"
           class="hero-art absolute-full"
+          :class="{ 'cover-backdrop': heroSlide.cover === heroSlide.background }"
           position="center 35%"
+          alt=""
           no-spinner
         />
         <div class="carousel-overlay">
           <div class="carousel-content">
             <div class="carousel-text">
               <div v-if="trendingLabel" class="hero-label">
-                <q-icon name="mdi-trending-up" size="20px" /> {{ trendingLabel }}
+                <q-icon :name="isMusic ? 'mdi-music' : 'mdi-trending-up'" size="20px" />
+                {{ trendingLabel }}
               </div>
-              <h1 class="carousel-title">
+              <h1 class="carousel-title" :title="heroSlide.title">
                 {{ heroSlide.title }}
               </h1>
               <div v-if="heroSlide.subtitle" class="carousel-subtitle">
@@ -45,7 +49,7 @@
               <p v-if="heroSlide.description && !isMobile" class="carousel-description">
                 {{ truncateDescription(heroSlide.description, descriptionLength) }}
               </p>
-              <div class="carousel-meta">
+              <div v-if="heroSlide.releaseDate || heroSlide.rating" class="carousel-meta">
                 <span v-if="heroSlide.releaseDate" class="release-year">
                   {{ formatReleaseYear(heroSlide.releaseDate) }}
                 </span>
@@ -78,6 +82,24 @@
               </div>
             </div>
           </div>
+          <button
+            v-if="isMusic"
+            class="hero-cover"
+            type="button"
+            :aria-label="secondaryButtonLabel + ' · ' + heroSlide.title"
+            @click="$emit('secondaryAction', heroSlide.item)"
+          >
+            <ArtworkImage
+              v-if="heroSlide.cover"
+              :src="heroSlide.cover"
+              fit="contain"
+              alt=""
+              no-spinner
+            >
+              <template #error><q-icon name="mdi-album" /></template>
+            </ArtworkImage>
+            <q-icon v-else name="mdi-album" />
+          </button>
         </div>
       </q-carousel-slide>
 
@@ -137,7 +159,11 @@
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
-import { getTmdbImageUrl, getArtworkImageUrl } from 'src/composables/useMediaFormatters'
+import {
+  getTmdbImageUrl,
+  getArtworkImageUrl,
+  getMediaImageUrl,
+} from 'src/composables/useMediaFormatters'
 import { overlayServeUrl } from 'src/utils/posters'
 
 export default {
@@ -155,8 +181,8 @@ export default {
     },
     itemType: {
       type: String,
-      default: 'movie', // 'movie', 'show', 'game', 'mixed'
-      validator: (value) => ['movie', 'show', 'game', 'mixed'].includes(value),
+      default: 'movie',
+      validator: (value) => ['movie', 'show', 'game', 'music', 'mixed'].includes(value),
     },
     trendingLabel: {
       type: String,
@@ -205,9 +231,11 @@ export default {
     // Responsive breakpoints
     const isMobile = computed(() => $q.screen.lt.md)
     const isTablet = computed(() => $q.screen.md)
-    const carouselHeight = computed(() =>
-      isMobile.value ? 'clamp(260px, 40vh, 400px)' : 'clamp(360px, 48vh, 660px)',
-    )
+    const isMusic = computed(() => props.itemType === 'music')
+    const carouselHeight = computed(() => {
+      if (isMusic.value && $q.screen.lt.sm) return 'clamp(340px, 46vh, 440px)'
+      return isMobile.value ? 'clamp(260px, 40vh, 400px)' : 'clamp(360px, 48vh, 660px)'
+    })
 
     // Dynamic description length based on screen size
     const descriptionLength = computed(() => {
@@ -358,15 +386,19 @@ export default {
     const slides = computed(() =>
       props.items.map((item) => {
         const title = getItemTitle(item)
+        const cover = isMusic.value
+          ? getMediaImageUrl(item, { preferBackdrop: false, fallback: null, width: 'w500' })
+          : null
         return {
           key: item.guid,
           item,
           title,
+          cover,
           subtitle: props.subtitleFn ? props.subtitleFn(item) : null,
-          description: getItemDescription(item),
-          background: getSlideBackgroundImage(item),
-          releaseDate: getItemReleaseDate(item),
-          rating: getItemRating(item),
+          description: isMusic.value ? null : getItemDescription(item),
+          background: isMusic.value && !item.backdrop_path ? cover : getSlideBackgroundImage(item),
+          releaseDate: isMusic.value ? null : getItemReleaseDate(item),
+          rating: isMusic.value ? null : getItemRating(item),
           primaryLabel: props.primaryButtonLabelFn
             ? props.primaryButtonLabelFn(item)
             : props.primaryButtonLabel,
@@ -377,6 +409,7 @@ export default {
     return {
       slide,
       slides,
+      isMusic,
       autoplay,
       hasFocus,
       isMobile,
@@ -407,6 +440,41 @@ export default {
   height: 100%;
   @media (min-width: 2881px) {
     box-shadow: inset -180px 0 130px -90px black;
+  }
+}
+.cover-backdrop {
+  filter: blur(28px) brightness(0.75);
+  transform: scale(1.16);
+}
+.hero-music .carousel-title {
+  -webkit-line-clamp: 3;
+}
+@media (min-width: 1024px) {
+  .hero-music .carousel-content {
+    width: min(55%, 760px);
+  }
+}
+.hero-cover {
+  position: absolute;
+  right: calc(var(--library-gutter) + clamp(106px, 8vw, 200px));
+  height: min(78%, 29vw);
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 12px;
+  padding: 0;
+  overflow: hidden;
+  background: #171717;
+  color: #ffffff70;
+  font-size: 4rem;
+  cursor: pointer;
+  box-shadow: 0 10px 38px #0007;
+  .q-img {
+    display: block;
+    height: 100%;
+  }
+  &:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 3px;
   }
 }
 .carousel-overlay {
@@ -510,6 +578,47 @@ export default {
   .carousel-actions .q-btn {
     min-width: 44px;
     border-radius: 50%;
+  }
+  .hero-music {
+    .carousel-overlay {
+      background: linear-gradient(0deg, #000, #000a 42%, #0005);
+    }
+    .carousel-content {
+      width: 60%;
+    }
+    .hero-cover {
+      right: var(--library-gutter);
+      align-self: center;
+    }
+  }
+}
+@media (max-width: 599px) {
+  .hero-music {
+    .carousel-overlay {
+      flex-direction: column-reverse;
+      align-items: center;
+      gap: 12px;
+      padding-top: 16px;
+    }
+    .carousel-content {
+      width: 100%;
+    }
+    .carousel-title {
+      font-size: clamp(1.45rem, 6vw, 1.8rem);
+    }
+    .hero-cover {
+      position: static;
+      height: 52%;
+      min-height: 0;
+      max-height: 52%;
+      margin-block: auto;
+    }
+    .hero-label {
+      margin-bottom: 6px;
+    }
+    .carousel-subtitle {
+      margin-top: 6px;
+    }
   }
 }
 </style>

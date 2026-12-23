@@ -10,6 +10,9 @@
 
     <!-- Render sections from layout config -->
     <template v-else-if="displaySections.length > 0">
+      <div v-if="showStandaloneMusicLinks" class="section-container">
+        <MusicLibraryLinks />
+      </div>
       <template v-for="(section, idx) in displaySections" :key="section.guid">
         <!-- Add section button (before each section in edit mode) -->
         <AddSectionButton v-if="editor.editMode.value" :order-index="idx" />
@@ -136,6 +139,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { searchGamesIgdb } from 'src/services/userMediaService'
 import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
+import MusicLibraryLinks from 'src/components/sections/MusicLibraryLinks.vue'
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { MediaTypes } from 'src/composables/useUnifiedMedia'
 import { useAuthStore } from 'src/stores/auth'
@@ -189,6 +193,11 @@ const displaySections = computed(() => {
   }
   return layoutSections.value
 })
+const showStandaloneMusicLinks = computed(
+  () =>
+    mediaType.value === MediaTypes.MUSIC &&
+    !displaySections.value.some((row) => row.is_enabled && row.section_type === 'hero_carousel'),
+)
 
 // Games-specific state
 const showIgdbSearch = ref(false)
@@ -217,9 +226,14 @@ async function loadLayout() {
     loadingLayout.value = false
   }
   try {
-    await loadPageSections(authStore.isAdmin, applyLayout, (prefs) => {
-      if (current()) homePrefs.value = prefs
-    }, mediaType.value)
+    await loadPageSections(
+      authStore.isAdmin,
+      applyLayout,
+      (prefs) => {
+        if (current()) homePrefs.value = prefs
+      },
+      mediaType.value,
+    )
   } catch (error) {
     if (!current()) return
     catalogEmpty.value = false
@@ -382,7 +396,12 @@ onMounted(() => {
 
 // Watch for route changes
 watch(
-  [() => route.params.mediaType, () => authStore.user?.guid, () => authStore.isAdmin, () => authStore.uiLanguage],
+  [
+    () => route.params.mediaType,
+    () => authStore.user?.guid,
+    () => authStore.isAdmin,
+    () => authStore.uiLanguage,
+  ],
   () => {
     if (igdbRefreshTimer) {
       clearTimeout(igdbRefreshTimer)

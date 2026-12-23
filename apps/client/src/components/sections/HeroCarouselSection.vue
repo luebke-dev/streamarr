@@ -1,39 +1,46 @@
 <template>
   <div>
-    <MusicHero
-      v-if="itemType === 'music'"
-      :items="items"
-      :loading="loading"
-      @navigate-to-item="$emit('navigate-to-item', $event)"
-      @play-item="$emit('play-item', $event)"
-    />
     <HeroCarousel
-      v-else
+      v-if="!isMusic || loading || items.length"
       :items="items"
       :loading="loading"
       :item-type="itemType"
-      :trending-label="itemType === 'game' ? $t('games') : $t('common.trendingNow')"
+      :trending-label="heroLabel"
       :primary-button-label="$t('common.watch')"
       :primary-button-label-fn="getPlayButtonLabel"
-      :subtitle-fn="getResumeSubtitle"
+      :subtitle-fn="getSubtitle"
       :secondary-button-label="$t('common.moreInfo')"
       :empty-icon="emptyIcon"
       :empty-message="$t('common.noTrending', 'No trending items')"
       @primary-action="$emit('play-item', $event)"
       @secondary-action="$emit('navigate-to-item', $event)"
     />
+    <MediaRowSection
+      v-if="isMusic && items.length > 1"
+      :title="section.title || t('audioPlayer.yourCollection')"
+      :items="items"
+      @item-click="$emit('navigate-to-item', $event)"
+      @play-item="$emit('play-item', $event)"
+    >
+      <template #actions><MusicLibraryLinks /></template>
+    </MediaRowSection>
+    <div v-else-if="isMusic && !loading" class="section-container">
+      <MusicLibraryLinks />
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import MusicHero from './MusicHero.vue'
+import MediaRowSection from './MediaRowSection.vue'
+import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiPost } from 'src/composables/useApiResponseCache'
 import { getShowResume } from 'src/services/mediaComponentsService'
 import { buildSearchPayload, useSectionData } from 'src/composables/useSectionData'
 import { findSectionLists, sectionListBySource, sectionListItems } from 'src/services/sectionLists'
-import { getItemType } from 'src/composables/useMediaFormatters'
+import { getItemType, libraryForType } from 'src/composables/useMediaFormatters'
+import { musicPerformer } from 'src/utils/musicTracks'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import HeroCarousel from 'src/components/HeroCarousel.vue'
 import { logger } from 'src/utils/logger'
@@ -60,6 +67,12 @@ const itemType = computed(() => {
   return 'mixed'
 })
 
+const isMusic = computed(() => itemType.value === 'music')
+const heroLabel = computed(() => {
+  if (isMusic.value) return t('audioPlayer.featured')
+  return itemType.value === 'game' ? t('games') : t('common.trendingNow')
+})
+
 const emptyIcon = computed(() => {
   if (itemType.value === 'movie') return 'mdi-movie'
   if (itemType.value === 'show') return 'mdi-television'
@@ -73,7 +86,7 @@ function getPlayButtonLabel(item) {
   const type = getItemType(item)
   if (type === 'game') return t('common.playGame')
   if (type === 'book') return t('common.read')
-  if (['music', 'artist', 'album', 'song'].includes(type)) return t('common.listen')
+  if (libraryForType(type) === 'MUSIC') return t('common.listen')
   if (type === 'show') {
     const info = showResumeInfo.value[item.guid] || { season: 1, episode: 1 }
     return `S${info.season}:E${info.episode} ${t('common.watch')}`
@@ -81,9 +94,19 @@ function getPlayButtonLabel(item) {
   return t('common.watch')
 }
 
-function getResumeSubtitle(item) {
+function getSubtitle(item) {
   if (!item) return null
   const type = getItemType(item)
+  if (isMusic.value) {
+    const label = { artist: 'artistType', song: 'trackType', album: 'albumType' }[type]
+    return [
+      label && t('audioPlayer.' + label),
+      type !== 'artist' && musicPerformer(item),
+      String(item.release_date || item.year || '').slice(0, 4),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   if (type === 'show' && showResumeInfo.value[item.guid]) {
     const info = showResumeInfo.value[item.guid]
     return `S${String(info.season).padStart(2, '0')}E${String(info.episode).padStart(2, '0')}`
@@ -117,9 +140,21 @@ async function fetchShowResumeInfo() {
 
 // Both the rendered layout and the editor's search return local hits with id.
 function carouselItems(rows) {
-  return (rows || [])
-    .filter((item) => itemType.value === 'music' || item.backdrop_path || getPosterUrl(item))
-    .map((item) => (item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item))
+  const entries = (rows || []).map((item) =>
+    item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item,
+  )
+  if (!isMusic.value) return entries.filter((item) => item.backdrop_path || getPosterUrl(item))
+  // Keep albums without artwork accessible, but lead with a release that has a cover.
+  const unique = new Map()
+  for (const entry of entries) {
+    if (entry.guid && !unique.has(entry.guid)) unique.set(entry.guid, entry)
+  }
+  const music = [...unique.values()]
+  const firstCover = music.findIndex(
+    (entry) => entry.poster_path || entry.poster_url || entry.cover_url,
+  )
+  if (firstCover > 0) music.unshift(...music.splice(firstCover, 1))
+  return music
 }
 
 async function loadFromDynamicSearch(filters) {
@@ -162,10 +197,11 @@ async function loadFromTrending(mediaType) {
     }
   }
 
-  return results
+  const slides = results
     .filter((item) => getPosterUrl(item))
     .sort(() => Math.random() - 0.5)
     .slice(0, 20)
+  return isMusic.value ? carouselItems(slides) : slides
 }
 
 const { items, loading } = useSectionData({
