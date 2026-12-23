@@ -2858,8 +2858,7 @@ export default {
       games: 'Eigene Spielsitzungen verwalten',
       game_images:
         'Einzelbilder eigener Spiele abrufen. Der Assistent kann sie an seinen Modellanbieter senden.',
-      game_input:
-        'Kurze Controller-Eingaben mit Tasten und Sticks an eigene laufende Spiele senden',
+      game_input: 'Tasten und Sticks direkt in eigenen laufenden Spielsitzungen steuern',
     },
     https: 'Richte für externe Clients zuerst HTTPS und die öffentliche Serveradresse ein.',
     name: 'Name des Clients',

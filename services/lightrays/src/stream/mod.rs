@@ -7,6 +7,7 @@
 //! `tokio::sync::mpsc` channels instead of Python callables.
 
 pub(crate) mod broadcast;
+pub(crate) mod gesture;
 pub(crate) mod pulse;
 pub(crate) mod webrtc;
 
@@ -289,6 +290,7 @@ pub struct StreamSession {
     fps_limit: Arc<AtomicU64>,
     pub(crate) frames: crate::pipeline::bridge::Frames,
     routes: Arc<Mutex<crate::input::peers::Inputs>>,
+    gesture: Arc<tokio::sync::Mutex<()>>,
     input_id: u64,
     clipboard: Option<Arc<crate::input::clipboard::Clipboard>>,
     inputs: Option<Arc<Mutex<SessionInner>>>,
@@ -320,6 +322,7 @@ impl StreamSession {
             timing: Default::default(),
             frames: Default::default(),
             routes: Default::default(),
+            gesture: Default::default(),
             input_id: 0,
             clipboard: None,
             inputs: None,

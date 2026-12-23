@@ -53,11 +53,11 @@ Give your assistant **Activity** and **Games**. Add **Control** to switch from a
 
 **Game images** and **Game input** are separate opt-in permissions. A snapshot uses the same game preview as Continue, which can be up to eight seconds old. It may show in-game chat or account details. Only request an image when you intend to share that frame with your assistant.
 
-To send a controller gesture, provide the active `session_id` and the target `device_guid`. Keep the game in the foreground. The client releases all controls together after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
+To send a controller gesture, provide the active `session_id` from `my_game_sessions`. Streamarr sends it directly to the Lightrays host that runs your game. At least one player must be connected. Lightrays releases all controls after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
 
 * Use `buttons` for one to four simultaneous buttons, for example `["LT", "X"]`. The available buttons are A, B, X, Y, LB, RB, LT, RT, View, Menu, L3, R3, Up, Down, Left, Right and Xbox. Xbox sends Guide to the virtual Xbox controller. RetroPad has no Guide button.
 * Use `left_stick` and `right_stick` alone or with buttons. Each axis ranges from −1 to 1. Positive x points right and positive y points down. For example, `{"left_stick":{"y":-1},"buttons":["A"],"duration_ms":200}` pushes forward and presses A for 200 ms.
-* Request inputs explicitly. A successful dispatch only means Streamarr sent the command. An unfocused game, an open menu or an unfinished gesture can cause the player to ignore it.
+* Request inputs explicitly. Inputs also reach the game while its window is in the background. The runner checks the account and session, rejects overlapping requests and returns `released` once the gesture ends. This confirms release at the runner. The game decides how to react. Avoid repeating a command after a timeout.
 
 ## Troubleshooting
 

@@ -253,23 +253,26 @@ async def test_devices_use_the_existing_owner_only_dispatch_and_playback_tools(
 
 
 async def test_game_image_and_input_are_independent_scoped_permissions(
-    assistant, test_superuser, test_user, db_session, monkeypatch
+    assistant, test_superuser, db_session, monkeypatch
 ):
     import base64
     import io
 
     from PIL import Image
 
-    from streamarr.infrastructure.messaging import websocket
     from streamarr.modules.gaming.services import session_updates
+    from streamarr.modules.gaming.services.game_input import GameInput
     from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 
-    from .test_devices_api import _create_device, _FakeRemoteControlManager
+    gestures = []
 
-    manager = _FakeRemoteControlManager()
-    monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
-    device = await _create_device(db_session, test_superuser, "game-client")
-    foreign = await _create_device(db_session, test_user, "other")
+    async def send(gesture, owner, session_id):
+        assert owner == str(test_superuser.guid)
+        assert session_id == "mine"
+        gestures.append(gesture.wire())
+        return True
+
+    monkeypatch.setattr(GameInput, "send", send)
     game = await _create_media_item(
         db_session,
         title="Private game",
@@ -291,7 +294,7 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         return [card | {"preview": card["preview"] if previews else None}]
 
     monkeypatch.setattr(session_updates, "session_cards", cards)
-    command = {"device_guid": str(device.guid), "session_id": "mine", "buttons": ["Up"]}
+    command = {"session_id": "mine", "buttons": ["Up"]}
     async with assistant(test_superuser, "games", "control") as session:
         tools = {t.name for t in (await session.list_tools()).tools}
         assert "game_snapshot" not in tools and "send_game_input" not in tools
@@ -329,47 +332,112 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
             {"duration_ms": 0},
             {"buttons": ["KeyW"]},
             {"session_id": "other"},
-            {"device_guid": str(foreign.guid)},
+            {"buttons": ["Up", "Down"]},
         ]:
             assert (
                 await session.call_tool("send_game_input", command | change)
             ).isError
         card["devices"] = 0
         assert (await session.call_tool("send_game_input", command)).isError
-        assert not manager.calls
+        assert not gestures
         card["devices"] = 1
-        await call(session, "send_game_input", **command)
-        assert manager.calls[-1]["command"] == "game_input"
-        assert manager.calls[-1]["payload"] == {
-            "media_guid": str(game.guid),
-            "session_id": "mine",
-            "buttons": ["Up"],
+        result = await call(session, "send_game_input", **command)
+        assert result["status"] == "released"
+        assert gestures[-1] == {
+            "buttons": [12],
+            "sticks": [0, 0, 0, 0],
             "duration_ms": 120,
         }
         await call(
             session,
             "send_game_input",
-            device_guid=str(device.guid),
             session_id="mine",
             buttons=["LT", "RT", "Left", "Xbox"],
             left_stick={"y": -1},
             right_stick={"x": 0.6, "y": 0.4},
             duration_ms=300,
         )
-        sent = manager.calls[-1]["payload"]
-        assert sent["buttons"] == ["LT", "RT", "Left", "Xbox"]
-        assert sent["left_stick"] == {"x": 0, "y": -1}
-        assert sent["right_stick"] == {"x": 0.6, "y": 0.4}
-        assert sent["duration_ms"] == 300
+        assert gestures[-1] == {
+            "buttons": [6, 7, 14, 16],
+            "sticks": [0, -1, 0.6, 0.4],
+            "duration_ms": 300,
+        }
         await call(
-            session,
-            "send_game_input",
-            device_guid=str(device.guid),
-            session_id="mine",
-            right_stick={"x": -0.5},
+            session, "send_game_input", session_id="mine", right_stick={"x": -0.5}
         )
-        assert "buttons" not in manager.calls[-1]["payload"]
-        assert manager.calls[-1]["payload"]["right_stick"]["x"] == -0.5
+        assert gestures[-1] == {
+            "buttons": [],
+            "sticks": [0, 0, -0.5, 0],
+            "duration_ms": 120,
+        }
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {"buttons": []},
+        {"buttons": ["A", "A"]},
+        {"buttons": ["Up", "Down"]},
+        {"buttons": ["Right", "Left"]},
+        {"buttons": ["LT", "RT", "X", "Y", "A"]},
+        {"buttons": ["Alt"]},
+        {"buttons": ["X"], "duration_ms": 301},
+        {"buttons": ["X"], "duration_ms": 49},
+        {"buttons": ["Xbox"], "repeat": 10},
+        {"left_stick": {}},
+        {"left_stick": {"y": 1.1}},
+        {"left_stick": {"x": True}},
+        {"right_stick": {"x": "0.5"}},
+        {"right_stick": {"y": float("nan")}},
+        {"right_stick": {"x": 1, "z": 0}},
+        {"right_stick": {"x": -1.01}},
+    ],
+)
+def test_game_input_is_one_bounded_controller_gesture(data):
+    from pydantic import ValidationError
+
+    from streamarr.modules.gaming.services.game_input import GameInput
+
+    with pytest.raises(ValidationError):
+        GameInput.model_validate(data)
+
+
+async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from streamarr.modules.gaming.services import game_input
+
+    session_id = "1234567890abcdef"
+    host = SimpleNamespace(
+        url="https://runner.example", token=Mock(return_value="ticket")
+    )
+    resolve = AsyncMock(return_value=host)
+    monkeypatch.setattr(game_input.lightrays, "session_host", resolve)
+    client = AsyncMock()
+    client.post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"status": "released"}
+    )
+    constructor = Mock(return_value=AsyncMock())
+    constructor.return_value.__aenter__.return_value = client
+    monkeypatch.setattr(game_input, "httpx", SimpleNamespace(AsyncClient=constructor))
+    gesture = game_input.GameInput(buttons=["Xbox"])
+    assert not await gesture.send("owner", "../bad")
+    resolve.assert_not_called()
+    assert await gesture.send("owner", session_id)
+    resolve.assert_awaited_once_with(session_id)
+    host.token.assert_called_once_with(
+        "owner", f"lightrays:input:{session_id}", minutes=1
+    )
+    client.post.assert_awaited_once_with(
+        "https://runner.example/api/input/" + session_id,
+        headers={"Authorization": "Bearer ticket"},
+        json={"buttons": [16], "sticks": [0, 0, 0, 0], "duration_ms": 120},
+    )
+    client.post.return_value = SimpleNamespace(status_code=409)
+    assert not await gesture.send("owner", session_id)
+    assert client.post.await_count == 2
 
 
 async def test_remote_game_uses_display_or_advertised_size_and_binds_video(

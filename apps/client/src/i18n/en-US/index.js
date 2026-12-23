@@ -3195,7 +3195,7 @@ export default {
       downloads: 'Start allowed on-demand downloads with confirmation',
       games: 'Manage my own game sessions',
       game_images: 'Read snapshots of my games. The assistant may send them to its model provider.',
-      game_input: 'Send short controller button and stick inputs to my active games',
+      game_input: 'Send short controller gestures directly to my active game sessions',
     },
     https: 'For remote clients, first configure HTTPS and the public server address.',
     name: 'Client name',

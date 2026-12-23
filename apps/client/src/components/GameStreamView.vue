@@ -1884,10 +1884,6 @@ const stopGameControls = useWebSocket().on('remote_control', async (data) => {
       props.gameId !== payload.media_guid) return
   if (command === 'park_game') await confirmExit('keep', 'keep', true)
   if (command === 'game_media') await gameVideo.value?.remoteCommand(payload)
-  if (command === 'game_input' && streaming.value && !interrupted.value &&
-      !editing.value && !settingsOpen.value && !keyboard.value && !gameDialog.value &&
-      !controllerMenu.value && !exiting.value && (!desktop || props.desktopState.phase === 'streaming'))
-    stream.sendGameInput(payload)
 })
 onBeforeUnmount(stopGameControls)
 

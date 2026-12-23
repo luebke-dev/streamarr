@@ -120,6 +120,14 @@ pub struct RemoteGamepad {
 }
 
 impl RemoteGamepad {
+    #[cfg(test)]
+    pub(crate) fn for_receiver(receiver: &UdpSocket) -> Self {
+        Self {
+            target: receiver.local_addr().unwrap().to_string(),
+            ..Self::new("127.0.0.1", 0)
+        }
+    }
+
     /// Create a gamepad channel for `player` (0-based) of a session whose
     /// RetroArch runs at `host`.
     pub fn new(host: &str, player: u8) -> Self {

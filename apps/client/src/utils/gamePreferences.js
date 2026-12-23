@@ -1,5 +1,5 @@
 const key = 'streamarr.desktop.game.v1'
-export const gameCommands = ['play_game', 'park_game', 'game_media', 'game_input']
+export const gameCommands = ['play_game', 'park_game', 'game_media']
 export const gameResolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
 export function gameResolutionValues({ desktop = false, android = false } = {}) {
   const sizes = [...gameResolutions]

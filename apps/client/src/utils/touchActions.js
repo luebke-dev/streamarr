@@ -1,5 +1,4 @@
-// W3C indices. Guide is reserved for the local toolbar on a physical pad.
-export const padButtonNames = [
+export const padLabels = [
   'A',
   'B',
   'X',
@@ -12,13 +11,11 @@ export const padButtonNames = [
   'Menu',
   'L3',
   'R3',
-  'Up',
-  'Down',
-  'Left',
-  'Right',
-  'Xbox',
+  '▲',
+  '▼',
+  '◀',
+  '▶',
 ]
-export const padLabels = [...padButtonNames.slice(0, 12), '▲', '▼', '◀', '▶']
 export const padCodes = padLabels.map((_, i) => 'Pad' + i)
 export function isPad(code) {
   return padCodes.includes(code)

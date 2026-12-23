@@ -114,6 +114,10 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .merge(if gaming {
             Router::new()
                 .route("/api/launch", post(launch::handle_launch))
+                .route(
+                    "/api/input/:session_id",
+                    post(crate::stream::gesture::control),
+                )
                 .route("/api/relay/:session_id", post(sessions::handle_relay))
         } else {
             Router::new()

@@ -13,19 +13,21 @@ from pydantic import StrictBool
 from streamarr.modules.auth.security.mcp_permissions import McpPermission
 from streamarr.modules.devices.services.sessions import device_capabilities_payload
 from streamarr.modules.gaming.services import session_control, session_updates
+from streamarr.modules.gaming.services.game_input import (
+    GameButtons,
+    GameInput,
+    InputDuration,
+    StickPosition,
+)
 from streamarr.modules.mcp.access import Account, account
 from streamarr.modules.mcp.tools.devices import Seconds, Volume, own_device, send
 from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 from streamarr.modules.playback.services.source_selection import local_source
 from streamarr.shared.remote_control import (
-    GameButtons,
-    GameInput,
     GameMedia,
     GameResolution,
-    InputDuration,
     ParkGame,
     PlayGame,
-    StickPosition,
 )
 
 
@@ -88,34 +90,33 @@ async def game_snapshot(ctx: Context, session_id: str) -> CallToolResult:
 
 async def send_game_input(
     ctx: Context,
-    device_guid: UUID,
     session_id: str,
     buttons: GameButtons | None = None,
     left_stick: StickPosition | None = None,
     right_stick: StickPosition | None = None,
     duration_ms: InputDuration = 120,
 ) -> dict[str, Any]:
-    """Press one to four buttons together and/or move either stick in my foreground game.
-    Examples include ["Xbox"], ["LT", "X"] or left_stick={"y": -1} with buttons=["A"].
-    X is positive to the right, Y is positive down. Controls release after 50 to 300 ms.
-    Only send inputs explicitly requested by the user. Sent confirms dispatch only.
+    """Send one short gesture directly to my connected game, using my_game_sessions.
+    Hold up to four buttons together, for example ["Xbox"] or ["LT", "X"], and/or move
+    either stick. For example left_stick={"y": -1} with buttons=["A"] moves forward.
+    X is positive to the right, Y is positive down. Default hold 120 ms, range 50 to 300.
+    Only send inputs explicitly requested by the user. Never retry an uncertain input.
     """
     a = account(ctx)
-    target = await own_device(a, device_guid)
-    game = await _owned_game(a, session_id)
-    if not game["connected_devices"]:
-        raise ToolError("Connect a player before sending input.")
-    body = GameInput(
-        session_id=session_id,
-        media_guid=game["media_guid"],
+    if not a.permissions or a.permissions.max_game_streams <= 0:
+        raise ToolError("Game streaming is disabled for this account.")
+    gesture = GameInput(
         buttons=buttons,
         left_stick=left_stick,
         right_stick=right_stick,
         duration_ms=duration_ms,
     )
-    return await send(
-        a, target, "game_input", body.model_dump(mode="json", exclude_none=True)
-    )
+    game = await _owned_game(a, session_id)
+    if not game["connected_devices"]:
+        raise ToolError("Connect a player before sending input.")
+    if not await gesture.send(str(a.user.guid), session_id):
+        raise ToolError("Game input unavailable.")
+    return {"session_id": session_id, "status": "released", "duration_ms": duration_ms}
 
 
 async def play_game(

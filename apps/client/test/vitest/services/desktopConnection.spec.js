@@ -64,7 +64,7 @@ describe('desktop connection metadata', () => {
       }),
     )
     expect(api.put.mock.calls[0][1].supported_commands).toContain('pause')
-    expect(api.put.mock.calls[0][1].supported_commands).toContain('game_input')
+    expect(api.put.mock.calls[0][1].supported_commands).toContain('play_game')
     expect(api.put.mock.calls[0][1].game_resolutions).toEqual(
       expect.arrayContaining(['auto', 'side-by-side', '5120x1440', '2560x1440', '3440x1440']),
     )
