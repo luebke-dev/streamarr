@@ -39,7 +39,21 @@ Choose your storage, GPUs and web access. Review the plan before confirming. Ope
 
 If you change port 3000, use your chosen port throughout. The two Caddy options use the included gateway and publish the selected ports on all interfaces. Check your firewall and [Docker's port publishing rules](https://docs.docker.com/engine/network/port-publishing/) before confirming. The script leaves router and firewall configuration to you. Keep PostgreSQL, Redis and the Lightrays API private.
 
-Allow outbound DNS and HTTPS for image downloads and certificate requests. For direct games, allow WebRTC UDP between trusted clients and the host or [configure TURN](#your-own-turn-server). The optional [Streamarr Link tunnel](../administration/link.md) works without a public web port on your router.
+Allow outbound DNS and HTTPS for image downloads and certificate requests. The optional [Streamarr Link tunnel](../administration/link.md) works without a public web port on your router.
+
+### UDP ports for gaming
+
+The web interface, movies, music and books need no extra inbound UDP port. Game streaming uses WebRTC. The HTTPS connection starts the session, while the player and Lightrays negotiate a separate path for the game stream.
+
+| Connection | Where traffic must be allowed |
+| --- | --- |
+| Direct game on the LAN, guided setup or `gaming.yaml` | Lightrays uses the [host network](https://docs.docker.com/engine/network/drivers/host/) and picks UDP ports dynamically. Allow direct traffic between trusted game clients and the gaming host. No Docker port mapping or Internet forwarding is needed for LAN play. |
+| Direct game, custom Docker bridge with `LIGHTRAYS_LAN_IP` | Allow **UDP 48100–48115** from trusted client networks to the gaming host and publish the same 16 ports one-to-one. [Configure the range and LAN address](../developer-guide/lightrays-streaming.md#connectivity-and-reconnects) on each gaming host. |
+| STUN discovery | The default STUN destination uses outbound **UDP 19302**. If you changed the server, use its configured port. |
+| [Link game relay](../administration/link.md#relay-for-games) | The player and Lightrays must be able to reach the relay. You do not need to publish a TURN listener at home. |
+| [Your own TURN server](#your-own-turn-server) | Open the configured listener and relay range on the **TURN host**. For coturn the usual listener is **3478** over UDP or TCP. |
+
+Keep the Lightrays management API (TCP 8009) and RetroArch controller ports (UDP starting at 55400) private. Clients reach them through Streamarr. If a restrictive firewall prevents direct play, [test the selected WebRTC connection](../administration/game-streaming.md#check-the-game-connection) or use a relay.
 
 ## Docker Compose
 
@@ -141,7 +155,11 @@ Lightrays stores the configuration in `runner-settings.json` in its persistent s
 !!! note "Upgrading from environment settings"
     Update the API and Lightrays with the previous Compose configuration first. Review the inherited values in Lightrays and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
 
-Both Lightrays and the player must be able to reach the listener and the advertised relay address. Allow the configured UDP relay port range on the TURN host. When testing from a different network, check for a selected ICE candidate pair with a `relay` candidate in the browser's WebRTC diagnostics. A successful direct connection does not test TURN.
+Both Lightrays and the player must be able to reach the listener and the advertised relay address. For [coturn](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf), check the following settings on the **TURN server**.
+
+- Allow the listener transports you enabled, typically UDP or TCP 3478, or TCP 5349 for TURN over TLS.
+- Allow the UDP allocation range between `min-port` and `max-port`. The coturn defaults are 49152–65535. If you configured a smaller range, use that exact range. Keep it separate from direct game ports on the same host.
+- [Test a relayed connection](../administration/game-streaming.md#check-the-game-connection) from a second network. A working direct connection alone does not verify TURN.
 
 ### Transcoding
 

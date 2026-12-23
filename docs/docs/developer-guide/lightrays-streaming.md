@@ -101,12 +101,20 @@ key forwarding when the server does not advertise support.
 
 ## Connectivity and reconnects
 
-For Docker bridge deployments only, set `LIGHTRAYS_LAN_IP` to the private IPv4
-address of the Docker host. Publish UDP 48100–48115 one-to-one on that address
-and allow the range from trusted client networks. For example, use
-`192.0.2.10:48100-48115:48100-48115/udp` under Compose `ports`.
-Keep these ports separate from TURN allocations. ICE retains relay candidates
-when direct connectivity fails. Host networking needs no port mapping.
+The [guided gaming setup](../getting-started/installation.md#udp-ports-for-gaming) uses host networking and dynamic UDP ports. Docker ignores published ports in host mode.
+
+For a **custom bridged Lightrays service** with gaming already enabled, set `LAN_IPV4` in the Compose environment to the host's private IPv4 address reachable by your clients. Use that address for both the advertised ICE candidate and the port mapping.
+
+```yaml
+services:
+  lightrays:
+    environment:
+      LIGHTRAYS_LAN_IP: "${LAN_IPV4:?Set a private host IPv4 address}"
+    ports:
+      - "${LAN_IPV4:?Set a private host IPv4 address}:48100-48115:48100-48115/udp"
+```
+
+Allow UDP 48100–48115 from trusted client networks only. Lightrays configures the [local RTP range](https://gstreamer.freedesktop.org/documentation/webrtclib/gstwebrtcice.html) when a private `LIGHTRAYS_LAN_IP` is set. To move it, set `LIGHTRAYS_LAN_MIN_PORT` to a number from 1024 through 65520. Update both sides of the mapping and your firewall to cover that port and the next 15. Keep the range separate from TURN allocations. ICE retains STUN and TURN candidates.
 
 For a reconnect check, use a disposable session and a join ticket. Set
 `GAME_DROP_AFTER=5`, `GAME_SECONDS=15` and `GAME_KEEP_ACTIVE=1` on

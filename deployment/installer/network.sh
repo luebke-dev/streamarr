@@ -89,7 +89,9 @@ connection_info() {
     info "Keep TCP $WEB_PORT, the APIs, PostgreSQL and Redis private. No router rules are changed."
     info "Image pulls and certificate requests need outbound HTTPS (TCP 443) and working DNS."
     if $GAMING; then
-        info "Direct games use WebRTC UDP. Allow the game clients on your LAN or configure a TURN relay."
+        info "Direct games use dynamic WebRTC UDP ports on this host. Allow trusted LAN clients or use a TURN relay."
+        info "Default STUN needs outbound UDP 19302. A custom TURN server needs its own listener and relay range."
+        info "See https://streamarr.luebke.dev/getting-started/installation/#udp-ports-for-gaming"
         info "Do not forward the Lightrays management port (TCP 8009) to the Internet."
     fi
 }

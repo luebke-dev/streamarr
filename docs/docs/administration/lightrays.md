@@ -113,7 +113,7 @@ curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml
 curl -fsSLo runner-gaming.yaml https://streamarr.luebke.dev/runner-gaming.yaml
 ```
 
-Set `COMPOSE_FILE=runner.yaml:runner-gaming.yaml:gpu.yaml` and run Compose from the runner directory. Omit `:gpu.yaml` for software rendering. This mode uses host networking. The runner reads `RUNNER_BIND` for its API. Review the firewall, shared game paths and the host's [TURN configuration](../getting-started/installation.md#your-own-turn-server) before testing.
+Set `COMPOSE_FILE=runner.yaml:runner-gaming.yaml:gpu.yaml` and run Compose from the runner directory. Omit `:gpu.yaml` for software rendering. This mode uses host networking. The runner reads `RUNNER_BIND` for its API. Review the [UDP requirements](../getting-started/installation.md#udp-ports-for-gaming), shared game paths and the host's [TURN configuration](../getting-started/installation.md#your-own-turn-server) before testing.
 
 ## Maintenance and outages
 

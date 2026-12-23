@@ -55,7 +55,15 @@ fake_gpu 06 0x8086
 lspci() { :; }
 nvidia-smi() { printf '%s\n' '00000000:03:00.0, GPU-abc1, Test card one' '00000000:04:00.0, GPU-def2, Test card two'; }
 docker() { [[ $1 == info ]] && echo '{"nvidia":{}}'; }
+GAMING=false
+connection_info >"$base/media-ports"
+if grep -q 'WebRTC\|19302' "$base/media-ports"; then exit 1; fi
 GAMING=true
+connection_info >"$base/game-ports"
+grep -Fq 'dynamic WebRTC UDP' "$base/game-ports"
+grep -Fq 'outbound UDP 19302' "$base/game-ports"
+grep -Fq '#udp-ports-for-gaming' "$base/game-ports"
+if grep -q '48100' "$base/game-ports"; then exit 1; fi
 select_gpus "$sys" <<< $'y\nn\ny\ny' >"$base/gpus" 2>&1
 [[ ${#gpu_names[@]} == 3 && ${#nvidia[@]} == 1 && ${nvidia[0]} == GPU-def2 ]]
 [[ ${gpu_devices[*]} == "/dev/dri/renderD129 GPU-def2 /dev/dri/renderD132" ]]

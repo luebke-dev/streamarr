@@ -56,6 +56,14 @@ Enable **Include recent container logs when a game exits** only while troublesho
 
 Set the Android inactivity reminder for all hosts in [Settings → Automation](system-configuration.md#automation).
 
+### Check the game connection
+
+If a game starts but you receive no video, check the [UDP port table](../getting-started/installation.md#udp-ports-for-gaming) for the host running that game. The standard gaming overlay uses dynamic UDP ports. A custom bridge can use UDP 48100–48115.
+
+1. Connect once from the same LAN. In a browser, open `about:webrtc` in Firefox or `chrome://webrtc-internals` in Chromium and find the selected ICE candidate pair. Check whether the received video byte counter increases.
+2. Repeat from the network where the problem occurs. If no pair is selected, check firewall rules between the client and the runner, or enable a [game relay](link.md#relay-for-games).
+3. A pair with a `relay` candidate uses TURN. If bytes arrive but decoded frames stay at zero, check the selected video codec and client decoder.
+
 ## RetroArch
 
 The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/retroarch). Supply your own game files and any required firmware.
@@ -225,7 +233,7 @@ To check a platform, compare [the platform registry](https://github.com/luebke-d
 | --- | --- |
 | Runtime inventory is missing | Check that Lightrays is running, its API is reachable by the server and both services use the matching signing secret. |
 | A launcher opens instead of the game | Check the title's runtime, launch target and image. Some launchers require a separate sign-in. |
-| Session opens without video | Test the same game locally, inspect diagnostics for received frames and codec, then test a new remote connection. Check ICE and TURN when only remote playback fails. |
+| Session opens without video | [Check the game connection](#check-the-game-connection), received frames and codec. |
 | RetroArch exits immediately | Check the session container logs for the resolved ROM and core. Verify the file path, firmware mount at `/system` and archive format. |
 | A second player cannot start | Check global, per-user and permission limits and any exclusive private binding. |
 
