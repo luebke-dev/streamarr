@@ -5,6 +5,18 @@ use anyhow::{ensure, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+/// More than one game can point to the same host-managed writable home.
+#[derive(Debug)]
+pub(crate) struct ProfileBusy;
+
+impl std::fmt::Display for ProfileBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("private application data in use")
+    }
+}
+
+impl std::error::Error for ProfileBusy {}
+
 #[derive(Deserialize)]
 pub struct LocalApp {
     owner: String,
@@ -26,7 +38,13 @@ fn select(
     else {
         return Ok(None);
     };
-    let Some(profile) = apps.remove(key) else {
+    // Keep an existing private library for one owner without making the
+    // shared launcher key unusable for everyone else. An unscoped private
+    // binding still takes precedence and never falls back to another home.
+    let Some(profile) = apps
+        .remove(key)
+        .or_else(|| apps.remove(&format!("user/{subject}/{key}")))
+    else {
         return Ok(None);
     };
     ensure!(
@@ -71,6 +89,25 @@ mod tests {
             .is_none());
         assert!(select(profiles(), "alice", "alice-game", "other").is_err());
     }
+
+    #[test]
+    fn scoped_launcher_only_reuses_the_matching_owners_home() {
+        let profiles = || {
+            serde_json::from_str(r#"{"user/alice/steam":{"owner":"alice","image":"steam","home":"/private","binds":[],"group":"steam"}}"#).unwrap()
+        };
+        let alice = select(profiles(), "alice", "alice-steam", "steam")
+            .unwrap()
+            .unwrap();
+        assert_eq!(alice.home, "/private");
+        assert!(select(profiles(), "alice", "alice-steam", "other").is_err());
+        assert!(select(profiles(), "bob", "bob-steam", "steam")
+            .unwrap()
+            .is_none());
+        assert!(select(profiles(), "bob", "bob-user/alice/steam", "steam").is_err());
+        let info = super::summary("user/alice/steam", &alice);
+        assert_eq!(info["key"], "user/steam");
+        assert!(!info.to_string().contains("alice"));
+    }
 }
 
 /// Only expose binding identifiers and diagnostics. The runner is the sole
@@ -88,6 +125,10 @@ pub fn inventory() -> Result<Vec<serde_json::Value>> {
 }
 
 fn summary(key: &str, app: &LocalApp) -> serde_json::Value {
+    let key = key
+        .strip_prefix("user/")
+        .and_then(|rest| rest.split_once('/'))
+        .map_or_else(|| key.to_string(), |(_, slug)| format!("user/{slug}"));
     serde_json::json!({
         "key": key, "group": app.group, "image": app.image,
         "mount_count": app.binds.len(),

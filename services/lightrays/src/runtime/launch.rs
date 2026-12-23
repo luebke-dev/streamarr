@@ -373,13 +373,14 @@ pub fn validate_image_registry(image: &str, allowed: &[String]) -> Result<(), Js
 /// including everything beneath them. These are the paths lightrays relies on
 /// for the streaming contract, the session sockets, and host integrity; a
 /// bind that clobbered one could break isolation or hijack the session.
-const FORBIDDEN_MOUNT_SUBTREES: [&str; 6] = [
+const FORBIDDEN_MOUNT_SUBTREES: [&str; 7] = [
     "/tmp/sockets", // per-session XDG_RUNTIME_DIR / compositor + pulse sockets
     "/dev",
     "/proc",
     "/sys",
     "/etc",
     "/opt/streamarr",
+    super::inventory::MOUNT,
 ];
 
 /// True when a path contains a `..` segment (traversal). Split on `/` so
@@ -402,13 +403,13 @@ fn path_is_under_prefix(path: &str, prefix: &str) -> bool {
     path == prefix || path.starts_with(&format!("{prefix}/"))
 }
 
-/// True when a container mount target is protected. Exact-only for `/` and
+/// True when a container mount target is protected. Exact-only for `/`, `/run` and
 /// `/home/retro` (a subdirectory of the per-app home is a legitimate target),
 /// subtree-wide for the system/socket paths in [`FORBIDDEN_MOUNT_SUBTREES`].
 fn is_forbidden_container_path(container: &str) -> bool {
     let trimmed = container.trim_end_matches('/');
     let c = if trimmed.is_empty() { "/" } else { trimmed };
-    if c == "/" || c == "/home/retro" {
+    if matches!(c, "/" | "/run" | "/home/retro") {
         return true;
     }
     FORBIDDEN_MOUNT_SUBTREES
@@ -880,6 +881,9 @@ mod tests {
             "/etc/passwd",
             "/opt/streamarr",
             "/opt/streamarr/bin",
+            "/run",
+            "/run/streamarr-launcher",
+            "/run/streamarr-launcher/games.json",
         ] {
             assert!(
                 validate_app_mounts(&[mount("/srv/games/x", bad, false)], &prefixes).is_err(),

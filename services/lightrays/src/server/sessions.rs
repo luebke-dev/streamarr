@@ -220,6 +220,10 @@ pub(super) async fn handle_sessions(
             "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
             "input_idle_seconds": s.stream.seconds_since_input(),
         });
+        if !monitor {
+            // Let the owner service recover profile reservations after a Redis restart.
+            row["app_id"] = s.app_id.clone().into();
+        }
         if monitor {
             row["user_id"] = s.owner_sub.clone().into();
             row["target_kbps"] = s.bitrate_kbps.into();

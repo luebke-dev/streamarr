@@ -175,6 +175,9 @@ class UserPermissionOverride(BaseModel):
     allowed_libraries: list[str] | None = None
     max_concurrent_streams: int | None = Field(None, ge=0)
     max_game_streams: int | None = Field(None, ge=0)
+    # Stores can expose titles outside the catalog. Only a deliberate grant
+    # from an administrator can enable them on a regular account.
+    game_launchers_enabled: bool = False
     max_video_quality: Literal["sd", "hd", "fhd", "uhd"] | None = None
     max_audio_quality: Literal["lossy", "lossless"] | None = None
     max_concurrent_transcodings: int | None = Field(None, ge=0)

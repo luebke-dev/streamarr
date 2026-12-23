@@ -80,7 +80,12 @@ impl KubernetesRunner {
         Api::namespaced(self.client.clone(), &self.namespace)
     }
 
-    fn build_pod(&self, app: &ContainerConfig, session: &ContainerSession) -> Pod {
+    fn build_pod(
+        &self,
+        app: &ContainerConfig,
+        session: &ContainerSession,
+        inventory: Option<String>,
+    ) -> Pod {
         let name = format!("lightrays-{}", session.session_id);
         let app_key = app
             .app_id
@@ -153,6 +158,24 @@ impl KubernetesRunner {
             },
         ];
 
+        let report_groups = inventory
+            .as_ref()
+            .map(|_| vec![i64::from(super::inventory::REPORT_GROUP)]);
+        if let Some(path) = inventory {
+            volumes.push(Volume {
+                name: "launcher-inventory".into(),
+                host_path: Some(HostPathVolumeSource {
+                    path,
+                    type_: Some("Directory".into()),
+                }),
+                ..Default::default()
+            });
+            volume_mounts.push(VolumeMount {
+                name: "launcher-inventory".into(),
+                mount_path: super::inventory::MOUNT.into(),
+                ..Default::default()
+            });
+        }
         // Only pass nodes provisioned by this runner for the current player.
         for (index, node) in session.pad_devices.iter().enumerate() {
             let name = format!("pad-{index}");
@@ -256,6 +279,7 @@ impl KubernetesRunner {
                 // are readable. 1000 matches the GOW image's `retro` user.
                 security_context: Some(PodSecurityContext {
                     fs_group: Some(1000),
+                    supplemental_groups: report_groups,
                     run_as_user: Some(1000),
                     run_as_group: Some(1000),
                     ..Default::default()
@@ -297,7 +321,8 @@ impl Runtime for KubernetesRunner {
     }
 
     async fn start(&self, config: &ContainerConfig, session: &ContainerSession) -> Result<String> {
-        let pod = self.build_pod(config, session);
+        let inventory = super::inventory::prepare(config, &self.host_state_dir, true).await?;
+        let pod = self.build_pod(config, session, inventory);
         let name = pod
             .metadata
             .name
@@ -456,8 +481,20 @@ mod tests {
             xdg_runtime_dir: "/tmp/xdg".into(),
             audio_sink: None,
         };
-        let spec = runner.build_pod(&app, &session).spec.unwrap();
+        let spec = runner.build_pod(&app, &session, None).spec.unwrap();
         assert_eq!(spec.automount_service_account_token, Some(false));
+        assert!(spec
+            .security_context
+            .as_ref()
+            .unwrap()
+            .supplemental_groups
+            .is_none());
+        assert!(!spec.containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|m| m.mount_path == super::super::inventory::MOUNT));
         let paths: Vec<_> = spec
             .volumes
             .unwrap()
@@ -480,6 +517,32 @@ mod tests {
             "RuntimeDefault"
         );
         assert!(security.capabilities.as_ref().unwrap().add.is_none());
+        let report_path = "/state/data/apps_state/.launcher_inventory/owner/profile";
+        let with_inventory = runner
+            .build_pod(&app, &session, Some(report_path.into()))
+            .spec
+            .unwrap();
+        assert_eq!(
+            with_inventory.security_context.unwrap().supplemental_groups,
+            Some(vec![i64::from(super::super::inventory::REPORT_GROUP)])
+        );
+        let mount = with_inventory.containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|m| m.mount_path == super::super::inventory::MOUNT)
+            .unwrap();
+        assert_ne!(mount.read_only, Some(true));
+        let source = with_inventory
+            .volumes
+            .unwrap()
+            .into_iter()
+            .find(|v| v.name == mount.name)
+            .unwrap()
+            .host_path
+            .unwrap();
+        assert_eq!(source.path, report_path);
     }
 
     #[test]

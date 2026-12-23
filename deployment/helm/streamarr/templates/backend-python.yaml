@@ -37,6 +37,9 @@ spec:
         # shared library / downloads / temp / users PVCs writable from
         # within the container.
         fsGroup: 1001
+        {{- if include "streamarr.games" . }}
+        supplementalGroups: [61004]
+        {{- end }}
       automountServiceAccountToken: false
       {{- with .Values.backend.python.nodeSelector }}
       nodeSelector:
@@ -125,6 +128,17 @@ spec:
             {{- toYaml .Values.backend.python.resources | nindent 12 }}
           volumeMounts:
             {{- include "streamarr.dataVolumeMounts" . | nindent 12 }}
+            {{- if include "streamarr.games" . }}
+            - name: launcher-inventory
+              mountPath: /state/lightrays/apps_state/.launcher_inventory
+              readOnly: true
+            {{- end }}
       volumes:
         {{- include "streamarr.dataVolumes" . | nindent 8 }}
+        {{- if include "streamarr.games" . }}
+        - name: launcher-inventory
+          hostPath:
+            path: {{ printf "%s/apps_state/.launcher_inventory" .Values.lightrays.hostStateDir | quote }}
+            type: DirectoryOrCreate
+        {{- end }}
 {{- end -}}

@@ -6,11 +6,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from streamarr.infrastructure.cache.redis_client import get_redis
-from streamarr.modules.gaming.services import game_push
+from streamarr.modules.gaming.services import game_push, launchers
 from streamarr.modules.gaming.services.lightrays import owned_sessions
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import max_age_for_user
 from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.permission import PermissionService
 from streamarr.shared.age_rating import age_filter_clause
 
 logger = logging.getLogger(__name__)
@@ -22,10 +23,12 @@ async def personal_session_cards(
     """Gate the personal session list equally for the app and remote assistants."""
     if not permissions or permissions.max_game_streams <= 0:
         return []
-    return await session_cards(str(current_user.guid), session, previews)
+    return await session_cards(
+        str(current_user.guid), session, previews, permissions=permissions
+    )
 
 
-async def session_cards(owner: str, session, previews: bool):
+async def session_cards(owner: str, session, previews: bool, *, permissions=None):
     try:
         items, _ = await owned_sessions(owner, previews=previews)
         if not items:
@@ -46,6 +49,22 @@ async def session_cards(owner: str, session, previews: bool):
             )
             allowed = {str(guid) for guid in permitted}
             items = [item for item in items if item["media_id"] in allowed]
+        elif any(launchers.identify(item.get("media_id")) for item in items):
+            # Background notification sync has no request-scoped permissions.
+            if permissions is None:
+                permissions = await PermissionService(session).resolve_user_permissions(
+                    user.guid
+                )
+            published = {
+                row["guid"]
+                for row in await launchers.published(session, user, permissions)
+            }
+            items = [
+                row
+                for row in items
+                if not (launcher := launchers.identify(row.get("media_id")))
+                or launcher.guid in published
+            ]
         if items:
             settings = await game_push.inactivity_settings(session)
             for item in items:

@@ -21,6 +21,28 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
 
+fn profile_busy() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::LOCKED,
+        Json(serde_json::json!({"error": "game profile in use"})),
+    )
+}
+
+// A launcher and games from the same store can share one writable home.
+// Only a request for the same target may replace the owner's current session.
+fn same_target(
+    current: Option<&str>,
+    requested: Option<&str>,
+    current_title: &str,
+    requested_title: &str,
+) -> bool {
+    match (current, requested) {
+        (Some(existing), Some(next)) => existing == next,
+        (None, None) => current_title == requested_title,
+        _ => false,
+    }
+}
+
 pub(super) async fn handle_launch(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -124,6 +146,12 @@ pub(super) async fn handle_launch(
         app.gpu = card;
     }
 
+    let media_id = headers
+        .get("x-streamarr-media-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| uuid::Uuid::parse_str(v).ok())
+        .map(|v| v.to_string());
+
     // Reserve capacity before stopping a previous copy. A rejected relaunch
     // must not kill the existing game if a new limit is lower than current use.
     let (to_stop, slot) = {
@@ -137,6 +165,14 @@ pub(super) async fn handle_launch(
             if session.app_id == launch.app_id
                 && (launch.app_id.is_some() || session.title == launch.title)
             {
+                if !same_target(
+                    session.media_id.as_deref(),
+                    media_id.as_deref(),
+                    &session.title,
+                    &launch.title,
+                ) {
+                    return profile_busy().into_response();
+                }
                 to_stop.push(sid.clone());
             } else {
                 other_owned += 1;
@@ -367,6 +403,9 @@ pub(super) async fn handle_launch(
                 if let Some(module_id) = pulse_module_id {
                     pulse::unload_module(module_id).await;
                 }
+                if e.is::<crate::runtime::local_apps::ProfileBusy>() {
+                    return profile_busy().into_response();
+                }
                 return (
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({
@@ -390,11 +429,7 @@ pub(super) async fn handle_launch(
         cloud_relay: Mutex::new(None),
         stream,
         title: launch.title.clone(),
-        media_id: headers
-            .get("x-streamarr-media-id")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| uuid::Uuid::parse_str(v).ok())
-            .map(|v| v.to_string()),
+        media_id,
         owner_sub: principal.subject.clone(),
         app_id: launch.app_id.clone(),
         container_name: container_name.clone(),
@@ -490,4 +525,21 @@ pub(super) async fn handle_launch(
         "ice_servers": build_ice_servers(&state.config.runner.get()),
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_target;
+
+    #[test]
+    fn shared_profile_does_not_replace_another_target() {
+        assert!(!same_target(Some("game"), Some("store"), "Game", "Steam"));
+        assert!(!same_target(Some("store"), Some("game"), "Steam", "Game"));
+        assert!(!same_target(Some("a"), Some("b"), "Same", "Same"));
+        assert!(!same_target(Some("game"), None, "Game", "Game"));
+        assert!(!same_target(None, Some("store"), "Steam", "Steam"));
+        assert!(!same_target(None, None, "Game", "Steam"));
+        assert!(same_target(Some("game"), Some("game"), "Old", "New"));
+        assert!(same_target(None, None, "Steam", "Steam"));
+    }
 }

@@ -25,6 +25,7 @@ class SectionType(StrEnum):
     CONTINUE_WATCHING = "continue_watching"
     FAVORITES = "favorites"
     PLATFORMS = "platforms"
+    GAME_LAUNCHERS = "game_launchers"
     TRAILERS = "trailers"
 
 

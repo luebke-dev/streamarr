@@ -44,7 +44,10 @@ spec:
     spec:
       {{- include "streamarr.imagePullSecrets" . | nindent 6 }}
       serviceAccountName: {{ $name }}
-      {{- if not $gaming }}
+      {{- if $gaming }}
+      securityContext:
+        supplementalGroups: [61004]
+      {{- else }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001

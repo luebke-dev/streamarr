@@ -2,6 +2,7 @@
 //! the connection, but have separate lifecycle and permission requirements.
 
 pub(crate) mod docker;
+mod inventory;
 pub(crate) mod kubernetes;
 pub(crate) mod launch;
 pub(crate) mod local_apps;

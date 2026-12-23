@@ -542,29 +542,7 @@ async def get_user_permission_overrides(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    return UserPermissionOverride(
-        allowed_libraries=user.allowed_libraries,
-        max_concurrent_streams=user.max_concurrent_streams,
-        max_game_streams=user.max_game_streams,
-        max_video_quality=user.max_video_quality,
-        max_audio_quality=user.max_audio_quality,
-        max_concurrent_transcodings=user.max_concurrent_transcodings,
-        offline_download_limit=user.offline_download_limit,
-        offline_download_period_minutes=user.offline_download_period_minutes,
-        prefetch_limit=user.prefetch_limit,
-        prefetch_period_minutes=user.prefetch_period_minutes,
-        on_demand_fetch_limit=user.on_demand_fetch_limit,
-        on_demand_fetch_period_minutes=user.on_demand_fetch_period_minutes,
-        indexer_api_requests_limit=user.indexer_api_requests_limit,
-        indexer_api_requests_period_minutes=user.indexer_api_requests_period_minutes,
-        indexer_downloads_limit=user.indexer_downloads_limit,
-        indexer_downloads_period_minutes=user.indexer_downloads_period_minutes,
-        playback_limit=user.playback_limit,
-        playback_period_minutes=user.playback_period_minutes,
-        favorites_permanent=user.favorites_permanent,
-        remote_access_enabled=user.remote_access_enabled,
-        access_schedules=user.access_schedules,
-    )
+    return UserPermissionOverride.model_validate(user, from_attributes=True)
 
 
 @router.put("/{user_guid}/permission-overrides", response_model=UserPermissionOverride)
@@ -583,33 +561,11 @@ async def update_user_permission_overrides(
         )
 
     updated_user = await service.update_permission_overrides(
-        user, overrides.model_dump()
+        user, overrides.model_dump(exclude_unset=True)
     )
     logger.info("User %s updated permission overrides for user %s", _.guid, user_guid)
 
-    return UserPermissionOverride(
-        allowed_libraries=updated_user.allowed_libraries,
-        max_concurrent_streams=updated_user.max_concurrent_streams,
-        max_game_streams=updated_user.max_game_streams,
-        max_video_quality=updated_user.max_video_quality,
-        max_audio_quality=updated_user.max_audio_quality,
-        max_concurrent_transcodings=updated_user.max_concurrent_transcodings,
-        offline_download_limit=updated_user.offline_download_limit,
-        offline_download_period_minutes=updated_user.offline_download_period_minutes,
-        prefetch_limit=updated_user.prefetch_limit,
-        prefetch_period_minutes=updated_user.prefetch_period_minutes,
-        on_demand_fetch_limit=updated_user.on_demand_fetch_limit,
-        on_demand_fetch_period_minutes=updated_user.on_demand_fetch_period_minutes,
-        indexer_api_requests_limit=updated_user.indexer_api_requests_limit,
-        indexer_api_requests_period_minutes=updated_user.indexer_api_requests_period_minutes,
-        indexer_downloads_limit=updated_user.indexer_downloads_limit,
-        indexer_downloads_period_minutes=updated_user.indexer_downloads_period_minutes,
-        playback_limit=updated_user.playback_limit,
-        playback_period_minutes=updated_user.playback_period_minutes,
-        favorites_permanent=updated_user.favorites_permanent,
-        remote_access_enabled=updated_user.remote_access_enabled,
-        access_schedules=updated_user.access_schedules,
-    )
+    return UserPermissionOverride.model_validate(updated_user, from_attributes=True)
 
 
 @router.get("/{user_guid}/playback-preferences", response_model=UserPlaybackPreferences)

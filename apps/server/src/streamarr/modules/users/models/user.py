@@ -100,6 +100,7 @@ class User(Base):
     )
     max_concurrent_streams: Mapped[int | None] = mapped_column(nullable=True)
     max_game_streams: Mapped[int | None] = mapped_column(nullable=True)
+    game_launchers_enabled: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     max_video_quality: Mapped[str | None] = mapped_column(
         nullable=True
     )  # 'sd', 'hd', 'fhd', 'uhd'

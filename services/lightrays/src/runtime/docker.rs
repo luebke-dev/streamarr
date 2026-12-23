@@ -248,6 +248,9 @@ impl DockerRunner {
         let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
         let env = build_container_env(app, session, container_xdg);
         let mut binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, extra);
+        if let Some(source) = super::inventory::prepare(app, &host_state_dir, false).await? {
+            binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
+        }
         let mut mappings = app.devices.clone();
         if !session.pad_devices.is_empty() {
             binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
@@ -279,7 +282,7 @@ impl DockerRunner {
                     .iter()
                     .flatten()
                     .any(|name| name.starts_with("/Wolf") && !name.starts_with("/Wolf-UI_"));
-                anyhow::ensure!(!busy && !legacy, "private application data in use");
+                anyhow::ensure!(!busy && !legacy, super::local_apps::ProfileBusy);
             }
             labels.insert(key.to_string(), profile.group.clone());
             Some(guard)

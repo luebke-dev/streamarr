@@ -1,8 +1,6 @@
 """Lightrays cloud-gaming API — launch / stop / stats for game streaming sessions."""
 
-import asyncio
 import logging
-import os
 import re
 import time
 from typing import Any, Literal
@@ -20,14 +18,13 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.integrations.steam.importer import import_steam_games
-from streamarr.integrations.steam.library import read_steam_library
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
-from streamarr.modules.gaming.services import session_control
+from streamarr.modules.gaming.services import launchers, session_control
 from streamarr.modules.gaming.services.container_profiles import (
     available_platforms,
     compute_app_id,
@@ -43,6 +40,7 @@ from streamarr.modules.gaming.services.game_push import (
 )
 from streamarr.modules.gaming.services.lightrays import (
     LIGHTRAYS_JWT_AUDIENCE,
+    ProfileInUse,
     get_session_record,
     get_stats,
     launch_session,
@@ -73,32 +71,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(push_router)
-
-# Root of the Lightrays persistent-state dir, mounted (read-only) into the
-# backend by the compose stack. Lightrays lays out per-app state under
-# ``{LIGHTRAYS_STATE_DIR}/apps_state/<app_id>`` and mounts each as the
-# container's ``/home/retro``. The user-scoped ``steam`` profile shares one
-# app_id per user (``<user_guid>-steam``; see
-# :func:`container_profiles.compute_app_id`), so that dir holds the user's
-# single Steam install + login we read the library from. Override with the
-# ``LIGHTRAYS_STATE_DIR`` env var; the default mirrors the compose value.
-LIGHTRAYS_STATE_DIR = os.environ.get("LIGHTRAYS_STATE_DIR", "/state/lightrays")
-
-
-def _user_steam_state_dir(user_guid: str) -> str:
-    """Resolve the on-disk Steam persistent-state dir for a user.
-
-    Mirrors the ``<user_guid>-steam`` app_id the user-scoped steam profile
-    launches with, so the import reads exactly the state a launched Steam
-    session persisted.
-    """
-    return os.path.join(LIGHTRAYS_STATE_DIR, "apps_state", f"{user_guid}-steam")
-
-
-def _steam_dir_exists(path: str) -> bool:
-    """Whether the resolved Steam state dir exists (isolated for testability)."""
-    return os.path.isdir(path)
-
 
 # ── Request / Response schemas ──────────────────────────────────────────────
 
@@ -255,6 +227,30 @@ async def signal_target(request: Request):
     )
 
 
+@router.get("/launchers")
+async def game_launchers(
+    response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    """Show the catalogue to eligible users, including personal installations."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await launchers.catalog(db, current_user, permissions)
+
+
+async def _game_target(db, media_id, current_user, permissions):
+    launcher = launchers.identify(media_id)
+    if launcher:
+        return await launchers.resolve(
+            db, current_user, permissions, launcher, UUID(str(media_id))
+        )
+    item = await MediaService(db).get_by_id(media_id)
+    if not item:
+        raise HTTPException(404, "Media not found")
+    if item.media_type != MediaType.GAMES:
+        raise HTTPException(400, "Lightrays streaming is only available for games")
+    require_media_play_access(current_user, permissions, item)
+    return item, None
+
+
 @router.post("/preflight/{media_id}")
 async def game_preflight(
     media_id: UUID,
@@ -266,14 +262,13 @@ async def game_preflight(
 ):
     """Check remote gaming access and ICE before allocating a GPU session."""
     response.headers["Cache-Control"] = "private, no-store"
-    if request.headers.get("x-streamarr-remote") != "1":
+    if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(media_id):
         return {"ice_servers": []}
     if not permissions or permissions.max_game_streams <= 0:
         raise HTTPException(403, "Game streaming disabled")
-    item = await MediaService(db).get_by_id(media_id)
-    if not item or item.media_type != MediaType.GAMES:
-        raise HTTPException(404, "Game not found")
-    require_media_play_access(current_user, permissions, item)
+    await _game_target(db, media_id, current_user, permissions)
+    if request.headers.get("x-streamarr-remote") != "1":
+        return {"ice_servers": []}
     user_id = str(current_user.guid)
     _, ice = await owned_sessions(user_id)
     return {"ice_servers": await game_ice(user_id, None, ice, via_link=True)}
@@ -332,19 +327,25 @@ async def _request_rom(db, media_item, current_user, dl_platform):
     )
 
 
-async def _reserve_game_slot(user_id: str, max_game_streams: int) -> str:
+async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, media_id: str) -> str:
     # Atomically reserve a concurrency slot. ``None`` means the user is
     # already at the cap. The reservation counts toward the cap until the
     # real session record replaces it, closing the count→check→launch race.
-    reservation = await reserve_session_slot(user_id, max_game_streams)
+    async def reserve():
+        return await reserve_session_slot(
+            user_id, max_game_streams, app_id=app_id, media_id=media_id
+        )
+
+    try:
+        reservation = await reserve()
+    except ProfileInUse:
+        reservation = None
     if reservation is None:
         try:
             await owned_sessions(user_id)
-            reservation = await reserve_session_slot(
-                user_id, max_game_streams
-            )
         except Exception:
             logger.warning("Cannot reconcile game slots", exc_info=True)
+        reservation = await reserve()
     if reservation is None:
         raise HTTPException(
             status_code=429,
@@ -362,18 +363,10 @@ async def lightrays_launch(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
-    """Launch a Lightrays XFCE desktop session for a game."""
-    media_service = MediaService(db)
-    media_item = await media_service.get_by_id(media_id)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media not found")
-
-    if media_item.media_type != MediaType.GAMES:
-        raise HTTPException(
-            status_code=400,
-            detail="Lightrays streaming is only available for games",
-        )
-    require_media_play_access(current_user, permissions, media_item)
+    """Start a game or a published launcher through the same session service."""
+    media_item, launcher_profile = await _game_target(db, media_id, current_user, permissions)
+    if launcher_profile and body.platform is not None:
+        raise HTTPException(400, "A launcher has no platform selection")
 
     # Enforce permissions.max_game_streams. ``0`` means streaming is fully
     # disabled for this user; a positive cap blocks launches once that
@@ -395,16 +388,20 @@ async def lightrays_launch(
     # game references no profile this falls back to the builtin "steam" profile,
     # preserving today's image/runtime_profile behaviour. The resulting Docker
     # image still goes through the same admin-gated validation as before.
-    launch_config = await resolve_launch_config(db, media_item, body.platform)
+    launch_config = await resolve_launch_config(
+        db, media_item, body.platform, launcher_profile=launcher_profile
+    )
     docker_image = _validate_lightrays_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
-    app_env = launch_config.get("app_env") or None
+    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
 
     # A retro game with no ROM for the chosen platform can't launch — the ROM
     # isn't downloaded yet. Kick off the acquisition and tell the player to
     # retry, instead of booting an empty emulator.
-    if launch_config.get("profile_name") == "retro" and not (app_env or {}).get(
-        "RETRO_ROM"
+    if (
+        launcher_profile is None
+        and launch_config.get("profile_name") == "retro"
+        and not (app_env or {}).get("RETRO_ROM")
     ):
         await _request_rom(db, media_item, current_user, body.platform)
     # Per-user controller settings (retro container reads RETRO_* to build a
@@ -423,14 +420,19 @@ async def lightrays_launch(
     # profile keeps the legacy per-user-per-game isolation.
     app_id = compute_app_id(
         user_guid=str(current_user.guid),
-        game_guid=str(media_item.guid),
+        game_guid=str(
+            launchers.BY_KEY[launcher_profile.launcher].guid
+            if launcher_profile else media_item.guid
+        ),
         state_scope=launch_config.get("state_scope") or "game",
         profile_name=launch_config.get("profile_name"),
     )
 
-    reservation = await _reserve_game_slot(str(current_user.guid), max_game_streams)
-
+    reservation = None
     try:
+        reservation = await _reserve_game_slot(
+            str(current_user.guid), max_game_streams, app_id, str(media_item.guid)
+        )
         # Passing ``media_id`` makes launch + Redis bookkeeping atomic inside
         # launch_session: it records the session and rolls the Lightrays
         # launch back if recording fails, so no orphaned GPU session is left
@@ -458,6 +460,10 @@ async def lightrays_launch(
             mouse_speed=mouse_speed,
             media_id=str(media_item.guid),
         )
+    except ProfileInUse:
+        raise HTTPException(423, "This profile is already in use. Resume or end the active session first.") from None
+    except HTTPException:
+        raise
     except runners.Unavailable:
         raise HTTPException(503, "No available host for game streaming") from None
     except Exception as exc:
@@ -468,18 +474,18 @@ async def lightrays_launch(
         ) from exc
     finally:
         # A recorded session replaces the placeholder. Also release on cancellation.
-        await _safe_release_slot(str(current_user.guid), reservation)
+        if reservation:
+            await _safe_release_slot(str(current_user.guid), reservation)
 
     session_id = data["session_id"]
 
-    # Surface the stream in viewing history so games appear in
-    # recently-watched / continue-watching alongside other media.
-    try:
-        await ViewingHistoryService(db).start_game(
-            current_user.guid, media_item.guid, playback_ref(session_id)
-        )
-    except Exception as exc:
-        logger.warning("Failed to write game stream history: %s", exc)
+    if launcher_profile is None:
+        try:
+            await ViewingHistoryService(db).start_game(
+                current_user.guid, media_item.guid, playback_ref(session_id)
+            )
+        except Exception as exc:
+            logger.warning("Failed to write game stream history: %s", exc)
 
     await playback_changed()
     await queue_sync(str(current_user.guid))
@@ -644,10 +650,7 @@ async def reconnect(
         raise HTTPException(status_code=404, detail="Session not found")
     if not permissions or permissions.max_game_streams <= 0:
         raise HTTPException(status_code=403, detail="Game streaming disabled")
-    item = await MediaService(db).get_by_id(UUID(record["media_id"]))
-    if not item or item.media_type != MediaType.GAMES:
-        raise HTTPException(status_code=404, detail="Game not found")
-    require_media_play_access(current_user, permissions, item)
+    await _game_target(db, UUID(record["media_id"]), current_user, permissions)
     try:
         node = await session_host(body.session_id, record)
         ticket = node.token(user_id, scope, session_id=body.session_id)
@@ -706,17 +709,16 @@ async def lightrays_stats(session_id: str, current_user: CurrentUser):
 
 @router.get("/platforms/{media_id}", response_model=list[GamePlatform])
 async def lightrays_platforms(
-    media_id: UUID, db: DatabaseSession, current_user: CurrentUser
+    media_id: UUID, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
 ):
     """List the platforms a game can be played on (for the player's picker).
 
     Each entry says whether that platform is already downloaded and whether a
     release is available to acquire, so the UI can offer "Play" vs "Download".
     """
-    media_service = MediaService(db)
-    media_item = await media_service.get_by_id(media_id)
-    if not media_item or media_item.media_type != MediaType.GAMES:
-        raise HTTPException(status_code=404, detail="Game not found")
+    media_item, profile = await _game_target(db, media_id, current_user, permissions)
+    if profile is not None:
+        return []
     plats = await available_platforms(db, media_item)
     return [GamePlatform(**p) for p in plats]
 
@@ -728,42 +730,14 @@ async def lightrays_platforms(
 async def lightrays_steam_import(
     db: DatabaseSession,
     current_user: CurrentSuperuser,
+    permissions: UserPermissionsDep,
 ):
-    """Publish the administrator's own Steam games to the shared catalog.
-
-    Reads the on-disk Steam state a launched Steam session persisted (the
-    user-scoped ``<user_guid>-steam`` app dir mounted read-only from the
-    Lightrays state dir), then upserts each owned/installed app as a game.
-
-    This changes shared titles and launch profiles. Users can inspect their own
-    Steam status separately. There is no cross-user import path. Degrades
-    gracefully: a missing dir, an empty library or a read/parse error surfaces
-    as a clear 4xx (never a 500) so the UI can prompt the user to launch and
-    log into Steam first.
-    """
-    steam_dir = _user_steam_state_dir(str(current_user.guid))
-    if not _steam_dir_exists(steam_dir):
-        raise HTTPException(
-            status_code=409,
-            detail="No Steam data found — launch and log into Steam first.",
-        )
-
-    try:
-        games = await asyncio.to_thread(read_steam_library, steam_dir)
-    except Exception as exc:  # noqa: BLE001 — defensive: never surface a 500
-        logger.warning(
-            "Failed to read Steam library for user %s: %s", current_user.guid, exc
-        )
-        raise HTTPException(
-            status_code=400,
-            detail="Could not read Steam library — the data may be incomplete "
-            "or corrupt.",
-        ) from exc
-
+    """Publish installed titles from the admin's own launcher on explicit request."""
+    games = await launchers.steam_games(db, current_user, permissions)
     if not games:
         raise HTTPException(
             status_code=409,
-            detail="No Steam games found — launch and log into Steam first.",
+            detail="No installed games found. Start Steam with installation detection first.",
         )
 
     result = await import_steam_games(db, games)
@@ -777,21 +751,9 @@ async def lightrays_steam_import(
 
 
 @router.get("/steam/status", response_model=SteamStatusResponse)
-async def lightrays_steam_status(current_user: CurrentUser):
-    """Report whether the user's Steam state is linked and how many games read.
-
-    Lets the UI show a "linked / N games" indicator without mutating anything.
-    Never raises on a missing dir or a read error — reports ``linked=False`` /
-    ``games=0`` instead.
-    """
-    steam_dir = _user_steam_state_dir(str(current_user.guid))
-    if not _steam_dir_exists(steam_dir):
-        return SteamStatusResponse(linked=False, games=0)
-    try:
-        games = await asyncio.to_thread(read_steam_library, steam_dir)
-    except Exception as exc:  # noqa: BLE001 — status must never 500
-        logger.warning(
-            "Failed to read Steam library for user %s: %s", current_user.guid, exc
-        )
-        return SteamStatusResponse(linked=True, games=0)
-    return SteamStatusResponse(linked=True, games=len(games))
+async def lightrays_steam_status(
+    db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    """Report only the current user's own installed game count."""
+    games = await launchers.steam_games(db, current_user, permissions)
+    return SteamStatusResponse(linked=games is not None, games=len(games or []))

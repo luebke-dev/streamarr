@@ -165,6 +165,10 @@ async def preview_ticket(owner: str, sid: str) -> str | None:
         return None
 
 
+class ProfileInUse(Exception):
+    """Another game or launch owns the same writable profile."""
+
+
 async def launch_session(
     *,
     render_node: str | None = None,
@@ -335,6 +339,8 @@ async def launch_session(
             # already spawned the session, so a retry could duplicate it.
             retry_on_server_error=False,
         )
+        if resp.status_code == 423:
+            raise ProfileInUse
         resp.raise_for_status()
         data = resp.json()
         data["websocket_url"] = session_websocket_url(
@@ -352,6 +358,7 @@ async def launch_session(
                 session_id=session_id,
                 media_id=media_id,
                 runner_id=node.id,
+                app_id=effective_app_id,
             )
         except Exception as exc:
             logger.error(
@@ -603,6 +610,7 @@ async def owned_sessions(
                 session_id=sid,
                 media_id=row["media_id"],
                 runner_id=row["runner_id"],
+                app_id=row.get("app_id"),
             )
             record = await get_session_record(sid)
         if not record or record["user_id"] != user_id or not record.get("media_id"):
@@ -752,6 +760,20 @@ def _session_key(session_id: str) -> str:
 # TOCTOU window between counting and launching two concurrent sessions.
 _RESERVE_SLOT_LUA = """
 redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
+if ARGV[6] ~= '' then
+    local pending = 'reserve:' .. ARGV[6] .. ':'
+    for _, sid in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+        if string.sub(sid, 1, #pending) == pending then
+            return -2
+        end
+        if string.sub(sid, 1, 8) ~= 'reserve:' then
+            local session = redis.call('HMGET', ARGV[8] .. sid, 'app_id', 'media_id')
+            if session[1] == ARGV[6] and session[2] ~= ARGV[7] then
+                return -2
+            end
+        end
+    end
+end
 local count = redis.call('ZCARD', KEYS[1])
 if count >= tonumber(ARGV[2]) then
     return -1
@@ -762,7 +784,9 @@ return count
 """
 
 
-async def reserve_session_slot(user_id: str, max_streams: int) -> str | None:
+async def reserve_session_slot(
+    user_id: str, max_streams: int, *, app_id: str = "", media_id: str = ""
+) -> str | None:
     """Atomically reserve a concurrency slot for a new session.
 
     Returns a reservation token that counts toward ``max_game_streams`` until
@@ -774,17 +798,25 @@ async def reserve_session_slot(user_id: str, max_streams: int) -> str | None:
 
     r = await get_redis()
     now = time.time()
-    token = f"reserve:{uuid.uuid4().hex}"
+    # One atomic reservation covers all runners sharing this user's storage.
+    # An abandoned launch only needs to survive the request timeout and cleanup.
+    token = f"reserve:{app_id}:{uuid.uuid4().hex}"
+    pending_ttl = min(SESSION_BOOKKEEPING_SECONDS, LIGHTRAYS_LAUNCH_READ_TIMEOUT_SECS + 60)
     result = await r.eval(
         _RESERVE_SLOT_LUA,
         1,
         _user_set_key(user_id),
         now - SESSION_BOOKKEEPING_SECONDS,
         max_streams,
-        now,
+        now - SESSION_BOOKKEEPING_SECONDS + pending_ttl,
         token,
         SESSION_BOOKKEEPING_SECONDS + 60,
+        app_id,
+        media_id,
+        _session_key(""),
     )
+    if int(result) == -2:
+        raise ProfileInUse
     if int(result) < 0:
         return None
     return token
@@ -800,7 +832,8 @@ async def release_session_slot(user_id: str, token: str) -> None:
 
 
 async def record_session(
-    *, user_id: str, session_id: str, media_id: str, runner_id: str = runners.PRIMARY
+    *, user_id: str, session_id: str, media_id: str, runner_id: str = runners.PRIMARY,
+    app_id: str | None = None,
 ) -> float:
     """Record a freshly-launched lightrays session for ``user_id``.
 
@@ -821,6 +854,7 @@ async def record_session(
         mapping={
             "user_id": user_id,
             "media_id": media_id,
+            "app_id": app_id or "",
             "runner_id": runner_id,
             "started_at": str(started_at),
         },

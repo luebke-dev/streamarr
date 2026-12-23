@@ -127,10 +127,8 @@ pub struct Session {
     pub title: String,
     pub media_id: Option<String>,
     pub owner_sub: String,
-    /// Per-app stable identifier used for conflict detection and state dir
-    /// naming. When two sessions share the same `app_id`, the older one is
-    /// stopped before launching the new one. When unset, the sanitized
-    /// `title` is used (backwards-compat).
+    /// Persistent home shared by a user's games on the same profile.
+    /// Only the same media target may replace an existing session.
     pub app_id: Option<String>,
     pub container_name: Option<String>,
     pub bitrate_kbps: u32,

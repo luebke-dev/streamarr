@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, text, types
+from sqlalchemy import Index, func, text, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,6 +19,7 @@ class ContainerProfile(Base):
     """
 
     __tablename__ = "container_profile"
+    __table_args__ = (Index("uq_profile_launcher", "launcher", unique=True),)
 
     guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid,
@@ -31,6 +32,8 @@ class ContainerProfile(Base):
     )
 
     name: Mapped[str] = mapped_column(unique=True, index=True)
+    # Opt-in only. A shared image can power many games and just one launcher.
+    launcher: Mapped[str | None] = mapped_column(types.String(32))
     kind: Mapped[str] = mapped_column(index=True)
     docker_image: Mapped[str] = mapped_column()
     runtime_profile: Mapped[str] = mapped_column(

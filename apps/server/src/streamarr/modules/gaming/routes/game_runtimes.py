@@ -12,6 +12,7 @@ game launches with).
 """
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -20,9 +21,11 @@ import httpx
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.modules.gaming.services import container_profiles as profiles
+from streamarr.modules.gaming.services import launchers
 from streamarr.modules.gaming.services.lightrays import (
     runner_inventory,
     save_runner_settings,
@@ -45,6 +48,7 @@ ALLOWED_STATE_SCOPES = {"game", "user"}
 
 class RuntimeResponse(BaseModel):
     guid: UUID
+    launcher: str | None = None
     name: str
     kind: str
     docker_image: str
@@ -57,6 +61,7 @@ class RuntimeResponse(BaseModel):
 
 
 class RuntimeCreateRequest(BaseModel):
+    launcher: str | None = None
     name: str = Field(min_length=1, max_length=64)
     kind: str = Field(min_length=1, max_length=32)
     docker_image: str = Field(min_length=1, max_length=255)
@@ -66,6 +71,7 @@ class RuntimeCreateRequest(BaseModel):
 
 
 class RuntimeUpdateRequest(BaseModel):
+    launcher: str | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
     kind: str | None = Field(default=None, min_length=1, max_length=32)
     docker_image: str | None = Field(default=None, min_length=1, max_length=255)
@@ -77,6 +83,7 @@ class RuntimeUpdateRequest(BaseModel):
 def _serialize(profile: Any) -> RuntimeResponse:
     return RuntimeResponse(
         guid=profile.guid,
+        launcher=getattr(profile, "launcher", None),
         name=profile.name,
         kind=profile.kind,
         docker_image=profiles.effective_image(profile),
@@ -188,7 +195,9 @@ async def latest_game_audit(_admin: CurrentSuperuser):
 
 
 @router.post("/audit")
-async def audit_games(db: DatabaseSession, _admin: CurrentSuperuser, verify: bool = False):
+async def audit_games(
+    db: DatabaseSession, _admin: CurrentSuperuser, verify: bool = False
+):
     from streamarr.modules.gaming.services.game_audit import (
         InspectionBusy,
         run_inspection,
@@ -226,14 +235,19 @@ async def inventory(
         except ValueError:
             continue
     ref = MediaItem.extra_data["lightrays"]["profile"].as_string()
-    rows = await db.execute(select(MediaItem.guid, MediaItem.title, ref).where(
-        MediaItem.media_type == MediaType.GAMES,
-        MediaItem.guid.in_(guids) | ref.is_not(None),
-    ).order_by(MediaItem.title))
+    rows = await db.execute(
+        select(MediaItem.guid, MediaItem.title, ref)
+        .where(
+            MediaItem.media_type == MediaType.GAMES,
+            MediaItem.guid.in_(guids) | ref.is_not(None),
+        )
+        .order_by(MediaItem.title)
+    )
     for guid, title, name in rows:
         profile = by_ref.get(name)
         key = profiles.compute_app_id(
-            user_guid="inventory", game_guid=str(guid),
+            user_guid="inventory",
+            game_guid=str(guid),
             state_scope=profile.state_scope if profile else "game",
             profile_name=profile.name if profile else None,
         ).removeprefix("inventory-")
@@ -250,7 +264,9 @@ def validated_env(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-@router.put("/settings", response_model=RunnerSettings, response_model_exclude_none=True)
+@router.put(
+    "/settings", response_model=RunnerSettings, response_model_exclude_none=True
+)
 async def configure_runner(
     body: RunnerUpdate,
     admin: CurrentSuperuser,
@@ -277,6 +293,39 @@ async def configure_runner(
     raise HTTPException(503, "Runner settings unavailable")
 
 
+@router.get("/launcher-presets")
+async def launcher_presets(_admin: CurrentSuperuser):
+    """Only administrators can see or choose recommended image references."""
+    return [launcher.preset() for launcher in launchers.LAUNCHERS]
+
+
+@asynccontextmanager
+async def _publishing(db, launcher, kind, runtime):
+    if launcher is not None:
+        if launcher not in launchers.BY_KEY:
+            raise HTTPException(422, "Unknown launcher")
+        if (
+            kind.casefold() == "libretro"
+            or runtime == "none"
+            or (runtime == "gow-steam" and launcher != "steam")
+        ):
+            raise HTTPException(
+                422, "Select a standalone game profile for this launcher"
+            )
+    try:
+        yield
+    except IntegrityError as exc:
+        await db.rollback()
+        error = str(exc.orig)
+        if "uq_profile_launcher" in error or "container_profile.launcher" in error:
+            raise HTTPException(409, "This launcher already has a profile") from exc
+        if "uq_container_profile_name" in error or "container_profile.name" in error:
+            raise HTTPException(
+                409, "This game profile name is already in use"
+            ) from exc
+        raise
+
+
 @router.get("", response_model=list[RuntimeResponse])
 async def list_runtimes(db: DatabaseSession, _admin: CurrentSuperuser):
     """List all game runtimes (container profiles), ordered by name."""
@@ -298,15 +347,17 @@ async def create_runtime(
     runtime_profile = _validate_runtime_profile(body.runtime_profile)
     state_scope = _validate_state_scope(body.state_scope)
 
-    profile = await profiles.create(
-        db,
-        name=name,
-        kind=body.kind.strip(),
-        docker_image=docker_image,
-        runtime_profile=runtime_profile,
-        env=validated_env(body.env),
-        state_scope=state_scope,
-    )
+    async with _publishing(db, body.launcher, body.kind.strip(), runtime_profile):
+        profile = await profiles.create(
+            db,
+            name=name,
+            kind=body.kind.strip(),
+            docker_image=docker_image,
+            runtime_profile=runtime_profile,
+            env=validated_env(body.env),
+            state_scope=state_scope,
+            launcher=body.launcher,
+        )
     return _serialize(profile)
 
 
@@ -361,10 +412,23 @@ async def update_runtime(
         fields["state_scope"] = _validate_state_scope(body.state_scope)
     if body.env is not None:
         fields["env"] = validated_env(body.env)
+    if "launcher" in body.model_fields_set:
+        fields["launcher"] = body.launcher
 
-    if ("name" in fields or fields.get("state_scope", profile.state_scope) != profile.state_scope) and await profiles.referenced_games(db, profile):
-        raise HTTPException(409, "Runner in use. Clone it before changing its name or storage scope.")
-    updated = await profiles.update(db, profile, **fields)
+    if (
+        "name" in fields
+        or fields.get("state_scope", profile.state_scope) != profile.state_scope
+    ) and await profiles.referenced_games(db, profile):
+        raise HTTPException(
+            409, "Runner in use. Clone it before changing its name or storage scope."
+        )
+    async with _publishing(
+        db,
+        fields.get("launcher", getattr(profile, "launcher", None)),
+        fields.get("kind", profile.kind),
+        fields.get("runtime_profile", profile.runtime_profile),
+    ):
+        updated = await profiles.update(db, profile, **fields)
     return _serialize(updated)
 
 

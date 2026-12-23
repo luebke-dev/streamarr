@@ -4,6 +4,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.gaming.services import launchers
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.schemas.media import (
     MediaItemDetail,
@@ -77,6 +78,19 @@ async def get_media_item(
     load_external_ids: bool = True,
 ):
     """Get a specific media item by GUID."""
+    if launcher := launchers.identify(item_guid):
+        item, _ = await launchers.resolve(
+            db, current_user, permissions, launcher, item_guid
+        )
+        return MediaItemDetail(
+            guid=item.guid,
+            title=item.title,
+            media_type=item.media_type,
+            extra_data={"launcher": launcher.key},
+            availability_status=item.availability_status,
+            created_at=item.created_at,
+            updated_at=item.updated_at,
+        )
     service = LibraryService(db)
 
     media_item = await service.get_media_item(

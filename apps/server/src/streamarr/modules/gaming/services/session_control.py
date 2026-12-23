@@ -12,6 +12,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
+from streamarr.modules.gaming.services import launchers
 from streamarr.modules.gaming.services.lightrays import (
     get_session_record,
     monitored_sessions,
@@ -76,7 +77,7 @@ async def checkpoint_game(
     db, session_id: str, record: dict, elapsed: int, *, leaving: bool
 ):
     """Keep the last confirmed duration even if the runner ends a disconnected game."""
-    if not leaving and elapsed < 10:
+    if (not leaving and elapsed < 10) or launchers.identify(record.get("media_id")):
         return
     try:
         reference = playback_ref(session_id)
@@ -133,17 +134,27 @@ async def stop_game(
                 owner = UUID(meta["user_id"])
             from streamarr.modules.media.models.media import MediaItem as GameItem
 
-            title = await db.scalar(
-                select(GameItem.title).where(GameItem.guid == UUID(meta["media_id"]))
+            launcher = launchers.identify(meta["media_id"])
+            title = (
+                launcher.title
+                if launcher
+                else await db.scalar(
+                    select(GameItem.title).where(
+                        GameItem.guid == UUID(meta["media_id"])
+                    )
+                )
             )
             db.add(
                 history_entry(
                     owner, title, "admin" if admin_owner else "game_ended", elapsed
                 )
             )
-            await ViewingHistoryService(db).save_game_time(
-                owner, UUID(meta["media_id"]), playback_ref(session_id), elapsed
-            )
+            if launcher:
+                await db.commit()
+            else:
+                await ViewingHistoryService(db).save_game_time(
+                    owner, UUID(meta["media_id"]), playback_ref(session_id), elapsed
+                )
         except Exception as exc:
             logger.warning("Failed to update game stream history on stop: %s", exc)
 

@@ -106,6 +106,7 @@ async def create(
     env: dict[str, str] | None = None,
     is_builtin: bool = False,
     state_scope: str = "game",
+    launcher: str | None = None,
 ) -> ContainerProfile:
     """Create and persist a new container profile."""
     profile = ContainerProfile(
@@ -116,6 +117,7 @@ async def create(
         env=env or {},
         is_builtin=is_builtin,
         state_scope=state_scope,
+        launcher=launcher,
     )
     db.add(profile)
     await db.commit()
@@ -138,6 +140,7 @@ async def update(
         "runtime_profile",
         "env",
         "state_scope",
+        "launcher",
     }
     for key, value in fields.items():
         if key in mutable:
@@ -563,7 +566,8 @@ def _bios_mount(platform: str | None) -> dict[str, Any] | None:
 
 
 async def resolve_launch_config(
-    db: AsyncSession, media_item: Any, selected_platform: str | None = None
+    db: AsyncSession, media_item: Any, selected_platform: str | None = None,
+    *, launcher_profile: ContainerProfile | None = None,
 ) -> dict[str, Any]:
     """Resolve the effective launch config for a game.
 
@@ -620,7 +624,11 @@ async def resolve_launch_config(
     profile: ContainerProfile | None = None
     ref = _clean_str(lr.get("profile"))
     selected_platform = _clean_str(selected_platform)
-    if selected_platform:
+    if launcher_profile is not None:
+        # Already resolved and authorized by the server. Never let a platform
+        # choice replace that binding with a different emulator or store.
+        profile = launcher_profile
+    elif selected_platform:
         # The player picked a platform (N64 / PC / …): it decides the runtime.
         from streamarr.modules.gaming.services.game_platforms import (
             profile_for_platform,

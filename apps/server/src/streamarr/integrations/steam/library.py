@@ -15,6 +15,7 @@ parser lives right here (do not add the third-party ``vdf`` package).
 import logging
 import os
 import re
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -190,7 +191,17 @@ def _navigate(mapping: object, *keys: str) -> object:
 def _read_vdf_file(path: Path) -> dict:
     """Read and parse a VDF file, returning ``{}`` on any I/O or parse error."""
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # A live Steam client may be rewriting a manifest. Never block on a
+        # named pipe or let one junk file consume the scanner's memory.
+        limit = 16 * 1024 * 1024 if path.name == "localconfig.vdf" else 1024 * 1024
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return {}
+            data = source.read(limit + 1)
+        if len(data) > limit:
+            return {}
+        text = data.decode("utf-8", errors="replace")
     except OSError as exc:
         logger.debug("Could not read VDF file %s: %s", path, exc)
         return {}
@@ -308,15 +319,18 @@ def _parse_appmanifest(path: Path) -> dict | None:
     if not isinstance(app_id, str):
         return None
     app_id = app_id.strip()
-    if not app_id.isdigit():
+    if not app_id.isascii() or not app_id.isdigit() or len(app_id) > 10:
         return None
     raw_name = _get_ci(state, "name")
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
     # Older manifests omit StateFlags. New ones can exist during a partial download.
     flags = _get_ci(state, "StateFlags")
     installed = flags is None or (
-        isinstance(flags, str) and flags.isascii() and flags.isdigit()
-        and len(flags) <= 10 and bool(int(flags) & 4)
+        isinstance(flags, str)
+        and flags.isascii()
+        and flags.isdigit()
+        and len(flags) <= 10
+        and bool(int(flags) & 4)
     )
     return {"app_id": app_id, "name": name, "installed": installed}
 
@@ -368,7 +382,9 @@ def _sort_key(game: dict) -> tuple:
     return (name is None, (name or "").lower(), id_key)
 
 
-def read_steam_library(steam_home: str | os.PathLike) -> list[dict]:
+def read_steam_library(
+    steam_home: str | os.PathLike, *, installed_only: bool = False
+) -> list[dict]:
     """Read a Steam home directory into a de-duplicated list of games.
 
     ``steam_home`` is the persistent state dir that maps to the container's
@@ -399,19 +415,25 @@ def read_steam_library(steam_home: str | os.PathLike) -> list[dict]:
             existing = games.get(app_id)
             if existing and existing.get("installed") and name is None:
                 name = existing.get("name")
-            games[app_id] = {"app_id": app_id, "name": name, "installed": entry["installed"] or bool(existing and existing["installed"])}
+            games[app_id] = {
+                "app_id": app_id,
+                "name": name,
+                "installed": entry["installed"]
+                or bool(existing and existing["installed"]),
+            }
 
-    # 2) Owned games from localconfig.vdf; never override an installed entry.
-    for steam_dir in steam_dirs:
-        for app_id in _collect_owned_app_ids(steam_dir):
-            if app_id in games:
-                continue
-            games[app_id] = {"app_id": app_id, "name": None, "installed": False}
+    # The in-container inventory has no reason to open account configuration.
+    if not installed_only:
+        for steam_dir in steam_dirs:
+            for app_id in _collect_owned_app_ids(steam_dir):
+                if app_id not in games:
+                    games[app_id] = {"app_id": app_id, "name": None, "installed": False}
 
     result = [
         game
         for app_id, game in games.items()
-        if not _is_non_game(app_id, game["name"])
+        if (game["installed"] or not installed_only)
+        and not _is_non_game(app_id, game["name"])
     ]
     result.sort(key=_sort_key)
     return result

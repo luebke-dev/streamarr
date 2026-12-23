@@ -208,22 +208,30 @@ class PermissionService:
             user_id, source, allowed_libraries, group_perms.group_names,
         )
 
-        return EffectivePermissions(
-            user_id=user_id,
-            allowed_libraries=allowed_libraries,
-            max_concurrent_streams=max_concurrent_streams,
-            max_game_streams=max_game_streams,
-            max_video_quality=max_video_quality,
-            max_audio_quality=max_audio_quality,
-            max_concurrent_transcodings=max_concurrent_transcodings,
+        # Validate the dynamically named limit/period pairs together with the
+        # fixed permissions. A period is always required even for unlimited use.
+        return EffectivePermissions.model_validate({
+            "user_id": user_id,
+            "allowed_libraries": allowed_libraries,
+            "max_concurrent_streams": max_concurrent_streams,
+            "max_game_streams": max_game_streams,
+            "game_launchers_enabled": (
+                user.game_launchers_enabled is True
+                and user.parental_max_age is None
+                and max_game_streams > 0
+                and "games" in allowed_libraries
+            ),
+            "max_video_quality": max_video_quality,
+            "max_audio_quality": max_audio_quality,
+            "max_concurrent_transcodings": max_concurrent_transcodings,
             **rates,
-            favorites_permanent=favorites_permanent,
-            remote_access_enabled=remote_access_enabled,
-            access_schedules=access_schedules,
-            access_schedule_active=access_schedule_active,
-            group_names=group_perms.group_names,
-            source=source,
-        )
+            "favorites_permanent": favorites_permanent,
+            "remote_access_enabled": remote_access_enabled,
+            "access_schedules": access_schedules,
+            "access_schedule_active": access_schedule_active,
+            "group_names": group_perms.group_names,
+            "source": source,
+        })
 
     def _resolve_int(
         self,
@@ -334,6 +342,7 @@ class PermissionService:
             allowed_libraries=sorted(enabled_libraries),
             max_concurrent_streams=999,
             max_game_streams=999,
+            game_launchers_enabled="games" in enabled_libraries,
             max_video_quality="uhd",
             max_audio_quality="lossless",
             max_concurrent_transcodings=999,

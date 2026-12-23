@@ -287,6 +287,34 @@ class TestGetStats:
 
 
 @pytest.mark.asyncio
+async def test_concurrent_launchers_reserve_one_shared_profile(monkeypatch):
+    import asyncio
+    import uuid
+
+    import redis.asyncio
+    from streamarr.modules.gaming.services import lightrays as lr
+
+    cache = redis.asyncio.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    monkeypatch.setattr(lr, "get_redis", AsyncMock(return_value=cache))
+    owner = str(uuid.uuid4())
+    profile = owner + "-steam"
+
+    async def reserve(target, key=profile):
+        return await lr.reserve_session_slot(owner, 5, app_id=key, media_id=target)
+
+    try:
+        attempts = await asyncio.gather(reserve("store"), reserve("game"), return_exceptions=True)
+        assert sum(isinstance(result, lr.ProfileInUse) for result in attempts) == 1
+        token = next(result for result in attempts if isinstance(result, str))
+        assert await reserve("other", profile+"-extra")
+        await lr.release_session_slot(owner, token)
+        assert await reserve("store")
+    finally:
+        await cache.delete(lr._user_set_key(owner))
+        await cache.aclose()
+
+
+@pytest.mark.asyncio
 async def test_live_games_extend_their_slot_without_resetting_start_time(
     monkeypatch, runner_pool
 ):

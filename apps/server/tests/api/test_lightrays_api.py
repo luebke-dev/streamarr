@@ -493,34 +493,29 @@ class TestLightraysSteamImport:
         response = await client.post("/api/lightrays/steam/import", headers=user_headers)
         assert response.status_code == 403
 
-    async def test_import_no_dir_returns_409(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+    @pytest.mark.parametrize("games", [None, []])
+    async def test_import_no_inventory_returns_409(
+        self, client: AsyncClient, admin_headers, games
     ):
-        """Missing Steam state dir => clear 409, import never called."""
         with patch(
-            "streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=False
+            "streamarr.modules.gaming.services.launchers.steam_games", return_value=games
         ), patch(
             "streamarr.modules.gaming.routes.lightrays.import_steam_games", new_callable=AsyncMock
-        ) as import_mock, patch(
-            "streamarr.modules.gaming.routes.lightrays.read_steam_library"
-        ) as read_mock:
-            resp = await client.post(
-                "/api/lightrays/steam/import", headers=admin_headers
-            )
+        ) as import_mock:
+            resp = await client.post("/api/lightrays/steam/import", headers=admin_headers)
 
         assert resp.status_code == 409
         assert "Steam" in resp.json()["detail"]
         import_mock.assert_not_awaited()
-        read_mock.assert_not_called()
 
     async def test_import_happy_path_calls_import_and_returns_counts(
         self, client: AsyncClient, test_superuser: User, admin_headers
     ):
-        """Dir present with games => import_steam_games is called and counts
+        """Report with installed games => import_steam_games is called and counts
         are surfaced in the response."""
         games = [
             {"app_id": "440", "name": "Team Fortress 2", "installed": True},
-            {"app_id": "570", "name": "Dota 2", "installed": False},
+            {"app_id": "570", "name": "Dota 2", "installed": True},
         ]
         import_mock = AsyncMock(
             return_value={
@@ -531,9 +526,7 @@ class TestLightraysSteamImport:
             }
         )
         with patch(
-            "streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=True
-        ), patch(
-            "streamarr.modules.gaming.routes.lightrays.read_steam_library", return_value=games
+            "streamarr.modules.gaming.services.launchers.steam_games", return_value=games
         ), patch("streamarr.modules.gaming.routes.lightrays.import_steam_games", import_mock):
             resp = await client.post(
                 "/api/lightrays/steam/import", headers=admin_headers
@@ -550,43 +543,6 @@ class TestLightraysSteamImport:
         import_mock.assert_awaited_once()
         assert import_mock.await_args.args[1] == games
 
-    async def test_import_empty_library_returns_409(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        """Dir present but nothing readable => 4xx, import never called."""
-        with patch(
-            "streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=True
-        ), patch(
-            "streamarr.modules.gaming.routes.lightrays.read_steam_library", return_value=[]
-        ), patch(
-            "streamarr.modules.gaming.routes.lightrays.import_steam_games", new_callable=AsyncMock
-        ) as import_mock:
-            resp = await client.post(
-                "/api/lightrays/steam/import", headers=admin_headers
-            )
-
-        assert resp.status_code == 409
-        import_mock.assert_not_awaited()
-
-    async def test_import_read_error_returns_400_not_500(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        """A read/parse blowup degrades to a 4xx, never a 500."""
-        with patch(
-            "streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=True
-        ), patch(
-            "streamarr.modules.gaming.routes.lightrays.read_steam_library",
-            side_effect=RuntimeError("corrupt vdf"),
-        ), patch(
-            "streamarr.modules.gaming.routes.lightrays.import_steam_games", new_callable=AsyncMock
-        ) as import_mock:
-            resp = await client.post(
-                "/api/lightrays/steam/import", headers=admin_headers
-            )
-
-        assert resp.status_code == 400
-        import_mock.assert_not_awaited()
-
     async def test_import_unauthenticated(self, client: AsyncClient):
         resp = await client.post("/api/lightrays/steam/import")
         assert resp.status_code in (401, 403)
@@ -596,7 +552,7 @@ class TestLightraysSteamStatus:
     async def test_status_not_linked(
         self, client: AsyncClient, test_user: User, user_headers
     ):
-        with patch("streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=False):
+        with patch("streamarr.modules.gaming.services.launchers.steam_games", return_value=None):
             resp = await client.get(
                 "/api/lightrays/steam/status", headers=user_headers
             )
@@ -610,12 +566,12 @@ class TestLightraysSteamStatus:
     ):
         games = [
             {"app_id": "440", "name": "Team Fortress 2", "installed": True},
-            {"app_id": "570", "name": "Dota 2", "installed": False},
+            {"app_id": "570", "name": "Dota 2", "installed": True},
             {"app_id": "620", "name": "Portal 2", "installed": True},
         ]
         with patch(
-            "streamarr.modules.gaming.routes.lightrays._steam_dir_exists", return_value=True
-        ), patch("streamarr.modules.gaming.routes.lightrays.read_steam_library", return_value=games):
+            "streamarr.modules.gaming.services.launchers.steam_games", return_value=games
+        ):
             resp = await client.get(
                 "/api/lightrays/steam/status", headers=user_headers
             )
@@ -815,8 +771,8 @@ class TestLightraysReconnect:
         assert list(state["clients"]) == ["pc"]
 
     async def test_device_audio_and_targeted_disconnect(self, client, user_headers, test_user):
-        from streamarr.modules.gaming.services.lightrays import _session_key
         from streamarr.infrastructure.cache.redis_client import get_redis
+        from streamarr.modules.gaming.services.lightrays import _session_key
 
         sid, pc, phone = (str(uuid.uuid4()) for _ in range(3))
         movie = {"guid": str(uuid.uuid4()), "kind": "movie", "position": 60, "paused": False}
@@ -837,7 +793,9 @@ class TestLightraysReconnect:
             assert (await send(pc, "pulse", media=None))["owner"] == phone
             redis = await get_redis()
             assert json.loads(await redis.hget(_session_key(sid) + ":context", "media")) == movie
-            from streamarr.modules.gaming.services.lightrays import request_companion_stop
+            from streamarr.modules.gaming.services.lightrays import (
+                request_companion_stop,
+            )
 
             movie["playback_id"] = str(uuid.uuid4())
             await request_companion_stop(sid, movie["playback_id"], movie["guid"])
@@ -852,8 +810,8 @@ class TestLightraysReconnect:
             assert not (await send(pc, "leave"))["clients"]
 
     async def test_private_context(self, client, user_headers, test_user):
-        from streamarr.modules.gaming.services.lightrays import _session_key
         from streamarr.infrastructure.cache.redis_client import get_redis
+        from streamarr.modules.gaming.services.lightrays import _session_key
 
         sid = str(uuid.uuid4())
         body = {"session_id": sid, "fps": 60, "ping": 12, "loss": 0.5,
@@ -902,8 +860,8 @@ async def test_game_monitor_only_admin(
 ):
     from httpx import Request, Response
 
-    from streamarr.modules.gaming.services.lightrays import _session_key
     from streamarr.infrastructure.cache.redis_client import get_redis
+    from streamarr.modules.gaming.services.lightrays import _session_key
 
     path = "/api/lightrays/admin/sessions"
     assert (await client.get(path, headers=user_headers)).status_code == 403
@@ -1080,7 +1038,9 @@ async def test_game_history_keeps_one_duration_across_devices_and_records_stop(
 async def test_game_time_never_revives_deleted_history_or_overwrites_new_session(
     db_session, test_user, game_media
 ):
-    from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
+    from streamarr.modules.playback.services.viewing_history import (
+        ViewingHistoryService,
+    )
 
     service = ViewingHistoryService(db_session)
     user, game = test_user.guid, game_media.guid

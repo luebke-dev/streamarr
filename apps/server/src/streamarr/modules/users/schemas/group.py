@@ -179,6 +179,7 @@ class EffectivePermissions(BaseModel):
     allowed_libraries: list[str]
     max_concurrent_streams: int
     max_game_streams: int
+    game_launchers_enabled: bool = False
     offline_download_limit: int | None
     offline_download_period_minutes: int
     prefetch_limit: int | None
