@@ -448,6 +448,7 @@ import { useGameRemote } from 'src/composables/useGameRemote'
 import GameMediaPicker from './GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
+import { getPlaybackResume } from 'src/services/userMediaService'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { playerTrack } from 'src/utils/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
@@ -1232,10 +1233,11 @@ function dismiss() {
 // Legacy history also puts shows, games and songs in movie_guid.
 // Only a playable episode can supply the seek position for a series.
 async function resumeItem(item) {
-  if (item.episode_guid || item.song_guid) return item
+  if (item.episode_guid || item.song_guid) return { ...item, movie_guid: null }
   const type = (item.media_item?.media_type || item.content_type || '').toUpperCase()
   const guid = item.media_item?.guid || item.movie_guid
   if (!guid) return null
+  if (type === 'EPISODES') return { ...item, episode_guid: guid, movie_guid: null }
   if (type === 'SONGS') return { ...item, song_guid: guid, movie_guid: null }
   if (type === 'SHOWS' || type === 'SHOW') {
     const resume = await getShowResume(guid).catch(() => null)
@@ -1250,7 +1252,7 @@ async function resumeItem(item) {
       progress_seconds: resume.progress_seconds ?? 0,
     }
   }
-  return item.movie_guid && ['', 'MOVIE', 'MOVIES'].includes(type) ? item : null
+  return ['', 'MOVIE', 'MOVIES'].includes(type) ? { ...item, movie_guid: guid } : null
 }
 
 async function openPicker() {
@@ -1547,22 +1549,34 @@ function navigate(action) {
 }
 // Keep game companion commands on this player. Never relay to another selected device.
 async function remoteCommand({ action: command, item_guid: guid, position, level }) {
-  if (props.editing || remoteDock.value || busy.value) return
+  if (props.editing || remoteDock.value) return
+  if (command === 'stop') return close()
+  if (busy.value) return
   if (command === 'play') {
     if (!guid || music.value || current) return
-    const id = generation
-    const media = await getMediaItem(guid).catch(() => null)
-    if (!media || id !== generation || current || music.value || remoteDock.value) return
-    const entry = await resumeItem({
-      movie_guid: guid,
-      episode_guid: media.media_type === 'EPISODES' ? guid : null,
-      media_item: media,
-    })
-    if (entry && id === generation && !remoteDock.value) await chooseMedia(entry)
+    const id = ++generation
+    const cancelled = () =>
+      id !== generation || current || music.value || remoteDock.value || props.editing
+    try {
+      const prior = await getPlaybackResume(guid)
+      if (cancelled()) return
+      const media =
+        prior?.media_item ??
+        (await getMediaItem(guid, {
+          load_files: false,
+          load_releases: false,
+          load_external_ids: false,
+        }))
+      if (cancelled() || !media || !['EPISODES', 'MOVIES', 'SONGS'].includes(media.media_type))
+        return
+      const entry = await resumeItem({ ...prior, media_item: media })
+      if (entry && !cancelled()) await chooseMedia(entry)
+    } catch {
+      if (!cancelled()) fail()
+    }
     return
   }
   if (!music.value && !current) return
-  if (command === 'stop') return close()
   if (command === 'next' || command === 'previous') return action(command)
   if (command === 'seek' && Number.isFinite(position)) return seekTo(position)
   if (command === 'volume' && level >= 0 && level <= 1) {

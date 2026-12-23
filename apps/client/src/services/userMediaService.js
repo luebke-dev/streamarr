@@ -44,6 +44,21 @@ export async function getViewingHistory(params, signal) {
   return response.data
 }
 
+// The main player and game companion use the same end-of-video rule.
+export async function getPlaybackResume(guid, contentType) {
+  const { items } = await getViewingHistory({
+    content_guid: guid,
+    content_type: contentType,
+    per_page: 1,
+  })
+  const row = items?.[0]
+  if (!row || (row.media_item?.guid && row.media_item.guid !== guid)) return null
+  const seconds = Number(row.progress_seconds || 0)
+  const duration = Number(row.duration_seconds || 0)
+  const nearEnd = duration > 0 && (seconds >= duration - 10 || row.progress_percentage >= 95)
+  return { ...row, progress_seconds: row.is_completed || nearEnd ? 0 : seconds }
+}
+
 export async function deleteViewingHistoryItem(guid) {
   const response = await api.delete(`/api/viewing-history/${guid}`)
   return response.data

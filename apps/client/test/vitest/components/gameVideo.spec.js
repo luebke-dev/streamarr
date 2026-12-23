@@ -19,6 +19,7 @@ vi.mock('src/services/nativePlayer', () => ({
   getNativePlayer: () => ({ playbackExtras: mocks.playbackExtras }),
 }))
 const mocks = vi.hoisted(() => ({
+  getMediaItem: vi.fn(async () => ({ media_type: 'ALBUMS', title: 'Album' })),
   getMyDevices: vi.fn(),
   playbackExtras: vi.fn(async () => {}),
   startPlayback: vi.fn(),
@@ -331,7 +332,7 @@ it('links the Android game mixer to media steps without applying the master twic
 })
 
 vi.mock('src/composables/useUnifiedMedia', () => ({
-  getMediaItem: async () => ({ media_type: 'ALBUMS', title: 'Album' }),
+  getMediaItem: mocks.getMediaItem,
   listMediaItems: async ({ media_type }) => ({
     items: [
       { guid: 'one', title: media_type, description: 'Artist', parent_guid: 'album' },
@@ -414,6 +415,112 @@ it.each(['MOVIES', 'SHOWS', 'SONGS'])(
     )
   },
 )
+
+it.each([
+  ['EPISODES', 'episode', 93, false, 93],
+  ['EPISODES', 'episode', 93, true, 0],
+  ['MOVIES', 'movie', 595, false, 0],
+  ['MOVIES', 'movie', 70, false, 70],
+])(
+  'remote PiP preserves %s history type %s at %i seconds (finished %s)',
+  async (type, kind, progress, done, expected) => {
+    vi.clearAllMocks()
+    const media = { guid: 'chosen', media_type: type, title: 'Title' }
+    const history = {
+      media_item: media,
+      progress_seconds: progress,
+      duration_seconds: 600,
+      is_completed: done,
+      [kind + '_guid']: media.guid,
+      ...(kind === 'episode' && { show_title: 'Series', season_number: 1, episode_number: 2 }),
+    }
+    const original = api.get
+    const get = vi
+      .spyOn(api, 'get')
+      .mockImplementation(async (path) =>
+        path === '/api/viewing-history' ? { data: { items: [history] } } : original(path),
+      )
+    mocks.startPlayback.mockResolvedValue({ session_id: 'session', token: 'token', duration: 600 })
+    player.state.value = { active: true, loaded: true, position: 100, duration: 600 }
+    const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+    try {
+      await view.vm.remoteCommand({ action: 'play', item_guid: media.guid })
+      await flushPromises()
+      expect(get).toHaveBeenCalledWith(
+        '/api/viewing-history',
+        expect.objectContaining({
+          params: expect.objectContaining({ content_guid: media.guid, per_page: 1 }),
+        }),
+      )
+      expect(mocks.startPlayback).toHaveBeenCalledWith(
+        media.guid,
+        expect.objectContaining({
+          start_position: expected,
+        }),
+      )
+      expect(view.vm.snapshot()?.kind).toBe(kind)
+      if (kind === 'episode') expect(view.vm.nowPlaying.title).toBe('Series')
+      await view.vm.remoteCommand({ action: 'stop' })
+      expect(mocks.saveViewingHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ content_type: kind, content_guid: media.guid }),
+      )
+    } finally {
+      view.unmount()
+      get.mockRestore()
+    }
+  },
+)
+
+it('starts a new remote episode with desktop episode controls and no movie ID', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: [] } })
+  mocks.getMediaItem.mockResolvedValueOnce({
+    guid: 'pilot',
+    media_type: 'EPISODES',
+    title: 'Pilot',
+  })
+  player.start = vi.fn(async () => ({}))
+  player.setTrackProperty = vi.fn()
+  player.state.value = { active: true, loaded: true, position: 1, duration: 600 }
+  const view = mount(GameVideo, {
+    props: { desktop: true },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await view.vm.remoteCommand({ action: 'play', item_guid: 'pilot' })
+    await flushPromises()
+    expect(player.start).toHaveBeenCalledWith('pilot', 0)
+    expect(view.vm.snapshot()?.kind).toBe('episode')
+    expect(view.find('[aria-label="player.nextEpisode"]').exists()).toBe(true)
+    await view.vm.remoteCommand({ action: 'next' })
+    expect(player.start).toHaveBeenLastCalledWith('second', 0)
+  } finally {
+    view.unmount()
+    get.mockRestore()
+  }
+})
+
+it('a stop during a remote history lookup cancels the pending start', async () => {
+  let resolve
+  const get = vi.spyOn(api, 'get').mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  try {
+    vi.clearAllMocks()
+    const pending = view.vm.remoteCommand({ action: 'play', item_guid: 'late' })
+    await view.vm.remoteCommand({ action: 'stop' })
+    resolve({ data: { items: [] } })
+    await pending
+    expect(mocks.getMediaItem).not.toHaveBeenCalled()
+    expect(mocks.startPlayback).not.toHaveBeenCalled()
+    expect(view.vm.snapshot()).toBeNull()
+  } finally {
+    view.unmount()
+    get.mockRestore()
+  }
+})
 
 it('resolves show history to the playable episode and ignores game IDs in movie_guid', async () => {
   mocks.getContinueWatching.mockResolvedValue([

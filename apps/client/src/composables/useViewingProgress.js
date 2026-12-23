@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { realPlayerTime } from 'src/composables/playbackPosition'
 import { api } from 'boot/axios'
+import { getPlaybackResume } from 'src/services/userMediaService'
 import { useInterval } from 'src/composables/useInterval'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
 
@@ -100,24 +101,9 @@ export function useViewingProgress({
     }
 
     try {
-      const response = await api.get('/api/viewing-history', {
-        params: {
-          content_type: contentType.value,
-          content_guid: uuid.value,
-        },
-      })
-
-      if (response.data.items && response.data.items.length > 0) {
-        const history = response.data.items[0]
-        const progressSeconds = Number(history.progress_seconds || 0)
-        const durationSeconds = Number(history.duration_seconds || 0)
-        const nearEnd =
-          durationSeconds > 0 &&
-          (progressSeconds >= durationSeconds - 10 ||
-            Number(history.progress_percentage || 0) >= 95)
-
-        lastPosition.value = history.is_completed || nearEnd ? 0 : progressSeconds
-      }
+      const guid = uuid.value
+      const history = await getPlaybackResume(guid, contentType.value)
+      if (uuid.value === guid) lastPosition.value = history?.progress_seconds ?? 0
     } catch {
       // Silently fail if no history
     }
