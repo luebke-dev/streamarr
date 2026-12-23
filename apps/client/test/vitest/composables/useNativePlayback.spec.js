@@ -289,6 +289,40 @@ describe('applyVideoBackdrop', () => {
 })
 
 describe('desktop transcode timeline', () => {
+  it('restarts game video at an absolute position outside the transcoded window', async () => {
+    const scope = effectScope()
+    const onSeek = vi.fn()
+    const releaseSession = vi.fn()
+    const playback = scope.run(() =>
+      useNativePlayback({ gameOverlay: true, onSeek, releaseSession }),
+    )
+    invoke.mockImplementation(async (command) => {
+      if (command === 'play_media')
+        return {
+          item_guid: 'episode',
+          is_transcode: true,
+          stream_offset: 2307,
+          session_id: 'episode-session',
+          play_token: 'play-token',
+        }
+    })
+    await playback.start('episode', 2307)
+    playback.state.value.position = 2312
+    playback.state.value.paused = true
+    await playback.seek(2320)
+    expect(invoke).toHaveBeenLastCalledWith('player_seek', { seconds: 2320, relative: false })
+    await playback.seek(-10, true)
+    await playback.seek(2500)
+    expect(onSeek.mock.calls).toEqual([
+      [2302, true],
+      [2500, true],
+    ])
+    expect(invoke).toHaveBeenCalledTimes(2)
+    await playback.stop()
+    expect(releaseSession).toHaveBeenCalledWith('episode-session', 'play-token')
+    scope.stop()
+  })
+
   it('reopens the item for earlier segments and distant forward seeks', async () => {
     const scope = effectScope()
     const playback = scope.run(() => useNativePlayback())

@@ -865,6 +865,7 @@ const player = props.browser
   ? useBrowserGameVideo(webHost, { onSeek: restart, onProgress: report })
   : useNativePlayback({
       gameOverlay: true,
+      releaseSession: props.desktop ? (id, token) => stopStreaming(id, token, false) : undefined,
       onBack: close,
       onProgress: report,
       onSeek: restart,
@@ -1482,7 +1483,7 @@ function snapshot() {
   return {
     guid,
     playback_id: playback.id,
-    encoder_session: current?.stream?.session_id,
+    encoder_session: current?.stream?.session_id ?? player.summary?.value?.session_id,
     duration: Number.isFinite(length) && length > 0 && length <= 604800 ? length : undefined,
     kind: music.value ? 'song' : movie.value ? 'movie' : 'episode',
     game_volume: levels.value.pipGameVolume,

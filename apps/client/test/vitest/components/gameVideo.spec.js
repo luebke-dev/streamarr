@@ -223,6 +223,9 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
   await view.get('.q-item').trigger('click')
   await flushPromises()
   expect(player.start).toHaveBeenCalledWith('first', 91)
+  await player.releaseSession('pip-session', 'pip-token')
+  expect(mocks.stopStreaming).toHaveBeenCalledWith('pip-session', 'pip-token', false)
+  mocks.stopStreaming.mockClear()
   view.vm.optionsOpen = true
   await flushPromises()
   await view.get('input[aria-label="playPage.pipTransparency"]').setValue('65')

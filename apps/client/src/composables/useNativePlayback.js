@@ -407,11 +407,12 @@ export function useNativePlayback({
     // A resumed HLS playlist contains no earlier segments. For long jumps
     // forward, avoid waiting for all intermediate segments to be encoded.
     if (
-      !gameOverlay &&
       plan?.is_transcode &&
       Number.isFinite(plan.stream_offset) &&
       (target < plan.stream_offset || target > state.value.position + 60)
     ) {
+      // The game overlay owns the mix, geometry and episode state during a restart.
+      if (gameOverlay && onSeek) return onSeek(target, state.value.paused)
       return restartAt(target)
     }
     await requirePlayer().seek(seconds, relative)

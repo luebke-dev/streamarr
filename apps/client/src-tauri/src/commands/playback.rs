@@ -408,7 +408,7 @@ pub async fn play_media(
             if owner.is_none() || info.as_ref().is_none_or(|v| v["status"] != "ready") {
                 return Err("Nicht verfügbar".into());
             }
-        } else if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0. {
+        } else if requested.is_finite() && requested > 0. {
             // The server keeps this offset for HLS. mpv seeks direct files locally.
             path.push_str(&format!(
                 "&start_position={requested:.3}&direct_file_seek=true"
@@ -520,7 +520,7 @@ pub async fn play_media(
     // matches what it was just told for this playback.
     let _ = &device;
 
-    let stream_offset = if plan.is_transcode && !game_overlay.unwrap_or(false) {
+    let stream_offset = if plan.is_transcode {
         body.get("start_position")
             .and_then(serde_json::Value::as_f64)
             .unwrap_or_default()
@@ -548,7 +548,7 @@ pub async fn play_media(
     // Only the calling webview needs the session-scoped credential for
     // sprite requests and cleanup. Keep it out of global player events.
     let mut result = serde_json::to_value(summary).map_err(|e| e.to_string())?;
-    if !overlay && (play.session_id.is_some() || play.is_direct_play()) {
+    if play.session_id.is_some() || (!overlay && play.is_direct_play()) {
         result["session_id"] = serde_json::json!(play.session_id);
         result["play_token"] = serde_json::json!(play.token);
     }
