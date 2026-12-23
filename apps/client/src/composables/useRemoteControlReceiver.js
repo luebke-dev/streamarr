@@ -27,28 +27,14 @@
 
 import { onBeforeUnmount } from 'vue'
 import { logger } from 'src/utils/logger'
+import { videoCommands } from 'src/utils/onlineDevices'
 import { realPlayerTime as computeRealPlayerTime } from 'src/composables/playbackPosition'
 
 // Commands this receiver knows how to act on. A frame whose `command` is not
 // in this set is ignored entirely (and does not flip the UI into the
 // "remote controlled" state). Authorization is still the backend's job; this
 // is defensive validation of the surface we act on.
-const KNOWN_COMMANDS = new Set([
-  'pause',
-  'resume',
-  'play',
-  'stop',
-  'seek',
-  'volume',
-  'mute',
-  'next',
-  'previous',
-  'skip_forward',
-  'skip_backward',
-  'play_media',
-  'play_command',
-  'playback_options',
-])
+const KNOWN_COMMANDS = new Set([...videoCommands, 'mute'])
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
 

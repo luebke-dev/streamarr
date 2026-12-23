@@ -1,3 +1,40 @@
+import { gameCommands } from './gamePreferences'
+
+// The web and native video players share these controls. Mute is handled by Video.js.
+export const videoCommands = [
+  'play',
+  'play_media',
+  'play_command',
+  'playback_options',
+  'pause',
+  'resume',
+  'stop',
+  'seek',
+  'volume',
+  'next',
+  'previous',
+  'skip_forward',
+  'skip_backward',
+]
+
+export function remoteCapabilities({ browser = false, commands = [] } = {}) {
+  const supported = new Set([
+    ...commands,
+    ...videoCommands,
+    'play_queue',
+    'receive_playback',
+    ...gameCommands,
+  ])
+  if (browser) supported.add('mute')
+  return {
+    supported_commands: [...supported],
+    supports_media_control: true,
+    supports_remote_play_media: true,
+    supports_volume_control: true,
+    supports_play_queue: true,
+  }
+}
+
 export function otherOnlineDevices(devices, currentDeviceId) {
   return devices.filter(
     (device) => device.device_id && device.device_id !== currentDeviceId && device.is_ws_connected,

@@ -83,14 +83,50 @@ describe('toDeviceCapabilitiesPayload', () => {
 })
 
 describe('registerDeviceCapabilities', () => {
-  it('does nothing on the web build', async () => {
-    // There the browser really is the decoder, and it has no device record to correct.
+  it('only registers a browser when requested by the remote control boot hook', async () => {
     nativePlayer = null
 
     await expect(registerDeviceCapabilities()).resolves.toBeNull()
     expect(detectCodecCapabilities).not.toHaveBeenCalled()
     expect(updateMyDeviceCapabilities).not.toHaveBeenCalled()
   })
+
+  it.each(['web', 'android'])(
+    'advertises media and game commands together on %s',
+    async (platform) => {
+      nativePlayer = platform === 'web' ? null : { platform, negotiation: 'ui' }
+      detectCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
+      getMyDevices.mockResolvedValue([
+        {
+          guid: 'dev-guid',
+          device_id: 'device-1',
+          device_info: { capabilities: { supported_commands: ['message', 'play_game'] } },
+        },
+      ])
+      const result = await registerDeviceCapabilities({ includeWeb: true })
+      expect(result.supported_commands).toEqual(
+        expect.arrayContaining([
+          'message',
+          'play_game',
+          'game_media',
+          'pause',
+          'resume',
+          'seek',
+          'stop',
+          'play_queue',
+          'receive_playback',
+          'play_media',
+          'next',
+          'previous',
+          'volume',
+        ]),
+      )
+      expect(new Set(result.supported_commands).size).toBe(result.supported_commands.length)
+      expect(result.supports_play_queue).toBe(true)
+      expect(result.supports_volume_control).toBe(true)
+      expect(result.supports_remote_play_media).toBe(true)
+    },
+  )
 
   it('registers the measured capabilities once per device', async () => {
     nativePlayer = { platform: 'android', negotiation: 'ui' }

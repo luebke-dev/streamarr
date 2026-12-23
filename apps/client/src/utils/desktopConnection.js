@@ -4,7 +4,8 @@ import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { clearAuthTokens, setServerUrl } from 'src/utils/authStorage'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 import { DEVICE_ID_KEY } from 'src/utils/deviceIdentity'
-import { gameCommands, gameResolutionValues } from './gamePreferences'
+import { gameResolutionValues } from './gamePreferences'
+import { remoteCapabilities } from './onlineDevices'
 
 let offlineIdentity
 export function desktopOfflineOwner() {
@@ -75,32 +76,11 @@ export async function registerDesktopControls(api) {
   return api.put(path, {
     ...current,
     game_resolutions: gameResolutionValues({ desktop: true }),
-    supported_commands: [
-      'play',
-      'play_media',
-      'play_command',
-      'play_queue',
-      'receive_playback',
-      'playback_options',
-      ...gameCommands,
-      'pause',
-      'resume',
-      'stop',
-      'seek',
-      'volume',
-      'next',
-      'previous',
-      'skip_forward',
-      'skip_backward',
-    ],
+    ...remoteCapabilities(),
     supported_video_codecs: measured.video_codecs,
     supported_audio_codecs: measured.audio_codecs,
     supported_containers: measured.containers,
     max_resolution: measured.max_resolution,
-    supports_media_control: true,
-    supports_remote_play_media: true,
-    supports_volume_control: true,
-    supports_play_queue: true,
     app_name: measured.app_name,
     app_version: measured.app_version,
   })

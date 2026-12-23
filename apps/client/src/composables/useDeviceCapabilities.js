@@ -1,6 +1,7 @@
 import { logger } from 'src/utils/logger'
 import { getOrCreateDeviceId } from 'src/utils/deviceIdentity'
-import { gameCommands, gameResolutionValues } from 'src/utils/gamePreferences'
+import { gameResolutionValues } from 'src/utils/gamePreferences'
+import { remoteCapabilities } from 'src/utils/onlineDevices'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { detectCodecCapabilities } from 'src/composables/usePlay'
 import { getMyDevices, updateMyDeviceCapabilities } from 'src/services/deviceService'
@@ -76,7 +77,7 @@ export async function registerDeviceCapabilities({ appName = 'Streamarr', appVer
       ...previous,
       ...toDeviceCapabilitiesPayload(capabilities, { appName, appVersion }),
       game_resolutions: gameResolutionValues({ android: player?.platform === 'android' }),
-      supported_commands: [...new Set([...(previous.supported_commands || []), ...gameCommands])],
+      ...remoteCapabilities({ browser: !player, commands: previous.supported_commands ?? [] }),
     }
     await updateMyDeviceCapabilities(own.guid, payload)
     reportedForDevice = deviceId
