@@ -1,5 +1,5 @@
 import { getMyDevices } from './mediaComponentsService'
-import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { otherOnlineDevices, watchDeviceRecovery } from 'src/utils/onlineDevices'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
 
 // The home row and Android controls follow the same private device feed. A Link
@@ -69,9 +69,7 @@ function deviceFeed(ws, owner, local) {
   }
 
   ws.onGlobalEvent('device_playback', update)
-  ws.onReconnected(resume)
-  document.addEventListener('visibilitychange', resume)
-  window.addEventListener('online', resume)
+  const stopRecovery = watchDeviceRecovery(ws, resume)
   let ticks = 0
   const timer = setInterval(() => {
     if (document.hidden || feed.loading) return
@@ -85,10 +83,8 @@ function deviceFeed(ws, owner, local) {
 
   function stop() {
     clearInterval(timer)
-    document.removeEventListener('visibilitychange', resume)
-    window.removeEventListener('online', resume)
+    stopRecovery()
     ws.offGlobalEvent('device_playback', update)
-    ws.offReconnected(resume)
   }
   return feed
 }

@@ -35,6 +35,17 @@ export function remoteCapabilities({ browser = false, commands = [] } = {}) {
   }
 }
 
+export function watchDeviceRecovery(ws, refresh) {
+  ws.onReconnected(refresh)
+  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('online', refresh)
+  return () => {
+    window.removeEventListener('online', refresh)
+    document.removeEventListener('visibilitychange', refresh)
+    ws.offReconnected(refresh)
+  }
+}
+
 export function otherOnlineDevices(devices, currentDeviceId) {
   return devices.filter(
     (device) => device.device_id && device.device_id !== currentDeviceId && device.is_ws_connected,

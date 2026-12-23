@@ -90,7 +90,7 @@ the matching Compose file, installation tools and signed clients.
 - EPUBs keep your place when switching between screens with different page sizes.
 - Browser and Android players advertise playback controls alongside games. The
   remote keeps connected players available across API workers and on networks
-  without multicast discovery.
+  without multicast discovery. Its controls return automatically after a connection loss.
 - When you start a video alongside a game from an assistant, the companion
   player uses your saved position and keeps episode navigation available.
   Stopping the video while it loads cancels the pending start.

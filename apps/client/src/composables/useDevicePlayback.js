@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { targetKey } from 'src/utils/onlineDevices'
+import { targetKey, watchDeviceRecovery } from 'src/utils/onlineDevices'
 import { useWebSocket } from './useWebSocket'
 
 // Each user channel only carries that account's own devices. The game toolbar
@@ -62,14 +62,15 @@ export function useDevicePlayback(remote, changed, visible = () => true) {
     ([active, id], _, cleanup) => {
       if (!active || !id) return
       const poll = () => {
-        if (!lastEvent || Date.now() - lastEvent > 5000) refresh()
+        // Position events alone cannot restore button availability after a failed request.
+        if (!remote.targetCapabilities || !lastEvent || Date.now() - lastEvent > 5000) refresh()
       }
       poll()
       const timer = setInterval(poll, 3000)
-      document.addEventListener('visibilitychange', refresh)
+      const stopRecovery = watchDeviceRecovery(ws, refresh)
       cleanup(() => {
         clearInterval(timer)
-        document.removeEventListener('visibilitychange', refresh)
+        stopRecovery()
       })
     },
     { immediate: true },

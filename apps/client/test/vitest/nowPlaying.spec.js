@@ -5,7 +5,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { useNowPlaying } from 'src/composables/useNowPlaying'
 import TrackIdentity from 'src/components/audio/TrackIdentity.vue'
 
-const ws = vi.hoisted(() => ({ onGlobalEvent: vi.fn(), offGlobalEvent: vi.fn() }))
+const ws = vi.hoisted(() => ({
+  onGlobalEvent: vi.fn(),
+  offGlobalEvent: vi.fn(),
+  onReconnected: vi.fn(),
+  offReconnected: vi.fn(),
+}))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const metadata = vi.hoisted(() => vi.fn())
 vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
@@ -50,6 +55,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   scope.stop()
+  vi.useRealTimers()
   vi.resetAllMocks()
 })
 
@@ -114,6 +120,38 @@ it('keeps an event that arrived during loading, ignores other devices and never 
   expect(player.value.canPlay).toBe(false)
   scope.stop()
   expect(ws.offGlobalEvent).toHaveBeenCalledWith('device_playback', update)
+})
+
+it('recovers missing controls even while playback events keep arriving', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  api.get.mockRejectedValueOnce(new Error('offline'))
+  const { remote, player } = setup()
+  remote.setTargetDevice(pc)
+  await flushPromises()
+  const [, update] = ws.onGlobalEvent.mock.calls[0]
+  update(track)
+  expect(player.value.canPlay).toBe(false)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(player.value.canPlay).toBe(true)
+  update(track)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(api.get).toHaveBeenCalledTimes(2)
+})
+
+it('refreshes the selected receiver after reconnect and unsubscribes on disconnect', async () => {
+  const { remote } = setup()
+  remote.setTargetDevice(pc)
+  await flushPromises()
+  const [reconnected] = ws.onReconnected.mock.calls[0]
+  await reconnected()
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(api.get).toHaveBeenCalledTimes(3)
+  remote.clearTargetDevice()
+  await nextTick()
+  expect(ws.offReconnected).toHaveBeenCalledWith(reconnected)
+  window.dispatchEvent(new Event('online'))
+  expect(api.get).toHaveBeenCalledTimes(3)
 })
 
 it('does not replace video metadata with an earlier song lookup', async () => {

@@ -3,7 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useGameRemote } from 'src/composables/useGameRemote'
 import { otherOnlineDevices } from 'src/utils/onlineDevices'
 
-const events = vi.hoisted(() => ({ onGlobalEvent: vi.fn(), offGlobalEvent: vi.fn() }))
+const events = vi.hoisted(() => ({
+  onGlobalEvent: vi.fn(),
+  offGlobalEvent: vi.fn(),
+  onReconnected: vi.fn(),
+  offReconnected: vi.fn(),
+}))
 vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => events }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('boot/axios', () => ({ api }))
