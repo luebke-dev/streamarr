@@ -157,7 +157,7 @@ pub fn browser_button_to_linux(button: u32) -> u32 {
 /// | 9     | Start            | Start    |
 /// | 10,11 | L3 / R3 (click)  | L3 / R3  |
 /// | 12-15 | D-pad up/down/left/right | Up/Down/Left/Right |
-/// | 16    | Guide/Home       | (ignored)|
+/// | 16    | Guide/Home       | Virtual Xbox controller only |
 ///
 /// Note the deliberate A/B and X/Y swap: a browser pads "A" is the *bottom*
 /// face button, while RetroPad's B sits at bit 0 and A at bit 8. Nintendo
@@ -181,8 +181,7 @@ pub fn browser_gamepad_button(index: u32) -> Option<RetroPadButton> {
         13 => RetroPadButton::Down,
         14 => RetroPadButton::Left,
         15 => RetroPadButton::Right,
-        // 16 = Guide/Home has no RetroPad equivalent; a few pads expose
-        // extra paddles beyond this. Ignore rather than guess.
+        // Guide/Home has no RetroPad equivalent. It has a dedicated event.
         _ => return None,
     })
 }
@@ -212,8 +211,11 @@ pub fn is_gamepad_message(kind: &str) -> bool {
 pub fn parse_gamepad_event(data: &serde_json::Value, deadzone: f64) -> Option<GamepadEvent> {
     match data.get("type").and_then(|v| v.as_str())? {
         "gamepadbutton" => {
-            let index = data.get("index").and_then(|v| v.as_u64())? as u32;
+            let index = u32::try_from(data.get("index")?.as_u64()?).ok()?;
             let pressed = data.get("pressed").and_then(|v| v.as_bool())?;
+            if index == 16 {
+                return Some(GamepadEvent::Guide { pressed });
+            }
             let button = browser_gamepad_button(index)?;
             Some(GamepadEvent::Button { button, pressed })
         }
@@ -360,9 +362,19 @@ mod gamepad_tests {
     }
 
     #[test]
-    fn guide_button_and_unknown_indices_are_ignored() {
+    fn guide_is_a_virtual_controller_button_only() {
         assert_eq!(browser_gamepad_button(16), None);
-        assert_eq!(browser_gamepad_button(99), None);
+        for pressed in [true, false] {
+            let event = serde_json::json!({"type":"gamepadbutton","index":16,"pressed":pressed});
+            assert_eq!(
+                parse_gamepad_event(&event, 0.),
+                Some(GamepadEvent::Guide { pressed })
+            );
+        }
+        for index in [17u64, 99, 1 << 32] {
+            let event = serde_json::json!({"type":"gamepadbutton","index":index,"pressed":true});
+            assert_eq!(parse_gamepad_event(&event, 0.), None);
+        }
     }
 
     #[test]

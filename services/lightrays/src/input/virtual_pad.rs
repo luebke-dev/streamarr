@@ -180,6 +180,7 @@ impl Pad {
         let events: Vec<_> = KEYS
             .map(|(_, k)| InputEvent::new(1, k.0, 0))
             .into_iter()
+            .chain([InputEvent::new(1, K::BTN_MODE.0, 0)])
             .chain(
                 STICKS
                     .into_iter()
@@ -192,6 +193,9 @@ impl Pad {
 }
 fn translate(held: &mut u16, event: GamepadEvent) -> Option<InputEvent> {
     match event {
+        GamepadEvent::Guide { pressed } => {
+            Some(InputEvent::new(1, K::BTN_MODE.0, i32::from(pressed)))
+        }
         GamepadEvent::Axis {
             stick: stick @ 0..=1,
             axis: axis @ 0..=1,
@@ -226,6 +230,17 @@ fn translate(held: &mut u16, event: GamepadEvent) -> Option<InputEvent> {
         }
     }
 }
+#[test]
+fn guide_is_independent_of_all_sixteen_retropad_buttons() {
+    let mut held = u16::MAX;
+    for pressed in [true, false] {
+        let event = translate(&mut held, GamepadEvent::Guide { pressed }).unwrap();
+        assert_eq!(event.code(), K::BTN_MODE.0);
+        assert_eq!(event.value(), i32::from(pressed));
+        assert_eq!(held, u16::MAX);
+    }
+}
+
 #[test]
 fn opposite_directions_and_trigger() {
     let mut held = 0;

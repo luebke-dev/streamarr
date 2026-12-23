@@ -93,6 +93,8 @@ impl RetroPadButton {
 /// A decoded gamepad message ready to be put on the wire.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GamepadEvent {
+    /// Xbox Guide exists on the virtual controller, outside the 16 RetroPad bits.
+    Guide { pressed: bool },
     /// A digital button changed state.
     Button {
         button: RetroPadButton,
@@ -158,6 +160,7 @@ impl RemoteGamepad {
     /// Apply a decoded event, sending only when the state actually changed.
     pub fn apply(&mut self, event: GamepadEvent) {
         match event {
+            GamepadEvent::Guide { .. } => (),
             GamepadEvent::Button { button, pressed } => {
                 let bit = button.bit();
                 let next = if pressed {

@@ -41,7 +41,7 @@ fn control(v: &Value) -> Option<(Control, bool)> {
         ),
         "gamepadbutton" => {
             let i = v["index"].as_u64()?;
-            input::browser_gamepad_button(i.try_into().ok()?)?;
+            input::parse_gamepad_event(v, 0.)?;
             (Control::Button(player, i), pressed)
         }
         "gamepadtrigger" => {
@@ -254,6 +254,22 @@ mod tests {
         assert!(out.iter().all(|v| v["pressed"] == false || v["value"] == 0));
         i.route(1, &key, |_| panic!());
         i.leave(1, |_| panic!());
+    }
+
+    #[test]
+    fn guide_is_released_when_the_last_peer_leaves() {
+        let mut inputs = Inputs::default();
+        let press = serde_json::json!({"type":"gamepadbutton","index":16,"pressed":true});
+        for id in [1, 2] {
+            inputs.enter(id, false);
+            inputs.route(id, &press, |_| {});
+        }
+        inputs.leave(1, |_| panic!("still held by the second player"));
+        let mut released = Vec::new();
+        inputs.leave(2, |v| released.push(v.clone()));
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0]["index"], 16);
+        assert_eq!(released[0]["pressed"], false);
     }
 
     #[test]
