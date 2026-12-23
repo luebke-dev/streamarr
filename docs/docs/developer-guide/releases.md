@@ -38,7 +38,7 @@ The image workflow builds a candidate for each component on GHCR. Both installat
 - **stable** and **latest** always follow the same stable image. A monthly tag such as `2026.12` follows its patches.
 - **beta** follows the latest preview and then the final release. A maintenance patch cannot replace a newer preview.
 - **dev** follows tested pushes to main. The old `main` alias remains available for existing deployments.
-- A full version selects one release. `sha-<commit>` identifies a source revision. Use a digest to pin exact image content.
+- A full version selects one release. `sha-<commit>` selects the verified build from the main branch. A release of the same source has a separate tag and signing identity. Use a digest to pin exact image content.
 
 ### Image signatures
 
@@ -55,7 +55,9 @@ bash tests/installation/test-helm.sh
 
 The helper checks all six signatures against the image workflow on `refs/heads/main` before writing any file. Review and commit the updated pins together. Changing the installer defaults does not create a release or move the beta channel.
 
-GitHub creates release notes from changes and attaches the production Compose file, environment example, maintenance script, GPU probe and transcoding override. Betas are marked as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
+Run `python3 tools/release/version.py notes` to preview the changelog section for the current version. The tag workflow requires exactly one matching entry with an **Upgrade notes** section. GitHub appends the pull request summary.
+
+The workflow publishes the Compose and runner files, gaming overrides, environment example, bundled management script, signed apps and desktop update manifest. It signs the combined `SHA256SUMS` with the same workflow identity as the desktop installers. See [Verify a release](../getting-started/installation.md#verify-a-release). GitHub marks betas as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
 
 ## Upgrade notes and migrations
 

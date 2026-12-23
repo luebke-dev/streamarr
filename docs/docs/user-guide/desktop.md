@@ -15,7 +15,7 @@ The desktop app combines the Streamarr library with native playback and game str
 Choose the matching Linux or Windows installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). Close Streamarr before installing. For a CalVer beta, download the matching `.sigstore.json` bundle alongside the installer. Use the exact release tag and downloaded filename with Cosign.
 
 ```bash
-tag=v2026.12.0-beta.2
+tag=v2026.12.0-beta.3
 file="Streamarr_${tag#v}_amd64.deb"  # Use the exact name of the downloaded installer
 cosign verify-blob --bundle "$file.sigstore.json" \
   --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@refs/tags/$tag" \

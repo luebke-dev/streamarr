@@ -47,6 +47,29 @@ The version numbers are examples. Check [published releases](https://github.com/
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
 
+### Upgrading from Beta 2
+
+1. Keep the existing Compose project name, PostgreSQL 16, storage paths, keys and credentials. Take the backup with the old configuration. Keep a separate copy of the downloader state, game saves and user files.
+2. Check for duplicate file records using the read-only query below. Resolve any conflicts before updating. A single video shared by two different episodes is valid.
+3. Finish active playback and imports. If the optional Spotify downloader is running, stop `spotdl` with the old Compose file. Existing music stays in your library.
+4. [Verify the release files](../getting-started/installation.md#verify-a-release). Replace the Compose file and management script together. Update any additional runners. Remove the Beta 2 `IMAGE_TAG` override and the `spotify`, `gaming`, `link`, `usenet` and `torrent` profile names. Keep any unrelated profiles.
+5. Review the Docker socket grant on the trusted Lightrays host. Move GPU access to [Lightrays](lightrays.md) and use the matching `gaming.yaml` for Docker games. Check any custom library, cache, download and provider mounts with `docker compose config -q`.
+6. Start the new stack together. Verify `init` and `migrate` exited successfully with `docker compose ps -a`. Check sign-in, a local title, **Administration → Downloaders** and the tasks assigned to each Lightrays host. Use HTTPS for native clients and install the new desktop package once by hand.
+
+The new unique index checks the library, item and file path together. From the existing Compose directory, run the following check while the database is running.
+
+```bash
+docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' <<'SQL'
+SELECT library_guid, media_item_guid, file_path, count(*)
+FROM media_file
+WHERE library_guid IS NOT NULL AND media_item_guid IS NOT NULL AND file_path IS NOT NULL
+GROUP BY library_guid, media_item_guid, file_path
+HAVING count(*) > 1;
+SQL
+```
+
+An empty result passes this check. If it lists rows, keep the database backup and review the affected library records before upgrading. Keep the underlying media files in place. To roll back after a migration, restore the original snapshot to fresh storage.
+
 ## Restore a snapshot
 
 Copy the private `snapshots/` directory off the host. A snapshot holds a PostgreSQL dump, keys, server configuration, saved NNTP and runner settings and the standard local override files. Treat `keys.tar` and `.env` as secrets. Back up your certificates, custom includes, media, downloads, game state and user files separately. The backup folder selected by the installer is for backups made through the app. Link backups contain database data only.

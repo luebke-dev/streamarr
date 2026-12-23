@@ -89,7 +89,7 @@ Mount the same storage on every machine. Each host needs the same media and comp
     (umask 077 && set -C && openssl rand -hex 32 > runner.key)
     ```
 
-2. Create `.env` in this directory. Set `DATA_DIR` to the absolute path of the mounted storage and `IMAGE_TAG` to the main server's version. Set `COMPOSE_FILE=runner.yaml`, adding `:gpu.yaml` if needed.
+2. Create `.env` in this directory. Set `DATA_DIR` to the absolute path of the mounted storage. Use the same release's `runner.yaml` and leave `IMAGE_TAG` unset to keep its image digest. If the main server explicitly overrides `IMAGE_TAG`, use the same value here. Set `COMPOSE_FILE=runner.yaml`, adding `:gpu.yaml` if needed.
 
 3. The runner listens on loopback by default. Put a TLS reverse proxy in front of `127.0.0.1:8009` with WebSocket support, or set `RUNNER_BIND` to a private interface address on a trusted network. Restrict access to the Streamarr API, workers and web proxy. All three must resolve and reach the same address.
 

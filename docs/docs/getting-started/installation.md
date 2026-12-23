@@ -68,21 +68,32 @@ Open [the setup wizard](http://localhost:3000/install) and use the key from the 
 
 ### Installing a beta
 
-Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For a clean installation, run these commands in a new, empty directory. Use the same version for the Compose file, server images and clients.
+Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For Beta 3 and later, download its installer in a new, empty directory. The script contains the matching Compose files and image digests.
 
 ```bash
-version=2026.12.0-beta.2
-curl -fsSLo compose.yaml "https://github.com/luebke-dev/streamarr/releases/download/v$version/compose.yaml" &&
-  printf 'IMAGE_TAG=%s\n' "$version" > .env &&
-  docker compose up -d --wait --wait-timeout 300 &&
-  docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
+tag=v2026.12.0-beta.3
+release="https://github.com/luebke-dev/streamarr/releases/download/$tag"
+curl -qfsSL --proto '=https' "$release/streamarr.sh" -o streamarr.sh
 ```
 
-See [Android](../user-guide/android.md) for the two APK variants and [Desktop](../user-guide/desktop.md#installation) for the Linux and Windows clients. Removing an app can delete its offline files.
+After [verifying the download](#verify-a-release), run `sudo bash streamarr.sh`. For manual installation, use the same release's `compose.yaml` and follow the Compose steps above. Leave `IMAGE_TAG` unset to use the published digests. For an existing server, follow [Updates and recovery](../administration/updates.md).
 
-This example sets `IMAGE_TAG` explicitly for the older `2026.12.0-beta.2` stack. For releases that include image digests, leave it unset to preserve those pins.
+Choose the same release for [Android](../user-guide/android.md) or [Desktop](../user-guide/desktop.md#installation). Removing an app can delete its offline files.
 
-The four included services below describe the current preview. Older releases, including `2026.12.0-beta.2`, still use the matching release's Compose profiles.
+### Verify a release
+
+With Cosign installed, use the `tag` and `release` from the preceding example. Verify the release workflow's signature first, then check the files in the download directory.
+
+```bash
+curl -qfsSL --proto '=https' "$release/SHA256SUMS" -o SHA256SUMS &&
+  curl -qfsSL --proto '=https' "$release/SHA256SUMS.sigstore.json" -o SHA256SUMS.sigstore.json &&
+  cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@refs/tags/$tag" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS &&
+  sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Check that every file you intend to use has an **OK** line, including `streamarr.sh`. Stop if verification fails or a filename is missing.
 
 ## First run
 
