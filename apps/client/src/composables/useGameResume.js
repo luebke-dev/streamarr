@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 import { activeGames, canJoinGame, gameRoute } from 'src/services/gameSessions'
 import { logger } from 'src/utils/logger'
 
@@ -21,22 +21,29 @@ export function useGameResume(gameId, router, warn) {
     }
   }
 
-  watch(
-    gameId,
-    (id, _, cleanup) => {
-      session.value = null
-      if (!id) return
-      cleanup(() => version++)
-      void refresh(id)
-    },
-    { immediate: true, flush: 'sync' },
-  )
+  function reset() {
+    version++
+    session.value = null
+  }
+  if (gameId) {
+    watch(
+      gameId,
+      (id, _, cleanup) => {
+        cleanup(reset)
+        if (id) void refresh(id)
+      },
+      { immediate: true, flush: 'sync' },
+    )
+  } else {
+    // A row of launcher cards only queries sessions when a card is clicked.
+    onScopeDispose(reset)
+  }
 
   // Only an authoritative empty result may fall through to a fresh launch.
-  async function resume() {
-    if (!gameId.value) return false
-    const previous = session.value
-    const target = await refresh(gameId.value, true)
+  async function resume(id = gameId?.value) {
+    if (!id) return false
+    const previous = session.value?.media_id === id
+    const target = await refresh(id, true)
     if (target === undefined) return true
     if (!target) {
       if (!previous) return false
@@ -49,5 +56,5 @@ export function useGameResume(gameId, router, warn) {
     return true
   }
 
-  return { session, resume }
+  return { session, resume, reset }
 }

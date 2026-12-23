@@ -16,6 +16,18 @@ If the Games page has no rows, try [Search](search.md). An administrator can [as
 
 [IGDB](../administration/plugins.md) provides game descriptions, covers, screenshots, release dates, genres, platforms, studios and ratings. What you see depends on the matched title.
 
+## Opening a launcher
+
+If you have launcher access, **Games → Launchers** shows every supported launcher. Select a configured card to open it. A card marked **Not set up** needs an [administrator to configure it](../administration/game-streaming.md#show-launchers-on-games).
+
+Sign in directly in the store window. Steam opens in Big Picture. Battle.net and several other stores use Lutris, which may ask you to install the store on first launch. Heroic lets you choose between Epic Games, GOG and Amazon Games.
+
+Choose a resolution as you would for a game. Selecting a launcher with an active session lets you resume it. A launcher login does not start a broadcast automatically. If you are already broadcasting, stop sharing before entering account details.
+
+When detection is enabled, let the launcher finish installing the game and give it a few seconds to update the list. Return to **Games** and select the installed count next to **Launchers**. **My installed games** shows your personal collection. Select a play icon to start a title directly. **Open in** takes you to the launcher so you can select the game there.
+
+You can still start a configured game directly from its poster. Your personal installations stay separate from the shared library.
+
 ## Playing a game
 
 1. Open a game's detail page and press **Play**.

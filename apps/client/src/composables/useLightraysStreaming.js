@@ -8,7 +8,7 @@ import {
   listenAndroidPad,
 } from 'src/services/nativePlayerCapacitor'
 import { logger } from 'src/utils/logger'
-import { isLinkUrl, refreshGameRoute } from 'src/services/linkRouting'
+import { isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
 import { gameStartRate, matchGameDisplay } from 'src/utils/gamePreferences'
 import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
@@ -165,7 +165,7 @@ export function useLightraysStreaming({
     const id = ++networkChange
     const before = renewal
     const origin = getServerUrl()
-    await refreshGameRoute(transport)
+    await refreshServerRoute(transport)
     // The origin watcher owns LAN ↔ Link. A different network with the
     // same origin still needs new ICE candidates and current TURN credentials.
     if (
@@ -272,7 +272,7 @@ export function useLightraysStreaming({
     if (iceServersConfig && iceServersConfig.length > 0) {
       iceServers = iceServersConfig
     }
-    remotePath = isLinkUrl(getServerUrl() || location.origin)
+    remotePath = isUsingLink()
     recoveringLan = !!(
       reconnectAttempts &&
       preferWifi() &&

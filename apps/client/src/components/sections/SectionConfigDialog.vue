@@ -63,6 +63,8 @@ import {
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   section: { type: Object, default: null },
+  mediaType: { type: String, default: null },
+  sections: { type: Array, default: () => [] },
   genreOptions: { type: Array, default: () => [] },
   listOptions: { type: Array, default: () => [] },
   platformOptions: { type: Array, default: () => [] },
@@ -79,7 +81,7 @@ const defaultForm = () => ({
 })
 
 const form = ref(defaultForm())
-const sectionOptions = computed(() => createSectionConfigOptions(t))
+const sectionOptions = computed(() => createSectionConfigOptions(t, props))
 const activeConfigComponent = computed(() => SECTION_CONFIG_COMPONENTS[form.value.section_type])
 
 watch(

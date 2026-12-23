@@ -13,7 +13,7 @@ export function createSectionDefaultConfig(sectionType) {
   return getSectionDefaultConfig(sectionType)
 }
 
-export function createSectionConfigOptions(t) {
+export function createSectionConfigOptions(t, layout) {
   const label = (key, fallback) => t(`pageLayouts.${key}`, fallback)
 
   return {
@@ -42,7 +42,7 @@ export function createSectionConfigOptions(t) {
       playedState: label('playedState', 'Played state'),
       hasBackdrop: label('hasBackdrop', 'Has backdrop'),
     },
-    sectionTypeOptions: getSectionTypeOptions(t),
+    sectionTypeOptions: getSectionTypeOptions(t, layout),
     carouselSourceOptions: [
       { value: 'trending', label: label('sourceTypes.trending', 'Trending (default)') },
       { value: 'list', label: label('sourceTypes.list', 'Specific list') },

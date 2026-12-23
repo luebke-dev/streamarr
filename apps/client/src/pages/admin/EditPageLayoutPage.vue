@@ -191,6 +191,8 @@
     <SectionConfigDialog
       v-model="showSectionDialog"
       :section="editingSection"
+      :media-type="libraryOptions.find((entry) => entry.value === formData.library_guid)?.type"
+      :sections="sections"
       :genre-options="genreOptions"
       :list-options="listOptions"
       :saving="savingSection"
@@ -419,7 +421,11 @@ async function loadReferenceData() {
       getLists({ per_page: 100 }),
     ])
 
-    libraryOptions.value = (libData || []).map((l) => ({ value: l.guid, label: l.name }))
+    libraryOptions.value = (libData || []).map((l) => ({
+      value: l.guid,
+      label: l.name,
+      type: l.type,
+    }))
     genreOptions.value = (genreData || []).map((g) => ({ value: g.id, label: g.name }))
     listOptions.value = (listData.items || listData || []).map((l) => ({
       value: l.guid,

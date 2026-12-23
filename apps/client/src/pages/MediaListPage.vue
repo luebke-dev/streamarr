@@ -3,10 +3,15 @@
     <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
     <MediaLoadingState v-else-if="loadingLayout" />
-    <LibraryEmptyState
-      v-else-if="catalogEmpty && !editor.editMode.value"
-      :media-type="mediaType"
-    />
+    <template v-else-if="catalogEmpty && !editor.editMode.value">
+      <SectionRenderer
+        v-if="launcherSection"
+        :section="launcherSection"
+        :media-type="mediaType"
+        @play-item="playItem"
+      />
+      <LibraryEmptyState :media-type="mediaType" />
+    </template>
 
     <!-- Render sections from layout config -->
     <template v-else-if="displaySections.length > 0">
@@ -95,6 +100,8 @@
       v-if="!route.meta.localOnly"
       v-model="editor.showConfigDialog.value"
       :section="editor.editingSection.value"
+      :media-type="mediaType"
+      :sections="editor.allSections.value"
       :genre-options="editor.genreOptions.value"
       :list-options="editor.listOptions.value"
       :platform-options="editor.platformOptions.value"
@@ -193,6 +200,9 @@ const displaySections = computed(() => {
   }
   return layoutSections.value
 })
+const launcherSection = computed(() =>
+  isGames.value ? displaySections.value.find((row) => row.section_type === 'game_launchers') : null,
+)
 const showStandaloneMusicLinks = computed(
   () =>
     mediaType.value === MediaTypes.MUSIC &&
@@ -221,6 +231,23 @@ async function loadLayout() {
     const expectedSlug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
     isFallbackLayout.value = !!mediaType.value && layout.slug !== expectedSlug
     const allSections = [...(layout.sections || [])].sort((a, b) => a.order_index - b.order_index)
+    // Games on a new server may inherit the shared Home layout. Leave its
+    // editor untouched and respect even a disabled row in a custom layout.
+    if (
+      isGames.value &&
+      layout.slug === 'home' &&
+      !allSections.some((row) => row.section_type === 'game_launchers')
+    ) {
+      const index = allSections.findIndex(
+        (s) => !['hero_carousel', 'continue_watching', 'latest_items'].includes(s.section_type),
+      )
+      allSections.splice(index < 0 ? allSections.length : index, 0, {
+        guid: 'games-default-launchers',
+        section_type: 'game_launchers',
+        is_enabled: true,
+        order_index: 0,
+      })
+    }
     layoutSections.value = allSections.filter((s) => s.is_enabled)
     if (!isFallbackLayout.value) editor.init(layout.guid, allSections)
     loadingLayout.value = false

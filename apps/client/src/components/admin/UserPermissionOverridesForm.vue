@@ -13,7 +13,16 @@
     <q-separator />
 
     <q-card-section>
-      <q-form @submit="savePermissionOverrides" class="q-gutter-md">
+      <q-skeleton v-if="reading" height="96px" />
+      <q-btn
+        v-else-if="!loaded"
+        outline
+        no-caps
+        icon="mdi-refresh"
+        :label="$t('editUser.retryPermissions')"
+        @click="loadPermissionOverrides"
+      />
+      <q-form v-else @submit="savePermissionOverrides" class="q-gutter-md">
         <!-- Library Access -->
         <div class="text-subtitle1 q-mb-sm">{{ $t('adminGroups.libraryAccess') }}</div>
         <q-select
@@ -60,6 +69,17 @@
         </div>
 
         <q-separator class="q-my-md" />
+
+        <div v-if="!administrator">
+          <q-toggle
+            v-model="permOverrides.game_launchers_enabled"
+            :disable="permLoading || (ageRestricted && !permOverrides.game_launchers_enabled)"
+            :label="$t('launchers.allow')"
+          />
+          <p class="text-caption text-grey-5 q-mb-none">
+            {{ $t(ageRestricted ? 'launchers.restricted' : 'launchers.grantHint') }}
+          </p>
+        </div>
 
         <!-- Quality Limits -->
         <div class="text-subtitle1 q-mb-sm">{{ $t('adminGroups.qualityLimits') }}</div>
@@ -191,6 +211,7 @@
           />
           <q-btn
             color="warning"
+            :disable="permLoading"
             :label="$t('editUser.resetPermissions')"
             @click="resetPermissionOverrides"
           />
@@ -219,6 +240,8 @@ import {
 
 const props = defineProps({
   userGuid: { type: String, required: true },
+  administrator: Boolean,
+  ageRestricted: Boolean,
 })
 
 const emit = defineEmits(['saved'])
@@ -230,6 +253,7 @@ const EMPTY_PERMISSION_OVERRIDES = Object.freeze({
   allowed_libraries: null,
   max_concurrent_streams: null,
   max_game_streams: null,
+  game_launchers_enabled: false,
   max_video_quality: null,
   max_audio_quality: null,
   max_concurrent_transcodings: null,
@@ -249,6 +273,8 @@ const EMPTY_PERMISSION_OVERRIDES = Object.freeze({
 })
 
 const permLoading = ref(false)
+const reading = ref(false)
+const loaded = ref(false)
 const permOverrides = ref({ ...EMPTY_PERMISSION_OVERRIDES })
 
 const libraryOptions = LIBRARY_OPTIONS
@@ -257,14 +283,19 @@ const audioQualityOptions = buildAudioQualityOptions(t)
 const periodOptions = buildPeriodOptions(t)
 
 const loadPermissionOverrides = async () => {
+  reading.value = true
   try {
     permOverrides.value = await getUserPermissionOverrides(props.userGuid)
+    loaded.value = true
   } catch (error) {
     logger.error('Error loading permission overrides:', error)
+  } finally {
+    reading.value = false
   }
 }
 
 const savePermissionOverrides = async () => {
+  if (!loaded.value || permLoading.value) return
   try {
     permLoading.value = true
     await updateUserPermissionOverrides(props.userGuid, permOverrides.value)

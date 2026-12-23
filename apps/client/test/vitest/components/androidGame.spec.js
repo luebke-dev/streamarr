@@ -711,17 +711,25 @@ it('shows Twitch viewers including zero only in the main status area while live'
   }
 })
 
-it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover'])('handles Twitch launch prompt %s', async (choice) => {
+it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover', 'launcher', 'missing'])('handles Twitch launch prompt %s', async (choice) => {
   const { twitchAccount, twitchCommand } = await import('src/services/lightraysService')
   const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
   account.user = { guid: 'tester' }
-  const auto = ['yes', 'attached', 'live', 'takeover'].includes(choice)
+  const auto = ['yes', 'attached', 'live', 'takeover', 'launcher', 'missing'].includes(choice)
   saveTwitchOptions('tester', auto ? { startMode: 'yes' } : choice === 'no' ? { startMode: 'no' } : { askStart: true })
   expect(twitchOptions('other').startMode).toBe('no')
   twitchAccount.mockResolvedValueOnce({ configured: true })
   twitchCommand.mockClear().mockResolvedValueOnce(choice === 'live' ? 'live' : 'off').mockResolvedValue('live')
   const view = mount(GameStreamView, {
-    props: { sessionId: 'session', attached: choice === 'attached', takeover: choice === 'takeover' },
+    props: {
+      sessionId: 'session',
+      attached: choice === 'attached',
+      takeover: choice === 'takeover',
+      gameMedia: choice === 'missing' ? null : {
+        title: 'Game',
+        extra_data: choice === 'launcher' ? { launcher: 'steam' } : {},
+      },
+    },
     global: { mocks: { $t: (key) => key } },
   })
   try {

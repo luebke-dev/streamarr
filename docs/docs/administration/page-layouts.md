@@ -28,6 +28,7 @@ Choose **Add Section**, then **Section Type**. Give the section a title if neede
 | Favorites | The signed-in user’s saved titles. |
 | Specific Genre or All Genres | Genre rows with matching content. |
 | Latest Items | Recently added titles. |
+| Launchers | [Published game profiles](game-streaming.md#show-launchers-on-games) on Games. Only users with launcher access see the cards. |
 | Platforms | Systems represented in the Games library. |
 | Trailers | Titles with trailer metadata. |
 | List | A selected list or [smart collection](smart-collections.md). |

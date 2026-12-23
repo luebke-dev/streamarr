@@ -67,6 +67,10 @@ export function useGameDialogs({
         props.attached ||
         props.takeover ||
         props.remoteLaunch ||
+        // Avoid broadcasting store sign-ins if we know this is a launcher
+        // or if the metadata request failed and we cannot tell.
+        !props.gameMedia ||
+        props.gameMedia.extra_data?.launcher ||
         state !== 'off' ||
         !id ||
         !auth.user?.guid

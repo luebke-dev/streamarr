@@ -49,12 +49,19 @@ export function setOption(env, key, value, scale = 1) {
   return next
 }
 
+export function imageRepository(ref) {
+  return String(ref || '')
+    .split('@')[0]
+    .replace(/:[^/]+$/, '')
+}
+
 // Reuse only the built-in launch defaults for a different tag of the same image.
 export function imageDefaults(image, profiles) {
-  const repository = (ref) => ref.split('@')[0].replace(/:[^/]+$/, '')
   const matches = profiles.filter(
     (row) =>
-      row.is_builtin && row.docker_image && repository(row.docker_image) === repository(image),
+      row.is_builtin &&
+      row.docker_image &&
+      imageRepository(row.docker_image) === imageRepository(image),
   )
   if (matches.length !== 1) return {}
   const { kind, runtime_profile, state_scope } = matches[0]

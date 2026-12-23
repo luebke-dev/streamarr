@@ -35,7 +35,10 @@
 
         <!-- Permission Overrides (admin only) -->
         <UserPermissionOverridesForm
+          :key="route.params.guid"
           :user-guid="route.params.guid"
+          :administrator="user.is_superuser"
+          :age-restricted="user.parental_max_age != null"
           @saved="loadEffectivePermissions"
         />
 
@@ -92,7 +95,10 @@ const saveAgeLimit = async (age) => {
   const guid = user.value.guid
   if (!guid || guid !== route.params.guid || user.value.is_superuser) return
   const saved = await setUserAgeLimit(guid, age)
-  if (guid === user.value.guid) user.value.parental_max_age = saved
+  if (guid === user.value.guid) {
+    user.value.parental_max_age = saved
+    await loadEffectivePermissions()
+  }
 }
 
 const loadUser = async () => {

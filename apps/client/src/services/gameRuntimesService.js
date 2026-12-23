@@ -12,6 +12,10 @@ export async function listRuntimes() {
   return response.data
 }
 
+export async function launcherPresets() {
+  return (await api.get('/api/game-runtimes/launcher-presets')).data
+}
+
 /** Create a new runtime. */
 export async function createRuntime(payload) {
   const response = await api.post('/api/game-runtimes', payload)

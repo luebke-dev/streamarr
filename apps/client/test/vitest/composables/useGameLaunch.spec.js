@@ -33,6 +33,22 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it.each([false, true])(
+  'preserves active profiles without waiting for a ROM download (native %s)',
+  async (enabled) => {
+    native.enabled = enabled
+    try {
+      if (enabled) native.start.mockResolvedValueOnce({ errorStatus: 423 })
+      else launchGameSession.mockRejectedValueOnce({ response: { status: 423 } })
+      await game.launchGameStream()
+      expect(state.status.value).toBe('error')
+      expect(state.errorMessage.value).toBe('playPage.gameProfileBusy')
+    } finally {
+      native.enabled = false
+    }
+  },
+)
+
 it('retries the same game once after Android DNS recovers', async () => {
   launchGameSession.mockRejectedValueOnce(dns).mockResolvedValueOnce({ session_id: 'ready' })
   const pending = game.launchGameStream('PC')

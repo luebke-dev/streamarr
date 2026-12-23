@@ -43,6 +43,15 @@
           <div class="row items-center q-gutter-xs">
             <span class="text-weight-medium">{{ props.row.name }}</span>
             <q-chip
+              v-if="props.row.launcher"
+              dense
+              size="sm"
+              color="primary"
+              text-color="white"
+              icon="mdi-rocket-launch-outline"
+              :label="launcherName(props.row.launcher)"
+            />
+            <q-chip
               v-if="props.row.is_builtin"
               dense
               size="sm"
@@ -142,7 +151,64 @@
         </q-card-section>
 
         <q-form @submit.prevent="save">
-          <q-card-section class="q-gutter-md">
+          <q-card-section class="profile-fields">
+            <q-select
+              v-if="presets.length"
+              :model-value="form.launcher"
+              :options="launcherOptions"
+              emit-value
+              map-options
+              outlined
+              dense
+              dark
+              clearable
+              :label="t('launchers.profile')"
+              :hint="t(editing ? 'launchers.editHint' : 'launchers.presetHint')"
+              @update:model-value="selectLauncher"
+            >
+              <template v-if="form.launcher" #prepend>
+                <GameLauncherIcon :launcher="form.launcher" />
+              </template>
+              <template #option="{ itemProps, opt }">
+                <q-item v-bind="itemProps">
+                  <q-item-section avatar>
+                    <GameLauncherIcon :launcher="opt.value" class="text-h6" />
+                  </q-item-section>
+                  <q-item-section>
+                    <q-item-label>{{ opt.label }}</q-item-label>
+                    <q-item-label v-if="opt.bound" caption>
+                      {{ t('launchers.assigned', { name: opt.bound }) }}
+                    </q-item-label>
+                    <q-item-label v-else-if="opt.viaLutris" caption>{{
+                      t('launchers.viaLutris')
+                    }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </template>
+            </q-select>
+            <q-banner v-if="existingProfile" rounded dense class="bg-grey-10 text-grey-4">
+              {{ t('launchers.existing', { name: existingProfile.name }) }}
+              <template #action>
+                <q-btn
+                  flat
+                  no-caps
+                  color="primary"
+                  :label="t('launchers.reuse')"
+                  @click="reuseExisting"
+                />
+              </template>
+            </q-banner>
+            <q-banner v-if="form.launcher" dense rounded class="bg-grey-10 text-grey-4">
+              <template #avatar><q-icon name="mdi-shield-account-outline" /></template>
+              {{ t('launchers.visibility') }}
+              <span v-if="usesStoreInstaller">
+                {{ t('launchers.lutrisHint') }}
+                <span v-if="form.launcher === 'itchio'">{{ t('launchers.itchHint') }}</span>
+                <span v-if="form.launcher === 'epic-games-store'">{{
+                  t('launchers.epicHint')
+                }}</span>
+              </span>
+            </q-banner>
             <q-input
               v-model.trim="form.name"
               maxlength="64"
@@ -175,9 +241,39 @@
               :error-message="imageError"
               :rules="[(v) => !!v || $t('adminRuntimes.required')]"
             />
-            <div class="row q-col-gutter-md">
+            <q-banner
+              v-if="selectedPreset?.base_image"
+              dense
+              rounded
+              class="bg-grey-10 text-grey-4"
+            >
+              <template #avatar><q-icon name="mdi-gamepad-variant-outline" /></template>
+              <div class="text-weight-medium">{{ t('launchers.inventory') }}</div>
+              {{ t(hasScannerImage ? 'launchers.managedHint' : 'launchers.stockHint') }}
+              <div v-if="launcherBuildCommand" class="q-mt-sm">
+                {{ t('launchers.buildOnHost') }}
+                <code class="launcher-build">{{ launcherBuildCommand }}</code>
+              </div>
+              <template #action>
+                <q-btn
+                  v-if="!hasScannerImage"
+                  flat
+                  no-caps
+                  color="primary"
+                  :label="t('launchers.enableScanner')"
+                  @click="useLauncherImage(true)"
+                />
+                <q-btn
+                  v-else
+                  flat
+                  no-caps
+                  :label="t('launchers.useBase')"
+                  @click="useLauncherImage(false)"
+                />
+              </template>
+            </q-banner>
+            <div class="profile-pair">
               <q-select
-                class="col-12 col-sm-6"
                 v-model="form.runtime_profile"
                 :options="runtimeProfileOptions"
                 dense
@@ -189,7 +285,6 @@
                 :hint="$t('adminRuntimes.runtimeProfileHint')"
               />
               <q-select
-                class="col-12 col-sm-6"
                 v-model="form.state_scope"
                 :options="stateScopeOptions"
                 dense
@@ -260,14 +355,14 @@
             </div>
           </q-card-section>
 
-          <q-card-actions align="right" class="q-pa-md">
+          <q-card-actions align="right" class="profile-actions q-pa-md">
             <q-btn flat :label="$t('common.cancel')" color="grey-7" v-close-popup />
             <q-btn
               type="submit"
               :label="$t('common.save')"
               color="primary"
               :loading="saving"
-              :disable="Boolean(imageError)"
+              :disable="Boolean(imageError || existingProfile)"
             />
           </q-card-actions>
         </q-form>
@@ -300,14 +395,21 @@
 
 <script setup>
 import { useRouter } from 'vue-router'
+import GameLauncherIcon from 'src/components/GameLauncherIcon.vue'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
-import { imageDefaults, runnerFields, validLimits } from 'src/components/admin/runnerSettings'
+import {
+  imageDefaults,
+  imageRepository,
+  runnerFields,
+  validLimits,
+} from 'src/components/admin/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
 import {
   listRuntimes,
+  launcherPresets,
   createRuntime,
   updateRuntime,
   removeRuntime,
@@ -324,6 +426,7 @@ const failed = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const runtimes = ref([])
+const presets = ref([])
 
 const showFormDialog = ref(false)
 const editing = ref(false)
@@ -373,6 +476,7 @@ const imageError = computed(() => validateDockerImage(form.value.docker_image))
 
 function emptyForm() {
   return {
+    launcher: null,
     name: '',
     kind: '',
     docker_image: '',
@@ -380,6 +484,91 @@ function emptyForm() {
     state_scope: 'game',
     is_builtin: false,
   }
+}
+
+const selectedPreset = computed(() =>
+  presets.value.find((row) => row.launcher === form.value.launcher),
+)
+const hasScannerImage = computed(() => {
+  // The runner also accepts mirrors with a different tag or digest.
+  const expected = imageRepository(selectedPreset.value?.docker_image).split('/').pop()
+  return Boolean(
+    expected &&
+    form.value.runtime_profile === 'gow-app' &&
+    imageRepository(form.value.docker_image).split('/').pop() === expected,
+  )
+})
+const launcherBuildCommand = computed(() => {
+  const preset = selectedPreset.value
+  if (
+    !hasScannerImage.value ||
+    !preset?.base_image ||
+    form.value.docker_image !== preset.docker_image
+  )
+    return ''
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(preset.launcher)) return ''
+  return `python3 images/launchers/build.py ${preset.launcher}`
+})
+
+function useLauncherImage(withScanner) {
+  const preset = selectedPreset.value
+  if (!preset?.base_image) return
+  form.value.docker_image = withScanner ? preset.docker_image : preset.base_image
+  if (withScanner) form.value.runtime_profile = preset.runtime_profile
+}
+const launcherOptions = computed(() =>
+  presets.value.map(({ launcher, title, env }) => {
+    const assigned = runtimes.value.find((row) => row.launcher === launcher)
+    return {
+      label: title,
+      value: launcher,
+      bound: assigned?.name,
+      viaLutris: !!env?.LUTRIS_ARGS,
+      disable: !!assigned && assigned.guid !== editGuid.value,
+    }
+  }),
+)
+const existingProfile = computed(() => {
+  if (editing.value || !selectedPreset.value || !matchesPreset(selectedPreset.value)) return
+  return runtimes.value.find((row) => row.name === form.value.name && !row.launcher)
+})
+
+function reuseExisting() {
+  const key = form.value.launcher
+  openEdit(existingProfile.value)
+  form.value.launcher = key
+}
+
+function launcherName(key) {
+  return presets.value.find((row) => row.launcher === key)?.title || key
+}
+
+const presetFields = ['name', 'kind', 'docker_image', 'runtime_profile', 'state_scope']
+
+function matchesPreset(preset) {
+  const env = collectEnv()
+  return (
+    presetFields.every((field) => form.value[field] === preset[field]) &&
+    Object.keys(env).length === Object.keys(preset.env).length &&
+    Object.entries(preset.env).every(([key, value]) => env[key] === value)
+  )
+}
+
+function selectLauncher(key) {
+  const untouched = selectedPreset.value
+    ? matchesPreset(selectedPreset.value)
+    : matchesPreset({ ...emptyForm(), env: {} }) && !envRows.value.length
+  form.value.launcher = key
+  // Changing publication must never overwrite a configured container or login.
+  if (editing.value || !untouched) return
+  const preset = selectedPreset.value
+  form.value = emptyForm()
+  envRows.value = []
+  if (!preset) return
+  for (const field of ['launcher', ...presetFields]) {
+    form.value[field] = preset[field]
+  }
+  envRows.value = loadEnvRows(preset.env)
 }
 
 function envCount(env) {
@@ -435,11 +624,17 @@ const settings = computed({
   },
 })
 
+const usesStoreInstaller = computed(() => {
+  const uri = selectedPreset.value?.env?.LUTRIS_ARGS
+  return Boolean(uri && uri === settings.value.LUTRIS_ARGS)
+})
+
 function clone(row) {
   openEdit(row)
   editing.value = false
   editGuid.value = null
   form.value.name = ''
+  form.value.launcher = null
   form.value.is_builtin = false
 }
 
@@ -447,9 +642,23 @@ const load = async () => {
   loading.value = true
   failed.value = false
   try {
-    runtimes.value = await listRuntimes()
+    const [rows, options] = await Promise.all([listRuntimes(), launcherPresets()])
+    runtimes.value = rows
+    presets.value = options
     // Consume this once, even when reloading or revisiting the history entry.
     const { history } = router.options
+    const key = history.state?.launcherPreset
+    if (typeof key === 'string') {
+      history.replace(history.location, { launcherPreset: null })
+      if (!presets.value.some((preset) => preset.launcher === key)) return
+      const current = rows.find((row) => row.launcher === key)
+      if (current) openEdit(current)
+      else {
+        openCreate()
+        selectLauncher(key)
+      }
+      return
+    }
     const image = history.state?.profileImage
     if (typeof image === 'string') {
       history.replace(history.location, { profileImage: null })
@@ -480,6 +689,7 @@ function openEdit(row) {
   editing.value = true
   editGuid.value = row.guid
   form.value = {
+    launcher: row.launcher ?? null,
     name: row.name,
     kind: row.kind,
     docker_image: row.docker_image,
@@ -492,12 +702,13 @@ function openEdit(row) {
 }
 
 async function save() {
-  if (validateDockerImage(form.value.docker_image)) return
+  if (existingProfile.value || validateDockerImage(form.value.docker_image)) return
   if (!validLimits(settings.value))
     return $q.notify({ type: 'negative', message: t('runner.invalid') })
   saving.value = true
   try {
     const payload = {
+      launcher: form.value.launcher,
       kind: form.value.kind,
       docker_image: form.value.docker_image,
       runtime_profile: form.value.runtime_profile,
@@ -513,7 +724,7 @@ async function save() {
       await createRuntime(payload)
     }
     showFormDialog.value = false
-    $q.notify({ type: 'positive', message: t('adminRuntimes.saved') })
+    $q.notify({ type: 'positive', position: 'top', message: t('adminRuntimes.saved') })
     await load()
   } catch (error) {
     logger.error('Error saving runtime:', error)
@@ -551,10 +762,51 @@ onMounted(load)
 </script>
 
 <style scoped>
+.profile-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: #101113;
+}
+.profile-fields :deep(.q-field) {
+  scroll-margin-bottom: 84px;
+}
+.profile-fields,
+.profile-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.profile-fields :deep(.q-field--with-bottom) {
+  padding-bottom: 0;
+}
+.profile-fields :deep(.q-field__bottom) {
+  position: static;
+  padding: 6px 2px 0;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 600px) {
+  .profile-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .runtime-image {
   font-size: 0.8rem;
   color: #b0bec5;
   word-break: break-all;
+}
+.launcher-build {
+  display: block;
+  margin-top: 6px;
+  padding: 8px;
+  background: #080808;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 /* Keep one set of sortable rows and actions at every drawer width. */
 .profiles {

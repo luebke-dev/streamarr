@@ -30,6 +30,10 @@
           {{ effectivePerms.max_game_streams }}
         </div>
         <div>
+          <strong>{{ t('launchers.title') }}</strong>
+          {{ t(effectivePerms.game_launchers_enabled ? 'common.enabled' : 'common.disabled') }}
+        </div>
+        <div>
           <strong>{{ t('adminGroups.maxVideoQuality') }}:</strong>
           {{ effectivePerms.max_video_quality || '-' }}
         </div>

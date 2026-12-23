@@ -33,7 +33,55 @@ Open **Administration → Game profiles**. Profiles are shared across hosts. Reu
 
 **Per game** keeps state separate between titles. **Per user** lets several games using the same profile share that user's environment. This is useful for a collection with one launcher or a shared store login. Changing the state scope can change where a game looks for saves. Preserve the existing data first.
 
-Publishing a Steam library changes the shared catalog and requires an administrator. The import reads the administrator’s own Steam state. Existing launch targets stay in place. Other users can check their own Steam status.
+An administrator can explicitly publish installed Steam titles to the shared catalog. The import uses that administrator’s own installation list and preserves existing launch targets. Opening a launcher never publishes a game.
+
+On Docker hosts using a private `LIGHTRAYS_LOCAL_APPS` manifest, a key such as `user/<user-guid>/steam` reuses an existing home for just that account. The owner and image must match. Other accounts use their own isolated state. Unscoped bindings take precedence. Give all entries sharing a writable home the same group so two containers cannot open it together.
+
+### Show launchers on Games
+
+The **Launchers** row opens a store or game collection without adding it to the media catalog. Only administrators have access by default. To grant someone access, go to **Administration → Users**, edit their permissions and enable **Allow access to game launchers**. A store can expose titles outside Streamarr’s library. The server checks the Games library, streaming allowance and launcher permission when opening or rejoining a session. An age limit always blocks launchers for regular accounts.
+
+Everyone with launcher access sees the full grid. Each launcher needs a profile before users can open it. Unconfigured launchers show **Not set up**.
+
+1. Prepare the images on each eligible gaming host. Build only the launchers you need using the command below, or select **Base image without detection** in the profile.
+2. In **Games → Launchers**, select **Set up** on a card or choose **Manage → Edit profile**. You can also reuse an existing profile under **Administration → Game profiles**.
+3. Check **Launcher on the Games page**. A new preset fills in the image, startup settings and **Per user** storage. For an existing profile, choose **Use Streamarr image** to add detection. Check any host-managed image bindings before switching.
+4. Verify the home, mounts and launch options, then save. Clearing the launcher selection disables its card. The profile remains available to configured games.
+5. Test sign-in inside the launcher, end the session and open it again. Keep each user’s home private. A separate profile has its own home, so an existing login in another profile may need to be set up again.
+
+A launcher and a game can share the same writable profile. If a game is already using that profile, opening its launcher leaves the game running. Resume the existing session or end it before switching.
+
+#### Build the launcher images
+
+Run this from a matching Streamarr checkout on a Linux x86-64 Docker host. The [builder](https://github.com/luebke-dev/streamarr/tree/main/images/launchers) uses pinned [Games on Whales](https://games-on-whales.github.io/wildlife/) bases. Each launcher gets its own local image and shares layers with launchers using the same base. The example builds three images.
+
+```bash
+python3 images/launchers/build.py --list
+python3 images/launchers/build.py steam battlenet lutris
+```
+
+Use the Docker daemon that Lightrays uses. On multiple hosts, provide the same images and share the `apps_state` directory. The launcher needs network access to its store. Some stores also need a first-run installation in the user's profile.
+
+| Card | Base image | What opens |
+| --- | --- | --- |
+| Steam | `steam` | Steam Big Picture. |
+| Battle.net, EA app, Ubisoft Connect, Rockstar Games Launcher | `lutris` | The [Lutris](https://lutris.net/) install or play dialog for the selected store. |
+| Epic Games Store, GOG Galaxy | `lutris` | The original Windows clients through Wine. The [standard Epic installer](https://lutris.net/games/epic-games-store/) also installs Ubisoft Connect. |
+| itch.io | `lutris` | Choose the [Linux installer](https://lutris.net/games/itchio/) in Lutris. |
+| Lutris | `lutris` | The Lutris library. |
+| Heroic | `heroic-games-launcher` | [Epic Games, GOG and Amazon Games](https://heroicgameslauncher.com/). |
+| Prism Launcher | `prismlauncher` | [Minecraft Java Edition instances](https://prismlauncher.org/). |
+| ES-DE, Pegasus, RetroArch | `es-de`, `pegasus`, `retroarch` | A collection or emulator menu. Configure access to your own games and required firmware separately. |
+
+#### How detection works
+
+The helper runs inside the selected launcher. It checks installation records in the user's profile and writes a small list of titles and identifiers. The API reads that list under `apps_state/.launcher_inventory`. Each launcher sees only its own report directory. Store credentials, save files and installation paths stay out of the report.
+
+Streamarr can launch games with a supported Steam, Lutris or Heroic ID, and supported Prism instances. For other detected games, **Open in** opens the corresponding store or emulator. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
+
+Store access requires your own account and licenses. Check Linux, Wine and anti-cheat compatibility for each game. A working store does not guarantee that every title can run. To move or hide the entire row, edit the [Games layout](page-layouts.md).
+
+The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-icons/tree/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480) under [CC0](https://github.com/simple-icons/simple-icons/blob/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480/LICENSE.md) and Material Design Icons. Trademarks belong to their respective owners.
 
 ### Assign a game
 

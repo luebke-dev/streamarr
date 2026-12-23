@@ -1,7 +1,6 @@
 import { Notify } from 'quasar'
 import { androidGameNetwork } from 'src/services/nativePlayerCapacitor'
-import { getServerUrl } from 'src/utils/authStorage'
-import { isLinkUrl } from 'src/services/linkRouting'
+import { isUsingLink } from 'src/services/linkRouting'
 import { probeRelay } from 'src/utils/gameDiagnostics'
 import {
   gameViewport,
@@ -90,6 +89,11 @@ export function useGameLaunch({
   let launchId = 0
   onScopeDispose(() => launchId++)
 
+  function launchFailure(code, detail) {
+    if (code === 423) return t('playPage.gameProfileBusy')
+    return detail || t('playPage.failedToStartGame')
+  }
+
   async function launchGameStream(platform = null) {
     const id = ++launchId
     const game = uuid.value
@@ -125,7 +129,7 @@ export function useGameLaunch({
           }
         : saved
       const size = streamSize(prefs, { width, height })
-      const remote = isLinkUrl(getServerUrl() || location.origin)
+      const remote = isUsingLink()
       if (remote) {
         const online = await gamePreflight(game)
           .then((servers) => probeRelay(servers))
@@ -185,7 +189,7 @@ export function useGameLaunch({
       status.value = 'error'
       errorMessage.value = isDnsFailure(error)
         ? t('playPage.gameHostUnresolved')
-        : error.response?.data?.detail || t('playPage.failedToStartGame')
+        : launchFailure(error.response?.status, error.response?.data?.detail)
       loading.value = false
     }
   }
@@ -217,7 +221,7 @@ export function useGameLaunch({
       return null
     }
     status.value = 'error'
-    errorMessage.value = result?.error || t('playPage.failedToStartGame')
+    errorMessage.value = launchFailure(outcomeStatus, result?.error)
     return null
   }
 

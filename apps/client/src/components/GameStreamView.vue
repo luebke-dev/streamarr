@@ -472,8 +472,9 @@
         <div class="toolbar-row" :class="{ 'game-control-bar': touchDevice }">
           <template v-if="gameTitle && shown('gameIdentity')">
             <div class="game-title" :title="gameTitle">
+              <GameLauncherIcon v-if="launcher" :launcher="launcher" class="launcher-logo" />
               <img
-                v-if="gamePoster"
+                v-else-if="gamePoster"
                 :key="gamePoster"
                 class="game-poster"
                 :src="gamePoster"
@@ -1180,6 +1181,7 @@ import { useGameMenu } from 'src/composables/useGameMenu'
 import { useGameOverlay } from 'src/composables/useGameOverlay'
 import { useGameShortcuts } from 'src/composables/useGameShortcuts'
 import { useGameDialogs } from 'src/composables/useGameDialogs'
+import GameLauncherIcon from 'src/components/GameLauncherIcon.vue'
 import { useGameNetwork } from 'src/composables/useGameNetwork'
 import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { generateDeviceId } from 'src/utils/deviceIdentity'
@@ -1283,8 +1285,9 @@ function syncWindow(event) {
   viewport.value = [window.innerWidth, window.innerHeight]
 }
 const { t } = useI18n()
+const launcher = computed(() => props.gameMedia?.extra_data?.launcher)
 const gamePoster = usePosterSource(() =>
-  getMediaImageUrl(props.gameMedia, { preferBackdrop: false, fallback: null }),
+  launcher.value ? null : getMediaImageUrl(props.gameMedia, { preferBackdrop: false, fallback: null }),
 )
 const gameVideo = ref(null)
 const touchPad = ref(null)
@@ -2213,6 +2216,10 @@ function onMatchResolution() {
   }
 }
 
+.launcher-logo {
+  font-size: 24px;
+  flex: none;
+}
 .game-poster {
   width: 25px;
   height: 36px;

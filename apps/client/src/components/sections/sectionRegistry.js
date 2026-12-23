@@ -94,6 +94,16 @@ export const sectionRegistry = {
     labelKey: 'pageLayouts.sectionTypes.favorites',
     defaultConfig: {},
   },
+  game_launchers: {
+    mediaType: 'GAMES',
+    unique: true,
+    component: asyncSection(() => import('src/components/sections/GameLaunchersSection.vue')),
+    configForm: null,
+    icon: 'mdi-rocket-launch-outline',
+    label: 'Launchers',
+    labelKey: 'launchers.title',
+    defaultConfig: {},
+  },
   platforms: {
     component: asyncSection(() => import('src/components/sections/PlatformsSection.vue')),
     configForm: null,
@@ -153,9 +163,17 @@ export function getSectionDefaultConfig(type) {
 /**
  * Build the `{ value, label }` options for a section-type <q-select>.
  * @param {Function} [t] vue-i18n translate function.
+ * @param {object} [layout] Current library, existing sections and edited section.
  */
-export function getSectionTypeOptions(t) {
-  return sectionTypes.map((type) => ({ value: type, label: getSectionLabel(type, t) }))
+export function getSectionTypeOptions(t, layout) {
+  return sectionTypes
+    .filter((type) => {
+      if (!layout || layout.section?.section_type === type) return true
+      const entry = sectionRegistry[type]
+      if (entry.mediaType && layout.mediaType !== entry.mediaType) return false
+      return !entry.unique || !layout.sections?.some((row) => row.section_type === type)
+    })
+    .map((type) => ({ value: type, label: getSectionLabel(type, t) }))
 }
 
 /** Map of type -> config form component, for types that have one. */

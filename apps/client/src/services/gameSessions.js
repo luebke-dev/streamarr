@@ -7,6 +7,11 @@ import { notificationLink } from './linkRouting'
 import { logger } from 'src/utils/logger'
 
 export const localGameSession = ref('')
+
+export async function gameLaunchers() {
+  return (await api.get('/api/lightrays/launchers')).data
+}
+
 export function gameRoute(session, mode = 'join') {
   return {
     path: '/play/' + encodeURIComponent(session.media_id),
