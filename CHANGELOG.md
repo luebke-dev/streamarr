@@ -7,9 +7,25 @@ the matching Compose file, installation tools and signed clients.
 
 ## [Unreleased]
 
+## [2026.12.0-beta.3] - 2026-12-23
+
 ### Upgrade notes
 
-- The preview starts Lightrays, the Link gateway, Usenet and Torrent with the
+- Back up the database, keys, configuration and game saves. Use the release's
+  `compose.yaml` and `streamarr.sh` with the same project and storage paths.
+  Remove the Beta 2 `IMAGE_TAG` override to use the signed image digests.
+  Update the API, Lightrays, web client and both downloaders together.
+- Android and desktop require HTTPS. Check your certificate before updating.
+  Install the desktop package manually once to enable signed updates.
+  The [Link registration](docs/docs/administration/link.md) enables QR sign-in
+  and the hosted push bridge. Direct sign-in remains available without Link.
+- Compose applies five migrations after `tmdbscope001`. They add MCP grants
+  (`mcpgrants001`), pending email changes (`verifychange001`), a unique
+  file index (`scanclaims001`), download receipts (`handoff001`) and billing
+  records (`billinglink001`). Existing MCP keys retain catalog access only.
+  Check for [duplicate file records](docs/docs/administration/updates.md#upgrading-from-beta-2)
+  before starting the migration.
+- Streamarr starts Lightrays, the Link gateway, Usenet and Torrent with the
   standard Compose stack. The downloader APIs are internal. Review [the upgrade
   instructions](docs/docs/administration/updates.md#update-with-docker-compose)
   before changing Compose files. Existing game hosts need `gaming.yaml` and
@@ -31,6 +47,12 @@ the matching Compose file, installation tools and signed clients.
 
 ### Added
 
+- The Linux installer guides you through storage, GPU access and HTTPS.
+  Run it again for health checks, backups, updates and recovery.
+- [Personal MCP keys](docs/docs/administration/mcp.md) can control playback,
+  launch games, manage playlists and join watch parties. Game snapshots,
+  controller gestures and keyboard or mouse input each require a separate
+  grant. Inputs go directly to your connected game on Lightrays.
 - Desktop updates use the connected server's supported version range.
   The app can download signed Stable or Beta packages automatically and
   asks before installing and restarting. Existing desktop installations
@@ -54,6 +76,24 @@ the matching Compose file, installation tools and signed clients.
 - Sign-in, registration and setup now share the Streamarr logo and slogan,
   “One server. Endless entertainment.”
 - The remote control icon uses the same color as the other toolbar buttons.
+- On-demand downloads can temporarily take a slot from background work.
+- Each release includes a signed `SHA256SUMS` list covering the installers,
+  Compose files and management script.
+
+### Fixed
+
+- When you start a video alongside a game from an assistant, the companion
+  player uses your saved position and keeps episode navigation available.
+  Stopping the video while it loads cancels the pending start.
+
+### Security
+
+- The built-in downloaders authenticate requests, restrict callbacks and
+  keep failed-job cleanup inside their download directory.
+- Library and age restrictions also apply to artwork and release downloads.
+  Game containers run with fewer privileges on isolated networks.
+- Account linking checks the provider identity. Changing a sign-in email
+  requires verification. Password changes revoke other sessions.
 
 ## [2026.12.0-beta.2] - 2026-12-20
 
