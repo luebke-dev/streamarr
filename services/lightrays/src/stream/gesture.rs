@@ -1,7 +1,7 @@
 //! Short authenticated gestures on the root session's existing input route.
 use super::{dispatch, SessionInner, StreamSession};
 use crate::input;
-use crate::server::state::AppState;
+use crate::server::state::{AppState, Session};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -78,6 +78,13 @@ pub(crate) struct KeyboardMouse {
     duration_ms: u16,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum KeyboardRequest {
+    Gesture(KeyboardMouse),
+    Line { text: String },
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Mouse {
@@ -133,6 +140,17 @@ impl Mouse {
     }
 }
 
+fn keyboard_available(inner: &SessionInner) -> bool {
+    inner
+        .compositor
+        .as_ref()
+        .is_some_and(|c| c.element.is_some())
+}
+
+fn key_event(code: &str) -> Value {
+    json!({"type":"key","code":code,"pressed":true})
+}
+
 impl Gesture for KeyboardMouse {
     const SCOPE: &'static str = "keyboard-mouse";
 
@@ -141,10 +159,7 @@ impl Gesture for KeyboardMouse {
     }
 
     fn available(&self, inner: &SessionInner) -> bool {
-        inner
-            .compositor
-            .as_ref()
-            .is_some_and(|c| c.element.is_some())
+        keyboard_available(inner)
     }
 
     fn events(&self) -> Result<Vec<Value>, StatusCode> {
@@ -159,7 +174,7 @@ impl Gesture for KeyboardMouse {
             if input::js_code_to_linux(code).is_none() || self.keys[..i].contains(code) {
                 return Err(StatusCode::UNPROCESSABLE_ENTITY);
             }
-            events.push(json!({"type":"key","code":code,"pressed":true}));
+            events.push(key_event(code));
         }
         if let Some(mouse) = &self.mouse {
             mouse.append(&mut events)?;
@@ -198,10 +213,22 @@ fn press<'a>(
     command: &impl Gesture,
     events: Vec<Value>,
 ) -> Result<Held<'a>, StatusCode> {
+    press_events(stream, |inner| command.available(inner), events, false)
+}
+
+fn press_events(
+    stream: &StreamSession,
+    available: impl FnOnce(&SessionInner) -> bool,
+    events: Vec<Value>,
+    require_idle: bool,
+) -> Result<Held<'_>, StatusCode> {
     let mut routes = stream.routes.lock();
+    if require_idle && routes.keyboard_busy() {
+        return Err(StatusCode::CONFLICT);
+    }
     {
         let mut inner = stream.inner.lock();
-        if !command.available(&inner) {
+        if !available(&inner) {
             return Err(StatusCode::CONFLICT);
         }
         if !inner.note_and_allow_input() {
@@ -215,6 +242,18 @@ fn press<'a>(
     Ok(Held { stream, events })
 }
 
+async fn reserve(session: &Session) -> Result<tokio::sync::MutexGuard<'_, ()>, StatusCode> {
+    let slot = session
+        .stream
+        .gesture
+        .try_lock()
+        .map_err(|_| StatusCode::CONFLICT)?;
+    if session.peers.lock().await.len() == 0 {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(slot)
+}
+
 pub(crate) async fn control<T: Gesture>(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -224,22 +263,78 @@ pub(crate) async fn control<T: Gesture>(
     let session = state.owned_session(&headers, &id, T::SCOPE).await?;
     let events = cmd.events()?;
     let stream = &session.stream;
-    let _slot = stream
-        .gesture
-        .try_lock()
-        .map_err(|_| StatusCode::CONFLICT)?;
-    if session.peers.lock().await.len() == 0 {
-        return Err(StatusCode::CONFLICT);
-    }
+    let _slot = reserve(&session).await?;
     let held = press(stream, &cmd, events)?;
     tokio::time::sleep(Duration::from_millis(cmd.duration_ms().into())).await;
     drop(held);
     Ok(Json(json!({"status":"released"})))
 }
 
+pub(crate) async fn keyboard(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<KeyboardRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    let text = match request {
+        KeyboardRequest::Gesture(cmd) => {
+            return control(State(state), Path(id), headers, Json(cmd)).await;
+        }
+        KeyboardRequest::Line { text } => text,
+    };
+    let session = state
+        .owned_session(&headers, &id, KeyboardMouse::SCOPE)
+        .await?;
+    let _slot = reserve(&session).await?;
+    let layout = session.keyboard_layout.clone();
+    let strokes = tokio::task::spawn_blocking(move || input::text::strokes(&layout, &text))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let characters = strokes.len();
+    for (index, keys) in strokes.into_iter().enumerate() {
+        if index != 0 {
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        if session.peers.lock().await.len() == 0 {
+            return Err(StatusCode::CONFLICT);
+        }
+        let held = press_character(&session.stream, &keys)?;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(held);
+    }
+    Ok(Json(json!({"status":"typed", "characters": characters})))
+}
+
+fn press_character<'a>(stream: &'a StreamSession, keys: &[String]) -> Result<Held<'a>, StatusCode> {
+    let events = keys.iter().map(|code| key_event(code)).collect();
+    press_events(stream, keyboard_available, events, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_never_an_extra_key_action() {
+        assert!(matches!(
+            serde_json::from_value::<KeyboardRequest>(json!({"text":"/g moin"})).unwrap(),
+            KeyboardRequest::Line { .. }
+        ));
+        assert!(matches!(
+            serde_json::from_value::<KeyboardRequest>(json!({"keys":["Enter"],"duration_ms":120}))
+                .unwrap(),
+            KeyboardRequest::Gesture(_)
+        ));
+        for data in [
+            json!({"text":"test","keys":["Enter"]}),
+            json!({"text":"test","duration_ms":50}),
+            json!({"text":"test","mouse":{"x":0.5}}),
+            json!({"text":"test","submit":true}),
+        ] {
+            assert!(serde_json::from_value::<KeyboardRequest>(data).is_err());
+        }
+    }
 
     #[test]
     fn reject_invalid_keyboard_and_mouse_actions_before_dispatch() {
@@ -364,6 +459,49 @@ mod tests {
         assert_eq!(drag_events[1].name(), "MouseMoveRelative");
         assert_eq!(drag_events[1].get::<f64>("pointer_x").unwrap(), -110.);
         assert!(!stream.routes.lock().active(GESTURE));
+
+        // A live player's Ctrl must not turn text into a shortcut.
+        let ctrl = json!({"type":"key","code":"ControlLeft","pressed":true});
+        stream.routes.lock().enter(1, false);
+        stream.routes.lock().route(1, &ctrl, |_| {});
+        let strokes = input::text::strokes("de", "/g moin").unwrap();
+        assert!(press_character(&stream, &strokes[0]).is_err());
+        assert!(rx.try_recv().is_err());
+        stream.routes.lock().leave(1, |_| {});
+        for codes in strokes {
+            drop(press_character(&stream, &codes).unwrap());
+            assert!(!stream.routes.lock().keyboard_busy());
+        }
+        let line: Vec<_> = rx
+            .try_iter()
+            .map(|s| {
+                (
+                    s.get::<u32>("key").unwrap(),
+                    s.get::<bool>("pressed").unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            line,
+            [
+                (42, true),
+                (8, true),
+                (8, false),
+                (42, false),
+                (34, true),
+                (34, false),
+                (57, true),
+                (57, false),
+                (50, true),
+                (50, false),
+                (24, true),
+                (24, false),
+                (23, true),
+                (23, false),
+                (49, true),
+                (49, false),
+            ]
+        );
     }
 
     #[test]

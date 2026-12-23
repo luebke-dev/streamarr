@@ -82,7 +82,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # GPU info for Smithay compositor
         hwdata \
         # Runtime deps for gst-wayland-display (Smithay compositor)
-        libwayland-server0 libxkbcommon0 libinput10 libgbm1 \
+        libwayland-server0 libxkbcommon0 xkb-data libinput10 libgbm1 \
         libegl1 libdrm2 libseat1 libudev1 libvulkan1 mesa-vulkan-drivers \
         # PulseAudio
         pulseaudio pulseaudio-utils \

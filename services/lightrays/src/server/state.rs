@@ -118,6 +118,8 @@ type CachedPreview = (Instant, u32, Option<Vec<u8>>);
 pub struct Session {
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
+    /// XKB layout used at launch, even if the user's settings have changed.
+    pub keyboard_layout: String,
     pub twitch: Mutex<Option<crate::stream::broadcast::Broadcast>>,
     /// Temporary URI for future peers only. Never written to the session listing.
     pub cloud_relay: Mutex<Option<(Instant, String)>>,

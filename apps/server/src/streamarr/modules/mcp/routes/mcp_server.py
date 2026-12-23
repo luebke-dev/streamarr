@@ -83,7 +83,11 @@ TOOLS: list[tuple[Grant | None, ToolAnnotations, tuple[Callable, ...]]] = [
     (Grant.GAMES, CONFIRM, (games.end_game,)),
     (Grant.GAME_IMAGES, READ, (games.game_snapshot,)),
     (Grant.GAME_INPUT, WRITE, (games.send_game_input,)),
-    (Grant.GAME_KEYBOARD_MOUSE, WRITE, (games.send_game_keyboard_mouse,)),
+    (
+        Grant.GAME_KEYBOARD_MOUSE,
+        WRITE,
+        (games.send_game_keyboard_mouse, games.send_game_text),
+    ),
 ]
 REQUIRED = {fn.__name__: grant for grant, _, functions in TOOLS for fn in functions}
 
@@ -102,6 +106,7 @@ LIMITS = {
     ),
     "send_game_input": _input_limit,
     "send_game_keyboard_mouse": _input_limit,
+    "send_game_text": _input_limit,
 }
 
 

@@ -37,7 +37,7 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
 | Game images | Read `my_game_sessions` and request a single JPEG with `game_snapshot`. The client may send this image to its model provider. |
 | Game input | Read `my_game_sessions` and use `send_game_input` for short button combinations and stick movements in a connected game. |
-| Game keyboard and mouse | Read `my_game_sessions` and use `send_game_keyboard_mouse` for key combinations, aiming, clicks, drags and scrolling in a connected game. |
+| Game keyboard and mouse | Read `my_game_sessions`, type with `send_game_text` and use `send_game_keyboard_mouse` for key combinations, aiming, clicks, drags and scrolling in a connected game. |
 
 For a voice remote, start with **Activity** and **Control**. Ask it to find a series, identify the next episode and start it on the living room device. The client must be connected and support the requested command. A successful dispatch means the server sent a command. Check `active_playbacks` to verify the result. A transfer waits for the destination to report playback of the expected title before pausing the source.
 
@@ -77,7 +77,13 @@ Pass the current `session_id` and one action to `send_game_keyboard_mouse`. Thes
 
 Use up to four physical `KeyboardEvent.code` names in press order. Absolute x and y range from 0 to 1 from the top left. Divide a point in a snapshot by its image width and height. The pointer moves there before the click. Relative dx and dy move by up to 2048 pixels per axis after the press. Choose one coordinate system per call. Up to three buttons can be held together from `left`, `middle`, `right`, `back` and `forward`. Wheel deltas range from −600 to 600. Positive X moves right and positive Y moves down.
 
-Keys and buttons release in reverse order. Keyboard, mouse and controller share the same 50–300 ms duration, 120 ms default, session lock and account limit of ten gestures per ten seconds. Free text, clipboard access, macros and persistent holds are unavailable.
+Keys and buttons release in reverse order. Keyboard, mouse and controller gestures last 50–300 ms with a default of 120 ms. All input tools share one session lock and an account limit of ten calls per ten seconds.
+
+### Typing a line
+
+Focus a text field in your game first. Pass the current `session_id` and the whole line to `send_game_text` in one call. For example, `{"session_id":"<current session>","text":"/g moin"}` types seven characters. The runner checks the entire line against the session’s keyboard layout before pressing any keys. The limit is 200 printable characters per call. Newlines, tabs, clipboard access and macros are unavailable.
+
+The result reports the number of characters typed. It cannot confirm focus or delivery. Check the field before asking to send a message. Enter requires a separate keyboard action. If you lose the connection or another player uses the keyboard, typing can stop partway through. Check the result before continuing. Never automatically repeat a line.
 
 ## Troubleshooting
 

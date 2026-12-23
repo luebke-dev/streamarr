@@ -1,9 +1,9 @@
-"""Send one bounded gesture to the existing owner-bound Lightrays session."""
+"""Send one bounded input to the existing owner-bound Lightrays session."""
 
 from typing import Annotated, ClassVar, Literal, get_args
 
 import httpx
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from streamarr.modules.gaming.services import lightrays
 
@@ -45,10 +45,15 @@ class StickPosition(BaseModel, extra="forbid"):
 
 class SessionGesture(BaseModel, extra="forbid"):
     action: ClassVar[Literal["input", "keyboard-mouse"]]
-    duration_ms: InputDuration = 120
+    timeout: ClassVar[int] = 3
 
     def wire(self) -> dict:
         return self.model_dump(exclude_none=True)
+
+    def accepted(self, response: httpx.Response) -> bool:
+        return (
+            response.status_code == 200 and response.json().get("status") == "released"
+        )
 
     async def send(self, owner: str, session_id: str) -> bool:
         endpoint = await lightrays.session_endpoint(owner, session_id, self.action)
@@ -57,20 +62,51 @@ class SessionGesture(BaseModel, extra="forbid"):
         url, headers = endpoint
         # Replaying input after a timeout could repeat an in-game action.
         async with httpx.AsyncClient(
-            timeout=3, trust_env=False, follow_redirects=False
+            timeout=self.timeout, trust_env=False, follow_redirects=False
         ) as client:
             response = await client.post(
                 url,
                 headers=headers,
                 json=self.wire(),
             )
-            return (
-                response.status_code == 200
-                and response.json().get("status") == "released"
-            )
+            return self.accepted(response)
 
 
-class GameInput(SessionGesture):
+class TimedGesture(SessionGesture):
+    duration_ms: InputDuration = 120
+
+
+GameText = Annotated[str, Field(strict=True, min_length=1, max_length=200)]
+
+
+class UnsupportedGameText(ValueError):
+    """The runner rejected the complete line before sending any key."""
+
+
+class GameTextInput(SessionGesture):
+    action = "keyboard-mouse"
+    timeout = 10
+    text: GameText = Field(repr=False)
+
+    @field_validator("text")
+    @classmethod
+    def printable(cls, text: str) -> str:
+        if not text.isprintable():
+            raise ValueError("Provide one printable line without control characters.")
+        return text
+
+    def accepted(self, response: httpx.Response) -> bool:
+        if response.status_code == 422:
+            raise UnsupportedGameText
+        if response.status_code != 200:
+            return False
+        result = response.json()
+        return result.get("status") == "typed" and result.get("characters") == len(
+            self.text
+        )
+
+
+class GameInput(TimedGesture):
     action = "input"
     buttons: GameButtons | None = None
     left_stick: StickPosition | None = None
@@ -137,7 +173,7 @@ class GameMouse(BaseModel, extra="forbid"):
         return self
 
 
-class KeyboardMouseInput(SessionGesture):
+class KeyboardMouseInput(TimedGesture):
     action = "keyboard-mouse"
     keys: GameKeys | None = None
     mouse: GameMouse | None = None

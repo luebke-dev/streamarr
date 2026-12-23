@@ -385,6 +385,7 @@ pub(super) async fn handle_launch(
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
         uses_sway: runner.gow_compositor == "sway",
+        keyboard_layout: launch.keyboard_layout.clone(),
         twitch: Mutex::new(None),
         cloud_relay: Mutex::new(None),
         stream,

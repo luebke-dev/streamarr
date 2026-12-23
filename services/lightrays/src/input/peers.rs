@@ -67,6 +67,13 @@ fn control(v: &Value) -> Option<(Control, bool)> {
 }
 
 impl Inputs {
+    /// Do not turn a line of text into shortcuts or disturb a held game key.
+    pub(crate) fn keyboard_busy(&self) -> bool {
+        self.0
+            .values()
+            .any(|d| !d.pending && d.held.keys().any(|key| matches!(key, Control::Key(_))))
+    }
+
     pub fn active(&self, id: u64) -> bool {
         self.0.get(&id).is_some_and(|device| !device.pending)
     }

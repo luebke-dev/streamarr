@@ -3,6 +3,7 @@
 pub(crate) mod clipboard;
 pub(crate) mod gamepad;
 pub(crate) mod peers;
+pub(crate) mod text;
 pub(crate) mod virtual_pad;
 
 use gamepad::{GamepadEvent, RetroPadButton};

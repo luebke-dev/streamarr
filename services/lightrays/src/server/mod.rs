@@ -120,10 +120,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                     "/api/input/:session_id",
                     post(gesture::control::<gesture::Command>),
                 )
-                .route(
-                    "/api/keyboard-mouse/:session_id",
-                    post(gesture::control::<gesture::KeyboardMouse>),
-                )
+                .route("/api/keyboard-mouse/:session_id", post(gesture::keyboard))
                 .route("/api/snapshot/:session_id", get(preview::handle_snapshot))
                 .route("/api/relay/:session_id", post(sessions::handle_relay))
         } else {

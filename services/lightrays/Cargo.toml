@@ -13,6 +13,7 @@ path = "src/main.rs"
 evdev = "0.13.2"
 libc = "0.2.191"
 libloading = "0.8.9"
+xkbcommon = { version = "0.8.0", default-features = false }
 # Async runtime
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "fs", "io-util"] }
 sha2 = "0.10"

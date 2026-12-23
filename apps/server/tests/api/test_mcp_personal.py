@@ -280,12 +280,12 @@ async def connected_game(test_superuser, db_session, monkeypatch):
         "preview": "thumbnail",
     }
 
-    async def cards(owner, _db, previews):
+    async def cards(owner, *, previews):
         assert owner == str(test_superuser.guid)
         assert not previews
-        return [card]
+        return [dict(card)], []
 
-    monkeypatch.setattr(session_updates, "session_cards", cards)
+    monkeypatch.setattr(session_updates, "owned_sessions", cards)
     return card, gestures
 
 
@@ -387,6 +387,66 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
             "sticks": [0, 0, -0.5, 0],
             "duration_ms": 120,
         }
+
+
+async def test_text_is_one_private_keyboard_action_without_submit(
+    assistant, test_superuser, connected_game
+):
+    card, gestures = connected_game
+    requested = {"session_id": "mine", "text": "/g moin"}
+    async with assistant(test_superuser, "game_input", "games") as session:
+        assert "send_game_text" not in {
+            t.name for t in (await session.list_tools()).tools
+        }
+        assert (await session.call_tool("send_game_text", requested)).isError
+    async with assistant(test_superuser, "game_keyboard_mouse") as session:
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        spec = tools["send_game_text"].inputSchema
+        assert set(spec["properties"]) == {"session_id", "text"}
+        assert spec["properties"]["text"]["maxLength"] == 200
+        assert (
+            await session.call_tool(
+                "send_game_text", {**requested, "session_id": "other"}
+            )
+        ).isError
+        card["devices"] = 0
+        assert (await session.call_tool("send_game_text", requested)).isError
+        card["devices"] = 1
+        assert not gestures
+        result = await call(session, "send_game_text", **requested)
+        assert result == {
+            "session_id": "mine",
+            "status": "typed",
+            "characters": 7,
+            "submitted": False,
+        }
+        assert gestures == [{"text": "/g moin"}]
+        result = await call(
+            session, "send_game_text", session_id="mine", text=" Grüße  "
+        )
+        assert result["characters"] == 8
+        assert gestures[-1] == {"text": " Grüße  "}
+        assert "Grüße" not in str(result)
+
+
+async def test_mcp_text_rejects_non_printable_lines_without_echo(
+    assistant, test_superuser, connected_game
+):
+    _, gestures = connected_game
+    async with assistant(test_superuser, "game_keyboard_mouse") as session:
+        for line in [
+            "",
+            "private\nline",
+            "private\tline",
+            "private\u2028line",
+            "private" * 29,
+            42,
+        ]:
+            result = await session.call_tool(
+                "send_game_text", {"session_id": "mine", "text": line}
+            )
+            assert result.isError and "private" not in str(result)
+    assert not gestures
 
 
 async def test_keyboard_mouse_input_is_owner_bound_and_separate(
@@ -607,6 +667,31 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
         headers={"Authorization": "Bearer ticket"},
         json={"keys": ["Escape"], "duration_ms": 120},
     )
+    line = game_input.GameTextInput(text="/g moin")
+    assert "moin" not in repr(line)
+    client.post.reset_mock()
+    client.post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"status": "typed", "characters": 7}
+    )
+    assert await line.send("owner", session_id)
+    host.token.assert_called_with(
+        "owner", f"lightrays:keyboard-mouse:{session_id}", minutes=1
+    )
+    client.post.assert_awaited_once_with(
+        "https://runner.example/api/keyboard-mouse/" + session_id,
+        headers={"Authorization": "Bearer ticket"},
+        json={"text": "/g moin"},
+    )
+    client.post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"status": "typed", "characters": 2}
+    )
+    assert not await line.send("owner", session_id)
+    client.post.return_value = SimpleNamespace(status_code=422)
+    with pytest.raises(game_input.UnsupportedGameText):
+        await line.send("owner", session_id)
+    client.post.return_value = SimpleNamespace(status_code=409)
+    assert not await line.send("owner", session_id)
+    assert client.post.await_count == 4
 
 
 async def test_remote_game_uses_display_or_advertised_size_and_binds_video(
@@ -622,7 +707,9 @@ async def test_remote_game_uses_display_or_advertised_size_and_binds_video(
 
     manager = _FakeRemoteControlManager()
     monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
-    monkeypatch.setattr(session_updates, "session_cards", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        session_updates, "owned_sessions", AsyncMock(return_value=([], []))
+    )
     device = await _create_device(db_session, test_superuser, "game-client")
     game = await _create_media_item(
         db_session,
@@ -684,7 +771,7 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
         availability_status=AvailabilityStatus.AVAILABLE,
     )
 
-    async def cards(owner, _db, previews):
+    async def cards(owner, *, previews):
         assert owner == str(test_superuser.guid) and not previews
         return [
             {
@@ -693,9 +780,9 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
                 "devices": 0,
                 "context": {"private": "drop", "resolution": "1920x1080"},
             }
-        ]
+        ], []
 
-    monkeypatch.setattr(session_updates, "session_cards", cards)
+    monkeypatch.setattr(session_updates, "owned_sessions", cards)
     stop = AsyncMock()
     monkeypatch.setattr(session_control, "stop_game", stop)
     async with assistant(test_superuser, "games") as session:
