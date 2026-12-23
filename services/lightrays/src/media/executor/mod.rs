@@ -207,12 +207,7 @@ fn image_allowed(image: &str) -> bool {
         return false;
     }
     let repo = if let Some((repo, digest)) = image.split_once('@') {
-        if !digest.strip_prefix("sha256:").is_some_and(|sha| {
-            sha.len() == 64
-                && sha
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        }) {
+        if !crate::runtime::docker::valid_digest(digest) {
             return false;
         }
         repo

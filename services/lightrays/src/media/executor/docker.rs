@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use bollard::{
     container::{Config, CreateContainerOptions, ListContainersOptions, RemoveContainerOptions},
     errors::Error,
-    image::CreateImageOptions,
     models::{DeviceMapping, HostConfig, Mount, MountPointTypeEnum, MountTypeEnum},
     Docker,
 };
@@ -109,22 +108,7 @@ impl DockerJobs {
             return Ok(());
         }
         let _pull = self.pulling.lock().await;
-        match self.docker.inspect_image(image).await {
-            Ok(_) => return Ok(()),
-            Err(Error::DockerResponseServerError {
-                status_code: 404, ..
-            }) if super::image_allowed(image) => (),
-            Err(err) => return Err(err.into()),
-        }
-        let options = CreateImageOptions {
-            from_image: image,
-            ..Default::default()
-        };
-        let mut events = self.docker.create_image(Some(options), None, None);
-        while let Some(event) = events.next().await {
-            event?;
-        }
-        Ok(())
+        crate::runtime::docker::ensure_image(&self.docker, image, super::image_allowed(image)).await
     }
 
     fn config(&self, work: &Work) -> Result<Config<String>> {

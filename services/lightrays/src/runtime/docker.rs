@@ -22,6 +22,60 @@ use bollard::Docker;
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) fn valid_digest(digest: &str) -> bool {
+    digest.strip_prefix("sha256:").is_some_and(|sha| {
+        sha.len() == 64
+            && sha
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
+}
+
+// Docker accepts a tag or digest in the same API field. An empty field can
+// pull every tag. A colon in a registry address or digest is not a tag.
+fn pull_options(image: &str) -> Result<CreateImageOptions<'_, &str>> {
+    let (name, digest) = match image.split_once('@') {
+        Some((name, digest)) if valid_digest(digest) => (name, Some(digest)),
+        Some(_) => anyhow::bail!("Invalid image digest"),
+        None => (image, None),
+    };
+    let (from_image, tag) = name
+        .rsplit_once(':')
+        .filter(|(_, suffix)| !suffix.contains('/'))
+        .unwrap_or((name, "latest"));
+    let tag = digest.unwrap_or(tag);
+    anyhow::ensure!(
+        !from_image.is_empty() && !tag.is_empty(),
+        "Missing image reference"
+    );
+    Ok(CreateImageOptions {
+        from_image,
+        tag,
+        ..Default::default()
+    })
+}
+
+/// Only a missing image may trigger a pull. In particular, keep the media
+/// runner's own image ID local when invoking its fingerprinting tool.
+pub(crate) async fn ensure_image(docker: &Docker, image: &str, allow_pull: bool) -> Result<()> {
+    match docker.inspect_image(image).await {
+        Ok(_) => return Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) if allow_pull => (),
+        Err(err) => return Err(err.into()),
+    }
+    let options = pull_options(image)?;
+    log::info!("Pulling image: {image}");
+    let mut events = docker.create_image(Some(options), None, None);
+    while let Some(event) = events.next().await {
+        if let Some(status) = event.context("Docker image pull failed")?.status {
+            log::debug!("Pull: {status}");
+        }
+    }
+    Ok(())
+}
+
 /// Reserved name prefix for every container Lightrays spawns
 /// (`lightrays-<session_id>`). The reconciliation sweep only ever touches
 /// containers whose name starts with this prefix, so co-located foreign
@@ -206,7 +260,7 @@ impl DockerRunner {
             container_name,
             devices.len()
         );
-        self.ensure_image(&app.image).await?;
+        ensure_image(&self.docker, &app.image, true).await?;
 
         // Serialize the check and start for private writable profiles.
         static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -318,41 +372,6 @@ impl DockerRunner {
         log::info!("Container started: {}", container_name);
 
         Ok(container_name)
-    }
-
-    /// Ensure a Docker image is available locally, pulling it if necessary.
-    async fn ensure_image(&self, image: &str) -> Result<()> {
-        if self.docker.inspect_image(image).await.is_ok() {
-            return Ok(());
-        }
-
-        log::info!("Pulling image: {} (not found locally)", image);
-        let (repo, tag) = if let Some((r, t)) = image.rsplit_once(':') {
-            (r.to_string(), t.to_string())
-        } else {
-            (image.to_string(), "latest".to_string())
-        };
-        let options = CreateImageOptions {
-            from_image: repo.as_str(),
-            tag: tag.as_str(),
-            ..Default::default()
-        };
-        let mut stream = self.docker.create_image(Some(options), None, None);
-        while let Some(result) = stream.next().await {
-            match result {
-                Ok(info) => {
-                    if let Some(status) = info.status {
-                        log::debug!("Pull: {}", status);
-                    }
-                }
-                Err(e) => {
-                    log::error!("Failed to pull image '{}': {e}", image);
-                    anyhow::bail!("Failed to pull image '{}': {e}", image);
-                }
-            }
-        }
-        log::info!("Image pulled successfully: {}", image);
-        Ok(())
     }
 
     /// Wait for a container to exit and return its exit code.
@@ -802,6 +821,25 @@ fn parse_device_mapping(s: &str) -> Option<DeviceMapping> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pull_one_tag_or_the_pinned_digest_including_registry_ports() {
+        let sha = format!("sha256:{}", "a".repeat(64));
+        let repo = "registry.example.org:5000/games/retro";
+        for (reference, expected) in [
+            (repo.to_owned(), "latest"),
+            (format!("{repo}:main"), "main"),
+            (format!("{repo}@{sha}"), sha.as_str()),
+            (format!("{repo}:beta@{sha}"), sha.as_str()),
+        ] {
+            let options = pull_options(&reference).unwrap();
+            assert_eq!(options.from_image, repo);
+            assert_eq!(options.tag, expected);
+        }
+        assert!(pull_options("game:").is_err());
+        assert!(pull_options("game@").is_err());
+        assert!(pull_options("game:pinned@latest").is_err());
+    }
 
     #[test]
     fn redacts_sensitive_log_tokens() {
