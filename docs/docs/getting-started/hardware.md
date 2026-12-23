@@ -45,6 +45,31 @@ For example, converting a 4K HEVC movie to 1080p H.264 uses **HEVC decoding** an
 3. Play a representative file on your usual client. Check **Active Sessions** to see whether it plays directly or converts. Try a lower playback quality to test [transcoding](../administration/transcoding.md).
 4. Open [Dashboard → System usage](../administration/dashboard.md#system-usage) and watch CPU, RAM and GPU use on that host. Start a second stream if that's how you expect to use it.
 
+### Check GPU drivers
+
+The installer lists supported adapters and asks which ones to share. After you confirm, it tests each selected card in a temporary container using the Lightrays image. The test has no network connection, media mounts or Docker socket. CPU-only installations skip it. The installer leaves your drivers and Docker runtime settings alone.
+
+| Hardware | Prepare on the Linux host | What the container checks |
+| --- | --- | --- |
+| NVIDIA | Check that `nvidia-smi` lists the card. [Configure NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). | The selected GPU UUID, CUDA initialization, video libraries and a short H.264 encode and decode with synthetic frames. |
+| AMD or Intel | Check for a render node with `ls -l /dev/dri/renderD*`. | VA-API access and video profiles on the selected render node. |
+
+NVIDIA's kernel driver runs on the host. The toolkit [makes the matching driver libraries available inside the container](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#driver-capabilities). No separate driver volume is needed.
+
+With game containers enabled, the test also loads the Wayland plugin and transfers three synthetic frames through Vulkan. The check never launches a game.
+
+For **NVIDIA gaming**, the installer selects the NVIDIA runtime so Docker provides the Vulkan driver manifest. Lightrays also selects this runtime for NVIDIA game containers when Docker offers it. Check that the `nvidia_drm` module is loaded with modesetting enabled if the render node is missing. Older Windows games and launchers can require matching 32-bit graphics libraries on the host. A missing 32-bit library triggers a warning.
+
+If a driver check fails, choose GPUs again, decline all cards to continue on the CPU, or stop before the installer writes the project. An H.264 warning alone lets you continue because codec support varies. Check the full list in **Administration → Lightrays**.
+
+To retest after a driver change, use **Check GPU drivers** in the [management menu](../administration/updates.md#manage-a-server) or run this command when the GPU is idle.
+
+```bash
+sudo bash /opt/streamarr/streamarr.sh check-gpu
+```
+
+Choose the cards to test. The command uses the installed image and leaves running services and device grants unchanged.
+
 ## Storage
 
 Keep the database, artwork and preview caches on an SSD when possible. The guided setup defaults to `/var/lib/streamarr`. Manual Compose defaults to `./data`. You can split the following folders during [installation](installation.md#before-you-confirm). Check free space on the disk that holds Docker images as well. If you have a NAS and a small PC, you can run Streamarr on the PC and mount just the library from the NAS.

@@ -25,7 +25,7 @@ Choose your storage, GPUs and web access. Review the plan before confirming. Ope
 - If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only Lightrays gets the Docker socket. This gives it control of the host.
 - Choose empty folders for the installation and private state. Defaults are `/opt/streamarr` for the program and `/var/lib/streamarr` for settings and data. Most settings live in PostgreSQL. [Storage advice](hardware.md#storage) covers database, cache, game saves, downloads and backups.
 - Pick a media root or one folder per library. Existing folders default to read-only. The server sees `/library/movies`, `/library/shows`, `/library/music`, `/library/books` and `/library/games` regardless of the host paths. Make sure UID 1001 can read the files, including on mounted shares. For imports, grant write access as well. On SELinux systems, make sure your existing media and certificate mounts are readable by the containers. The installer leaves their labels alone.
-- CPU playback is the default. Choose each detected GPU you want to share with Lightrays. NVIDIA needs the [Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) configured for Docker. For AMD or Intel, check the render node under `/dev/dri`. Enable [game containers](#game-containers) only on a trusted host.
+- CPU playback is the default. After you confirm, the installer [tests each selected GPU](hardware.md#check-gpu-drivers) in an isolated Lightrays container. A dry run only inspects the host. Enable [game containers](#game-containers) only on a trusted host.
 - On systemd hosts the script enables `streamarr.service` at boot. It leaves existing projects in place. Keep your `.env` and generated overrides with the base file.
 
 ## Access and ports
@@ -151,11 +151,7 @@ The first start may take longer while the runtime downloads the worker image and
 
 ## Updates and recovery
 
-Already running Streamarr? Use the [update and recovery guide](../administration/updates.md) before changing versions.
-
-- [Preserve downloader queues](../administration/updates.md#preserve-downloader-queues-on-an-upgrade){ #preserve-downloader-queues-on-an-upgrade }
-- [Review changes for existing installations](../administration/updates.md#existing-installations){ #existing-installations }
-- [Check database migrations](../administration/updates.md#database-migrations){ #database-migrations }
+Use the [update and recovery guide](../administration/updates.md) to back up your installation, change versions and [check database migrations](../administration/updates.md#database-migrations).
 
 ## Kubernetes (Helm)
 

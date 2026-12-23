@@ -25,7 +25,9 @@ A task needs both permission and an available runtime. Leave at least one reacha
 
 ## Give Docker access to a GPU
 
-Grant device access **only to the `lightrays` service**. Save the appropriate override as `gpu.yaml` next to your Compose file. Skip this step for CPU playback.
+The guided installer [checks the drivers](../getting-started/hardware.md#check-gpu-drivers) and writes selected GPUs to `compose.override.yaml`. Keep that file in `COMPOSE_FILE` when you update. Skip the manual steps below if your cards are already shared or you use CPU playback.
+
+For a manual installation, grant device access **only to the `lightrays` service**. Save the appropriate override as `gpu.yaml` next to your Compose file.
 
 === "AMD or Intel"
 
@@ -40,7 +42,7 @@ Grant device access **only to the `lightrays` service**. Save the appropriate ov
 
 === "NVIDIA"
 
-    Install the NVIDIA driver and NVIDIA Container Toolkit on the Docker host. This example uses a [GPU reservation](https://docs.docker.com/compose/how-tos/gpu-support/) and works with the documented minimum Compose version. For gaming, also pass the matching DRM render node or `/dev/dri`.
+    Install the NVIDIA driver and [configure NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) on the host. This example uses a [GPU reservation](https://docs.docker.com/compose/how-tos/gpu-support/) and works with the documented minimum Compose version.
 
     ```yaml
     services:
@@ -56,9 +58,11 @@ Grant device access **only to the `lightrays` service**. Save the appropriate ov
                   capabilities: [gpu]
     ```
 
+    For **gaming**, add `runtime: nvidia` at the same indentation as `environment` and pass the card's matching DRM render node. Docker can expose NVENC even when Vulkan is missing its driver manifest. Check that `docker info` lists the `nvidia` runtime.
+
     With [Compose 2.30 or later](https://github.com/docker/compose/releases/tag/v2.30.0), you can replace the entire `deploy` block with `gpus: all` at the same indentation as `environment`. Keep `NVIDIA_DRIVER_CAPABILITIES` so the container can use the video driver. No GPU IDs are required in Streamarr.
 
-Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. The guided installation already includes selected GPUs in `compose.override.yaml`. Keep that file in the list and grant each GPU only once. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
+Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
 
 ```bash
 docker compose config -q

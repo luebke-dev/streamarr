@@ -11,7 +11,7 @@ the matching Compose file, installation tools and signed clients.
 
 - The preview starts Lightrays, the Link gateway, Usenet and Torrent with the
   standard Compose stack. The downloader APIs are internal. Review [the upgrade
-  instructions](docs/docs/getting-started/installation.md#existing-installations)
+  instructions](docs/docs/administration/updates.md#update-with-docker-compose)
   before changing Compose files. Existing game hosts need `gaming.yaml` and
   an explicit Docker GPU grant for hardware rendering.
 - Lightrays handles file delivery, analysis and FFmpeg. The Python API and

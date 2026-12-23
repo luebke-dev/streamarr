@@ -1,5 +1,5 @@
 ---
-description: Update a Docker Compose deployment, preserve queued downloads, check database migrations and recover an earlier Streamarr installation.
+description: Update Streamarr with Docker Compose, check database migrations and restore a server from a backup.
 ---
 
 # Updates and recovery
@@ -14,13 +14,14 @@ Run the same script you used to install Streamarr. It opens a menu and waits for
 sudo bash /opt/streamarr/streamarr.sh
 ```
 
-Use the path you chose at install time. For an older standalone installation, [download the script](https://get.streamarr.luebke.dev) into a separate directory and run `sudo bash streamarr.sh --dir /path/to/project`. Use only trusted Compose projects. Keep using any existing project name and environment overrides. Check the effective paths before changing a server.
+Use the path you chose at install time. For a manual Compose installation, [download the script](https://get.streamarr.luebke.dev) into a separate directory and run `sudo bash streamarr.sh --dir /path/to/project`. Use only trusted Compose projects. Keep using any existing project name and environment overrides. Check the effective paths before changing a server.
 
 For direct commands, run `sudo bash streamarr.sh COMMAND` from the installation directory. These commands skip the menu's confirmations.
 
 | Command | Effect |
 | --- | --- |
 | `status` | Show all Compose services, including completed setup jobs. |
+| `check-gpu` | [Test GPU drivers](../getting-started/hardware.md#check-gpu-drivers) in the installed Lightrays image. Choose which cards to test. Existing permissions stay unchanged. |
 | `start`, `stop`, `restart` | Apply the current configuration, stop services or restart them. Stopping interrupts active sessions. |
 | `backup` | Write a private snapshot under `snapshots/` in this project. |
 | `update` | Back up first, then pull the configured images and start with readiness checks. A failed backup cancels the update. |
@@ -56,46 +57,6 @@ Copy the private `snapshots/` directory off the host. A snapshot holds a Postgre
 4. Verify sign-in, library paths and playback before retiring the old installation.
 
 For a manual database restore, stop API, worker and scheduler processes first and start them again afterwards to clear cached settings.
-
-### Preserve downloader queues on an upgrade
-
-Older installations may keep SQLite state inside the downloader container or an anonymous volume. Before replacing the existing Compose file or removing containers, stop each enabled downloader and copy its entire `/data` directory, including journal files. Skip this step if the same directory is already mounted. Keep downloaded media in place.
-
-Example for Torrent with the default data directory, run from the old Compose project as a user who can preserve file ownership. For Usenet change `kind` to `usenet`. Adjust `root` for a custom data directory. The example refuses to overwrite an existing destination.
-
-```bash
-(
-  set -eu
-  kind=torrent
-  root=./data
-  service="$kind-downloader"
-  id=$(docker compose --profile "$kind" ps -aq "$service")
-  test -n "$id"
-  dest="$root/$kind/data"
-  test ! -e "$dest"
-  docker compose --profile "$kind" stop "$service"
-  mkdir -p "$dest"
-  docker cp -a "$id:/data/." "$dest/"
-  ls -la "$dest"
-)
-```
-
-Verify the database copy before upgrading. Keep the original backup until the queue is visible again. The current stack starts both built-in downloaders automatically.
-
-### Existing installations
-
-Back up the old database, configuration, media and secrets first. Keep the same PostgreSQL major version. Preserve the existing `DATA_DIR` and `.env` with the original database password and signing keys. The first run imports these keys. Replace example placeholders before starting.
-
-Before moving to the new preview, check the following items.
-
-- Let active games and conversions finish. Back up the shared data first. Update Lightrays, API, worker and web proxy together. The proxy authorizes requests through the API and reads media from Lightrays. Keep library and download mounts read-only on the runner. Grant write access to shared `cache` and `temp` directories.
-- Remove the old `transcoding.yaml` entry from the Compose file list. Update all hosts with the matching base file. Compose now grants Lightrays the Docker socket by default. Review this host-level permission before updating. Remove Docker socket and GPU grants from Python services. Reapply [GPU grants](lightrays.md#give-docker-access-to-a-gpu) to Lightrays. Verify the devices and tasks in **Administration → Lightrays**, especially if you had selected a device explicitly.
-- Save the public address in **Administration → Settings**. Verify that **Lightrays** has saved your relay settings. On hosts running coturn separately, keep the credentials that service still reads.
-- Save your NNTP provider in **Administration → Downloaders**. The API and downloader need the same `/run/streamarr-nntp` directory, writable only by the API. Earlier versions may offer this form only during setup. Back up the provider file and verify detection before removing old credentials.
-- Remove `gaming`, `link`, `usenet` and `torrent` from `COMPOSE_PROFILES`. If this leaves no values, remove the line. Set up [host permission](../getting-started/installation.md#game-containers) to retain Docker gaming. Check any custom mappings, state directories and device permissions.
-- The standard Compose file passes named settings to each service. Review any custom environment variables and assign them only to the services that use them. Third-party clients using old host downloader ports will need a separate, restricted mapping.
-
-API port 8000 is internal. Point reverse proxies at port 3000. Existing development deployments with source mounts require a separate migration. Keep only one production Compose file in the project directory.
 
 ## Database migrations
 
