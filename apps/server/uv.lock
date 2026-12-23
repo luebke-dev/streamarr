@@ -2295,15 +2295,15 @@ dev = [
 
 [[package]]
 name = "stripe"
-version = "13.0.1"
+version = "13.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/36/edac714e44a1a0048e74cc659b6070b42dd7027473e8f9f06a727b3860b6/stripe-13.0.1.tar.gz", hash = "sha256:5869739430ff73bd9cd81275abfb79fd4089e97e9fd98d306a015f5defd39a0d", size = 1263853, upload-time = "2025-10-03T19:37:17.335Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/08/2012beeec5acb9cf4fe02ae375a50b27f31acee57ecc49b4ca56fd271c2a/stripe-13.2.1.tar.gz", hash = "sha256:cb1035fdda7e56ba87b4eccb913c20ac2d3ace98689a8159fa523c7c022e03fd", size = 1243751, upload-time = "2026-10-27T00:20:35.446Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/ac/a911f3c850420ab42447f5c049f570e55f34e0aa0b2e6a1d1a059a5656c4/stripe-13.0.1-py3-none-any.whl", hash = "sha256:7804cee14580ab37bbc1e5f6562e49dea0686ab3cb34384eb9386387ed8ebd0c", size = 1849008, upload-time = "2025-10-03T19:37:14.953Z" },
+    { url = "https://files.pythonhosted.org/packages/75/4f/b31e867aef64d696dcb7e5d72aa720ba3133acd2c3738b7b6abec1e1961b/stripe-13.2.1-py3-none-any.whl", hash = "sha256:8f66d82a346603e4b81180c8d9fabf26c4deabb25bc110b85908de23d0e2af3c", size = 1848745, upload-time = "2026-10-27T00:20:33.433Z" },
 ]
 
 [[package]]
