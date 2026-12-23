@@ -176,9 +176,8 @@ class WebSocketManager:
             # actually lives here.
             await self._subscribe_device_channel(connection)
 
-        # Make sure this replica is watching global presence changes so its
-        # remote-session mirror stays current.
-        await self._ensure_presence_subscription()
+        # Retry if Redis was unavailable during startup.
+        await self.start_presence()
 
         logger.info("WebSocket connected: %s", connection_id)
         record_websocket_connection_event("connect")
@@ -483,7 +482,7 @@ class WebSocketManager:
         connection.subscriptions.add(channel)
         await self._redis_service.subscribe(channel, handler)
 
-    async def _ensure_presence_subscription(self):
+    async def start_presence(self) -> None:
         """Start watching the global ``ws:presence`` channel (idempotent)."""
         if self._presence_started:
             return
@@ -491,6 +490,7 @@ class WebSocketManager:
         try:
             await self._redis_service.subscribe("ws:presence", self._on_presence_event)
         except Exception as e:
+            self._presence_started = False
             logger.debug("Failed to subscribe to ws:presence: %s", e)
         await self._reconcile_remote_presence()
 

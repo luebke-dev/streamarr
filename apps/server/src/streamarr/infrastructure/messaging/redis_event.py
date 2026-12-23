@@ -202,14 +202,13 @@ class RedisEventService:
 
         async with self._lock:
             if full_channel not in self._handlers:
-                self._handlers[full_channel] = []
-
                 # Subscribe to the channel in Redis
                 if self._pubsub is None:
                     r = await self._get_redis()
                     self._pubsub = r.pubsub()
 
                 await self._pubsub.subscribe(full_channel)
+                self._handlers[full_channel] = []
                 logger.debug("Subscribed to Redis channel: %s", full_channel)
 
             self._handlers[full_channel].append(handler)

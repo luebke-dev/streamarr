@@ -310,6 +310,21 @@ class TestCrossReplicaRouting:
         return mgr, mock_svc
 
     @pytest.mark.asyncio
+    async def test_worker_without_local_sockets_sees_remote_player(self):
+        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
+        sender, _ = self._manager_with_fakeredis(fake)
+        reader, service = self._manager_with_fakeredis(fake)
+        connection = await sender.connect(_make_ws(), user_id="owner", device_id="player")
+        try:
+            await reader.start_presence()
+            await reader.start_presence()
+            service.subscribe.assert_awaited_once_with("ws:presence", reader._on_presence_event)
+            assert reader.get_connected_device_ids_for_user("owner") == {"player"}
+            assert not reader.get_connected_device_ids_for_user("other")
+        finally:
+            await sender.disconnect(connection)
+
+    @pytest.mark.asyncio
     async def test_command_routes_to_other_replica(self):
         """Device connected on another replica (only in Redis) → publish, no 409."""
         fake = fakeredis.aioredis.FakeRedis(decode_responses=True)

@@ -825,6 +825,7 @@ class TestWebApp:
             async with lifespan(app):
                 provision.assert_awaited_once()
                 search.initialize.assert_awaited_once()
+                manager.return_value.start_presence.assert_awaited_once()
                 search.close.assert_not_awaited()
             manager.return_value.drain.assert_awaited_once()
             search.close.assert_awaited_once()

@@ -119,6 +119,19 @@ class TestConveniencePublishers:
 
 class TestSubscribe:
     @pytest.mark.asyncio
+    async def test_transient_subscription_failure_is_retried(self, service: RedisEventService):
+        subscribe = service._redis.pubsub.return_value.subscribe
+        subscribe.side_effect = [ConnectionError("offline"), None]
+        handler = AsyncMock()
+        with patch.object(service, "_start_subscriber", new_callable=AsyncMock):
+            with pytest.raises(ConnectionError):
+                await service.subscribe("ws:presence", handler)
+            await service.subscribe("ws:presence", handler)
+
+        assert subscribe.await_count == 2
+        assert service._handlers[f"{CHANNEL_PREFIX}ws:presence"] == [handler]
+
+    @pytest.mark.asyncio
     async def test_subscribe_registers_handler(self, service: RedisEventService):
         handler = AsyncMock()
         # Patch _start_subscriber to avoid background task

@@ -64,6 +64,11 @@ async def lifespan(_app: FastAPI):
 
     # Initialize Elasticsearch connection
     await elasticsearch_service.initialize()
+    # A worker serving only HTTP requests still needs to see other workers' sockets.
+    from streamarr.infrastructure.messaging.websocket import get_websocket_manager
+
+    sockets = get_websocket_manager()
+    await sockets.start_presence()
     # The sampler loop performs the first sample itself (gated by the leader
     # lock), so no separate warm-up call is needed here — that would sample
     # redundantly on every replica.
@@ -90,11 +95,7 @@ async def lifespan(_app: FastAPI):
             except asyncio.CancelledError:
                 pass
         try:
-            from streamarr.infrastructure.messaging.websocket import (
-                get_websocket_manager,
-            )
-
-            await get_websocket_manager().drain()
+            await sockets.drain()
         except Exception:
             logger.warning("Failed to drain WebSocket connections", exc_info=True)
 
