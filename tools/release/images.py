@@ -4,6 +4,8 @@ import argparse
 import os
 import re
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 IMAGES = ("backend", "frontend", "lightrays", "torrent", "usenet", "retro")
@@ -31,22 +33,41 @@ def digest(ref: str) -> str:
     return value
 
 
-def verify(ref: str, identity: str, revision: str) -> None:
-    subprocess.run(
-        [
-            "cosign",
-            "verify",
-            "--certificate-identity",
-            identity,
-            "--certificate-oidc-issuer",
-            ISSUER,
-            "--certificate-github-workflow-sha",
-            revision,
-            ref,
-        ],
-        stdout=subprocess.DEVNULL,
-        check=True,
-    )
+def verify(
+    ref: str, identity: str, revision: str, *, just_signed: bool = False
+) -> None:
+    command = [
+        "cosign",
+        "verify",
+        "--certificate-identity",
+        identity,
+        "--certificate-oidc-issuer",
+        ISSUER,
+        "--certificate-github-workflow-sha",
+        revision,
+        ref,
+    ]
+    # GHCR can acknowledge a signature before its referrers list includes it.
+    # Retry only that response on the same digest, never relax the certificate checks.
+    delays = iter((2, 4, 8, 16, 30) if just_signed else ())
+    while True:
+        try:
+            subprocess.run(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=True,
+            )
+            return
+        except subprocess.CalledProcessError as error:
+            message = error.stderr or ""
+            delay = next(delays, None)
+            if delay is None or "no valid bundles exist in registry" not in message:
+                print(message.rstrip(), file=sys.stderr)
+                raise
+            print(f"Waiting {delay}s for the signature of {ref}", flush=True)
+            time.sleep(delay)
 
 
 def resolve(
@@ -73,7 +94,7 @@ def resolve(
     for target in targets.values():
         if artifacts:
             subprocess.run(["cosign", "sign", "--yes", target], check=True)
-        verify(target, identity, revision)
+        verify(target, identity, revision, just_signed=artifacts is not None)
     return targets
 
 

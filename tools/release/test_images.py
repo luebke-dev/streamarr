@@ -1,6 +1,7 @@
 """Local release tests. Never push to a registry."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,37 @@ REPO = "example/studio"
 
 
 class ManifestTests(unittest.TestCase):
+    def test_wait_only_for_a_newly_published_signature(self):
+        error = subprocess.CalledProcessError(
+            1, ["cosign"], stderr="Error: no valid bundles exist in registry"
+        )
+        with (
+            patch.object(images.time, "sleep") as pause,
+            patch.object(images.subprocess, "run", side_effect=[error, None]) as run,
+        ):
+            images.verify(DIGEST, REPO, SHA, just_signed=True)
+            pause.assert_called_once_with(2)
+            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+
+    def test_fail_closed_on_unverified_manifests(self):
+        missing = "no valid bundles exist in registry"
+        for message, signed, attempts in (
+            (missing, True, 6),
+            (missing, False, 1),
+            ("certificate identity mismatch", True, 1),
+        ):
+            failure = subprocess.CalledProcessError(1, ["cosign"], stderr=message)
+            with (
+                self.subTest(message=message, signed=signed),
+                patch.object(images.time, "sleep") as pause,
+                patch.object(images.subprocess, "run", side_effect=failure) as run,
+                patch("builtins.print"),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    images.verify(DIGEST, REPO, SHA, just_signed=signed)
+                self.assertEqual(run.call_count, attempts)
+                self.assertEqual(pause.call_count, attempts - 1)
+
     def test_refuse_different_or_malformed_manifest_before_signing(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
