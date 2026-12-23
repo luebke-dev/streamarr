@@ -75,6 +75,20 @@ class WebSocketConnection:
         # which CPython can reuse after the websocket is GC'd — two live
         # connections could collide. A fresh uuid makes that impossible.
         self.connection_id: str = f"{user_id}:{_uuid.uuid4().hex}"
+        self._playback_source: str | None = None
+
+    def playback_source(self, instance: object) -> str:
+        """Distinguish tabs within the authenticated device across reconnects."""
+        if self._playback_source is None:
+            self._playback_source = self.connection_id.rsplit(":", 1)[-1]
+            if isinstance(instance, str) and len(instance) == 36:
+                try:
+                    tab = UUID(instance)
+                except ValueError:
+                    return self._playback_source
+                if tab.version == 4:
+                    self._playback_source = f"tab:{tab.hex}"
+        return self._playback_source
 
     async def send_event(self, event: str, data: dict[str, Any]):
         """Send an event to this WebSocket connection."""
@@ -727,7 +741,7 @@ class WebSocketManager:
         status_data = {
             # Browser tabs share a device ID. Only use the server's own
             # connection nonce to identify the tab that owns playback.
-            "_source": connection.connection_id.rsplit(":", 1)[-1],
+            "_source": connection.playback_source(message.get("playback_instance")),
             "is_playing": message.get("is_playing", False),
             "media_type": message.get("media_type"),
             "media_guid": message.get("media_guid"),

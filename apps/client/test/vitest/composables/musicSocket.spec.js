@@ -7,6 +7,7 @@ vi.mock('src/utils/authStorage', () => ({
 }))
 vi.mock('src/utils/deviceIdentity', () => ({
   getStoredDeviceId: () => 'test',
+  generateDeviceId: () => crypto.randomUUID(),
   getDeviceInfo: () => ({}),
 }))
 
@@ -116,10 +117,15 @@ it('recovers half-open transports and republishes playback on server restart', a
     const first = socket
     first.onopen()
     ws.updatePlaybackStatus({ mediaGuid: 'playing', position: 27 })
+    const report = () =>
+      socket.send.mock.calls.map(([s]) => JSON.parse(s)).find((p) => p.action === 'device_status')
+    const instance = report().playback_instance
+    expect(instance).toMatch(/^[a-f0-9-]{36}$/)
     await vi.advanceTimersByTimeAsync(47000)
     expect(socket).not.toBe(first)
     socket.onopen()
     expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"position":27'))
+    expect(report().playback_instance).toBe(instance)
     const second = socket
     await second.onclose({ code: 1000 })
     await vi.advanceTimersByTimeAsync(2100)
@@ -132,6 +138,10 @@ it('recovers half-open transports and republishes playback on server restart', a
     expect(socket).toBe(third)
     ws.disconnect()
     expect(ws.currentPlayback.value.mediaGuid).toBeNull()
+    ws.connect()
+    socket.onopen()
+    ws.updatePlaybackStatus({ mediaGuid: 'other', position: 2 })
+    expect(report().playback_instance).not.toBe(instance)
   } finally {
     ws.disconnect()
     vi.useRealTimers()

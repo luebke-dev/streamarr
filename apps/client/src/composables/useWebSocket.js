@@ -7,7 +7,7 @@
 
 import { ref, computed } from 'vue'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
-import { getDeviceInfo, getStoredDeviceId } from 'src/utils/deviceIdentity'
+import { generateDeviceId, getDeviceInfo, getStoredDeviceId } from 'src/utils/deviceIdentity'
 import { logger } from 'src/utils/logger'
 
 // Connection states
@@ -29,6 +29,9 @@ let recoverSession = null
 let sessionGeneration = 0
 let statusTimer = null
 let lastStatus = null
+// Tabs share the device ID. Keep the player ID in memory through socket
+// reconnects so the first pause after a restart still belongs to this tab.
+let playbackInstance = null
 // True while we're parked waiting for a network/visibility event to resume
 // after exhausting the reconnect budget — prevents stacking listeners.
 let resumeListenersRegistered = false
@@ -227,6 +230,7 @@ function disconnect({ clearHandlers = true } = {}) {
     hasEverConnected = false
     recoverSession = null
     currentPlayback.value = emptyPlayback()
+    playbackInstance = null
   }
 
   globalState.value = ConnectionState.DISCONNECTED
@@ -335,8 +339,10 @@ function removeResumeListeners() {
 function sendDeviceStatus(queue, force = true) {
   if (globalSocket?.readyState !== WebSocket.OPEN) return false
   const playing = currentPlayback.value
+  playbackInstance ??= generateDeviceId()
   const payload = {
     device_id: getStoredDeviceId(),
+    playback_instance: playbackInstance,
     is_playing: playing.isPlaying,
     media_type: playing.mediaType,
     media_guid: playing.mediaGuid,

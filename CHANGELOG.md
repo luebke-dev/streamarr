@@ -93,6 +93,7 @@ the matching Compose file, installation tools and signed clients.
 - Browser and Android players advertise playback controls alongside games. The
   remote keeps connected players available across API workers and on networks
   without multicast discovery. Its controls return automatically after a connection loss.
+  Pausing right after a server restart now also updates the remote's play button.
 - When you start a video alongside a game from an assistant, the companion
   player uses your saved position and keeps episode navigation available.
   Stopping the video while it loads cancels the pending start.

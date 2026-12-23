@@ -121,6 +121,50 @@ class TestUpdateDeviceStatus:
     """Tests for the update_device_status callback in ws.py."""
 
     @pytest.mark.asyncio
+    async def test_reconnected_player_can_pause_immediately_but_another_tab_cannot(self, db_session, test_user):
+        from streamarr.infrastructure.messaging import websocket as sockets
+        from streamarr.modules.devices.models.device import Device
+        from streamarr.modules.notifications.routes import ws
+
+        device = Device(user_id=test_user.guid, device_id="shared", is_active=True)
+        db_session.add(device)
+        await db_session.commit()
+        item = uuid.uuid4()
+        tab, other = str(uuid.uuid4()), str(uuid.uuid4())
+        manager = sockets.WebSocketManager()
+
+        async def session():
+            yield db_session
+
+        def connect():
+            return sockets.WebSocketConnection(AsyncMock(), str(test_user.guid), device.device_id)
+
+        async def report(connection, instance, playing, position):
+            await manager._handle_device_status(connection, {
+                "playback_instance": instance, "media_guid": str(item), "media_type": "movie",
+                "is_playing": playing, "position": position,
+            })
+            await db_session.refresh(device)
+            return device.is_playing, device.current_playback_position
+
+        with (
+            patch.object(sockets, "get_device_status_callback", return_value=ws.update_device_status),
+            patch.object(ws, "get_db_session", session),
+            patch.object(ws, "get_websocket_manager") as events,
+            patch.object(ws, "media_changed", new_callable=AsyncMock),
+            patch.object(ws, "playback_changed", new_callable=AsyncMock),
+        ):
+            events.return_value.broadcast_to_resource = AsyncMock()
+            first, library, reconnected = connect(), connect(), connect()
+            assert await report(first, tab, True, 26) == (True, 26)
+            assert await report(library, other, False, 6) == (True, 26)
+            # A socket cannot switch tabs by changing a later report.
+            assert await report(library, tab, False, 6) == (True, 26)
+            assert await report(reconnected, tab, False, 27) == (False, 27)
+            assert await report(reconnected, tab, True, 28) == (True, 28)
+            assert await report(connect(), "not a uuid", False, 11) == (True, 28)
+
+    @pytest.mark.asyncio
     async def test_shared_browser_tabs_publish_only_real_playback(self, db_session, test_user):
         from datetime import timedelta
 
