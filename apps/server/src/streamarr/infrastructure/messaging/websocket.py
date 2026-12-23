@@ -207,6 +207,14 @@ class WebSocketManager:
                 logger.debug("WebSocket close failed during shutdown (%s)", type(exc).__name__)
             await self.disconnect(connection)
 
+    def _local_device(self, user_id: str, device_id: str | None) -> WebSocketConnection | None:
+        """Find a socket for this account on the current API worker."""
+        if device_id:
+            for connection in self._connections.values():
+                if connection.user_id == user_id and connection.device_id == device_id:
+                    return connection
+        return None
+
     async def disconnect(self, connection: WebSocketConnection):
         """
         Clean up a disconnected WebSocket.
@@ -220,11 +228,7 @@ class WebSocketManager:
             if self._connections.pop(connection_id, None) is None:
                 # The receive loop and shutdown can observe the same disconnect.
                 return
-            # Check if this user still has other connections for this device
-            still_connected = any(
-                c.device_id == connection.device_id and c.user_id == connection.user_id
-                for c in self._connections.values()
-            )
+            still_connected = self._local_device(connection.user_id, connection.device_id)
             self._update_metrics_locked()
 
         # Stop local routing before awaiting network I/O. When another tab
@@ -511,7 +515,7 @@ class WebSocketManager:
             return
 
         key = (user_id, device_id)
-        local = any((c.user_id, c.device_id) == key for c in self._connections.values())
+        local = self._local_device(user_id, device_id)
         online = event == "device_online"
         if not online and not local:
             # An old socket can close after its replacement joined another worker.
@@ -928,12 +932,8 @@ class WebSocketManager:
         if actor_user_id and actor_user_id != user_id and command in {"message","pause","resume","stop"}:
             envelope["admin_control"] = True
         # Fast path: the target socket lives on this replica — deliver directly.
-        target_connection = None
         async with self._lock:
-            for conn in self._connections.values():
-                if conn.device_id == target_device_id and conn.user_id == user_id:
-                    target_connection = conn
-                    break
+            target_connection = self._local_device(user_id, target_device_id)
 
         if target_connection is not None:
             try:
