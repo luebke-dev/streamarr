@@ -5,8 +5,15 @@ import { providePartyConnection } from 'src/composables/usePartyWebSocket'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Dialog, Notify } from 'quasar'
+import { api } from 'boot/axios'
 import PlayPage from 'src/pages/PlayPage.vue'
 
+vi.mock('quasar', async (original) => ({
+  ...(await original()),
+  Dialog: { create: vi.fn() },
+  Notify: { create: vi.fn() },
+}))
 vi.mock('src/services/mediaService', async (original) => ({
   ...(await original()),
   getItemSubtitles: async () => [],
@@ -56,6 +63,88 @@ it('initializes the page including native skip watchers before playback', async 
   expect(checkContent).toHaveBeenCalledOnce()
   view.unmount()
 })
+
+it('saves a paused native episode before switching to the requested game on the same route', async () => {
+  const { view, router } = await mountEpisode()
+  const page = view.vm
+  const save = Promise.withResolvers()
+  const post = vi.spyOn(api, 'post').mockReturnValue(save.promise)
+  try {
+    page.authStore.user = { guid: 'owner' }
+    page.loading = false
+    page.status = 'native-streaming'
+    page.nativePlayer.stop = vi.fn().mockResolvedValue({ position: 922 })
+    page.nativePlayer.state.value = {
+      active: true,
+      loaded: true,
+      paused: true,
+      itemGuid: 'test',
+      position: 922,
+      duration: 3000,
+    }
+    const before = router.currentRoute.value
+    const start = () =>
+      page.remoteControlStore.openRemoteGame(
+        router,
+        { media_guid: 'game', replace_media_id: 'test' },
+        true,
+        () => before === router.currentRoute.value,
+      )
+    expect(await page.switchVideoToGame('previous', () => true)).toBe(false)
+    const opening = start()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/play/test')
+    expect(post).toHaveBeenCalledWith(
+      '/api/viewing-history/test/stopped',
+      expect.objectContaining({ position_seconds: 922, media_type: 'episode', is_paused: true }),
+    )
+    save.resolve({ data: {} })
+    await opening
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/play/game?type=game')
+    expect(page.remoteGame).toEqual({ id: 'game', owner: 'owner', resolution: 'auto' })
+    expect(page.nativePlayer.stop).toHaveBeenCalledOnce()
+    expect(page.remoteControlStore.takeRemoteGame('game')).toBeNull()
+  } finally {
+    view.unmount()
+    post.mockRestore()
+  }
+})
+
+it.each(['accept', 'cancel', 'save failure'])(
+  'guards switching out of a playing video (%s)',
+  async (mode) => {
+    const { view } = await mountEpisode()
+    const page = view.vm
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    if (mode === 'save failure') post.mockRejectedValue(new Error('offline'))
+    const notify = Notify.create.mockReset().mockReturnValue(vi.fn())
+    const prompt = Dialog.create.mockReset().mockImplementation(() => ({
+      onOk(fn) {
+        if (mode !== 'cancel') fn()
+        return this
+      },
+      onDismiss(fn) {
+        fn()
+      },
+    }))
+    try {
+      page.authStore.user = { guid: 'owner' }
+      page.status = 'streamable'
+      page.loading = false
+      page.videoDuration = 1500
+      page.videoJsPlayer = { paused: () => false, ended: () => false, currentTime: () => 310 }
+      const selected = await page.switchVideoToGame('test', () => true)
+      expect(prompt).toHaveBeenCalledOnce()
+      expect(selected).toBe(mode === 'accept')
+      expect(post).toHaveBeenCalledTimes(mode === 'cancel' ? 0 : 1)
+      expect(notify).toHaveBeenCalledTimes(mode === 'save failure' ? 1 : 0)
+    } finally {
+      view.unmount()
+      vi.restoreAllMocks()
+    }
+  },
+)
 
 it.each([false, true])('handles native episode completion with cancellation %s', async (cancel) => {
   const { view, router } = await mountEpisode()

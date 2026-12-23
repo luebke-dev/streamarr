@@ -22,6 +22,8 @@ import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
 import { watchAndroidAudio } from 'src/services/androidAudio'
 import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
+import { gameResolutionValues } from 'src/utils/gamePreferences'
+import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
 
 let unsubscribe = null
 
@@ -98,17 +100,19 @@ export default boot(({ router, app }) => {
     const route = router.currentRoute?.value
     const playerOpen = /^\/(offline\/)?play\//.test(route?.path || '')
     if (command === 'receive_playback' || command === 'play_game') {
-      if (playerOpen || !payload?.media_guid || usePartyStore().isInParty || !(await revealDesktop())) return
-      if (route !== router.currentRoute?.value || authStore.user?.guid !== from_user_id) return
+      const current = () =>
+        route === router.currentRoute?.value && authStore.user?.guid === from_user_id &&
+        !usePartyStore().isInParty
+      if (!payload.media_guid || !current() || route?.path?.startsWith('/offline/')) return
       if (command === 'receive_playback') {
-        if (payload.source_device_id) {
+        if (!playerOpen && payload.source_device_id && await revealDesktop() && current())
           await receivePlayback({ device_id: payload.source_device_id }, router, payload.media_guid)
-        }
-      } else {
-        const query = { type: 'game' }
-        if (payload.session_id) Object.assign(query, { session: payload.session_id, mode: 'join' })
-        await router.push({ path: '/play/' + encodeURIComponent(payload.media_guid), query })
+        return
       }
+      const options = gameResolutionValues({ desktop: isDesktopApp(), android: isAndroidApp() })
+      if (!options.includes(payload.resolution ?? 'auto')) return
+      if (!await revealDesktop() || !current()) return
+      await remoteControlStore.openRemoteGame(router, payload, playerOpen, current)
       return
     }
     const queue = musicQueueIds(command, payload)
@@ -176,6 +180,7 @@ export default boot(({ router, app }) => {
     () => authStore.isAuthenticated,
     (authenticated, _, onCleanup) => {
       if (!authenticated) return
+      if (!isDesktopApp()) void registerDeviceCapabilities({ includeWeb: true })
       const off = ws.on('remote_control', handleCommand)
       onCleanup(off)
     },

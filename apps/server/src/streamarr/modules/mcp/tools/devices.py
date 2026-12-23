@@ -78,7 +78,7 @@ def _item(row):
 
 
 async def my_devices(ctx: Context, page: Page = 1, limit: Limit = 20) -> dict[str, Any]:
-    """List my devices, connection state and reported controls. Use the device GUID for all actions."""
+    """List my devices, controls and game_resolutions for play_game. Use the device GUID for all actions."""
     a = account(ctx)
     rows = await devices.get_my_devices(page, limit, a.user, a.db)
     result = []
@@ -96,6 +96,7 @@ async def my_devices(ctx: Context, page: Page = 1, limit: Limit = 20) -> dict[st
                 "volume": caps.supports_volume_control,
                 "queue": caps.supports_play_queue,
                 "start_playback": caps.supports_remote_play_media,
+                "game_resolutions": caps.game_resolutions,
             }
         )
     return {"items": result, "total": rows.total, "page": page}

@@ -10,6 +10,7 @@ from streamarr.shared.remote_control import (
     MAX_PLAY_MEDIA_TITLE,
     MAX_PLAY_QUEUE_ITEMS,
     DeviceSessionPlayCommand,
+    GameResolution,
     RemoteControlCommand,
 )
 from streamarr.shared.remote_control import (
@@ -334,6 +335,7 @@ class DeviceCapabilitiesUpdate(BaseModel):
     """Capabilities advertised by a client device."""
 
     supported_commands: list[RemoteControlCommand] = []
+    game_resolutions: list[GameResolution] = Field(default_factory=list, max_length=24)
     supported_video_codecs: list[str] = []
     supported_audio_codecs: list[str] = []
     supported_containers: list[str] = []

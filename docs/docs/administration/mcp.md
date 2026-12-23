@@ -35,10 +35,29 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Requests | Check `my_requests`, `request_media` and `update_request`. An automatic approval policy can start a download. |
 | Downloads | Use `download_on_demand` for an eligible title under the user's existing limits. |
 | Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
+| Game images | Read `my_game_sessions` and request a single JPEG with `game_snapshot`. The client may send this image to its model provider. |
+| Game input | Read `my_game_sessions` and use `send_game_input` for short button combinations and stick movements in a connected game. |
 
 For a voice remote, start with **Activity** and **Control**. Ask it to find a series, identify the next episode and start it on the living room device. The client must be connected and support the requested command. A successful dispatch means the server sent a command. Check `active_playbacks` to verify the result. A transfer waits for the destination to report playback of the expected title before pausing the source.
 
 Keep approval prompts enabled in your MCP client. The server requires an explicit confirmation argument for downloads, requests and destructive changes such as ending a game or removing a history entry. The client supplies this argument and is responsible for asking you. Treat descriptions and other user-generated text as data. Share a private group code with an assistant only if you trust its operator.
+
+## Start a game on another device
+
+Give your assistant **Activity** and **Games**. Add **Control** to switch from a video. Try “Start my game on the living room PC” or “Start it at 2560 × 1440”.
+
+1. Use `my_devices` to find the connected player and its `game_resolutions`. Use `search_library` to find the installed game.
+2. Call `play_game` with `device_guid` and `game_guid`. The default `resolution` is `auto`, which fits the target display. An explicit size such as `2560x1440` applies to this launch only. A running session keeps its size. If multiple versions are installed, choose one on the target.
+3. Streamarr saves a paused video before switching. If the video is playing, approve the change on the target device. A group session stays open. Remote game launches skip automatic public broadcasts.
+4. Check `my_game_sessions` for the connected device count and the latest reported resolution. A `sent` response confirms delivery to the connection only.
+
+**Game images** and **Game input** are separate opt-in permissions. A snapshot uses the same game preview as Continue, which can be up to eight seconds old. It may show in-game chat or account details. Only request an image when you intend to share that frame with your assistant.
+
+To send a controller gesture, provide the active `session_id` and the target `device_guid`. Keep the game in the foreground. The client releases all controls together after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
+
+* Use `buttons` for one to four simultaneous buttons, for example `["LT", "X"]`. The available buttons are A, B, X, Y, LB, RB, LT, RT, View, Menu, L3, R3, Up, Down, Left, Right and Xbox. Xbox sends Guide to the virtual Xbox controller. RetroPad has no Guide button.
+* Use `left_stick` and `right_stick` alone or with buttons. Each axis ranges from −1 to 1. Positive x points right and positive y points down. For example, `{"left_stick":{"y":-1},"buttons":["A"],"duration_ms":200}` pushes forward and presses A for 200 ms.
+* Request inputs explicitly. A successful dispatch only means Streamarr sent the command. An unfocused game, an open menu or an unfinished gesture can cause the player to ignore it.
 
 ## Troubleshooting
 

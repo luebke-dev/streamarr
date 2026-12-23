@@ -63,7 +63,15 @@ export function useGameDialogs({
       if (gameDialog.value === 'twitch' && (!playing || offline || state !== 'off')) dismissDialog()
       if (!playing || offline || !state || state === 'unknown' || checkedSession === id) return
       checkedSession = id
-      if (props.attached || props.takeover || state !== 'off' || !id || !auth.user?.guid) return
+      if (
+        props.attached ||
+        props.takeover ||
+        props.remoteLaunch ||
+        state !== 'off' ||
+        !id ||
+        !auth.user?.guid
+      )
+        return
       if (
         gameDialog.value ||
         gameVideo.value?.visible ||

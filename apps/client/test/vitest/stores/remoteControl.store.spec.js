@@ -4,6 +4,7 @@ import { nextTick, reactive } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
 const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
+vi.mock('src/composables/useDeviceCapabilities', () => ({ registerDeviceCapabilities: vi.fn() }))
 vi.mock('stores/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
@@ -489,6 +490,34 @@ describe('useRemoteControlStore', () => {
       expect(store.isRemoteControlled).toBe(false)
       expect(store.remoteController).toBeNull()
       expect(router.push).not.toHaveBeenCalled()
+    })
+
+    it('passes a single-use resolution only on a fresh same-account game command', async () => {
+      const { handler, router } = replaceVideo()
+      const store = useRemoteControlStore()
+      const active = Promise.withResolvers()
+      const check = vi.fn(() => active.promise)
+      const stop = store.registerGameSwitch(check)
+      const command = {
+        command: 'play_game',
+        from_user_id: 'same',
+        payload: { media_guid: 'game', replace_media_id: video, resolution: '2560x1440' },
+      }
+      const start = vi.fn()
+      router.replace.mockImplementation(() => start(store.takeRemoteGame('game')))
+      await handler({ ...command, payload: { ...command.payload, resolution: 'bad' } })
+      expect(check).not.toHaveBeenCalled()
+      const opening = handler(command)
+      await handler(command)
+      expect(check).toHaveBeenCalledOnce()
+      active.resolve(true)
+      await opening
+      expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resolution: '2560x1440' }))
+      expect(store.takeRemoteGame('game')).toBeNull()
+      expect(router.replace).toHaveBeenCalledWith({ path: '/play/game', query: { type: 'game' } })
+      stop()
+      await handler(command)
+      expect(router.replace).toHaveBeenCalledOnce()
     })
 
     it('joins an existing game only from a free client for the same account', async () => {

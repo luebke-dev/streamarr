@@ -62,8 +62,91 @@ describe('useLightraysStreaming gamepad', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('limits a remote tap to a single button and releases on timeout or lost focus', () => {
+    vi.useFakeTimers()
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const nativeInput = vi.fn()
+    const { stream, wrapper } = mountStreaming({ nativeInput })
+    stream.bindInput(makeVideo(), null)
+    const tap = (button, duration_ms) => stream.sendGameInput({ buttons: [button], duration_ms })
+    tap('KeyW', 100)
+    tap('A', 301)
+    tap('A', 10)
+    expect(nativeInput).not.toHaveBeenCalled()
+    tap('Up', 120)
+    tap('A', 120)
+    expect(nativeInput).toHaveBeenCalledExactlyOnceWith({
+      type: 'gamepadbutton',
+      index: 12,
+      pressed: true,
+    })
+    vi.advanceTimersByTime(120)
+    expect(nativeInput).toHaveBeenLastCalledWith({
+      type: 'gamepadbutton',
+      index: 12,
+      pressed: false,
+    })
+    tap('X', 300)
+    window.dispatchEvent(new Event('blur'))
+    expect(nativeInput).toHaveBeenLastCalledWith({
+      type: 'gamepadbutton',
+      index: 2,
+      pressed: false,
+    })
+    focus.mockReturnValue(false)
+    tap('B', 120)
+    vi.advanceTimersByTime(500)
+    expect(nativeInput).toHaveBeenCalledTimes(4)
+    wrapper.unmount()
+  })
+
+  it('holds a chord and both sticks together, then releases the chord in reverse order', () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const nativeInput = vi.fn()
+    const { stream, wrapper } = mountStreaming({ nativeInput })
+    stream.bindInput(makeVideo(), null)
+    const gesture = {
+      buttons: ['LT', 'RT', 'Left', 'Xbox'],
+      left_stick: { y: -1 },
+      right_stick: { x: 0.6, y: 0.5 },
+      duration_ms: 260,
+    }
+    stream.sendGameInput({ ...gesture, right_stick: { y: Infinity } })
+    stream.sendGameInput({ ...gesture, right_stick: { x: -1.01 } })
+    stream.sendGameInput({ ...gesture, buttons: ['Y', 'KeyA'] })
+    stream.sendGameInput({ ...gesture, buttons: ['A', 'A'] })
+    expect(nativeInput).not.toHaveBeenCalled()
+    stream.sendGameInput(gesture)
+    const keys = [6, 7, 14, 16].map((index) => ({ type: 'gamepadbutton', index, pressed: true }))
+    const axes = [
+      { type: 'gamepadaxis', stick: 0, axis: 1, value: -1 },
+      { type: 'gamepadaxis', stick: 1, axis: 0, value: 0.6 },
+      { type: 'gamepadaxis', stick: 1, axis: 1, value: 0.5 },
+    ]
+    vi.advanceTimersByTime(259)
+    expect(nativeInput.mock.calls.flat()).toEqual([...keys, ...axes])
+    vi.advanceTimersByTime(1)
+    expect(nativeInput.mock.calls.flat().slice(7)).toEqual([
+      ...axes.reverse().map((e) => ({ ...e, value: 0 })),
+      ...keys.reverse().map((e) => ({ ...e, pressed: false })),
+    ])
+    stream.sendGameInput({ right_stick: { x: -0.75 }, duration_ms: 300 })
+    stream.capturePad(true)
+    expect(nativeInput).toHaveBeenLastCalledWith({
+      type: 'gamepadaxis',
+      stick: 1,
+      axis: 0,
+      value: 0,
+    })
+    vi.advanceTimersByTime(300)
+    expect(nativeInput).toHaveBeenCalledTimes(16)
+    wrapper.unmount()
   })
 
   it('exposes controller state that starts disconnected', () => {

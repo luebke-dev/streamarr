@@ -252,6 +252,180 @@ async def test_devices_use_the_existing_owner_only_dispatch_and_playback_tools(
         assert len(manager.calls) == 4
 
 
+async def test_game_image_and_input_are_independent_scoped_permissions(
+    assistant, test_superuser, test_user, db_session, monkeypatch
+):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from streamarr.infrastructure.messaging import websocket
+    from streamarr.modules.gaming.services import session_updates
+    from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
+
+    from .test_devices_api import _create_device, _FakeRemoteControlManager
+
+    manager = _FakeRemoteControlManager()
+    monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+    device = await _create_device(db_session, test_superuser, "game-client")
+    foreign = await _create_device(db_session, test_user, "other")
+    game = await _create_media_item(
+        db_session,
+        title="Private game",
+        media_type=MediaType.GAMES,
+        availability_status=AvailabilityStatus.AVAILABLE,
+    )
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 9)).save(buffer, "JPEG")
+    jpeg = base64.b64encode(buffer.getvalue()).decode()
+    card = {
+        "session_id": "mine",
+        "media_id": str(game.guid),
+        "devices": 1,
+        "preview": jpeg,
+    }
+
+    async def cards(owner, _db, previews):
+        assert owner == str(test_superuser.guid)
+        return [card | {"preview": card["preview"] if previews else None}]
+
+    monkeypatch.setattr(session_updates, "session_cards", cards)
+    command = {"device_guid": str(device.guid), "session_id": "mine", "buttons": ["Up"]}
+    async with assistant(test_superuser, "games", "control") as session:
+        tools = {t.name for t in (await session.list_tools()).tools}
+        assert "game_snapshot" not in tools and "send_game_input" not in tools
+        assert (
+            await session.call_tool("game_snapshot", {"session_id": "mine"})
+        ).isError
+        assert (await session.call_tool("send_game_input", command)).isError
+    async with assistant(test_superuser, "game_images") as session:
+        assert jpeg not in str(await call(session, "my_game_sessions"))
+        assert (
+            await session.call_tool("game_snapshot", {"session_id": "other"})
+        ).isError
+        assert (await session.call_tool("send_game_input", command)).isError
+        image = await session.call_tool("game_snapshot", {"session_id": "mine"})
+        assert not image.isError and len(image.content) == 1
+        assert image.content[0].type == "image"
+        assert (
+            image.content[0].mimeType == "image/jpeg" and image.content[0].data == jpeg
+        )
+        assert image.structuredContent is None
+        for invalid in [None, "bad!", "b29wcw=="]:
+            card["preview"] = invalid
+            assert (
+                await session.call_tool("game_snapshot", {"session_id": "mine"})
+            ).isError
+    async with assistant(test_superuser, "game_input") as session:
+        tools = {t.name for t in (await session.list_tools()).tools}
+        assert (
+            "my_game_sessions" in tools
+            and "game_snapshot" not in tools
+            and "end_game" not in tools
+        )
+        for change in [
+            {"duration_ms": 301},
+            {"duration_ms": 0},
+            {"buttons": ["KeyW"]},
+            {"session_id": "other"},
+            {"device_guid": str(foreign.guid)},
+        ]:
+            assert (
+                await session.call_tool("send_game_input", command | change)
+            ).isError
+        card["devices"] = 0
+        assert (await session.call_tool("send_game_input", command)).isError
+        assert not manager.calls
+        card["devices"] = 1
+        await call(session, "send_game_input", **command)
+        assert manager.calls[-1]["command"] == "game_input"
+        assert manager.calls[-1]["payload"] == {
+            "media_guid": str(game.guid),
+            "session_id": "mine",
+            "buttons": ["Up"],
+            "duration_ms": 120,
+        }
+        await call(
+            session,
+            "send_game_input",
+            device_guid=str(device.guid),
+            session_id="mine",
+            buttons=["LT", "RT", "Left", "Xbox"],
+            left_stick={"y": -1},
+            right_stick={"x": 0.6, "y": 0.4},
+            duration_ms=300,
+        )
+        sent = manager.calls[-1]["payload"]
+        assert sent["buttons"] == ["LT", "RT", "Left", "Xbox"]
+        assert sent["left_stick"] == {"x": 0, "y": -1}
+        assert sent["right_stick"] == {"x": 0.6, "y": 0.4}
+        assert sent["duration_ms"] == 300
+        await call(
+            session,
+            "send_game_input",
+            device_guid=str(device.guid),
+            session_id="mine",
+            right_stick={"x": -0.5},
+        )
+        assert "buttons" not in manager.calls[-1]["payload"]
+        assert manager.calls[-1]["payload"]["right_stick"]["x"] == -0.5
+
+
+async def test_remote_game_uses_display_or_advertised_size_and_binds_video(
+    assistant, test_superuser, db_session, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from streamarr.infrastructure.messaging import websocket
+    from streamarr.modules.gaming.services import session_updates
+    from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
+
+    from .test_devices_api import _create_device, _FakeRemoteControlManager
+
+    manager = _FakeRemoteControlManager()
+    monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+    monkeypatch.setattr(session_updates, "session_cards", AsyncMock(return_value=[]))
+    device = await _create_device(db_session, test_superuser, "game-client")
+    game = await _create_media_item(
+        db_session,
+        title="Installed game",
+        media_type=MediaType.GAMES,
+        availability_status=AvailabilityStatus.AVAILABLE,
+    )
+    video = await _create_media_item(db_session, title="Paused movie")
+    sizes = ["auto", "2560x1440", "side-by-side"]
+    device.device_info = {"capabilities": {"game_resolutions": sizes}}
+    device.current_media_guid = video.guid
+    device.current_media_type = "movie"
+    device.is_playing = False
+    await db_session.commit()
+    args = {"game_guid": str(game.guid), "device_guid": str(device.guid)}
+    async with assistant(test_superuser, "games") as session:
+        assert (await session.call_tool("play_game", args)).isError
+    async with assistant(test_superuser, "activity", "games", "control") as session:
+        items = (await call(session, "my_devices"))["items"]
+        assert items[0]["game_resolutions"] == sizes
+        for size in ["2560x1441", "arbitrary", "0x0", "9999x9999"]:
+            assert (
+                await session.call_tool("play_game", args | {"resolution": size})
+            ).isError
+        assert not manager.calls
+        result = await call(session, "play_game", **args)
+        assert not result["may_need_confirmation"]
+        assert manager.calls[-1]["payload"] == {
+            "media_guid": str(game.guid),
+            "replace_media_id": str(video.guid),
+            "resolution": "auto",
+        }
+        device.is_playing = True
+        await db_session.commit()
+        result = await call(session, "play_game", resolution="2560x1440", **args)
+        assert result["may_need_confirmation"]
+        assert result["verify_with"] == "my_game_sessions"
+        assert manager.calls[-1]["payload"]["resolution"] == "2560x1440"
+
+
 async def test_game_join_park_and_end_use_only_owner_sessions(
     assistant, test_superuser, db_session, monkeypatch
 ):
@@ -280,7 +454,7 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
                 "session_id": "on-hold",
                 "media_id": str(game.guid),
                 "devices": 0,
-                "context": {"private": "drop"},
+                "context": {"private": "drop", "resolution": "1920x1080"},
             }
         ]
 
@@ -292,9 +466,18 @@ async def test_game_join_park_and_end_use_only_owner_sessions(
         assert "game_media" not in tools
         games = await call(session, "my_game_sessions")
         assert len(games["items"]) == 1 and "context" not in str(games)
-        await call(
-            session, "play_game", game_guid=str(game.guid), device_guid=str(device.guid)
+        assert games["items"][0]["resolution"] == "1920x1080" and "private" not in str(
+            games
         )
+        result = await call(
+            session,
+            "play_game",
+            game_guid=str(game.guid),
+            device_guid=str(device.guid),
+            resolution="2560x1440",
+        )
+        assert result["resolution"] == "existing"
+        assert "resolution" not in manager.calls[-1]["payload"]
         assert manager.calls[-1]["payload"]["session_id"] == "on-hold"
         assert manager.calls[-1]["command"] == "play_game"
         await call(

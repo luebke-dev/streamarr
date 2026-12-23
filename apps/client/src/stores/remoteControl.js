@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useAuthStore } from './auth'
 import { logger } from 'src/utils/logger'
 import { api } from 'boot/axios'
@@ -23,6 +23,47 @@ export function createRemoteControl() {
 
   // Stores
   const authStore = useAuthStore()
+
+  // Only a live, same-account command can skip the local game picker. Never
+  // persist this in the URL or let a refresh repeat a previous launch.
+  let gameSwitchGuard
+  let switchingGame = false
+  let pendingGame = null
+  function registerGameSwitch(guard) {
+    gameSwitchGuard = guard
+    return () => {
+      if (gameSwitchGuard === guard) gameSwitchGuard = undefined
+    }
+  }
+  async function openRemoteGame(router, payload, playerOpen, current) {
+    if (switchingGame || !current()) return
+    const guard = gameSwitchGuard
+    if (playerOpen && !guard) return
+    switchingGame = true
+    try {
+      if (guard && !(await guard(payload.replace_media_id, current))) return
+      if (!current() || guard !== gameSwitchGuard) return
+      const query = { type: 'game' }
+      if (payload.session_id) Object.assign(query, { session: payload.session_id, mode: 'join' })
+      const target = { path: '/play/' + encodeURIComponent(payload.media_guid), query }
+      pendingGame = {
+        id: payload.media_guid,
+        owner: authStore.user.guid,
+        resolution: payload.resolution ?? 'auto',
+      }
+      if (playerOpen) await router.replace(target)
+      else await router.push(target)
+      await nextTick()
+    } finally {
+      pendingGame = null
+      switchingGame = false
+    }
+  }
+  function takeRemoteGame(id) {
+    const launch = pendingGame
+    pendingGame = null
+    return launch?.id === id && launch.owner === authStore.user?.guid ? launch : null
+  }
 
   // Computed
   const isControllingRemote = computed(() => targetDevice.value !== null)
@@ -426,6 +467,9 @@ export function createRemoteControl() {
     supportsDisplayMessage,
 
     // Actions
+    registerGameSwitch,
+    openRemoteGame,
+    takeRemoteGame,
     setTargetDevice,
     clearTargetDevice,
     isNativeCastTarget,

@@ -119,6 +119,50 @@ it.each([true, false])('only prompts for resolution on new games (joining=%s)', 
   }
 })
 
+it.each([
+  [[], [null]],
+  [
+    [
+      { platform: 'pc', downloaded: true },
+      { platform: 'n64', downloaded: false },
+    ],
+    ['pc'],
+  ],
+  [[{ platform: 'pc', downloaded: false }], []],
+  [
+    [
+      { platform: 'nes', downloaded: true },
+      { platform: 'pc', downloaded: true },
+    ],
+    [],
+  ],
+  [null, []],
+])(
+  'uses a one-shot resolution only for an unambiguous remote launch (%j)',
+  async (platforms, expected) => {
+    getMediaItem.mockResolvedValueOnce({ title: 'Installed game' })
+    const status = ref('idle')
+    const selectedResolution = ref('1920x1080')
+    const launchGameStream = vi.fn()
+    const { checkContent } = usePlaybackBootstrap({
+      uuid: ref('id'),
+      contentType: ref('game'),
+      contentInfo: ref(),
+      status,
+      loading: ref(),
+      errorMessage: ref(),
+      remoteGame: () => ({ resolution: '2560x1440' }),
+      selectedResolution,
+      fetchGamePlatforms: async () => platforms,
+      launchGameStream,
+    })
+    await checkContent()
+    expect(launchGameStream.mock.calls.flat()).toEqual(expected)
+    expect(selectedResolution.value).toBe(expected.length ? '2560x1440' : '1920x1080')
+    if (!expected.length) expect(status.value).toBe('game-platform-select')
+  },
+)
+
 it('initiates acquisition once for a downloadable episode without files', async () => {
   const startPlayback = vi.fn()
   const startDownloadPolling = vi.fn()

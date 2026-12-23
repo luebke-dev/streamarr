@@ -78,6 +78,7 @@
       @summary="gameSummary"
       v-else-if="status === 'native-game-streaming' && nativeGame?.running"
       :desktop-state="nativeGame"
+      :remote-launch="!!remoteGame"
       :attached="Boolean(route.query.session)"
       :takeover="route.query.mode === 'takeover'"
       :session-id="nativeGame.sessionId || ''"
@@ -94,6 +95,7 @@
     <GameStreamView
       @summary="gameSummary"
       v-else-if="status === 'game-streaming'"
+      :remote-launch="!!remoteGame"
       :session-id="gameSessionId"
       :game-size="gameSize"
       :attached="Boolean(route.query.session)"
@@ -282,7 +284,15 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, ref, onMounted, onUnmounted, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  onUnmounted,
+  watch,
+} from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -1034,38 +1044,45 @@ function openNativeParty() {
   return openPlayerDialog(false)
 }
 async function openPlayerDialog(transfer) {
-  if (openingDialog || playerDisposed || status.value !== 'native-streaming') return
+  if (status.value !== 'native-streaming') return
   if (transfer && (localOnly() || partyStore.isInParty)) {
     const key = localOnly() ? 'transferOffline' : 'transferParty'
     Notify.create({ message: t('playPage.nativePlayback.' + key) })
     return
   }
-  const player = getNativePlayer()
-  const desktop = isDesktopApp()
-  if (!desktop && (!player?.partyDialog || !nativeSurfaceRequested.value)) return
-  openingDialog = true
-  let sent = false
   const mediaId = uuid.value
+  const options = transfer
+    ? {
+        component: HandoffDialog,
+        componentProps: { guid: mediaId, position: () => nativePlayer.state.value.position },
+      }
+    : {
+        component: PartyDialog,
+        componentProps: { mediaId, mediaType: contentType.value, fromPlayer: true },
+      }
+  if ((await presentPlayerDialog(options)) && transfer) goBack()
+}
+
+async function presentPlayerDialog(options) {
+  if (openingDialog || playerDisposed) return false
+  const player = getNativePlayer()
+  const surface = status.value === 'native-streaming' && !isDesktopApp()
+  if (surface && (!player?.partyDialog || !nativeSurfaceRequested.value)) return false
+  openingDialog = true
+  let accepted = false
+  const mediaId = uuid.value
+  const previous = status.value
   try {
-    if (!desktop) {
+    if (surface) {
       document.body.classList.add('streamarr-player-party')
       await player.partyDialog(true)
     }
-    if (playerDisposed || mediaId !== uuid.value || status.value !== 'native-streaming') return
-    const options = transfer
-      ? {
-          component: HandoffDialog,
-          componentProps: { guid: mediaId, position: () => nativePlayer.state.value.position },
-        }
-      : {
-          component: PartyDialog,
-          componentProps: { mediaId, mediaType: contentType.value, fromPlayer: true },
-        }
+    if (playerDisposed || mediaId !== uuid.value || previous !== status.value) return false
     await new Promise((resolve) => {
       nativeDialog = Dialog.create(options)
       nativeDialog
         .onOk(() => {
-          sent = transfer
+          accepted = true
         })
         .onDismiss(resolve)
     })
@@ -1073,14 +1090,14 @@ async function openPlayerDialog(transfer) {
     logger.warn('Player dialog unavailable', error)
   } finally {
     try {
-      if (!desktop) await player.partyDialog(false)
+      if (surface) await player.partyDialog(false)
     } finally {
       document.body.classList.remove('streamarr-player-party')
       nativeDialog = null
       openingDialog = false
     }
   }
-  if (sent && !playerDisposed && mediaId === uuid.value) goBack()
+  return accepted && !playerDisposed && mediaId === uuid.value && previous === status.value
 }
 
 const nativePlayer = useNativePlayback({
@@ -1842,6 +1859,7 @@ const {
 // playback, long after both exist.
 updateProgressRef.current = updateProgress
 
+const remoteGame = ref(null)
 const { checkContent: checkServerContent } = usePlaybackBootstrap({
   uuid,
   contentType,
@@ -1854,6 +1872,8 @@ const { checkContent: checkServerContent } = usePlaybackBootstrap({
   launchGameStream,
   fetchGamePlatforms,
   joiningGame: () => Boolean(route.query.session),
+  remoteGame: () => remoteGame.value,
+  selectedResolution,
   checkEpisodeNavigation,
   checkPlaylistNavigation,
   loadFavoriteStatus,
@@ -1958,6 +1978,66 @@ const goBack = () => {
   playbackNavigation.back()
 }
 
+// Trust the actual decoder over the last WebSocket heartbeat. A delayed
+// command must never replace a different episode, group or game.
+function currentVideo(id) {
+  if (
+    !id ||
+    id !== uuid.value ||
+    playerDisposed ||
+    openingDialog ||
+    loading.value ||
+    isSeeking.value ||
+    localOnly() ||
+    partyStore.isInParty ||
+    !['episode', 'movie', 'video'].includes(contentType.value)
+  )
+    return null
+  if (status.value === 'native-streaming') {
+    const state = nativePlayer.state.value
+    if (!state.active || !state.loaded || state.ended || state.itemGuid !== id) return null
+    return {
+      paused: state.paused,
+      position: state.position,
+      seconds: state.duration || videoDuration.value,
+    }
+  }
+  const player = videoJsPlayer.value
+  if (status.value !== 'streamable' || !player || player.isDisposed?.() || player.ended())
+    return null
+  const seconds = videoDuration.value || duration.value
+  return {
+    paused: player.paused(),
+    position: realPlayerTime(player, transcodeStartPosition, seconds),
+    seconds,
+  }
+}
+
+async function switchVideoToGame(id, current) {
+  const video = currentVideo(id)
+  if (!video) return false
+  const confirmed =
+    video.paused === false &&
+    (await presentPlayerDialog({
+      title: t('playPage.remoteGameTitle'),
+      message: t('playPage.remoteGamePrompt'),
+      ok: { label: t('playPage.play'), noCaps: true },
+      cancel: { label: t('common.cancel'), noCaps: true, flat: true },
+      focus: 'cancel',
+    }))
+  const point = currentVideo(id)
+  if (!current() || !point || (!confirmed && (!video.paused || !point.paused))) return false
+  const saved = await updateProgress(point.position, point.seconds, {
+    uuid: id,
+    eventName: 'stop',
+    isPaused: point.paused,
+  })
+  if (!saved) Notify.create({ type: 'warning', message: t('playPage.remoteGameSaveFailed') })
+  const latest = currentVideo(id)
+  return !!(saved && current() && latest && (confirmed || latest.paused))
+}
+onBeforeUnmount(remoteControlStore.registerGameSwitch(switchVideoToGame))
+
 // Player picked a platform/version: launch it. If its ROM isn't downloaded
 // yet the backend starts acquisition (409 → status 'downloading'); reuse the
 // same download-waiting screen + polling as movies/episodes.
@@ -2012,9 +2092,10 @@ watch(
   (newId, oldId) => {
     if (newId && newId !== oldId) {
       cancelAdvance.value = false
+      const switchingToGame = contentType.value === 'game'
       // Stop current streaming session before loading new content
       if (sessionId.value && playToken.value) {
-        stopStreaming(sessionId.value, playToken.value).catch((e) =>
+        stopStreaming(sessionId.value, playToken.value, !switchingToGame).catch((e) =>
           logger.debug('Failed to stop previous stream:', e.message),
         )
       }
@@ -2022,14 +2103,14 @@ watch(
         // The native player knows its own position; asking it is the only way to report a
         // stop that is accurate to the second the user actually left.
         nativePlayer.stop().then((report) => {
-          if (!report || !(report.position ?? report.position_seconds)) return
+          if (switchingToGame || !report || !(report.position ?? report.position_seconds)) return
           updateProgress(
             report.position ?? report.position_seconds,
             nativePlayer.state.value.duration || videoDuration.value || duration.value,
             { eventName: 'stop', uuid: oldId },
           )
         })
-      } else if (videoJsPlayer.value && duration.value > 0) {
+      } else if (!switchingToGame && videoJsPlayer.value && duration.value > 0) {
         updateProgress(
           realPlayerTime(
             videoJsPlayer.value,
@@ -2050,6 +2131,9 @@ watch(
 
 async function checkContent() {
   if (!localOnly()) {
+    if (contentType.value === 'game') {
+      remoteGame.value = remoteControlStore.takeRemoteGame(uuid.value)
+    }
     await checkServerContent()
     // A cached title can still play when Wi-Fi is up but the server is down.
     if (!authStore.serverUnavailable || status.value !== 'error' || !offlineItem(uuid.value)) return

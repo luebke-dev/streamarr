@@ -82,6 +82,7 @@ export function useGameLaunch({
     } catch (error) {
       logger.warn('Failed to load game platforms', error)
       gamePlatforms.value = []
+      return null
     }
     return gamePlatforms.value
   }

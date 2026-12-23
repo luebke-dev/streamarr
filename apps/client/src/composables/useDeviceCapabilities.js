@@ -1,5 +1,6 @@
 import { logger } from 'src/utils/logger'
 import { getOrCreateDeviceId } from 'src/utils/deviceIdentity'
+import { gameCommands, gameResolutionValues } from 'src/utils/gamePreferences'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { detectCodecCapabilities } from 'src/composables/usePlay'
 import { getMyDevices, updateMyDeviceCapabilities } from 'src/services/deviceService'
@@ -13,8 +14,7 @@ import { getMyDevices, updateMyDeviceCapabilities } from 'src/services/deviceSer
  * keep describing whatever the client claimed at login — for the web build, a browser; for
  * the apps, nothing at all.
  *
- * Only the native shells have something worth reporting: the web build's decoder really is
- * the browser, and `detectCodecCapabilities()` reports it as such.
+ * The desktop shell registers its codecs and remote commands together at login.
  *
  * Returns the registered payload, or `null` when there is nothing to report (web build, no
  * player, no matching device). Never throws — a missing registration must not stop a film,
@@ -46,14 +46,13 @@ export function toDeviceCapabilitiesPayload(capabilities, { appName, appVersion 
   return payload
 }
 
-export async function registerDeviceCapabilities({ appName = 'Streamarr', appVersion = null } = {}) {
+export async function registerDeviceCapabilities({ appName = 'Streamarr', appVersion = null, includeWeb = false } = {}) {
   const player = getNativePlayer()
-  if (!player) return null
-
-  const deviceId = getOrCreateDeviceId()
-  if (reportedForDevice === deviceId) return null
+  if ((!player && !includeWeb) || player?.platform === 'desktop') return null
 
   try {
+    const deviceId = getOrCreateDeviceId()
+    if (reportedForDevice === deviceId) return null
     const capabilities = await detectCodecCapabilities()
     // An empty set means the shell could not answer. Registering that would replace a
     // previously correct record with "this device plays nothing", which is worse than
@@ -72,7 +71,13 @@ export async function registerDeviceCapabilities({ appName = 'Streamarr', appVer
       return null
     }
 
-    const payload = toDeviceCapabilitiesPayload(capabilities, { appName, appVersion })
+    const previous = own.device_info?.capabilities ?? {}
+    const payload = {
+      ...previous,
+      ...toDeviceCapabilitiesPayload(capabilities, { appName, appVersion }),
+      game_resolutions: gameResolutionValues({ android: player?.platform === 'android' }),
+      supported_commands: [...new Set([...(previous.supported_commands || []), ...gameCommands])],
+    }
     await updateMyDeviceCapabilities(own.guid, payload)
     reportedForDevice = deviceId
     return payload

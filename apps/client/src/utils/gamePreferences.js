@@ -1,14 +1,20 @@
 const key = 'streamarr.desktop.game.v1'
+export const gameCommands = ['play_game', 'park_game', 'game_media', 'game_input']
 export const gameResolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
-export function gameResolutionOptions(t, { desktop = false, android = false } = {}) {
-  const options = [{ label: t('playPage.automatic'), value: 'auto' }]
-  if (!android) {
-    const { width, height } = streamSize({ resolution: 'side-by-side' }, displaySize())
-    options.push({ label: t('playPage.sideBySide') + ' · ' + width + ' × ' + height, value: 'side-by-side' })
-  }
+export function gameResolutionValues({ desktop = false, android = false } = {}) {
   const sizes = [...gameResolutions]
   if (desktop) sizes.splice(3, 0, '2560x1600', '3440x1440')
-  return options.concat(sizes.map((value) => ({ value, label: value.replace('x', ' × ') })))
+  return ['auto', ...(android ? [] : ['side-by-side']), ...sizes]
+}
+export function gameResolutionOptions(t, device) {
+  return gameResolutionValues(device).map((value) => {
+    if (value === 'auto') return { value, label: t('playPage.automatic') }
+    if (value === 'side-by-side') {
+      const { width, height } = streamSize({ resolution: value }, displaySize())
+      return { value, label: t('playPage.sideBySide') + ' · ' + width + ' × ' + height }
+    }
+    return { value, label: value.replace('x', ' × ') }
+  })
 }
 
 export const pacingModes = ['fast', 'balanced', 'smooth']

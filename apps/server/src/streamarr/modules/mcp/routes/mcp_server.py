@@ -13,7 +13,7 @@ from mcp.types import Tool, ToolAnnotations
 from pydantic import ValidationError
 
 from streamarr.api.dependencies import DatabaseSession, get_user_permissions
-from streamarr.api.rate_limit import join_rate_limit
+from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.core.config import get_app_url
 from streamarr.modules.auth.security.dependencies import get_mcp_user
 from streamarr.modules.auth.security.mcp_permissions import McpPermission as Grant
@@ -81,8 +81,25 @@ TOOLS: list[tuple[Grant | None, ToolAnnotations, tuple[Callable, ...]]] = [
     (Grant.GAMES, READ, (games.my_game_sessions,)),
     (Grant.GAMES, WRITE, (games.play_game, games.park_game, games.game_media)),
     (Grant.GAMES, CONFIRM, (games.end_game,)),
+    (Grant.GAME_IMAGES, READ, (games.game_snapshot,)),
+    (Grant.GAME_INPUT, WRITE, (games.send_game_input,)),
 ]
 REQUIRED = {fn.__name__: grant for grant, _, functions in TOOLS for fn in functions}
+
+
+def _owner(request: Request) -> str:
+    return str(request.state.mcp_access.user.guid)
+
+
+LIMITS = {
+    "join_group": join_rate_limit,
+    "game_snapshot": rate_limit(
+        scope="mcp-game-image", key_fn=_owner, max_calls=6, window_seconds=10
+    ),
+    "send_game_input": rate_limit(
+        scope="mcp-game-input", key_fn=_owner, max_calls=10, window_seconds=10
+    ),
+}
 
 
 class StreamarrMCP(FastMCP):
@@ -91,6 +108,11 @@ class StreamarrMCP(FastMCP):
             return False
         grant = REQUIRED[name]
         grants = account(self.get_context()).grants
+        if name == "my_game_sessions" and grants & {
+            Grant.GAME_IMAGES,
+            Grant.GAME_INPUT,
+        }:
+            return True
         if name == "game_media" and Grant.CONTROL not in grants:
             return False
         return grant is None or grant in grants
@@ -102,8 +124,8 @@ class StreamarrMCP(FastMCP):
         if not self._allowed(name):
             raise ToolError("Tool unavailable for this key.")
         try:
-            if name == groups.join_group.__name__:
-                await join_rate_limit(self.get_context().request_context.request)
+            if limit := LIMITS.get(name):
+                await limit(self.get_context().request_context.request)
             return await super().call_tool(name, arguments)
         except Exception as exc:
             # The SDK wraps tool errors. Never return exception text, URLs, paths,
@@ -146,7 +168,11 @@ async def mcp_lifespan(app: FastAPI):
     )
     for _, annotations, functions in TOOLS:
         for tool in functions:
-            server.add_tool(tool, annotations=annotations, structured_output=True)
+            server.add_tool(
+                tool,
+                annotations=annotations,
+                structured_output=tool is not games.game_snapshot,
+            )
     server.streamable_http_app()
     async with server.session_manager.run():
         app.state.mcp_manager = server.session_manager

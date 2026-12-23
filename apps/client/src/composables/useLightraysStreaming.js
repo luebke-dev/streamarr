@@ -13,6 +13,7 @@ import { gameStartRate, matchGameDisplay } from 'src/utils/gamePreferences'
 import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
 import { padReader } from 'src/utils/tvNavigation'
+import { padButtonNames } from 'src/utils/touchActions'
 import { useInterval } from 'src/composables/useInterval'
 
 // An accepted answer cannot be replaced without a new offer. Give a retry
@@ -755,9 +756,10 @@ export function useLightraysStreaming({
     return ws?.readyState === WebSocket.OPEN ? ws : null
   }
 
-  function sendInput(msg) {
+  function sendInput(msg, transport = inputTransport()) {
     if (nativeInput) return nativeInput(msg)
-    inputTransport()?.send(JSON.stringify(msg))
+    if (transport && (transport.readyState === 'open' || transport.readyState === WebSocket.OPEN))
+      transport.send(JSON.stringify(msg))
   }
 
   // Releases must use the original input path and button mapping, even if
@@ -1003,10 +1005,53 @@ export function useLightraysStreaming({
   }
 
   function releaseGamepad() {
+    releaseGesture()
     stopRumble()
     if (previous) syncGamepad(neutral)
     previous = null
     gamepadTransport = null
+  }
+
+  // Use the original channel for release. Local input may have taken over
+  // during the gesture. Restore it even when the assistant disconnected.
+  let gesture = null
+  function releaseGesture() {
+    if (!gesture) return
+    const { timer, events, transport } = gesture
+    gesture = null
+    clearTimeout(timer)
+    const local = gamepadTransport === transport ? previous : null
+    for (const event of events.reverse()) {
+      if (event.type === 'gamepadbutton') {
+        if (!local?.buttons[event.index]) sendInput({ ...event, pressed: false }, transport)
+      } else {
+        const value = local?.sticks[event.stick * 2 + event.axis] ?? 0
+        sendInput({ ...event, value }, transport)
+      }
+    }
+  }
+  function sendGameInput({ buttons = [], left_stick, right_stick, duration_ms: duration }) {
+    if (!streaming.value || keyboardMouseBlocked() || menu || gesture || !document.hasFocus()) return
+    if (!Number.isInteger(duration) || duration < 50 || duration > 300) return
+    if (!Array.isArray(buttons) || buttons.length > 4 || new Set(buttons).size !== buttons.length) return
+    const transport = inputTransport()
+    if (!transport) return
+    const events = []
+    for (const name of buttons) {
+      const index = padButtonNames.indexOf(name)
+      if (index < 0 || previous?.buttons[index]) return
+      events.push({ type: 'gamepadbutton', index, pressed: true })
+    }
+    for (const [stick, axes] of [left_stick, right_stick].entries()) {
+      if (!axes) continue
+      for (const [axis, value] of [axes.x ?? 0, axes.y ?? 0].entries()) {
+        if (!Number.isFinite(value) || Math.abs(value) > 1) return
+        if (value) events.push({ type: 'gamepadaxis', stick, axis, value })
+      }
+    }
+    if (!events.length) return
+    gesture = { transport, events, timer: setTimeout(releaseGesture, duration) }
+    for (const event of events) sendInput(event, transport)
   }
 
   function touchGamepad(state) {
@@ -1875,6 +1920,7 @@ export function useLightraysStreaming({
     releaseInputs,
     setGameVolume,
     touchGamepad,
+    sendGameInput,
     key,
     mouseButton,
     moveMouse,

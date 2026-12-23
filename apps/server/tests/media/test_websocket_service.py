@@ -714,6 +714,10 @@ async def test_party_socket_rechecks_membership_and_new_title(db_session, test_u
     ("playback_options", {"shuffle": False, "repeat": "all", "sleep_minutes": 5}),
     ("receive_playback", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "source_device_id": "desktop"}),
     ("play_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871"}),
+    ("play_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "resolution": "2560x1440",
+                   "replace_media_id": "62c85cbd-9227-4e51-9dea-b01f110ea871"}),
+    ("game_input", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active",
+                    "buttons": ["LT", "Y"], "duration_ms": 120, "right_stick": {"x": 0.5, "y": 0}}),
     ("park_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active"}),
     ("game_media", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active", "action": "volume", "level": 0.25}),
 ])
@@ -733,6 +737,7 @@ def test_player_controls_have_one_validated_wire_format(command, payload):
     ("playback_options", {"shuffle": True, "audio_track": 1}),
     ("playback_options", {"sleep_minutes": -1}),
     ("play_game", {}),
+    ("play_game", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "resolution": "4K"}),
     ("park_game", {"session_id": "active"}),
     ("game_media", {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active", "action": "seek"}),
 ])
@@ -741,3 +746,20 @@ def test_incomplete_or_conflicting_player_commands_are_rejected(command, payload
 
     with pytest.raises(RemoteControlError):
         WebSocketManager()._sanitize_remote_control_payload(command, payload)
+
+
+@pytest.mark.parametrize("data", [
+    {}, {"buttons": []}, {"buttons": ["A", "A"]}, {"buttons": ["Up", "Down"]},
+    {"buttons": ["Right", "Left"]}, {"buttons": ["LT", "RT", "X", "Y", "A"]},
+    {"buttons": ["Alt"]}, {"buttons": ["X"], "duration_ms": 301},
+    {"buttons": ["X"], "duration_ms": 49}, {"buttons": ["Xbox"], "repeat": 10},
+    {"left_stick": {}}, {"left_stick": {"y": 1.1}}, {"left_stick": {"x": True}},
+    {"right_stick": {"x": "0.5"}}, {"right_stick": {"y": float("nan")}},
+    {"right_stick": {"x": 1, "z": 0}}, {"right_stick": {"x": -1.01}},
+])
+def test_game_input_is_one_bounded_controller_gesture(data):
+    from streamarr.infrastructure.messaging.websocket import RemoteControlError
+
+    payload = {"media_guid": "92c85cbd-9227-4e51-9dea-b01f110ea871", "session_id": "active", **data}
+    with pytest.raises(RemoteControlError):
+        WebSocketManager()._sanitize_remote_control_payload("game_input", payload)

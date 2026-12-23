@@ -24,6 +24,8 @@ export function usePlaybackBootstrap({
   launchGameStream,
   fetchGamePlatforms,
   joiningGame = () => false,
+  remoteGame = () => null,
+  selectedResolution,
   checkEpisodeNavigation,
   checkPlaylistNavigation,
   loadFavoriteStatus,
@@ -70,14 +72,23 @@ export function usePlaybackBootstrap({
 
         // A running session already owns a display. Only new games need launch options.
         if (!current()) return
+        let platform = null
         if (!joiningGame()) {
-          await fetchGamePlatforms?.()
+          const remote = remoteGame()
+          const platforms = await fetchGamePlatforms?.()
           if (!current()) return
-          status.value = 'game-platform-select'
-          loading.value = false
-          return
+          const installed = platforms?.filter((item) => item.downloaded === true)
+          // Explicit launch profiles return an empty list. Never choose a
+          // downloadable version or guess between multiple installations.
+          if (!remote || !platforms || (platforms.length && installed.length !== 1)) {
+            status.value = 'game-platform-select'
+            loading.value = false
+            return
+          }
+          selectedResolution.value = remote.resolution
+          platform = installed[0]?.platform ?? null
         }
-        await launchGameStream(null)
+        await launchGameStream(platform)
         // No ROM yet → launchGameStream set status='downloading' and the backend
         // kicked off acquisition. Start the SAME polling as movies; it relaunches
         // the game (onAvailable) once the ROM lands.

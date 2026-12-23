@@ -105,6 +105,8 @@ describe('registerDeviceCapabilities', () => {
     const second = await registerDeviceCapabilities({ appName: 'Streamarr' })
 
     expect(first).toMatchObject({ supported_video_codecs: ['h264', 'h265', 'av1'] })
+    expect(first.game_resolutions).toContain('auto')
+    expect(first.game_resolutions).not.toContain('side-by-side')
     expect(second).toBeNull()
     // The device's own guid, not the first entry in the list.
     expect(updateMyDeviceCapabilities).toHaveBeenCalledTimes(1)

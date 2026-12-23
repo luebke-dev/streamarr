@@ -2311,6 +2311,11 @@ export default {
     gameDebug: 'Diagnose',
     gameDebugTitle: 'Stream-Diagnose',
     gameResolution: 'Auflösung',
+    remoteGameTitle: 'Zum Spiel wechseln?',
+    remoteGamePrompt:
+      'Ein verbundenes Gerät möchte ein Spiel starten. Streamarr speichert deine Videoposition, bevor das Spiel startet.',
+    remoteGameSaveFailed:
+      'Die Abspielposition konnte nicht gespeichert werden. Das Video bleibt geöffnet.',
     gameCodec: 'Codec',
     gameBitrate: 'Bitrate',
     forceSaving: 'Energiesparen erzwingen',
@@ -2851,6 +2856,10 @@ export default {
       requests: 'Eigene Medienwünsche verwalten',
       downloads: 'Erlaubte Sofortdownloads mit Bestätigung starten',
       games: 'Eigene Spielsitzungen verwalten',
+      game_images:
+        'Einzelbilder eigener Spiele abrufen. Der Assistent kann sie an seinen Modellanbieter senden.',
+      game_input:
+        'Kurze Controller-Eingaben mit Tasten und Sticks an eigene laufende Spiele senden',
     },
     https: 'Richte für externe Clients zuerst HTTPS und die öffentliche Serveradresse ein.',
     name: 'Name des Clients',

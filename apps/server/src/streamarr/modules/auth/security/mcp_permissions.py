@@ -11,3 +11,5 @@ class McpPermission(StrEnum):
     REQUESTS = "requests"
     DOWNLOADS = "downloads"
     GAMES = "games"
+    GAME_IMAGES = "game_images"
+    GAME_INPUT = "game_input"

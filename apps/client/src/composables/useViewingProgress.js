@@ -75,7 +75,7 @@ export function useViewingProgress({
 
   async function reportPlaystate(eventName, currentTime = 0, videoDur = null, options = {}) {
     const mediaGuid = options.uuid || uuid.value
-    if (!authStore.user || !mediaGuid) return
+    if (!authStore.user || !mediaGuid) return false
     const endpoint =
       eventName === 'start'
         ? 'playing'
@@ -87,8 +87,9 @@ export function useViewingProgress({
         `/api/viewing-history/${mediaGuid}/${endpoint}`,
         playbackPayload(currentTime, videoDur, options),
       )
+      return true
     } catch {
-      // Silently fail on playstate updates
+      return false
     }
   }
 
@@ -123,8 +124,8 @@ export function useViewingProgress({
   }
 
   async function updateProgress(currentTime, videoDur, options = {}) {
-    if (!authStore.user || !(options.uuid || uuid.value) || !videoDur) return
-    await reportPlaystate(options.eventName || 'progress', currentTime, videoDur, {
+    if (!authStore.user || !(options.uuid || uuid.value) || !videoDur) return false
+    return reportPlaystate(options.eventName || 'progress', currentTime, videoDur, {
       isPaused: Boolean(options.isPaused),
       uuid: options.uuid,
     })
