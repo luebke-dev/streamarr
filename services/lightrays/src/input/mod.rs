@@ -242,17 +242,12 @@ fn send_gst_upstream(element: &gst::Element, structure: gst::Structure) -> bool 
     element.send_event(event)
 }
 
-pub fn handle_input_json(
+pub fn handle_input_event(
     compositor_element: &gst::Element,
-    json_str: &str,
+    data: &serde_json::Value,
     screen_w: u32,
     screen_h: u32,
 ) {
-    let data: serde_json::Value = match serde_json::from_str(json_str) {
-        Ok(v) => v,
-        Err(_) => return,
-    };
-
     let msg_type = data.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
     match msg_type {

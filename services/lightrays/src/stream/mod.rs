@@ -263,7 +263,7 @@ fn dispatch(inner_arc: &Arc<Mutex<SessionInner>>, event: &serde_json::Value) {
     drop(inner);
 
     if let Some(el) = element {
-        input::handle_input_json(&el, &event.to_string(), width, height);
+        input::handle_input_event(&el, event, width, height);
     }
 }
 

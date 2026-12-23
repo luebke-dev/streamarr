@@ -252,17 +252,10 @@ async def test_devices_use_the_existing_owner_only_dispatch_and_playback_tools(
         assert len(manager.calls) == 4
 
 
-async def test_game_image_and_input_are_independent_scoped_permissions(
-    assistant, test_superuser, db_session, monkeypatch
-):
-    import base64
-    import io
-    from unittest.mock import AsyncMock
-
-    from PIL import Image
-
-    from streamarr.modules.gaming.services import lightrays, session_updates
-    from streamarr.modules.gaming.services.game_input import GameInput
+@pytest.fixture
+async def connected_game(test_superuser, db_session, monkeypatch):
+    from streamarr.modules.gaming.services import session_updates
+    from streamarr.modules.gaming.services.game_input import SessionGesture
     from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 
     gestures = []
@@ -273,19 +266,13 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         gestures.append(gesture.wire())
         return True
 
-    monkeypatch.setattr(GameInput, "send", send)
+    monkeypatch.setattr(SessionGesture, "send", send)
     game = await _create_media_item(
         db_session,
         title="Private game",
         media_type=MediaType.GAMES,
         availability_status=AvailabilityStatus.AVAILABLE,
     )
-    buffer = io.BytesIO()
-    Image.effect_noise((5120, 1440), 50).save(buffer, "JPEG")
-    assert len(buffer.getvalue()) > 1024 * 1024
-    jpeg = base64.b64encode(buffer.getvalue()).decode()
-    snapshot = AsyncMock(return_value=buffer.getvalue())
-    monkeypatch.setattr(lightrays, "snapshot_frame", snapshot)
     card = {
         "session_id": "mine",
         "media_id": str(game.guid),
@@ -299,7 +286,29 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         return [card]
 
     monkeypatch.setattr(session_updates, "session_cards", cards)
+    return card, gestures
+
+
+async def test_game_image_and_input_are_independent_scoped_permissions(
+    assistant, test_superuser, connected_game, monkeypatch
+):
+    import base64
+    import io
+    from unittest.mock import AsyncMock
+
+    from PIL import Image
+
+    from streamarr.modules.gaming.services import lightrays
+
+    card, gestures = connected_game
+    buffer = io.BytesIO()
+    Image.effect_noise((5120, 1440), 50).save(buffer, "JPEG")
+    assert len(buffer.getvalue()) > 1024 * 1024
+    jpeg = base64.b64encode(buffer.getvalue()).decode()
+    snapshot = AsyncMock(return_value=buffer.getvalue())
+    monkeypatch.setattr(lightrays, "snapshot_frame", snapshot)
     command = {"session_id": "mine", "buttons": ["Up"]}
+    keyboard = {"session_id": "mine", "keys": ["ShiftLeft", "KeyW"]}
     async with assistant(test_superuser, "games", "control") as session:
         tools = {t.name for t in (await session.list_tools()).tools}
         assert "game_snapshot" not in tools and "send_game_input" not in tools
@@ -328,6 +337,8 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         ).isError
     async with assistant(test_superuser, "game_input") as session:
         tools = {t.name for t in (await session.list_tools()).tools}
+        assert "send_game_keyboard_mouse" not in tools
+        assert (await session.call_tool("send_game_keyboard_mouse", keyboard)).isError
         assert (
             "my_game_sessions" in tools
             and "game_snapshot" not in tools
@@ -376,6 +387,91 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
             "sticks": [0, 0, -0.5, 0],
             "duration_ms": 120,
         }
+
+
+async def test_keyboard_mouse_input_is_owner_bound_and_separate(
+    assistant, test_superuser, connected_game
+):
+    card, gestures = connected_game
+    command = {"session_id": "mine", "buttons": ["Up"]}
+    keyboard = {"session_id": "mine", "keys": ["ShiftLeft", "KeyW"]}
+    async with assistant(test_superuser, "game_keyboard_mouse") as session:
+        tools = {t.name for t in (await session.list_tools()).tools}
+        assert {"my_game_sessions", "send_game_keyboard_mouse"} <= tools
+        assert not {"send_game_input", "game_snapshot", "end_game"} & tools
+        assert (await session.call_tool("send_game_input", command)).isError
+        for change in [
+            {"session_id": "other"},
+            {"keys": ["KeyA", "KeyA"]},
+            {"mouse": {"x": 0.1}},
+            {"duration_ms": 301},
+        ]:
+            assert (
+                await session.call_tool("send_game_keyboard_mouse", keyboard | change)
+            ).isError
+        card["devices"] = 0
+        assert (await session.call_tool("send_game_keyboard_mouse", keyboard)).isError
+        assert not gestures
+        card["devices"] = 1
+        result = await call(session, "send_game_keyboard_mouse", **keyboard)
+        assert result == {
+            "session_id": "mine",
+            "status": "released",
+            "duration_ms": 120,
+        }
+        assert gestures[-1] == {"keys": keyboard["keys"], "duration_ms": 120}
+        await call(
+            session,
+            "send_game_keyboard_mouse",
+            session_id="mine",
+            mouse={"buttons": ["left", "right"], "x": 0, "y": 0.5},
+            duration_ms=50,
+        )
+        assert gestures[-1]["mouse"]["buttons"] == [0, 2]
+        assert gestures[-1]["mouse"]["x"] == 0
+        assert gestures[-1]["duration_ms"] == 50
+        await call(
+            session,
+            "send_game_keyboard_mouse",
+            **keyboard,
+            mouse={"dx": -8, "wheel_y": 100},
+            duration_ms=300,
+        )
+        assert gestures[-1]["mouse"]["wheel_y"] == 100
+        assert gestures[-1]["mouse"]["dx"] == -8
+        assert gestures[-1]["keys"] == keyboard["keys"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {"keys": []},
+        {"keys": ["A B"]},
+        {"keys": ["KeyA"] * 5},
+        {"keys": ["KeyA"], "repeat": 10},
+        {"keys": ["KeyA"], "duration_ms": True},
+        {"mouse": {}},
+        {"mouse": {"buttons": ["left", "left"]}},
+        {"mouse": {"buttons": ["unknown"]}},
+        {"mouse": {"x": 0}},
+        {"mouse": {"x": 0.5, "y": 0.5, "dy": 1}},
+        {"mouse": {"x": 1.01, "y": 0.5}},
+        {"mouse": {"x": 0, "y": float("nan")}},
+        {"mouse": {"dx": -2049}},
+        {"mouse": {"wheel_y": 601}},
+        {"mouse": {"dx": True}},
+        {"mouse": {"dx": "30"}},
+        {"mouse": {"type": "key"}},
+    ],
+)
+def test_keyboard_mouse_rejects_unbounded_or_ambiguous_gestures(data):
+    from pydantic import ValidationError
+
+    from streamarr.modules.gaming.services.game_input import KeyboardMouseInput
+
+    with pytest.raises(ValidationError):
+        KeyboardMouseInput.model_validate(data)
 
 
 @pytest.mark.parametrize(
@@ -497,6 +593,20 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
     client.post.return_value = SimpleNamespace(status_code=409)
     assert not await gesture.send("owner", session_id)
     assert client.post.await_count == 2
+    client.post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"status": "released"}
+    )
+    assert await game_input.KeyboardMouseInput(keys=["Escape"]).send(
+        "owner", session_id
+    )
+    host.token.assert_called_with(
+        "owner", f"lightrays:keyboard-mouse:{session_id}", minutes=1
+    )
+    client.post.assert_called_with(
+        "https://runner.example/api/keyboard-mouse/" + session_id,
+        headers={"Authorization": "Bearer ticket"},
+        json={"keys": ["Escape"], "duration_ms": 120},
+    )
 
 
 async def test_remote_game_uses_display_or_advertised_size_and_binds_video(

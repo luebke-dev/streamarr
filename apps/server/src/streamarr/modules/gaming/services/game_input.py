@@ -1,6 +1,6 @@
 """Send one bounded gesture to the existing owner-bound Lightrays session."""
 
-from typing import Annotated, Literal, get_args
+from typing import Annotated, ClassVar, Literal, get_args
 
 import httpx
 from pydantic import BaseModel, Field, model_validator
@@ -43,11 +43,38 @@ class StickPosition(BaseModel, extra="forbid"):
         return self
 
 
-class GameInput(BaseModel, extra="forbid"):
+class SessionGesture(BaseModel, extra="forbid"):
+    action: ClassVar[Literal["input", "keyboard-mouse"]]
+    duration_ms: InputDuration = 120
+
+    def wire(self) -> dict:
+        return self.model_dump(exclude_none=True)
+
+    async def send(self, owner: str, session_id: str) -> bool:
+        endpoint = await lightrays.session_endpoint(owner, session_id, self.action)
+        if endpoint is None:
+            return False
+        url, headers = endpoint
+        # Replaying input after a timeout could repeat an in-game action.
+        async with httpx.AsyncClient(
+            timeout=3, trust_env=False, follow_redirects=False
+        ) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json=self.wire(),
+            )
+            return (
+                response.status_code == 200
+                and response.json().get("status") == "released"
+            )
+
+
+class GameInput(SessionGesture):
+    action = "input"
     buttons: GameButtons | None = None
     left_stick: StickPosition | None = None
     right_stick: StickPosition | None = None
-    duration_ms: InputDuration = 120
 
     @model_validator(mode="after")
     def valid_controls(self):
@@ -75,21 +102,57 @@ class GameInput(BaseModel, extra="forbid"):
             "duration_ms": self.duration_ms,
         }
 
-    async def send(self, owner: str, session_id: str) -> bool:
-        endpoint = await lightrays.session_endpoint(owner, session_id, "input")
-        if endpoint is None:
-            return False
-        url, headers = endpoint
-        # Replaying input after a timeout could repeat an in-game action.
-        async with httpx.AsyncClient(
-            timeout=3, trust_env=False, follow_redirects=False
-        ) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                json=self.wire(),
-            )
-            return (
-                response.status_code == 200
-                and response.json().get("status") == "released"
-            )
+
+# KeyboardEvent.code is resolved by the runner's existing Linux key map.
+# Only identifiers, never text, clipboard payloads or arbitrary input events.
+GameKeys = Annotated[
+    list[Annotated[str, Field(strict=True, pattern=r"^[A-Z][a-zA-Z0-9]{1,21}$")]],
+    Field(min_length=1, max_length=4),
+]
+MouseButton = Literal["left", "middle", "right", "back", "forward"]
+MouseCoordinate = Annotated[float, Field(ge=0, le=1, strict=True, allow_inf_nan=False)]
+MouseDelta = Annotated[int, Field(ge=-2048, le=2048, strict=True)]
+WheelDelta = Annotated[int, Field(ge=-600, le=600, strict=True)]
+
+
+class GameMouse(BaseModel, extra="forbid"):
+    x: MouseCoordinate | None = None
+    y: MouseCoordinate | None = None
+    dx: MouseDelta = 0
+    dy: MouseDelta = 0
+    buttons: list[MouseButton] = Field(default_factory=list, max_length=3)
+    wheel_x: WheelDelta = 0
+    wheel_y: WheelDelta = 0
+
+    @model_validator(mode="after")
+    def valid_mouse(self):
+        absolute = self.x is not None
+        relative = self.dx or self.dy
+        if absolute != (self.y is not None) or (absolute and relative):
+            raise ValueError("Choose one x/y position or a relative dx/dy motion.")
+        if len(set(self.buttons)) != len(self.buttons):
+            raise ValueError("Choose distinct mouse buttons.")
+        if not (absolute or relative or self.buttons or self.wheel_x or self.wheel_y):
+            raise ValueError("Choose a mouse movement, button or scroll.")
+        return self
+
+
+class KeyboardMouseInput(SessionGesture):
+    action = "keyboard-mouse"
+    keys: GameKeys | None = None
+    mouse: GameMouse | None = None
+
+    @model_validator(mode="after")
+    def valid_controls(self):
+        if not self.keys and not self.mouse:
+            raise ValueError("Choose keys or a mouse action.")
+        if self.keys and len(set(self.keys)) != len(self.keys):
+            raise ValueError("Choose distinct keys.")
+        return self
+
+    def wire(self) -> dict:
+        payload = super().wire()
+        if self.mouse:
+            names = get_args(MouseButton)
+            payload["mouse"]["buttons"] = [names.index(b) for b in self.mouse.buttons]
+        return payload

@@ -1,5 +1,6 @@
-//! Short authenticated controller gestures on the root session's existing input route.
-use super::{dispatch, StreamSession};
+//! Short authenticated gestures on the root session's existing input route.
+use super::{dispatch, SessionInner, StreamSession};
+use crate::input;
 use crate::server::state::AppState;
 use axum::{
     extract::{Path, State},
@@ -21,7 +22,24 @@ pub(crate) struct Command {
     duration_ms: u16,
 }
 
-impl Command {
+pub(crate) trait Gesture {
+    const SCOPE: &'static str;
+    fn duration_ms(&self) -> u16;
+    fn available(&self, inner: &SessionInner) -> bool;
+    fn events(&self) -> Result<Vec<Value>, StatusCode>;
+}
+
+impl Gesture for Command {
+    const SCOPE: &'static str = "input";
+
+    fn duration_ms(&self) -> u16 {
+        self.duration_ms
+    }
+
+    fn available(&self, inner: &SessionInner) -> bool {
+        !inner.virtual_pad.is_empty() || (inner.gamepad.is_some() && !self.buttons.contains(&16))
+    }
+
     fn events(&self) -> Result<Vec<Value>, StatusCode> {
         if !(50..=300).contains(&self.duration_ms)
             || self.buttons.len() > 4
@@ -51,6 +69,105 @@ impl Command {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeyboardMouse {
+    #[serde(default)]
+    keys: Vec<String>,
+    mouse: Option<Mouse>,
+    duration_ms: u16,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Mouse {
+    x: Option<f64>,
+    y: Option<f64>,
+    dx: i32,
+    dy: i32,
+    buttons: Vec<u8>,
+    wheel_x: i32,
+    wheel_y: i32,
+}
+
+impl Mouse {
+    fn append(&self, events: &mut Vec<Value>) -> Result<(), StatusCode> {
+        let start = events.len();
+        if self.buttons.len() > 3
+            || self.dx.unsigned_abs() > 2048
+            || self.dy.unsigned_abs() > 2048
+            || self.wheel_x.unsigned_abs() > 600
+            || self.wheel_y.unsigned_abs() > 600
+        {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        // Absolute positions target the original frame, independent of encoder size.
+        match (self.x, self.y) {
+            (Some(x), Some(y))
+                if (0.0..=1.0).contains(&x)
+                    && (0.0..=1.0).contains(&y)
+                    && (self.dx, self.dy) == (0, 0) =>
+            {
+                events.push(json!({"type":"mouseabs","x":x,"y":y,"w":1,"h":1}));
+            }
+            (None, None) => {}
+            _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+        }
+        for (i, &button) in self.buttons.iter().enumerate() {
+            if button > 4 || self.buttons[..i].contains(&button) {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            events.push(json!({"type":"mousebutton","button":button,"pressed":true}));
+        }
+        // Move after pressing for relative drags and held-button camera controls.
+        if (self.dx, self.dy) != (0, 0) {
+            events.push(json!({"type":"mousemove","dx":self.dx,"dy":self.dy}));
+        }
+        if (self.wheel_x, self.wheel_y) != (0, 0) {
+            events.push(json!({"type":"wheel","dx":self.wheel_x,"dy":self.wheel_y}));
+        }
+        if events.len() == start {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        Ok(())
+    }
+}
+
+impl Gesture for KeyboardMouse {
+    const SCOPE: &'static str = "keyboard-mouse";
+
+    fn duration_ms(&self) -> u16 {
+        self.duration_ms
+    }
+
+    fn available(&self, inner: &SessionInner) -> bool {
+        inner
+            .compositor
+            .as_ref()
+            .is_some_and(|c| c.element.is_some())
+    }
+
+    fn events(&self) -> Result<Vec<Value>, StatusCode> {
+        if !(50..=300).contains(&self.duration_ms)
+            || self.keys.len() > 4
+            || (self.keys.is_empty() && self.mouse.is_none())
+        {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let mut events = Vec::new();
+        for (i, code) in self.keys.iter().enumerate() {
+            if input::js_code_to_linux(code).is_none() || self.keys[..i].contains(code) {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            events.push(json!({"type":"key","code":code,"pressed":true}));
+        }
+        if let Some(mouse) = &self.mouse {
+            mouse.append(&mut events)?;
+        }
+        Ok(events)
+    }
+}
+
 // Drop also runs when the HTTP client cancels. Release through the same
 // per-peer arbitration that preserves other players' held buttons and axes.
 struct Held<'a> {
@@ -62,10 +179,13 @@ impl Drop for Held<'_> {
     fn drop(&mut self) {
         let mut routes = self.stream.routes.lock();
         for event in self.events.iter_mut().rev() {
-            if event["type"] == "gamepadbutton" {
+            if event.get("pressed").is_some() {
                 event["pressed"] = false.into();
-            } else {
+            } else if event["type"] == "gamepadaxis" {
                 event["value"] = 0.into();
+            } else {
+                // Wheel and pointer movements are impulses. Never replay them on release.
+                continue;
             }
             routes.route(GESTURE, event, |v| dispatch(&self.stream.inner, v));
         }
@@ -75,15 +195,13 @@ impl Drop for Held<'_> {
 
 fn press<'a>(
     stream: &'a StreamSession,
-    command: &Command,
+    command: &impl Gesture,
     events: Vec<Value>,
 ) -> Result<Held<'a>, StatusCode> {
     let mut routes = stream.routes.lock();
     {
         let mut inner = stream.inner.lock();
-        if inner.virtual_pad.is_empty()
-            && (inner.gamepad.is_none() || command.buttons.contains(&16))
-        {
+        if !command.available(&inner) {
             return Err(StatusCode::CONFLICT);
         }
         if !inner.note_and_allow_input() {
@@ -97,13 +215,13 @@ fn press<'a>(
     Ok(Held { stream, events })
 }
 
-pub(crate) async fn control(
+pub(crate) async fn control<T: Gesture>(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(cmd): Json<Command>,
+    Json(cmd): Json<T>,
 ) -> Result<Json<Value>, StatusCode> {
-    let session = state.owned_session(&headers, &id, "input").await?;
+    let session = state.owned_session(&headers, &id, T::SCOPE).await?;
     let events = cmd.events()?;
     let stream = &session.stream;
     let _slot = stream
@@ -114,7 +232,7 @@ pub(crate) async fn control(
         return Err(StatusCode::CONFLICT);
     }
     let held = press(stream, &cmd, events)?;
-    tokio::time::sleep(Duration::from_millis(cmd.duration_ms.into())).await;
+    tokio::time::sleep(Duration::from_millis(cmd.duration_ms().into())).await;
     drop(held);
     Ok(Json(json!({"status":"released"})))
 }
@@ -122,6 +240,131 @@ pub(crate) async fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_invalid_keyboard_and_mouse_actions_before_dispatch() {
+        for data in [
+            json!({}),
+            json!({"keys":["KeyA","KeyA"]}),
+            json!({"keys":["KeyW","KeyS","KeyD","KeyA","KeyE"]}),
+            json!({"keys":["KeyW","Unknown"]}),
+            json!({"keys":["KeyW"],"mouse":{}}),
+            json!({"mouse":{"x":0.5}}),
+            json!({"mouse":{"x":0.1,"y":0.5,"dx":1}}),
+            json!({"mouse":{"x":-0.1,"y":0.5}}),
+            json!({"mouse":{"buttons":[0,0]}}),
+            json!({"mouse":{"buttons":[5]}}),
+            json!({"mouse":{"buttons":[0,1,2,3]}}),
+            json!({"mouse":{"dx":-2147483648}}),
+            json!({"mouse":{"wheel_y":601}}),
+        ] {
+            let mut data = data;
+            data["duration_ms"] = 120.into();
+            let cmd: KeyboardMouse = serde_json::from_value(data).unwrap();
+            assert!(cmd.events().is_err());
+        }
+        for data in [
+            json!({"keys":["KeyW"],"buttons":[0],"duration_ms":100}),
+            json!({"mouse":{"type":"key"},"duration_ms":100}),
+            json!({"keys":["KeyW"],"repeat":2,"duration_ms":100}),
+        ] {
+            assert!(serde_json::from_value::<KeyboardMouse>(data).is_err());
+        }
+        for duration_ms in [49, 301] {
+            let cmd = KeyboardMouse {
+                keys: vec!["KeyA".into()],
+                mouse: None,
+                duration_ms,
+            };
+            assert!(cmd.events().is_err());
+        }
+        assert_ne!(KeyboardMouse::SCOPE, Command::SCOPE);
+    }
+
+    #[test]
+    fn keyboard_mouse_releases_the_chord_once_in_reverse_without_replaying_motion() {
+        use gstreamer::{self as gst, prelude::*};
+        gst::init().unwrap();
+        let stream = StreamSession::new(
+            "/tmp/lightrays-test".into(),
+            "/dev/null".into(),
+            2560,
+            1440,
+            60,
+        )
+        .unwrap();
+        let cmd: KeyboardMouse = serde_json::from_value(json!({
+            "keys":["ShiftLeft","KeyW"],
+            "mouse":{"x":0.25,"y":0.5,"buttons":[2],"wheel_y":100},
+            "duration_ms":120
+        }))
+        .unwrap();
+        assert!(press(&stream, &cmd, cmd.events().unwrap()).is_err());
+
+        // A real upstream event probe on a synthetic compositor. No host input.
+        let element = gst::ElementFactory::make("identity").build().unwrap();
+        let source = element.static_pad("src").unwrap();
+        let sink = element.static_pad("sink").unwrap();
+        let upstream = gst::Pad::builder(gst::PadDirection::Src).build();
+        let downstream = gst::Pad::builder(gst::PadDirection::Sink).build();
+        for pad in [&source, &sink, &upstream, &downstream] {
+            pad.set_active(true).unwrap();
+        }
+        upstream.link(&sink).unwrap();
+        source.link(&downstream).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        upstream.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
+            if let Some(s) = info.event().and_then(|e| e.structure()) {
+                tx.send(s.to_owned()).unwrap();
+            }
+            gst::PadProbeReturn::Handled
+        });
+        stream.inner.lock().compositor = Some(super::super::Compositor {
+            pipeline: gst::Pipeline::new(),
+            element: Some(element),
+            capsfilter: None,
+            sink: None,
+            wayland_display: String::new(),
+        });
+        let held = press(&stream, &cmd, cmd.events().unwrap()).unwrap();
+        drop(held);
+        let events: Vec<_> = rx.try_iter().collect();
+        assert_eq!(
+            events.iter().map(|s| s.name().as_str()).collect::<Vec<_>>(),
+            [
+                "KeyboardKey",
+                "KeyboardKey",
+                "MouseMoveAbsolute",
+                "MouseButton",
+                "MouseAxis",
+                "MouseButton",
+                "KeyboardKey",
+                "KeyboardKey"
+            ]
+        );
+        assert_eq!(events[2].get::<f64>("pointer_x").unwrap(), 640.);
+        assert_eq!(events[2].get::<f64>("pointer_y").unwrap(), 720.);
+        assert_eq!(events[3].get::<u32>("button").unwrap(), 0x111);
+        assert_eq!(events[4].get::<f64>("y").unwrap(), -100.);
+        for (down, up, field) in [(0, 7, "key"), (1, 6, "key"), (3, 5, "button")] {
+            assert!(events[down].get::<bool>("pressed").unwrap());
+            assert!(!events[up].get::<bool>("pressed").unwrap());
+            assert_eq!(
+                events[down].get::<u32>(field).unwrap(),
+                events[up].get::<u32>(field).unwrap()
+            );
+        }
+        let drag: KeyboardMouse = serde_json::from_value(json!({
+            "mouse":{"buttons":[0],"dx":-110,"dy":9},"duration_ms":50
+        }))
+        .unwrap();
+        drop(press(&stream, &drag, drag.events().unwrap()).unwrap());
+        let drag_events: Vec<_> = rx.try_iter().collect();
+        assert_eq!(drag_events.len(), 3);
+        assert_eq!(drag_events[1].name(), "MouseMoveRelative");
+        assert_eq!(drag_events[1].get::<f64>("pointer_x").unwrap(), -110.);
+        assert!(!stream.routes.lock().active(GESTURE));
+    }
 
     #[test]
     fn only_a_short_bounded_gesture_is_accepted() {

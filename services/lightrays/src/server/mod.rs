@@ -108,6 +108,8 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         runtime,
     });
 
+    use crate::stream::gesture;
+
     // ── API router (management + WebSocket on same port) ──────────────
     let api_app = Router::new()
         .merge(crate::media::routes(&state, connection.filter(|_| media)).await?)
@@ -116,7 +118,11 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                 .route("/api/launch", post(launch::handle_launch))
                 .route(
                     "/api/input/:session_id",
-                    post(crate::stream::gesture::control),
+                    post(gesture::control::<gesture::Command>),
+                )
+                .route(
+                    "/api/keyboard-mouse/:session_id",
+                    post(gesture::control::<gesture::KeyboardMouse>),
                 )
                 .route("/api/snapshot/:session_id", get(preview::handle_snapshot))
                 .route("/api/relay/:session_id", post(sessions::handle_relay))

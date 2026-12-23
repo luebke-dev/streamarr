@@ -83,6 +83,7 @@ TOOLS: list[tuple[Grant | None, ToolAnnotations, tuple[Callable, ...]]] = [
     (Grant.GAMES, CONFIRM, (games.end_game,)),
     (Grant.GAME_IMAGES, READ, (games.game_snapshot,)),
     (Grant.GAME_INPUT, WRITE, (games.send_game_input,)),
+    (Grant.GAME_KEYBOARD_MOUSE, WRITE, (games.send_game_keyboard_mouse,)),
 ]
 REQUIRED = {fn.__name__: grant for grant, _, functions in TOOLS for fn in functions}
 
@@ -91,14 +92,16 @@ def _owner(request: Request) -> str:
     return str(request.state.mcp_access.user.guid)
 
 
+_input_limit = rate_limit(
+    scope="mcp-game-input", key_fn=_owner, max_calls=10, window_seconds=10
+)
 LIMITS = {
     "join_group": join_rate_limit,
     "game_snapshot": rate_limit(
         scope="mcp-game-image", key_fn=_owner, max_calls=6, window_seconds=10
     ),
-    "send_game_input": rate_limit(
-        scope="mcp-game-input", key_fn=_owner, max_calls=10, window_seconds=10
-    ),
+    "send_game_input": _input_limit,
+    "send_game_keyboard_mouse": _input_limit,
 }
 
 
@@ -111,6 +114,7 @@ class StreamarrMCP(FastMCP):
         if name == "my_game_sessions" and grants & {
             Grant.GAME_IMAGES,
             Grant.GAME_INPUT,
+            Grant.GAME_KEYBOARD_MOUSE,
         }:
             return True
         if name == "game_media" and Grant.CONTROL not in grants:

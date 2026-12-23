@@ -3196,6 +3196,8 @@ export default {
       games: 'Manage my own game sessions',
       game_images: 'Read snapshots of my games. The assistant may send them to its model provider.',
       game_input: 'Send short controller gestures directly to my active game sessions',
+      game_keyboard_mouse:
+        'Send short key combinations, mouse movements and clicks to my connected games',
     },
     https: 'For remote clients, first configure HTTPS and the public server address.',
     name: 'Client name',

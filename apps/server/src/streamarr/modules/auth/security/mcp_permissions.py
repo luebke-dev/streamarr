@@ -13,3 +13,4 @@ class McpPermission(StrEnum):
     GAMES = "games"
     GAME_IMAGES = "game_images"
     GAME_INPUT = "game_input"
+    GAME_KEYBOARD_MOUSE = "game_keyboard_mouse"

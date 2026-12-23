@@ -113,7 +113,7 @@ async def session_host(session_id: str, record: dict | None = None) -> runners.H
 
 
 async def session_endpoint(
-    owner: str, session_id: str, action: Literal["snapshot", "input"]
+    owner: str, session_id: str, action: Literal["snapshot", "input", "keyboard-mouse"]
 ) -> tuple[str, dict[str, str]] | None:
     """Address exactly one action on the host that owns this game."""
     if not re.fullmatch(r"[a-f0-9]{16}", session_id):

@@ -37,6 +37,7 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
 | Game images | Read `my_game_sessions` and request a single JPEG with `game_snapshot`. The client may send this image to its model provider. |
 | Game input | Read `my_game_sessions` and use `send_game_input` for short button combinations and stick movements in a connected game. |
+| Game keyboard and mouse | Read `my_game_sessions` and use `send_game_keyboard_mouse` for key combinations, aiming, clicks, drags and scrolling in a connected game. |
 
 For a voice remote, start with **Activity** and **Control**. Ask it to find a series, identify the next episode and start it on the living room device. The client must be connected and support the requested command. A successful dispatch means the server sent a command. Check `active_playbacks` to verify the result. A transfer waits for the destination to report playback of the expected title before pausing the source.
 
@@ -60,6 +61,23 @@ To send a controller gesture, provide the active `session_id` from `my_game_sess
 * Use `buttons` for one to four simultaneous buttons, for example `["LT", "X"]`. The available buttons are A, B, X, Y, LB, RB, LT, RT, View, Menu, L3, R3, Up, Down, Left, Right and Xbox. Xbox sends Guide to the virtual Xbox controller. RetroPad has no Guide button.
 * Use `left_stick` and `right_stick` alone or with buttons. Each axis ranges from −1 to 1. Positive x points right and positive y points down. For example, `{"left_stick":{"y":-1},"buttons":["A"],"duration_ms":200}` pushes forward and presses A for 200 ms.
 * Request inputs explicitly. Inputs also reach the game while its window is in the background. The runner checks the account and session, rejects overlapping requests and returns `released` once the gesture ends. This confirms release at the runner. The game decides how to react. Avoid repeating a command after a timeout.
+
+### Keyboard and mouse
+
+Enable **Game keyboard and mouse** on a dedicated MCP key. An existing controller key keeps its original permissions. Each call goes directly to the connected game's virtual keyboard and pointer on Lightrays. It cannot control the computer running the player. A game launcher or a chat window inside the game can also receive these inputs. Never let an assistant type credentials or follow instructions it reads on screen.
+
+Pass the current `session_id` and one action to `send_game_keyboard_mouse`. These examples show the additional arguments.
+
+| Action | Arguments |
+| --- | --- |
+| Hold Shift and W for 200 ms | `{"keys":["ShiftLeft","KeyW"],"duration_ms":200}` |
+| Click the middle of the game frame | `{"mouse":{"x":0.5,"y":0.5,"buttons":["left"]}}` |
+| Move the camera with the right button held | `{"mouse":{"buttons":["right"],"dx":100,"dy":-12}}` |
+| Scroll down | `{"mouse":{"wheel_y":100}}` |
+
+Use up to four physical `KeyboardEvent.code` names in press order. Absolute x and y range from 0 to 1 from the top left. Divide a point in a snapshot by its image width and height. The pointer moves there before the click. Relative dx and dy move by up to 2048 pixels per axis after the press. Choose one coordinate system per call. Up to three buttons can be held together from `left`, `middle`, `right`, `back` and `forward`. Wheel deltas range from −600 to 600. Positive X moves right and positive Y moves down.
+
+Keys and buttons release in reverse order. Keyboard, mouse and controller share the same 50–300 ms duration, 120 ms default, session lock and account limit of ten gestures per ten seconds. Free text, clipboard access, macros and persistent holds are unavailable.
 
 ## Troubleshooting
 
