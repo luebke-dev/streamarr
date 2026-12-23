@@ -122,7 +122,7 @@ services:
                 os.chown(path,uid,uid)
 
   db:
-    image: docker.io/library/postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    image: docker.io/library/postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     restart: unless-stopped
     depends_on:
       init: *ready
@@ -352,7 +352,7 @@ services:
     profiles: [search]
     depends_on:
       init: *ready
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0@sha256:5dde04a980faf9105d6380c39469c645579684f1eab571f224989c22253c13e3
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     restart: unless-stopped
     environment:
       - discovery.type=single-node
