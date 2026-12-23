@@ -3,7 +3,7 @@
 name: streamarr-runner
 services:
   lightrays:
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-7257270b3bf22619f13964d7a331ba2ca480a928@sha256:5bd465a0fefdd7dd7ef7e924f09b801b7cc8b1ef2d14f2d691af6636b2095e50}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-6ce1c886d37056b38819797a324feb7f536f8fda@sha256:fc1c48862f3d619606bf6502ac2675f7707bd7e835ae1b286eedbcde23b3816a}
     restart: unless-stopped
     environment:
       LD_LIBRARY_PATH: /usr/local/lib
