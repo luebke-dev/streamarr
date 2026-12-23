@@ -3,6 +3,7 @@
     <q-header class="admin-header">
       <q-toolbar>
         <q-btn
+          v-if="canAdminister"
           flat
           dense
           round
@@ -34,7 +35,14 @@
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" show-if-above bordered :width="260" :breakpoint="920">
+    <q-drawer
+      v-if="canAdminister"
+      v-model="leftDrawerOpen"
+      show-if-above
+      bordered
+      :width="260"
+      :breakpoint="920"
+    >
       <nav
         class="admin-nav"
         :data-tv-drawer="leftDrawerOpen ? 'inline' : 'closed'"
@@ -75,7 +83,7 @@
       <GlobalBanners />
       <FriendRequestBanner />
 
-      <q-banner v-if="returnStep" class="bg-primary text-white">
+      <q-banner v-if="returnStep && !viaLink" class="bg-primary text-white">
         <q-btn
           flat
           no-caps
@@ -84,13 +92,35 @@
           :to="{ path: '/admin/setup', query: { step: returnStep } }"
         />
       </q-banner>
-      <router-view />
+      <q-page v-if="!canAdminister" class="flex flex-center q-pa-lg">
+        <q-spinner v-if="accessStatus === 'checking'" size="32px" color="primary" />
+        <section v-else class="admin-direct text-center" role="status">
+          <q-icon name="mdi-lan-connect" size="40px" color="primary" />
+          <h1 class="text-h6 q-my-sm">
+            {{
+              t(accessStatus === 'blocked' ? 'adminMenu.directTitle' : 'adminMenu.linkUnavailable')
+            }}
+          </h1>
+          <p v-if="accessStatus === 'blocked'">{{ t('adminMenu.directRequired') }}</p>
+          <p class="text-grey-5">
+            {{ t(canRetryDirect ? 'adminMenu.checkLocalAddress' : 'adminMenu.useLocalAddress') }}
+          </p>
+          <q-btn
+            no-caps
+            color="primary"
+            icon="mdi-refresh"
+            :label="t('adminMenu.retryAccess')"
+            @click="retry"
+          />
+        </section>
+      </q-page>
+      <router-view v-else />
     </q-page-container>
   </q-layout>
 </template>
 
 <script setup>
-import { computed, ref, onMounted, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getInstallWizard } from 'src/services/authService'
 import { adminSteps } from 'src/components/setupSteps'
@@ -102,6 +132,7 @@ import UserMenu from 'components/UserMenu.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import { useSettingsStore } from 'src/stores/settings'
+import { useLinkAdministration } from 'src/composables/useLinkAdministration'
 
 const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer()
 const settingsStore = useSettingsStore()
@@ -110,9 +141,17 @@ const { t } = useI18n()
 const filter = ref('')
 const route = useRoute()
 const returnStep = ref('')
+const {
+  canAdminister,
+  canRetryDirect,
+  viaLink,
+  status: accessStatus,
+  retry,
+} = useLinkAdministration()
+
 // A bookmarked query string is not proof that this is a first-run detour.
 watch(
-  () => route.query.setup,
+  () => (viaLink.value ? undefined : route.query.setup),
   async (step, _, onCleanup) => {
     returnStep.value = ''
     if (!adminSteps.includes(step)) return
@@ -225,8 +264,18 @@ const visibleGroups = computed(() => {
     .filter((group) => group.items.length)
 })
 
-onMounted(async () => {
-  if (route.path === '/admin/settings') return
-  await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
-})
+watch(
+  canAdminister,
+  async (allowed) => {
+    if (!allowed || route.path === '/admin/settings') return
+    await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
+  },
+  { immediate: true },
+)
 </script>
+
+<style scoped>
+.admin-direct {
+  max-width: 28rem;
+}
+</style>

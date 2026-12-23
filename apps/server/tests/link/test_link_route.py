@@ -2,10 +2,14 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import HTTPException, Request, Response
 
 from streamarr.modules.admin.routes.system import link_route
 from streamarr.modules.link.services import cloud, link_remote
+
+
+def local_request():
+    return Request({"type": "http", "client": ("127.0.0.1", 443), "headers": []})
 
 
 @pytest.mark.parametrize("action", ["enable", "remote-enable"])
@@ -25,10 +29,10 @@ async def test_exhausted_base_plan_keeps_link_but_cannot_enable_relay(
         "backups": False,
     }
     monkeypatch.setattr(cloud, "request", AsyncMock(return_value=record))
-    state = await status(None, Response())
+    state = await status(None, Response(), local_request())
     assert all(state[field] == value for field, value in record.items())
     with pytest.raises(HTTPException) as exc:
-        await change(Command(action=action), None, Response())
+        await change(Command(action=action), None, Response(), local_request())
     assert exc.value.status_code == 409
     assert not cloud.relay_enabled(private)
     assert not link_remote.enabled(private)
@@ -48,7 +52,7 @@ async def test_default_link_address_does_not_contact_service_before_start(
     remote = AsyncMock(return_value={"connected": False})
     monkeypatch.setattr(cloud, "request", remote)
     response = Response()
-    result = await status(None, response)
+    result = await status(None, response, local_request())
     assert result == {
         "configured": True,
         "connected": False,
@@ -58,7 +62,7 @@ async def test_default_link_address_does_not_contact_service_before_start(
     assert "no-store" in response.headers["Cache-Control"]
     remote.assert_not_awaited()
     assert not list(tmp_path.iterdir())
-    result = await change(Command(action="start"), None, response)
+    result = await change(Command(action="start"), None, response, local_request())
     assert result["url"].startswith("https://account.streamarr.luebke.dev/connect?key=")
     assert not any(
         result.get(key) for key in ["connected", "relay", "daily", "remote_enabled"]
@@ -93,7 +97,7 @@ async def test_connected_server_browser_links(monkeypatch, tmp_path, endpoint, p
     monkeypatch.setattr(
         cloud, "request", AsyncMock(return_value={"connected": True, "billing": True})
     )
-    result = await status(None, Response())
+    result = await status(None, Response(), local_request())
     assert result["endpoint"] == endpoint
     assert result["account_url"] == (
         portal + "/account" if endpoint == portal else portal + "/"

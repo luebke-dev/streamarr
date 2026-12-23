@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import platform
 from datetime import UTC, datetime
 from ipaddress import ip_address
@@ -95,8 +96,8 @@ def _is_private_or_local(address: str | None) -> tuple[bool, bool]:
 @router.get("/link-route")
 async def link_route(
     response: Response, user: CurrentUser, permissions: UserPermissionsDep
-) -> dict[str, str | None]:
-    """Expose only this installation's assigned endpoint to eligible clients."""
+) -> dict[str, str | bool | None]:
+    """Report the assigned endpoint and the administrator's access on it."""
     response.headers["Cache-Control"] = "private, no-store"
     if (
         (user.is_superuser or permissions.remote_access_enabled)
@@ -105,7 +106,12 @@ async def link_route(
         and (data := link_remote.enabled(private))
         and await link_remote.allowed()
     ):
-        return {"url": "https://" + data["host"]}
+        route: dict[str, str | bool | None] = {"url": "https://" + data["host"]}
+        if user.is_superuser:
+            route["administration_enabled"] = await asyncio.to_thread(
+                link_remote.administration_enabled, private
+            )
+        return route
     return {"url": None}
 
 

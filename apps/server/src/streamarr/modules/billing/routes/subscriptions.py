@@ -12,9 +12,9 @@ from streamarr.api.dependencies import (
 from streamarr.core.config import settings
 from streamarr.core.database import get_db_session
 from streamarr.modules.auth.security.dependencies import (
+    admin_access_allowed,
     get_current_superuser,
     get_current_user,
-    via_link,
 )
 from streamarr.modules.billing.schemas.subscription import (
     PaymentHistoryResponse,
@@ -130,7 +130,7 @@ async def _package_admin(
     request: Request, db: DatabaseSession, user: CurrentUserOptional
 ) -> bool:
     """Admins may still manage drafts when the public catalog is disabled."""
-    if user and user.is_superuser and not via_link(request):
+    if user and user.is_superuser and await admin_access_allowed(request):
         return True
     await _require_payments(db)
     return False

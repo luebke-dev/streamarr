@@ -1,15 +1,17 @@
-"""Local administrator controls for Streamarr Link."""
+"""Administrator controls for Streamarr Link."""
 
+import asyncio
 import os
 import time
 from typing import Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from streamarr.api.dependencies import CurrentSuperuser
+from streamarr.modules.auth.security.dependencies import can_manage_link_administration
 from streamarr.modules.link.services import cloud, link_backup, link_remote
 
 router = APIRouter()
@@ -24,6 +26,8 @@ class Command(BaseModel):
         "disable",
         "remote-enable",
         "remote-disable",
+        "admin-enable",
+        "admin-disable",
     ]
     approval: str = Field(default="", max_length=128)
 
@@ -41,11 +45,11 @@ async def remote(private, action, approval=""):
 
 
 @router.get("")
-async def status(current_user: CurrentSuperuser, response: Response):
-    return await _cloud_status(response)
+async def status(current_user: CurrentSuperuser, response: Response, request: Request):
+    return await _cloud_status(response, request)
 
 
-async def _cloud_status(response: Response):
+async def _cloud_status(response: Response, request: Request):
     response.headers["Cache-Control"] = "no-store"
     endpoint = cloud.origin()
     service = {
@@ -61,6 +65,8 @@ async def _cloud_status(response: Response):
         "fingerprint": cloud.fingerprint(private),
         "relay": cloud.relay_enabled(private),
         "remote_enabled": bool(link_remote.enabled(private)),
+        "administration_enabled": link_remote.administration_enabled(private),
+        "can_manage_administration": can_manage_link_administration(request),
         "remote_online": link_remote.online(private),
         "gateway": link_remote.gateway_configured(),
         "daily": link_backup.schedule_path(private).is_file(),
@@ -106,14 +112,32 @@ async def usage(current_user: CurrentSuperuser, response: Response):
     return await remote(private, "usage")
 
 
+async def _change_administration(request: Request, private, allow: bool) -> None:
+    if not can_manage_link_administration(request):
+        raise HTTPException(403, "Change Link administration on your local network")
+    try:
+        await asyncio.to_thread(link_remote.set_administration, private, allow)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(409, "Enable remote access first") from exc
+    except OSError as exc:
+        raise HTTPException(503, "Unable to update Link administration") from exc
+
+
 @router.post("")
-async def change(body: Command, current_user: CurrentSuperuser, response: Response):
+async def change(
+    body: Command,
+    current_user: CurrentSuperuser,
+    response: Response,
+    request: Request,
+):
     response.headers["Cache-Control"] = "no-store"
     cloud.origin()
     private = cloud.key(create=body.action == "start")
     if not private:
         raise HTTPException(409, "No installation identity")
-    if body.action == "activate":
+    if body.action in {"admin-enable", "admin-disable"}:
+        await _change_administration(request, private, body.action == "admin-enable")
+    elif body.action == "activate":
         if not body.approval:
             raise HTTPException(400, "Missing confirmation")
         await remote(private, "activate", body.approval)
@@ -144,7 +168,7 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
                 ) from exc
     elif body.action == "disable":
         cloud.set_relay(private, False)
-    return await _cloud_status(response)
+    return await _cloud_status(response, request)
 
 
 @router.get("/certificate", include_in_schema=False)

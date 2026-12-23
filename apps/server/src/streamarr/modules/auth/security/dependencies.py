@@ -1,5 +1,6 @@
 """FastAPI dependencies for authentication."""
 
+import asyncio
 import hmac
 import ipaddress
 import logging
@@ -25,6 +26,7 @@ from streamarr.modules.auth.security.cookies import REFRESH_COOKIE_NAME
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.auth.security.oidc_client import oidc_client
 from streamarr.modules.auth.security.token_revocation import consume_refresh
+from streamarr.modules.link.services import link_remote
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.permission import PermissionService
 
@@ -148,6 +150,18 @@ def via_link(request: HTTPConnection | None) -> bool:
         request is not None
         and getattr(request, "headers", {}).get("x-streamarr-remote") == "1"
     )
+
+
+async def admin_access_allowed(request: HTTPConnection | None) -> bool:
+    """Check the transport separately from the account's administrator role."""
+    return not via_link(request) or await asyncio.to_thread(
+        link_remote.administration_enabled
+    )
+
+
+def can_manage_link_administration(request: HTTPConnection | None) -> bool:
+    """An authenticated administrator must also be on the local network."""
+    return bool(real_client_ip(request)) and not _is_remote_request(request)
 
 
 def _is_remote_request(request: HTTPConnection | None) -> bool:
@@ -304,12 +318,12 @@ async def get_current_superuser(
     current_user: User = Depends(get_current_user), request: Request = None
 ) -> User:
     """Superuser authentication — only for administrators."""
-    if via_link(request):
-        raise HTTPException(403, "Use your local server address for administration")
     if not current_user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
         )
+    if not await admin_access_allowed(request):
+        raise HTTPException(403, "Use your local server address for administration")
 
     return current_user
 

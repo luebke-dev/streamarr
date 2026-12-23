@@ -30,6 +30,12 @@ The original Beta 3 APKs on GitHub trust only system CAs. If you previously used
 3. Open **Library** in the bottom bar for your libraries, lists and **Viewing History**. Use **Search** for a title across libraries.
 4. If your server is registered with Link, use [Easy Login](account.md#sign-in-with-a-qr-code) on a second screen. Open **Settings → My Devices → Sign in a device with QR** on the phone and compare the numbers before approving.
 
+### When the library works but administration does not
+
+Streamarr Link can keep playback working when the direct HTTPS connection fails. Administration through Link is off by default. An administrator can therefore sign in and play a movie while the dashboard returns HTTP 403.
+
+Connect to the server's network and check that Android trusts the certificate for the server's direct HTTPS address. If you entered a Link address when signing in, use the direct address instead. To administer the server while away from home, enable [administration over Link](../administration/link.md#administration-over-link) from the local network. Then select **Check access again** on the phone.
+
 ## Control playback from Android
 
 Play a movie or episode, then open the Android notification shade. Use the system media card to pause, resume or seek. Previous and next episode actions depend on the queue.

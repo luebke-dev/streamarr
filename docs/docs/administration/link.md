@@ -43,9 +43,21 @@ Use the assigned HTTPS address to stream movies, episodes, music and audiobooks.
 
 The current Compose stack starts the local gateway automatically. It listens internally on `link-gateway:443`. Set `STREAMARR_LINK_GATEWAY` only to override that destination.
 
-Select **Allow access over the internet** and confirm. When the status reads **Tunnel connected**, open the assigned HTTPS address on a second network. Sign in with an account on your own server. Use the local address for administration. Turning off access closes the current tunnels.
+Select **Allow access over the internet** and confirm. When the status reads **Tunnel connected**, open the assigned HTTPS address on a second network. Sign in with an account on your own server. Turning off access closes the current tunnels.
 
 If the tunnel stays pending, check **Connection diagnostics**, the health of the `link-gateway` container, the server's remote access policy and name resolution. If you restrict `ALLOWED_HOSTS`, include the assigned hostname. The gateway requests a certificate on the first visit.
+
+### Administration over Link
+
+By default, administrators use the direct server address for management. The Link relay forwards the encrypted connection to your local HTTPS gateway. Your Streamarr server checks each administrator request separately.
+
+1. On the local network, sign in as an administrator using the server’s direct HTTPS address.
+2. Open **Administration → Streamarr Link** and enable remote access.
+3. Turn on **Allow administration over Link** and confirm. This grants full administration over the tunnel to all administrators of this server, including existing sessions. Regular accounts keep their existing permissions.
+
+Only a direct connection from the local network can change this switch. Check your trusted proxy settings if the server cannot identify your local connection. Turning off the switch blocks subsequent administrator requests while media access continues. Disabling remote access or disconnecting Link clears the grant. Connecting again requires a new local approval. The first-run assistant stays local.
+
+This option requires the updated server, gateway and client. The original Beta 3 release requires direct access for administration.
 
 ## Android push notifications
 

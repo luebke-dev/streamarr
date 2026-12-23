@@ -655,6 +655,14 @@ export default {
     library_books: 'Books',
   },
   adminMenu: {
+    directTitle: 'Direct connection required',
+    directRequired:
+      'Administration is unavailable over Streamarr Link. You can still browse your library and play media.',
+    checkLocalAddress:
+      'Connect to your server’s network. Your device must trust the server’s HTTPS certificate.',
+    useLocalAddress: 'Open Streamarr using your server’s direct HTTPS address.',
+    retryAccess: 'Check access again',
+    linkUnavailable: 'Could not check Link access',
     monitor: 'System health',
     menu: 'Menu',
     dashboard: 'Dashboard',
@@ -711,6 +719,12 @@ export default {
     gateway:
       'Requires a Link edge, the Link gateway and remote access enabled in network settings.',
     allowRemote: 'Allow access over the internet',
+    allowAdministration: 'Allow administration over Link',
+    adminHint: 'Administrators only. Turning off remote access also revokes this permission.',
+    adminLocal: 'You can only change this permission directly on your local network.',
+    confirmAdministration:
+      'All administrators on this server will be able to manage users, libraries, backups and system settings remotely. This includes devices that are already signed in. Continue?',
+    adminFailed: 'Check your direct connection on the local network and try again.',
     expose:
       'Make your Streamarr login publicly reachable at the Link address? Check user permissions first.',
     online: 'Tunnel connected',

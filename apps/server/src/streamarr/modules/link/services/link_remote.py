@@ -40,6 +40,39 @@ def config(private):
     return cloud.directory() / ("remote-" + cloud.public(private))
 
 
+def _admin_grant(private):
+    return cloud.directory() / ("admin-" + cloud.public(private))
+
+
+def administration_enabled(private=None) -> bool:
+    """Only approve the exact tunnel configuration granted by a local admin."""
+    try:
+        private = private or cloud.key()
+        return bool(
+            private
+            and enabled(private)
+            and _admin_grant(private).samefile(config(private))
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def set_administration(private, allow: bool) -> None:
+    """Bind the grant to the current file, so a new tunnel always starts closed."""
+    grant = _admin_grant(private)
+    if not allow:
+        grant.unlink(missing_ok=True)
+        return
+    if not enabled(private):
+        raise ValueError("Enable remote access first")
+    if administration_enabled(private):
+        return
+    grant.unlink(missing_ok=True)
+    # enable() atomically replaces the config. Even an interrupted change cannot
+    # carry a grant across that replacement or recreate a disabled tunnel.
+    os.link(config(private), grant)
+
+
 def live(private):
     return cloud.directory() / ("online-" + cloud.public(private))
 
@@ -63,6 +96,7 @@ def online(private):
 
 def disable(private):
     config(private).unlink(missing_ok=True)
+    set_administration(private, False)
     live(private).unlink(missing_ok=True)
 
 

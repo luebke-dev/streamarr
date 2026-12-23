@@ -3,8 +3,17 @@ import { getConfiguredServerUrl, getServerUrl, linkRoute } from 'src/utils/authS
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 
 const key = (local) => 'streamarr:link:' + local
-export const isLinkUrl = (url) =>
+const isLinkUrl = (url) =>
   typeof url === 'string' && /^https:\/\/[a-f0-9]{32}\.link\.streamarr\.luebke\.dev$/.test(url)
+
+// Keep route discovery strict. A server entered manually can have a trailing slash.
+export function isUsingLink() {
+  return isLinkUrl((getServerUrl() || location.origin).replace(/\/+$/, ''))
+}
+
+export function getLinkRoute(api) {
+  return api.get('/api/system/link-route', { _routeRetry: true })
+}
 
 // Native notification jobs can run after the WebView goes to sleep on Wi-Fi.
 // Only hand them a second origin confirmed by this signed-in server.
@@ -42,9 +51,9 @@ async function reachable(local) {
 }
 
 // A WebView can report the same connection type on two different networks.
-let selectGameRoute
-export function refreshGameRoute(transport) {
-  return selectGameRoute?.(transport)
+let selectServerRoute
+export function refreshServerRoute(transport) {
+  return selectServerRoute?.(transport)
 }
 
 export async function startLinkRouting(api, auth) {
@@ -84,7 +93,7 @@ export async function startLinkRouting(api, auth) {
     if (!auth.isLoggedIn || local !== getServerUrl() || !local.startsWith('https://')) return
     const owner = auth.user?.guid
     try {
-      const { data, config } = await api.get('/api/system/link-route', { _routeRetry: true })
+      const { data, config } = await getLinkRoute(api)
       if (
         config.baseURL !== local ||
         local !== getServerUrl() ||
@@ -102,7 +111,7 @@ export async function startLinkRouting(api, auth) {
     }
   }
 
-  selectGameRoute = select
+  selectServerRoute = select
   await select()
   watch([() => auth.isLoggedIn, () => auth.user?.guid, () => getServerUrl()], discover, {
     immediate: true,

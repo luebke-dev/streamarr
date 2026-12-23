@@ -20,6 +20,7 @@ from streamarr.api.dependencies import DatabaseSession
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user_optional,
+    via_link,
 )
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
@@ -124,6 +125,8 @@ async def _require_install_wizard_access(
     request: Request,
     current_user: User | None = Depends(get_current_user_optional),
 ) -> User | None:
+    if via_link(request):
+        raise HTTPException(403, "Use your local server address for setup")
     installation = InstallationService(db)
     if request.method != "GET":
         await installation.lock()

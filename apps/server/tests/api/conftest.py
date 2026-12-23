@@ -20,8 +20,23 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel
 
-from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.core.database import Base
+from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.billing.models.subscription import (  # noqa: F401
+    PaymentHistory,
+    SubscriptionPackage,
+    UserSession,
+    UserSubscription,
+)
+from streamarr.modules.downloads.models.downloads import Download  # noqa: F401
+from streamarr.modules.indexers.models.indexer import Indexer, IndexerCategory  # noqa: F401
+from streamarr.modules.libraries.models.library import Library  # noqa: F401
+from streamarr.modules.media.models.genre import Genre  # noqa: F401
+from streamarr.modules.media.models.media import MediaItem, MediaType  # noqa: F401
+from streamarr.modules.media.models.person import MediaCast, Person  # noqa: F401
+from streamarr.modules.playback.models.viewing_history import ViewingHistory  # noqa: F401
+from streamarr.modules.users.models.group import Group, UserGroupLink  # noqa: F401
+from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember  # noqa: F401
 
 # Import all models to register them with SQLAlchemy/SQLModel metadata
 from streamarr.runtime.models import (  # noqa: F401
@@ -39,21 +54,6 @@ from streamarr.runtime.models import (  # noqa: F401
     User,
     UserListInteraction,
 )
-from streamarr.modules.downloads.models.downloads import Download  # noqa: F401
-from streamarr.modules.media.models.genre import Genre  # noqa: F401
-from streamarr.modules.users.models.group import Group, UserGroupLink  # noqa: F401
-from streamarr.modules.indexers.models.indexer import Indexer, IndexerCategory  # noqa: F401
-from streamarr.modules.libraries.models.library import Library  # noqa: F401
-from streamarr.modules.media.models.media import MediaItem, MediaType  # noqa: F401
-from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember  # noqa: F401
-from streamarr.modules.media.models.person import MediaCast, Person  # noqa: F401
-from streamarr.modules.billing.models.subscription import (  # noqa: F401
-    PaymentHistory,
-    SubscriptionPackage,
-    UserSession,
-    UserSubscription,
-)
-from streamarr.modules.playback.models.viewing_history import ViewingHistory  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -195,35 +195,8 @@ def _make_auth_overrides(db_dependency):
             )
         return user
 
-    async def override_get_current_superuser(
-        credentials: HTTPAuthorizationCredentials | None = Depends(_security),
-        session: AsyncSession = Depends(db_dependency),
-    ) -> User:
-        if not credentials:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        user = await _get_user_from_token(credentials.credentials, session)
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token or user not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        if not user.is_superuser:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not enough permissions",
-            )
-        return user
-
-    return (
-        override_get_current_user_optional,
-        override_get_current_user,
-        override_get_current_superuser,
-    )
+    # Keep the production admin and transport checks on top of the test user.
+    return override_get_current_user_optional, override_get_current_user
 
 
 # ---------------------------------------------------------------------------
@@ -232,12 +205,11 @@ def _make_auth_overrides(db_dependency):
 @pytest_asyncio.fixture(scope="function")
 async def client(test_db_engine) -> AsyncGenerator[AsyncClient]:
     """Provide an httpx AsyncClient wired to the FastAPI app with test DB."""
+    from streamarr.core.database import get_db_session
     from streamarr.modules.auth.security.dependencies import (
-        get_current_superuser,
         get_current_user,
         get_current_user_optional,
     )
-    from streamarr.core.database import get_db_session
     from streamarr.runtime.api import app
 
     maker = async_sessionmaker(
@@ -253,11 +225,9 @@ async def client(test_db_engine) -> AsyncGenerator[AsyncClient]:
     (
         override_optional,
         override_user,
-        override_superuser,
     ) = _make_auth_overrides(get_db_session)
     app.dependency_overrides[get_current_user_optional] = override_optional
     app.dependency_overrides[get_current_user] = override_user
-    app.dependency_overrides[get_current_superuser] = override_superuser
 
     transport = ASGITransport(
         app=app,

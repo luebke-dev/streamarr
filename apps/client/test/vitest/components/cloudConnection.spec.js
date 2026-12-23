@@ -48,6 +48,47 @@ function renderPage() {
   return mount(LinkSettings)
 }
 
+it('changes Link administration locally and shows its read-only state on a remote device', async () => {
+  const local = {
+    configured: true,
+    connected: true,
+    remote_enabled: true,
+    can_manage_administration: true,
+    administration_enabled: false,
+  }
+  svc.cloudConnection
+    .mockReset()
+    .mockResolvedValueOnce(local)
+    .mockResolvedValueOnce({ ...local, administration_enabled: true })
+    .mockResolvedValueOnce(local)
+    .mockResolvedValueOnce({
+      ...local,
+      can_manage_administration: false,
+      administration_enabled: true,
+    })
+  svc.cloudUsage.mockResolvedValue(null)
+  const page = renderPage()
+  const toggle = () =>
+    page.findAll('[role="switch"]').find((s) => s.text().includes('cloud.allowAdministration'))
+  try {
+    await flushPromises()
+    expect(toggle().attributes('aria-checked')).toBe('false')
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(svc.cloudConnection).toHaveBeenLastCalledWith({ action: 'admin-enable', approval: '' })
+    expect(toggle().attributes('aria-checked')).toBe('true')
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(svc.cloudConnection).toHaveBeenLastCalledWith({ action: 'admin-disable', approval: '' })
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(toggle().attributes('aria-disabled')).toBe('true')
+    expect(page.text()).toContain('cloud.adminLocal')
+  } finally {
+    page.unmount()
+  }
+})
+
 it('opens the configured Link account without a key and refreshes after revocation', async () => {
   const endpoint = 'https://api.example.org'
   const accountUrl = 'https://account.example.org/'

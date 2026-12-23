@@ -284,6 +284,22 @@
                   >{{ state.host }}</a
                 >
               </div>
+              <div v-if="state.remote_enabled && !inSetup" class="q-mt-md">
+                <q-separator class="q-mb-sm" />
+                <q-toggle
+                  :model-value="state.administration_enabled === true"
+                  :disable="
+                    busy ||
+                    !state.can_manage_administration ||
+                    (paused && !state.administration_enabled)
+                  "
+                  :label="t('cloud.allowAdministration')"
+                  @update:model-value="toggleAdministration"
+                />
+                <p class="text-caption text-grey-5 q-mb-none">
+                  {{ t(state.can_manage_administration ? 'cloud.adminHint' : 'cloud.adminLocal') }}
+                </p>
+              </div>
             </template>
             <p v-else-if="!paused" class="text-grey-5">{{ t('cloud.gateway') }}</p>
           </q-card-section>
@@ -378,8 +394,10 @@ async function load(action) {
       state.value = null
       usage.value = null
     }
-    error.value =
-      action === 'remote-enable' ? 'gateway' : e.response?.status === 409 ? 'linked' : 'offline'
+    if (action?.startsWith('admin-')) error.value = 'adminFailed'
+    else
+      error.value =
+        action === 'remote-enable' ? 'gateway' : e.response?.status === 409 ? 'linked' : 'offline'
   } finally {
     busy.value = false
   }
@@ -389,6 +407,16 @@ function toggleRemote(value) {
   $q.dialog({ title: t('cloud.remote'), message: t('cloud.expose'), cancel: true }).onOk(() =>
     load('remote-enable'),
   )
+}
+function toggleAdministration(value) {
+  if (!state.value?.can_manage_administration) return
+  if (!value) return load('admin-disable')
+  $q.dialog({
+    title: t('cloud.allowAdministration'),
+    message: t('cloud.confirmAdministration'),
+    cancel: true,
+    ok: { label: t('cloud.allowAdministration'), noCaps: true },
+  }).onOk(() => load('admin-enable'))
 }
 function unlink() {
   $q.dialog({ title: t('cloud.unlink'), message: t('cloud.unlinkHint'), cancel: true }).onOk(() =>

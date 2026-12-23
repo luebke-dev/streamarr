@@ -404,7 +404,8 @@ configs:
                   disable_http_challenge
               }
           }
-          @private path /api/cloud* /api/install/setup* /api/install/wizard* /api/backups* /api/admin* /admin*
+          # Only the local API can authorize administration for this tunnel.
+          @private path /api/cloud/certificate* /api/install/setup* /api/install/wizard*
           respond @private 403
           reverse_proxy frontend:3000 {
               header_up X-Streamarr-Remote 1

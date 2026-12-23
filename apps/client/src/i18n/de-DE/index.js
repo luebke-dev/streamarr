@@ -659,6 +659,14 @@ export default {
     library_books: 'Bücher',
   },
   adminMenu: {
+    directTitle: 'Direkte Verbindung erforderlich',
+    directRequired:
+      'Die Verwaltung ist über Streamarr Link gesperrt. Deine Bibliothek und Wiedergaben bleiben verfügbar.',
+    checkLocalAddress:
+      'Verbinde dich mit dem Netzwerk deines Servers. Für HTTPS muss dein Gerät dem Serverzertifikat vertrauen.',
+    useLocalAddress: 'Öffne Streamarr über die direkte HTTPS-Adresse deines Servers.',
+    retryAccess: 'Zugriff erneut prüfen',
+    linkUnavailable: 'Link-Zugriff konnte nicht geprüft werden',
     monitor: 'Systemzustand',
     menu: 'Menü',
     dashboard: 'Dashboard',
@@ -715,6 +723,13 @@ export default {
     gateway:
       'Erfordert einen erreichbaren Link-Edge, das Link-Gateway und aktivierten Fernzugriff in den Netzwerkeinstellungen.',
     allowRemote: 'Zugriff aus dem Internet erlauben',
+    allowAdministration: 'Administration über Link erlauben',
+    adminHint:
+      'Nur für Administratoren. Wenn du den Fernzugang ausschaltest, erlischt auch diese Freigabe.',
+    adminLocal: 'Diese Freigabe lässt sich nur direkt im lokalen Netzwerk ändern.',
+    confirmAdministration:
+      'Alle Administratoren dieses Servers können dann von unterwegs Benutzer, Bibliotheken, Backups und Systemeinstellungen verwalten. Auch bereits angemeldete Geräte erhalten Zugriff. Fortfahren?',
+    adminFailed: 'Prüfe die direkte Verbindung im lokalen Netzwerk und versuche es erneut.',
     expose:
       'Soll die Streamarr-Anmeldung unter der Link-Adresse öffentlich erreichbar sein? Prüfe vorher die Benutzerrechte.',
     online: 'Tunnel verbunden',
