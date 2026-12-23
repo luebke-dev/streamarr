@@ -11,12 +11,12 @@ from fastapi import (
     Depends,
     HTTPException,
     WebSocket,
-    WebSocketDisconnect,
     WebSocketException,
 )
 
 from streamarr.core.database import get_db_session
 from streamarr.infrastructure.messaging.websocket import (
+    SOCKET_CLOSED,
     SOCKET_PROTOCOL,
     get_websocket_manager,
     set_device_status_callback,
@@ -295,19 +295,20 @@ async def websocket_endpoint(
         return
 
     manager = get_websocket_manager()
-    connection = await manager.connect(websocket, user_id, verified_device_id)
-
+    connection = None
     try:
+        connection = await manager.connect(websocket, user_id, verified_device_id)
         if admin:
             await manager.subscribe(connection, "admin", "playbacks")
         await _receive_messages(manager, connection, websocket)
-    except WebSocketDisconnect:
+    except SOCKET_CLOSED:
         logger.info("WebSocket client disconnected: %s", user_id)
     except Exception as e:
         logger.error("WebSocket error for %s: %s", user_id, e)
     finally:
-        await manager.disconnect(connection)
-        if verified_device_id:
-            await playback_changed()
-        if verified_device_id and verified_device_id not in manager.get_connected_device_ids_for_user(user_id):
-            await media_changed(user_id, verified_device_id)
+        if connection is not None:
+            await manager.disconnect(connection)
+            if verified_device_id:
+                await playback_changed()
+                if verified_device_id not in manager.get_connected_device_ids_for_user(user_id):
+                    await media_changed(user_id, verified_device_id)

@@ -16,6 +16,12 @@ logger = logging.getLogger(__name__)
 
 # Redis channel prefix for pub/sub
 CHANNEL_PREFIX = "streamarr:events:"
+_DEVICE_CHANNEL = "device:"
+
+
+def device_channel(user_id: str, device_id: str) -> str:
+    """Route only to the authenticated owner, including on shared clients."""
+    return f"{_DEVICE_CHANNEL}{user_id}:{device_id}"
 
 
 class RedisEventService:
@@ -144,19 +150,34 @@ class RedisEventService:
             },
         )
 
+    async def listening_devices(self) -> set[tuple[str, str]]:
+        """Snapshot active command channels, including after a worker restart."""
+        redis_client = await self._get_redis()
+        prefix = self._get_channel_name(_DEVICE_CHANNEL)
+        devices = set()
+        for value in await redis_client.pubsub_channels(prefix + "*"):
+            channel = value.decode() if isinstance(value, bytes) else value
+            owner, _, device = channel.removeprefix(prefix).partition(":")
+            if owner and device:
+                devices.add((owner, device))
+        return devices
+
+    async def device_is_listening(self, user_id: str, device_id: str) -> bool:
+        """Another worker can still own a socket after a local tab closes."""
+        redis_client = await self._get_redis()
+        channel = self._get_channel_name(device_channel(user_id, device_id))
+        return (await redis_client.pubsub_numsub(channel))[0][1] > 0
+
     async def publish_device_command(
         self,
         device_id: str,
         envelope: dict[str, Any],
+        *,
+        user_id: str,
     ) -> int:
-        """Route a remote-control command to the replica holding the socket.
-
-        Published on the per-device ``device:{device_id}`` channel; the
-        backend process where the device's WebSocket lives is subscribed and
-        forwards the command to the client.
-        """
+        """Return the number of workers listening on this account's device channel."""
         return await self.publish(
-            channel=f"device:{device_id}",
+            channel=device_channel(user_id, device_id),
             event="remote_control",
             data=envelope,
         )
@@ -319,11 +340,11 @@ class RedisEventService:
             self._subscriber_task = None
 
         if self._pubsub:
-            await self._pubsub.close()
+            await self._pubsub.aclose()
             self._pubsub = None
 
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()
             self._redis = None
 
         logger.info("Redis event service stopped")

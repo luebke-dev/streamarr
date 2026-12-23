@@ -1,11 +1,15 @@
 """Tests for WebSocketManager, WebSocketConnection, and device status helpers."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import pytest
+from starlette.websockets import WebSocketDisconnected
 
+from streamarr.infrastructure.messaging.redis_event import RedisEventService
 from streamarr.infrastructure.messaging.websocket import (
+    RemoteControlError,
     WebSocketConnection,
     WebSocketManager,
     get_device_status_callback,
@@ -294,100 +298,139 @@ class TestCrossReplicaRouting:
     """The socket may live on another backend replica. Presence/routing must
     consult Redis instead of the process-local ``_connections`` map."""
 
-    def _manager_with_fakeredis(self, fake):
-        mock_svc = MagicMock()
-        mock_svc.subscribe = AsyncMock()
-        mock_svc.unsubscribe = AsyncMock()
-        mock_svc.publish = AsyncMock()
-        mock_svc.publish_device_command = AsyncMock()
-        mock_svc.publish_device_presence = AsyncMock()
-        mock_svc._get_redis = AsyncMock(return_value=fake)
-        with patch(
-            "streamarr.infrastructure.messaging.websocket.get_redis_event_service",
-            return_value=mock_svc,
-        ):
-            mgr = WebSocketManager()
-        return mgr, mock_svc
+    @pytest.fixture
+    async def replica(self):
+        server = fakeredis.FakeServer()
+        workers = []
 
-    @pytest.mark.asyncio
-    async def test_worker_without_local_sockets_sees_remote_player(self):
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        sender, _ = self._manager_with_fakeredis(fake)
-        reader, service = self._manager_with_fakeredis(fake)
-        connection = await sender.connect(_make_ws(), user_id="owner", device_id="player")
-        try:
-            await reader.start_presence()
-            await reader.start_presence()
-            service.subscribe.assert_awaited_once_with("ws:presence", reader._on_presence_event)
-            assert reader.get_connected_device_ids_for_user("owner") == {"player"}
-            assert not reader.get_connected_device_ids_for_user("other")
-        finally:
-            await sender.disconnect(connection)
+        def start():
+            events = RedisEventService()
+            events._redis = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+            with patch("streamarr.infrastructure.messaging.websocket.get_redis_event_service", return_value=events):
+                worker = WebSocketManager()
+            workers.append((worker, events))
+            return worker
 
-    @pytest.mark.asyncio
-    async def test_command_routes_to_other_replica(self):
-        """Device connected on another replica (only in Redis) → publish, no 409."""
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        await fake.sadd("ws:connected_devices", "remote-dev")
-        await fake.sadd("ws:connected_devices:u1", "remote-dev")
+        yield start
+        for worker, events in workers:
+            await worker.drain()
+            await events.stop()
 
-        mgr, mock_svc = self._manager_with_fakeredis(fake)
-
-        result = await mgr.send_remote_control_command(
-            user_id="u1",
-            target_device_id="remote-dev",
-            command="pause",
+    @staticmethod
+    async def _pause(reader, player):
+        delivered = asyncio.Event()
+        player.send_json.side_effect = lambda data: (
+            delivered.set() if data["event"] == "remote_control" else None
         )
-
-        assert result["status"] == "sent"
-        mock_svc.publish_device_command.assert_awaited_once()
-        args = mock_svc.publish_device_command.await_args
-        assert args.args[0] == "remote-dev"
-        assert args.args[1]["command"] == "pause"
-
-    @pytest.mark.asyncio
-    async def test_command_to_unknown_device_raises(self):
-        """Device connected nowhere (not in Redis) → RemoteControlError."""
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        mgr, mock_svc = self._manager_with_fakeredis(fake)
-
-        from streamarr.infrastructure.messaging.websocket import RemoteControlError
-
-        with pytest.raises(RemoteControlError, match="not connected"):
-            await mgr.send_remote_control_command(
-                user_id="u1",
-                target_device_id="ghost-dev",
-                command="pause",
-            )
-        mock_svc.publish_device_command.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_local_command_takes_fast_path(self):
-        """A locally-held socket is delivered directly, never via Redis."""
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        mgr, mock_svc = self._manager_with_fakeredis(fake)
-
-        ws = _make_ws()
-        conn = await mgr.connect(ws, user_id="u1", device_id="local-dev")
-
-        result = await mgr.send_remote_control_command(
-            user_id="u1",
-            target_device_id="local-dev",
-            command="pause",
+        result = await reader.send_remote_control_command(
+            user_id="owner", target_device_id="desktop", command="pause"
         )
-
         assert result["status"] == "sent"
-        mock_svc.publish_device_command.assert_not_awaited()
+        await asyncio.wait_for(delivered.wait(), timeout=2)
         assert any(
-            c[0][0].get("event") == "remote_control"
-            for c in ws.send_json.call_args_list
+            sent.args[0]["event"] == "remote_control" and sent.args[0]["data"]["command"] == "pause"
+            for sent in player.send_json.await_args_list
         )
-        await mgr.disconnect(conn)
 
     @pytest.mark.asyncio
-    async def test_admin_control_cannot_be_forged_in_client_payload(self):
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        mgr, _ = self._manager_with_fakeredis(fake)
+    @pytest.mark.parametrize("failure", [RuntimeError("closed"), asyncio.CancelledError()])
+    async def test_unfinished_handshake_releases_every_subscription(self, replica, failure):
+        manager = replica()
+        websocket = _make_ws()
+        websocket.send_json.side_effect = failure
+        with pytest.raises(type(failure)):
+            await manager.connect(websocket, "owner", "desktop")
+        assert manager.get_connection_count() == 0
+        assert not manager.get_connected_device_ids_for_user("owner")
+        assert not await manager._redis_service.listening_devices()
+        fresh = _make_ws()
+        await manager.connect(fresh, "owner", "desktop")
+        await self._pause(manager, fresh)
+
+    @pytest.mark.asyncio
+    async def test_close_while_delivering_a_command_forgets_the_unusable_socket(self, replica):
+        manager, player = replica(), _make_ws()
+        await manager.connect(player, "owner", "desktop")
+        player.send_json.side_effect = WebSocketDisconnected("closed")
+        with pytest.raises(RemoteControlError, match="not connected"):
+            await manager.send_remote_control_command(
+                user_id="owner", target_device_id="desktop", command="pause"
+            )
+        assert not manager.get_connected_device_ids_for_user("owner")
+        assert not await manager._redis_service.listening_devices()
+
+    @pytest.mark.asyncio
+    async def test_old_tab_closing_on_another_worker_keeps_reconnected_player_online(self, replica):
+        first, second, reader = replica(), replica(), replica()
+        old = await first.connect(_make_ws(), "owner", "desktop")
+        player = _make_ws()
+        new = await second.connect(player, "owner", "desktop")
+        await first.disconnect(old)
+        await reader.start_presence()
+        # Even a delayed disconnect for the previous socket must not clear the new one.
+        await reader._on_presence_event({
+            "event": "device_offline", "data": {"user_id": "owner", "device_id": "desktop"}
+        })
+        assert reader.get_connected_device_ids_for_user("owner") == {"desktop"}
+        await self._pause(reader, player)
+        await second.disconnect(new)
+        await reader._reconcile_remote_presence()
+        assert not reader.get_connected_device_ids_for_user("owner")
+
+    @pytest.mark.asyncio
+    async def test_same_client_id_does_not_cross_account_boundaries(self, replica):
+        receiver, reader = replica(), replica()
+        first, second = _make_ws(), _make_ws()
+        one = await receiver.connect(first, "owner", "desktop")
+        await receiver.connect(second, "other", "desktop")
+        await reader.start_presence()
+        assert reader.get_connected_device_ids_for_user("owner") == {"desktop"}
+        assert reader.get_connected_device_ids_for_user("other") == {"desktop"}
+        await self._pause(reader, first)
+        await receiver.disconnect(one)
+        with pytest.raises(RemoteControlError, match="not connected"):
+            await reader.send_remote_control_command(
+                user_id="owner", target_device_id="desktop", command="pause"
+            )
+        assert all(call.args[0]["event"] != "remote_control" for call in second.send_json.await_args_list)
+
+    @pytest.mark.asyncio
+    async def test_worker_without_local_sockets_sees_remote_player(self, replica):
+        sender, reader = replica(), replica()
+        await sender.connect(_make_ws(), "owner", "player")
+        events = reader._redis_service
+        with patch.object(events, "subscribe", wraps=events.subscribe) as subscribe:
+            await reader.start_presence()
+            await reader.start_presence()
+            subscribe.assert_awaited_once_with("ws:presence", reader._on_presence_event)
+        assert reader.get_connected_device_ids_for_user("owner") == {"player"}
+        assert not reader.get_connected_device_ids_for_user("other")
+
+    @pytest.mark.asyncio
+    async def test_command_routes_to_other_replica(self, replica):
+        sender, reader = replica(), replica()
+        player = _make_ws()
+        await sender.connect(player, "owner", "desktop")
+        await self._pause(reader, player)
+
+    @pytest.mark.asyncio
+    async def test_command_to_unknown_device_raises(self, replica):
+        with pytest.raises(RemoteControlError, match="not connected"):
+            await replica().send_remote_control_command(
+                user_id="u1", target_device_id="ghost-dev", command="pause"
+            )
+
+    @pytest.mark.asyncio
+    async def test_local_command_takes_fast_path(self, replica):
+        manager, player = replica(), _make_ws()
+        await manager.connect(player, "owner", "desktop")
+        with patch.object(manager._redis_service, "publish_device_command") as publish:
+            await self._pause(manager, player)
+            publish.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_admin_control_cannot_be_forged_in_client_payload(self, replica):
+        mgr = replica()
         ws = _make_ws()
         conn = await mgr.connect(ws, user_id="owner", device_id="player")
         try:
@@ -413,10 +456,9 @@ class TestCrossReplicaRouting:
             await mgr.disconnect(conn)
 
     @pytest.mark.asyncio
-    async def test_presence_mirror_includes_remote_devices(self):
+    async def test_presence_mirror_includes_remote_devices(self, replica):
         """A presence event from another replica surfaces in the accessors."""
-        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        mgr, _ = self._manager_with_fakeredis(fake)
+        mgr = replica()
 
         await mgr._on_presence_event(
             {

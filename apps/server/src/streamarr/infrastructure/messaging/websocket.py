@@ -11,8 +11,12 @@ from uuid import UUID
 
 from fastapi import WebSocket
 from pydantic import ValidationError
+from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
-from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
+from streamarr.infrastructure.messaging.redis_event import (
+    device_channel,
+    get_redis_event_service,
+)
 from streamarr.infrastructure.observability.metrics import (
     record_websocket_connection_event,
     record_websocket_message,
@@ -30,6 +34,7 @@ from streamarr.shared.remote_control import (
 logger = logging.getLogger(__name__)
 
 SOCKET_PROTOCOL = "streamarr.v1"
+SOCKET_CLOSED = (WebSocketDisconnect, WebSocketDisconnected)
 
 _PERSONAL_CHANNELS = {"user", "download", "library"}
 _CLIENT_CHANNELS = _PERSONAL_CHANNELS | {"episode", "media", "media_item", "movie", "show", "party", "transcode"}
@@ -99,6 +104,8 @@ class WebSocketConnection:
         }
         try:
             await self.websocket.send_json(message)
+        except SOCKET_CLOSED:
+            raise
         except Exception as e:
             logger.warning("Failed to send to WebSocket %s: %s", self.user_id, e)
             raise
@@ -121,13 +128,11 @@ class WebSocketManager:
         self._lock = asyncio.Lock()
         self._redis_service = get_redis_event_service()
         self._last_sync_persist: dict[str, float] = {}  # party_id → monotonic timestamp
-        # Cross-replica presence mirror: device_id → session summary for
-        # devices whose WebSocket lives on *another* backend process. Kept
-        # in sync via the ``ws:presence`` Redis pub/sub channel and seeded
-        # from the ``ws:connected_devices`` set on startup. Combined with the
-        # local ``_connections`` this yields a global view of who is online
-        # even when uvicorn runs multiple workers/replicas.
-        self._remote_sessions: dict[str, dict[str, Any]] = {}
+        # Redis drops a worker's command subscriptions when it dies. Mirror
+        # those actual subscribers instead of keeping a second, persistent list.
+        self._remote_sessions: dict[tuple[str, str], datetime] = {}
+        self._presence_revision = 0
+        self._presence_checked = datetime.now(UTC)
         self._presence_started = False
 
     async def connect(
@@ -154,61 +159,42 @@ class WebSocketManager:
         connection_id = connection.connection_id
 
         async with self._lock:
-            # Was this device already connected on *this* replica? Only the
-            # first local connection flips global presence to online.
-            already_local = bool(device_id) and any(
-                c.device_id == device_id and c.user_id == user_id
-                for c in self._connections.values()
-            )
             self._connections[connection_id] = connection
             self._update_metrics_locked()
 
-        # Publish connected device_id to Redis so every backend process (and
-        # the Rust backend) can see which devices currently have an active
-        # WebSocket — used by /api/devices{,/me}.is_ws_connected and by the
-        # cross-replica command routing below.
-        if device_id:
-            try:
-                r = await self._redis_service._get_redis()
-                await r.sadd("ws:connected_devices", device_id)
-                await r.sadd(f"ws:connected_devices:{user_id}", device_id)
-                # Reverse map so any replica can reconstruct device→user
-                # presence without a database round-trip.
-                await r.hset("ws:device_user", device_id, user_id)
-                if not already_local:
-                    await self._redis_service.publish_device_presence(
-                        device_id=device_id,
-                        user_id=user_id,
-                        online=True,
-                        connected_at=connection.connected_at.isoformat(),
-                    )
-            except Exception as e:
-                logger.debug("Failed to register device presence: %s", e)
-
-            # Subscribe this connection to its directed-command channel so
-            # commands published by *other* replicas reach the socket that
-            # actually lives here.
-            await self._subscribe_device_channel(connection)
-
-        # Retry if Redis was unavailable during startup.
-        await self.start_presence()
-
-        logger.info("WebSocket connected: %s", connection_id)
         record_websocket_connection_event("connect")
-
-        # Send welcome message
-        await connection.send_event(
-            "connected",
-            {
-                "message": "WebSocket connection established",
-                "connection_id": connection_id,
-            },
-        )
-
-        # Auto-subscribe to user's own channel for personal notifications
-        await self.subscribe(connection, "user", str(user_id))
-
+        try:
+            await self.start_presence()
+            if device_id:
+                await self._subscribe_device_channel(connection)
+            await connection.send_event(
+                "connected",
+                {"message": "WebSocket connection established", "connection_id": connection_id},
+            )
+            await self.subscribe(connection, "user", user_id)
+            # A concurrent tab may still be negotiating and could fail.
+            if device_id:
+                await self._publish_presence(connection, online=True)
+        except BaseException:
+            # The route only receives a connection after these writes succeed.
+            # Navigation or cancellation during the handshake must free it here.
+            await self.disconnect(connection)
+            raise
+        logger.info("WebSocket connected: %s", connection_id)
         return connection
+
+    async def _publish_presence(self, connection: WebSocketConnection, *, online: bool) -> None:
+        if not connection.device_id:
+            return
+        try:
+            await self._redis_service.publish_device_presence(
+                device_id=connection.device_id,
+                user_id=connection.user_id,
+                online=online,
+                connected_at=connection.connected_at.isoformat() if online else None,
+            )
+        except Exception as exc:
+            logger.debug("Failed to announce device presence (%s)", type(exc).__name__)
 
     async def drain(self) -> None:
         """Close local sockets on shutdown, including peers that have already gone away."""
@@ -230,13 +216,6 @@ class WebSocketManager:
         """
         connection_id = connection.connection_id
 
-        # Unsubscribe from all channels
-        for channel in list(connection.subscriptions):
-            try:
-                await self._unsubscribe_from_channel(connection, channel)
-            except Exception as exc:
-                logger.warning("WebSocket unsubscribe failed (%s)", type(exc).__name__)
-
         async with self._lock:
             if self._connections.pop(connection_id, None) is None:
                 # The receive loop and shutdown can observe the same disconnect.
@@ -248,24 +227,15 @@ class WebSocketManager:
             )
             self._update_metrics_locked()
 
-        # Remove device from the Redis cross-backend set once the last
-        # connection for that device on this process closes.
-        if connection.device_id and not still_connected:
+        # Stop local routing before awaiting network I/O. When another tab
+        # still uses this channel the Redis subscriber stays attached.
+        for channel in list(connection.subscriptions):
             try:
-                r = await self._redis_service._get_redis()
-                await r.srem("ws:connected_devices", connection.device_id)
-                await r.srem(
-                    f"ws:connected_devices:{connection.user_id}",
-                    connection.device_id,
-                )
-                await r.hdel("ws:device_user", connection.device_id)
-                await self._redis_service.publish_device_presence(
-                    device_id=connection.device_id,
-                    user_id=connection.user_id,
-                    online=False,
-                )
-            except Exception as e:
-                logger.debug("Failed to clear device presence: %s", e)
+                await self._unsubscribe_from_channel(connection, channel)
+            except Exception as exc:
+                logger.warning("WebSocket unsubscribe failed (%s)", type(exc).__name__)
+        if connection.device_id and not still_connected:
+            await self._publish_presence(connection, online=False)
 
         logger.info("WebSocket disconnected: %s", connection_id)
         record_websocket_connection_event("disconnect")
@@ -479,7 +449,7 @@ class WebSocketManager:
         device_id = connection.device_id
         if not device_id:
             return
-        channel = f"device:{device_id}"
+        channel = device_channel(connection.user_id, device_id)
         if channel in connection.subscriptions:
             return
 
@@ -508,81 +478,60 @@ class WebSocketManager:
             logger.debug("Failed to subscribe to ws:presence: %s", e)
         await self._reconcile_remote_presence()
 
-    async def _reconcile_remote_presence(self):
-        """Seed the remote-session mirror from Redis on startup."""
-        try:
-            r = await self._redis_service._get_redis()
-            device_ids = await r.smembers("ws:connected_devices")
-            mapping = await r.hgetall("ws:device_user")
-        except Exception as e:
-            logger.debug("Failed to reconcile remote presence: %s", e)
-            return
+    async def refresh_presence(self) -> None:
+        """Recover missed Pub/Sub events, including an ungraceful worker exit."""
+        while True:
+            await asyncio.sleep(30)
+            if self._presence_started:
+                await self._reconcile_remote_presence()
+            else:
+                await self.start_presence()
 
+    async def _reconcile_remote_presence(self) -> None:
+        revision = self._presence_revision
+        try:
+            devices = await self._redis_service.listening_devices()
+        except Exception as exc:
+            logger.debug("Failed to refresh device presence (%s)", type(exc).__name__)
+            return
+        if revision != self._presence_revision:
+            return  # A newer event arrived while the snapshot was in flight.
         now = datetime.now(UTC)
-        local_devices = {c.device_id for c in self._connections.values() if c.device_id}
-        remote: dict[str, dict[str, Any]] = {}
-        for device_id in device_ids or set():
-            if device_id in local_devices:
-                continue
-            owner = (mapping or {}).get(device_id)
-            if not owner:
-                continue
-            remote[device_id] = {
-                "user_id": owner,
-                "device_id": device_id,
-                "connection_count": 1,
-                "connected_at": now,
-                "last_seen_at": now,
-            }
-        self._remote_sessions = remote
+        self._presence_checked = now
+        local = {(c.user_id, c.device_id) for c in self._connections.values()}
+        self._remote_sessions = {
+            key: self._remote_sessions.get(key, now) for key in devices if key not in local
+        }
 
-    async def _on_presence_event(self, message: dict[str, Any]):
-        """Apply a presence change broadcast by another replica."""
+    async def _on_presence_event(self, message: dict[str, Any]) -> None:
         event = message.get("event")
-        data = message.get("data", {}) or {}
-        device_id = data.get("device_id")
-        user_id = data.get("user_id")
-        if not device_id:
+        data = message.get("data") or {}
+        device_id, user_id = data.get("device_id"), data.get("user_id")
+        if not device_id or not user_id or event not in {"device_online", "device_offline"}:
             return
 
-        if event == "device_online":
-            # If the socket is actually here, it lives in ``_connections``;
-            # never mirror our own devices as "remote".
-            local = any(c.device_id == device_id for c in self._connections.values())
-            if local:
-                self._remote_sessions.pop(device_id, None)
-                return
-            now = datetime.now(UTC)
-            raw_connected_at = data.get("connected_at")
+        key = (user_id, device_id)
+        local = any((c.user_id, c.device_id) == key for c in self._connections.values())
+        online = event == "device_online"
+        if not online and not local:
+            # An old socket can close after its replacement joined another worker.
             try:
-                connected_at = (
-                    datetime.fromisoformat(raw_connected_at)
-                    if raw_connected_at
-                    else now
-                )
-            except (TypeError, ValueError):
-                connected_at = now
-            self._remote_sessions[device_id] = {
-                "user_id": user_id,
-                "device_id": device_id,
-                "connection_count": 1,
-                "connected_at": connected_at,
-                "last_seen_at": now,
-            }
-        elif event == "device_offline":
-            self._remote_sessions.pop(device_id, None)
-
-    async def _is_device_connected_elsewhere(
-        self, user_id: str, device_id: str
-    ) -> bool:
-        """Return True if the device has a live WebSocket on any replica."""
+                online = await self._redis_service.device_is_listening(*key)
+            except Exception as exc:
+                logger.debug("Failed to check command channel (%s)", type(exc).__name__)
+                return
+        self._presence_revision += 1
+        if local or not online:
+            self._remote_sessions.pop(key, None)
+            return
+        raw = data.get("connected_at")
         try:
-            r = await self._redis_service._get_redis()
-            if await r.sismember(f"ws:connected_devices:{user_id}", device_id):
-                return True
-        except Exception as e:
-            logger.debug("Failed to check device presence for %s: %s", device_id, e)
-        return device_id in self._remote_sessions
+            started = (
+                datetime.fromisoformat(raw).astimezone(UTC) if isinstance(raw, str) else datetime.now(UTC)
+            )
+        except ValueError:
+            started = datetime.now(UTC)
+        self._remote_sessions.setdefault(key, started)
 
     def get_connected_device_ids_for_user(self, user_id: str) -> set[str]:
         """Return device_ids WebSocket-connected for a user across all replicas."""
@@ -591,11 +540,7 @@ class WebSocketManager:
             for conn in self._connections.values()
             if conn.user_id == user_id and conn.device_id
         }
-        device_ids |= {
-            device_id
-            for device_id, session in self._remote_sessions.items()
-            if session.get("user_id") == user_id
-        }
+        device_ids.update(device for owner, device in self._remote_sessions if owner == user_id)
         return device_ids
 
     def get_all_connected_device_ids(self) -> set[str]:
@@ -603,17 +548,13 @@ class WebSocketManager:
         device_ids = {
             conn.device_id for conn in self._connections.values() if conn.device_id
         }
-        device_ids |= set(self._remote_sessions.keys())
+        device_ids.update(device for _, device in self._remote_sessions)
         return device_ids
 
     def get_online_user_ids(self) -> set[str]:
         """Return user_ids with at least one live WebSocket across all replicas."""
         users = {conn.user_id for conn in self._connections.values() if conn.user_id}
-        users |= {
-            session["user_id"]
-            for session in self._remote_sessions.values()
-            if session.get("user_id")
-        }
+        users.update(owner for owner, _ in self._remote_sessions)
         return users
 
     def get_active_device_sessions(
@@ -645,23 +586,17 @@ class WebSocketManager:
             existing["connected_at"] = min(existing["connected_at"], conn.connected_at)
             existing["last_seen_at"] = max(existing["last_seen_at"], conn.last_seen_at)
 
-        # Merge in sessions held by other replicas (best-effort detail).
-        for device_id, session in self._remote_sessions.items():
-            owner = session.get("user_id")
-            if not owner:
-                continue
-            if user_id and owner != user_id:
-                continue
-            key = (owner, device_id)
-            if key in sessions:
+        for key, connected_at in self._remote_sessions.items():
+            owner, device_id = key
+            if key in sessions or (user_id and owner != user_id):
                 continue
             sessions[key] = {
                 "user_id": owner,
                 "device_id": device_id,
-                "connection_count": session.get("connection_count", 1),
+                "connection_count": 1,
                 "subscription_count": 0,
-                "connected_at": session.get("connected_at"),
-                "last_seen_at": session.get("last_seen_at"),
+                "connected_at": connected_at,
+                "last_seen_at": max(connected_at, self._presence_checked),
             }
 
         return sorted(
@@ -1003,28 +938,24 @@ class WebSocketManager:
         if target_connection is not None:
             try:
                 await target_connection.send_event("remote_control", envelope)
+            except SOCKET_CLOSED as exc:
+                await self.disconnect(target_connection)
+                raise RemoteControlError("Target device not connected") from exc
             except Exception as e:
                 logger.error("Error forwarding remote control command: %s", e)
                 raise RemoteControlError(
                     "Failed to send command to target device"
                 ) from e
         else:
-            # The socket is on another replica (or nowhere). Only 409 when the
-            # device isn't connected *anywhere*; otherwise route the command
-            # over Redis pub/sub so the replica holding the socket delivers it.
-            if not await self._is_device_connected_elsewhere(
-                user_id, target_device_id
-            ):
-                raise RemoteControlError("Target device not connected")
             try:
-                await self._redis_service.publish_device_command(
-                    target_device_id, envelope
+                subscribers = await self._redis_service.publish_device_command(
+                    target_device_id, envelope, user_id=user_id
                 )
-            except Exception as e:
-                logger.error("Error routing remote control command: %s", e)
-                raise RemoteControlError(
-                    "Failed to send command to target device"
-                ) from e
+            except Exception as exc:
+                logger.error("Error routing remote control command (%s)", type(exc).__name__)
+                raise RemoteControlError("Failed to send command to target device") from exc
+            if not subscribers:
+                raise RemoteControlError("Target device not connected")
 
         logger.info(
             "Remote control: user=%s actor=%s cmd=%s from=%s to=%s",

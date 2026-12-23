@@ -81,12 +81,14 @@ async def lifespan(_app: FastAPI):
     from streamarr.modules.link.services.link_remote import supervise
 
     connector = asyncio.create_task(supervise(), name="link-connector")
+    presence = asyncio.create_task(sockets.refresh_presence(), name="device-presence")
     try:
         async with mcp_lifespan(_app):
             yield
     finally:
         connector.cancel()
-        await asyncio.gather(connector, return_exceptions=True)
+        presence.cancel()
+        await asyncio.gather(connector, presence, return_exceptions=True)
         metrics_stop_event.set()
         if metrics_task:
             metrics_task.cancel()

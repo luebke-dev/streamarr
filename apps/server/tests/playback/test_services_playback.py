@@ -1385,16 +1385,16 @@ class TestRedisEventServiceSubscribe:
         mock_pubsub.subscribe = AsyncMock()
         mock_pubsub.unsubscribe = AsyncMock()
 
-        async def _slow_get_message(**kwargs):
+        async def _slow_get_message(**_kwargs):
             await asyncio.sleep(0.05)
             return None
 
         mock_pubsub.get_message = _slow_get_message
-        mock_pubsub.close = AsyncMock()
+        mock_pubsub.aclose = AsyncMock()
 
         mock_redis = MagicMock()
         mock_redis.pubsub.return_value = mock_pubsub
-        mock_redis.close = AsyncMock()
+        mock_redis.aclose = AsyncMock()
 
         return mock_redis, mock_pubsub
 
@@ -1502,11 +1502,11 @@ class TestRedisEventServiceSubscriberLoop:
         mock_pubsub = MagicMock()
         mock_pubsub.subscribe = AsyncMock()
         mock_pubsub.unsubscribe = AsyncMock()
-        mock_pubsub.close = AsyncMock()
+        mock_pubsub.aclose = AsyncMock()
 
         mock_redis = MagicMock()
         mock_redis.pubsub.return_value = mock_pubsub
-        mock_redis.close = AsyncMock()
+        mock_redis.aclose = AsyncMock()
 
         return mock_redis, mock_pubsub
 
@@ -1524,7 +1524,7 @@ class TestRedisEventServiceSubscriberLoop:
         # Simulate message then None to break after one iteration
         call_count = 0
 
-        async def fake_get_message(**kwargs):
+        async def fake_get_message(**_kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1564,7 +1564,7 @@ class TestRedisEventServiceSubscriberLoop:
 
         call_count = 0
 
-        async def fake_get_message(**kwargs):
+        async def fake_get_message(**_kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1598,7 +1598,7 @@ class TestRedisEventServiceSubscriberLoop:
 
         call_count = 0
 
-        async def fake_get_message(**kwargs):
+        async def fake_get_message(**_kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1628,7 +1628,7 @@ class TestRedisEventServiceSubscriberLoop:
 
         call_count = 0
 
-        async def fake_get_message(**kwargs):
+        async def fake_get_message(**_kwargs):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1659,12 +1659,12 @@ class TestRedisEventServiceStop:
         svc = RedisEventService()
         mock_pubsub = MagicMock()
         mock_pubsub.subscribe = AsyncMock()
-        mock_pubsub.close = AsyncMock()
+        mock_pubsub.aclose = AsyncMock()
         mock_pubsub.get_message = AsyncMock(return_value=None)
 
         mock_redis = MagicMock()
         mock_redis.pubsub.return_value = mock_pubsub
-        mock_redis.close = AsyncMock()
+        mock_redis.aclose = AsyncMock()
         svc._redis = mock_redis
 
         handler = AsyncMock()
@@ -1676,8 +1676,8 @@ class TestRedisEventServiceStop:
         assert svc._subscriber_task is None
         assert svc._pubsub is None
         assert svc._redis is None
-        mock_pubsub.close.assert_awaited_once()
-        mock_redis.close.assert_awaited_once()
+        mock_pubsub.aclose.assert_awaited_once()
+        mock_redis.aclose.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_stop_without_start(self):

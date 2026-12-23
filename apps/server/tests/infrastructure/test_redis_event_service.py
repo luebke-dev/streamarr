@@ -8,8 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 
-from streamarr.infrastructure.messaging.redis_event import RedisEventService, CHANNEL_PREFIX
-
+from streamarr.infrastructure.messaging.redis_event import (
+    CHANNEL_PREFIX,
+    RedisEventService,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -178,7 +180,7 @@ class TestStop:
         service._subscriber_task = mock_task
 
         mock_pubsub = AsyncMock()
-        mock_pubsub.close = AsyncMock()
+        mock_pubsub.aclose = AsyncMock()
         service._pubsub = mock_pubsub
 
         await service.stop()
