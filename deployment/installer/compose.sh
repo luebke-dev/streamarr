@@ -64,7 +64,7 @@ storage_overrides() {
         mount_at lightrays "$value" "/library/$key" true library
         if $GAMING && [[ $key == games ]]; then setting lightrays LIGHTRAYS_ALLOWED_MOUNT_PREFIXES "$value"; fi
     done
-    if ((${#nvidia[@]})); then setting lightrays NVIDIA_DRIVER_CAPABILITIES compute,video,utility,graphics; fi
+    if ((${#nvidia[@]})); then setting lightrays NVIDIA_DRIVER_CAPABILITIES "$NVIDIA_CAPS"; fi
 }
 
 has_override() {
@@ -90,6 +90,8 @@ write_override() {
     fi
     if ((${#groups[@]})); then printf "    group_add:\n"; printf "      - '%s'\n" "${groups[@]}"; fi
     if ((${#nvidia[@]})); then
+        # A plain GPU request can provide NVENC without the Vulkan driver manifest.
+        if $GAMING; then printf '    runtime: nvidia\n'; fi
         cat <<'YAML'
     deploy:
       resources:

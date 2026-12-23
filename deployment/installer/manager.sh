@@ -44,6 +44,7 @@ management_menu() {
         info "3  Stop                   7  First administrator key"
         info "4  Restart                8  Restore a trusted backup"
         info "0  Exit                   9  Fetch a Streamarr Link backup"
+        info "10 Check GPU drivers"
         ask "Choose an action" 0 choice
         case $choice in
             0|q|quit|exit) return ;;
@@ -65,7 +66,8 @@ management_menu() {
                     ask "Optional Link dump (blank for the local database)" "" archive
                     if yes_no "Restore into a fresh data directory and start services?"; then run_action restore "$snapshot" "$archive"; fi
                 fi ;;
-            *) info "Choose a number from 0 to 9." ;;
+            10) if yes_no "Choose GPUs to test in isolated containers? The service will keep running."; then run_action check-gpu; fi ;;
+            *) info "Choose a number from 0 to 10." ;;
         esac
     done
 }
@@ -122,6 +124,7 @@ run_action() {
     done
     case $1 in
         status) docker compose ps --all ;;
+        check-gpu) check_installed_gpus ;;
         start) docker compose up -d --wait --wait-timeout 300 ;;
         stop) docker compose stop ;;
         restart) docker compose stop; docker compose up -d --wait --wait-timeout 300 ;;

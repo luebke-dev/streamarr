@@ -25,7 +25,8 @@ ENABLE_ELASTICSEARCH=false
 LIBRARIES=(movies shows music books games)
 STORES=(postgres redis cache temp usenet torrent runner backups)
 declare -A paths=() volumes=() envs=()
-declare -a nodes=() groups=() nvidia=() gpu_names=()
+declare -a nodes=() groups=() nvidia=() gpu_names=() gpu_devices=()
+NVIDIA_CAPS=compute,video,utility,graphics
 override=compose.override.yaml
 
 fatal() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -64,17 +65,24 @@ source "$SCRIPT_DIR/installer/storage.sh"
 
 source "$SCRIPT_DIR/installer/hardware.sh"
 
+source "$SCRIPT_DIR/installer/probe.sh"
+
 source "$SCRIPT_DIR/installer/network.sh"
 
 source "$SCRIPT_DIR/installer/manager.sh"
 
-configure() {
-    configure_storage
+configure_hardware() {
     heading "3/5  Hardware"
     info "Only Lightrays receives GPU access. Assign playback or gaming tasks in the browser."
     info "Launching games requires host networking and access to the selected games folder."
+    GAMING=false
     if yes_no "Enable game containers on this trusted host?"; then GAMING=true; fi
     select_gpus
+}
+
+configure() {
+    configure_storage
+    configure_hardware
     configure_network
     validate_configuration
 }
@@ -95,7 +103,12 @@ show_plan() {
         printf '  %-13s %s -> /library/%s (%s)\n' "${key^}" "$value" "$key" "$mode"
     done
     for value in "${gpu_names[@]}"; do info "Selected GPU $value"; done
-    if ((${#gpu_names[@]}==0)); then info "CPU only"; fi
+    if ((${#gpu_names[@]}==0)); then
+        info "CPU only"
+    else
+        info "After confirmation, test each selected GPU in the Lightrays image before writing the project."
+        info "The tests use synthetic data, with no network, media folders or Docker socket."
+    fi
     connection_info
     info "Web setup    $(setup_url)"
     info "Docker game containers: $GAMING. Only the trusted Lightrays runner gets the Docker socket."
@@ -222,6 +235,7 @@ install_streamarr() {
     yes_no "Install Streamarr using this configuration?" || { info "Cancelled. Nothing was changed."; return; }
     check_ports
     if $INSTALL_DOCKER; then install_docker; fi
+    preflight_gpus
     validate_configuration
     mkdir -p -- "$INSTALL_DIR"
     write_docker_compose
@@ -240,6 +254,7 @@ Streamarr for Linux
   sudo bash streamarr.sh [--dir PATH] COMMAND
 
   status | start | stop | restart           Show or control services
+  check-gpu                                 Test selected GPUs in the installed runner image
   backup                                    Save the database, keys and configuration
   update                                    Back up, pull configured images and start
   setup-key                                 Issue a private, 30-minute first-admin key
@@ -263,7 +278,7 @@ main() {
         command=$1; shift
         if $DRY_RUN; then fatal "Use --dry-run by itself."; fi
         case "$command" in
-            status|start|stop|restart|backup|update|setup-key) (($# == 0)) || fatal "Unexpected argument. Use --help." ;;
+            status|start|stop|restart|backup|update|setup-key|check-gpu) (($# == 0)) || fatal "Unexpected argument. Use --help." ;;
             fetch-link) (($# == 1)) || fatal "Specify a trusted snapshot directory." ;;
             restore) (($# >= 1 && $# <= 2)) || fatal "Specify a trusted snapshot directory and optional Link dump." ;;
             *) fatal "Unknown command '$command'. Use --help." ;;

@@ -31,7 +31,7 @@ STUB
 chmod +x "$base/bin/docker"
 # Every action that changes something requires confirmation in interactive mode.
 for name in old new; do
-    printf '%s\n' 2 n 3 n 4 n 5 n 6 n 7 n 8 '' 9 '' 0 | bash "$base/$name/streamarr.sh" >"$base/menu" 2>&1
+    printf '%s\n' 2 n 3 n 4 n 5 n 6 n 7 n 8 '' 9 '' 10 n 0 | bash "$base/$name/streamarr.sh" >"$base/menu" 2>&1
     grep -Fq "Manage $base/$name" "$base/menu"
     [[ ! -e $CALLS && ! -d $base/$name/snapshots ]]
 done

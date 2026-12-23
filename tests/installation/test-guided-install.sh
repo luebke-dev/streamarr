@@ -2,6 +2,7 @@
 # Exercise the exact bundled payload, Compose merges and simulated host inventory.
 set -euo pipefail
 installer=${1:?bundled installer}
+here=$(cd "$(dirname "$0")" && pwd)
 base=${2:?test scratch directory}/guided
 mkdir -p "$base"/{media/movies,fixtures}
 # shellcheck source=../../deployment/streamarr.sh
@@ -57,8 +58,82 @@ docker() { [[ $1 == info ]] && echo '{"nvidia":{}}'; }
 GAMING=true
 select_gpus "$sys" <<< $'y\nn\ny\ny' >"$base/gpus" 2>&1
 [[ ${#gpu_names[@]} == 3 && ${#nvidia[@]} == 1 && ${nvidia[0]} == GPU-def2 ]]
+[[ ${gpu_devices[*]} == "/dev/dri/renderD129 GPU-def2 /dev/dri/renderD132" ]]
 grep -q 'Unavailable' "$base/gpus"
+(
+    nvidia-smi() { return 1; }
+    select_gpus "$sys" <<< $'n\nn' >"$base/no-driver" 2>&1
+    grep -q 'host driver must list' "$base/no-driver"
+    [[ ${#gpu_devices[@]} == 0 ]]
+    docker() { exit 97; }
+    preflight_gpus
+)
+(
+    mkdir -p "$sys/sys/module/nvidia_drm/parameters"
+    echo N >"$sys/sys/module/nvidia_drm/parameters/modeset"
+    docker() { echo '{}'; }
+    ldconfig() { echo 'libGLX_nvidia.so.0 (libc6,x86-64) => /lib64/libGLX_nvidia.so.0'; }
+    select_gpus "$sys" <<< $'n\ny\nn\nn' >"$base/no-toolkit" 2>&1
+    grep -q 'NVIDIA Container Toolkit' "$base/no-toolkit"
+    grep -q 'nvidia_drm.modeset=1' "$base/no-toolkit"
+    grep -q 'No 32-bit NVIDIA' "$base/no-toolkit"
+    ldconfig() { echo 'libGLX_nvidia.so.0 (libc6) => /lib/i386-linux-gnu/libGLX_nvidia.so.0'; }
+    check_nvidia_gaming renderD130 /no-modeset >"$base/compat32"
+    [[ ! -s $base/compat32 ]]
+)
 unset -f docker lspci nvidia-smi
+
+# Resolve the Lightrays image with real Compose. Only simulate the GPU hardware
+# and container process. CI must never expose an actual device to a test.
+(
+    stat() {
+        if [[ ${!#} == /dev/dri/* ]]; then echo 104; else command stat "$@"; fi
+    }
+    docker() {
+        case "$1 $2" in
+            'compose -p') command docker "$@" ;;
+            'compose images') echo installed-image ;;
+            'image inspect') return 1 ;;
+            'pull '*) printf '%s\n' "$2" >"$base/pull" ;;
+            'run --rm')
+                printf '%s\n' "$*" >>"$base/runs"
+                cat >"$base/probe.py"
+                [[ ${fail_probe:-} != 1 ]] ;;
+            *) echo "Unexpected docker command" >&2; exit 97 ;;
+        esac
+    }
+    preflight_gpus >"$base/results"
+    grep -Eq '/streamarr-lightrays:.*@sha256:' "$base/pull"
+    [[ $(wc -l <"$base/runs") == 3 ]]
+    for arg in --network=none --pull=never --read-only --user=1001:1001 --cap-drop=ALL \
+        --security-opt=no-new-privileges LD_LIBRARY_PATH=/usr/local/lib "$(cat "$base/pull")"; do
+        [[ $(grep -Fc -- "$arg" "$base/runs") == 3 ]]
+    done
+    if grep -Eq 'GPU-abc1|docker.sock|--privileged|--mount|--volume| -v |/library|/dev/dri/card' "$base/runs"; then exit 1; fi
+    [[ $(grep -c -- '--gpus device=GPU-def2' "$base/runs") == 1 ]]
+    [[ $(grep -Fc -- '--runtime=nvidia --env VK_LOADER_DRIVERS_SELECT=*nvidia*' "$base/runs") == 1 ]]
+    [[ $(grep -c -- '--device /dev/dri/renderD[0-9]*:/dev/dri/renderD[0-9]*:rw --group-add 104' "$base/runs") == 2 ]]
+    python3 "$here/test-gpu-probe.py" "$base/probe.py"
+    # A failed check must stop before project creation. Selecting CPU only
+    # after a failed card must drop old devices, groups and NVIDIA variables.
+    fail_probe=1
+    if (preflight_gpus <<< n) >"$base/aborted" 2>&1; then exit 1; fi
+    grep -q 'GPU check failed' "$base/aborted"
+    [[ ! -e $base/install && ! -e $base/state ]]
+    select_gpus() {
+        nodes=(); groups=(); nvidia=(); gpu_names=(); gpu_devices=()
+        if [[ ${2:-} == 'Test this GPU?' ]]; then gpu_names=(Test); gpu_devices=(GPU-abc1); fi
+    }
+    storage_overrides
+    preflight_gpus <<< $'y\nn\ny' >"$base/fallback" 2>&1
+    if grep -Eq 'NVIDIA|devices:|group_add:' <<<"$(write_override)"; then exit 1; fi
+    grep -q 'CPU only' "$base/fallback"
+    # The manager reuses the installed image and never downloads a diagnostic image.
+    fail_probe=0
+    check_installed_gpus <<< n >"$base/diagnostic" 2>&1
+    grep -Fq 'installed-image' <<<"$(tail -1 "$base/runs")"
+    if grep -Fq -- '--runtime=nvidia' <<<"$(tail -1 "$base/runs")"; then exit 1; fi
+)
 
 generate() (
     INSTALL_DIR="$base/$1"
@@ -125,6 +200,8 @@ for mode in ('local', 'external', 'auto', 'own'):
             assert env['APP_URL']==('http://localhost:3010' if mode=='local' else 'https://media.example.org')
     assert all(not svc.get('devices') for k,svc in services.items() if k!='lightrays')
     lr=services['lightrays']
+    assert lr['runtime']=='nvidia'
+    assert lr['environment']['NVIDIA_DRIVER_CAPABILITIES']=='compute,video,utility,graphics'
     assert {d['source'] for d in lr['devices']}=={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}
     assert lr['deploy']['resources']['reservations']['devices'][0]['device_ids']==['GPU-def2']
     assert services['frontend']['ports'][0]['host_ip']=='127.0.0.1'

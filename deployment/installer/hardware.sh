@@ -7,13 +7,29 @@ add_device() {
     if [[ $gid != 0 && " ${groups[*]} " != *" $gid "* ]]; then groups+=("$gid"); fi
 }
 
+check_nvidia_gaming() {
+    local render=$1 modeset=$2 libraries
+    if [[ -z $render ]]; then
+        info "Lightrays needs a DRM render node to offer this card for gaming. Check the nvidia_drm driver."
+    fi
+    if [[ -r $modeset && $(<"$modeset") != Y ]]; then
+        info "Gaming may fail. Check nvidia_drm.modeset=1 and the matching /dev/dri/renderD* node."
+    fi
+    # Older titles and launchers can require 32-bit OpenGL or Vulkan through Wine.
+    if libraries=$(ldconfig -p 2>/dev/null) &&
+        ! grep -Eq 'libGLX_nvidia\.so\.0 \(libc6\)|/i[3-6]86[^/]*/libGLX_nvidia\.so\.0' <<<"$libraries"; then
+        info "No 32-bit NVIDIA graphics library detected. Older games may need the matching 32-bit driver packages."
+    fi
+}
+
 # Query the host, not the web client. Match NVIDIA by PCI address so that
 # selecting one card never grants the others. Never pass an entire /dev tree.
 select_gpus() {
     local root=${1:-} pci address class vendor label render node id name bus runtime
+    local prompt=${2:-Let Streamarr use this GPU?}
     local -A uuids=() models=()
     local found=false
-    nodes=(); groups=(); nvidia=(); gpu_names=()
+    nodes=(); groups=(); nvidia=(); gpu_names=(); gpu_devices=()
     runtime=$(docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
     if command -v nvidia-smi >/dev/null; then
         while IFS=, read -r bus id name; do
@@ -48,17 +64,27 @@ select_gpus() {
             break
         done
         if [[ $label == NVIDIA ]]; then
-            if [[ -z ${uuids[$address]:-} || $runtime != *'"nvidia"'* ]]; then
-                info "Unavailable. Check the NVIDIA driver, Docker access and NVIDIA Container Toolkit."
+            if [[ -z ${uuids[$address]:-} ]]; then
+                info "Unavailable. The host driver must list this card in nvidia-smi. Check the driver and loaded kernel module."
                 continue
+            fi
+            if [[ $runtime != *'"nvidia"'* ]]; then
+                info "Docker reports no NVIDIA runtime. Check the NVIDIA Container Toolkit for Docker."
+                info "The container test will verify access if you select this card."
             fi
         elif [[ -z $render ]]; then
             info "Unavailable. The host driver has no accessible DRM render node."
             continue
         fi
-        if yes_no "Let Streamarr use this GPU?"; then
+        if yes_no "$prompt"; then
             gpu_names+=("$name ($address)")
-            if [[ $label == NVIDIA ]]; then nvidia+=("${uuids[$address]}"); fi
+            if [[ $label == NVIDIA ]]; then
+                if $GAMING; then check_nvidia_gaming "$render" "$root/sys/module/nvidia_drm/parameters/modeset"; fi
+                nvidia+=("${uuids[$address]}")
+                gpu_devices+=("${uuids[$address]}")
+            else
+                gpu_devices+=("/dev/dri/${render##*/}")
+            fi
             if [[ -n $render ]]; then add_device "$render"; fi
             if $GAMING; then
                 for node in "$pci"/drm/card*; do
@@ -68,5 +94,5 @@ select_gpus() {
         fi
     done
     if ! $found; then info "No Intel, AMD or NVIDIA display adapter detected."; fi
-    if ((${#gpu_names[@]} == 0)); then info "No GPU shared. CPU playback and conversion remain available."; fi
+    if ((${#gpu_names[@]} == 0)); then info "No GPU selected. CPU playback and conversion remain available."; fi
 }
