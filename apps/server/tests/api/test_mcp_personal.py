@@ -257,10 +257,11 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
 ):
     import base64
     import io
+    from unittest.mock import AsyncMock
 
     from PIL import Image
 
-    from streamarr.modules.gaming.services import session_updates
+    from streamarr.modules.gaming.services import lightrays, session_updates
     from streamarr.modules.gaming.services.game_input import GameInput
     from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 
@@ -280,18 +281,22 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         availability_status=AvailabilityStatus.AVAILABLE,
     )
     buffer = io.BytesIO()
-    Image.new("RGB", (16, 9)).save(buffer, "JPEG")
+    Image.effect_noise((5120, 1440), 50).save(buffer, "JPEG")
+    assert len(buffer.getvalue()) > 1024 * 1024
     jpeg = base64.b64encode(buffer.getvalue()).decode()
+    snapshot = AsyncMock(return_value=buffer.getvalue())
+    monkeypatch.setattr(lightrays, "snapshot_frame", snapshot)
     card = {
         "session_id": "mine",
         "media_id": str(game.guid),
         "devices": 1,
-        "preview": jpeg,
+        "preview": "thumbnail",
     }
 
     async def cards(owner, _db, previews):
         assert owner == str(test_superuser.guid)
-        return [card | {"preview": card["preview"] if previews else None}]
+        assert not previews
+        return [card]
 
     monkeypatch.setattr(session_updates, "session_cards", cards)
     command = {"session_id": "mine", "buttons": ["Up"]}
@@ -307,6 +312,7 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
         assert (
             await session.call_tool("game_snapshot", {"session_id": "other"})
         ).isError
+        snapshot.assert_not_awaited()
         assert (await session.call_tool("send_game_input", command)).isError
         image = await session.call_tool("game_snapshot", {"session_id": "mine"})
         assert not image.isError and len(image.content) == 1
@@ -315,11 +321,11 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
             image.content[0].mimeType == "image/jpeg" and image.content[0].data == jpeg
         )
         assert image.structuredContent is None
-        for invalid in [None, "bad!", "b29wcw=="]:
-            card["preview"] = invalid
-            assert (
-                await session.call_tool("game_snapshot", {"session_id": "mine"})
-            ).isError
+        snapshot.assert_awaited_once_with(str(test_superuser.guid), "mine")
+        snapshot.return_value = None
+        assert (
+            await session.call_tool("game_snapshot", {"session_id": "mine"})
+        ).isError
     async with assistant(test_superuser, "game_input") as session:
         tools = {t.name for t in (await session.list_tools()).tools}
         assert (
@@ -401,6 +407,59 @@ def test_game_input_is_one_bounded_controller_gesture(data):
 
     with pytest.raises(ValidationError):
         GameInput.model_validate(data)
+
+
+async def test_snapshot_is_owner_scoped_bounded_and_never_redirects(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+
+    from streamarr.modules.gaming.services import lightrays
+
+    sid = "1234567890abcdef"
+    host = SimpleNamespace(
+        url="https://runner.example", token=Mock(return_value="ticket")
+    )
+    resolve = AsyncMock(return_value=host)
+    monkeypatch.setattr(lightrays, "session_host", resolve)
+    monkeypatch.setattr(lightrays, "_SNAPSHOT_LIMIT", 65536)
+    assert await lightrays.snapshot_frame("owner", "../bad") is None
+    resolve.assert_not_called()
+    image = b"\xff\xd8\xff" + b"x" * 65531 + b"\xff\xd9"
+    response = httpx.Response(
+        200, headers={"content-type": "image/jpeg"}, content=image
+    )
+
+    def handle(request):
+        assert request.method == "GET"
+        assert str(request.url) == f"https://runner.example/api/snapshot/{sid}"
+        assert request.headers["Authorization"] == "Bearer ticket"
+        return response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        get_client = AsyncMock(return_value=client)
+        monkeypatch.setattr(lightrays, "get_pinned_async_client", get_client)
+        assert await lightrays.snapshot_frame("owner", sid) == image
+        resolve.assert_awaited_once_with(sid)
+        get_client.assert_awaited_once_with("runner.example", runner=True)
+        host.token.assert_called_once_with(
+            "owner", f"lightrays:snapshot:{sid}", minutes=1
+        )
+        for response in [
+            httpx.Response(307, headers={"location": "https://other.example/"}),
+            httpx.Response(403),
+            httpx.Response(200, headers={"content-type": "text/plain"}, content=image),
+            httpx.Response(200, headers={"content-type": "image/jpeg"}, content=b"bad"),
+            httpx.Response(
+                200, headers={"content-type": "image/jpeg"}, content=image[:-1]
+            ),
+            httpx.Response(
+                200, headers={"content-type": "image/jpeg"}, content=image + b"\xff\xd9"
+            ),
+        ]:
+            assert await lightrays.snapshot_frame("owner", sid) is None
+            assert response.is_closed
 
 
 async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypatch):

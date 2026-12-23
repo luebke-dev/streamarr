@@ -9,13 +9,42 @@ use axum::{
         ws::{Message, WebSocketUpgrade},
         Path, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(167);
+
+/// One full compositor frame on demand. Leave the card cache, encoder and
+/// activity timer alone. A disconnected request must not queue more work.
+pub(super) async fn handle_snapshot(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let session = state.owned_session(&headers, &id, "snapshot").await?;
+    let jpeg = tokio::task::spawn_blocking(move || {
+        let _slot = session
+            .snapshot
+            .try_lock()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        session
+            .stream
+            .snapshot_jpeg()
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        jpeg,
+    ))
+}
 
 // Share the latest JPEG between concurrent cards and notification snapshots.
 // Never touch the player, input, or inactivity lifecycle from a preview.

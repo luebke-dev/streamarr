@@ -51,7 +51,9 @@ Give your assistant **Activity** and **Games**. Add **Control** to switch from a
 3. Streamarr saves a paused video before switching. If the video is playing, approve the change on the target device. A group session stays open. Remote game launches skip automatic public broadcasts.
 4. Check `my_game_sessions` for the connected device count and the latest reported resolution. A `sent` response confirms delivery to the connection only.
 
-**Game images** and **Game input** are separate opt-in permissions. A snapshot uses the same game preview as Continue, which can be up to eight seconds old. It may show in-game chat or account details. Only request an image when you intend to share that frame with your assistant.
+**Game images** and **Game input** are separate opt-in permissions. Each call to `game_snapshot` captures the latest game frame at its original resolution, before stream scaling. For example, a 5120 × 1440 game returns a 5120 × 1440 JPEG even if the player receives a smaller video stream. The small previews on Continue remain separate.
+
+An image can include in-game chat or account details. Only request a frame you intend to share with your assistant. Your MCP client or model provider may resize large images or reject them. If a full frame is unavailable, the tool reports an error.
 
 To send a controller gesture, provide the active `session_id` from `my_game_sessions`. Streamarr sends it directly to the Lightrays host that runs your game. At least one player must be connected. Lightrays releases all controls after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
 

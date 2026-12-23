@@ -435,7 +435,11 @@ impl StreamSession {
     }
 
     pub fn preview(&self, width: u32) -> Option<Vec<u8>> {
-        preview_jpeg(&self.latest_frame()?, width)
+        frame_jpeg(&self.latest_frame()?, Some(width))
+    }
+
+    pub fn snapshot_jpeg(&self) -> Option<Vec<u8>> {
+        frame_jpeg(&self.latest_frame()?, None)
     }
 
     // ── WebRTC ──────────────────────────────────────────────────────────
@@ -1328,7 +1332,7 @@ mod tests {
     }
 }
 
-fn preview_jpeg(sample: &gst::Sample, width: u32) -> Option<Vec<u8>> {
+fn frame_jpeg(sample: &gst::Sample, preview_width: Option<u32>) -> Option<Vec<u8>> {
     let info = gstreamer_video::VideoInfo::from_caps(sample.caps()?).ok()?;
     // convert_sample expects system-memory caps. Map the buffer only for a requested JPEG.
     let mapped;
@@ -1342,19 +1346,36 @@ fn preview_jpeg(sample: &gst::Sample, width: u32) -> Option<Vec<u8>> {
     } else {
         sample
     };
-    let scale = (width as f64 / info.width() as f64)
-        .min(width as f64 * 9.0 / 16.0 / info.height() as f64)
-        .min(1.0);
-    let dimension = |n: u32| ((n as f64 * scale).round() as i32).max(2) & !1;
+    let (width, height, limit, timeout) = if let Some(width) = preview_width {
+        let scale = (width as f64 / info.width() as f64)
+            .min(width as f64 * 9.0 / 16.0 / info.height() as f64)
+            .min(1.0);
+        let dimension = |n: u32| ((n as f64 * scale).round() as i32).max(2) & !1;
+        (
+            dimension(info.width()),
+            dimension(info.height()),
+            256 * 1024,
+            1,
+        )
+    } else {
+        // Use the source caps before any per-peer codec or resolution limit.
+        (
+            info.width() as i32,
+            info.height() as i32,
+            12 * 1024 * 1024,
+            3,
+        )
+    };
     let caps = gst::Caps::builder("image/jpeg")
-        .field("width", dimension(info.width()))
-        .field("height", dimension(info.height()))
+        .field("width", width)
+        .field("height", height)
         .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
         .build();
     let jpeg =
-        gstreamer_video::convert_sample(sample, &caps, gst::ClockTime::from_seconds(1)).ok()?;
+        gstreamer_video::convert_sample(sample, &caps, gst::ClockTime::from_seconds(timeout))
+            .ok()?;
     let bytes = jpeg.buffer()?.map_readable().ok()?;
-    (bytes.len() <= 256 * 1024).then(|| bytes.to_vec())
+    (bytes.len() <= limit).then(|| bytes.to_vec())
 }
 
 #[test]
@@ -1371,20 +1392,26 @@ fn notification_preview_encodes_nv12_frame() {
 
 #[cfg(test)]
 fn check_preview_format(format: gstreamer_video::VideoFormat) {
-    let info = gstreamer_video::VideoInfo::builder(format, 1280, 360)
+    let info = gstreamer_video::VideoInfo::builder(format, 5120, 1440)
         .build()
         .unwrap();
     let sample = gst::Sample::builder()
         .caps(&info.to_caps().unwrap())
         .buffer(&gst::Buffer::from_slice(vec![64u8; info.size()]))
         .build();
-    let bytes = preview_jpeg(&sample, 384).unwrap();
-    assert!(bytes.starts_with(&[0xff, 0xd8]));
-    // JPEG start of frame contains the big-endian height followed by width.
-    let sof = bytes
-        .windows(9)
-        .find(|b| b.starts_with(&[0xff, 0xc0]))
-        .unwrap();
-    assert_eq!(u16::from_be_bytes([sof[5], sof[6]]), 108);
-    assert_eq!(u16::from_be_bytes([sof[7], sof[8]]), 384);
+    for (limit, width, height) in [
+        (Some(384), 384, 108),
+        (None, 5120, 1440),
+        (Some(640), 640, 180),
+    ] {
+        let bytes = frame_jpeg(&sample, limit).unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]));
+        // JPEG start of frame contains the big-endian height followed by width.
+        let sof = bytes
+            .windows(9)
+            .find(|b| b.starts_with(&[0xff, 0xc0]))
+            .unwrap();
+        assert_eq!(u16::from_be_bytes([sof[5], sof[6]]), height);
+        assert_eq!(u16::from_be_bytes([sof[7], sof[8]]), width);
+    }
 }

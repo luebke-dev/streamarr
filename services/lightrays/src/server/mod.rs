@@ -118,6 +118,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                     "/api/input/:session_id",
                     post(crate::stream::gesture::control),
                 )
+                .route("/api/snapshot/:session_id", get(preview::handle_snapshot))
                 .route("/api/relay/:session_id", post(sessions::handle_relay))
         } else {
             Router::new()

@@ -85,6 +85,34 @@ pub struct AppState {
     pub runtime: Option<Arc<dyn Runtime>>,
 }
 
+impl AppState {
+    /// Direct actions are tied to both an owner and one session. A general
+    /// administration token or a ticket for the preview websocket won't do.
+    pub(crate) async fn owned_session(
+        &self,
+        headers: &axum::http::HeaderMap,
+        id: &str,
+        action: &str,
+    ) -> Result<Arc<Session>, axum::http::StatusCode> {
+        use axum::http::StatusCode;
+        let principal =
+            super::auth::verify_bearer(headers, &self.config.jwt_secret, &self.config.jwt_audience)
+                .map_err(|(status, _)| status)?;
+        if self.config.jwt_secret.is_empty()
+            || !principal.has_scope(&format!("lightrays:{action}:{id}"))
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        self.sessions
+            .lock()
+            .await
+            .get(id)
+            .filter(|s| s.owner_sub == principal.subject)
+            .cloned()
+            .ok_or(StatusCode::NOT_FOUND)
+    }
+}
+
 type CachedPreview = (Instant, u32, Option<Vec<u8>>);
 
 pub struct Session {
@@ -111,6 +139,7 @@ pub struct Session {
     pub last_activity_at: Mutex<Instant>,
     pub peers: Mutex<Peers>,
     pub preview: Mutex<Option<CachedPreview>>,
+    pub snapshot: Mutex<()>,
     pub compositor_error: tokio::sync::watch::Receiver<bool>,
     pub had_first_connect: AtomicBool,
 }

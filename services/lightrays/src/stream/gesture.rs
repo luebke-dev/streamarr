@@ -1,6 +1,6 @@
 //! Short authenticated controller gestures on the root session's existing input route.
 use super::{dispatch, StreamSession};
-use crate::server::{auth, state::AppState};
+use crate::server::state::AppState;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -103,24 +103,7 @@ pub(crate) async fn control(
     headers: HeaderMap,
     Json(cmd): Json<Command>,
 ) -> Result<Json<Value>, StatusCode> {
-    let principal = auth::verify_bearer(
-        &headers,
-        &state.config.jwt_secret,
-        &state.config.jwt_audience,
-    )
-    .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    if state.config.jwt_secret.is_empty() || !principal.has_scope(&format!("lightrays:input:{id}"))
-    {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let session = state
-        .sessions
-        .lock()
-        .await
-        .get(&id)
-        .filter(|s| s.owner_sub == principal.subject)
-        .cloned()
-        .ok_or(StatusCode::NOT_FOUND)?;
+    let session = state.owned_session(&headers, &id, "input").await?;
     let events = cmd.events()?;
     let stream = &session.stream;
     let _slot = stream

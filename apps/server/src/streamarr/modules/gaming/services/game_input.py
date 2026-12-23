@@ -1,6 +1,5 @@
 """Send one bounded gesture to the existing owner-bound Lightrays session."""
 
-import re
 from typing import Annotated, Literal, get_args
 
 import httpx
@@ -77,17 +76,17 @@ class GameInput(BaseModel, extra="forbid"):
         }
 
     async def send(self, owner: str, session_id: str) -> bool:
-        if not re.fullmatch(r"[a-f0-9]{16}", session_id):
+        endpoint = await lightrays.session_endpoint(owner, session_id, "input")
+        if endpoint is None:
             return False
-        node = await lightrays.session_host(session_id)
-        token = node.token(owner, f"lightrays:input:{session_id}", minutes=1)
+        url, headers = endpoint
         # Replaying input after a timeout could repeat an in-game action.
         async with httpx.AsyncClient(
             timeout=3, trust_env=False, follow_redirects=False
         ) as client:
             response = await client.post(
-                f"{node.url}/api/input/{session_id}",
-                headers={"Authorization": f"Bearer {token}"},
+                url,
+                headers=headers,
                 json=self.wire(),
             )
             return (

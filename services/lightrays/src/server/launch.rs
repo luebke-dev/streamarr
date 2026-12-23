@@ -404,6 +404,7 @@ pub(super) async fn handle_launch(
         last_activity_at: Mutex::new(Instant::now()),
         peers: Default::default(),
         preview: Default::default(),
+        snapshot: Default::default(),
         compositor_error,
         had_first_connect: std::sync::atomic::AtomicBool::new(false),
     });

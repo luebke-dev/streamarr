@@ -4,9 +4,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
@@ -15,6 +17,7 @@ from jose import jwt
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import (
     CONNECT_ONLY_EXCEPTIONS,
+    get_pinned_async_client,
     host_key,
     request_with_resilience,
 )
@@ -107,6 +110,43 @@ async def session_host(session_id: str, record: dict | None = None) -> runners.H
     if ident == runners.PRIMARY:
         return runners.builtin()
     return await runners.by_id(ident)
+
+
+async def session_endpoint(
+    owner: str, session_id: str, action: Literal["snapshot", "input"]
+) -> tuple[str, dict[str, str]] | None:
+    """Address exactly one action on the host that owns this game."""
+    if not re.fullmatch(r"[a-f0-9]{16}", session_id):
+        return None
+    node = await session_host(session_id)
+    token = node.token(owner, f"lightrays:{action}:{session_id}", minutes=1)
+    return f"{node.url}/api/{action}/{session_id}", {"Authorization": f"Bearer {token}"}
+
+
+_SNAPSHOT_LIMIT = 12 * 1024 * 1024
+
+
+async def snapshot_frame(owner: str, session_id: str) -> bytes | None:
+    """Fetch one native JPEG. Never fall back to a cached notification image."""
+    endpoint = await session_endpoint(owner, session_id, "snapshot")
+    if endpoint is None:
+        return None
+    url, headers = endpoint
+    client = await get_pinned_async_client(host_key(url), runner=True)
+    async with client.stream(
+        "GET", url, headers=headers, timeout=5.0, follow_redirects=False
+    ) as response:
+        mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if response.status_code != 200 or mime != "image/jpeg":
+            return None
+        image = bytearray()
+        async for part in response.aiter_bytes(chunk_size=65536):
+            if len(image) + len(part) > _SNAPSHOT_LIMIT:
+                return None
+            image.extend(part)
+        if not image.startswith(b"\xff\xd8\xff") or not image.endswith(b"\xff\xd9"):
+            return None
+        return bytes(image)
 
 
 async def select_game_host() -> runners.Host:
