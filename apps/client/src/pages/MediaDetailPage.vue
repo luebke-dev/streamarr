@@ -418,6 +418,7 @@ export default {
     const { t } = useI18n()
 
     const mediaGuidRef = computed(() => String(route.params.guid || ''))
+    const playbackData = ref({})
     const {
       canDownload,
       allowed,
@@ -427,7 +428,7 @@ export default {
       busy: downloadBusy,
       start: startDownload,
       remove: removeDownload,
-    } = useOfflineDownload(mediaGuidRef)
+    } = useOfflineDownload(mediaGuidRef, { playbackData })
 
     const downloadLabel = computed(() => {
       if (downloadStatus.value === 'ready') return t('mediaDetail.downloadReady')
@@ -464,7 +465,6 @@ export default {
     const parentItem = ref(null) // Season item (for episodes)
     const showItem = ref(null) // Show item (for episodes/seasons)
     const files = ref([])
-    const playbackData=ref({})
     const playQuery=ref({})
     function returnToLibrary(){
       if(router.options.history.state.back?.split('?')[0]==='/search')router.back()

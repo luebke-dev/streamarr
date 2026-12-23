@@ -328,6 +328,7 @@ import { confirmPlayback } from 'src/services/mediaHandoff'
 import { preloadWindow, useDesktopContinuity } from 'src/composables/useDesktopContinuity'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
+import { getPlaybackResume } from 'src/services/userMediaService'
 import { localPlaybackUrl, localBookUrl } from 'src/services/nativeOffline'
 import { gameResolutionOptions } from 'src/utils/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
@@ -487,7 +488,8 @@ const showReportDialog = ref(false)
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
 const offlineObjectMediaGuid = ref('')
-const playingDownload = ref(false)
+const downloadKey = ref(null)
+const playingDownload = computed(() => Boolean(downloadKey.value))
 let bypassDownload = false
 let localOpening = false
 async function openDownload(response) {
@@ -503,7 +505,7 @@ async function openDownload(response) {
     return true
   }
   localOpening = true
-  playingDownload.value = true
+  downloadKey.value = response.offlineKey
   try {
     if (isDesktopApp()) {
       await nativePlayer.start(id, requestedStartPosition.value, null, response.offlineKey)
@@ -522,7 +524,7 @@ async function openDownload(response) {
       throw Error('Local playback failed')
     return true
   } catch {
-    playingDownload.value = false
+    downloadKey.value = null
     await nativePlayer.stop()
     return false
   } finally {
@@ -1245,7 +1247,8 @@ let switchingSurface = false
 function invalidateSurface() {
   recovery.cancel()
   nativeGeneration++
-  playingDownload.value = bypassDownload = false
+  downloadKey.value = null
+  bypassDownload = false
   cancelAdvance.value = false
   resetQuality()
   negotiatedOptions = null
@@ -1336,7 +1339,7 @@ watch(
       const id = uuid.value
       const position = nativePlayer.state.value.position || requestedStartPosition.value
       bypassDownload = true
-      playingDownload.value = false
+      downloadKey.value = null
       void nativePlayer.stop().then(() => {
         if (id !== uuid.value) return
         isStartingPlayback.value = false
@@ -1828,6 +1831,7 @@ watch(nativePlayer.state, (state, previous) => {
 // Viewing-progress (load resume, periodic updates, save on unload)
 const progress = useViewingProgress({
   uuid,
+  downloadKey,
   contentType,
   playlistId,
   playlistIndex,
@@ -2102,14 +2106,7 @@ watch(
       if (nativePlayer.state.value.active || desktopSession.value?.session_id) {
         // The native player knows its own position; asking it is the only way to report a
         // stop that is accurate to the second the user actually left.
-        nativePlayer.stop().then((report) => {
-          if (switchingToGame || !report || !(report.position ?? report.position_seconds)) return
-          updateProgress(
-            report.position ?? report.position_seconds,
-            nativePlayer.state.value.duration || videoDuration.value || duration.value,
-            { eventName: 'stop', uuid: oldId },
-          )
-        })
+        void stopNativeAndSave(oldId, switchingToGame)
       } else if (!switchingToGame && videoJsPlayer.value && duration.value > 0) {
         updateProgress(
           realPlayerTime(
@@ -2127,7 +2124,19 @@ watch(
   },
 )
 
-// Save progress and stop stream on page unload (handled by useViewingProgress composable above)
+// Capture the original item and grant before a route change clears the player.
+async function stopNativeAndSave(id, alreadySaved = false) {
+  const state = nativePlayer.state.value
+  const guid = state.itemGuid || id
+  const key = downloadKey.value
+  const seconds = state.duration || videoDuration.value || duration.value
+  const report = await nativePlayer.stop()
+  const position =
+    report?.position ?? report?.position_seconds ?? (key && state.loaded ? state.position : null)
+  if (!alreadySaved && position > 0) {
+    await updateProgress(position, seconds, { eventName: 'stop', uuid: guid, downloadKey: key })
+  }
+}
 
 async function checkContent() {
   if (!localOnly()) {
@@ -2141,8 +2150,16 @@ async function checkContent() {
   nativeSurfaceRequested.value = isAndroidApp()
   const item = offlineItem(uuid.value)
   if (item) {
-    contentInfo.value = await describeDownload(item)
-    requestedStartPosition.value = numericRouteQuery('t') || 0
+    const info = await describeDownload(item)
+    const start = numericRouteQuery('t')
+    const resume =
+      start === null && item.type !== 'book'
+        ? await getPlaybackResume(item.guid, item.type, { localOnly: true })
+        : null
+    if (playerDisposed || uuid.value !== item.guid || offlineItem(item.guid)?.key !== item.key)
+      return
+    contentInfo.value = info
+    requestedStartPosition.value = Math.max(0, start ?? resume?.progress_seconds ?? 0)
     const response = await tryOfflinePlayback().catch(() => null)
     if (response && (await openDownload(response))) return
   }
@@ -2237,14 +2254,7 @@ onUnmounted(() => {
   // the page without this leaves it drawing over whatever comes next — and its last position
   // is what the server should remember.
   if (nativePlayer.state.value.active || desktopSession.value?.session_id) {
-    nativePlayer.stop().then((report) => {
-      if (!report || !(report.position ?? report.position_seconds)) return
-      updateProgress(
-        report.position ?? report.position_seconds,
-        nativePlayer.state.value.duration || videoDuration.value,
-        { eventName: 'stop' },
-      )
-    })
+    void stopNativeAndSave(uuid.value)
   }
 
   // Stop streaming session and cleanup resources

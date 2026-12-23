@@ -84,6 +84,8 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- Downloaded movies and episodes resume at the saved position offline.
+  When you reconnect, a newer position from another device takes precedence.
 - Android devices with older WebViews send the complete sign-in form and other
   requests through the native HTTPS client.
 - Resuming a movie or episode in a browser starts at the saved position even

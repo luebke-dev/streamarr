@@ -36,6 +36,8 @@ On [Android](android.md), media controls can also show playback from another dev
 2. Keep the app connected until the copy is **Ready**. Open **Settings → My Devices**, expand this device and check **Offline sync** for progress or errors.
 3. For video, use the usual play button. The player prefers a ready local copy even when the network is available. Use the same server, account and device.
 
+Downloaded movies and episodes remember your position offline. Reopen the app with a connection to sync your progress. If you also watched on another device, the most recent viewing time decides where playback resumes.
+
 **Queued** means the request is waiting. **Downloading** shows transfer progress. For a **Failed** item, check the error, free space and connection before retrying. Check the expiry if an earlier copy no longer plays.
 
 ### Automatically download the next episode on Android

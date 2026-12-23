@@ -1,4 +1,6 @@
 import { api } from 'boot/axios'
+import { getPositionHistory } from './userMediaService'
+import { downloadPosition, offlineItem, offlineItems, rememberPosition } from './offlineLibrary'
 
 export async function getContinueWatching(params = {}) {
   const response = await api.get('/api/viewing-history/continue-watching', { params })
@@ -23,92 +25,82 @@ export async function reportPlaybackProblem(mediaUuid, payload) {
 }
 
 export async function getBookViewingHistory(mediaGuid) {
-  const { offlineItem, rememberBookPosition } = await import('./offlineLibrary')
-  const item = offlineItem(mediaGuid)
-  const local = item?.reading
-  try {
-    if (!navigator.onLine && local) return { items: [local] }
-    const { data } = await api.get('/api/viewing-history', {
-      params: { content_type: 'book', content_guid: mediaGuid },
+  const position = await getPositionHistory(mediaGuid, 'book')
+  return { items: position ? [position] : [] }
+}
+
+function positionPayload(item, position) {
+  const payload = {
+    content_type: item.type,
+    content_guid: item.guid,
+    progress_seconds: position.progress_seconds || 0,
+    duration_seconds: position.duration_seconds || 0,
+  }
+  if (item.type === 'book') {
+    payload.progress_percentage = position.progress_percentage
+    payload.extra_data = JSON.stringify({
+      cfi: position.reading_cfi,
+      marks: position.reading_marks || [],
     })
-    if (item && offlineItem(mediaGuid)?.key === item.key) {
-      const latest = offlineItem(mediaGuid)?.reading
-      if (latest?.pending && latest.pending !== local?.pending) return { items: [latest] }
-      const remote = data.items?.[0]
-      if (
-        local &&
-        (!remote || Date.parse(local.last_watched_at) > Date.parse(remote.last_watched_at))
-      )
-        return { items: [local] }
-      if (remote?.reading_cfi)
-        rememberBookPosition(mediaGuid, {
-          reading_cfi: remote.reading_cfi,
-          reading_marks: remote.reading_marks,
-          progress_percentage: remote.progress_percentage,
-          last_watched_at: remote.last_watched_at,
-        })
-    }
-    return data
-  } catch (error) {
-    if (local && !error.response && offlineItem(mediaGuid)?.key === item.key)
-      return { items: [local] }
-    throw error
   }
+  return payload
 }
 
-function readingPayload(guid, reading) {
-  return {
-    content_type: 'book',
-    content_guid: guid,
-    progress_seconds: 0,
-    duration_seconds: 0,
-    progress_percentage: reading.progress_percentage,
-    extra_data: JSON.stringify({ cfi: reading.reading_cfi, marks: reading.reading_marks || [] }),
-  }
-}
-
-async function uploadReading(library, item, signal) {
-  const { guid, reading, key } = item
+async function uploadPosition(item, signal) {
+  const { guid, key } = item
+  const position = downloadPosition(item)
   const current = () => {
-    const copy = library.offlineItem(guid)
-    return copy?.key === key && copy.reading?.pending === reading.pending
+    const copy = offlineItem(guid)
+    return copy?.key === key && downloadPosition(copy)?.pending === position.pending
   }
-  if (!current() || signal?.aborted) return
-  const { data } = await api.post('/api/viewing-history', readingPayload(guid, reading), { signal })
-  if (current()) {
-    const saved = { ...reading, last_watched_at: data?.last_watched_at || reading.last_watched_at }
+  if (!position?.pending || !current() || signal?.aborted) return
+  const { data } = await api.post('/api/viewing-history', positionPayload(item, position), {
+    signal,
+  })
+  if (!signal?.aborted && current()) {
+    const saved = {
+      ...position,
+      last_watched_at: data?.last_watched_at || position.last_watched_at,
+    }
     delete saved.pending
-    library.rememberBookPosition(guid, saved)
+    rememberPosition(guid, key, saved)
   }
   return data
 }
 
-export async function syncBookPositions(signal) {
-  const library = await import('./offlineLibrary')
-  for (const item of library.offlineItems()) {
+export async function syncOfflinePositions(signal) {
+  let failure
+  for (const item of offlineItems()) {
     if (signal.aborted) return
-    if (!item.reading?.pending) continue
-    // Reuse the reader's server/local timestamp comparison before retrying.
-    const { items } = await getBookViewingHistory(item.guid)
-    if (items?.[0]?.pending === item.reading.pending) await uploadReading(library, item, signal)
+    const position = downloadPosition(item)
+    if (!position?.pending) continue
+    try {
+      const latest = await getPositionHistory(item.guid, item.type, { signal, syncing: true })
+      if (latest?.pending === position.pending) await uploadPosition(item, signal)
+    } catch (error) {
+      if (!error.response) throw error
+      // A revoked title must not prevent syncing the rest of the library.
+      failure = error
+    }
   }
+  if (failure) throw failure
 }
 
 export async function saveViewingHistory(payload) {
   if (payload.content_type === 'book' && payload.extra_data) {
-    const library = await import('./offlineLibrary')
     const guid = payload.content_guid
-    if (library.offlineItem(guid)?.type === 'book') {
+    const item = offlineItem(guid)
+    if (item?.type === 'book') {
       const { cfi, marks } = JSON.parse(payload.extra_data)
-      library.rememberBookPosition(guid, {
+      rememberPosition(guid, item.key, {
         reading_cfi: cfi,
-        reading_marks: marks,
+        reading_marks: marks || [],
         progress_percentage: payload.progress_percentage,
         last_watched_at: new Date().toISOString(),
         pending: crypto.randomUUID(),
       })
       if (!navigator.onLine) return
-      return uploadReading(library, library.offlineItem(guid))
+      return uploadPosition(offlineItem(guid))
     }
   }
   const response = await api.post('/api/viewing-history', payload)

@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { realPlayerTime } from 'src/composables/playbackPosition'
 import { api } from 'boot/axios'
 import { getPlaybackResume } from 'src/services/userMediaService'
+import { offlineItem, rememberVideoProgress } from 'src/services/offlineLibrary'
 import { useInterval } from 'src/composables/useInterval'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
 
@@ -31,6 +32,7 @@ import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
  */
 export function useViewingProgress({
   uuid,
+  downloadKey,
   contentType,
   playlistId,
   playlistIndex,
@@ -45,6 +47,7 @@ export function useViewingProgress({
   transcodeStartPosition,
 }) {
   const lastPosition = ref(0)
+  let downloadReport = 0
 
   function realPosition() {
     return realPlayerTime(videoJsPlayer.value, transcodeStartPosition, videoDuration.value)
@@ -76,7 +79,20 @@ export function useViewingProgress({
 
   async function reportPlaystate(eventName, currentTime = 0, videoDur = null, options = {}) {
     const mediaGuid = options.uuid || uuid.value
-    if (!authStore.user || !mediaGuid) return false
+    const key = options.downloadKey === undefined ? downloadKey?.value : options.downloadKey
+    if (!mediaGuid || (key && offlineItem(mediaGuid)?.key !== key)) return false
+    const revision = key ? ++downloadReport : null
+    const remember = (pending = false) => {
+      if (revision !== downloadReport) return false
+      try {
+        return rememberVideoProgress(mediaGuid, key, currentTime, videoDur, pending)
+      } catch {
+        return false
+      }
+    }
+    if (key && (!navigator.onLine || authStore.serverUnavailable || !authStore.user))
+      return remember(true)
+    if (!authStore.user) return false
     const endpoint =
       eventName === 'start'
         ? 'playing'
@@ -88,8 +104,10 @@ export function useViewingProgress({
         `/api/viewing-history/${mediaGuid}/${endpoint}`,
         playbackPayload(currentTime, videoDur, options),
       )
+      if (key) remember()
       return true
-    } catch {
+    } catch (error) {
+      if (key && (!error.response || error.response.status >= 500)) return remember(true)
       return false
     }
   }
@@ -110,10 +128,11 @@ export function useViewingProgress({
   }
 
   async function updateProgress(currentTime, videoDur, options = {}) {
-    if (!authStore.user || !(options.uuid || uuid.value) || !videoDur) return false
+    if (!videoDur) return false
     return reportPlaystate(options.eventName || 'progress', currentTime, videoDur, {
       isPaused: Boolean(options.isPaused),
       uuid: options.uuid,
+      downloadKey: options.downloadKey,
     })
   }
 

@@ -12,7 +12,13 @@
 
 import { ref, watch, onScopeDispose } from 'vue'
 
-import { offlineScope, offlineItem, rememberDownload, forgetDownload, checkDownloads } from 'src/services/offlineLibrary'
+import {
+  offlineScope,
+  offlineItem,
+  rememberDownload,
+  forgetDownload,
+  checkDownloads,
+} from 'src/services/offlineLibrary'
 import { useOfflineStore } from 'src/stores/offline'
 import {
   canDownloadNatively,
@@ -31,7 +37,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * @param {import('vue').Ref<string>|string} mediaGuidRef
- * @param {object} [options] test seams: attempt count and delay
+ * @param {object} [options] Current playback data and optional retry limits.
  */
 export function useOfflineDownload(mediaGuidRef, options = {}) {
   const attempts = options.attempts ?? READY_ATTEMPTS
@@ -120,7 +126,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       if (request !== revision || scope !== offlineScope()) return
       if (options.wifiOnly) {
         const key = offlineItem(guid())?.key
-        if (key && await localPlaybackUrl(key)) {
+        if (key && (await localPlaybackUrl(key))) {
           if (request === revision) status.value = 'ready'
           return
         }
@@ -145,7 +151,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       }
 
       if (scope !== offlineScope()) return
-      const key = rememberDownload(guid(), item, options.wifiOnly)
+      const key = rememberDownload(guid(), item, options.wifiOnly, options.playbackData?.value)
       // Events first: the plugin can report progress before `download()` resolves.
       unsubscribe?.()
       unsubscribe = onNativeDownloadEvent((eventName, payload) => {
@@ -179,7 +185,11 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       await report({ status: 'downloading', progress: 0 })
       if (request !== revision) return
       if (scope !== offlineScope()) return
-      await startNativeDownload({ mediaGuid: key, url: item.download_url, ...(options.wifiOnly ? { wifiOnly: true, limitGB: options.limitGB } : {}) })
+      await startNativeDownload({
+        mediaGuid: key,
+        url: item.download_url,
+        ...(options.wifiOnly ? { wifiOnly: true, limitGB: options.limitGB } : {}),
+      })
     } catch (failure) {
       if (request !== revision) return
       status.value = 'failed'

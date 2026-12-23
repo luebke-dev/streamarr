@@ -1,6 +1,7 @@
 import { api } from 'boot/axios'
 import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { metadataPolicy } from 'src/composables/useUnifiedMedia'
+import { downloadPosition, offlineItem, rememberPosition } from './offlineLibrary'
 
 // --- Persons ---
 export async function getPerson(guid, { autoImport = true } = {}) {
@@ -44,18 +45,71 @@ export async function getViewingHistory(params, signal) {
   return response.data
 }
 
+// Persist only resume fields, never metadata, URLs or access tokens from a history response.
+function savedPosition(row, type) {
+  const { last_watched_at, progress_percentage } = row
+  const position = { last_watched_at, progress_percentage }
+  if (type === 'book') {
+    if (!row.reading_cfi) return
+    return { ...position, reading_cfi: row.reading_cfi, reading_marks: row.reading_marks }
+  }
+  const { progress_seconds, duration_seconds, is_completed } = row
+  return { ...position, progress_seconds, duration_seconds, is_completed }
+}
+
+export async function getPositionHistory(guid, contentType, { localOnly, signal, syncing } = {}) {
+  const item = offlineItem(guid)
+  const key = item && (!contentType || item.type === contentType) ? item.key : null
+  const local = key && downloadPosition(item)
+  if (localOnly || (!navigator.onLine && key && !syncing)) return local || null
+  const current = () => {
+    const copy = offlineItem(guid)
+    return key && copy?.key === key ? copy : null
+  }
+  let result
+  try {
+    result = await getViewingHistory(
+      { content_guid: guid, content_type: contentType, per_page: 1 },
+      signal,
+    )
+  } catch (error) {
+    const cached = current()
+    if (!syncing && !signal?.aborted && cached && (!error.response || error.response.status >= 500))
+      return downloadPosition(cached) ?? null
+    throw error
+  }
+  const row = result.items?.[0]
+  if (signal?.aborted || (row?.media_item?.guid && row.media_item.guid !== guid)) return null
+  if (!key) return row ?? null
+  const copy = current()
+  if (!copy) return null
+  const latest = downloadPosition(copy)
+  if (latest?.pending && latest.pending !== local?.pending) return latest
+  if (
+    local &&
+    ((!row && local.pending) ||
+      Date.parse(local.last_watched_at) > Date.parse(row?.last_watched_at))
+  )
+    return local
+  const position = row && savedPosition(row, copy.type)
+  if (!row || position) {
+    try {
+      rememberPosition(guid, key, position)
+    } catch {
+      // Local storage may be full. The server position is still usable.
+    }
+  }
+  return row ?? null
+}
+
 // The main player and game companion use the same end-of-video rule.
-export async function getPlaybackResume(guid, contentType) {
-  const { items } = await getViewingHistory({
-    content_guid: guid,
-    content_type: contentType,
-    per_page: 1,
-  })
-  const row = items?.[0]
-  if (!row || (row.media_item?.guid && row.media_item.guid !== guid)) return null
+export async function getPlaybackResume(guid, contentType, options) {
+  const row = await getPositionHistory(guid, contentType, options)
+  if (!row) return null
   const seconds = Number(row.progress_seconds || 0)
   const duration = Number(row.duration_seconds || 0)
-  const nearEnd = duration > 0 && (seconds >= duration - 10 || row.progress_percentage >= 95)
+  const percentage = row.progress_percentage ?? (seconds / duration) * 100
+  const nearEnd = duration > 0 && (seconds >= duration - 10 || percentage >= 95)
   return { ...row, progress_seconds: row.is_completed || nearEnd ? 0 : seconds }
 }
 

@@ -93,14 +93,39 @@ export async function checkDownloads() {
   return allowed
 }
 
-export function rememberDownload(guid, item, automatic = false) {
+const isVideo = (type) => type === 'episode' || type === 'movie'
+
+function videoPosition(seconds, duration, watchedAt, isCompleted = false) {
+  return {
+    progress_seconds: Math.max(0, Math.floor(Number(seconds) || 0)),
+    duration_seconds: Math.max(0, Math.floor(Number(duration) || 0)),
+    last_watched_at: watchedAt,
+    is_completed: isCompleted,
+  }
+}
+
+export function rememberDownload(guid, item, automatic = false, userData) {
   const scope = offlineScope()
   const data = scope && read(scope)
   if (!data?.allowed) throw new Error('Offline-Downloads nicht erlaubt.')
   const items = data.items || {}
   // Never persist signed URLs, request headers or filesystem paths.
+  const previous = items[guid]?.fileGuid === item.file_guid ? items[guid] : null
   const key = items[guid]?.key || crypto.randomUUID()
   const type = playbackTypeFor(item.media_type, 'episode')
+  let playback = previous?.playback
+  if (
+    isVideo(type) &&
+    userData?.media_item_guid === guid &&
+    (!playback || Date.parse(userData.last_played_at) > Date.parse(playback.last_watched_at))
+  ) {
+    playback = videoPosition(
+      userData.playback_position_seconds,
+      userData.duration_seconds || item.duration,
+      userData.last_played_at,
+      userData.is_played,
+    )
+  }
   items[guid] = {
     key,
     guid,
@@ -110,8 +135,9 @@ export function rememberDownload(guid, item, automatic = false) {
     duration: item.duration,
     expires: item.expires_at,
     type,
+    ...(isVideo(type) && { playback }),
     ...(type === 'book' && {
-      reading: items[guid]?.fileGuid === item.file_guid ? items[guid]?.reading : undefined,
+      reading: previous?.reading,
       format: item.file_name?.split('.').pop().toLowerCase(),
     }),
   }
@@ -187,11 +213,27 @@ export async function pinOfflineArtwork(signal) {
 }
 
 
-export function rememberBookPosition(guid, reading) {
+export function downloadPosition(item) {
+  return item?.type === 'book' ? item.reading : item?.playback
+}
+
+export function rememberPosition(guid, key, position) {
   const scope = offlineScope()
   const item = offlineItem(guid)
-  if (!scope || item?.type !== 'book') return
+  if (!scope || !key || item?.key !== key || !(item.type === 'book' || isVideo(item.type)))
+    return false
   const data = read(scope)
-  data.items[guid].reading = reading
+  data.items[guid][item.type === 'book' ? 'reading' : 'playback'] = position
   localStorage.setItem(scope, JSON.stringify(data))
+  return true
+}
+
+export function rememberVideoProgress(guid, key, seconds, duration, pending = false) {
+  if (
+    !key || !Number.isFinite(seconds) || seconds < 0 ||
+    !Number.isFinite(duration) || duration <= 0 || !isVideo(offlineItem(guid)?.type)
+  ) return false
+  const position = videoPosition(seconds, duration, new Date().toISOString())
+  if (pending) position.pending = crypto.randomUUID()
+  return rememberPosition(guid, key, position)
 }
