@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
+import logging
 import socket
 import struct
+from collections.abc import Iterator
+from time import monotonic
 from typing import Literal
 from urllib.parse import urlsplit
 
 from streamarr.modules.devices.casting.models import CastDiscoveryTarget
+
+logger = logging.getLogger(__name__)
+
+
+def _multicast_replies(
+    message: bytes, destination: tuple[str, int], timeout: float, *, ttl: int = 1
+) -> Iterator[tuple[bytes, tuple[str, int]]]:
+    """Collect replies within one deadline even on a busy network."""
+    deadline = monotonic() + timeout
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+            sock.settimeout(timeout)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, ttl)
+            sock.sendto(message, destination)
+            while (remaining := deadline - monotonic()) > 0:
+                sock.settimeout(remaining)
+                yield sock.recvfrom(9000)
+    except TimeoutError:
+        return
+    except OSError as exc:
+        # Multicast is optional. Keep manual targets, other protocols and active sessions.
+        logger.debug("Cast discovery unavailable on UDP port %d (errno %s)", destination[1], exc.errno)
 
 
 def _parse_ssdp_response(raw_response: bytes) -> dict[str, str]:
@@ -38,40 +63,31 @@ def _discover_dlna_targets(timeout_seconds: float = 1.0) -> list[CastDiscoveryTa
     ).encode("ascii")
     targets: list[CastDiscoveryTarget] = []
     seen: set[str] = set()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
-        sock.settimeout(timeout_seconds)
-        sock.sendto(message, ("239.255.255.250", 1900))
-        while True:
-            try:
-                raw_response, address = sock.recvfrom(8192)
-            except TimeoutError:
-                break
-            except OSError:
-                break
-            headers = _parse_ssdp_response(raw_response)
-            location = headers.get("location")
-            usn = headers.get("usn") or headers.get("usn".upper())
-            target_key = usn or location or address[0]
-            if not target_key or target_key in seen:
-                continue
-            seen.add(target_key)
-            parsed_location = urlsplit(location or "")
-            host = parsed_location.hostname or address[0]
-            port = parsed_location.port
-            server_name = headers.get("server") or headers.get("st") or "DLNA Renderer"
-            targets.append(
-                CastDiscoveryTarget(
-                    id=f"dlna:{target_key}",
-                    name=server_name,
-                    protocol="dlna",
-                    host=host,
-                    port=port,
-                    supports_remote_control=False,
-                    enabled=True,
-                    discovered=True,
-                    discovery_source="ssdp",
-                )
+    for raw_response, address in _multicast_replies(message, ("239.255.255.250", 1900), timeout_seconds):
+        headers = _parse_ssdp_response(raw_response)
+        location = headers.get("location")
+        usn = headers.get("usn")
+        target_key = usn or location or address[0]
+        if not target_key or target_key in seen:
+            continue
+        seen.add(target_key)
+        parsed_location = urlsplit(location or "")
+        host = parsed_location.hostname or address[0]
+        port = parsed_location.port
+        server_name = headers.get("server") or headers.get("st") or "DLNA Renderer"
+        targets.append(
+            CastDiscoveryTarget(
+                id=f"dlna:{target_key}",
+                name=server_name,
+                protocol="dlna",
+                host=host,
+                port=port,
+                supports_remote_control=False,
+                enabled=True,
+                discovered=True,
+                discovery_source="ssdp",
             )
+        )
     return targets
 
 
@@ -180,18 +196,8 @@ def _discover_mdns_service_targets(
 ) -> list[CastDiscoveryTarget]:
     query = _build_mdns_query(service_name)
     records: list[dict] = []
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
-        sock.settimeout(timeout_seconds)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        sock.sendto(query, ("224.0.0.251", 5353))
-        while True:
-            try:
-                raw_response, _ = sock.recvfrom(9000)
-            except TimeoutError:
-                break
-            except OSError:
-                break
-            records.extend(_parse_mdns_response(raw_response))
+    for raw_response, _ in _multicast_replies(query, ("224.0.0.251", 5353), timeout_seconds, ttl=2):
+        records.extend(_parse_mdns_response(raw_response))
 
     ptr_names = {
         str(record["value"])

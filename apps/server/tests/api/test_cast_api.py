@@ -1,7 +1,7 @@
 """Tests for cast target registry endpoints (/api/cast/*)."""
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -9,6 +9,7 @@ from sqlalchemy import select
 from streamarr.runtime.models import ActivityLog
 from streamarr.modules.devices.casting import airplay as cast_airplay
 from streamarr.modules.devices.casting import chromecast as cast_chromecast
+from streamarr.modules.devices.casting import discovery
 from streamarr.modules.devices.casting import dlna as cast_dlna
 from streamarr.infrastructure.messaging.websocket import RemoteControlError
 
@@ -187,9 +188,15 @@ class TestCastTargets:
         )
         monkeypatch.setattr(cast_api, "get_websocket_manager", lambda: manager)
 
-        resp = await client.get("/api/cast/discover", headers=user_headers)
+        # A container without a multicast route must still list its own clients.
+        network = MagicMock()
+        sender = network.socket.return_value.__enter__.return_value.sendto
+        sender.side_effect = OSError("Network is unreachable")
+        monkeypatch.setattr(discovery, "socket", network)
+        resp = await client.get("/api/cast/discover?native=true", headers=user_headers)
 
         assert resp.status_code == 200
+        assert sender.call_count == 3
         ids = {item["id"] for item in resp.json()["items"]}
         assert "streamarr:user-device" in ids
         assert "streamarr:admin-device" not in ids
@@ -228,23 +235,16 @@ class TestCastTargets:
     async def test_native_discovery_includes_ssdp_dlna_targets(
         self, client: AsyncClient, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import cast as cast_api
-
-        monkeypatch.setattr(
-            cast_api,
-            "_discover_dlna_targets",
-            lambda timeout_seconds=1.0: [
-                cast_api.CastDiscoveryTarget(
-                    id="dlna:uuid:renderer-1",
-                    name="Living Room Renderer",
-                    protocol="dlna",
-                    host="192.0.2.30",
-                    port=1400,
-                    discovered=True,
-                    discovery_source="ssdp",
-                )
-            ],
+        network = MagicMock()
+        sock = network.socket.return_value.__enter__.return_value
+        sock.sendto.side_effect = [None, OSError("mDNS unavailable"), OSError("mDNS unavailable")]
+        reply = (
+            b"HTTP/1.1 200 OK\r\nUSN: uuid:renderer-1\r\nSERVER: Living Room Renderer\r\n"
+            b"LOCATION: http://192.0.2.30:1400/device.xml\r\n\r\n",
+            ("192.0.2.30", 1900),
         )
+        sock.recvfrom.side_effect = [reply, reply, TimeoutError()]
+        monkeypatch.setattr(discovery, "socket", network)
 
         resp = await client.get("/api/cast/discover?native=true", headers=user_headers)
 
