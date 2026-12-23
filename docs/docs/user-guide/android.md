@@ -32,8 +32,8 @@ Android requires HTTPS and a certificate trusted by the system. The app rejects 
 
 Play a movie or episode, then open the Android notification shade. Use the system media card to pause, resume or seek. Previous and next episode actions depend on the queue.
 
-!!! note "Music in current development builds"
-    Start a track and leave the app. The media card shows its title, artist, artwork when available and playback position. You can pause, resume, seek or change tracks from the notification shade or lock screen. Audiobook chapters use the same controls. This requires an updated APK, even if your server is already up to date.
+!!! note "Music and audiobooks"
+    Start a track and leave the app. The media card shows its title, artist, playback position and available artwork. You can pause, resume, seek or change tracks from the notification shade or lock screen. Audiobook chapters use the same controls. If you have updated the server, update the Android app as well.
 
 When a local session ends, [remote controls](devices.md#remote-control) can reappear for playback on your other signed-in devices. Game sessions have separate notifications. Session updates register at sign-in. If the phone is missing updates, check Android's notification permission, background restrictions and connectivity to the server. Administrators can check the [push configuration](../developer-guide/android-push.md).
 
