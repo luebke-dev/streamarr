@@ -160,6 +160,11 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
             detail="Playlist not found. Transcoding may not have started yet.",
         )
 
+    # Lightrays builds an EVENT playlist from the requested playback position.
+    # Until FFmpeg writes ENDLIST, players can otherwise jump to the live edge.
+    event = "#EXT-X-PLAYLIST-TYPE:EVENT\n"
+    if event in content and "#EXT-X-START:" not in content:
+        content = content.replace(event, event + "#EXT-X-START:TIME-OFFSET=0\n", 1)
 
     return Response(
         content=content,

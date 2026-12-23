@@ -257,6 +257,7 @@ async def test_job(api, owner, node_id, expected_gpu="auto"):
     playlist = check(
         await api.get(f"stream/{sid}/playlist.m3u8", headers=playback)
     ).text
+    assert playlist.splitlines().count("#EXT-X-START:TIME-OFFSET=0") == 1
     segment = next(s for s in playlist.splitlines() if s.endswith(".ts"))
     blob = check(await api.get(f"stream/{sid}/{segment}", headers=playback))
     assert (

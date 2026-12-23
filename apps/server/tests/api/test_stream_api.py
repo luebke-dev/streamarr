@@ -71,6 +71,34 @@ def hls(tmp_path, monkeypatch):
 
 
 class TestGetPlaylist:
+    @pytest.mark.parametrize(
+        ("tags", "expected"),
+        [
+            ("#EXT-X-PLAYLIST-TYPE:EVENT\n", "#EXT-X-START:TIME-OFFSET=0"),
+            ("#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=3\n", None),
+            ("#EXT-X-PLAYLIST-TYPE:VOD\n", None),
+            ("", None),
+        ],
+    )
+    async def test_on_demand_start(self, client: AsyncClient, hls, tmp_path, tags, expected):
+        hls(7)
+        path = tmp_path / "test-session.m3u8"
+        manifest = path.read_text().replace("#EXTM3U\n", "#EXTM3U\n" + tags)
+        path.write_text(manifest)
+        service, _ = _mock_token_service(session_id="test-session")
+        with patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=service):
+            response = await client.get(
+                "/api/stream/test-session/playlist.m3u8",
+                headers={"Authorization": "Bearer valid-token"},
+            )
+        assert response.status_code == 200
+        if expected:
+            assert response.text.index(expected) < response.text.index("#EXTINF:")
+            assert response.text.replace(expected + "\n", "") == manifest
+        else:
+            assert response.text == manifest
+        assert path.read_text() == manifest
+
     async def test_no_token(self, client: AsyncClient):
         resp = await client.get("/api/stream/test-session/playlist.m3u8")
         assert resp.status_code == 401
