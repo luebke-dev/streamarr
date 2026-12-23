@@ -18,7 +18,9 @@ In [search](search.md), enter a title or author and select **Books** to see only
 
 ### Audiobooks
 
-Find audiobooks alongside ebooks in **Books**. Open the audiobook and start playback. Its audio files become an ordered queue in the [audio player](music.md#the-audio-player). A single M4B file appears as one track. If chapters play out of order, ask the server administrator to [check the audio filenames](../administration/libraries.md#books-and-audiobooks).
+Open an audiobook in **Books** and select **Listen**. Its files play in order in the [audio player](music.md#the-audio-player). A single M4B file appears as one track. When you return on another device, playback resumes in the saved track.
+
+If chapters play out of order, ask the server administrator to [check the audio filenames](../administration/libraries.md#books-and-audiobooks).
 
 ### Metadata
 

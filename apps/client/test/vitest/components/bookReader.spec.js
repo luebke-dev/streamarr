@@ -31,16 +31,16 @@ it('opens the extensionless streaming endpoint as an EPUB archive', async () => 
   }
 })
 
-it.each(['move', 'restore', 'slow index'])(
+it.each(['move', 'restore', 'slow index', 'reflow', 'previous page'])(
   'restores a CFI and only writes on close after navigation (%s)',
   async (mode) => {
-    const { getBookViewingHistory, saveViewingHistory } = await import(
-      'src/services/mediaComponentsService'
-    )
+    const { getBookViewingHistory, saveViewingHistory } =
+      await import('src/services/mediaComponentsService')
     saveViewingHistory.mockClear()
     getBookViewingHistory.mockResolvedValue({ items: [{ reading_cfi: 'epubcfi(/6/2)' }] })
     const display = vi.fn()
     const fontSize = vi.fn()
+    const percentageFromCfi = vi.fn(() => 0.3421)
     const listeners = {}
     const index = Promise.withResolvers()
     epub.mockReturnValue({
@@ -56,9 +56,10 @@ it.each(['move', 'restore', 'slow index'])(
       },
       locations: {
         generate: () => (mode === 'slow index' ? index.promise : undefined),
-        percentageFromCfi: () => 0.3421,
+        percentageFromCfi,
       },
       renderTo: () => ({
+        epubcfi: { compare: (a, b) => a.localeCompare(b) },
         on: (event, fn) => {
           listeners[event] = fn
         },
@@ -72,10 +73,22 @@ it.each(['move', 'restore', 'slow index'])(
       global: { mocks: { $t: (key) => key }, stubs: { QBtn: true, QLinearProgress: true } },
     })
     await vi.waitFor(() => expect(display).toHaveBeenCalledWith('epubcfi(/6/2)'))
-    listeners.relocated({ start: { cfi: 'epubcfi(/6/2)' } })
-    if (mode === 'restore') {
+    listeners.relocated({
+      start: { cfi: mode === 'reflow' ? 'epubcfi(/6/1)' : 'epubcfi(/6/2)' },
+      end: { cfi: 'epubcfi(/6/4)' },
+    })
+    if (mode === 'restore' || mode === 'reflow') {
+      expect(percentageFromCfi).toHaveBeenLastCalledWith('epubcfi(/6/2)')
       wrapper.unmount()
       expect(saveViewingHistory).not.toHaveBeenCalled()
+      return
+    }
+    if (mode === 'previous page') {
+      listeners.relocated({ start: { cfi: 'epubcfi(/6/1)' }, end: { cfi: 'epubcfi(/6/2)' } })
+      wrapper.unmount()
+      expect(saveViewingHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ extra_data: '{"cfi":"epubcfi(/6/1)"}' }),
+      )
       return
     }
     await wrapper.get('select').setValue('1')
@@ -83,7 +96,7 @@ it.each(['move', 'restore', 'slow index'])(
     await wrapper.get('[aria-label="bookReader.appearance"]').trigger('click')
     await wrapper.get('[aria-label="bookReader.larger"]').trigger('click')
     expect(fontSize).toHaveBeenCalledWith('125%')
-    listeners.relocated({ start: { cfi: 'epubcfi(/6/6)' } })
+    listeners.relocated({ start: { cfi: 'epubcfi(/6/6)' }, end: { cfi: 'epubcfi(/6/8)' } })
     if (mode === 'slow index') {
       await vi.waitFor(() => expect(saveViewingHistory).toHaveBeenCalledOnce(), { timeout: 2000 })
       index.resolve()

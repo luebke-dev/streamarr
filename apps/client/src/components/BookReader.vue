@@ -354,6 +354,20 @@ function saveProgress(percentage, cfi, marksChanged = false) {
   }, 750)
 }
 
+function readingAnchor(start, end) {
+  // Reflow changes page boundaries. Keep the exact passage while it's still on screen.
+  if (!end || !lastPosition?.startsWith('epubcfi(') || start === lastPosition) return start
+  try {
+    const cfi = rendition.epubcfi
+    if (cfi.compare(start, lastPosition) <= 0 && cfi.compare(lastPosition, end) < 0) {
+      return lastPosition
+    }
+  } catch {
+    // A replacement edition can invalidate a saved location.
+  }
+  return start
+}
+
 async function initEpub() {
   if (props.format !== 'epub' || !epubContainer.value) return
 
@@ -385,9 +399,9 @@ async function initEpub() {
       a: { color: '#64b5f6 !important' },
     })
 
-    rendition.on('relocated', ({ start }) => {
+    rendition.on('relocated', ({ start, end }) => {
       if (disposed || !start?.cfi) return
-      position.value = start.cfi
+      position.value = readingAnchor(start.cfi, end?.cfi)
       if (indexed) updateProgress()
       else saveProgress(progressPct.value, position.value)
     })

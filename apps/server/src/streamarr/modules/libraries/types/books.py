@@ -32,6 +32,10 @@ AUDIOBOOK_EXTENSIONS = {
 ALL_EXTENSIONS = EBOOK_EXTENSIONS | AUDIOBOOK_EXTENSIONS
 
 
+def is_audiobook_file(path: Path | str) -> bool:
+    return Path(path).suffix.lower() in AUDIOBOOK_EXTENSIONS
+
+
 def _epub_metadata(path: Path) -> dict[str, str]:
     """Read only bounded XML entries from the archive, without extracting files."""
     with zipfile.ZipFile(path) as archive:
@@ -72,7 +76,7 @@ def _scan_books(root: Path) -> list[dict[str, Any]]:
         ext = path.suffix.lower()
         if ext not in ALL_EXTENSIONS or path.is_symlink() or not path.is_file():
             continue
-        audio = ext in AUDIOBOOK_EXTENSIONS
+        audio = is_audiobook_file(path)
         title = path.parent.name if audio and path.parent != root else path.stem
         key = (path.parent, "audiobook" if audio else "ebook", title)
         groups.setdefault(key, []).append(path)
@@ -314,7 +318,7 @@ class BookLibraryPlugin(LibraryBase):
             "file_size": file_size,
         }
 
-        if ext in AUDIOBOOK_EXTENSIONS:
+        if is_audiobook_file(p):
             result["is_audiobook"] = True
             try:
                 data = await probe_local_file(file_path)

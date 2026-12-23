@@ -659,7 +659,7 @@ export default {
     const playButtonLabel = computed(() => {
       if (gameSession.value) return t('viewingHistory.continuePlaying')
       if (isGame.value) return t('common.playGame')
-      if (isBook.value) return t('common.read')
+      if (isBook.value) return t(mediaItem.value.is_audiobook ? 'common.listen' : 'common.read')
       if (isMusicType.value) {
         return remoteControlStore.hasRemoteTarget
           ? t('audioPlayer.listenOn', { device: musicDeviceName(remoteControlStore.targetDevice) })

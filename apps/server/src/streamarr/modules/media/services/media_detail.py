@@ -46,6 +46,12 @@ class MediaDetailService:
             cast_entries=await self._cast_entries(media_item, hierarchy["show_guid"]),
             **hierarchy,
         )
+        if load_files and media_item.media_type == MediaType.BOOKS:
+            from streamarr.modules.libraries.types.books import is_audiobook_file
+
+            item_dict["is_audiobook"] = any(
+                is_audiobook_file(file.file_path) for file in media_item.files
+            )
         translated = await TranslationService(self.db).get_translated_fields(
             media_item,
             ui_language,

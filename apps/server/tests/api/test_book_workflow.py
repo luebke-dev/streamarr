@@ -73,11 +73,15 @@ async def test_book_scan_reconcile_and_resume(
     scanner = LibraryScanner(db_session)
     assert (await scanner.reconcile(library, entries)).added == 3
     assert (await scanner.reconcile(library, entries)).added == 0
+    await db_session.commit()
     book = await db_session.scalar(
         select(MediaItem).where(MediaItem.title == "One & Two")
     )
     assert book.media_type == MediaType.BOOKS
     assert (await db_session.get(MediaItem, book.parent_guid)).title == "A. Writer"
+    detail = await client.get(f"/api/media/{book.guid}", headers=user_headers)
+    assert detail.status_code == 200
+    assert detail.json()["is_audiobook"] is False
     assert (
         len(
             (
@@ -291,3 +295,12 @@ async def test_audiobook_tracks(tmp_path, db_session, client, user_headers):
     assert data["audio_only"] and data["book_title"] == "Story"
     assert data["media_source_id"] == str(files[1].guid)
     assert [track["title"] for track in data["book_tracks"]] == ["1", "2", "10"]
+    detail = await client.get(f"/api/media/{book.guid}", headers=user_headers)
+    assert detail.status_code == 200
+    assert detail.json()["is_audiobook"] is True
+    minimal = await client.get(
+        f"/api/media/{book.guid}", headers=user_headers, params={"load_files": False}
+    )
+    assert minimal.status_code == 200
+    assert minimal.json()["files"] == []
+    assert minimal.json()["is_audiobook"] is False

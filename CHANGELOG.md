@@ -84,6 +84,10 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- Resuming a movie or episode in a browser starts at the saved position even
+  when the server has already prepared several more video segments.
+- In **Books**, use **Listen** for audiobooks and **Read** for ebooks.
+- EPUBs keep your place when switching between screens with different page sizes.
 - When you start a video alongside a game from an assistant, the companion
   player uses your saved position and keeps episode navigation available.
   Stopping the video while it loads cancels the pending start.

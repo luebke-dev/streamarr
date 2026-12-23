@@ -216,6 +216,7 @@ class MediaItemWithChildren(MediaItemRead):
 class MediaItemDetail(MediaItemRead):
     """Detailed media item schema with all relationships."""
 
+    is_audiobook: bool = False
     files: list[MediaFileRead] = []
     releases: list[MediaReleaseRead] = []
     external_ids: list[MediaExternalIdRead] = []

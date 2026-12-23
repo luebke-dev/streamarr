@@ -473,17 +473,17 @@ class PlaybackSessionService:
             raise HTTPException(status_code=404, detail="Playback file unavailable")
         if media_item.media_type == MediaType.BOOKS:
             from streamarr.modules.libraries.types.books import (
-                AUDIOBOOK_EXTENSIONS,
                 book_file_order,
+                is_audiobook_file,
             )
 
-            if Path(file.file_path).suffix.lower() in AUDIOBOOK_EXTENSIONS:
+            if is_audiobook_file(file.file_path):
                 response = await self._direct_audio_response(current_user, content_type, media_id, file)
                 sources = await self.db.scalars(select(MediaFile).filter_by(media_item_guid=media_id))
                 tracks = [
                     {"id": str(source.guid), "title": Path(source.file_path).stem}
                     for source in sources
-                    if Path(source.file_path).suffix.lower() in AUDIOBOOK_EXTENSIONS
+                    if is_audiobook_file(source.file_path)
                 ]
                 response["book_tracks"] = sorted(tracks, key=lambda track: book_file_order(track["title"]))
                 response["book_title"] = media_item.title
