@@ -21,7 +21,9 @@ Install a newer build over the existing app to preserve its data. Android requir
 
 ## Connect your phone
 
-Android requires HTTPS and a certificate trusted by the system. The app rejects plain HTTP and user-installed certificate authorities. If you previously used HTTP, enter your server’s HTTPS address and sign in again. The app protects saved sessions using Android Keystore.
+Streamarr requires HTTPS on Android. The app checks the server name and trusts both Android's system certificate authorities and those installed by the user. If you run a private certificate authority (CA), install its public CA certificate in the Android profile that runs Streamarr. Keep its private key off the phone. Only install CAs you trust for every HTTPS address the app contacts, including public services.
+
+The original Beta 3 APKs on GitHub trust only system CAs. If you previously used HTTP, enter your server’s HTTPS address and sign in again. The app protects saved sessions using Android Keystore.
 
 1. Enter the address of **your server** including `https://` and the port if required. On your phone, `localhost` points to the phone itself.
 2. [Sign in](account.md) with the method offered by your server. Allow notifications when Android prompts you.

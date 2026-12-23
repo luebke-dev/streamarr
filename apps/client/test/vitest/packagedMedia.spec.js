@@ -1,9 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import appConfig from '../../quasar.config.js'
 import index from '../../index.html?raw'
+import networkSecurity from '../../android-resources/network_security_config.xml?raw'
 
 describe('Media origins in packaged players', () => {
   afterEach(() => vi.unstubAllEnvs())
+
+  it('trusts Android system and user CAs for HTTPS on every server without allowing HTTP', () => {
+    const config = new DOMParser().parseFromString(networkSecurity, 'application/xml')
+    const base = config.querySelector('base-config')
+    expect(base.getAttribute('cleartextTrafficPermitted')).toBe('false')
+    expect(config.querySelector('[cleartextTrafficPermitted="true"]')).toBeNull()
+    expect(config.querySelector('domain-config')).toBeNull()
+    expect(
+      Array.from(base.querySelectorAll('trust-anchors certificates'), (cert) =>
+        cert.getAttribute('src'),
+      ).sort(),
+    ).toEqual(['system', 'user'])
+  })
 
   it.each([
     ['web', false, ''],
