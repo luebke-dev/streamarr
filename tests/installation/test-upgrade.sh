@@ -25,6 +25,10 @@ git -C "$here" cat-file blob "$baseline_compose_blob" >compose.yaml
 bash "$here/../../deployment/streamarr.sh" --bundle >streamarr.sh
 printf 'IMAGE_TAG=%s\n' "$baseline" >.env
 cleanup() {
+    if (( $? != 0 )); then
+        docker compose ps -a || true
+        docker compose logs --tail=40 lightrays || true
+    fi
     docker compose down --remove-orphans --timeout 15 || return 1
     cd "$here"
     # Postgres and init create files owned by container users. Only mount

@@ -122,5 +122,5 @@ jobs:
           cd /opt/streamarr
           sudo docker compose ps -a
           if [[ "${{ job.status }}" == failure ]]; then
-            sudo docker compose logs --tail=40 init migrate backend frontend
+            sudo docker compose logs --tail=40 init migrate backend frontend lightrays
           fi

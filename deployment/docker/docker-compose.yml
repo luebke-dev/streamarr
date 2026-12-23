@@ -284,6 +284,8 @@ services:
       - ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:rw,z
     healthcheck:
       <<: *check
+      # On a cold host the first FFmpeg pull and encoder probe can take 180s.
+      start_period: 190s
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
 
   sabnzbd:
