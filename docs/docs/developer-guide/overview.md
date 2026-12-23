@@ -27,6 +27,8 @@ Connect the event socket at `/api/ws` over TLS. Offer `streamarr.v1` and `auth.<
 
 Keep query strings, request headers and referrers out of proxy logs. Some native players need scoped playback tickets in media URLs. The built-in proxy records the HTTP method, status and elapsed time.
 
+Remote controls use the receiving account and device ID together. Each API worker subscribes to the command channels for its connected devices. Keep all API workers on the same release and Redis instance. With a custom Redis ACL, allow `PUBSUB CHANNELS` and `PUBSUB NUMSUB` for device discovery alongside publishing and subscribing. Workers refresh the list every 30 seconds to recover from missed events or a worker exit.
+
 The [Apple targets](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/apple) are in development. iOS reuses the Quasar UI through Capacitor. macOS and tvOS share a SwiftUI application. For supported packages, see [versioning and releases](releases.md).
 
 ## Server modules

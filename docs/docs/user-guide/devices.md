@@ -19,6 +19,8 @@ The mini player shows the selected device, current title and progress. Tap the c
 - **Disconnect** returns the player to your local queue and leaves the other device playing. You can also select your own device in the menu.
 - **Stop** ends playback on the selected device.
 
+After a network interruption or server restart, the mini player may briefly show **Session details unavailable**. Keep the receiving app open. The controls return when both devices reconnect. Check the displayed position before trying a command again.
+
 !!! tip "No targets found?"
     Open Streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.
 
