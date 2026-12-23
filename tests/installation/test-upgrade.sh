@@ -5,10 +5,10 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 candidate=${1:?Pass the candidate image tag}
 [[ $candidate =~ ^[[:alnum:]_][[:alnum:]_.-]{0,127}$ ]] || exit 2
-baseline=build-50300488457
+baseline=2026.12.0-beta.2
 # Pin the released Compose file itself so moving paths or rewriting history
 # cannot change which configuration is paired with the baseline images.
-baseline_compose_blob=88a7e800560a345038fa5eb53c90219a85c41567
+baseline_compose_blob=a391cd58ecbb2739b509b9171e040024a3a3bb9d
 git -C "$here" cat-file -e "$baseline_compose_blob"
 root=$(mktemp -d)
 cd "$root"
@@ -20,7 +20,7 @@ export FRONTEND_PORT
 TEST_PASSWORD="$(openssl rand -hex 24)Aa1!"
 export TEST_PASSWORD
 # Never read developer or runner Compose overrides.
-unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG DATA_DIR REGISTRY
+unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG DATA_DIR REGISTRY STREAMARR_TEST_SETUP_KEY
 git -C "$here" cat-file blob "$baseline_compose_blob" >compose.yaml
 bash "$here/../../deployment/streamarr.sh" --bundle >streamarr.sh
 printf 'IMAGE_TAG=%s\n' "$baseline" >.env
@@ -39,8 +39,21 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+sql() {
+    docker compose exec -T db sh -ec 'psql -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"'
+}
 schema() {
-    docker compose exec -T db sh -ec 'psql -At -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select version_num from alembic_version"'
+    sql <<< 'SELECT version_num FROM alembic_version'
+}
+library_state() {
+    sql <<'SQL'
+SELECT guid, type, path, enabled FROM libraries ORDER BY guid;
+SELECT u.guid, u.email, f.guid, f.library_guid, f.file_path, h.media_item_guid, h.progress_seconds
+FROM viewing_history h JOIN "user" u ON u.guid = h.user_guid
+JOIN media_file f ON f.media_item_guid = h.media_item_guid
+WHERE f.file_path = '/library/movies/Upgrade.webm';
+SELECT guid, user_guid, status, progress FROM download WHERE title = 'Paused fixture';
+SQL
 }
 key_hash() {
     docker compose exec -T backend sha256sum /keys/SECRET_KEY
@@ -48,11 +61,43 @@ key_hash() {
 verify() {
     python3 "$here/test-first-run.py" --verify
     test "$(key_hash)" = "$key"
+    test "$(library_state)" = "$original"
 }
 docker compose up -d --wait --wait-timeout 300
-python3 "$here/test-first-run.py"
+setup_key=$(docker compose run -T --rm --no-deps backend python -m streamarr.runtime.setup_key)
+[[ "$setup_key" =~ ^[a-zA-Z0-9_-]{32}$ ]]
+STREAMARR_TEST_SETUP_KEY="$setup_key" python3 "$here/test-first-run.py"
+unset setup_key
 before=$(schema)
-test -n "$before"
+test "$before" = tmdbscope001
+sql <<'SQL'
+WITH movie AS (
+    INSERT INTO media_item (guid, title, media_type, availability_status, monitored, created_at, updated_at)
+    VALUES (gen_random_uuid(), 'Upgrade', 'MOVIES', 'AVAILABLE', false, now(), now())
+    RETURNING guid
+), file AS (
+    INSERT INTO media_file (guid, library_guid, media_item_guid, file_path, created_at, updated_at)
+    SELECT gen_random_uuid(), libraries.guid, movie.guid, '/library/movies/Upgrade.webm', now(), now()
+    FROM libraries, movie WHERE libraries.type = 'MOVIES'
+    RETURNING media_item_guid
+)
+INSERT INTO viewing_history (user_guid, media_item_guid, progress_seconds, progress_percentage, is_completed)
+SELECT "user".guid, file.media_item_guid, 31, 25, false FROM "user", file;
+WITH client AS (
+    INSERT INTO downloader (label, type, host, ssl, verify_ssl)
+    VALUES ('Fixture', 'usenet_downloader', 'http://127.0.0.1:1', false, true)
+    RETURNING guid
+)
+INSERT INTO download (title, type, downloader_id, user_guid, status, progress)
+SELECT 'Paused fixture', 'nzb', client.guid, "user".guid, 'Paused', 35 FROM client, "user";
+INSERT INTO api_key (guid, user_guid, name, key_prefix, key_hash, created_at)
+SELECT gen_random_uuid(), guid, 'Fixture', 'unused', 'disabled', now() FROM "user";
+SQL
+original=$(library_state)
+grep -Fq '|/library/movies/Upgrade.webm|' <<<"$original"
+grep -Fq '|Paused|35' <<<"$original"
+# Game saves stay in persistent storage. They are outside the database backup.
+docker compose exec -T backend sh -ec 'printf "saved" > /user-data/upgrade-test.save'
 key=$(key_hash)
 test -n "$key"
 bash streamarr.sh backup
@@ -68,6 +113,9 @@ docker compose up -d --wait --wait-timeout 300
 after=$(schema)
 test -n "$after" && test "$before" != "$after" || exit 1
 verify
+test "$(sql <<<"SELECT mcp_permissions::text FROM api_key WHERE name = 'Fixture'")" = '[]'
+docker compose exec -T backend sh -ec 'test "$(cat /user-data/upgrade-test.save)" = saved'
+echo "Verified libraries, progress, paused download, game save and restricted MCP permissions"
 echo "Upgrade verified: $before -> $after"
 docker compose down --timeout 30
 

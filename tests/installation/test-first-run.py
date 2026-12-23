@@ -12,8 +12,10 @@ BASE = "http://127.0.0.1:" + str(int(os.getenv("FRONTEND_PORT", "3000")))
 
 def request_api(path, payload=None):
     data = json.dumps(payload).encode() if payload is not None else None
-    request = Request(BASE + "/api/" + path, data=data,
-                      headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if path == "install/setup" and os.getenv("STREAMARR_TEST_SETUP_KEY"):
+        headers["X-Streamarr-Setup-Key"] = os.environ["STREAMARR_TEST_SETUP_KEY"]
+    request = Request(BASE + "/api/" + path, data=data, headers=headers)
     with urlopen(request, timeout=30) as response:
         assert response.headers.get_content_type() == "application/json"
         return json.load(response)
