@@ -167,8 +167,14 @@ def main() -> None:
         targets = resolve(
             os.environ["GITHUB_REPOSITORY"], sha, artifacts=Path("digests")
         )
-        promote(targets, [f"sha-{sha}", *args.publish.split()])
-        if os.environ["GITHUB_REF_TYPE"] == "tag":
+        release = os.environ["GITHUB_REF_TYPE"] == "tag"
+        # A tag rebuild has its own signing identity. Keep the main digest
+        # reachable for --preview, which verifies the branch workflow.
+        tags = args.publish.split()
+        if not release:
+            tags.insert(0, f"sha-{sha}")
+        promote(targets, tags)
+        if release:
             write_files(
                 targets, os.environ["GITHUB_REF_NAME"].removeprefix("v"), preview=False
             )

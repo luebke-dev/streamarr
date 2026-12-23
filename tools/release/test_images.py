@@ -116,3 +116,27 @@ class ManifestTests(unittest.TestCase):
                 images.promote({"backend": target}, ["sha-" + SHA, "main"])
             self.assertEqual(run.call_args.args[0][-1], target)
             self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_release_preserves_the_main_workflow_signature_at_the_commit_tag(self):
+        for ref, channels, expected in (
+            ("branch", "dev main", [f"sha-{SHA}", "dev", "main"]),
+            ("tag", "2026.1.0-beta.1 beta", ["2026.1.0-beta.1", "beta"]),
+        ):
+            with (
+                self.subTest(ref=ref),
+                patch.dict(
+                    os.environ,
+                    GITHUB_EVENT_NAME="push",
+                    GITHUB_SHA=SHA,
+                    GITHUB_REPOSITORY=REPO,
+                    GITHUB_REF_TYPE=ref,
+                    GITHUB_REF_NAME="v2026.1.0-beta.1" if ref == "tag" else "main",
+                ),
+                patch("sys.argv", ["images.py", "--publish", channels]),
+                patch.object(images, "resolve", return_value={"backend": DIGEST}),
+                patch.object(images, "promote") as publish,
+                patch.object(images, "write_files") as write,
+            ):
+                images.main()
+                publish.assert_called_once_with({"backend": DIGEST}, expected)
+                self.assertEqual(write.called, ref == "tag")
