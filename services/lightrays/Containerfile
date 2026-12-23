@@ -94,9 +94,13 @@ COPY --from=gst-wl-builder /output/libgstvulkan-1.0.so.0 /usr/local/lib/
 COPY --from=gst-wl-builder /output/*.so /usr/local/lib/gstreamer-1.0/
 COPY --from=builder /build/rsrtp/target/release/libgstrsrtp.so /usr/local/lib/gstreamer-1.0/
 COPY --from=builder /build/rsrtp/LICENSE-MPL-2.0 /usr/share/doc/gst-plugin-rtp/
-ENV GST_PLUGIN_PATH="/usr/local/lib/gstreamer-1.0"
+# NVIDIA's runtime can reorder the loader cache when it injects the driver.
+# Keep the patched Vulkan plugin paired with its matching GStreamer library.
+ENV GST_PLUGIN_PATH="/usr/local/lib/gstreamer-1.0" \
+    LD_LIBRARY_PATH="/usr/local/lib"
 # Do not cache a GPU-less registry in the runtime image.
 RUN ldconfig \
+    && ldd /usr/local/lib/gstreamer-1.0/libgstvulkan.so | grep -Fq '=> /usr/local/lib/libgstvulkan-1.0.so.0 ' \
     && export GST_REGISTRY=/tmp/lightrays-build-registry.bin \
     && gst-inspect-1.0 waylanddisplaysrc | grep -q 'memory:VulkanImage' \
     && gst-inspect-1.0 vulkandownload | grep -q '/usr/local/lib/gstreamer-1.0/libgstvulkan.so' \

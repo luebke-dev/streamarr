@@ -17,7 +17,7 @@ use bollard::container::{
     StatsOptions, StopContainerOptions,
 };
 use bollard::image::CreateImageOptions;
-use bollard::models::{DeviceMapping, HostConfig};
+use bollard::models::{DeviceMapping, DeviceRequest, HostConfig, SystemInfo};
 use bollard::Docker;
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
@@ -262,13 +262,18 @@ impl DockerRunner {
         )
         .await?;
 
-        // Create and start
+        // Sibling containers do not inherit Lightrays' runtime. The driver's
+        // Vulkan manifest can be missing with an NVIDIA device request alone.
+        let request = app.gpu.as_ref().and_then(|gpu| gpu.request());
+        let engine = if request.is_some() {
+            tokio::time::timeout(std::time::Duration::from_secs(2), self.docker.info())
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
         let host_config = HostConfig {
-            device_requests: app
-                .gpu
-                .as_ref()
-                .and_then(|g| g.request())
-                .map(|request| vec![request]),
             network_mode: Some(network),
             binds: Some(binds),
             devices: if devices.is_empty() {
@@ -279,7 +284,7 @@ impl DockerRunner {
             memory,
             nano_cpus,
             pids_limit,
-            ..game_sandbox()
+            ..game_sandbox(request, engine.as_ref())
         };
 
         let config = Config {
@@ -764,8 +769,14 @@ fn build_device_mappings(
 /// The image may set up its own user and persistent home. Session input
 /// devices are mapped individually by the coordinator. Keep the engine's
 /// default seccomp and AppArmor profiles and a private shared-memory area.
-fn game_sandbox() -> HostConfig {
+fn game_sandbox(request: Option<DeviceRequest>, engine: Option<&SystemInfo>) -> HostConfig {
+    let nvidia = request.as_ref().and_then(|gpu| gpu.driver.as_deref()) == Some("nvidia");
+    let has_runtime = engine
+        .and_then(|info| info.runtimes.as_ref())
+        .is_some_and(|runtimes| runtimes.contains_key("nvidia"));
     HostConfig {
+        device_requests: request.map(|gpu| vec![gpu]),
+        runtime: (nvidia && has_runtime).then(|| "nvidia".into()),
         privileged: Some(false),
         cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
         security_opt: Some(vec!["no-new-privileges".into()]),
@@ -809,12 +820,32 @@ mod tests {
 
     #[test]
     fn game_sessions_keep_engine_isolation_and_explicit_device_access() {
-        let sandbox = game_sandbox();
+        let sandbox = game_sandbox(None, None);
         assert_eq!(sandbox.privileged, Some(false));
         assert!(sandbox.cap_add.is_none());
         assert!(sandbox.device_cgroup_rules.is_none());
         assert!(sandbox.cap_drop.unwrap().contains(&"NET_RAW".to_string()));
         assert_eq!(sandbox.security_opt.unwrap(), ["no-new-privileges"]);
         assert_eq!(sandbox.ipc_mode.as_deref(), Some("private"));
+    }
+
+    #[test]
+    fn nvidia_game_runtime_keeps_the_selected_device_and_respects_the_engine() {
+        let mut card = crate::media::gpu::Gpu::new("NVIDIA", "gpu", "Test".into());
+        card.nvidia_uuid = Some("GPU-abc1".into());
+        let engine = SystemInfo {
+            runtimes: Some(HashMap::from([("nvidia".into(), Default::default())])),
+            ..Default::default()
+        };
+        let host = game_sandbox(card.request(), Some(&engine));
+        assert_eq!(host.runtime.as_deref(), Some("nvidia"));
+        let requests = host.device_requests.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].device_ids, Some(vec!["GPU-abc1".into()]));
+        assert_eq!(host.privileged, Some(false));
+        assert!(game_sandbox(None, Some(&engine)).runtime.is_none());
+        let fallback = game_sandbox(card.request(), Some(&SystemInfo::default()));
+        assert!(fallback.runtime.is_none());
+        assert_eq!(fallback.device_requests, Some(requests));
     }
 }

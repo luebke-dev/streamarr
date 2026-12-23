@@ -127,6 +127,7 @@ import json,sys
 services=json.load(sys.stdin)["services"]
 runner=services["lightrays"]
 assert runner["environment"]["LIGHTRAYS_RUNTIME"]=="docker"
+assert runner["environment"]["LD_LIBRARY_PATH"]=="/usr/local/lib"
 assert any(v["target"]=="/var/run/docker.sock" for v in runner["volumes"])
 for name in ("backend","worker"):
     targets={v["target"] for v in services[name]["volumes"]}
@@ -153,6 +154,7 @@ services=json.load(sys.stdin)["services"]
 assert list(services)==["lightrays"]
 runner=services["lightrays"]
 assert not runner.get("ports") and runner["network_mode"]=="host"
+assert runner["environment"]["LD_LIBRARY_PATH"]=="/usr/local/lib"
 assert runner["environment"]["LIGHTRAYS_API_BIND_ADDR"]=="127.0.0.1"
 assert runner["environment"]["LIGHTRAYS_GAME_CONTAINERS"]=="1"
 mounts = {m["target"]: m["source"] for m in runner["volumes"]}

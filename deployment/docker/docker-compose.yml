@@ -263,6 +263,8 @@ services:
     image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-521348446a52f31b95b4bf3cd74d8204d83a8d84@sha256:b55aabace86d5b12541b4fdbb7565f227321b165deb0b456b74abf642c5019cf}
     restart: unless-stopped
     environment:
+      # The pinned image also needs the matching patched GStreamer Vulkan library.
+      LD_LIBRARY_PATH: /usr/local/lib
       LIGHTRAYS_API_PORT: "8009"
       LIGHTRAYS_RUNTIME: docker
       LIGHTRAYS_MEDIA_ENABLED: "1"
