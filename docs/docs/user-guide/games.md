@@ -43,9 +43,9 @@ You can still start a configured game directly from its poster. Your personal in
 
 ## Play with friends
 
-Open **Parties** in the toolbar. For [play across devices](watch-parties.md#play-a-game-together), choose a shared controller or multiple controllers. New players start as spectators.
+Open **Parties** in the toolbar. For [play across devices](watch-parties.md#play-a-game-together), choose a shared controller or multiple controllers. After you create the party, browse **Games** and press **Play**. New players start as spectators.
 
-At one device, choose [Couch Play](watch-parties.md#couch-play-on-one-device). **Local multiplayer** runs one game with several controllers. **Split screen** runs two to four copies of the same or different games on one monitor. The Linux desktop app under Wayland also supports [multiple monitors](watch-parties.md#multiple-monitors-on-linux), including two games on each of two screens.
+For local play, you can [use a phone as a controller](watch-parties.md#use-a-phone-as-a-controller). Choose [Couch Play](watch-parties.md#couch-play-on-one-device). **Local multiplayer** runs one game with several controllers. **Split screen** runs two to four copies of the same or different games on one monitor. The Linux desktop app under Wayland also supports [multiple monitors](watch-parties.md#multiple-monitors-on-linux), including two games on each of two screens.
 
 ## Choosing a client
 
@@ -156,7 +156,9 @@ Use **Settings → Cloud Gaming** for video and network preferences, input setti
 
 Treat game video as SDR. Choosing 120 FPS, HEVC or AV1 does not enable HDR. The [video player](streaming.md#hdr-playback) has separate HDR support.
 
-A game can stay active on the server after the last device disconnects. Where **Session without connected devices** is available, set how long the game and any broadcast may continue. The broadcast timeout cannot exceed the game timeout. A shorter server limit still applies.
+On desktop, closing the game window opens the same choice as going back. Choose **Keep active** to return later, or end the session to free server resources. Save your progress before ending a game.
+
+If the connection drops, the session can stay parked after the last display disconnects. Its card in **Continue** keeps pulsing and shows **Parked**. Rejoin it before the timeout expires. Where **Session without connected devices** is available, set how long the game and any broadcast may continue. The broadcast timeout cannot exceed the game timeout. A shorter server limit still applies.
 
 !!! warning "Leaving a game running can keep it public"
     Check **When leaving the game running** before disconnecting. Use the broadcast stop action first if you want to stop publishing while the game stays open. Use **End session** to stop the game for all connected devices. Save in the game before ending it.

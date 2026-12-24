@@ -31,8 +31,8 @@ Each viewer streams the video with their own [playback settings](streaming.md).
 
 ## Play a game together
 
-1. Open **Parties → Create**. Choose a [game](games.md) and a controller mode. Select **Create party and play**. You can also create the party first and choose **Start game** from the party later.
-2. Choose your resolution as usual. When someone with playback control starts a game, other eligible members automatically see the same game and join as spectators. People arriving later can select **Watch**.
+1. Open **Parties → Create**, choose a controller mode and select **Create party**. Invite the other players. The host can allow members to control playback.
+2. With playback control, browse **Games** as usual. Open a [game](games.md), press **Play** and choose a resolution. Other eligible party members join the same game as spectators. People arriving later can select **Watch**.
 3. Use **Take controller** in the game toolbar to play. Use **Release** to give up your controller and keep watching.
 
 **One shared controller** works with single-player games. The person starting the game controls it first. Any eligible spectator can take over directly. The current player can also pass control to someone in the party. Only one person controls the game at a time.
@@ -45,22 +45,35 @@ Everyone sees the entire game screen, including menus, and hears the game audio.
 
 ## Couch Play on one device
 
-Open **Parties → Couch Play** outside an online party. Connect a controller for each player, choose two to four players, then choose the game.
+Open **Parties → Couch Play** outside an online party. Choose a mode and two to four players. Players can use physical controllers or [their phones](#use-a-phone-as-a-controller).
 
 ### Local multiplayer
 
-Select **Local multiplayer** and **Start Couch Play**. Start the game's own local co-op, versus or split-screen mode. One server session handles all the players. Games with a shared camera can use the entire screen.
+Select **Local multiplayer → Browse games**. Open a game in your library and press **Play**. Choose the game's own local co-op, versus or split-screen mode. One server session handles everyone.
 
 ### Split screen
 
-Select **Split screen**. Each player gets a separate game instance. Leave a seat's game blank to repeat player 1's game or choose a different title.
+Select **Split screen**. Each player gets a separate game instance. For each additional player, choose a profile and decide whether to use **Same game as player 1**.
 
 - **Guest** uses a temporary profile with the host's game permissions. Saves disappear when the session ends. Games may require a separate store login or license.
 - **Own account** uses the other player's saves. On their signed-in device, open **Parties → Couch Play → Connect with a code**. Enter the code shown for their seat within three minutes. Review the game, screen and player number, then approve. Everyone at the display can see the game. The player can end their own session from their device.
 
-Choose **Side by side**, **Stacked** or **Automatic**. Three or four players can also choose **Grid**. Use **Start Couch Play**. To switch controllers, select the controller on a player's card and press a button on the desired pad. Each seat has a separate volume control.
+Choose **Side by side**, **Stacked** or **Automatic**. Three or four players can also choose **Grid**. Select **Browse games**, then **Play** on the first game. A bar above the library shows whose turn it is. Choose games the same way for anyone playing a different title. The screens start once all choices are in. To switch controllers, select the controller on a player's card and press a button on the desired pad. Each seat has a separate volume control.
 
 Split screen uses two to four simultaneous WebRTC streams. A guest uses one of your account's game slots. For example, you and three guests need four slots on your account. If each player uses their own account, each needs one free slot. To play together in a network game, use the game's LAN or online lobby.
+
+### Use a phone as a controller
+
+1. Start a Couch Play game. The host opens **Connect a phone** in the game toolbar. The same QR code works for everyone, even when each player runs a different game on a split screen.
+2. Scan with your phone camera. Enter your name and select **Join**. You can play in a browser without a Streamarr account. Your phone needs HTTPS access to the server.
+3. To use your saved layout, choose **Open in Streamarr** before you join. The app must use the same server. You can also scan directly in the app under **Parties → Couch Play → Use phone as controller**.
+4. Show the host the four-digit number on your phone. The host checks the name and number and selects a free player slot, for example **P2**, or declines the request. Each phone needs its own approval.
+
+Keep the code open while people join. It expires after five minutes. Requests expire after 90 seconds or when the code closes, whichever comes first. Closing the code leaves approved controllers connected.
+
+Use **Customize controller** to move controls, adjust stick behavior or set gamepad shortcuts. Guest changes last for this connection. The phone sends gamepad input only. Video and sound stay on the main display. The code grants no access to the library, keyboard, mouse or clipboard.
+
+Choose **Disconnect** on the phone or beside its player number on the display to release the controls. Scan the current code and ask to join again to reconnect. If the last display disconnects, phone controllers disconnect too.
 
 ### Multiple monitors on Linux
 

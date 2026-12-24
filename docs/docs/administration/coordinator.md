@@ -44,7 +44,7 @@ The installer expects the local system Docker socket. A standalone runner with a
 
 ## Give Docker access to a GPU
 
-The guided installer [checks the drivers](../getting-started/hardware.md#check-gpu-drivers) and writes selected GPUs to `compose.override.yaml`. Keep that file in `COMPOSE_FILE` when you update. Skip the manual steps below if your cards are already shared or you use CPU playback.
+The guided installer [checks the drivers](../getting-started/overview.md#check-gpu-drivers) and writes selected GPUs to `compose.override.yaml`. Keep that file in `COMPOSE_FILE` when you update. Skip the manual steps below if your cards are already shared or you use CPU playback.
 
 For a manual installation, grant the same selected GPU to `coordinator` and `coordinator-runtime`. The latter checks which devices it may assign to jobs. Keep GPUs out of the Python services. Save one of these examples as `gpu.yaml` next to your Compose file.
 

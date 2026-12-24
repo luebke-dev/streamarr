@@ -14,6 +14,8 @@ The dashboard combines direct playback, direct streams, transcodes and games. Us
 2. Check the playback type. For a transcode, review [conversion settings](transcoding.md). For a game, look for recent client statistics.
 3. If you need to stop a session, check who is connected first. Ending a shared game disconnects all participants and can lose unsaved progress.
 
+**Parked** games still use server resources. They appear in the list with a separate count and have no connected display. If a player rejoins before you confirm a stop, check the updated state before trying again.
+
 For shared games, the last reporting device supplies the measurements. Samples expire after 15 seconds and disappear on disconnect. An empty value can mean no client has reported recently. Viewing these metrics gives no access to the game screen.
 
 ## Active downloads

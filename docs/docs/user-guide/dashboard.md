@@ -17,7 +17,7 @@ The row changes as you watch, listen, read or play. Its name can change in a sin
 | Movie or episode | Resume at the saved position. After a completed episode, the next available episode can take its place. |
 | Music | In the current app, select the cover to open the album, or the artist if the song has no album. Press play to resume the last track in that group. |
 | Book or audiobook | Return to your saved reading or listening position. |
-| Game | Rejoin a running session. An active session has a pulsing border. |
+| Game | Rejoin a running session. The border pulses while the game runs on the server. **Parked** means no display is connected. |
 
 When you play a game and watch a video alongside it, Streamarr can show the two cards together. You can still open each one separately.
 

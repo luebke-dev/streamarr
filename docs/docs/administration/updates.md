@@ -21,7 +21,7 @@ For direct commands, run `sudo bash streamarr.sh COMMAND` from the installation 
 | Command | Effect |
 | --- | --- |
 | `status` | Show all Compose services, including completed setup jobs. |
-| `check-gpu` | [Test GPU drivers](../getting-started/hardware.md#check-gpu-drivers) in the installed Coordinator image. Choose which cards to test. Existing permissions stay unchanged. |
+| `check-gpu` | [Test GPU drivers](../getting-started/overview.md#check-gpu-drivers) in the installed Coordinator image. Choose which cards to test. Existing permissions stay unchanged. |
 | `start`, `stop`, `restart` | Apply the current configuration, stop services or restart them. Stopping interrupts active sessions. |
 | `backup` | Write a private snapshot under `snapshots/` in this project. |
 | `update` | Back up first, then pull the configured images and start with readiness checks. A failed backup cancels the update. |
