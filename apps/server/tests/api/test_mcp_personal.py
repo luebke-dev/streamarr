@@ -120,6 +120,7 @@ async def test_playlist_and_history(assistant, db_session, test_user):
         assert (await call(session, "continue_watching"))["items"] == []
         assert (await call(session, "next_up"))["items"] == []
         assert (await call(session, "my_requests"))["items"] == []
+        assert (await call(session, "my_issues"))["items"] == []
         assert (await call(session, "media_navigation", guid=guid))["markers"] == []
         assert (await call(session, "browse_children", guid=guid))["items"] == []
         playlist = await call(session, "create_playlist", name="A playlist")

@@ -106,6 +106,7 @@
       </div>
       <div v-if="opened.has('automation')" v-show="active === 'automation'">
         <FavoritesAutomationCard ref="automation" />
+        <AcquisitionPolicy ref="acquisition" />
         <div class="feature-section">
           <h3>{{ t('adminRuntimes.sessionAlerts') }}</h3>
           <SettingsForm
@@ -167,6 +168,7 @@ import { getInactivitySettings, saveInactivitySettings } from 'src/services/game
 import SettingsForm from 'src/components/admin/settings/SettingsForm.vue'
 import OidcSettingsCard from 'src/components/admin/settings/OidcSettingsCard.vue'
 import PermissionDefaultsCard from 'src/components/admin/settings/PermissionDefaultsCard.vue'
+import AcquisitionPolicy from 'src/components/admin/settings/AcquisitionPolicy.vue'
 import FavoritesAutomationCard from 'src/components/admin/settings/FavoritesAutomationCard.vue'
 import BackupRestoreCard from 'src/components/admin/settings/BackupRestoreCard.vue'
 
@@ -200,6 +202,7 @@ const opened = reactive(new Set())
 watch(active, (key) => opened.add(key), { immediate: true })
 const systemForm = ref(null),
   automation = ref(null),
+  acquisition = ref(null),
   inactivity = ref(null),
   oidc = ref(null),
   permissions = ref(null)
@@ -286,7 +289,7 @@ async function saveInactivity({ enabled, minutes }) {
 function reloadSettings() {
   return Promise.all([
     ...features.map(loadFlag),
-    ...[systemForm, automation, inactivity, oidc, permissions].map((section) =>
+    ...[systemForm, automation, acquisition, inactivity, oidc, permissions].map((section) =>
       section.value?.reload(),
     ),
   ])

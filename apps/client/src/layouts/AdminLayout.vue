@@ -181,12 +181,19 @@ const groups = [
       { to: '/admin/libraries/games', label: 'games', icon: 'mdi-gamepad-variant' },
       { to: '/admin/libraries/music', label: 'music', icon: 'mdi-music' },
       { to: '/admin/libraries/books', label: 'books', icon: 'mdi-book' },
+      { to: '/admin/replaced', label: 'acquisition.replaced', icon: 'mdi-file-restore-outline' },
     ],
   },
   {
     key: 'adminMenu.content',
     items: [
-      { to: '/admin/acquisition', label: 'mediaReview', icon: 'mdi-inbox-outline' },
+      {
+        to: '/admin/requests',
+        label: 'acquisition.requests',
+        icon: 'mdi-inbox-arrow-down-outline',
+      },
+      { to: '/admin/issues', label: 'acquisition.issues', icon: 'mdi-flag-outline' },
+      { to: '/admin/missing', label: 'acquisition.missing', icon: 'mdi-magnify' },
       { to: '/admin/lists', label: 'adminMenu.lists', icon: 'mdi-format-list-bulleted' },
       { to: '/admin/smart-collections', label: 'adminMenu.smartCollections', icon: 'mdi-auto-fix' },
       { to: '/admin/overlays', label: 'adminMenu.overlays', icon: 'mdi-image-multiple' },

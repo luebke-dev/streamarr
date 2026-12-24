@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import aliased
 
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
@@ -150,27 +150,6 @@ class MonitoringService:
         for mi in res.scalars().all():
             yield mi
 
-    async def monitored_page(self, offset: int, *, missing: bool) -> list[MediaItem]:
-        if missing:
-            query = self._missing_query()
-        else:
-            # Load upgrade inputs in batches for this page only.
-            query = (
-                select(MediaItem)
-                .where(
-                    MediaItem.monitored.is_(True),
-                    self._is_leaf_clause(),
-                    exists().where(MediaFile.media_item_guid == MediaItem.guid),
-                    exists().where(MediaRelease.media_item_guid == MediaItem.guid),
-                )
-                .options(
-                    selectinload(MediaItem.files),
-                    selectinload(MediaItem.releases).selectinload(MediaRelease.links),
-                )
-                .order_by(MediaItem.guid)
-            )
-        return list(await self.db.scalars(query.offset(offset).limit(100)))
-
     def missing_leaf_query(self):
         active_dl = (
             select(MediaRelease.media_item_guid)
@@ -197,7 +176,7 @@ class MonitoringService:
             )
         )
 
-    def _missing_query(self):
+    def missing_query(self):
         return (
             self.missing_leaf_query()
             .where(MediaItem.monitored.is_(True))
@@ -210,7 +189,7 @@ class MonitoringService:
 
     async def missing_guids(self, *, limit: int, source: str) -> list[str]:
         query = (
-            self._missing_query()
+            self.missing_query()
             .with_only_columns(MediaItem.guid)
             .where(MediaItem.monitored_source == source)
             .limit(limit)
@@ -228,7 +207,7 @@ class MonitoringService:
         Sonarr/Radarr (monitored, but never grabbed by Streamarr) is re-acquired
         wholesale, which turns one sweep into a multi-terabyte download queue.
         """
-        q = self._missing_query()
+        q = self.missing_query()
         if monitored_source is not None:
             q = q.where(MediaItem.monitored_source == monitored_source)
         if limit is not None:

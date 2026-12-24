@@ -10,7 +10,6 @@ Media-type-agnostic streaming and playback for all content types:
 Replaces type-specific play endpoints (/movies/{id}/play, /shows/{id}/play, etc.)
 """
 
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -37,9 +36,6 @@ from streamarr.modules.playback.routes.playback_params import (
     PlayMediaQuery,
 )
 from streamarr.modules.playback.services.info import PlaybackInfoService
-from streamarr.modules.playback.services.play import (
-    report_stream_problem as report_stream_problem_service,
-)
 from streamarr.modules.playback.services.session import (
     PlaybackSessionService,
     PlayMediaRequest,
@@ -49,14 +45,9 @@ from streamarr.modules.settings.services.store import SettingsService
 
 router = APIRouter()
 
-# Abuse-sensitive playback endpoints: identify-song triggers audio extraction
-# plus an external Shazam lookup, and report-problem mutates shared library
-# state and re-queues downloads. Rate-limit both per client.
+# Song identification triggers audio extraction and an external lookup.
 _identify_song_rate_limit = rate_limit(
     max_calls=10, window_seconds=60, scope="identify_song"
-)
-_report_problem_rate_limit = rate_limit(
-    max_calls=5, window_seconds=300, scope="report_problem"
 )
 
 
@@ -408,37 +399,3 @@ async def identify_song(
     """
     await _require_playable_media_item(db, media_id, current_user, permissions)
     return await SongIdentificationService(db).identify_song(media_id, position)
-
-
-class StreamProblemReport(BaseModel):
-    reason: Literal[
-        "wrong_content", "wrong_language", "bad_quality",
-        "bad_audio", "broken_file", "subtitles", "other"
-    ]
-    details: str | None = Field(default=None,max_length=1500)
-
-
-@router.post(
-    "/{media_id}/report-problem",
-    dependencies=[Depends(_report_problem_rate_limit)],
-)
-async def report_problem(
-    media_id: UUID,
-    report: StreamProblemReport,
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-):
-    """Open a non-destructive media issue for administrators."""
-    await _require_playable_media_item(db, media_id, current_user, permissions)
-    try:
-        result = await report_stream_problem_service(
-            db=db,
-            media_item_guid=media_id,
-            reason=report.reason,
-            details=report.details,
-            user_guid=current_user.guid,
-        )
-        return result
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))

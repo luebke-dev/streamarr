@@ -2,11 +2,11 @@
 description: Manage indexers, download queues and media requests from the Streamarr administration area.
 ---
 
-# Requests and acquisition
+# Requests and issues
 
-Open **Administration → Requests and reports**. Use **Inbox** and **Calendar** to follow activity. **Missing**, **Upgrades**, **Trash** and **Rules** require administrator access.
+Use **Administration → Requests** to approve or decline missing titles. Open **Administration → Issues** to investigate playback problems, reply to the reporter or mark a problem resolved. Each page loads its own records and conversation history. The name of a title opens its details.
 
-Other users can reach their own requests and reports from the corresponding media detail actions, or open `/acquisition`. They see only the conversations and calendars available to their account.
+Users can follow their own threads under **Settings → My requests** and **Settings → My issues**. Both pages support replies and withdrawal of open items.
 
 ## Choose a playback policy
 
@@ -19,13 +19,27 @@ Set **Enable On-Demand Downloads** under [Movies, Shows or Music](libraries.md).
 | The title is missing and on-demand downloads are enabled | The existing playback search runs. A new request is unavailable. |
 | The title is missing and on-demand downloads are disabled | The detail page offers a request. For shows this targets the selected episode. |
 
-A report about incorrect content, audio, subtitles or quality creates a review thread. Reporting leaves the media files and releases in place.
-
 ## Review a request
 
-Users can choose Auto, HD or 4K for video. Each explicit 4K request has its own automatic approval group list. Auto follows the configured quality profile and may select UHD. Use a profile that excludes UHD if those releases should never be selected automatically.
+Open **Administration → Settings → Automation → Requests and imports**. By default, regular users need approval. Select groups for automatic approval, set a rolling window and specify movie and episode limits. Zero means unlimited. Personal limits take precedence over group limits. If several groups match, the most generous limit applies. Declined and withdrawn requests do not count.
 
-By default, requests from regular users require review. Under **Rules**, set the rolling window, movie and episode limits, and optional group or user overrides. Zero means unlimited. Personal limits win, otherwise the most generous matching group applies. Declined and withdrawn requests do not count. An administrator can add a comment when accepting or declining. If no suitable release or downloader is available, review the waiting request and retry approval after fixing the cause.
+The server evaluates the current quality profile and matching rules when it selects a release. A requester cannot override them. If automatic acquisition fails, check the waiting request and retry approval after fixing the cause.
+
+## Handle playback issues
+
+In **Administration → Settings → Automation → Automatic actions for issues**, choose a rule for each problem type. The options cover incorrect content, language, image quality, sound, damaged files, subtitles and other issues. They apply to new reports about movies and episodes.
+
+| Action | Result |
+| --- | --- |
+| Review manually (default) | An administrator gets a notification and can reply or resolve the issue. |
+| Find an alternative | Show an administrator the highest-ranked eligible alternative for review. |
+| Download another release | Queue an additional version using the normal profile. After import, an administrator checks the result and resolves the issue. |
+
+An alternative must differ from the releases already associated with the files. If the source is unknown, the search fails, or no suitable release is available, the issue returns to manual review. Streamarr keeps existing files and leaves the original release eligible for future use. Cancelling an issue stops a pending search from starting a download. It does not remove a download already in the queue.
+
+## Notifications
+
+Administrators receive notifications when someone needs to review a request or issue. Users receive updates to their own threads. Android uses four independently adjustable notification channels. Open Android system settings for Streamarr to mute **My requests**, **My issues**, **Requests – Administration** or **Issues – Administration**. The two administration channels are created for administrators. Firebase wakes registered devices to retrieve notices from the server. Connected apps also listen for inbox updates over WebSocket.
 
 ## Automate a library
 
@@ -38,11 +52,11 @@ By default, requests from regular users require review. Under **Rules**, set the
 
 ## Inspect and recover files
 
-The calendar covers 31 days from the selected date. Missing media excludes active downloads. Upgrades are calculated from releases already known to the server. Open the corresponding detail page to inspect the ranking, matching formats and history. Search and replacement history is recorded from installation onward.
+**Administration → Missing** lists monitored titles that still need a file and excludes downloads already in progress. Follow upgrades under **Downloads**. Open a title to inspect ranking, matching formats and history.
 
 For manual import, open the exact movie or episode, select **Acquisition**, and enter a server file path under a configured storage root. The video must pass the media probe. The file stays at its current location.
 
-Choose the import mode under **Rules** before changing download retention.
+Choose the import mode under **Settings → Automation → Requests and imports** before changing download retention.
 
 | Mode | What happens to a video file |
 | --- | --- |
@@ -50,4 +64,4 @@ Choose the import mode under **Rules** before changing download retention.
 | `library` | Copy to the library under the configured name, then remove the source after a successful transfer. |
 | `hardlink` | Preserve the source for seeding. Use a hardlink where possible and copy across filesystems. |
 
-On upgrade, Streamarr keeps a recoverable old file beside its original path. Restore refuses to overwrite a file. Shared multi-episode files are protected from removal while another episode references them. The trash consumes storage and depends on the underlying directory remaining available.
+On upgrade, Streamarr keeps a recoverable old file beside its original path. Restore refuses to overwrite a file. Shared multi-episode files are protected from removal while another episode references them. Open **Administration → Replaced files** to restore a previous version when the original path is free. These copies still occupy storage on the original filesystem.

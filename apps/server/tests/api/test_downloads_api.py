@@ -341,7 +341,7 @@ async def test_failed_download_shows_only_confirmed_retry(client, admin_headers,
 
 @pytest.mark.parametrize("kind", ["sabnzbd", "deluge"])
 async def test_retired_download_is_history_only(db_session, monkeypatch, kind):
-    from streamarr.modules.acquisition.services.upgrade_scan import UpgradeScanService
+    from streamarr.modules.downloads.queries import has_active_download
     from streamarr.modules.downloads.services.download import DownloadService
     from streamarr.modules.downloads.services.downloader import DownloaderService
     from streamarr.modules.playback.queries import current_download
@@ -360,7 +360,7 @@ async def test_retired_download_is_history_only(db_session, monkeypatch, kind):
     monkeypatch.setattr(DownloaderService, "get_client", lambda _: pytest.fail("Unexpected submission"))
 
     assert await current_download(db_session, movie.guid) is None
-    assert not await UpgradeScanService(db_session)._has_active_download(movie.guid)
+    assert not await has_active_download(db_session, movie.guid)
     assert await service.get_by_external_id(job.external_id) is None
     [history] = await service.list_downloads()
     assert history["status"] == "inactive" and history["speed_bps"] is None

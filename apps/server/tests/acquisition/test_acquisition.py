@@ -1,11 +1,25 @@
-from datetime import datetime, UTC
-from uuid import uuid4
+import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
 import pytest
-from sqlalchemy import select
 from fastapi import HTTPException
+from sqlalchemy import select
+
+from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.routes import acquisition as api
+from streamarr.modules.acquisition.schemas.scoring import FormatRule
+from streamarr.modules.acquisition.services import acquisition as ac
+from streamarr.modules.acquisition.services.quality_profile import (
+    QualityProfileService,
+    default_profile,
+)
+from streamarr.modules.acquisition.services.release_rules import evaluate, ready_at
+from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.libraries.services import video_import as vi
+from streamarr.modules.libraries.services.library_paths import place
 from streamarr.modules.media.models.media import (
     MediaFile,
     MediaItem,
@@ -13,19 +27,8 @@ from streamarr.modules.media.models.media import (
     MediaReleaseLink,
     MediaType,
 )
-from streamarr.modules.acquisition.models.media_watch import ArchivedFile
-from streamarr.modules.acquisition.services import acquisition as ac
-from streamarr.modules.libraries.services import video_import as vi
-from streamarr.modules.libraries.services.library_paths import place
-from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.playback.services.availability import _check_leaf_availability
-from streamarr.modules.downloads.services.download import DownloadService
-from streamarr.modules.acquisition.services.quality_profile import (
-    default_profile,
-    QualityProfileService,
-)
-from streamarr.modules.acquisition.schemas.scoring import FormatRule
-from streamarr.modules.acquisition.services.release_rules import evaluate, ready_at
+from streamarr.modules.settings.services.store import SettingsService
 
 
 def item(kind="MOVIES", title="Test Movie", **kw):
@@ -38,9 +41,9 @@ async def test_policy_gate_and_limits(db_session, test_user, test_superuser):
     db.add_all([a, b])
     await db.commit()
     with pytest.raises(HTTPException) as e:
-        await ac.submit(db, test_user, a, "request", "")
+        await ac.submit_request(db, test_user, a, "")
     assert e.value.status_code == 409
-    issue = await ac.submit(db, test_user, a, "wrong_content", "x")
+    issue = await ac.submit_issue(db, test_user, a, "wrong_content", "x")
     assert issue.status == "pending"
     await SettingsService(db).set("plugin.movies.enable_on_demand_downloads", False)
     await api.save(
@@ -50,26 +53,25 @@ async def test_policy_gate_and_limits(db_session, test_user, test_superuser):
     )
     assert (await api.settings(db, test_superuser))["policy"].quotas[0].movies == 1
     assert (await _check_leaf_availability(db, a, test_user.guid)).status == "request"
-    c = await ac.submit(db, test_user, a, "request", "please", "hd")
+    c = await ac.submit_request(db, test_user, a, "please")
     assert c.status == "pending"
-    assert c is await ac.submit(db, test_user, a, "request", "please", "hd")
+    assert c is await ac.submit_request(db, test_user, a, "please")
     with pytest.raises(HTTPException) as e:
-        await ac.submit(db, test_user, b, "request", "")
+        await ac.submit_request(db, test_user, b, "")
     assert e.value.status_code == 429
     with patch(
         "streamarr.modules.acquisition.tasks.acquire_request.kiq",
         new_callable=AsyncMock,
     ) as job:
-        await api.update(c.guid, api.Update(action="approve"), db, test_superuser, None)
+        await api.update_request(
+            c.guid, api.RequestUpdate(action="approve"), db, test_superuser, None
+        )
         job.assert_awaited_once()
     assert c.status == "queued"
     db.add(MediaFile(media_item_guid=a.guid, file_path="/tmp/h.mkv", height=2160))
     await db.flush()
     await ac.complete(db, a.guid)
-    assert c.status == "queued"
-    db.add(MediaFile(media_item_guid=a.guid, file_path="/tmp/h2.mkv", height=1080))
-    await db.flush()
-    await ac.complete(db, a.guid)
+    assert issue.status == "pending"
     assert c.status == "available"
 
 
@@ -163,9 +165,10 @@ async def test_release_audit(db_session, test_superuser):
 async def test_safe_group_approval_and_decline(
     db_session, test_user, test_user2, test_superuser
 ):
-    from streamarr.modules.users.models.group import Group, UserGroupLink
-    from streamarr.modules.playback.services.play import resolve_play_action
     from types import SimpleNamespace
+
+    from streamarr.modules.playback.services.play import resolve_play_action
+    from streamarr.modules.users.models.group import Group, UserGroupLink
 
     db = db_session
     a, b = item(), item()
@@ -190,23 +193,26 @@ async def test_safe_group_approval_and_decline(
         "streamarr.modules.acquisition.tasks.acquire_request.kiq",
         new_callable=AsyncMock,
     ) as job:
-        c = await api.request(a.guid, api.Request(quality="hd"), db, test_user, perms)
+        c = await api.request(a.guid, api.Request(), db, test_user, perms)
         assert c.status == "queued"
         job.assert_awaited_once()
-        d = await api.request(b.guid, api.Request(quality="4k"), db, test_user, perms)
+        await api.save(ac.Policy(), db, test_superuser)
+        d = await api.request(b.guid, api.Request(), db, test_user, perms)
         assert d.status == "pending"
         with pytest.raises(HTTPException) as e:
-            await api.update(d.guid, api.Update(action="approve"), db, test_user, perms)
+            await api.update_request(
+                d.guid, api.RequestUpdate(action="approve"), db, test_user, perms
+            )
         assert e.value.status_code == 403
-        assert not await api.cases(db, test_user2, perms, 0)
-        await api.update(
+        assert not await api.requests(db, test_user2, perms, 0)
+        await api.update_request(
             d.guid,
-            api.Update(action="decline", text="HD only"),
+            api.RequestUpdate(action="decline", text="Postponed"),
             db,
             test_superuser,
             None,
         )
-        assert d.status == "declined" and d.thread[-1]["text"] == "HD only"
+        assert d.status == "declined" and d.thread[-1]["text"] == "Postponed"
         job.assert_awaited_once()
 
 
@@ -215,11 +221,8 @@ async def test_admin_lists_and_import_scope(db_session, test_superuser, tmp_path
     a = item(monitored=True, release_date=datetime(2026, 1, 1))
     db.add(a)
     await db.commit()
-    for mode in ["missing", "calendar"]:
-        result = await api.overview(
-            mode, db, test_superuser, None, datetime(2026, 1, 1).date(), 0
-        )
-        assert [x["guid"] for x in result["rows"]] == [a.guid]
+    result = await api.missing(db, test_superuser, None, 0)
+    assert [x["guid"] for x in result] == [a.guid]
     file = tmp_path / "movie.mkv"
     file.write_bytes(b"original")
     allowed = tmp_path / "allowed"
@@ -256,7 +259,7 @@ async def test_multi_episode_alias_retains_shared_path(db_session, tmp_path):
 
     plugin = SimpleNamespace(handle_completed_download=AsyncMock(side_effect=probe))
     r = await vi.import_episodes(
-        db, plugin, {"media_item": eps[0]}, {e: file for e in eps}
+        db, plugin, {"media_item": eps[0]}, dict.fromkeys(eps, file)
     )
     assert len(r["episodes_imported"]) == 2
     plugin.handle_completed_download.assert_awaited_once()
@@ -289,16 +292,14 @@ async def test_monitor_sweep_protects_manual_imports(db_session):
 async def test_offline_worker_no_release(db_session, test_user):
     from contextlib import asynccontextmanager
     from streamarr.modules.acquisition import tasks as worker
-    from streamarr.modules.acquisition.models.media_watch import MediaCase
+    from streamarr.modules.acquisition.models.media_watch import MediaRequest
 
     db = db_session
     a = item()
-    case = MediaCase(
+    case = MediaRequest(
         media_item_guid=a.guid,
         user_guid=test_user.guid,
-        kind="request",
         status="queued",
-        quality="hd",
     )
     db.add_all([a, case])
     await db.commit()
@@ -335,7 +336,8 @@ async def test_local_video_import(db_session, test_superuser, tmp_path):
     db.add(a)
     await db.commit()
     file = tmp_path / "test.mkv"
-    subprocess.run(
+    await asyncio.to_thread(
+        subprocess.run,
         [
             "ffmpeg",
             "-v",
@@ -351,7 +353,8 @@ async def test_local_video_import(db_session, test_superuser, tmp_path):
         check=True,
     )
     metadata = json.loads(
-        subprocess.check_output(
+        await asyncio.to_thread(
+            subprocess.check_output,
             [
                 "ffprobe",
                 "-v",
@@ -361,7 +364,7 @@ async def test_local_video_import(db_session, test_superuser, tmp_path):
                 "-show_format",
                 "-show_streams",
                 str(file),
-            ]
+            ],
         )
     )
     with (
@@ -402,16 +405,14 @@ def test_unrelated_season_pack_rejected():
 
 
 async def test_dispatch_recovers_after_outage(db_session, test_user):
-    from streamarr.modules.acquisition.models.media_watch import MediaCase
+    from streamarr.modules.acquisition.models.media_watch import MediaRequest
 
     db = db_session
     a = item()
-    case = MediaCase(
+    case = MediaRequest(
         media_item_guid=a.guid,
         user_guid=test_user.guid,
-        kind="request",
         status="approved",
-        quality="auto",
     )
     db.add_all([a, case])
     with patch(
@@ -431,77 +432,123 @@ async def test_dispatch_recovers_after_outage(db_session, test_user):
     assert case.status == "queued" and case.dispatch_id is not None
 
 
-async def test_cases_apply_age_gate_before_pagination(db_session, test_user):
+def test_reject_request_quality_and_mismatched_actions():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        api.Request(quality="4k")
+    with pytest.raises(ValidationError):
+        api.IssueUpdate(action="approve")
+    with pytest.raises(ValidationError):
+        api.RequestUpdate(action="resolve")
+
+
+async def test_split_admin_queues_filter_before_pagination(
+    db_session, test_superuser, test_user, test_user2
+):
     from types import SimpleNamespace
-    from streamarr.modules.acquisition.models.media_watch import MediaCase
+
+    from streamarr.modules.acquisition.models.media_watch import (
+        MediaIssue,
+        MediaRequest,
+    )
+
+    media = item()
+    request = MediaRequest(
+        user_guid=test_user.guid, media_item_guid=media.guid, status="pending"
+    )
+    issue = MediaIssue(
+        user_guid=test_user.guid,
+        media_item_guid=media.guid,
+        reason="broken_file",
+        status="pending",
+        updated_at=datetime(2026, 1, 1),
+    )
+    db_session.add_all([media, request, issue])
+    for _ in range(100):
+        db_session.add(
+            MediaIssue(
+                user_guid=test_user2.guid,
+                media_item_guid=media.guid,
+                reason="subtitles",
+                status="pending",
+                updated_at=datetime(2026, 1, 2),
+            )
+        )
+    await db_session.commit()
+    requests = await api.requests(db_session, test_superuser, None, 0)
+    problems = await api.issues(db_session, test_superuser, None, 0)
+    next_page = await api.issues(db_session, test_superuser, None, 100)
+    assert [r["entry"] for r in requests] == [request]
+    assert [r["entry"].reason for r in problems] == ["subtitles"] * 100
+    assert [r["entry"] for r in next_page] == [issue]
+    permissions = SimpleNamespace(allowed_libraries=["movies"])
+    own = await api.requests(db_session, test_user, permissions, 0)
+    assert [r["entry"] for r in own] == [request]
+    own_problems = await api.issues(db_session, test_user, permissions, 0)
+    assert [r["entry"] for r in own_problems] == [issue]
+    for guid, update, body in (
+        (issue.guid, api.update_request, api.RequestUpdate(action="approve")),
+        (request.guid, api.update_issue, api.IssueUpdate(action="resolve")),
+    ):
+        with pytest.raises(HTTPException) as e:
+            await update(guid, body, db_session, test_superuser, None)
+        assert e.value.status_code == 404
+    with pytest.raises(HTTPException) as e:
+        await api.update_issue(
+            issue.guid,
+            api.IssueUpdate(action="cancel"),
+            db_session,
+            test_user2,
+            permissions,
+        )
+    assert e.value.status_code == 404
+    await api.update_issue(
+        issue.guid, api.IssueUpdate(action="resolve"), db_session, test_superuser, None
+    )
+    assert request.status == "pending" and issue.status == "resolved"
+
+
+async def test_requests_apply_age_gate_before_pagination(db_session, test_user):
+    from types import SimpleNamespace
+
+    from streamarr.modules.acquisition.models.media_watch import MediaRequest
 
     test_user.parental_max_age = 12
     for i in range(101):
         media = item(min_age=16 if i else 6)
-        case = MediaCase(
+        case = MediaRequest(
             media_item_guid=media.guid,
             user_guid=test_user.guid,
-            kind="request",
             status="pending",
-            quality="auto",
             updated_at=datetime(2026, 1, 1 if not i else 2),
         )
         db_session.add_all([media, case])
     await db_session.commit()
-    rows = await api.cases(
+    rows = await api.requests(
         db_session, test_user, SimpleNamespace(allowed_libraries=["movies"]), 0
     )
     assert len(rows) == 1
 
 
-async def test_upgrade_page_batches_files_releases_and_links(
-    db_session, test_db_engine
+async def test_missing_page_only_returns_missing_monitored_media(
+    db_session, test_superuser
 ):
-    from sqlalchemy import event
-    from streamarr.infrastructure.observability.monitoring import MonitoringService
-
-    db_session.add(item(monitored=True))
-    for n in range(10):
-        media = item(monitored=True)
-        release = MediaRelease(
-            guid=uuid4(),
-            media_item_guid=media.guid,
-            title="New.1080p",
-            publish_date=datetime.now(UTC),
-        )
-        db_session.add_all(
-            [
-                media,
-                release,
-                MediaReleaseLink(
-                    media_release_guid=release.guid,
-                    link=f"test{n}",
-                    link_type="torrent",
-                ),
-                MediaFile(
-                    media_item_guid=media.guid,
-                    file_path=f"/test/{n}.mkv",
-                    quality_rank=1,
-                ),
-            ]
-        )
+    missing = [item(monitored=True) for _ in range(101)]
+    available = item(monitored=True)
+    db_session.add_all(
+        [
+            *missing,
+            item(monitored=False),
+            available,
+            MediaFile(media_item_guid=available.guid, file_path="/test/file.mkv"),
+        ]
+    )
     await db_session.commit()
-    db_session.expunge_all()
-    statements = []
-
-    def observe(conn, cursor, statement, params, ctx, many):
-        statements.append(statement)
-
-    event.listen(test_db_engine.sync_engine, "before_cursor_execute", observe)
-    try:
-        page = await MonitoringService(db_session).monitored_page(0, missing=False)
-        assert len(page) == 10
-        for media in page:
-            assert QualityProfileService.best_loaded_file(media.files).quality_rank == 1
-            assert media.releases[0].links[0].link_type == "torrent"
-        assert len(statements) == 4
-    finally:
-        event.remove(test_db_engine.sync_engine, "before_cursor_execute", observe)
+    first = await api.missing(db_session, test_superuser, None, 0)
+    second = await api.missing(db_session, test_superuser, None, 100)
+    assert len(first) == 100 and len(second) == 1
+    assert {r["guid"] for r in first + second} == {i.guid for i in missing}
 
 
 def test_personal_quotas_override_group_and_default_limits():

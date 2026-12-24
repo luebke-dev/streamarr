@@ -408,7 +408,7 @@ async function main() {
       email,password,first_name:'Install',last_name:'Test'
     }})).status(),403)
     // A rendered admin shell alone does not prove that the API was deployed.
-    const checkTab = async (endpoint, navigate) => {
+    const checkPage = async (endpoint, navigate) => {
       const response = page.waitForResponse(r =>
         new URL(r.url()).pathname === '/api/acquisition/' + endpoint && r.request().method() === 'GET')
       await navigate()
@@ -416,11 +416,15 @@ async function main() {
       assert.equal(result.status(), 200, endpoint)
       assert.match(result.headers()['content-type'], /application\/json/)
     }
-    await checkTab('cases', () => page.goto(base + '/admin/acquisition'))
-    const tabs = page.locator('.inbox').getByRole('tab')
-    for (const [index, endpoint] of ['overview/calendar', 'overview/missing', 'overview/upgrades', 'trash', 'policy'].entries()) {
-      await checkTab(endpoint, () => tabs.nth(index + 1).click())
+    for (const section of ['requests', 'issues', 'missing', 'replaced']) {
+      const endpoint = section === 'replaced' ? 'trash' : section
+      await checkPage(endpoint, () => page.goto(base + '/admin/' + section))
+      assert.equal(await page.locator('.inbox').getByRole('tab').count(), 0)
     }
+    await Promise.all([
+      checkPage('issue-policy', () => page.goto(base + '/admin/settings?section=automation')),
+      checkPage('policy', () => undefined),
+    ])
     if (process.env.CHECK_DOWNLOADERS) await checkRuntimeConfiguration(page)
     if (process.env.STREAMARR_TEST_CREDENTIAL_FILE) {
       require('node:fs').writeFileSync(process.env.STREAMARR_TEST_CREDENTIAL_FILE, password, { flag: 'wx', mode: 0o600 })

@@ -24,7 +24,7 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 
 | Content | What you control |
 | --- | --- |
-| [Requests and reports](acquisition.md) | Review user requests and reports, missing items, upgrades, trash and rules. |
+| [Requests and issues](acquisition.md) | Review requests, investigate reported issues, find missing titles and restore replaced files. |
 | [Lists](../user-guide/lists.md) and [Smart Collections](smart-collections.md) | Curate titles or fill lists from rules and sources. |
 | Poster Overlays | Choose the information added to poster artwork. |
 | Mass Operations | Apply changes to multiple items. Review the selection and take a backup first. |

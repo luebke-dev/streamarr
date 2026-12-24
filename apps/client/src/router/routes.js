@@ -108,9 +108,16 @@ const routes = [
       },
 
       {
-        path: '/acquisition',
+        path: '/requests',
         component: () => import('pages/AcquisitionPage.vue'),
-        meta: { requiresAuth: true, pageTitle: 'mediaReview' },
+        props: { view: 'requests', personal: true },
+        meta: { requiresAuth: true, pageTitle: 'acquisition.myRequests' },
+      },
+      {
+        path: '/issues',
+        component: () => import('pages/AcquisitionPage.vue'),
+        props: { view: 'issues', personal: true },
+        meta: { requiresAuth: true, pageTitle: 'acquisition.myIssues' },
       },
       // Central media detail page — /media/:guid
       {
@@ -176,8 +183,24 @@ const routes = [
         component: () => import('src/pages/admin/SessionsPage.vue'),
       },
       {
-        path: 'acquisition',
+        path: 'requests',
         component: () => import('pages/AcquisitionPage.vue'),
+        props: { view: 'requests' },
+      },
+      {
+        path: 'issues',
+        component: () => import('pages/AcquisitionPage.vue'),
+        props: { view: 'issues' },
+      },
+      {
+        path: 'missing',
+        component: () => import('pages/AcquisitionPage.vue'),
+        props: { view: 'missing' },
+      },
+      {
+        path: 'replaced',
+        component: () => import('pages/AcquisitionPage.vue'),
+        props: { view: 'replaced' },
       },
       {
         path: 'downloads',

@@ -37,7 +37,8 @@ __all__ = [
     "MarkerSource",
     "MediaItemTranslation",
     "MediaWatch",
-    "MediaCase",
+    "MediaIssue",
+    "MediaRequest",
     "ArchivedFile",
     "MediaCast",
     "Person",
@@ -77,7 +78,8 @@ __all__ = [
 from streamarr.core.database import Base
 from streamarr.modules.acquisition.models.media_watch import (
     ArchivedFile,
-    MediaCase,
+    MediaIssue,
+    MediaRequest,
     MediaWatch,
 )
 from streamarr.modules.admin.models.activity_log import ActivityLog

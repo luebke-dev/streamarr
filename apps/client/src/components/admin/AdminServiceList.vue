@@ -7,6 +7,7 @@
     <div v-if="embedded" class="row items-center q-mb-md q-gutter-sm">
       <h3 class="text-h6 q-my-none col">{{ title }}</h3>
       <q-btn
+        v-if="addLabel"
         round
         flat
         icon="mdi-plus"
@@ -15,7 +16,7 @@
         @click="emit('add')"
       />
     </div>
-    <q-page-sticky v-else-if="personal" position="bottom-right" class="personal-add">
+    <q-page-sticky v-else-if="personal && addLabel" position="bottom-right" class="personal-add">
       <AdminAddButton
         :label="addLabel"
         :loading="adding"
@@ -23,12 +24,17 @@
         @click="emit('add')"
       />
     </q-page-sticky>
-    <AdminAddButton v-else :label="addLabel" :disable="disableAdd" @click="emit('add')" />
+    <AdminAddButton
+      v-else-if="addLabel"
+      :label="addLabel"
+      :disable="disableAdd"
+      @click="emit('add')"
+    />
     <q-banner v-if="error" rounded role="alert" class="bg-grey-10 text-warning q-mb-md">{{
       error
     }}</q-banner>
     <section :aria-label="title" :aria-busy="loading">
-      <div v-if="remote || rows.length > 3 || filter" class="tools">
+      <div v-if="sortFields.length && (remote || rows.length > 3 || filter)" class="tools">
         <q-input
           v-model="filter"
           :debounce="remote ? 250 : 0"
@@ -75,7 +81,11 @@
       >
         {{ noResults }}
       </p>
-      <q-list v-if="filteredRows.length" dark :class="remote ? 'admin-directory' : 'clients'">
+      <q-list
+        v-if="filteredRows.length"
+        dark
+        :class="remote && !personal ? 'admin-directory' : 'clients'"
+      >
         <slot v-for="row in visibleRows" :key="row.key ?? row.guid" :row="row" />
       </q-list>
       <PageEndTrigger
@@ -104,14 +114,14 @@ const props = defineProps({
   pageSize: { type: Number, default: 0 },
   remote: Boolean,
   title: { type: String, required: true },
-  addLabel: { type: String, required: true },
+  addLabel: String,
   disableAdd: Boolean,
   loading: Boolean,
   error: String,
   rows: { type: Array, required: true },
-  sortFields: { type: Array, required: true },
-  sortLabel: { type: String, required: true },
-  noResults: { type: String, required: true },
+  sortFields: { type: Array, default: () => [] },
+  sortLabel: String,
+  noResults: String,
   emptyLabel: { type: String, required: true },
   initialSort: String,
 })

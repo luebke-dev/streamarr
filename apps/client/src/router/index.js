@@ -139,12 +139,6 @@ export default defineRouter(function (/* { store, ssrContext } */) {
           return
         }
 
-        // Keep old bookmarks and media-detail links in the appropriate layout.
-        if (to.path === '/acquisition' && authStore.isAdmin) {
-          next({ path: '/admin/acquisition', query: to.query, hash: to.hash, replace: true })
-          return
-        }
-
         // Check admin access for admin routes
         if (requiresAdmin && !authStore.isAdmin) {
           logger.warn('Access denied: Admin privileges required')

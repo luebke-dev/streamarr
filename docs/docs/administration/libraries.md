@@ -51,7 +51,7 @@ Templates apply when an import creates a file in the library. If a value is miss
 
 ### Import location
 
-For video, open **Administration → Requests and reports → Rules**. Review the [import mode](acquisition.md#inspect-and-recover-files) before changing retention settings. Files registered in place still depend on the download folder. A hardlink requires both paths to be on the same filesystem to avoid a copy.
+For video, open **Administration → Settings → Automation → Requests and imports**. Review the [import mode](acquisition.md#inspect-and-recover-files) before changing retention settings. Files registered in place still depend on the download folder. A hardlink requires both paths to be on the same filesystem to avoid a copy.
 
 ### Download Scoring Rules
 

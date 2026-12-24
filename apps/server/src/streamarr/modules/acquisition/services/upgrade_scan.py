@@ -12,13 +12,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.services import upgrade_interfaces as ui
-from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
-from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
+from streamarr.modules.downloads.queries import has_active_download
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -48,23 +45,6 @@ class UpgradeScanService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def _has_active_download(self, media_item_guid) -> bool:
-        row = await self.db.execute(
-            select(MediaRelease.media_item_guid)
-            .join(
-                MediaReleaseLink,
-                MediaReleaseLink.media_release_guid == MediaRelease.guid,
-            )
-            .join(
-                Download,
-                Download.media_release_link_guid == MediaReleaseLink.guid,
-            )
-            .where(MediaRelease.media_item_guid == media_item_guid)
-            .where(ACTIVE_DOWNLOAD)
-            .limit(1)
-        )
-        return row.first() is not None
-
     async def scan_batch(self, limit: int) -> UpgradeScanResult:
         res = UpgradeScanResult()
         sset = SettingsService(self.db)
@@ -79,7 +59,7 @@ class UpgradeScanService:
 
         due: list[str] = []
         for mi in leaves:
-            if await self._has_active_download(mi.guid):
+            if await has_active_download(self.db, mi.guid):
                 res.skipped_active_dl += 1
                 continue
             if await ui.cutoff_met(self.db, mi):

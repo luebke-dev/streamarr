@@ -32,7 +32,7 @@ from streamarr.modules.users.models.user import User
 logger = logging.getLogger(__name__)
 
 
-async def _inbox_changed(user_id: UUID) -> None:
+async def inbox_changed(user_id: UUID) -> None:
     from streamarr.infrastructure.messaging.websocket import get_websocket_manager
 
     try:
@@ -65,8 +65,13 @@ class NotificationService:
         self.db.add(db_notification)
         await self.db.commit()
         await self.db.refresh(db_notification)
-        logger.info("Created notification id=%s user_id=%s type=%s", db_notification.guid, notification_create.user_id, notification_create.notification_type)
-        await _inbox_changed(db_notification.user_id)
+        logger.info(
+            "Created notification id=%s user_id=%s type=%s",
+            db_notification.guid,
+            notification_create.user_id,
+            notification_create.notification_type,
+        )
+        await inbox_changed(db_notification.user_id)
         return db_notification
 
     async def get_by_id(self, notification_id: UUID | str) -> Notification | None:
@@ -204,7 +209,7 @@ class NotificationService:
         self.db.add(notification)
         await self.db.commit()
         await self.db.refresh(notification)
-        await _inbox_changed(notification.user_id)
+        await inbox_changed(notification.user_id)
         logger.debug("Marked notification as read id=%s", notification_id)
         return notification
 
@@ -227,8 +232,12 @@ class NotificationService:
         result = await self.db.execute(stmt)
         await self.db.commit()
 
-        await _inbox_changed(user_id)
-        logger.info("Marked all notifications as read for user_id=%s count=%d", user_id, result.rowcount)
+        await inbox_changed(user_id)
+        logger.info(
+            "Marked all notifications as read for user_id=%s count=%d",
+            user_id,
+            result.rowcount,
+        )
         return result.rowcount
 
     async def delete(self, notification_id: UUID) -> bool:
@@ -240,7 +249,7 @@ class NotificationService:
         owner = notification.user_id
         await self.db.delete(notification)
         await self.db.commit()
-        await _inbox_changed(owner)
+        await inbox_changed(owner)
         return True
 
     async def delete_all_for_user(self, user_id: UUID) -> int:
@@ -255,7 +264,7 @@ class NotificationService:
 
         result = await self.db.execute(stmt)
         await self.db.commit()
-        await _inbox_changed(user_id)
+        await inbox_changed(user_id)
 
         return result.rowcount
 

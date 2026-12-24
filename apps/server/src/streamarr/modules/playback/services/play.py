@@ -1,5 +1,4 @@
 import logging
-import uuid
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -500,29 +499,4 @@ def select_streams_for_user(
         "subtitle_stream": _subtitle_index(
             data.get("subtitle_streams") or [], preferred_subtitle_language
         ),
-    }
-
-
-async def report_stream_problem(
-    db: AsyncSession,
-    media_item_guid: uuid.UUID,
-    reason: str,
-    details: str | None,
-    user_guid: uuid.UUID,
-) -> dict:
-    """Submit for review. A problem report must never remove shared files."""
-    from streamarr.modules.acquisition.services.acquisition import submit
-    from streamarr.modules.media.models.media import MediaItem
-    from streamarr.modules.users.models.user import User
-
-    item = await db.get(MediaItem, media_item_guid)
-    user = await db.get(User, user_guid)
-    if not item or not user:
-        raise ValueError("Media or user not found")
-    case = await submit(db, user, item, reason, details or "")
-    return {
-        "status": "reported",
-        "guid": str(case.guid),
-        "releases_blacklisted": 0,
-        "new_download_queued": False,
     }

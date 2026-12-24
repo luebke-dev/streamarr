@@ -27,6 +27,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: { notifyInbox } } })
   auth.isLoggedIn = true
+  auth.isAdmin = false
   localStorage.clear()
 })
 afterEach(() => {
@@ -66,6 +67,44 @@ it('delivers new messages once on Android, excluding old, read and native game a
   auth.isLoggedIn = false
   expect(ws.offGlobalEvent).toHaveBeenCalledWith('inbox_changed', changed)
 })
+
+it.each([true, false])(
+  'keeps review channels separate and rechecks the admin role (%s)',
+  async (admin) => {
+    auth.isAdmin = admin
+    isAndroidApp.mockReturnValue(true)
+    const rows = []
+    api.get.mockImplementation(async (path) => {
+      if (path.endsWith('/')) return { data: rows }
+      return {
+        data: {
+          subject: 'Update',
+          message: 'Example',
+          extra_data: JSON.stringify({ review: path.split('/').pop() }),
+        },
+      }
+    })
+    stop = watchNativeInbox(auth, ws)
+    await flushPromises()
+    const topics = ['issues', 'requests', 'admin_issues', 'admin_requests']
+    for (const guid of topics) rows.push({ guid, created_at: '2026-03-26T10:00:01Z' })
+    ws.onGlobalEvent.mock.calls[0][1]()
+    await vi.advanceTimersByTimeAsync(201)
+    ws.onReconnected.mock.calls[0][0]()
+    await vi.advanceTimersByTimeAsync(201)
+    const expected = admin ? topics : topics.slice(0, 2)
+    expect(notifyInbox).toHaveBeenCalledTimes(expected.length)
+    for (const topic of expected) {
+      expect(notifyInbox).toHaveBeenCalledWith({
+        title: 'Update',
+        body: 'Example',
+        id: topic,
+        topic,
+        owner: 'me',
+      })
+    }
+  },
+)
 
 it('drops in-flight inbox details after logout', async () => {
   let finish

@@ -115,6 +115,12 @@ WITH movie AS (
 )
 INSERT INTO viewing_history (user_guid, media_item_guid, progress_seconds, progress_percentage, is_completed)
 SELECT "user".guid, file.media_item_guid, 31, 25, false FROM "user", file;
+INSERT INTO media_case (guid, user_guid, media_item_guid, kind, quality, status, thread, dispatch_id)
+SELECT gen_random_uuid(), user_guid, media_item_guid, 'request', 'hd', 'queued',
+       '[{"text":"Please add"}]', gen_random_uuid() FROM viewing_history;
+INSERT INTO media_case (guid, user_guid, media_item_guid, kind, quality, status, thread)
+SELECT gen_random_uuid(), user_guid, media_item_guid, 'broken_file', 'auto', 'pending',
+       '[{"text":"No picture"}]' FROM viewing_history;
 WITH client AS (
     INSERT INTO downloader (label, type, host, ssl, verify_ssl)
     VALUES ('Fixture', 'usenet_downloader', 'http://127.0.0.1:1', false, true)
@@ -138,6 +144,9 @@ if [[ $expected_grants != '[]' ]]; then
     sql <<<"UPDATE api_key SET mcp_permissions = '$expected_grants' WHERE name = 'Fixture'"
 fi
 original=$(library_state)
+request=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_case WHERE kind='request'")
+issue=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, kind FROM media_case WHERE kind='broken_file'")
+test -n "$request" && test -n "$issue" || exit 1
 grep -Fq '|/library/movies/Upgrade.webm|' <<<"$original"
 grep -Fq '|Paused|35' <<<"$original"
 # Game saves stay in persistent storage. They are outside the database backup.
@@ -165,6 +174,9 @@ after=$(schema)
 test -n "$after" && test "$before" != "$after" || exit 1
 verify
 verify_runner coordinator
+test "$(sql <<<'SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_request')" = "$request"
+test "$(sql <<<'SELECT guid, user_guid, media_item_guid, status, thread, reason FROM media_issue WHERE automation_state IS NULL')" = "$issue"
+echo "Verified separate requests and issues, including comments and queued dispatch"
 docker compose exec -T backend sh -ec 'test "$(cat /state/coordinator/apps_state/upgrade-test)" = "game profile"'
 echo "Verified Coordinator key, host and game settings and persistent game profiles"
 test "$(sql <<<'SELECT count(*) FROM "user" WHERE game_launchers_enabled')" = 0

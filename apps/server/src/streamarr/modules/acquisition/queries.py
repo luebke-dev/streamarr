@@ -1,16 +1,14 @@
-"""Read-side queries for media requests and the acquisition calendar."""
+"""Authorized read models for requests, playback issues and monitored media."""
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import aliased
 
 from streamarr.infrastructure.observability.monitoring import MonitoringService
-from streamarr.modules.acquisition.models.media_watch import MediaCase
+from streamarr.modules.acquisition.models.media_watch import MediaIssue, MediaRequest
 from streamarr.modules.acquisition.services import acquisition as ac
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-from streamarr.modules.acquisition.services.quality_profile import QualityProfileService
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.media.models.media import (
@@ -54,26 +52,49 @@ async def episode_titles(db, items, user, permissions):
     return titles
 
 
-async def cases_page(db, user, permissions, offset, *, own_only: bool = False):
+async def thread_page(
+    db,
+    model: type[MediaRequest] | type[MediaIssue],
+    user,
+    permissions,
+    offset: int,
+    *,
+    own_only: bool = False,
+):
     query = (
-        select(MediaCase, MediaItem, User.preferred_username)
-        .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
-        .join(User, User.guid == MediaCase.user_guid)
+        select(
+            model, MediaItem, func.coalesce(User.preferred_username, User.first_name)
+        )
+        .join(MediaItem, MediaItem.guid == model.media_item_guid)
+        .join(User, User.guid == model.user_guid)
     )
     if own_only or not user.is_superuser:
-        query = query.where(MediaCase.user_guid == user.guid)
+        query = query.where(model.user_guid == user.guid)
+    if model is MediaIssue and user.is_superuser and not own_only:
+        query = query.add_columns(MediaRelease.title).outerjoin(
+            MediaRelease, MediaRelease.guid == MediaIssue.candidate_guid
+        )
+    else:
+        query = query.add_columns(literal(None))
     rows = (
         await db.execute(
             visible_items(query, user, permissions)
-            .order_by(MediaCase.updated_at.desc(), MediaCase.guid)
+            .order_by(model.updated_at.desc(), model.guid)
             .offset(offset)
             .limit(100)
         )
     ).all()
-    titles = await episode_titles(db, [item for _, item, _ in rows], user, permissions)
+    titles = await episode_titles(
+        db, [item for _, item, _, _ in rows], user, permissions
+    )
     return [
-        {"case": case, "title": titles.get(item.guid, item.title), "user": name}
-        for case, item, name in rows
+        {
+            "entry": entry,
+            "title": titles.get(item.guid, item.title),
+            "user": name,
+            "candidate": candidate,
+        }
+        for entry, item, name, candidate in rows
         if can_read_media(user, permissions, item)
     ]
 
@@ -119,49 +140,16 @@ async def item_detail(db, guid):
     }
 
 
-async def overview(db, mode, user, permissions, start, offset):
-    service = MonitoringService(db)
-    rows = []
-    if mode == "calendar":
-        begin = datetime.combine(start or datetime.now(UTC).date(), datetime.min.time())
-        query = visible_items(select(MediaItem), user, permissions)
-        items = (
-            await db.scalars(
-                query.where(
-                    MediaItem.release_date >= begin,
-                    MediaItem.release_date < begin + timedelta(days=31),
-                )
-                .order_by(MediaItem.release_date, MediaItem.guid)
-                .offset(offset)
-                .limit(100)
-            )
-        ).all()
-    else:
-        items = await service.monitored_page(offset, missing=mode == "missing")
-    titles = await episode_titles(db, items, user, permissions)
-    quality = QualityProfileService(db)
-    selector = AutoDownloadService(db)
-    for i in items:
-        candidate = None
-        if mode == "upgrades":
-            current = quality.best_loaded_file(i.files)
-            if current is None:
-                continue
-            best, _ = await selector.rank_loaded(i)
-            if not best or not await quality.is_upgrade_wanted(
-                i, best, current_file=current
-            ):
-                continue
-            candidate = best.title
-        if not can_read_media(user, permissions, i):
-            continue
-        title = titles.get(i.guid, i.title)
-        rows.append(
-            {
-                "title": title,
-                "at": i.release_date,
-                "guid": i.guid,
-                "candidate": candidate,
-            }
+async def missing_page(db, user, permissions, offset: int):
+    query = MonitoringService(db).missing_query()
+    items = (
+        await db.scalars(
+            visible_items(query, user, permissions).offset(offset).limit(100)
         )
-    return {"rows": rows, "more": len(items) == 100}
+    ).all()
+    titles = await episode_titles(db, items, user, permissions)
+    return [
+        {"title": titles.get(i.guid, i.title), "at": i.release_date, "guid": i.guid}
+        for i in items
+        if can_read_media(user, permissions, i)
+    ]

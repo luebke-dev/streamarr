@@ -95,6 +95,7 @@ internal object GameSessions {
         val owner = data.optString("owner")
         local = data.optString("local")
         val enabled = owner.isNotBlank() && data.optString("token").isNotBlank()
+        if (enabled) InboxNotifications.registerChannels(c, data.optBoolean("admin"))
         val games = enabled && data.optBoolean("games", true)
         val media = enabled && data.optBoolean("mediaPush")
         if (!enabled || (RemoteMedia.subscribed && !media && !RemoteMedia.foreground)) RemoteMedia.clear(c)
@@ -232,6 +233,7 @@ internal object GameSessions {
                     card?.let {
                         RemoteMedia.update(c, it, background = true)
                         val owner = sessionFile.read(c).optString("owner")
+                        if (expiredOwner == null) InboxNotifications.showReviews(c, owner, it.optJSONArray("reviews"))
                         val signIns = it.optJSONArray("sign_ins")
                         if (owner.isNotBlank() && signIns != null && expiredOwner == null) {
                             for (i in 0 until signIns.length()) {
@@ -399,6 +401,7 @@ internal object GameSessions {
     }
 
     fun consume(c: Context, intent: Intent?): JSObject? {
+        InboxNotifications.consume(c, intent)?.let { return it }
         val sid = intent?.getStringExtra("gameSession") ?: return null
         val nonce = intent.getStringExtra("gameNonce") ?: return null
         intent.removeExtra("gameNonce")

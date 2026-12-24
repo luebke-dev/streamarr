@@ -7,12 +7,25 @@ import { logger } from 'src/utils/logger'
 export async function nativeNotice(title, body, options = {}) {
   const text = { title: String(title).slice(0, 255), body: String(body).slice(0, 2000) }
   if (isAndroidApp()) {
-    await window.Capacitor.Plugins.StreamarrPlayer.notifyInbox({ ...text, id: options.id })
+    await window.Capacitor.Plugins.StreamarrPlayer.notifyInbox({
+      ...text,
+      id: options.id,
+      ...(options.topic ? { topic: options.topic, owner: options.owner } : {}),
+    })
     return null
   }
   if (!isDesktopApp()) throw new Error('No native notification service')
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke('notify_native', { ...text, join: options.join, takeover: options.takeover })
+}
+
+function reviewTopic(detail) {
+  try {
+    const topic = JSON.parse(detail.extra_data || 'null')?.review
+    return ['requests', 'issues', 'admin_requests', 'admin_issues'].includes(topic) ? topic : null
+  } catch {
+    return null
+  }
 }
 
 // WebSocket events also fire on reads and deletes. Remember only the most recent
@@ -79,7 +92,10 @@ export function watchNativeInbox(auth, ws) {
               if (!current()) return
               // GameSessions and the desktop game watcher already handle idle alerts.
               if (!detail.read_at && !gameNotice(detail, [])) {
-                await nativeNotice(detail.subject, detail.message, { id: row.guid })
+                const topic = reviewTopic(detail)
+                if (!topic?.startsWith('admin_') || auth.isAdmin) {
+                  await nativeNotice(detail.subject, detail.message, { id: row.guid, topic, owner })
+                }
                 if (!current()) return
               }
             }

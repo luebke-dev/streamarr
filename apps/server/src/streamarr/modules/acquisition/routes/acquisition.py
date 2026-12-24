@@ -1,13 +1,13 @@
 """User review threads and administration of the existing acquisition pipeline."""
 
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from streamarr.api.dependencies import (
@@ -16,20 +16,59 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.api.rate_limit import rate_limit
 from streamarr.infrastructure.observability.monitoring import configure_monitor
 from streamarr.infrastructure.storage.roots import get_allowed_roots, is_under_allowed
 from streamarr.modules.acquisition import queries as queries
-from streamarr.modules.acquisition.models.media_watch import ArchivedFile
+from streamarr.modules.acquisition.models.media_watch import (
+    ArchivedFile,
+    MediaIssue,
+    MediaRequest,
+)
 from streamarr.modules.acquisition.services import acquisition as ac
+from streamarr.modules.acquisition.services import issue_actions
 from streamarr.modules.acquisition.services import requests as media_requests
-from streamarr.modules.acquisition.services.requests import Request, Update, update_case
+from streamarr.modules.acquisition.services.requests import (
+    Issue,
+    IssueUpdate,
+    Request,
+    RequestUpdate,
+    update_thread,
+)
 from streamarr.modules.libraries.services.video_import import restore
 from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.group import Group
 from streamarr.modules.users.models.user import User
 
 router = APIRouter()
+
+
+class ThreadDetails(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    guid: UUID
+    media_item_guid: UUID
+    status: str
+    thread: list[dict]
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueDetails(ThreadDetails):
+    reason: str
+    automation_state: str | None
+
+
+class RequestRow(BaseModel):
+    title: str
+    user: str | None
+    entry: ThreadDetails
+
+
+class IssueRow(RequestRow):
+    entry: IssueDetails
+    candidate: str | None = None
 
 
 class Monitor(BaseModel):
@@ -46,7 +85,7 @@ class Manual(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
 
 
-@router.post("/item/{guid}/requests")
+@router.post("/item/{guid}/requests", response_model=ThreadDetails)
 async def request(
     guid: UUID,
     body: Request,
@@ -57,27 +96,88 @@ async def request(
     return await media_requests.request(guid, body, db, user, permissions)
 
 
-@router.get("/cases")
-async def cases(
+@router.post(
+    "/item/{guid}/issues",
+    response_model=IssueDetails,
+    dependencies=[
+        Depends(rate_limit(max_calls=5, window_seconds=300, scope="report_problem"))
+    ],
+)
+async def report_issue(
+    guid: UUID,
+    body: Issue,
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    item = await get_visible_media_item(db, guid, user, permissions)
+    return await ac.submit_issue(db, user, item, body.reason, body.details or "")
+
+
+@router.get("/requests", response_model=list[RequestRow])
+async def requests(
     db: DatabaseSession,
     user: CurrentUser,
     permissions: UserPermissionsDep,
     offset: int = Query(0, ge=0),
+    mine: bool = False,
 ):
-    return await queries.cases_page(db, user, permissions, offset)
+    return await queries.thread_page(
+        db, MediaRequest, user, permissions, offset, own_only=mine
+    )
 
 
-@router.post("/cases/{guid}")
-async def update(
+@router.get("/issues", response_model=list[IssueRow])
+async def issues(
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+    offset: int = Query(0, ge=0),
+    mine: bool = False,
+):
+    return await queries.thread_page(
+        db, MediaIssue, user, permissions, offset, own_only=mine
+    )
+
+
+@router.post("/requests/{guid}", response_model=ThreadDetails)
+async def update_request(
     guid: UUID,
-    body: Update,
+    body: RequestUpdate,
     db: DatabaseSession,
     user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
-    return await update_case(
+    return await update_thread(
         guid, body, db, user, permissions, own_only=not user.is_superuser
     )
+
+
+@router.post("/issues/{guid}", response_model=IssueDetails)
+async def update_issue(
+    guid: UUID,
+    body: IssueUpdate,
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    return await update_thread(
+        guid, body, db, user, permissions, own_only=not user.is_superuser
+    )
+
+
+@router.get("/issue-policy")
+async def issue_settings(db: DatabaseSession, user: CurrentSuperuser):
+    return await issue_actions.policy(db)
+
+
+@router.put("/issue-policy")
+async def save_issue_settings(
+    body: issue_actions.IssuePolicy, db: DatabaseSession, user: CurrentSuperuser
+):
+    await SettingsService(db).set(issue_actions.KEY, body.model_dump(mode="json"))
+    await db.commit()
+    return await issue_actions.policy(db)
 
 
 @router.get("/policy")
@@ -170,11 +270,16 @@ async def manual(guid: UUID, body: Manual, db: DatabaseSession, user: CurrentSup
 
 
 @router.get("/trash")
-async def trash(db: DatabaseSession, user: CurrentSuperuser):
+async def trash(
+    db: DatabaseSession, user: CurrentSuperuser, offset: int = Query(0, ge=0)
+):
     return [
         {"guid": r.guid, "title": r.original, "at": r.created_at}
         for r in await db.scalars(
-            select(ArchivedFile).order_by(ArchivedFile.created_at.desc())
+            select(ArchivedFile)
+            .order_by(ArchivedFile.created_at.desc(), ArchivedFile.guid)
+            .offset(offset)
+            .limit(100)
         )
     ]
 
@@ -191,15 +296,11 @@ async def undelete(guid: UUID, db: DatabaseSession, user: CurrentSuperuser):
     return {"success": True}
 
 
-@router.get("/overview/{mode}")
-async def overview(
-    mode: Literal["calendar", "missing", "upgrades"],
+@router.get("/missing")
+async def missing(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: CurrentSuperuser,
     permissions: UserPermissionsDep,
-    start: date | None = None,
     offset: int = Query(0, ge=0),
 ):
-    if mode != "calendar" and not user.is_superuser:
-        raise HTTPException(403)
-    return await queries.overview(db, mode, user, permissions, start, offset)
+    return await queries.missing_page(db, user, permissions, offset)

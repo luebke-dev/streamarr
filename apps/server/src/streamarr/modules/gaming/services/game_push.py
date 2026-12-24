@@ -164,7 +164,7 @@ async def register(
                 retained += 1
                 continue
             if previous:
-                pipe.delete(previous, previous + ":logins")
+                pipe.delete(previous, previous + ":logins", previous + ":reviews")
             pipe.delete(old_ref)
             pipe.zrem(devices, name)
         if retained >= 16:
@@ -207,9 +207,11 @@ async def revoke_owner(owner: str) -> None:
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
         names = await _device_ids(redis, devices, active_only=False)
         refs = [PREFIX + owner + ":" + name for name in names]
-        keys = [key for key in await redis.mget(refs) if key] if refs else []
+        keys = [_push_id(key) for key in await redis.mget(refs) if key] if refs else []
         pipe = redis.pipeline()
         pipe.delete(devices, PREFIX + "state:" + owner, *refs, *keys)
+        for key in keys:
+            pipe.delete(key + ":logins", key + ":reviews")
         pipe.zrem(OWNERS, owner)
         pipe.publish(channel(owner), "revoked")
         await pipe.execute()
@@ -223,7 +225,7 @@ async def _unregister_key(redis, key: str) -> None:
     raw = await redis.getdel(key)
     if raw:
         owner, device, *_ = json.loads(raw)
-        await redis.delete(key + ":logins")
+        await redis.delete(key + ":logins", key + ":reviews")
         await redis.execute_command(
             "EVAL",
             "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('del',KEYS[1]); "
@@ -269,7 +271,23 @@ async def _send_media(owner: str, redis, revision: str) -> None:
         logger.warning("Media push will retry during reconciliation")
 
 
-async def device_changed(owner: str, login_device: str, guid: str, removed: bool) -> None:
+async def device_changed(
+    owner: str, login_device: str, guid: str, removed: bool
+) -> None:
+    await _queue_notice(owner, ":logins", guid, login_device, removed)
+
+
+async def review_changed(owner: str, guid: str) -> None:
+    await _queue_notice(owner, ":reviews", guid)
+
+
+async def _queue_notice(
+    owner: str,
+    suffix: str,
+    guid: str,
+    login_device: str | None = None,
+    removed: bool = False,
+) -> None:
     """Queue opaque identifiers for existing installations; FCM only wakes the app."""
     redis = await get_redis()
     devices = PREFIX + "devices:" + owner
@@ -281,18 +299,18 @@ async def device_changed(owner: str, login_device: str, guid: str, removed: bool
         for name, ref, key, record in await _registrations(redis, owner, names):
             if not record or record[:2] != [owner, name]:
                 continue
-            if len(record) > 5 and record[5] == login_device:
+            if login_device and len(record) > 5 and record[5] == login_device:
                 if removed:
-                    await redis.delete(key, ref, key + ":logins")
+                    await redis.delete(key, ref, key + ":logins", key + ":reviews")
                     await redis.zrem(devices, name)
                 continue
             if removed:
-                await redis.lrem(key + ":logins", 0, guid)
+                await redis.lrem(key + suffix, 0, guid)
             elif _scopes(record).get("media"):
                 pipe = redis.pipeline()
-                pipe.lpush(key + ":logins", guid)
-                pipe.ltrim(key + ":logins", 0, 7)
-                pipe.expire(key + ":logins", 86400)
+                pipe.lpush(key + suffix, guid)
+                pipe.ltrim(key + suffix, 0, 24 if suffix == ":reviews" else 7)
+                pipe.expire(key + suffix, 86400)
                 await pipe.execute()
                 wake = True
     if wake:
@@ -300,8 +318,16 @@ async def device_changed(owner: str, login_device: str, guid: str, removed: bool
 
 
 async def pending_logins(token: str) -> list[str]:
+    return await _pending(token, ":logins")
+
+
+async def pending_reviews(token: str) -> list[str]:
+    return await _pending(token, ":reviews")
+
+
+async def _pending(token: str, suffix: str) -> list[str]:
     redis = await get_redis()
-    key = credential_key(token) + ":logins"
+    key = credential_key(token) + suffix
     pipe = redis.pipeline()
     pipe.lrange(key, 0, -1)
     pipe.delete(key)

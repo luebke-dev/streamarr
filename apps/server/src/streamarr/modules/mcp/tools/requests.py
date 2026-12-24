@@ -8,6 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, StrictBool
 
 from streamarr.modules.acquisition import queries
+from streamarr.modules.acquisition.models.media_watch import MediaIssue, MediaRequest
 from streamarr.modules.acquisition.services import requests as acquisition
 from streamarr.modules.acquisition.services.acquisition import instant
 from streamarr.modules.mcp.access import Page, account
@@ -19,21 +20,29 @@ def _summary(case) -> dict[str, Any]:
     return {
         "guid": str(case.guid),
         "media_guid": str(case.media_item_guid),
-        "kind": case.kind,
+        **({"reason": case.reason} if isinstance(case, MediaIssue) else {}),
         "status": case.status,
-        "quality": case.quality,
         "updated_at": case.updated_at.isoformat(),
     }
 
 
 async def my_requests(ctx: Context, page: Page = 1) -> dict[str, Any]:
-    """Check only my own media requests and issue reports."""
+    """Check only my own media requests."""
+    return await _mine(ctx, page, MediaRequest)
+
+
+async def my_issues(ctx: Context, page: Page = 1) -> dict[str, Any]:
+    """Check only my own reported playback issues."""
+    return await _mine(ctx, page, MediaIssue)
+
+
+async def _mine(ctx, page, model):
     a = account(ctx)
-    rows = await queries.cases_page(
-        a.db, a.user, a.permissions, (page - 1) * 100, own_only=True
+    rows = await queries.thread_page(
+        a.db, model, a.user, a.permissions, (page - 1) * 100, own_only=True
     )
     return {
-        "items": [{**_summary(row["case"]), "title": row["title"]} for row in rows],
+        "items": [{**_summary(row["entry"]), "title": row["title"]} for row in rows],
         "page": page,
     }
 
@@ -42,7 +51,6 @@ async def request_media(
     ctx: Context,
     guid: UUID,
     note: Annotated[str, Field(max_length=1500)] = "",
-    quality: Literal["auto", "hd", "4k"] = "auto",
     confirmed: StrictBool = False,
 ) -> dict[str, Any]:
     """Submit a personal request where instant downloads are off. Confirm possible automatic approval."""
@@ -51,7 +59,7 @@ async def request_media(
             "Ask before submitting this request. It may be approved automatically."
         )
     a = account(ctx)
-    body = acquisition.Request(quality=quality, text=note)
+    body = acquisition.Request(text=note)
     return _summary(await acquisition.request(guid, body, a.db, a.user, a.permissions))
 
 
@@ -63,13 +71,29 @@ async def update_request(
     note: Annotated[str, Field(max_length=1500)] = "",
 ) -> dict[str, Any]:
     """Comment on or cancel one of my own requests."""
+    body = acquisition.RequestUpdate(action=action, text=note)
+    return await _update(ctx, request_guid, body, confirmed)
+
+
+async def update_issue(
+    ctx: Context,
+    issue_guid: UUID,
+    action: Literal["comment", "cancel"],
+    confirmed: StrictBool = False,
+    note: Annotated[str, Field(max_length=1500)] = "",
+) -> dict[str, Any]:
+    """Comment on or withdraw one of my own playback issues."""
+    body = acquisition.IssueUpdate(action=action, text=note)
+    return await _update(ctx, issue_guid, body, confirmed)
+
+
+async def _update(ctx, guid, body, confirmed):
+    if body.action == "cancel" and not confirmed:
+        raise ToolError("Confirm cancellation first.")
     a = account(ctx)
-    if action == "cancel" and not confirmed:
-        raise ToolError("Confirm canceling this request first.")
-    body = acquisition.Update(action=action, text=note)
     return _summary(
-        await acquisition.update_case(
-            request_guid, body, a.db, a.user, a.permissions, own_only=True
+        await acquisition.update_thread(
+            guid, body, a.db, a.user, a.permissions, own_only=True
         )
     )
 

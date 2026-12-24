@@ -344,11 +344,12 @@ async def test_request_download_import(
         url = f"item/{movie.guid}/requests"
         assert (await c.post(url, json={})).status_code == 409
         await SettingsService(db).set("plugin.movies.enable_on_demand_downloads", False)
-        response = await c.post(url, json={"quality": "hd"})
+        assert (await c.post(url, json={"quality": "hd"})).status_code == 422
+        response = await c.post(url, json={"text": "Please add this title."})
         assert response.status_code == 200, response.text
         case = response.json()
         assert case["status"] == "pending" and not queue
-        action = "cases/" + case["guid"]
+        action = "requests/" + case["guid"]
         assert (await c.post(action, json={"action": "approve"})).status_code == 403
         actor = test_superuser
         assert (await c.post(action, json={"action": "approve"})).json()[
@@ -371,7 +372,9 @@ async def test_request_download_import(
             result = await worker.retry_stuck_downloads()
             if scenario == "expired":
                 assert result["failed"] == 1 and not queue
-                assert (await c.get("cases")).json()[0]["case"]["status"] == "waiting"
+                assert (await c.get("requests")).json()[0]["entry"][
+                    "status"
+                ] == "waiting"
                 return
             assert result["retried"] == 1
             job, args = queue.pop(0)
@@ -456,7 +459,7 @@ async def test_request_download_import(
         )["already_imported"]
         assert (await db.scalars(select(MediaFile))).one().height == 720
         actor = test_user
-        state = (await c.get("cases")).json()[0]["case"]
+        state = (await c.get("requests")).json()[0]["entry"]
         assert state["status"] == "available", state
         from streamarr.modules.downloads.services.downloader import DownloaderService
         from streamarr.modules.playback.services.play import resolve_play_action

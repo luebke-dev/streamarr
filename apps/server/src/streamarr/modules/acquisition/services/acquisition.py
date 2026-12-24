@@ -1,7 +1,9 @@
 """Policy shared by Smart Play, availability, requests and the existing download worker."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -9,8 +11,14 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from streamarr.modules.acquisition.models.media_watch import MediaCase, MediaWatch
+from streamarr.modules.acquisition.models.media_watch import (
+    MediaIssue,
+    MediaRequest,
+    MediaWatch,
+    ReviewThread,
+)
 from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
+from streamarr.modules.acquisition.services.review_alerts import commit_updates
 from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.modules.notifications.models.notification import Notification
 from streamarr.modules.settings.services.store import SettingsService
@@ -41,7 +49,6 @@ class Policy(BaseModel):
     show_limit: int = Field(0, ge=0, le=10000)
     days: int = Field(30, ge=1, le=365)
     approve_groups: list[UUID] = Field(default_factory=list)
-    uhd_groups: list[UUID] = Field(default_factory=list)
     assignments: list[Assignment] = Field(default_factory=list, max_length=100)
     import_mode: Literal["register", "library", "hardlink"] = "register"
 
@@ -103,37 +110,26 @@ def note(case, actor, text):
     ]
 
 
-def notify(db, case, title):
-    db.add(
-        Notification(
-            user_id=case.user_guid,
-            subject=title[:500],
-            message=f"{case.kind} · {case.status} " + case.thread[-1]["text"][:450],
-        )
-    )
-
-
-async def _validate_submission(db, item, request, quality):
-    if request and (
-        await instant(db, item)
-        or category(item) not in ("MOVIES", "SHOWS", "MUSIC", "BOOKS", "GAMES")
-    ):
-        raise HTTPException(409, "Instant Download")
+def _validate_target(item):
     if item.media_type.value in ("SHOWS", "SEASONS", "ARTISTS", "ALBUMS"):
         raise HTTPException(422, "Select a playable title")
-    if quality != "auto" and item.media_type.value not in ("MOVIES", "EPISODES"):
-        raise HTTPException(422, "Video only")
-    if request:
-        import asyncio
-        from pathlib import Path
 
-        for file in (
-            await db.scalars(select(MediaFile).filter_by(media_item_guid=item.guid))
-        ).all():
-            if await asyncio.to_thread(Path(file.file_path).is_file) and (
-                quality == "auto" or quality == file_quality(file)
-            ):
-                raise HTTPException(409, "Already available")
+
+async def _validate_request(db, item):
+    _validate_target(item)
+    if await instant(db, item) or category(item) not in (
+        "MOVIES",
+        "SHOWS",
+        "MUSIC",
+        "BOOKS",
+        "GAMES",
+    ):
+        raise HTTPException(409, "Instant Download")
+    for path in await db.scalars(
+        select(MediaFile.file_path).filter_by(media_item_guid=item.guid)
+    ):
+        if await asyncio.to_thread(Path(path).is_file):
+            raise HTTPException(409, "Already available")
 
 
 def _request_limit(cfg: Policy, user_id: UUID, groups: set[UUID], library: str) -> int:
@@ -151,27 +147,24 @@ def _request_limit(cfg: Policy, user_id: UUID, groups: set[UUID], library: str) 
     return cfg.movie_limit if library == "MOVIES" else cfg.show_limit
 
 
-async def _request_status(db, user, item, quality):
+async def _request_status(db, user, item):
     status = "pending"
     cfg = await policy(db)
     groups = set(
         await db.scalars(select(UserGroupLink.group_id).filter_by(user_id=user.guid))
     )
-    if user.is_superuser or groups.intersection(
-        cfg.uhd_groups if quality == "4k" else cfg.approve_groups
-    ):
+    if user.is_superuser or groups.intersection(cfg.approve_groups):
         status = "approved"
     limit = _request_limit(cfg, user.guid, groups, category(item))
     if limit and not user.is_superuser:
         count = await db.scalar(
             select(func.count())
-            .select_from(MediaCase)
-            .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
+            .select_from(MediaRequest)
+            .join(MediaItem, MediaItem.guid == MediaRequest.media_item_guid)
             .where(
-                MediaCase.kind == "request",
-                MediaCase.user_guid == user.guid,
-                MediaCase.created_at >= datetime.now(UTC) - timedelta(days=cfg.days),
-                MediaCase.status.notin_(("declined", "cancelled")),
+                MediaRequest.user_guid == user.guid,
+                MediaRequest.created_at >= datetime.now(UTC) - timedelta(days=cfg.days),
+                MediaRequest.status.notin_(("declined", "cancelled")),
                 MediaItem.media_type == item.media_type,
             )
         )
@@ -191,50 +184,66 @@ async def _request_status(db, user, item, quality):
     return status
 
 
-async def submit(db, user, item, kind, text, quality="auto"):
-    # Serialize the quota and duplicate check for this requester.
+async def _open_thread(db, user, item, model, **fields):
+    # Serialize quota and duplicate checks for this user, including retries.
     await db.scalar(select(User.guid).where(User.guid == user.guid).with_for_update())
-    request = kind == "request"
-    await _validate_submission(db, item, request, quality)
-    duplicate = await db.scalar(
-        select(MediaCase)
-        .filter_by(
-            user_guid=user.guid, media_item_guid=item.guid, kind=kind, quality=quality
-        )
-        .where(MediaCase.status.in_(ACTIVE))
+    return await db.scalar(
+        select(model)
+        .filter_by(user_guid=user.guid, media_item_guid=item.guid, **fields)
+        .where(model.status.in_(ACTIVE))
+        .order_by(model.created_at.desc(), model.guid)
+        .limit(1)
+        .with_for_update()
     )
-    if duplicate:
-        if not request and text.strip() and text != duplicate.thread[-1]["text"]:
-            note(duplicate, user.guid, text)
-            await db.commit()
-        return duplicate
-    status = await _request_status(db, user, item, quality) if request else "pending"
-    case = MediaCase(
+
+
+async def submit_request(db, user, item, text):
+    await _validate_request(db, item)
+    existing = await _open_thread(db, user, item, MediaRequest)
+    if existing:
+        return existing
+    request = MediaRequest(
         media_item_guid=item.guid,
         user_guid=user.guid,
-        kind=kind,
-        status=status,
-        quality=quality,
+        status=await _request_status(db, user, item),
     )
+    _record_thread(db, user, item, request, text, "request")
+    if request.status == "approved":
+        await enqueue(db, request)
+    else:
+        await commit_updates(db, [request], item.title, needs_review=True)
+    return request
+
+
+async def submit_issue(db, user, item, reason, text):
+    _validate_target(item)
+    existing = await _open_thread(db, user, item, MediaIssue, reason=reason)
+    if existing:
+        if text.strip() and (
+            not existing.thread or text != existing.thread[-1]["text"]
+        ):
+            note(existing, user.guid, text)
+            await commit_updates(
+                db, [existing], item.title, needs_review=True, notify_owners=False
+            )
+        return existing
+    issue = MediaIssue(
+        media_item_guid=item.guid,
+        user_guid=user.guid,
+        reason=reason,
+        status="pending",
+    )
+    _record_thread(db, user, item, issue, text, reason)
+    from streamarr.modules.acquisition.services.issue_actions import accept
+
+    await accept(db, issue, item)
+    return issue
+
+
+def _record_thread(db, user, item, case, text, kind):
     note(case, user.guid, text)
     db.add(case)
-    notify(db, case, item.title)
-    record(db, item.guid, kind, kind + " · " + status)
-    for admin in await db.scalars(
-        select(User.guid).where(User.is_superuser.is_(True), User.guid != user.guid)
-    ):
-        db.add(
-            Notification(
-                user_id=admin,
-                subject=item.title[:500],
-                message=f"{kind} · {status} · {quality}",
-            )
-        )
-    if status == "approved":
-        await enqueue(db, case)
-    else:
-        await db.commit()
-    return case
+    record(db, item.guid, kind, kind + " · " + case.status)
 
 
 async def enqueue(db, case):
@@ -248,8 +257,8 @@ async def dispatch_approved(db, guid):
     from streamarr.modules.acquisition.tasks import acquire_request
 
     case = await db.scalar(
-        select(MediaCase)
-        .filter_by(guid=guid, kind="request", status="approved")
+        select(MediaRequest)
+        .filter_by(guid=guid, status="approved")
         .with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)
     )
@@ -269,17 +278,16 @@ async def dispatch_approved(db, guid):
     case.status = "queued"
     note(case, None, "")
     case.dispatch_id = UUID(dispatch_id)
-    notify(db, case, item.title)
-    await db.commit()
+    await commit_updates(db, [case], item.title)
     return True
 
 
 async def retry_approved(db):
     ids = list(
         await db.scalars(
-            select(MediaCase.guid)
-            .filter_by(status="approved", kind="request")
-            .order_by(MediaCase.updated_at, MediaCase.guid)
+            select(MediaRequest.guid)
+            .filter_by(status="approved")
+            .order_by(MediaRequest.updated_at, MediaRequest.guid)
             .limit(25)
         )
     )
@@ -293,31 +301,25 @@ async def complete(db, item_id):
     item = await db.get(MediaItem, item_id)
     if not item:
         return
-    files = (
-        await db.scalars(select(MediaFile).filter_by(media_item_guid=item.guid))
-    ).all()
-    if not files:
-        return
-    qualities = {file_quality(f) for f in files}
-    notified = set()
-    outstanding = set()
-    for case in await db.scalars(
-        select(MediaCase)
-        .filter_by(media_item_guid=item.guid, kind="request")
-        .where(MediaCase.status.in_(ACTIVE))
+    if not await db.scalar(
+        select(MediaFile.guid).filter_by(media_item_guid=item.guid).limit(1)
     ):
-        if case.quality not in qualities | {"auto"}:
-            outstanding.add(case.user_guid)
-            continue
+        return
+    requests = (
+        await db.scalars(
+            select(MediaRequest)
+            .filter_by(media_item_guid=item.guid)
+            .where(MediaRequest.status.in_(ACTIVE))
+            .with_for_update()
+        )
+    ).all()
+    notified = {case.user_guid for case in requests}
+    for case in requests:
         case.status = "available"
         note(case, None, "")
-        notify(db, case, item.title)
-        notified.add(case.user_guid)
     for watch in await db.scalars(
         select(MediaWatch).filter_by(media_item_guid=item.guid)
     ):
-        if watch.user_guid in outstanding:
-            continue
         if watch.user_guid not in notified:
             db.add(
                 Notification(
@@ -327,7 +329,7 @@ async def complete(db, item_id):
                 )
             )
         await db.delete(watch)
-    await db.commit()
+    await commit_updates(db, requests, item.title)
 
 
 def record(db, guid, event, message):
@@ -344,40 +346,37 @@ def record(db, guid, event, message):
     )
 
 
-def file_quality(f):
-    if (f.height or 0) >= 1800 or (f.width or 0) >= 3800:
-        return "4k"
-    if (f.height or 0) >= 720 or (f.width or 0) >= 1280:
-        return "hd"
-    return "sd"
-
-
 async def failed(db, guid):
     item = await db.get(MediaItem, guid)
     if not item:
         return
     record(db, guid, "failure", "Download failed")
-    for case in await db.scalars(
-        select(MediaCase).filter_by(
-            media_item_guid=guid, kind="request", status="queued"
+    requests = (
+        await db.scalars(
+            select(MediaRequest)
+            .filter_by(media_item_guid=guid, status="queued")
+            .with_for_update()
         )
-    ):
+    ).all()
+    for case in requests:
         case.status = "waiting"
         note(case, None, "Download failed")
-        notify(db, case, item.title)
+    if requests:
+        # One failed download can hold several requests for the same title.
+        await commit_updates(db, requests, item.title, needs_review=True)
 
 
 async def transition(
-    db, case: MediaCase, item: MediaItem, actor_guid: UUID, action: str, text: str
+    db, case: ReviewThread, item: MediaItem, actor_guid: UUID, action: str, text: str
 ):
     """Apply a validated action on a locked thread after the API authorizes the actor."""
     if action not in {"approve", "decline", "cancel", "resolve", "comment"}:
         raise HTTPException(422)
     if case.status not in ("pending", "waiting"):
         raise HTTPException(409)
-    if action in ("approve", "decline") and case.kind != "request":
+    if action in ("approve", "decline") and not isinstance(case, MediaRequest):
         raise HTTPException(422)
-    if action == "resolve" and case.kind == "request":
+    if action == "resolve" and not isinstance(case, MediaIssue):
         raise HTTPException(422)
     if action == "comment" and not text.strip():
         raise HTTPException(422)
@@ -387,9 +386,20 @@ async def transition(
         "cancel": "cancelled",
         "resolve": "resolved",
     }.get(action, case.status)
+    if (
+        isinstance(case, MediaIssue)
+        and action in ("cancel", "resolve")
+        and case.automation_state in ("scheduled", "working")
+    ):
+        case.automation_state = None
     note(case, actor_guid, text)
-    notify(db, case, item.title)
     if action == "approve":
         await enqueue(db, case)
+    elif action == "comment" and actor_guid == case.user_guid:
+        await commit_updates(
+            db, [case], item.title, needs_review=True, notify_owners=False
+        )
     else:
-        await db.commit()
+        await commit_updates(
+            db, [case], item.title, event="comment" if action == "comment" else None
+        )

@@ -741,7 +741,7 @@ class TestAutoDownloadMediaItem:
         release = _make_release(links=[link])
         item = _make_media_item(media_type=kind, releases=[release])
         service = AutoDownloadService(session)
-        service._load_media_item = AsyncMock(return_value=item)
+        monkeypatch.setattr(service, "load_media_item", AsyncMock(return_value=item))
         service._is_eligible = AsyncMock(return_value=True)
         service._resolve_scoring_params = AsyncMock(return_value={})
         service._get_best_link = AsyncMock(return_value=link)

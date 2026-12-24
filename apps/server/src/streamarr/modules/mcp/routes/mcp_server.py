@@ -60,8 +60,12 @@ TOOLS: list[tuple[Grant | None, ToolAnnotations, tuple[Callable, ...]]] = [
         (personal_lists.create_playlist, personal_lists.add_to_playlist),
     ),
     (Grant.ORGANIZE, CONFIRM, (personal_lists.remove_from_playlist,)),
-    (Grant.REQUESTS, READ, (requests.my_requests,)),
-    (Grant.REQUESTS, CONFIRM, (requests.request_media, requests.update_request)),
+    (Grant.REQUESTS, READ, (requests.my_requests, requests.my_issues)),
+    (
+        Grant.REQUESTS,
+        CONFIRM,
+        (requests.request_media, requests.update_request, requests.update_issue),
+    ),
     (Grant.DOWNLOADS, CONFIRM, (requests.download_on_demand,)),
     (
         Grant.ACTIVITY,

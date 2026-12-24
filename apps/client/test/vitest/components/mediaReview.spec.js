@@ -75,7 +75,7 @@ it('submits the selected episode and links to the inbox', async () => {
   expect(request).toHaveBeenCalledWith({
     url: '/api/acquisition/item/episode/requests',
     method: 'post',
-    data: { quality: 'auto', text: '' },
+    data: { text: '' },
   })
-  expect(view.find('button').attributes('to')).toBe('/acquisition')
+  expect(view.find('button').attributes('to')).toBe('/requests')
 })

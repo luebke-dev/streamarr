@@ -281,7 +281,7 @@ async def test_indexers_independent_and_metadata_not_a_download(
         auto, "_create_download", AsyncMock(return_value=SimpleNamespace(guid=uuid4()))
     )
     await db_session.refresh(item, ["releases"])
-    assert await auto.auto_download(str(item.guid), requested_quality="4k")
+    assert await auto.auto_download(str(item.guid))
     assert auto._create_download.await_args.args[2].link_type == "torrent"
     assert auto._create_download.await_args.args[3] is torrent
     clients.assert_awaited_once()

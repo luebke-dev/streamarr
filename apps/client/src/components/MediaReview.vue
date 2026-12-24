@@ -10,7 +10,7 @@
     />
     <q-btn
       v-if="requestable && sent"
-      to="/acquisition"
+      to="/requests"
       flat
       icon="mdi-check"
       :label="t('acquisition.viewRequest')"
@@ -44,12 +44,6 @@
           <q-btn v-close-popup round flat icon="mdi-close" />
         </q-card-section>
         <q-card-section v-if="view === 'request'" class="q-gutter-md">
-          <q-select
-            v-if="video"
-            v-model="quality"
-            :options="['auto', 'hd', '4k']"
-            :label="t('acquisition.quality')"
-          />
           <q-input v-model="text" maxlength="1500" autogrow :label="t('acquisition.comment')" />
           <q-btn
             color="primary"
@@ -57,7 +51,7 @@
             :label="t('acquisition.sendRequest')"
             @click="send"
           />
-          <q-btn flat to="/acquisition" :label="$t('mediaReview')" />
+          <q-btn flat to="/requests" :label="$t('acquisition.myRequests')" />
         </q-card-section>
         <q-card-section v-else-if="data">
           <q-chip v-for="tag in data.tags" :key="tag">{{ tag }}</q-chip>
@@ -174,7 +168,6 @@ const root = computed(
     props.item.media_type === 'MOVIES' ||
     (props.item.media_type === 'SHOWS' && !props.item.parent_guid),
 )
-const video = computed(() => leaf.value || ['SHOWS', 'SEASONS'].includes(props.item.media_type))
 const reportable = computed(() => leaf.value && !props.requestable)
 function reason(value) {
   return (
@@ -193,7 +186,6 @@ const sent = ref(false)
 const view = ref(''),
   data = ref(null),
   text = ref(''),
-  quality = ref('auto'),
   path = ref(''),
   monitor = ref({}),
   mapping = ref('{}'),
@@ -216,9 +208,7 @@ const modes = computed(() =>
 )
 const base = 'item/' + props.item.guid
 async function send() {
-  if (
-    await call('item/' + props.target + '/requests', { quality: quality.value, text: text.value })
-  ) {
+  if (await call('item/' + props.target + '/requests', { text: text.value })) {
     sent.value = true
     view.value = ''
   }

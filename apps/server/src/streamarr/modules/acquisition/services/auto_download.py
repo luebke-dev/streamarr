@@ -2,14 +2,17 @@
 
 import logging
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.acquisition.models.media_watch import MediaIssue
+from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
+from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD, has_active_download
 from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.media.models.media import (
@@ -28,6 +31,14 @@ from streamarr.modules.users.models.user import User
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ReleasePlan:
+    item: MediaItem
+    release: MediaRelease
+    downloaders: Any
+    link_types: frozenset[str]
+
+
 class AutoDownloadService:
     """Handles eligibility checks, release selection, and download dispatch."""
 
@@ -44,7 +55,6 @@ class AutoDownloadService:
         replace_media_file_guid: str | None = None,
         backfill: bool = False,
         platform: str | None = None,
-        requested_quality: str = "auto",
     ) -> dict[str, Any] | None:
         """Automatically download the best available release for a media item.
 
@@ -64,30 +74,56 @@ class AutoDownloadService:
         logger.info("Starting auto-download for media item %s", media_item_guid)
 
         # Load media item with releases
-        media_item = await self._load_media_item(media_item_guid)
+        media_item = await self.load_media_item(media_item_guid)
         if not media_item:
             logger.warning("Media item %s not found", media_item_guid)
             return None
 
         # Check eligibility
-        if not await self._is_eligible(media_item, upgrade=upgrade, variant=requested_quality):
+        if not await self._is_eligible(media_item, upgrade=upgrade):
             return None
 
+        plan = await self.plan_release(
+            media_item, user_guid, user_preferences, platform
+        )
+        if plan is None:
+            return None
+        download = await self.queue_plan(
+            plan,
+            user_guid,
+            upgrade=upgrade,
+            backfill=backfill,
+            replace_media_file_guid=replace_media_file_guid,
+        )
+        if download is None:
+            return None
+        return {
+            "download_guid": str(download.guid),
+            "title": plan.release.title,
+            "media_item_guid": media_item_guid,
+        }
+
+    async def plan_release(
+        self,
+        media_item: MediaItem,
+        user_guid: str | None,
+        user_preferences: dict[str, Any] | None = None,
+        platform: str | None = None,
+        *,
+        excluded_titles: frozenset[str] = frozenset(),
+    ) -> ReleasePlan | None:
+        """Use the same profile, language and scoring rules for every acquisition."""
         downloaders, link_types = await self._download_options(media_item)
         if not link_types:
             logger.warning("No compatible music downloader configured")
             return None
         candidates = await self._release_candidates(
-            media_item, requested_quality, platform, link_types, user_guid
+            media_item, platform, link_types, user_guid, excluded_titles
         )
         if candidates is None:
             return None
         media_item, releases = candidates
-
-        # Resolve user preferences and codec settings
         scoring_params = await self._resolve_scoring_params(media_item, user_guid)
-
-        # Select best release
         best_release = await MediaService(self.db).select_best_release(
             media_item,
             releases,
@@ -95,32 +131,41 @@ class AutoDownloadService:
             require_links=True,
             **scoring_params,
         )
-
         if not best_release:
-            logger.warning("No suitable release found for media item %s", media_item.guid)
+            logger.warning(
+                "No suitable release found for media item %s", media_item.guid
+            )
             return None
+        return ReleasePlan(media_item, best_release, downloaders, link_types)
 
-        best_link = await self._eligible_link(media_item, best_release, upgrade, backfill, link_types)
+    async def queue_plan(
+        self,
+        plan: ReleasePlan,
+        user_guid: str | None,
+        *,
+        upgrade: bool = False,
+        backfill: bool = False,
+        replace_media_file_guid: str | None = None,
+        issue: MediaIssue | None = None,
+    ) -> Download | None:
+        best_link = await self._eligible_link(
+            plan.item, plan.release, upgrade, backfill, plan.link_types, issue=issue
+        )
         if not best_link:
             return None
-
-        downloader = await self._get_downloader(media_item, best_link, downloaders)
+        downloader = await self._get_downloader(plan.item, best_link, plan.downloaders)
         if not downloader:
             return None
-
-        # Create and dispatch download
-        download = await self._create_download(
-            media_item, best_release, best_link, downloader, user_guid,
-            is_upgrade=upgrade, replace_media_file_guid=replace_media_file_guid,
+        return await self._create_download(
+            plan.item,
+            plan.release,
+            best_link,
+            downloader,
+            user_guid,
+            is_upgrade=upgrade,
+            replace_media_file_guid=replace_media_file_guid,
+            issue=issue,
         )
-
-        if download is None:
-            return None
-        return {
-            "download_guid": str(download.guid),
-            "title": best_release.title,
-            "media_item_guid": media_item_guid,
-        }
 
     # ------------------------------------------------------------------ #
     # Internal helpers
@@ -139,40 +184,41 @@ class AutoDownloadService:
     async def _release_candidates(
         self,
         item: MediaItem,
-        quality: str,
         platform: str | None,
         link_types: frozenset[str],
         user_guid: str | None,
+        excluded_titles: frozenset[str],
     ) -> tuple[MediaItem, list[MediaRelease]] | None:
         """Search once if no cached release matches the requested format and downloader."""
-        releases = self._usable_releases(item, quality, platform, link_types)
+        releases = self._usable_releases(item, platform, link_types, excluded_titles)
         if releases:
             return item, releases
 
         refreshed = await self._search_missing(item, user_guid)
         if refreshed is None:
             return None
-        releases = self._usable_releases(refreshed, quality, platform, link_types)
+        releases = self._usable_releases(
+            refreshed, platform, link_types, excluded_titles
+        )
         if not releases:
             logger.warning("No usable release for media item %s", refreshed.guid)
             return None
         return refreshed, releases
 
-    def _usable_releases(self, item, quality, platform, link_types=DOWNLOAD_LINK_TYPES):
+    def _usable_releases(self, item, platform, link_types, excluded_titles):
         releases = self._filter_blacklisted(item.releases or [])
+        if excluded_titles:
+            releases = [
+                release
+                for release in releases
+                if ReleaseParser.normalize_title(release.title) not in excluded_titles
+            ]
         if item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
             # Resolution and gaming platform preferences do not apply to audio.
             return [
                 release for release in releases
                 if any(link.link_type in link_types and not link.blacklisted_reason for link in release.links or [])
             ]
-        if quality != "auto":
-            from streamarr.modules.acquisition.parsers.release_parser import (
-                ReleaseParser,
-            )
-
-            wanted = {"2160p"} if quality == "4k" else {"720p", "1080p"}
-            releases = [r for r in releases if ReleaseParser.extract_resolution(r.title) in wanted]
         return self._filter_by_platform(releases, platform) if platform else releases
 
     async def _search_missing(self, media_item, user_guid):
@@ -192,9 +238,11 @@ class AutoDownloadService:
                 "Release search before download failed for %s: %s",
                 guid, exc,
             )
-        return await self._load_media_item(str(guid), refresh=True)
+        return await self.load_media_item(str(guid), refresh=True)
 
-    async def _eligible_link(self, media_item, best_release, upgrade, backfill, link_types):
+    async def _eligible_link(
+        self, media_item, best_release, upgrade, backfill, link_types, *, issue=None
+    ):
         # Final upgrade guard: never replace an existing file unless the
         # chosen release is a genuine profile-allowed improvement.
         if upgrade:
@@ -219,6 +267,10 @@ class AutoDownloadService:
             profile = await QualityProfileService(self.db).resolve_profile(media_item)
             due = ready_at(best_release, profile)
             if due:
+                # The normal deferred queue is item-based. It cannot exclude
+                # the reported release or check that the issue is still open.
+                if issue is not None:
+                    return None
                 from streamarr.modules.acquisition.services.acquisition import record
 
                 record(
@@ -245,7 +297,7 @@ class AutoDownloadService:
 
     async def explain_selection(self, guid: uuid.UUID):
         """Rank available releases without starting a download."""
-        item = await self._load_media_item(str(guid))
+        item = await self.load_media_item(str(guid))
         if item is None:
             return None, None, {}
         best, decisions = await self.rank_loaded(item)
@@ -262,7 +314,7 @@ class AutoDownloadService:
         )
         return best, decisions
 
-    async def _load_media_item(
+    async def load_media_item(
         self, media_item_guid: str, *, refresh: bool = False
     ) -> MediaItem | None:
         query = (
@@ -281,7 +333,7 @@ class AutoDownloadService:
         return result.scalar_one_or_none()
 
     async def _is_eligible(
-        self, media_item: MediaItem, *, upgrade: bool = False, variant: str = "auto"
+        self, media_item: MediaItem, *, upgrade: bool = False
     ) -> bool:
         """Check if media item is eligible for download.
 
@@ -292,17 +344,10 @@ class AutoDownloadService:
         never double-dispatch.
         """
         if not upgrade:
-            # Check if already has a file
-            files_result = await self.db.execute(
-                select(MediaFile).where(
-                    MediaFile.media_item_guid == media_item.guid
-                )
-            )
-            from streamarr.modules.acquisition.services.acquisition import file_quality
-
-            if any(
-                variant == "auto" or variant == file_quality(f)
-                for f in files_result.scalars().all()
+            if await self.db.scalar(
+                select(MediaFile.guid)
+                .where(MediaFile.media_item_guid == media_item.guid)
+                .limit(1)
             ):
                 logger.info(
                     "Media item %s already has a file, skipping", media_item.guid
@@ -310,21 +355,10 @@ class AutoDownloadService:
                 return False
 
         # Check if download already in progress
-        downloads_result = await self.db.execute(
-            select(Download)
-            .join(
-                MediaReleaseLink,
-                Download.media_release_link_guid == MediaReleaseLink.guid,
+        if await has_active_download(self.db, media_item.guid):
+            logger.info(
+                "Download already in progress for media item %s", media_item.guid
             )
-            .join(
-                MediaRelease,
-                MediaReleaseLink.media_release_guid == MediaRelease.guid,
-            )
-            .where(MediaRelease.media_item_guid == media_item.guid)
-            .where(ACTIVE_DOWNLOAD)
-        )
-        if downloads_result.first() is not None:
-            logger.info("Download already in progress for media item %s", media_item.guid)
             return False
 
         # Global cap on concurrent upgrade downloads so enabling upgrades on
@@ -511,6 +545,7 @@ class AutoDownloadService:
         *,
         is_upgrade: bool = False,
         replace_media_file_guid: str | None = None,
+        issue: MediaIssue | None = None,
     ) -> Download | None:
         """Create the Download record, commit, and dispatch the download task."""
         replaces_guid: uuid.UUID | None = None
@@ -532,6 +567,10 @@ class AutoDownloadService:
             replaces_media_file_guid=replaces_guid,
         )
         active = await reserve_download(self.db, download)
+        if active is not None and issue is not None:
+            # Commit the relationship with the claim, before contacting the broker.
+            issue.download_guid = active.guid
+            issue.automation_state = "downloading"
         if active is not download:
             await self.db.commit()
             return active

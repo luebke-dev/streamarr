@@ -1,0 +1,127 @@
+"""Persist review notices in the inbox before waking their recipients' devices."""
+
+import asyncio
+import json
+import logging
+from collections.abc import Sequence
+from uuid import UUID, uuid4
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.modules.acquisition.models.media_watch import MediaIssue, ReviewThread
+from streamarr.modules.gaming.services import game_push
+from streamarr.modules.notifications.models.notification import Notification
+from streamarr.modules.notifications.services.notification import inbox_changed
+from streamarr.modules.users.models.user import User
+
+logger = logging.getLogger(__name__)
+_ADMIN_TOPICS = {"admin_requests", "admin_issues"}
+_TOPICS = {"requests", "issues"} | _ADMIN_TOPICS
+_EVENTS = {
+    "pending": ("Eingegangen", "Received"),
+    "approved": ("Freigegeben", "Approved"),
+    "queued": ("Download beauftragt", "Download queued"),
+    "waiting": ("Prüfung erforderlich", "Needs review"),
+    "available": ("Verfügbar", "Available"),
+    "declined": ("Abgelehnt", "Declined"),
+    "resolved": ("Erledigt", "Resolved"),
+    "cancelled": ("Zurückgezogen", "Withdrawn"),
+    "comment": ("Neue Antwort", "New reply"),
+}
+
+
+def _subject(topic: str, language: str, event: str) -> str:
+    de = language.lower().startswith("de")
+    if topic == "admin_requests":
+        return "Anfrage prüfen" if de else "Request needs review"
+    if topic == "admin_issues":
+        return "Problem prüfen" if de else "Issue needs review"
+    kind = ("Anfrage", "Request") if topic == "requests" else ("Problem", "Issue")
+    detail = _EVENTS.get(event, ("Aktualisiert", "Updated"))
+    index = 0 if de else 1
+    return f"{kind[index]} · {detail[index]}"
+
+
+async def _wake(owner: UUID, notice_id: UUID) -> None:
+    try:
+        async with asyncio.timeout(3):
+            await asyncio.gather(
+                inbox_changed(owner),
+                game_push.review_changed(str(owner), str(notice_id)),
+            )
+    except Exception:
+        # The durable inbox still delivers the notice on reconnect.
+        logger.warning("Review wake unavailable")
+
+
+async def commit_updates(
+    db: AsyncSession,
+    entries: Sequence[ReviewThread],
+    title: str,
+    *,
+    needs_review: bool = False,
+    event: str | None = None,
+    notify_owners: bool = True,
+) -> None:
+    """One wake per recipient, even when several requests share a download."""
+    if not entries:
+        await db.commit()
+        return
+    owners = {e.user_guid for e in entries} if notify_owners else set()
+    personal = User.guid.in_(owners)
+    target = or_(personal, User.is_superuser.is_(True)) if needs_review else personal
+    recipients = await db.execute(
+        select(User.guid, User.ui_language, User.locale, User.is_superuser).where(
+            User.is_active.is_(True), target
+        )
+    )
+    pending = []
+    section = "issues" if isinstance(entries[0], MediaIssue) else "requests"
+    for owner, language, locale, admin in recipients:
+        topic = "admin_" + section if admin and needs_review else section
+        notice_id = uuid4()
+        db.add(
+            Notification(
+                guid=notice_id,
+                user_id=owner,
+                subject=_subject(
+                    topic, language or locale or "", event or entries[0].status
+                ),
+                message=title[:500],
+                extra_data=json.dumps({"review": topic}),
+                send_email=False,
+            )
+        )
+        pending.append((owner, notice_id))
+    await db.commit()
+    await asyncio.gather(*(_wake(owner, notice_id) for owner, notice_id in pending))
+
+
+async def pending_alerts(db: AsyncSession, user: User, token: str) -> list[dict]:
+    """Only serve queued review alerts. Recheck admin rights at delivery."""
+    ids = await game_push.pending_reviews(token)
+    if not ids or not user.is_active:
+        return []
+    allowed = _TOPICS if user.is_superuser else _TOPICS - _ADMIN_TOPICS
+    topics = {json.dumps({"review": topic}): topic for topic in allowed}
+    notices = await db.scalars(
+        select(Notification)
+        .where(
+            Notification.guid.in_([UUID(str(i)) for i in ids]),
+            Notification.user_id == user.guid,
+            Notification.read_at.is_(None),
+            Notification.extra_data.in_(list(topics)),
+        )
+        .order_by(Notification.created_at, Notification.guid)
+    )
+    return [
+        {
+            "id": str(n.guid),
+            "topic": topics[n.extra_data],
+            "title": n.subject,
+            "body": n.message,
+        }
+        for n in notices
+        if n.extra_data and n.extra_data in topics
+    ]

@@ -109,7 +109,7 @@ nav:
     - Downloads:
       - Indexers: administration/indexers.md
       - Downloaders: administration/downloaders.md
-      - Requests and reports: administration/acquisition.md
+      - Requests and issues: administration/acquisition.md
     - Playback and gaming:
       - Coordinator hosts: administration/coordinator.md
       - Transcoding: administration/transcoding.md

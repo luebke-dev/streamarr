@@ -538,6 +538,13 @@ const groups = computed(() =>
       items: [
         { key: 'profile', icon: 'mdi-account-outline' },
         { key: 'history', icon: 'mdi-history', to: '/history', label: 'viewingHistory.title' },
+        {
+          key: 'requests',
+          icon: 'mdi-inbox-arrow-down-outline',
+          to: '/requests',
+          label: 'acquisition.myRequests',
+        },
+        { key: 'issues', icon: 'mdi-flag-outline', to: '/issues', label: 'acquisition.myIssues' },
         { key: 'security', icon: 'mdi-shield-lock-outline' },
         { key: 'devices', icon: 'mdi-devices' },
         ...(settingsStore.isSubscriptionsEnabled

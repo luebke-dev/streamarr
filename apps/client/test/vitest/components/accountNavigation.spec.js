@@ -185,7 +185,7 @@ describe('Account overview', () => {
         .findAllComponents(RouterLinkStub)
         .map((r) => r.props('to'))
         .filter((t) => typeof t === 'string')
-    expect(paths()).toEqual(['/history'])
+    expect(paths()).toEqual(['/history', '/requests', '/issues'])
     Object.assign(settings, {
       isInvitesEnabled: true,
       isSubscriptionsEnabled: true,
@@ -198,7 +198,9 @@ describe('Account overview', () => {
       '/friends',
       '/history',
       '/invite-a-friend',
+      '/issues',
       '/membership',
+      '/requests',
     ])
     expect(page.get('nav').text()).toContain('Abspielhistorie')
     route.query = { section: 'administration' }
@@ -207,7 +209,7 @@ describe('Account overview', () => {
     auth.isAdmin = false
     settings.isInvitesEnabled = false
     await nextTick()
-    expect(paths().sort()).toEqual(['/friends', '/history', '/membership'])
+    expect(paths().sort()).toEqual(['/friends', '/history', '/issues', '/membership', '/requests'])
   })
   it('asks before logging out', async () => {
     const page = await render(Settings)

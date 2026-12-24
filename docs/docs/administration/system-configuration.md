@@ -44,7 +44,7 @@ Changes to automatic updates save immediately. Enable only the jobs you need.
 
 Under **Game sessions**, enable **Notify on Android after inactivity**, set the minutes without input and select **Save**. This applies to all hosts. Each player receives one reminder per idle period. Input from any connected device counts and the game keeps running.
 
-For a specific title, use [Requests and reports](acquisition.md). For naming rules, paths and on-demand settings, open the relevant [library](libraries.md).
+Adjust [request limits, issue actions and imports](acquisition.md) in this section. Review individual cases in **Requests** or **Issues**. For naming rules, paths and on-demand settings, open the relevant [library](libraries.md).
 
 ## Backups
 

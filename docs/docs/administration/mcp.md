@@ -32,7 +32,7 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Control | Start a local title, album or personal music playlist with `play_on_device`. Use `control_playback`, `playback_options` and `transfer_playback` for your own devices. |
 | Groups | Discover `list_groups`, read `group_status`, `create_group`, `join_group`, `control_group` and `leave_group`. The usual visibility, friend and host rules apply. |
 | Organize | Use `set_media_state` to update favorites, reactions or watched status. Use `create_playlist`, `add_to_playlist`, `remove_from_playlist` and `remove_history_entry` for personal data. |
-| Requests | Check `my_requests`, `request_media` and `update_request`. An automatic approval policy can start a download. |
+| Requests | Follow your own threads with `my_requests` and `my_issues`. Use `update_request` or `update_issue` to comment or withdraw. Automatic approval of `request_media` can start a download using the library rules. |
 | Downloads | Use `download_on_demand` for an eligible title under the user's existing limits. |
 | Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
 | Game images | Read `my_game_sessions` and request a single JPEG with `game_snapshot`. The client may send this image to its model provider. |

@@ -132,21 +132,42 @@ async def dispatch_media_requests():
         return await retry_approved(db)
 
 
+@broker.task(task_name="streamarr.worker:process_issue")
+async def process_issue(issue_id: str) -> None:
+    from uuid import UUID
+
+    from streamarr.modules.acquisition.services.issue_actions import run
+
+    async with sessionmanager.session() as db:
+        await run(db, UUID(issue_id))
+
+
+@broker.task(
+    task_name="streamarr.worker:reconcile_issues",
+    schedule=[{"cron": "* * * * *"}],
+)
+async def reconcile_issues() -> None:
+    from streamarr.modules.acquisition.services.issue_actions import reconcile
+
+    async with sessionmanager.session() as db:
+        await reconcile(db)
+
+
 @broker.task(task_name="streamarr.worker:acquire_request")
 async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
     from uuid import UUID
 
-    from streamarr.modules.acquisition.models.media_watch import MediaCase
+    from streamarr.modules.acquisition.models.media_watch import MediaRequest
     from streamarr.modules.acquisition.services.acquisition import (
         complete,
         note,
-        notify,
     )
     from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+    from streamarr.modules.acquisition.services.review_alerts import commit_updates
 
     async with sessionmanager.session() as db:
-        case = await db.get(MediaCase, UUID(case_id), with_for_update=True)
-        if not case or case.kind != "request" or case.status != "queued":
+        case = await db.get(MediaRequest, UUID(case_id), with_for_update=True)
+        if not case or case.status != "queued":
             return
         # A failed commit after publish must not replay an older approval.
         if case.dispatch_id != (UUID(dispatch_id) if dispatch_id else None):
@@ -165,7 +186,6 @@ async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
             result = await AutoDownloadService(db).auto_download(
                 str(item.guid),
                 user_guid=str(case.user_guid),
-                requested_quality=case.quality,
             )
         except Exception:
             logger.exception("Could not start approved request %s", case_id)
@@ -181,8 +201,7 @@ async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
             if case.status == "queued":
                 case.status = "waiting"
                 note(case, None, "No matching release or downloader")
-                notify(db, case, item.title)
-                await db.commit()
+                await commit_updates(db, [case], item.title, needs_review=True)
 
 
 @broker.task(

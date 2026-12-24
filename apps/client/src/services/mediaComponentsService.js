@@ -20,7 +20,7 @@ export async function getSimilarMedia(guid, limit, signal) {
 }
 
 export async function reportPlaybackProblem(mediaUuid, payload) {
-  const response = await api.post(`/api/play/${mediaUuid}/report-problem`, payload)
+  const response = await api.post(`/api/acquisition/item/${mediaUuid}/issues`, payload)
   return response.data
 }
 

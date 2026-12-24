@@ -1,10 +1,21 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import ForeignKey, UniqueConstraint, func, text, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
+
+IssueReason = Literal[
+    "wrong_content",
+    "wrong_language",
+    "bad_quality",
+    "bad_audio",
+    "broken_file",
+    "subtitles",
+    "other",
+]
 
 
 class MediaWatch(Base):
@@ -33,10 +44,11 @@ class MediaWatch(Base):
     media_item = relationship("MediaItem")
 
 
-class MediaCase(Base):
-    """Review thread attached to a title. Passive availability watches stay independent."""
+class ReviewThread(Base):
+    """Common conversation fields, with no table or shared identity map."""
 
-    __tablename__ = "media_case"
+    __abstract__ = True
+    __mapper_args__ = {"eager_defaults": True}
     guid: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_guid: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("user.guid", ondelete="CASCADE"), index=True
@@ -44,14 +56,31 @@ class MediaCase(Base):
     media_item_guid: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
     )
-    kind: Mapped[str]
     status: Mapped[str] = mapped_column(index=True)
-    dispatch_id: Mapped[uuid.UUID | None]
-    quality: Mapped[str]
     thread: Mapped[list] = mapped_column(types.JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now()
+    )
+
+
+class MediaRequest(ReviewThread):
+    __tablename__ = "media_request"
+
+    dispatch_id: Mapped[uuid.UUID | None]
+
+
+class MediaIssue(ReviewThread):
+    __tablename__ = "media_issue"
+
+    reason: Mapped[IssueReason] = mapped_column(types.String())
+    automation_action: Mapped[str | None]
+    automation_state: Mapped[str | None] = mapped_column(index=True)
+    candidate_guid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("media_release.guid", ondelete="SET NULL")
+    )
+    download_guid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("download.guid", ondelete="SET NULL")
     )
 
 

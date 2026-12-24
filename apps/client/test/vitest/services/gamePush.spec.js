@@ -65,6 +65,43 @@ it.each([true, false])(
   },
 )
 
+it('opens review channels only on the correct account and with the current role', async () => {
+  const player = { addListener: vi.fn(), watchGames: vi.fn().mockResolvedValue() }
+  vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: player } })
+  const router = { isReady: vi.fn(), push: vi.fn() }
+  const auth = reactive({
+    initialized: true,
+    isLoggedIn: true,
+    user: { guid: 'one' },
+    isAdmin: false,
+  })
+  const stop = watchAndroidGames(router, auth)
+  try {
+    const [, act] = player.addListener.mock.calls.find(([name]) => name === 'gameSession')
+    const open = (topic, owner = 'one') => act({ owner, mode: 'inbox', topic })
+    await open('issues', 'other')
+    await open('admin_requests')
+    await open('admin_issues')
+    await open('../settings')
+    expect(router.push).not.toHaveBeenCalled()
+    await open('requests')
+    await open('issues')
+    auth.isAdmin = true
+    await open('admin_requests')
+    await open('admin_issues')
+    await open('admin_users')
+    expect(router.push.mock.calls).toEqual([
+      ['/requests'],
+      ['/issues'],
+      ['/admin/requests'],
+      ['/admin/issues'],
+    ])
+  } finally {
+    stop()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('rechecks Android actions and never replaces an active game with another session', async () => {
   const player = { addListener: vi.fn(), watchGames: vi.fn().mockResolvedValue() }
   vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: player } })

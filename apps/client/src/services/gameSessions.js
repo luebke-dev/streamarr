@@ -87,17 +87,25 @@ export function watchAndroidGames(router, auth) {
               games,
               gamePush: games,
               mediaPush: true,
+              admin: Boolean(auth.isAdmin),
               push: true,
             }
           : {},
       )
       .catch(() => logger.warn('Game notifications unavailable'))
   }
-  async function act({ owner: user, session_id: sid, mode }) {
+  async function act({ owner: user, session_id: sid, mode, topic }) {
     if (!user || owner() !== user || mode === 'open') return
     try {
       await router.isReady()
-      if (mode === 'review-device' && owner() === user) {
+      if (owner() !== user) return
+      if (mode === 'inbox') {
+        if (topic === 'requests' || topic === 'issues') await router.push('/' + topic)
+        if (auth.isAdmin && (topic === 'admin_requests' || topic === 'admin_issues'))
+          await router.push('/admin/' + topic.slice(6))
+        return
+      }
+      if (mode === 'review-device') {
         await router.push({ path: '/settings', query: { section: 'devices', device: sid } })
         return
       }
@@ -129,6 +137,7 @@ export function watchAndroidGames(router, auth) {
       owner,
       () => auth.accessToken,
       () => auth.gamingEnabled,
+      () => auth.isAdmin,
       localGameSession,
       () => auth.deviceId,
       () => getServerUrl(),

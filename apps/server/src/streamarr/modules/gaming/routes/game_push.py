@@ -133,14 +133,20 @@ async def media_card(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     owner = await _owner(request, session, "media")
+    from streamarr.modules.acquisition.services.review_alerts import pending_alerts
+
+    user = await session.get(User, UUID(owner))
     alerts = await game_push.pending_logins(_token(request))
-    extra = {"sign_ins": alerts} if alerts else {}
+    extra: dict = {"sign_ins": alerts} if alerts else {}
+    if user:
+        reviews = await pending_alerts(session, user, _token(request))
+        if reviews:
+            extra["reviews"] = reviews
     online = set(get_websocket_manager().get_connected_device_ids_for_user(owner)) - {
         local_device
     }
-    if not online:
+    if not online or not user:
         return {"sessions": [], **extra}
-    user = await session.get(User, UUID(owner))
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     rows = await session.execute(
         select(Device, MediaItem)
