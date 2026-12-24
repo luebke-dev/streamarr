@@ -37,6 +37,46 @@ export async function deleteUser(guid) {
   return response.data
 }
 
+// --- Account detail panels ---
+
+export async function getUserStats(guid) {
+  const { data } = await api.get('/api/users/' + guid + '/stats')
+  return data
+}
+
+export async function getUserViewingHistory(guid, page, perPage) {
+  const { data } = await api.get('/api/users/' + guid + '/viewing-history', {
+    params: { page, per_page: perPage },
+  })
+  return data
+}
+
+export async function getUserInvites(guid, page, perPage) {
+  const { data } = await api.get('/api/users/' + guid + '/invites', {
+    params: { page, per_page: perPage },
+  })
+  return data
+}
+
+export async function getUserFriendships(guid) {
+  const { data } = await api.get('/api/users/' + guid + '/friendships')
+  return data
+}
+
+export async function getUserDevices(guid, page, pageSize) {
+  const { data } = await api.get('/api/devices/user/' + guid, {
+    params: { page, page_size: pageSize },
+  })
+  return data
+}
+
+export async function getUserLists(guid, page, perPage) {
+  const { data } = await api.get('/api/lists/users/' + guid + '/lists', {
+    params: { page, per_page: perPage },
+  })
+  return data
+}
+
 // --- User permission overrides ---
 
 export async function getUserPermissionOverrides(guid) {

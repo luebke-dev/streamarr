@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.users.models.invite import Invite
 from streamarr.modules.users.models.user import User
 
 from .conftest import auth_headers
@@ -889,14 +890,44 @@ class TestUserPolicyOverrides:
 # GET /api/users/{user_guid}/invites — admin endpoint
 # ---------------------------------------------------------------------------
 class TestUserInvites:
-    async def test_get_user_invites_as_admin(
+    async def test_account_invites_are_paged_and_exclude_invitation_keys(
+        self, client: AsyncClient, db_session: AsyncSession, test_user: User, admin_headers
+    ):
+        now = datetime.now()
+        for index in range(3):
+            db_session.add(
+                Invite(
+                    guid=uuid.uuid4(),
+                    created_at=now,
+                    created_by_user_id=test_user.guid,
+                    description=f"Test invite {index}",
+                    token=uuid.uuid4().hex,
+                    expires_at=now + timedelta(days=1),
+                )
+            )
+        await db_session.commit()
+        path = f"/api/users/{test_user.guid}/invites"
+        seen = set()
+        for page, size in ((1, 2), (2, 1)):
+            resp = await client.get(
+                path, headers=admin_headers, params={"page": page, "per_page": 2}
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert (data["total"], data["page"], data["total_pages"]) == (3, page, 2)
+            assert len(data["items"]) == size
+            for item in data["items"]:
+                assert "token" not in item and "created_by" not in item
+                seen.add(item["guid"])
+        assert len(seen) == 3
+
+    async def test_account_invite_page_size_is_bounded(
         self, client: AsyncClient, test_user: User, admin_headers
     ):
         resp = await client.get(
-            f"/api/users/{test_user.guid}/invites", headers=admin_headers
+            f"/api/users/{test_user.guid}/invites", headers=admin_headers, params={"per_page": 101}
         )
-        assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+        assert resp.status_code == 422
 
     async def test_get_user_invites_not_found(
         self, client: AsyncClient, admin_headers

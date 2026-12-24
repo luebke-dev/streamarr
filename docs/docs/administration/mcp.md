@@ -15,7 +15,7 @@ You can use MCP on your own server without a [Streamarr Link](https://streamarr.
 ## Connect a client
 
 1. In **Administration → Users**, edit the account whose library the assistant may see. Prefer an account with limited library access.
-2. Expand **MCP access**, name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
+2. Open **Access**, expand **MCP access**, name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
 3. Use the displayed server URL as the Streamable HTTP endpoint. For example, enter `https://media.example.org/api/mcp`. Enter the raw key in a bearer-token field. If the client accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
 4. Ask the assistant to list five movies with files on this server. Select **Revoke key** in the same panel to disconnect the client. Give each client a different key.
 

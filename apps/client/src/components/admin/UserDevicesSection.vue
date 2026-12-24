@@ -1,94 +1,60 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="text-h6 q-mb-md">
-        <q-icon name="mdi-devices" class="q-mr-sm" color="cyan" />
-        {{ $t('adminUserPage.devices') }}
-      </div>
-
-      <div v-if="loading" class="text-center q-pa-lg">
-        <q-spinner size="30px" color="primary" />
-      </div>
-
-      <div v-else-if="devices.length === 0" class="text-center q-pa-lg text-grey">
-        {{ $t('adminUserPage.noDevices') }}
-      </div>
-
-      <q-table
-        v-else
+  <UserRecordPanel
+    :title="t('adminUserPage.devices')"
+    :empty="t('adminUserPage.noDevices')"
+    icon="mdi-devices"
+    :user-guid="userGuid"
+    :read="getUserDevices"
+    :columns="columns"
+    paged
+  >
+    <template #name="props">
+      <q-btn
         flat
-        bordered
-        dark
-        :rows="devices"
-        :columns="columns"
-        row-key="guid"
-        :rows-per-page-options="[10, 25]"
+        dense
+        no-caps
+        align="left"
+        class="device-link"
+        :aria-label="
+          t('adminDevices.viewSession') +
+          ' · ' +
+          (props.row.name || props.row.browser || t('adminUserPage.unknownDevice'))
+        "
+        @click="sessionDialog.open(props.row)"
       >
-        <template #body-cell-name="props">
-          <q-td :props="props">
-            <q-btn
-              flat
-              dense
-              no-caps
-              icon="mdi-card-account-details-outline"
-              :aria-label="$t('adminDevices.viewSession')"
-              @click="sessionDialog.open(props.row)"
-            >
-              {{ props.row.name || props.row.browser || $t('adminUserPage.unknownDevice') }}
-            </q-btn>
-            <div class="text-caption text-grey">{{ props.row.platform }}</div>
-          </q-td>
-        </template>
+        <span>{{ props.row.name || props.row.browser || $t('adminUserPage.unknownDevice') }}</span>
+        <q-icon name="mdi-chevron-right" size="18px" />
+      </q-btn>
+      <div class="text-caption text-grey">{{ props.row.platform }}</div>
+    </template>
 
-        <template #body-cell-status="props">
-          <q-td :props="props">
-            <q-badge
-              :color="props.row.is_active ? 'positive' : 'negative'"
-              :label="
-                props.row.is_active ? $t('adminUserPage.active') : $t('adminUserPage.inactive')
-              "
-              class="q-mr-xs"
-            />
-            <q-badge
-              v-if="props.row.is_trusted"
-              color="info"
-              :label="$t('adminUserPage.trusted')"
-              class="q-mr-xs"
-            />
-            <q-badge
-              v-if="props.row.is_playing"
-              color="warning"
-              text-color="dark"
-              :label="$t('adminUserPage.playing')"
-            />
-          </q-td>
-        </template>
+    <template #status="{ row }">
+      <span class="record-tag" :class="{ good: row.is_active }">{{
+        t(row.is_active ? 'adminUserPage.active' : 'adminUserPage.inactive')
+      }}</span>
+      <span v-if="row.is_trusted" class="record-tag">{{ t('adminUserPage.trusted') }}</span>
+      <span v-if="row.is_playing" class="record-tag">{{ t('adminUserPage.playing') }}</span>
+    </template>
 
-        <template #body-cell-last_activity="props">
-          <q-td :props="props">{{ formatDate(props.row.last_activity) }}</q-td>
-        </template>
+    <template #last_activity="props">
+      {{ formatDate(props.row.last_activity) }}
+    </template>
 
-        <template #body-cell-last_ip="props">
-          <q-td :props="props">
-            <span class="text-mono">{{ props.row.last_ip_address || '-' }}</span>
-          </q-td>
-        </template>
-      </q-table>
-    </q-card-section>
-    <DeviceSessionDialog ref="sessionDialog" />
-  </q-card>
+    <template #last_ip="props">
+      <span class="text-mono">{{ props.row.last_ip_address || '-' }}</span>
+    </template>
+  </UserRecordPanel>
+  <DeviceSessionDialog ref="sessionDialog" />
 </template>
-
 <script setup>
+import UserRecordPanel from './UserRecordPanel.vue'
+import { getUserDevices } from 'src/services/accessAdminService'
 import { computed, ref } from 'vue'
 import DeviceSessionDialog from './DeviceSessionDialog.vue'
 import { useI18n } from 'vue-i18n'
 import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
 
-defineProps({
-  devices: { type: Array, required: true },
-  loading: { type: Boolean, default: false },
-})
+defineProps({ userGuid: { type: String, required: true } })
 
 const sessionDialog = ref(null)
 const { t, locale } = useI18n()
@@ -118,5 +84,22 @@ const formatDate = (dateString) =>
 .text-mono {
   font-family: 'Courier New', monospace;
   font-size: 0.9em;
+}
+</style>
+
+<style scoped>
+.device-link {
+  max-width: 100%;
+  margin-left: -4px;
+  min-height: 40px;
+  color: #a6ceff;
+  text-align: left;
+}
+.device-link :deep(.q-btn__content) {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.device-link span {
+  min-width: 0;
 }
 </style>

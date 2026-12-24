@@ -1,65 +1,37 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="text-h6 q-mb-md">
-        <q-icon name="mdi-ticket-account" class="q-mr-sm" color="teal" />
-        {{ $t('adminUserPage.invites') }}
-      </div>
+  <UserRecordPanel
+    :title="t('adminUserPage.invites')"
+    :empty="t('adminUserPage.noInvites')"
+    icon="mdi-ticket-account"
+    :user-guid="userGuid"
+    :read="getUserInvites"
+    paged
+    :columns="columns"
+  >
+    <template #status="{ row }">
+      <span class="record-tag" :class="{ good: row.is_active }">{{
+        t(row.is_active ? 'adminUserPage.active' : 'adminUserPage.inactive')
+      }}</span>
+    </template>
+    <template #uses="props"> {{ props.row.current_uses }} / {{ props.row.max_uses }} </template>
 
-      <div v-if="loading" class="text-center q-pa-lg">
-        <q-spinner size="30px" color="primary" />
-      </div>
+    <template #expires_at="props">
+      {{ formatDate(props.row.expires_at) }}
+    </template>
 
-      <div v-else-if="invites.length === 0" class="text-center q-pa-lg text-grey">
-        {{ $t('adminUserPage.noInvites') }}
-      </div>
-
-      <q-table
-        v-else
-        flat
-        bordered
-        dark
-        :rows="invites"
-        :columns="columns"
-        row-key="guid"
-        :rows-per-page-options="[10, 25]"
-      >
-        <template #body-cell-status="props">
-          <q-td :props="props">
-            <q-badge
-              :color="props.row.is_active ? 'positive' : 'negative'"
-              :label="
-                props.row.is_active ? $t('adminUserPage.active') : $t('adminUserPage.inactive')
-              "
-            />
-          </q-td>
-        </template>
-
-        <template #body-cell-uses="props">
-          <q-td :props="props">{{ props.row.current_uses }} / {{ props.row.max_uses }}</q-td>
-        </template>
-
-        <template #body-cell-expires_at="props">
-          <q-td :props="props">{{ formatDate(props.row.expires_at) }}</q-td>
-        </template>
-
-        <template #body-cell-created_at="props">
-          <q-td :props="props">{{ formatDate(props.row.created_at) }}</q-td>
-        </template>
-      </q-table>
-    </q-card-section>
-  </q-card>
+    <template #created_at="props">
+      {{ formatDate(props.row.created_at) }}
+    </template>
+  </UserRecordPanel>
 </template>
-
 <script setup>
+import UserRecordPanel from './UserRecordPanel.vue'
+import { getUserInvites } from 'src/services/accessAdminService'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
 
-defineProps({
-  invites: { type: Array, required: true },
-  loading: { type: Boolean, default: false },
-})
+defineProps({ userGuid: { type: String, required: true } })
 
 const { t, locale } = useI18n()
 

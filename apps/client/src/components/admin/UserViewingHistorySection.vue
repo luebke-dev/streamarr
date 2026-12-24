@@ -1,124 +1,87 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="text-h6 q-mb-md">
-        <q-icon name="mdi-history" class="q-mr-sm" color="deep-purple" />
-        {{ $t('adminUserPage.viewingHistory') }}
+  <UserRecordPanel
+    :title="t('adminUserPage.viewingHistory')"
+    :empty="t('adminUserPage.noViewingHistory')"
+    icon="mdi-history"
+    :user-guid="userGuid"
+    :read="getUserViewingHistory"
+    :columns="columns"
+    paged
+  >
+    <template #media="props">
+      <div class="row items-center no-wrap q-gutter-sm">
+        <ArtworkImage
+          v-if="props.row.media_item?.poster_path || props.row.show_guid"
+          :src="getPosterUrl(props.row, { size: 'w92' })"
+          width="40px"
+          :ratio="2 / 3"
+          class="rounded-borders"
+        />
+        <div>
+          <div class="text-weight-medium">
+            {{ getTitle(props.row, t('adminUserPage.unknown')) }}
+          </div>
+        </div>
       </div>
+    </template>
 
-      <div v-if="items.length === 0 && !loading" class="text-center q-pa-lg text-grey">
-        {{ $t('adminUserPage.noViewingHistory') }}
+    <template #type="{ value }">
+      <span class="record-tag">{{ getContentTypeLabel(value) }}</span>
+    </template>
+    <template #progress="props">
+      <span v-if="props.row.content_type === 'game'">—</span>
+      <div v-else class="row items-center q-gutter-sm" style="min-width: min(100%, 96px)">
+        <q-linear-progress
+          :value="(props.row.progress_percentage || 0) / 100"
+          :color="props.row.is_completed ? 'positive' : 'primary'"
+          track-color="grey-3"
+          rounded
+          size="8px"
+          class="col"
+        />
+        <span class="text-caption" style="min-width: 35px">
+          {{ Math.round(props.row.progress_percentage || 0) }}%
+        </span>
       </div>
+    </template>
 
-      <q-table
-        v-else
-        flat
-        bordered
-        dark
-        :rows="items"
-        :columns="columns"
-        row-key="guid"
-        :rows-per-page-options="[10, 25, 50]"
-        v-model:pagination="paginationModel"
-        :loading="loading"
-        @request="onRequest"
+    <template #duration="props">
+      <template v-if="props.row.content_type === 'game'">{{
+        formatTime(props.row.progress_seconds)
+      }}</template>
+      <template v-else-if="props.row.duration_seconds"
+        >{{ formatTime(props.row.progress_seconds) }} /
+        {{ formatTime(props.row.duration_seconds) }}</template
       >
-        <template #body-cell-media="props">
-          <q-td :props="props">
-            <div class="row items-center no-wrap q-gutter-sm">
-              <ArtworkImage
-                v-if="props.row.media_item?.poster_path || props.row.show_guid"
-                :src="getPosterUrl(props.row)"
-                width="40px"
-                ratio="2/3"
-                class="rounded-borders"
-              />
-              <div>
-                <div class="text-weight-medium">{{ getTitle(props.row) }}</div>
-                <div
-                  v-if="props.row.content_type === 'episode' && props.row.show_title"
-                  class="text-caption text-grey"
-                >
-                  {{ props.row.show_title }}
-                </div>
-              </div>
-            </div>
-          </q-td>
-        </template>
+      <span v-else>—</span>
+    </template>
 
-        <template #body-cell-type="props">
-          <q-td :props="props">
-            <q-badge
-              :color="getContentTypeBadgeColor(props.row.content_type)"
-              :label="getContentTypeLabel(props.row.content_type)"
-            />
-          </q-td>
-        </template>
+    <template #completed="props">
+      <q-icon
+        :name="props.row.is_completed ? 'mdi-check-circle' : 'mdi-clock-outline'"
+        :color="props.row.is_completed ? 'positive' : 'grey'"
+        size="sm"
+      />
+    </template>
 
-        <template #body-cell-progress="props">
-          <q-td :props="props">
-            <div class="row items-center q-gutter-sm" style="min-width: 140px">
-              <q-linear-progress
-                :value="(props.row.progress_percentage || 0) / 100"
-                :color="props.row.is_completed ? 'positive' : 'primary'"
-                track-color="grey-3"
-                rounded
-                size="8px"
-                class="col"
-              />
-              <span class="text-caption" style="min-width: 35px">
-                {{ Math.round(props.row.progress_percentage || 0) }}%
-              </span>
-            </div>
-          </q-td>
-        </template>
-
-        <template #body-cell-duration="props">
-          <q-td :props="props">
-            {{ formatSeconds(props.row.progress_seconds) }} /
-            {{ formatSeconds(props.row.duration_seconds) }}
-          </q-td>
-        </template>
-
-        <template #body-cell-completed="props">
-          <q-td :props="props">
-            <q-icon
-              :name="props.row.is_completed ? 'mdi-check-circle' : 'mdi-clock-outline'"
-              :color="props.row.is_completed ? 'positive' : 'grey'"
-              size="sm"
-            />
-          </q-td>
-        </template>
-
-        <template #body-cell-lastWatched="props">
-          <q-td :props="props">{{ formatLocaleDate(props.row.last_watched_at) }}</q-td>
-        </template>
-      </q-table>
-    </q-card-section>
-  </q-card>
+    <template #lastWatched="props">
+      {{ formatLocaleDate(props.row.last_watched_at) }}
+    </template>
+  </UserRecordPanel>
 </template>
-
 <script setup>
+import UserRecordPanel from './UserRecordPanel.vue'
+import { getUserViewingHistory } from 'src/services/accessAdminService'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
-import { historyPosterUrl } from 'src/utils/posters'
+import { formatTime, formatDate } from 'src/composables/useMediaFormatters'
+import { useViewingHistory } from 'src/composables/useViewingHistory'
 
-const props = defineProps({
-  items: { type: Array, required: true },
-  loading: { type: Boolean, default: false },
-  pagination: { type: Object, required: true },
-})
+defineProps({ userGuid: { type: String, required: true } })
 
-const emit = defineEmits(['request', 'update:pagination'])
-
-const { t } = useI18n()
-
-const paginationModel = computed({
-  get: () => props.pagination,
-  set: (value) => emit('update:pagination', value),
-})
+const { t, locale } = useI18n()
+const { getTitle, getPosterUrl } = useViewingHistory()
 
 const columns = computed(() => [
   {
@@ -126,7 +89,6 @@ const columns = computed(() => [
     label: t('adminUserPage.historyTitle'),
     field: 'media_item',
     align: 'left',
-    sortable: false,
   },
   { name: 'type', label: t('adminUserPage.historyType'), field: 'content_type', align: 'center' },
   {
@@ -155,31 +117,6 @@ const columns = computed(() => [
   },
 ])
 
-const onRequest = (requestProps) => emit('request', requestProps)
-
-const getPosterUrl = (row) => {
-  const mediaItem = row.media_item
-  const overlay = historyPosterUrl(row)
-  if (overlay) return overlay
-  if (!mediaItem?.poster_path) return ''
-  if (mediaItem.poster_path.startsWith('http')) return mediaItem.poster_path
-  return getTmdbImageUrl(mediaItem.poster_path, 'w92')
-}
-
-const getTitle = (row) => {
-  if (!row.media_item) return t('adminUserPage.unknown')
-  if (row.content_type === 'episode') {
-    const sNum = row.season_number
-    const eNum = row.episode_number
-    const prefix =
-      sNum != null && eNum != null
-        ? `S${String(sNum).padStart(2, '0')}E${String(eNum).padStart(2, '0')} `
-        : ''
-    return `${prefix}${row.media_item.title || ''}`
-  }
-  return row.media_item.title || ''
-}
-
 const getContentTypeLabel = (type) => {
   const labels = {
     movie: t('adminUserPage.typeMovie'),
@@ -190,23 +127,6 @@ const getContentTypeLabel = (type) => {
   return labels[type] || type
 }
 
-const getContentTypeBadgeColor = (type) => {
-  const colors = { movie: 'primary', episode: 'orange', show: 'teal', game: 'purple' }
-  return colors[type] || 'grey'
-}
-
-const formatSeconds = (seconds) => {
-  if (!seconds) return '—'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}h ${m}m`
-  if (m > 0) return `${m}m ${s}s`
-  return `${s}s`
-}
-
-const formatLocaleDate = (dateString) => {
-  if (!dateString) return t('adminUserPage.unknown')
-  return new Date(dateString).toLocaleString()
-}
+const formatLocaleDate = (date) =>
+  formatDate(date, { locale: locale.value, fallback: t('adminUserPage.unknown') })
 </script>

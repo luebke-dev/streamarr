@@ -1,90 +1,61 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="text-h6 q-mb-md">
-        <q-icon name="mdi-download" class="q-mr-sm" color="indigo" />
-        {{ $t('adminUserPage.downloads') }}
-      </div>
-
-      <div v-if="loading" class="text-center q-pa-lg">
-        <q-spinner size="30px" color="primary" />
-      </div>
-
-      <div v-else-if="downloads.length === 0" class="text-center q-pa-lg text-grey">
-        {{ $t('adminUserPage.noDownloads') }}
-      </div>
-
-      <q-table
-        v-else
-        flat
-        bordered
-        dark
-        :rows="downloads"
-        :columns="columns"
-        row-key="guid"
-        :rows-per-page-options="[10, 25, 50]"
+  <UserRecordPanel
+    :title="t('adminUserPage.downloads')"
+    :empty="t('adminUserPage.noDownloads')"
+    icon="mdi-download"
+    :user-guid="userGuid"
+    :read="getUserDownloads"
+    :columns="columns"
+  >
+    <template #display_title="props">
+      <router-link
+        v-if="props.row.media_item_guid"
+        :to="`/media/${props.row.media_item_guid}`"
+        class="download-title"
+        style="text-decoration: none"
       >
-        <template #body-cell-display_title="props">
-          <q-td :props="props">
-            <router-link
-              v-if="props.row.media_item_guid"
-              :to="`/libraries/${props.row.media_item_guid}`"
-              class="text-primary"
-              style="text-decoration: none"
-            >
-              {{ props.row.display_title }}
-            </router-link>
-            <span v-else>{{ props.row.display_title }}</span>
-          </q-td>
-        </template>
+        {{ props.row.display_title }}
+      </router-link>
+      <span v-else>{{ props.row.display_title }}</span>
+    </template>
 
-        <template #body-cell-status="props">
-          <q-td :props="props">
-            <q-chip :color="getStatusColor(props.value)" text-color="white" size="sm" dense>
-              {{
-                $t(
-                  `adminUserPage.downloadStatuses.${(props.value || '').toLowerCase()}`,
-                  props.value,
-                )
-              }}
-            </q-chip>
-          </q-td>
-        </template>
+    <template #status="{ value }">
+      <span
+        class="record-tag"
+        :class="{
+          good: ['imported', 'completed'].includes(value?.toLowerCase()),
+          bad: value?.toLowerCase() === 'failed',
+        }"
+        >{{ t('adminDownloads.statuses.' + value?.toLowerCase(), value) }}</span
+      >
+    </template>
+    <template #progress="props">
+      <div v-if="props.value != null" class="row items-center no-wrap">
+        <q-linear-progress
+          :value="props.value / 100"
+          :color="props.value >= 100 ? 'positive' : 'primary'"
+          class="col q-mr-sm"
+          size="8px"
+          rounded
+        />
+        <span class="text-caption">{{ Number(props.value).toFixed(1) }}%</span>
+      </div>
+      <span v-else class="text-grey">-</span>
+    </template>
 
-        <template #body-cell-progress="props">
-          <q-td :props="props">
-            <div v-if="props.value !== null" class="row items-center no-wrap">
-              <q-linear-progress
-                :value="props.value / 100"
-                :color="props.value >= 100 ? 'positive' : 'primary'"
-                class="col q-mr-sm"
-                size="8px"
-                rounded
-              />
-              <span class="text-caption">{{ props.value.toFixed(1) }}%</span>
-            </div>
-            <span v-else class="text-grey">-</span>
-          </q-td>
-        </template>
-
-        <template #body-cell-created_at="props">
-          <q-td :props="props">
-            {{ props.value ? new Date(props.value).toLocaleString() : '-' }}
-          </q-td>
-        </template>
-      </q-table>
-    </q-card-section>
-  </q-card>
+    <template #created_at="props">
+      {{ props.value ? new Date(props.value).toLocaleString() : '-' }}
+    </template>
+  </UserRecordPanel>
 </template>
-
 <script setup>
+import UserRecordPanel from './UserRecordPanel.vue'
+import { listDownloads } from 'src/services/acquisitionAdminService'
+const getUserDownloads = (guid) => listDownloads({ user_guid: guid })
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps({
-  downloads: { type: Array, required: true },
-  loading: { type: Boolean, default: false },
-})
+defineProps({ userGuid: { type: String, required: true } })
 
 const { t } = useI18n()
 
@@ -118,16 +89,9 @@ const columns = computed(() => [
     sortable: true,
   },
 ])
-
-const getStatusColor = (status) => {
-  const colors = {
-    queued: 'grey',
-    downloading: 'blue',
-    paused: 'orange',
-    completed: 'green',
-    failed: 'red',
-    imported: 'teal',
-  }
-  return colors[(status || '').toLowerCase()] || 'grey'
-}
 </script>
+<style scoped>
+.download-title {
+  color: #a6ceff;
+}
+</style>

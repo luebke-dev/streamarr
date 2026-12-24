@@ -60,20 +60,25 @@ class InviteResponse(InviteBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class InviteListResponse(BaseSchema):
-    """Schema for invite list responses."""
+class InviteActivity(BaseSchema):
+    """Usage shown in account details, with no reusable invitation key."""
 
     guid: UUID
     created_at: datetime
-    updated_at: datetime | None
     description: str | None
     expires_at: datetime
     is_active: bool
+    max_uses: int
+    current_uses: int
+
+
+class InviteListResponse(InviteActivity):
+    """Full invitation details for the invitation manager."""
+
+    updated_at: datetime | None
     is_used: bool
     used_at: datetime | None
     used_by_user_id: UUID | None
-    max_uses: int
-    current_uses: int
     token: str  # Needed for copy invite link functionality
     created_by: UserBriefResponse | None = None  # Nested user info
     used_by: UserBriefResponse | None = None  # Nested user info

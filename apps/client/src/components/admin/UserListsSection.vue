@@ -1,63 +1,30 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="text-h6 q-mb-md">
-        <q-icon name="mdi-format-list-bulleted" class="q-mr-sm" color="amber" />
-        {{ $t('adminUserPage.lists') }}
-      </div>
-
-      <div v-if="loading" class="text-center q-pa-lg">
-        <q-spinner size="30px" color="primary" />
-      </div>
-
-      <div v-else-if="lists.length === 0" class="text-center q-pa-lg text-grey">
-        {{ $t('adminUserPage.noLists') }}
-      </div>
-
-      <q-table
-        v-else
-        flat
-        bordered
-        dark
-        :rows="lists"
-        :columns="columns"
-        row-key="guid"
-        :rows-per-page-options="[10, 25]"
-      >
-        <template #body-cell-visibility="props">
-          <q-td :props="props">
-            <q-badge
-              :color="props.row.visibility === 'PUBLIC' ? 'positive' : 'grey'"
-              :label="
-                props.row.visibility === 'PUBLIC'
-                  ? $t('adminUserPage.listPublic')
-                  : $t('adminUserPage.listPrivate')
-              "
-            />
-          </q-td>
-        </template>
-
-        <template #body-cell-type="props">
-          <q-td :props="props">
-            <q-badge
-              :color="props.row.list_type === 'SYSTEM' ? 'info' : 'primary'"
-              :label="props.row.list_type"
-            />
-          </q-td>
-        </template>
-      </q-table>
-    </q-card-section>
-  </q-card>
+  <UserRecordPanel
+    :title="t('adminUserPage.lists')"
+    :empty="t('adminUserPage.noLists')"
+    icon="mdi-format-list-bulleted"
+    :user-guid="userGuid"
+    :read="getUserLists"
+    :columns="columns"
+    paged
+  >
+    <template #visibility="{ value }">
+      <span class="record-tag" :class="{ good: value === 'PUBLIC' }">{{
+        t(value === 'PUBLIC' ? 'adminUserPage.listPublic' : 'adminUserPage.listPrivate')
+      }}</span>
+    </template>
+    <template #type="{ value }">
+      {{ t('adminUserPage.listKinds.' + value, value) }}
+    </template>
+  </UserRecordPanel>
 </template>
-
 <script setup>
+import UserRecordPanel from './UserRecordPanel.vue'
+import { getUserLists } from 'src/services/accessAdminService'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps({
-  lists: { type: Array, required: true },
-  loading: { type: Boolean, default: false },
-})
+defineProps({ userGuid: { type: String, required: true } })
 
 const { t } = useI18n()
 
@@ -67,7 +34,6 @@ const columns = computed(() => [
     label: t('adminUserPage.listName'),
     field: 'name',
     align: 'left',
-    sortable: true,
   },
   { name: 'type', label: t('adminUserPage.listType'), field: 'list_type', align: 'center' },
   {
@@ -81,14 +47,12 @@ const columns = computed(() => [
     label: t('adminUserPage.listItems'),
     field: 'item_count',
     align: 'center',
-    sortable: true,
   },
   {
     name: 'like_count',
     label: t('adminUserPage.listLikes'),
     field: 'like_count',
     align: 'center',
-    sortable: true,
   },
 ])
 </script>

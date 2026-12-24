@@ -10,7 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from streamarr.core.config import settings
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
@@ -151,7 +151,7 @@ class InviteService:
         return list(result.scalars().all())
 
     async def get_by_user_paginated(
-        self, user_id: UUID, skip: int = 0, limit: int = 100
+        self, user_id: UUID, skip: int = 0, limit: int = 100, *, activity_only: bool = False
     ) -> tuple[list[Invite], int]:
         """Get invites created by a user with total count"""
         # Get total count
@@ -160,12 +160,14 @@ class InviteService:
         )
         total = count_result.scalar() or 0
 
-        # Get paginated results
+        query = select(Invite)
+        if activity_only:
+            query = query.options(defer(Invite.token, raiseload=True))
+        else:
+            query = query.options(selectinload(Invite.created_by), selectinload(Invite.used_by))
         result = await self.db.execute(
-            select(Invite)
-            .options(selectinload(Invite.created_by), selectinload(Invite.used_by))
-            .where(Invite.created_by_user_id == user_id)
-            .order_by(Invite.created_at.desc())
+            query.where(Invite.created_by_user_id == user_id)
+            .order_by(Invite.created_at.desc(), Invite.guid.desc())
             .offset(skip)
             .limit(limit)
         )

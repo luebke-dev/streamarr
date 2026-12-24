@@ -27,7 +27,7 @@ from streamarr.modules.playback.schemas.viewing_history import (
     UserViewingStats,
     ViewingHistoryWithContent,
 )
-from streamarr.modules.users.schemas.invite import InviteListResponse
+from streamarr.modules.users.schemas.invite import InviteActivity
 from streamarr.modules.users.schemas.user import (
     UserAccountRead,
     UserCodecSettings,
@@ -47,6 +47,7 @@ from streamarr.modules.users.services.friendship import FriendshipService
 from streamarr.modules.users.services.invite import InviteService
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
 from streamarr.modules.users.services.user import UserService, UserSort
+from streamarr.shared.schemas import PaginatedResponse
 
 logger = logging.getLogger(__name__)
 
@@ -834,12 +835,14 @@ async def get_user_viewing_history(
     )
 
 
-@router.get("/{user_guid}/invites", response_model=list[InviteListResponse])
+@router.get("/{user_guid}/invites")
 async def get_user_invites(
     user_guid: uuid.UUID,
     db: DatabaseSession,
     _: CurrentSuperuser,
-):
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+) -> PaginatedResponse[InviteActivity]:
     """Get invites created by a specific user. Superuser only."""
     service = UserService(db)
     user = await service.get_by_guid(user_guid)
@@ -848,10 +851,16 @@ async def get_user_invites(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
-    invites, _ = await InviteService(db).get_by_user_paginated(
-        user_id=user_guid, skip=0, limit=100
+    invites, total = await InviteService(db).get_by_user_paginated(
+        user_id=user_guid, skip=(page - 1) * per_page, limit=per_page, activity_only=True
     )
-    return [InviteListResponse.model_validate(i) for i in invites]
+    return PaginatedResponse[InviteActivity](
+        items=[InviteActivity.model_validate(item) for item in invites],
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=math.ceil(total / per_page),
+    )
 
 
 @router.get("/{user_guid}/friendships")

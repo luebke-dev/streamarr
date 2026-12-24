@@ -2,8 +2,8 @@ import { api } from 'boot/axios'
 
 // --- Downloads ---
 
-export async function listDownloads(limit) {
-  const response = await api.get('/api/downloads', { params: { limit } })
+export async function listDownloads(params = {}) {
+  const response = await api.get('/api/downloads', { params })
   return response.data
 }
 

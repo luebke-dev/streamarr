@@ -11,11 +11,19 @@ Use **Administration → Users** for individual accounts, **Groups** for shared 
 1. Choose **Users → Add User**. Enter the first name, last name and email address.
 2. Set a password for local sign-in or leave it empty for an OIDC-only account. Check [sign-in settings](system-configuration.md#sign-in) first.
 3. Choose whether the account is active. Only select **Administrator** for a person who should manage the server.
-4. Save, then open the user’s details. Check the user’s groups and edit the account to review **Effective Permissions**.
+4. Save, edit the account and open **Access** to review **Effective Permissions**.
 
 Changing a local account's email requires working outgoing mail. Streamarr keeps the current sign-in address until the user confirms the new one. Only the latest link works and it expires after 24 hours. Changing the password cancels a pending change. Confirmation signs the user out on every device. For OIDC accounts, update the address at the identity provider.
 
 When editing a user, leave the password blank to keep it. The editor also has language and playback preferences. Deactivate an account to suspend access while you investigate a problem. Deleting the account can remove its history, lists and device associations.
+
+## Find and inspect an account
+
+Search by name or email under **Users**. Search and sorting cover the whole directory. More results load as you scroll. The **Groups** directory uses the same controls and shows the member count for each group.
+
+Select a name to open the account. **Overview** shows sign-in details, dates and language preferences. Open **Activity** for viewing history, downloads, visible lists, invitation usage and friendships. Counts include entries beyond the first page. Only lists visible to you are counted. Use **Invites** to copy an invitation link. **Devices** shows the active devices for this account.
+
+Use the pencil to edit. Under **Account**, you can change account and language settings. **Access** covers parental controls, group membership, permissions and MCP access. **Playback** controls how intros and credits are handled. Save changes in the relevant section.
 
 ## Permissions
 
@@ -23,9 +31,13 @@ When editing a user, leave the password blank to keep it. The editor also has la
 | --- | --- | --- |
 | Server | **Settings → Permissions** | Upper limits for libraries, streams, game streams, transcodes and quality. |
 | Group | **Groups → Create Group** or edit a group | The rules shared by group members. Multiple memberships can affect the result. |
-| User | **Users → Edit → Permission Overrides** | Set individual values within the server limits. An empty field inherits the group or server setting. |
+| User | **Users → Edit → Access → Permission Overrides** | Set individual values within the server limits. An empty field inherits the group or server setting. |
 
-Check **Effective Permissions** after saving. Use **Reset all to inherit** to clear individual overrides when that is the intended change.
+Under **Access → Group membership**, choose **Add** or **Remove** next to an active group and confirm. Each change takes effect immediately. Check **Effective Permissions** to see how the account’s groups and limits combine.
+
+Leave **Choose libraries for this account** off to inherit library access. Turn it on and save an empty selection to block access to every library. For numeric overrides, clearing a field restores inheritance. An explicit zero remains a limit.
+
+**Reset permissions** restores inherited library and limit settings and removes the explicit launcher grant. Remote access and access schedules stay unchanged.
 
 ### Common access problems
 
@@ -36,7 +48,7 @@ Check **Effective Permissions** after saving. Use **Reset all to inherit** to cl
 
 ## Parental control
 
-Open **Administration → Users**, edit a regular account and save the highest allowed age under **Parental control**. The account holder can see this limit under **Settings → Playback**. Only server administrators can change it.
+Open **Administration → Users**, edit a regular account and save the highest allowed age under **Access → Parental control**. The account holder can see this limit under **Settings → Playback**. Only server administrators can change it.
 
 A limit of **0** allows titles rated for all ages. **No limit** removes age restrictions. For a limited account, the server blocks movies, shows and games with missing or excessive ratings. Episodes use their own rating first, then the season and show. Unrated music and books remain accessible. Library permissions still apply, including when joining a watch party by code.
 
@@ -58,4 +70,4 @@ Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#acti
 
 ## API keys
 
-Use [MCP access](mcp.md) on the user edit page to give an assistant catalog access and choose any additional permissions. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.
+Use [MCP access](mcp.md) under **Users → Edit → Access** to give an assistant catalog access and choose any additional permissions. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.
