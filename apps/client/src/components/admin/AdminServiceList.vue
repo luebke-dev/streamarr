@@ -1,0 +1,125 @@
+<template>
+  <component
+    :is="embedded ? 'section' : QPage"
+    class="service-list"
+    :class="{ 'admin-config': !embedded }"
+  >
+    <div v-if="embedded" class="row items-center q-mb-md q-gutter-sm">
+      <h3 class="text-h6 q-my-none col">{{ title }}</h3>
+      <q-btn
+        round
+        flat
+        icon="mdi-plus"
+        :aria-label="addLabel"
+        :disable="disableAdd"
+        @click="emit('add')"
+      />
+    </div>
+    <AdminAddButton v-else :label="addLabel" :disable="disableAdd" @click="emit('add')" />
+    <q-banner v-if="error" rounded role="alert" class="bg-grey-10 text-warning q-mb-md">{{
+      error
+    }}</q-banner>
+    <section :aria-label="title" :aria-busy="loading">
+      <div v-if="rows.length > 3 || filter" class="tools">
+        <q-input v-model="filter" :label="t('common.search')" outlined dark dense clearable>
+          <template #prepend><q-icon name="mdi-magnify" size="20px" /></template>
+        </q-input>
+        <q-btn flat round icon="mdi-sort" :aria-label="sortLabel">
+          <q-menu dark auto-close>
+            <q-list>
+              <q-item
+                v-for="field in sortFields"
+                :key="field.key"
+                clickable
+                :active="field.key === sortBy"
+                @click="sort(field.key)"
+              >
+                <q-item-section>{{ t(field.label) }}</q-item-section>
+                <q-item-section side v-if="field.key === sortBy">
+                  <q-icon :name="descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" />
+                </q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </q-btn>
+      </div>
+      <q-skeleton v-if="loading && !rows.length" dark height="86px" class="rounded-borders" />
+      <p v-else-if="!rows.length && !error" role="status" class="text-grey-5 q-py-md q-ma-none">
+        {{ emptyLabel }}
+      </p>
+      <p
+        v-else-if="filter && !filteredRows.length"
+        role="status"
+        class="text-grey-5 q-py-md q-ma-none"
+      >
+        {{ noResults }}
+      </p>
+      <q-list v-if="filteredRows.length" dark class="clients">
+        <slot v-for="row in filteredRows" :key="row.key" :row="row" />
+      </q-list>
+    </section>
+    <slot name="dialogs" />
+  </component>
+</template>
+<script setup>
+import { computed, ref } from 'vue'
+import { QPage } from 'quasar'
+import { useI18n } from 'vue-i18n'
+import AdminAddButton from './AdminAddButton.vue'
+import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
+import { sortClientRows } from 'src/composables/useCachedClientPagination'
+
+const props = defineProps({
+  embedded: Boolean,
+  title: { type: String, required: true },
+  addLabel: { type: String, required: true },
+  disableAdd: Boolean,
+  loading: Boolean,
+  error: String,
+  rows: { type: Array, required: true },
+  sortFields: { type: Array, required: true },
+  sortLabel: { type: String, required: true },
+  noResults: { type: String, required: true },
+  emptyLabel: { type: String, required: true },
+  initialSort: String,
+})
+const emit = defineEmits(['add'])
+const { t } = useI18n()
+const sortBy = ref(props.initialSort)
+const descending = ref(false)
+const sorted = computed(() => sortClientRows(props.rows, sortBy.value, descending.value))
+const { filter, filteredRows } = useAdminNameFilter(sorted, (row) =>
+  [row.label, row.type, row.host, row.searchTerms].join(' '),
+)
+function sort(key) {
+  descending.value = key === sortBy.value ? !descending.value : key === 'created_at'
+  sortBy.value = key
+}
+</script>
+<style scoped lang="scss">
+.service-list {
+  --inset: clamp(14px, 3vw, 22px);
+  :deep(.q-btn:not(.q-btn--round)) {
+    border-radius: 9px;
+  }
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  .q-field {
+    flex: 1;
+    min-width: 0;
+    max-width: 540px;
+  }
+  :deep(.q-field__control) {
+    border-radius: 9px;
+  }
+}
+.clients {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+</style>

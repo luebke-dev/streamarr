@@ -1,356 +1,254 @@
 <template>
-  <component :is="embedded ? 'div' : QPage" class="q-pa-md">
-    <div class="row justify-between items-center q-mb-lg">
-      <div v-if="embedded">
-        <h4 class="q-my-none">{{ $t(`${tKey}.title`) }}</h4>
-        <p class="text-grey-6 q-mb-none">{{ $t(`${tKey}.subtitle`) }}</p>
-      </div>
-      <q-btn flat icon="mdi-arrow-left" :label="$t(`${tKey}.backToIndexers`)" @click="leave()" />
-    </div>
-
-    <q-card :class="embedded ? 'q-pa-sm' : 'q-pa-lg'" style="max-width: 900px" v-if="!loading">
-      <q-stepper :vertical="embedded" v-model="step" ref="stepper" color="primary" animated>
-        <!-- Step 1: Connection -->
-        <q-step :name="1" :title="$t(`${tKey}.connectionStep`)" icon="mdi-cog" :done="step > 1">
-          <q-form @submit.prevent="testConnection" ref="stepOneForm" class="q-gutter-md">
-            <q-input
-              filled
-              v-model="indexerForm.label"
-              :label="$t(`${tKey}.name`)"
-              lazy-rules
-              :rules="[(val) => (val && val.length > 0) || $t(`${tKey}.${nameRuleKey}`)]"
+  <component :is="embedded ? 'div' : QPage" :class="{ 'admin-config': !embedded }">
+    <q-card flat dark :bordered="!embedded" class="admin-card indexer-panel">
+      <q-card-section v-if="embedded" class="text-h6">{{ t(tKey + '.title') }}</q-card-section>
+      <q-linear-progress v-if="loading" indeterminate :aria-label="t('editIndexer.loadingData')" />
+      <template v-else>
+        <ol ref="steps" class="steps" tabindex="-1">
+          <li
+            v-for="(label, n) in ['connectionStep', 'categoriesStep']"
+            :key="label"
+            :aria-current="step === n + 1 ? 'step' : null"
+          >
+            <q-icon
+              v-if="n === 0 && step === 2"
+              name="mdi-check-circle"
+              color="teal-4"
+              size="21px"
             />
-
+            <span v-else>{{ n + 1 }}</span>{{ t('editIndexer.' + label) }}
+          </li>
+        </ol>
+        <q-form
+          v-if="step === 1"
+          ref="stepOneForm"
+          class="connection"
+          @submit.prevent="testConnection"
+        >
+          <q-card-section class="connection-fields">
+            <q-input
+              outlined
+              dense
+              hide-bottom-space
+              v-model.trim="indexerForm.label"
+              :disable="busy"
+              :label="t(tKey + '.name')"
+              lazy-rules
+              :rules="[(value) => !!value || t('editIndexer.nameRequired')]"
+            >
+              <template #prepend><q-icon name="mdi-label-outline" /></template>
+            </q-input>
             <q-select
-              filled
+              outlined
+              dense
               v-model="indexerForm.type"
+              :disable="busy"
               :options="indexerTypes"
-              :label="$t(`${tKey}.type`)"
+              :label="t(tKey + '.type')"
               emit-value
               map-options
             />
-
             <q-input
-              filled
-              v-model="indexerForm.host"
-              :label="$t(`${tKey}.hostUrl`)"
-              :hint="$t(`${tKey}.hostHint`)"
+              outlined
+              dense
+              hide-bottom-space
+              v-model.trim="indexerForm.host"
+              :disable="busy"
+              :label="t(tKey + '.hostUrl')"
+              :placeholder="t(tKey + '.hostHint')"
+              autocapitalize="off"
+              autocomplete="off"
               lazy-rules
-              :rules="[(val) => (val && val.length > 0) || $t(`${tKey}.${hostRuleKey}`)]"
-            />
-
+              :rules="[(value) => !!value || t('editIndexer.urlRequired')]"
+            >
+              <template #prepend><q-icon name="mdi-server-network" /></template>
+            </q-input>
             <q-input
-              filled
+              outlined
+              dense
+              hide-bottom-space
+              :disable="busy"
               v-model="indexerForm.api_key"
-              :label="$t(`${tKey}.apiKey`)"
+              :label="t(tKey + '.apiKey')"
               :type="showApiKey ? 'text' : 'password'"
               :hint="apiKeyHint"
+              autocomplete="new-password"
+              spellcheck="false"
+              autocapitalize="off"
               lazy-rules
               :rules="apiKeyRules"
             >
+              <template #prepend><q-icon name="mdi-key-outline" /></template>
               <template #append>
-                <q-icon
-                  :name="showApiKey ? 'mdi-eye-off' : 'mdi-eye'"
-                  class="cursor-pointer"
+                <q-btn
+                  type="button"
+                  round
+                  dense
+                  flat
+                  :icon="showApiKey ? 'mdi-eye-off' : 'mdi-eye'"
+                  :aria-label="t(showApiKey ? 'adminIndexers.hideKey' : 'adminIndexers.showKey')"
                   @click="showApiKey = !showApiKey"
                 />
               </template>
             </q-input>
-
-            <div class="row q-gutter-md">
-              <q-toggle v-model="indexerForm.ssl" :label="$t(`${tKey}.useSSL`)" />
-              <q-toggle v-model="indexerForm.verify_ssl" :label="$t(`${tKey}.verifySSL`)" />
-            </div>
-
-            <div class="row q-gutter-md items-center q-mt-sm">
-              <q-toggle v-model="indexerForm.enabled" :label="$t(`${tKey}.enabled`)" />
-              <q-toggle v-model="indexerForm.rss_enabled" :label="$t(`${tKey}.rssEnabled`)" />
-              <q-input
-                v-model.number="indexerForm.priority"
-                type="number"
-                dense
-                style="max-width: 120px"
-                :label="$t(`${tKey}.priority`)"
+            <div class="switches">
+              <q-toggle
+                v-for="field in switches"
+                :key="field.key"
+                v-model="indexerForm[field.key]"
+                :disable="busy || (field.key === 'rss_enabled' && !supportsRss)"
+                :label="t('editIndexer.' + field.label)"
               />
             </div>
-            <div v-if="lastRssSyncAt" class="text-caption text-grey-6 q-mt-xs">
-              {{ $t(`${tKey}.lastRssSync`) }}:
-              {{ new Date(lastRssSyncAt).toLocaleString() }}
+            <q-input
+              outlined
+              dense
+              hide-bottom-space
+              class="priority"
+              type="number"
+              :disable="busy"
+              v-model.number="indexerForm.priority"
+              :label="t('editIndexer.priority')"
+              :rules="[(value) => Number.isInteger(value) || t('adminIndexers.invalidPriority')]"
+            />
+            <div v-if="lastRssSyncAt" class="text-caption text-grey-5">
+              {{ t('adminIndexers.lastRssPoll') }} · {{ formatTime(lastRssSyncAt) }}
             </div>
-
-            <!-- Connection test result -->
             <q-banner
-              v-if="connectionResult"
-              :class="
-                connectionResult.connected ? 'bg-positive text-white' : 'bg-negative text-white'
-              "
+              v-if="connectionResult && !connectionResult.connected"
               rounded
+              role="alert"
+              class="bg-grey-10 text-red-3"
             >
-              <template #avatar>
-                <q-icon
-                  :name="connectionResult.connected ? 'mdi-check-circle' : 'mdi-alert-circle'"
-                />
-              </template>
-              <span v-if="connectionResult.connected">
-                {{
-                  $t(`${tKey}.connectionSuccess`, {
-                    count: connectionResult.categories.length,
-                  })
-                }}
-              </span>
-              <span v-else>{{ connectionResult.error }}</span>
+              {{ connectionResult.error || t(tKey + '.connectionFailed') }}
             </q-banner>
-
-            <q-stepper-navigation>
-              <q-btn
-                type="submit"
-                color="primary"
-                :label="
-                  connectionResult && connectionResult.connected
-                    ? $t(`${tKey}.nextCategories`)
-                    : $t(`${tKey}.testConnection`)
-                "
-                :icon="
-                  connectionResult && connectionResult.connected
-                    ? 'mdi-arrow-right'
-                    : 'mdi-connection'
-                "
-                :loading="testingConnection"
-              />
-              <q-btn
-                v-if="isEditMode"
-                flat
-                :label="$t(`${tKey}.continueWithoutTest`)"
-                icon="mdi-arrow-right"
-                @click="step = 2"
-                class="q-ml-sm"
-              />
-              <q-btn flat :label="$t(`${tKey}.cancel`)" @click="leave()" class="q-ml-sm" />
-            </q-stepper-navigation>
-          </q-form>
-        </q-step>
-
-        <!-- Step 2: Categories -->
-        <q-step :name="2" :title="$t(`${tKey}.categoriesStep`)" icon="mdi-shape" :done="step > 2">
-          <div class="q-gutter-md">
-            <div class="row items-center justify-between q-mb-sm">
-              <p class="text-body2 text-grey-7 q-mb-none">
-                {{ $t(`${tKey}.categoriesDescription`) }}
-              </p>
+          </q-card-section>
+          <q-card-actions class="form-actions">
+            <q-btn
+              type="submit"
+              color="primary"
+              unelevated
+              no-caps
+              :icon="connectionResult?.connected ? 'mdi-arrow-right' : 'mdi-connection'"
+              :loading="testingConnection"
+              :label="
+                t(tKey + (connectionResult?.connected ? '.nextCategories' : '.testConnection'))
+              "
+            />
+            <q-btn
+              v-if="isEditMode && !connectionResult?.connected"
+              type="button"
+              flat
+              no-caps
+              :disable="busy"
+              :label="t('editIndexer.continueWithoutTest')"
+              @click="skipTest"
+            />
+            <q-btn
+              type="button"
+              flat
+              no-caps
+              color="grey-4"
+              :disable="busy"
+              :label="t('common.cancel')"
+              @click="leave"
+            />
+          </q-card-actions>
+        </q-form>
+        <template v-else>
+          <q-card-section class="category-picker">
+            <div v-if="connectionResult?.connected" class="text-teal-3" role="status">
+              {{ t(tKey + '.connectionSuccess', { count: availableCount }) }}
             </div>
-
-            <!-- Category tree from indexer -->
-            <div v-if="availableCategories.length > 0">
-              <div v-for="cat in availableCategories" :key="cat.id" class="q-mb-sm">
-                <div class="text-subtitle2 text-grey-4 q-mb-xs q-mt-md">
-                  <q-icon name="mdi-folder" size="sm" class="q-mr-xs" />
-                  {{ cat.name }} ({{ cat.id }})
-                </div>
-
-                <div
-                  v-for="sub in cat.subcategories && cat.subcategories.length > 0
-                    ? cat.subcategories
-                    : [cat]"
-                  :key="sub.id"
-                  class="category-row q-mb-xs"
-                  :class="{ selected: isSelected(sub.id) }"
-                >
-                  <q-card flat bordered class="q-pa-sm">
-                    <div class="row items-center q-gutter-sm">
-                      <q-checkbox
-                        :model-value="isSelected(sub.id)"
-                        @update:model-value="(v) => toggleCategory(sub, cat, v)"
-                        color="primary"
-                      />
-
-                      <div class="col-2">
-                        <div class="text-body2">{{ sub.name }}</div>
-                        <div class="text-caption text-grey-5">ID: {{ sub.id }}</div>
-                      </div>
-
-                      <template v-if="isSelected(sub.id)">
-                        <div class="col-2">
-                          <q-select
-                            dense
-                            filled
-                            v-model="getSelectedCategory(sub.id).category_type"
-                            :options="categoryTypes"
-                            :label="$t(`${tKey}.mediaType`)"
-                            emit-value
-                            map-options
-                          />
-                        </div>
-
-                        <div class="col-2">
-                          <q-select
-                            dense
-                            filled
-                            v-model="getSelectedCategory(sub.id).language"
-                            :options="languageOptions"
-                            :label="$t(`${tKey}.languages`)"
-                            clearable
-                            multiple
-                            use-chips
-                            emit-value
-                            map-options
-                          />
-                        </div>
-
-                        <div class="col-2">
-                          <q-select
-                            dense
-                            filled
-                            v-model="getSelectedCategory(sub.id).resolution"
-                            :options="resolutionOptions"
-                            :label="$t(`${tKey}.resolutions`)"
-                            clearable
-                            multiple
-                            use-chips
-                            emit-value
-                            map-options
-                          />
-                        </div>
-                      </template>
-                    </div>
-                  </q-card>
-                </div>
-              </div>
+            <div v-if="!groups.length" class="text-grey-5">
+              {{ t('createIndexer.noCategories') }}
             </div>
-
-            <!-- Fallback: manual category list when no caps fetched (edit-mode only) -->
-            <div
-              v-else-if="isEditMode && savedCategories.length > 0"
-              class="q-pa-md bg-grey-10 rounded-borders"
-            >
-              <div class="row items-center q-mb-md">
-                <q-icon name="mdi-information-outline" color="info" class="q-mr-sm" />
-                <span class="text-grey-5 text-body2">
-                  {{ $t(`${tKey}.noCategoriesLoaded`) }}
-                </span>
-              </div>
-
+            <section v-for="group in groups" :key="group.key">
+              <h3 class="admin-heading">
+                {{ group.key === 'saved' ? t('adminIndexers.savedCategories') : group.name }}
+              </h3>
               <div
-                v-for="(category, index) in savedCategories"
-                :key="category.newznab_category_id"
-                class="q-mb-xs"
+                v-for="item in group.items"
+                :key="item.key"
+                class="category-row"
+                :class="{ selected: item.selected }"
               >
-                <q-card flat bordered class="q-pa-sm">
-                  <div class="row items-center q-gutter-sm">
-                    <div class="col-3">
-                      <div class="text-body2">{{ category.label }}</div>
-                      <div class="text-caption text-grey-5">
-                        ID: {{ category.newznab_category_id }}
-                      </div>
-                    </div>
-                    <div class="col-2">
-                      <q-select
-                        dense
-                        filled
-                        v-model="category.category_type"
-                        :options="categoryTypes"
-                        :label="$t(`${tKey}.mediaTypeLabel`)"
-                        emit-value
-                        map-options
-                      />
-                    </div>
-                    <div class="col-2">
-                      <q-select
-                        dense
-                        filled
-                        v-model="category.language"
-                        :options="languageOptions"
-                        :label="$t(`${tKey}.languages`)"
-                        clearable
-                        multiple
-                        use-chips
-                        emit-value
-                        map-options
-                      />
-                    </div>
-                    <div class="col-2">
-                      <q-select
-                        dense
-                        filled
-                        v-model="category.resolution"
-                        :options="resolutionOptions"
-                        :label="$t(`${tKey}.resolutions`)"
-                        clearable
-                        multiple
-                        use-chips
-                        emit-value
-                        map-options
-                      />
-                    </div>
-                    <div class="col-auto">
-                      <q-btn
-                        flat
-                        round
-                        dense
-                        icon="mdi-delete"
-                        color="negative"
-                        @click="savedCategories.splice(index, 1)"
-                      />
-                    </div>
-                  </div>
-                </q-card>
+                <div class="category-name">
+                  <q-checkbox v-model="item.selected" :disable="saving" :label="item.label" />
+                  <span v-if="item.id != null" class="category-id">{{ item.id }}</span>
+                </div>
+                <div v-if="item.selected" class="category-fields">
+                  <q-select
+                    outlined
+                    dense
+                    v-model="item.model.category_type"
+                    :options="categoryTypes"
+                    :disable="saving"
+                    :label="t('editIndexer.mediaType')"
+                    emit-value
+                    map-options
+                  />
+                  <q-select
+                    outlined
+                    dense
+                    v-model="item.model.language"
+                    :options="languageOptions"
+                    :disable="saving"
+                    :label="t('editIndexer.languages')"
+                    clearable
+                    multiple
+                    use-chips
+                    emit-value
+                    map-options
+                  />
+                  <q-select
+                    outlined
+                    dense
+                    v-model="item.model.resolution"
+                    :options="resolutionOptions"
+                    :disable="saving"
+                    :label="t('editIndexer.resolutions')"
+                    clearable
+                    multiple
+                    use-chips
+                    emit-value
+                    map-options
+                  />
+                </div>
               </div>
-            </div>
-
-            <div v-else class="text-center q-pa-lg text-grey-5">
-              <q-icon name="mdi-shape-outline" size="48px" />
-              <p class="q-mt-md">{{ $t(`${tKey}.noCategories`) }}</p>
-            </div>
-
-            <!-- Selected summary -->
-            <q-banner v-if="effectiveCategoryCount > 0" class="bg-grey-9 rounded-borders">
-              <template #avatar>
-                <q-icon name="mdi-check-all" color="primary" />
-              </template>
-              {{
-                $t(`${tKey}.${isEditMode ? 'categoriesConfigured' : 'categoriesSelected'}`, {
-                  count: effectiveCategoryCount,
-                })
-              }}
-            </q-banner>
-
-            <q-stepper-navigation>
-              <q-btn
-                color="primary"
-                :label="$t(`${tKey}.${isEditMode ? 'saveIndexer' : 'createIndexer'}`)"
-                icon="mdi-check"
-                @click="saveIndexer"
-                :loading="saving"
-              />
-              <q-btn
-                flat
-                :label="$t(`${tKey}.back`)"
-                @click="step = 1"
-                class="q-ml-sm"
-                :disable="saving"
-              />
-              <q-btn
-                flat
-                :label="$t(`${tKey}.cancel`)"
-                @click="leave()"
-                class="q-ml-sm"
-                :disable="saving"
-              />
-            </q-stepper-navigation>
-          </div>
-        </q-step>
-      </q-stepper>
+            </section>
+          </q-card-section>
+          <q-card-actions class="form-actions">
+            <q-btn
+              color="primary"
+              unelevated
+              no-caps
+              icon="mdi-check"
+              :loading="saving"
+              :label="t(isEditMode ? 'editIndexer.saveIndexer' : 'createIndexer.createIndexer')"
+              @click="saveIndexer"
+            />
+            <q-btn flat no-caps :label="t(tKey + '.back')" :disable="saving" @click="step = 1" />
+            <q-btn
+              flat
+              no-caps
+              color="grey-4"
+              :disable="saving"
+              :label="t('common.cancel')"
+              @click="leave"
+            />
+            <span class="selection-count">{{
+              t('adminIndexers.selected', { count: selectedCategories.length })
+            }}</span>
+          </q-card-actions>
+        </template>
+      </template>
     </q-card>
-
-    <!-- Loading state (edit only) -->
-    <div v-else class="flex flex-center q-pa-xl">
-      <q-spinner-dots size="50px" color="primary" />
-      <p class="q-ml-md text-grey-6">{{ $t(`${tKey}.loadingData`) }}</p>
-    </div>
   </component>
 </template>
 
-<script>
-import { ref, computed, onMounted } from 'vue'
+<script setup>
+import { ref, computed, onMounted, watch } from 'vue'
 import {
   fetchIndexerCaps,
   getIndexer,
@@ -361,336 +259,397 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { QPage, useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
+import { indexerMediaTypes, indexerCategoryGroups } from 'src/utils/indexerCategories'
+import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 
-export default {
-  props: { embedded: Boolean, indexerId: String },
-  emits: ['close'],
-  setup(props, { emit }) {
-    const router = useRouter()
-    const route = useRoute()
-    const { t } = useI18n()
-    const $q = useQuasar()
-
-    const guid = computed(() => (props.embedded ? props.indexerId : route.params.guid))
-    const isEditMode = computed(() => !!guid.value)
-    const leave = () => (props.embedded ? emit('close') : router.push('/admin/indexers'))
-    const tKey = computed(() => (isEditMode.value ? 'editIndexer' : 'createIndexer'))
-    // i18n key differences between create/edit trees
-    const nameRuleKey = computed(() => (isEditMode.value ? 'nameRequired' : 'name'))
-    const hostRuleKey = computed(() => (isEditMode.value ? 'urlRequired' : 'hostUrl'))
-
-    const step = ref(1)
-    const loading = ref(isEditMode.value)
-    const saving = ref(false)
-    const testingConnection = ref(false)
-    const showApiKey = ref(false)
-    const connectionResult = ref(null)
-    const availableCategories = ref([])
-    const selectedCategories = ref([])
-    const savedCategories = ref([])
-    const stepOneForm = ref(null)
-    // Edit-mode signal from backend: there is already an api_key on file,
-    // form starts empty and only replaces it when admin types something.
-    const apiKeyConfigured = ref(false)
-
-    const indexerForm = ref({
-      label: '',
-      host: '',
-      api_key: '',
-      type: 'newznab',
-      ssl: false,
-      verify_ssl: true,
-      enabled: true,
-      rss_enabled: false,
-      priority: 25,
-    })
-    const lastRssSyncAt = ref(null)
-
-    const indexerTypes = computed(() =>
-      isEditMode.value
-        ? [
-            { label: t('editIndexer.newznab'), value: 'newznab' },
-            { label: t('editIndexer.torznab'), value: 'torznab' },
-          ]
-        : [
-            { label: 'Newznab (Usenet)', value: 'newznab' },
-            { label: 'Torznab (Torrent)', value: 'torznab' },
-          ],
-    )
-
-    const categoryTypes = computed(() => [
-      { label: t(`${tKey.value}.movies`), value: 'movie' },
-      { label: t(`${tKey.value}.series`), value: 'show' },
-      { label: t(`${tKey.value}.music`), value: 'music' },
-      { label: t(`${tKey.value}.games`), value: 'game' },
-      { label: t(`${tKey.value}.books`), value: 'book' },
-      { label: t(`${tKey.value}.audiobooks`), value: 'audiobook' },
-      { label: t(`${tKey.value}.other`), value: 'other' },
-    ])
-
-    const languageOptions = computed(() => [
-      { label: t(`${tKey.value}.german`), value: 'de' },
-      { label: t(`${tKey.value}.english`), value: 'en' },
-      { label: t(`${tKey.value}.french`), value: 'fr' },
-      { label: t(`${tKey.value}.spanish`), value: 'es' },
-      { label: t(`${tKey.value}.italian`), value: 'it' },
-      { label: t(`${tKey.value}.portuguese`), value: 'pt' },
-      { label: t(`${tKey.value}.russian`), value: 'ru' },
-      { label: t(`${tKey.value}.japanese`), value: 'ja' },
-      { label: t(`${tKey.value}.korean`), value: 'ko' },
-      { label: t(`${tKey.value}.chinese`), value: 'zh' },
-    ])
-
-    const resolutionOptions = [
-      { label: 'SD (480p)', value: '480p' },
-      { label: 'HD (720p)', value: '720p' },
-      { label: 'Full HD (1080p)', value: '1080p' },
-      { label: '4K (2160p)', value: '2160p' },
-    ]
-
-    const apiKeyHint = computed(() => {
-      if (!isEditMode.value) return undefined
-      return apiKeyConfigured.value
-        ? t('editIndexer.apiKeyKeepHint')
-        : t('editIndexer.apiKeyRequired')
-    })
-
-    const apiKeyRules = computed(() =>
-      isEditMode.value
-        ? [
-            (val) =>
-              apiKeyConfigured.value || (val && val.length > 0) || t('editIndexer.apiKeyRequired'),
-          ]
-        : [(val) => (val && val.length > 0) || t('createIndexer.apiKey')],
-    )
-
-    // When caps are fetched in edit-mode, restore previously saved category selections
-    const syncSavedToSelected = () => {
-      selectedCategories.value = []
-      for (const saved of savedCategories.value) {
-        if (saved.newznab_category_id != null) {
-          selectedCategories.value.push({ ...saved })
-        }
-      }
-    }
-
-    const effectiveCategoryCount = computed(() => {
-      if (availableCategories.value.length > 0) {
-        return selectedCategories.value.length
-      }
-      return savedCategories.value.length
-    })
-
-    const isSelected = (id) => selectedCategories.value.some((c) => c.newznab_category_id === id)
-
-    const getSelectedCategory = (id) =>
-      selectedCategories.value.find((c) => c.newznab_category_id === id)
-
-    const autoDetectType = (id) => {
-      if (id >= 2000 && id < 3000) return 'movie'
-      if (id >= 5000 && id < 6000) return 'show'
-      if (id >= 3000 && id < 3500) return 'music'
-      if (id >= 6000 && id < 7000) return 'game'
-      if (id >= 7000 && id < 8000) return 'book'
-      return 'other'
-    }
-
-    const toggleCategory = (sub, parentCat, selected) => {
-      if (selected) {
-        // In edit-mode, prefill from previously saved category if present.
-        const existing = isEditMode.value
-          ? savedCategories.value.find((s) => s.newznab_category_id === sub.id)
-          : null
-        selectedCategories.value.push({
-          newznab_category_id: sub.id,
-          label: sub.name || `${parentCat.name} - ${sub.name}`,
-          category_type: existing?.category_type || autoDetectType(sub.id),
-          language: existing?.language || [],
-          resolution: existing?.resolution || [],
-          platform: null,
-        })
-      } else {
-        selectedCategories.value = selectedCategories.value.filter(
-          (c) => c.newznab_category_id !== sub.id,
-        )
-      }
-    }
-
-    const fetchCaps = async () => {
-      return await fetchIndexerCaps({
-        host: indexerForm.value.host,
-        api_key: indexerForm.value.api_key,
-        ssl: indexerForm.value.ssl,
-        verify_ssl: indexerForm.value.verify_ssl,
-        plugin_type: indexerForm.value.type,
-      })
-    }
-
-    const testConnection = async () => {
-      const isValid = await stepOneForm.value.validate()
-      if (!isValid) return
-
-      if (connectionResult.value && connectionResult.value.connected) {
-        step.value = 2
-        return
-      }
-
-      testingConnection.value = true
-      connectionResult.value = null
-      try {
-        const data = await fetchCaps()
-        connectionResult.value = data
-        if (data.connected) {
-          availableCategories.value = data.categories || []
-          if (isEditMode.value) syncSavedToSelected()
-          setTimeout(() => {
-            step.value = 2
-          }, 800)
-        }
-      } catch (err) {
-        logger.warn('Indexer connection test failed', err)
-        connectionResult.value = {
-          connected: false,
-          error: err.response?.data?.detail || err.message,
-        }
-      } finally {
-        testingConnection.value = false
-      }
-    }
-
-    const loadIndexer = async () => {
-      try {
-        const indexerGuid = guid.value
-        const indexer = await getIndexer(indexerGuid)
-
-        // api_key is never returned from the server; only the "configured" flag.
-        apiKeyConfigured.value = !!indexer.api_key_configured
-        indexerForm.value = {
-          label: indexer.label || '',
-          host: indexer.host || '',
-          api_key: '',
-          type: indexer.type || 'newznab',
-          ssl: indexer.ssl || false,
-          verify_ssl: indexer.verify_ssl !== false,
-          enabled: indexer.enabled !== false,
-          rss_enabled: !!indexer.rss_enabled,
-          priority: indexer.priority ?? 25,
-        }
-        lastRssSyncAt.value = indexer.last_rss_sync_at || null
-
-        savedCategories.value = (indexer.categories || []).map((c) => ({ ...c }))
-      } catch (e) {
-        // Indexer not found or fetch failed; navigate back to list
-        logger.error('Failed to load indexer for editing, redirecting', e)
-        leave()
-      } finally {
-        loading.value = false
-      }
-    }
-
-    const buildCategoriesPayload = (categories) =>
-      categories.map((c) => ({
-        label: c.label,
-        category_type: c.category_type,
-        newznab_category_id: c.newznab_category_id,
-        language: c.language || null,
-        resolution: c.resolution || null,
-        platform: c.platform || null,
-      }))
-
-    const saveIndexer = async () => {
-      try {
-        saving.value = true
-
-        // Edit mode: keep previously saved categories when admin didn't (re)load caps.
-        const categoriesToSave =
-          isEditMode.value && availableCategories.value.length === 0
-            ? savedCategories.value
-            : selectedCategories.value
-
-        const payload = {
-          label: indexerForm.value.label,
-          host: indexerForm.value.host,
-          type: indexerForm.value.type,
-          ssl: indexerForm.value.ssl,
-          verify_ssl: indexerForm.value.verify_ssl,
-          enabled: indexerForm.value.enabled,
-          rss_enabled: indexerForm.value.rss_enabled,
-          priority: indexerForm.value.priority,
-          categories: buildCategoriesPayload(categoriesToSave),
-        }
-
-        if (isEditMode.value) {
-          // Only send api_key when admin actually typed something; backend
-          // treats empty/omitted as "keep the existing secret".
-          if (indexerForm.value.api_key && indexerForm.value.api_key.length > 0) {
-            payload.api_key = indexerForm.value.api_key
-          }
-          await updateIndexer(guid.value, payload)
-        } else {
-          payload.api_key = indexerForm.value.api_key
-          await createIndexer(payload)
-        }
-
-        leave()
-      } catch (err) {
-        logger.error('Failed to save indexer', err.response?.status)
-        const detail = err?.response?.data?.detail || t(`${tKey.value}.saveError`)
-        $q.notify({ type: 'negative', message: detail })
-      } finally {
-        saving.value = false
-      }
-    }
-
-    onMounted(() => {
-      if (isEditMode.value) {
-        loadIndexer()
-      }
-    })
-
-    return {
-      QPage,
-      leave,
-      isEditMode,
-      tKey,
-      nameRuleKey,
-      hostRuleKey,
-      step,
-      loading,
-      saving,
-      testingConnection,
-      showApiKey,
-      connectionResult,
-      availableCategories,
-      selectedCategories,
-      savedCategories,
-      effectiveCategoryCount,
-      apiKeyConfigured,
-      apiKeyHint,
-      apiKeyRules,
-      indexerForm,
-      lastRssSyncAt,
-      indexerTypes,
-      categoryTypes,
-      languageOptions,
-      resolutionOptions,
-      stepOneForm,
-      isSelected,
-      getSelectedCategory,
-      toggleCategory,
-      testConnection,
-      saveIndexer,
-    }
+const props = defineProps({ embedded: Boolean, indexerId: String })
+const emit = defineEmits(['close'])
+const router = useRouter()
+const route = useRoute()
+const { t, locale } = useI18n()
+const formatTime = settingsDateFormatter({ locale, t })
+const $q = useQuasar()
+const guid = computed(() => (props.embedded ? props.indexerId : route.params.guid))
+const isEditMode = computed(() => !!guid.value)
+const leave = () => (props.embedded ? emit('close') : router.push('/admin/indexers'))
+const tKey = computed(() => (isEditMode.value ? 'editIndexer' : 'createIndexer'))
+const switches = [
+  { key: 'ssl', label: 'useSSL' },
+  { key: 'verify_ssl', label: 'verifySSL' },
+  { key: 'enabled', label: 'enabled' },
+  { key: 'rss_enabled', label: 'rssEnabled' },
+]
+const step = ref(1)
+const steps = ref(null)
+watch(
+  step,
+  () => {
+    steps.value?.focus({ preventScroll: true })
+    steps.value?.scrollIntoView?.({ block: 'start' })
   },
-}
-</script>
+  { flush: 'post' },
+)
+const loading = ref(isEditMode.value)
+const saving = ref(false)
+const testingConnection = ref(false)
+const showApiKey = ref(false)
+const connectionResult = ref(null)
+const groups = ref([])
+const selectedCategories = computed(() =>
+  groups.value.flatMap((group) =>
+    group.items.filter((item) => item.selected).map((item) => item.model),
+  ),
+)
+const availableCount = computed(() =>
+  groups.value.reduce((n, group) => (group.key === 'saved' ? n : n + group.items.length), 0),
+)
+const stepOneForm = ref(null)
+// Edit-mode signal from backend: there is already an api_key on file,
+// form starts empty and only replaces it when admin types something.
+const apiKeyConfigured = ref(false)
 
-<style scoped>
-.category-row {
-  transition: background 0.15s;
+const indexerForm = ref({
+  label: '',
+  host: '',
+  api_key: '',
+  type: 'newznab',
+  ssl: false,
+  verify_ssl: true,
+  enabled: true,
+  rss_enabled: false,
+  priority: 25,
+})
+const lastRssSyncAt = ref(null)
+const supportsRss = ref(true)
+
+const indexerTypes = computed(() => [
+  { label: t('editIndexer.newznab'), value: 'newznab' },
+  { label: t('editIndexer.torznab'), value: 'torznab' },
+])
+const categoryTypes = computed(() =>
+  Object.entries(indexerMediaTypes).map(([value, label]) => ({ value, label: t(label) })),
+)
+
+const languageOptions = computed(() => [
+  { label: t(`${tKey.value}.german`), value: 'de' },
+  { label: t(`${tKey.value}.english`), value: 'en' },
+  { label: t(`${tKey.value}.french`), value: 'fr' },
+  { label: t(`${tKey.value}.spanish`), value: 'es' },
+  { label: t(`${tKey.value}.italian`), value: 'it' },
+  { label: t(`${tKey.value}.portuguese`), value: 'pt' },
+  { label: t(`${tKey.value}.russian`), value: 'ru' },
+  { label: t(`${tKey.value}.japanese`), value: 'ja' },
+  { label: t(`${tKey.value}.korean`), value: 'ko' },
+  { label: t(`${tKey.value}.chinese`), value: 'zh' },
+])
+
+const resolutionOptions = [
+  { label: 'SD (480p)', value: '480p' },
+  { label: 'HD (720p)', value: '720p' },
+  { label: 'Full HD (1080p)', value: '1080p' },
+  { label: '4K (2160p)', value: '2160p' },
+]
+
+const apiKeyHint = computed(() => {
+  if (!isEditMode.value) return undefined
+  return apiKeyConfigured.value ? t('editIndexer.apiKeyKeepHint') : t('editIndexer.apiKeyRequired')
+})
+
+const apiKeyRules = computed(() =>
+  isEditMode.value
+    ? [
+        (val) =>
+          apiKeyConfigured.value || (val && val.length > 0) || t('editIndexer.apiKeyRequired'),
+      ]
+    : [(val) => (val && val.length > 0) || t('createIndexer.apiKey')],
+)
+
+const busy = computed(() => saving.value || testingConnection.value)
+watch(
+  () => [
+    indexerForm.value.host,
+    indexerForm.value.api_key,
+    indexerForm.value.type,
+    indexerForm.value.ssl,
+    indexerForm.value.verify_ssl,
+  ],
+  () => {
+    if (connectionResult.value?.connected)
+      groups.value = indexerCategoryGroups([], selectedCategories.value)
+    connectionResult.value = null
+  },
+)
+async function skipTest() {
+  if (!busy.value && (await stepOneForm.value.validate())) step.value = 2
 }
-.category-row.selected {
-  border-left: 3px solid var(--q-primary);
-  border-radius: 4px;
+async function testConnection() {
+  if (busy.value) return
+  if (connectionResult.value?.connected) {
+    step.value = 2
+    return
+  }
+  testingConnection.value = true
+  try {
+    const { host, api_key, ssl, verify_ssl, type } = indexerForm.value
+    const data = await fetchIndexerCaps({ host, api_key, ssl, verify_ssl, plugin_type: type })
+    connectionResult.value = data
+    if (data.connected) {
+      groups.value = indexerCategoryGroups(data.categories || [], selectedCategories.value)
+      step.value = 2
+    }
+  } catch {
+    connectionResult.value = { connected: false }
+  } finally {
+    testingConnection.value = false
+  }
+}
+const loadIndexer = async () => {
+  try {
+    const indexerGuid = guid.value
+    const indexer = await getIndexer(indexerGuid)
+
+    // api_key is never returned from the server; only the "configured" flag.
+    apiKeyConfigured.value = !!indexer.api_key_configured
+    indexerForm.value = {
+      label: indexer.label || '',
+      host: indexer.host || '',
+      api_key: '',
+      type: indexer.type || 'newznab',
+      ssl: indexer.ssl || false,
+      verify_ssl: indexer.verify_ssl !== false,
+      enabled: indexer.enabled !== false,
+      rss_enabled: !!indexer.rss_enabled,
+      priority: indexer.priority ?? 25,
+    }
+    lastRssSyncAt.value = indexer.last_rss_sync_at || null
+    supportsRss.value = indexer.supports_rss !== false
+
+    groups.value = indexerCategoryGroups([], indexer.categories || [])
+  } catch (e) {
+    // Indexer not found or fetch failed; navigate back to list
+    logger.error('Failed to load indexer', e.response?.status)
+    $q.notify({ type: 'negative', message: t('editIndexer.loadError') })
+    leave()
+  } finally {
+    loading.value = false
+  }
+}
+
+const buildCategoriesPayload = (categories) =>
+  categories.map((c) => ({
+    label: c.label,
+    category_type: c.category_type,
+    newznab_category_id: c.newznab_category_id,
+    language: c.language || null,
+    resolution: c.resolution || null,
+    platform: c.platform || null,
+  }))
+
+const saveIndexer = async () => {
+  if (busy.value) return
+  try {
+    saving.value = true
+
+    const payload = {
+      label: indexerForm.value.label,
+      host: indexerForm.value.host,
+      type: indexerForm.value.type,
+      ssl: indexerForm.value.ssl,
+      verify_ssl: indexerForm.value.verify_ssl,
+      enabled: indexerForm.value.enabled,
+      rss_enabled: indexerForm.value.rss_enabled,
+      priority: indexerForm.value.priority,
+      categories: buildCategoriesPayload(selectedCategories.value),
+    }
+
+    if (isEditMode.value) {
+      // Only send api_key when admin actually typed something; backend
+      // treats empty/omitted as "keep the existing secret".
+      if (indexerForm.value.api_key && indexerForm.value.api_key.length > 0) {
+        payload.api_key = indexerForm.value.api_key
+      }
+      await updateIndexer(guid.value, payload)
+    } else {
+      payload.api_key = indexerForm.value.api_key
+      await createIndexer(payload)
+    }
+
+    leave()
+  } catch (err) {
+    logger.error('Failed to save indexer', err.response?.status)
+    $q.notify({ type: 'negative', message: t(tKey.value + '.saveError') })
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(() => {
+  if (isEditMode.value) loadIndexer()
+})
+</script>
+<style scoped lang="scss">
+.indexer-panel {
+  margin-inline: auto;
+  max-width: 860px;
+  --pad: clamp(14px, 3vw, 24px);
+  --line: #ffffff16;
+  --surface: var(--admin-panel, #101010);
+  container: editor / inline-size;
+  background: var(--surface);
+}
+.steps {
+  scroll-margin-top: calc(68px + env(safe-area-inset-top, 0px));
+  outline: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 16px var(--pad);
+  font-size: 14px;
+  color: #a7acb6;
+  li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  span {
+    display: grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #ffffff12;
+    font-size: 12px;
+  }
+  [aria-current] {
+    color: #fff;
+    font-weight: 600;
+    span {
+      background: #7abaff;
+      color: #101419;
+    }
+  }
+}
+.connection-fields,
+.category-picker {
+  padding: var(--pad);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.indexer-panel :deep(.q-field__control) {
+  border-radius: 9px;
+}
+.indexer-panel :deep(.q-field) {
+  min-width: 0;
+}
+.indexer-panel :deep(.q-field__bottom) {
+  padding: 6px 0 0;
+}
+.switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(226px, 100%), 1fr));
+  padding: 6px 8px;
+  gap: 2px 6px;
+  background: #ffffff06;
+  border-radius: 12px;
+}
+.priority {
+  max-width: 180px;
+}
+.category-picker h3 {
+  margin: 0 0 8px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.category-row {
+  background: #ffffff06;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+  & + .category-row {
+    margin-top: 7px;
+  }
+  &.selected {
+    border-color: #67b0ff55;
+  }
+}
+.category-name {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  overflow-wrap: anywhere;
+  .q-checkbox {
+    margin-left: -8px;
+  }
+  .category-id {
+    margin-left: auto;
+    font-size: 12px;
+    color: #a7acb6;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.category-fields {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(194px, 100%), 1fr));
+  padding: 10px 0 8px;
+}
+.form-actions {
+  display: flex;
+  gap: 8px;
+  background: var(--surface);
+  padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  .q-btn {
+    margin: 0;
+    border-radius: 9px;
+    min-height: 40px;
+  }
+}
+@media (min-height: 540px) {
+  .category-row :deep([tabindex]) {
+    scroll-margin-bottom: calc(132px + env(safe-area-inset-bottom, 0px));
+  }
+  .category-picker + .form-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    border-radius: 0 0 15px 15px;
+  }
+}
+.selection-count {
+  margin-left: auto;
+  font-size: 13px;
+  color: #bbc4ce;
+}
+@container editor (max-width:460px) {
+  .steps {
+    gap: 12px;
+    font-size: 13px;
+    li {
+      gap: 5px;
+    }
+  }
+  .form-actions .q-btn:first-child {
+    width: 100%;
+  }
+  .form-actions .q-btn:not(:first-child) {
+    flex-grow: 1;
+  }
+  .selection-count {
+    margin: 0 auto;
+  }
+}
+@container editor (max-width:295px) {
+  .steps {
+    font-size: 12px;
+    gap: 9px;
+  }
+  .steps span {
+    display: none;
+  }
 }
 </style>

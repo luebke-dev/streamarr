@@ -1,204 +1,122 @@
 <template>
-  <component
-    :is="embedded ? 'section' : QPage"
+  <AdminServiceList
     class="downloaders"
-    :class="{ 'admin-config': !embedded }"
+    :embedded="embedded"
+    :title="t('adminDownloaders.title')"
+    :rows="rows"
+    :loading="loading"
+    :disable-add="configError || loading"
+    :error="
+      configError
+        ? t('adminDownloaders.loadError')
+        : discoveryError
+          ? t('adminDownloaders.discoveryError')
+          : ''
+    "
+    :sort-label="t('adminDownloaders.sort')"
+    :sort-fields="sortFields"
+    :add-label="t('adminDownloaders.addDownloader')"
+    :no-results="t('adminDownloaders.noResults')"
+    :empty-label="t('adminDownloaders.empty')"
+    @add="editor.open()"
   >
-    <div v-if="embedded" class="row items-center q-mb-md q-gutter-sm">
-      <h3 class="text-h6 q-my-none col">{{ t('adminDownloaders.title') }}</h3>
-      <q-btn
-        round
-        flat
-        icon="mdi-plus"
-        :aria-label="t('adminDownloaders.addDownloader')"
-        :disable="configError || loading"
-        @click="editor.open()"
-      />
-    </div>
-    <AdminAddButton
-      v-else
-      :label="t('adminDownloaders.addDownloader')"
-      :disable="configError || loading"
-      @click="editor.open()"
-    />
-
-    <q-banner
-      v-if="configError || discoveryError"
-      rounded
-      role="alert"
-      class="bg-grey-10 text-warning q-mb-md"
-    >
-      {{ t(configError ? 'adminDownloaders.loadError' : 'adminDownloaders.discoveryError') }}
-    </q-banner>
-
-    <section :aria-label="t('adminDownloaders.title')" :aria-busy="loading">
-      <div v-if="inventory.length > 3 || filter" class="tools">
-        <q-input v-model="filter" :label="t('common.search')" outlined dark dense clearable>
-          <template #prepend><q-icon name="mdi-magnify" size="20px" /></template>
-        </q-input>
-        <q-btn flat round icon="mdi-sort" :aria-label="t('adminDownloaders.sort')">
-          <q-menu dark auto-close>
-            <q-list>
-              <q-item
-                v-for="field in sortFields"
-                :key="field.key"
-                clickable
-                :active="field.key === sortBy"
-                @click="sort(field.key)"
-              >
-                <q-item-section>{{ t('adminDownloaders.columns.' + field.label) }}</q-item-section>
-                <q-item-section side v-if="field.key === sortBy">
-                  <q-icon :name="descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" />
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </q-menu>
-        </q-btn>
-      </div>
-
-      <q-skeleton v-if="loading && !inventory.length" dark height="78px" class="q-ma-md" />
-      <p v-else-if="filter && !matches.size" role="status" class="text-grey-5 q-pa-md q-ma-none">
-        {{ t('adminDownloaders.noResults') }}
-      </p>
-      <q-list dark class="clients">
-        <div
-          v-for="row in rows"
-          :key="row.key"
-          v-show="matches.has(row.key)"
-          class="service-entry admin-card"
-          role="listitem"
-        >
-          <q-item class="service" tag="div" role="group">
-            <q-item-section avatar>
-              <q-icon :name="iconFor(row)" size="21px" class="service-icon" />
-            </q-item-section>
-            <q-item-section>
-              <q-item-label class="service-name">
-                <span class="name" :title="row.label">{{ row.label }}</span>
-                <span
-                  v-if="row.connected"
-                  class="vpn-status connected"
-                  role="img"
-                  :aria-label="vpnLabel(row.monitor)"
-                  :title="vpnLabel(row.monitor)"
-                >
-                  <q-icon name="mdi-shield-check" size="18px" />
-                </span>
-              </q-item-label>
-              <q-item-label
-                v-if="row.message || (row.monitor && !row.connected)"
-                caption
-                class="status"
-              >
-                <span v-if="row.message" class="service-state">
-                  <span
-                    class="status-dot"
-                    :class="{
-                      warning: row.service && (!row.service.detected || !row.service.ready),
-                    }"
-                  />
-                  {{ row.message }}
-                </span>
-                <span
-                  v-if="row.monitor && !row.connected"
-                  class="vpn-status"
-                  :class="{ waiting: !row.monitor.status || row.monitor.status.enabled }"
-                >
-                  <q-icon name="mdi-shield-outline" size="14px" />
-                  {{ vpnLabel(row.monitor) }}
-                </span>
-              </q-item-label>
-              <q-item-label v-if="!row.service" caption class="endpoint" :title="row.host">{{
-                row.host?.replace(/^https?:\/\//i, '')
-              }}</q-item-label>
-            </q-item-section>
-            <q-item-section side v-if="row.entry">
-              <q-btn
-                v-if="embedded"
-                round
-                flat
-                icon="mdi-pencil-outline"
-                :aria-label="t('common.edit') + ' ' + row.entry.label"
-                @click="edit(row)"
+    <template #default="{ row }">
+      <AdminServiceCard
+        :label="row.label"
+        :icon="iconFor(row)"
+        :editable="!!row.entry"
+        :embedded="embedded"
+        :host="row.entry?.host"
+        :info="row.entry ? connectionInfo(row.entry) : ''"
+        @edit="edit(row)"
+        @remove="confirmDelete(row.entry)"
+      >
+        <template #badge>
+          <span
+            v-if="row.connected"
+            class="vpn-status connected"
+            role="img"
+            :aria-label="vpnLabel(row.monitor)"
+            :title="vpnLabel(row.monitor)"
+          >
+            <q-icon name="mdi-shield-check" size="18px" />
+          </span>
+        </template>
+        <template #caption>
+          <q-item-label
+            v-if="row.message || (row.monitor && !row.connected)"
+            caption
+            class="status"
+          >
+            <span v-if="row.message" class="service-state">
+              <span
+                class="status-dot"
+                :class="{
+                  warning: row.service && (!row.service.detected || !row.service.ready),
+                }"
               />
-              <q-btn
-                v-else
-                flat
-                round
-                icon="mdi-dots-vertical"
-                :aria-label="t('common.actions') + ' ' + row.entry.label"
-              >
-                <q-menu dark auto-close class="downloader-menu">
-                  <q-list>
-                    <q-item>
-                      <q-item-section>
-                        <q-item-label class="name">{{ row.entry.label }}</q-item-label>
-                        <q-item-label caption>{{ row.entry.host }}</q-item-label>
-                        <q-item-label caption>{{ connectionInfo(row.entry) }}</q-item-label>
-                      </q-item-section>
-                    </q-item>
-                    <q-separator dark />
-                    <q-item clickable @click="edit(row)">
-                      <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
-                      <q-item-section>{{ t('common.edit') }}</q-item-section>
-                    </q-item>
-                    <q-item clickable class="text-red-4" @click="confirmDelete(row.entry)">
-                      <q-item-section avatar
-                        ><q-icon name="mdi-trash-can-outline"
-                      /></q-item-section>
-                      <q-item-section>{{ t('common.delete') }}</q-item-section>
-                    </q-item>
-                  </q-list>
-                </q-menu>
-              </q-btn>
-            </q-item-section>
-            <q-item-section
-              v-else-if="row.service?.detected && !configError && !discoveryError"
-              side
+              {{ row.message }}
+            </span>
+            <span
+              v-if="row.monitor && !row.connected"
+              class="vpn-status"
+              :class="{ waiting: !row.monitor.status || row.monitor.status.enabled }"
             >
-              <q-btn
-                v-if="row.service.ready"
-                flat
-                no-caps
-                class="adopt"
-                :disable="loading"
-                :label="t('setupGuide.adopt')"
-                @click="edit(row)"
-              />
-              <q-btn
-                v-else-if="row.tunnel"
-                round
-                flat
-                icon="mdi-pencil-outline"
-                :aria-label="t('common.edit') + ' ' + row.label"
-                @click="edit(row)"
-              />
-            </q-item-section>
-          </q-item>
-          <DownloaderActivity
-            v-if="row.monitor"
-            :monitor="row.monitor"
-            :entry="embedded ? null : row.entry"
-            :torrent="row.type === 'torrent_downloader'"
-          />
-        </div>
-      </q-list>
-    </section>
-    <DownloaderDialog ref="editor" @saved="refreshServices" />
-    <ConfirmDeleteDialog
-      v-if="!embedded"
-      v-model="showDeleteDialog"
-      :message="t('adminDownloaders.confirmDelete')"
-      :loading="deleting"
-      @confirm="performDelete"
-    />
-  </component>
+              <q-icon name="mdi-shield-outline" size="14px" />
+              {{ vpnLabel(row.monitor) }}
+            </span>
+          </q-item-label>
+          <q-item-label v-if="!row.service" caption class="endpoint" :title="row.host">{{
+            row.host?.replace(/^https?:\/\//i, '')
+          }}</q-item-label>
+        </template>
+        <template v-if="!row.entry" #actions>
+          <q-item-section v-if="row.service?.detected && !configError && !discoveryError" side>
+            <q-btn
+              v-if="row.service.ready"
+              flat
+              no-caps
+              class="adopt"
+              :disable="loading"
+              :label="t('setupGuide.adopt')"
+              @click="edit(row)"
+            />
+            <q-btn
+              v-if="row.tunnel"
+              round
+              flat
+              icon="mdi-pencil-outline"
+              :aria-label="t('common.edit') + ' ' + row.label"
+              @click="edit(row)"
+            />
+          </q-item-section>
+        </template>
+        <DownloaderActivity
+          v-if="row.monitor"
+          :monitor="row.monitor"
+          :entry="embedded ? null : row.entry"
+          :torrent="row.type === 'torrent_downloader'"
+        />
+      </AdminServiceCard>
+    </template>
+    <template #dialogs>
+      <DownloaderDialog ref="editor" @saved="refreshServices" />
+      <ConfirmDeleteDialog
+        v-if="!embedded"
+        v-model="showDeleteDialog"
+        :message="t('adminDownloaders.confirmDelete')"
+        :loading="deleting"
+        @confirm="performDelete"
+      />
+    </template>
+  </AdminServiceList>
 </template>
 <script setup>
 import { ref, computed } from 'vue'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
-import AdminAddButton from 'src/components/admin/AdminAddButton.vue'
-import { QPage, useQuasar } from 'quasar'
+import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
+import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import {
   listDownloaders,
@@ -209,8 +127,7 @@ import { useDownloaderStatus } from 'src/composables/useDownloaderStatus'
 import DownloaderActivity from 'src/components/admin/DownloaderActivity.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import { useAdminDelete, useAdminNameFilter } from 'src/composables/useAdminCrudList'
-import { sortClientRows } from 'src/composables/useCachedClientPagination'
+import { useAdminDelete } from 'src/composables/useAdminCrudList'
 
 defineProps({ embedded: Boolean })
 const { t, locale } = useI18n()
@@ -221,11 +138,10 @@ const configured = ref([])
 const loading = ref(false)
 const configError = ref(false)
 const discoveryError = ref(false)
-const sortBy = ref(null)
-const descending = ref(true)
 const sortFields = ['label', 'host', 'type', 'ssl', 'verify_ssl', 'created_at'].map((key) => ({
   key,
-  label: { verify_ssl: 'verifySSL', created_at: 'created' }[key] || key,
+  label:
+    'adminDownloaders.columns.' + ({ verify_ssl: 'verifySSL', created_at: 'created' }[key] || key),
 }))
 
 // Match one configured client per discovered endpoint before filtering. Another
@@ -265,10 +181,11 @@ const inventory = computed(() => {
 })
 const monitors = useDownloaderStatus(inventory)
 const rows = computed(() =>
-  sortClientRows(inventory.value, sortBy.value, descending.value).map((row) => {
+  inventory.value.map((row) => {
     const monitor = monitors.value.get(row.key)
     return {
       ...row,
+      searchTerms: row.service?.label,
       monitor,
       tunnel: row.service && monitor,
       connected: Boolean(monitor?.status?.enabled && monitor.status.state === 'connected'),
@@ -276,10 +193,6 @@ const rows = computed(() =>
     }
   }),
 )
-const { filter, filteredRows } = useAdminNameFilter(rows, (row) =>
-  [row.label, row.service?.label, row.host, row.type].join(' '),
-)
-const matches = computed(() => new Set(filteredRows.value.map((row) => row.key)))
 const { showDeleteDialog, deleting, confirmDelete, performDelete } = useAdminDelete({
   deleteItem: (entry) => deleteDownloader(entry.guid),
   errorContext: 'downloaders',
@@ -289,10 +202,6 @@ const { showDeleteDialog, deleting, confirmDelete, performDelete } = useAdminDel
 
 function edit(row) {
   editor.value.open(row.entry ?? row.service, row.tunnel)
-}
-function sort(key) {
-  descending.value = key === sortBy.value ? !descending.value : key === 'created_at'
-  sortBy.value = key
 }
 function iconFor(row) {
   if (row.type === 'usenet_downloader') return 'mdi-server-network'
@@ -332,7 +241,6 @@ async function refreshServices(quiet = false) {
   services.value =
     discovery.value ?? services.value.map((s) => ({ ...s, detected: false, ready: false }))
   configured.value = clients.value ?? (quiet === true ? configured.value : [])
-  if (inventory.value.length <= 3) filter.value = ''
   loading.value = false
 }
 useAdminRefresh(() => refreshServices(inventory.value.length > 0), 30000, {
@@ -341,74 +249,12 @@ useAdminRefresh(() => refreshServices(inventory.value.length > 0), 30000, {
 })
 </script>
 <style scoped lang="scss">
-.downloaders {
-  --inset: clamp(14px, 3vw, 22px);
-  :deep(.q-btn:not(.q-btn--round)) {
-    border-radius: 9px;
-  }
-}
-.tools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.clients {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.service-entry {
-  background: var(--admin-panel, #101010);
-  container: services / inline-size;
-  min-width: 0;
-  border-radius: 15px;
-}
-.tools {
-  margin-bottom: 16px;
-  .q-field {
-    flex: 1;
-    min-width: 0;
-    max-width: 540px;
-  }
-  :deep(.q-field__control) {
-    border-radius: 9px;
-  }
-}
-.service {
-  padding: 14px var(--inset);
-  min-height: 74px;
-  .q-item__section--avatar {
-    padding: 0;
-    min-width: 50px;
-  }
-  .q-item__section--side:last-child {
-    padding-left: 8px;
-  }
-  .service-name {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-  }
-  .name {
-    font-weight: 550;
-  }
-  .name,
-  .endpoint {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .q-item__label {
-    overflow-wrap: anywhere;
-  }
-  .service-icon {
-    width: 38px;
-    height: 38px;
-    background: #77aeff18;
-    color: #a3caff;
-    border-radius: 11px;
-  }
+.endpoint {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .status,
 .endpoint {
@@ -467,32 +313,13 @@ useAdminRefresh(() => refreshServices(inventory.value.length > 0), 30000, {
   padding-inline: 12px;
   min-height: 40px;
 }
-.downloader-menu {
-  max-width: min(360px, 92vw);
-  overflow-wrap: anywhere;
-  .q-item__section--avatar {
-    min-width: 36px;
-  }
-}
 @container services (max-width: 360px) {
-  .service {
-    .q-item__section--avatar {
-      min-width: 40px;
-    }
-    .service-icon {
-      width: 31px;
-      height: 31px;
-    }
-    .name,
-    .adopt {
-      font-size: 13px;
-    }
-    .adopt {
-      padding-inline: 7px;
-    }
-    .status {
-      font-size: 12px;
-    }
+  .adopt {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .status {
+    font-size: 12px;
   }
 }
 </style>

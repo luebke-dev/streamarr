@@ -3770,6 +3770,7 @@ export default {
 
   // Admin Downloaders Page
   adminDownloaders: {
+    empty: 'Noch keine Downloader vorhanden.',
     activity: {
       connections: 'Aktive Verbindungen',
       peers: 'Verbundene Peers',
@@ -3885,10 +3886,21 @@ export default {
 
   adminIndexers: {
     title: 'Indexer',
-    subtitle: 'Indexer verwalten und konfigurieren',
+    empty: 'Noch keine Indexer vorhanden.',
+    sort: 'Indexer sortieren',
+    noResults: 'Kein Indexer passt zur Suche.',
+    savedCategories: 'Gespeicherte Kategorien',
+    showKey: 'API-Key anzeigen',
+    hideKey: 'API-Key ausblenden',
+    invalidPriority: 'Gib eine ganze Zahl ein.',
+    selected: '{count} ausgewählt',
+    rss: 'RSS',
+    rssOn: 'An',
+    rssOff: 'Aus',
+    lastRssPoll: 'Letzte RSS-Abfrage',
     addIndexer: 'Indexer hinzufügen',
     editIndexer: 'Indexer bearbeiten',
-    deleteConfirm: 'Möchten Sie diesen Indexer wirklich löschen?',
+    deleteConfirm: 'Indexer „{name}“ wirklich löschen?',
 
     // Column headers
     columnLabel: 'Bezeichnung',

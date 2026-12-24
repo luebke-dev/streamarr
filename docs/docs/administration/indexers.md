@@ -13,9 +13,17 @@ Indexers are the search services Streamarr queries to find **releases** — down
 | **Newznab** | Usenet indexer API | NZB indexers |
 | **Torznab** | Newznab-compatible API for torrents | Jackett, Prowlarr, native Torznab trackers |
 
+## Reading the overview
+
+Open **Administration → Indexers**. Each card shows the protocol, host, priority, number of selected categories, media types and RSS setting. A green check means the indexer is enabled. Use **Test Connection** in the editor to check reachability.
+
+The cards appear in priority order, lowest number first. With four or more indexers, you can sort the list or search by name, protocol, host, media type or category.
+
+While the page is visible, it reads the current configuration from Streamarr every 30 seconds. Refreshing the list does not contact the providers. **Last RSS poll** shows when Streamarr last attempted a poll. A dash in the RSS field means the indexer has no RSS support.
+
 ## Adding an indexer
 
-Open **Administration → Indexers** and choose **+** at the bottom right. A two-step wizard opens.
+Choose **+** at the bottom right. During initial setup, use **+** next to **Indexers** to open the same two steps without leaving setup.
 
 ### Step 1: Connection
 
@@ -27,14 +35,14 @@ Open **Administration → Indexers** and choose **+** at the bottom right. A two
 | **API Key** | Your personal API key from the indexer |
 | **Use SSL** / **Verify SSL certificate** | Connection security options |
 | **Enabled** | Whether the indexer participates in searches |
-| **RSS sync** | Opt this indexer into the periodic RSS poll (see below) |
+| **RSS sync** | Periodically check the indexer for new releases |
 | **Priority** | Lower numbers are queried first (default `25`) |
 
-Click **Test Connection**. The test contacts the indexer, validates the URL and API key, and fetches its capabilities; on success you see *"Connection successful — N categories found"* and the wizard advances.
+Choose **Test Connection** to request the category list from the provider. The wizard advances when the provider responds successfully. Some providers publish this list without checking the API key, so a successful test alone does not guarantee access to searches or downloads.
 
 ### Step 2: Categories
 
-Select the categories you want to search from the tree the indexer reported. For each selected category you assign:
+Select the categories you want to search. Each selected category has the following settings.
 
 - **Media Type** — Movies, Series, Music, Games, Books, Audiobooks, or Other. Pre-filled from the standard Newznab ID ranges (2000s → Movies, 3000s → Music, 5000s → Series, 6000s → Games, 7000s → Books).
 - **Languages** and **Resolutions** (optional) — hints describing what this category contains.
@@ -44,11 +52,13 @@ Select the categories you want to search from the tree the indexer reported. For
 
 ## Editing an indexer
 
-**Edit** on the indexer list reopens the wizard. Notes:
+Open the **⋮** menu on the card and choose **Edit**. During initial setup, use the pencil button.
 
-- The API key is never sent back to the browser — leave the field empty to keep the existing key.
-- **Continue without test** skips the connection test; **Reload categories** re-fetches the capability tree while keeping your saved category assignments.
-- The last RSS sync time is shown on the connection step.
+- Leave **API Key** empty to keep the saved key. Streamarr never sends that key back to the browser.
+- Choose **Continue without test** to edit the saved mappings without contacting the provider. For a fresh category list, choose **Test Connection**. If the provider requires authentication for this request, enter the key again.
+- **Saved categories** includes mappings the provider no longer lists. You can uncheck a category and select it again before saving to restore its settings.
+
+To remove an indexer, choose **⋮ → Delete** on its card and confirm the name in the dialog.
 
 ## How a search works
 

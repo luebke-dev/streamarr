@@ -24,16 +24,7 @@
     <p v-if="monitor.error" class="text-warning queue-error" role="alert">
       {{ label(monitor.error) }}
     </p>
-    <dl class="job-stats">
-      <div
-        v-for="name in metrics"
-        :key="name"
-        :class="{ 'has-errors': name === 'failed' && snapshot.counts[name] > 0 }"
-      >
-        <dt>{{ label(name) }}</dt>
-        <dd>{{ count(snapshot.counts[name]) }}</dd>
-      </div>
-    </dl>
+    <AdminServiceMetrics class="job-stats" :items="metrics" />
     <DownloaderTunnelStats v-if="snapshot.wireguard.enabled" :status="snapshot.wireguard" />
   </div>
   <p v-else-if="!monitor.reading" class="activity-unavailable text-warning" role="status">
@@ -44,6 +35,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AdminServiceMetrics from './AdminServiceMetrics.vue'
 import DownloaderTunnelStats from './DownloaderTunnelStats.vue'
 
 const props = defineProps({
@@ -56,15 +48,22 @@ const snapshot = computed(() => props.monitor.snapshot)
 const action = computed(() => (snapshot.value.paused ? 'resume' : 'pause'))
 const label = (key) => t('adminDownloaders.activity.' + key)
 const count = (n) => n.toLocaleString(locale.value)
-const metrics = computed(() => [
-  'active',
-  'queued',
-  'paused',
-  'completed',
-  'failed',
-  'cancelled',
-  ...(snapshot.value.counts.seeding ? ['seeding'] : []),
-])
+const metrics = computed(() =>
+  [
+    'active',
+    'queued',
+    'paused',
+    'completed',
+    'failed',
+    'cancelled',
+    ...(snapshot.value.counts.seeding ? ['seeding'] : []),
+  ].map((key) => ({
+    key,
+    label: label(key),
+    value: count(snapshot.value.counts[key]),
+    warning: key === 'failed' && snapshot.value.counts.failed > 0,
+  })),
+)
 </script>
 
 <style scoped lang="scss">
@@ -99,35 +98,7 @@ const metrics = computed(() => [
 .queue-error {
   margin: 0 0 12px;
 }
-.job-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 12px;
-  margin: 0;
-  gap: 10px 8px;
-  border-radius: 12px;
-  background: #ffffff08;
-  dt {
-    font-size: 12px;
-    color: #a7acb6;
-    overflow-wrap: anywhere;
-  }
-  dd {
-    font-size: 17px;
-    font-weight: 600;
-    line-height: 1.35;
-    margin: 2px 0 0;
-    font-variant-numeric: tabular-nums;
-  }
-  .has-errors dd {
-    color: #ffa69e;
-  }
-}
 @container services (min-width: 700px) {
-  .job-stats {
-    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
-    padding: 12px 16px;
-  }
   .downloader-activity,
   .activity-unavailable {
     padding-left: calc(var(--inset) + 50px);

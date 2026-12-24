@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import DownloadersPage from 'src/pages/admin/DownloadersPage.vue'
+import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
 import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
@@ -187,6 +188,14 @@ it.each([true, false])(
   },
 )
 
+it('does not offer an edit or delete menu for an unavailable unconfigured client', async () => {
+  svc.discoverInternalDownloaders.mockResolvedValue([{ ...usenet, detected: false, ready: false }])
+  svc.listDownloaders.mockResolvedValue([])
+  const page = await list(false)
+  expect(page.get('.service-entry').find('button').exists()).toBe(false)
+  page.unmount()
+})
+
 it('keeps internal entries stable while sorting and searching other clients', async () => {
   svc.listDownloaders.mockResolvedValue([
     client,
@@ -194,17 +203,17 @@ it('keeps internal entries stable while sorting and searching other clients', as
     { ...remote, host: remote.host + '-2', guid: 'remote2', label: 'Beta' },
   ])
   const page = await list()
-  page.vm.sort('label')
-  expect(page.vm.rows.map((r) => r.label)).toEqual([
-    'Beta',
-    'Other',
-    'Streamarr Torrent',
-    'Streamarr Usenet',
-  ])
-  page.vm.filter = 'BETA'
-  expect([...page.vm.matches]).toEqual(['remote2'])
-  page.vm.filter = 'Streamarr'
-  expect(page.vm.matches.size).toBe(2)
+  const services = page.getComponent(AdminServiceList)
+  services.vm.sort('label')
+  await flushPromises()
+  const labels = () => page.findAll('.service-name .name').map((item) => item.text())
+  expect(labels()).toEqual(['Beta', 'Other', 'Streamarr Torrent', 'Streamarr Usenet'])
+  services.vm.filter = 'BETA'
+  await flushPromises()
+  expect(labels()).toEqual(['Beta'])
+  services.vm.filter = 'Streamarr'
+  await flushPromises()
+  expect(labels()).toEqual(['Streamarr Torrent', 'Streamarr Usenet'])
   expect(page.vm.rows.find((r) => r.service?.profile === 'usenet').entry.guid).toBe('registered')
   page.unmount()
 })
