@@ -108,7 +108,10 @@ impl Mean {
     }
     fn take_ms(&mut self) -> Option<f64> {
         let sample = std::mem::take(self);
-        (sample.count != 0).then(|| sample.sum as f64 / sample.count as f64 / 1e6)
+        if sample.count == 0 {
+            return None;
+        }
+        Some(sample.sum as f64 / sample.count as f64 / 1e6)
     }
 }
 
