@@ -1,8 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminPackages.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminPackages.subtitle') }}</div>
-
+    <AdminAddButton :label="$t('adminPackages.createPackage')" @click="$router.push('/admin/packages/create')" />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md items-center">
@@ -20,15 +18,7 @@
               </template>
             </q-input>
           </div>
-          <div class="col-12 col-md-6 text-right">
-            <q-btn
-              color="primary"
-              icon="mdi-plus"
-              :label="$t('adminPackages.createPackage')"
-              @click="$router.push('/admin/packages/create')"
-            />
           </div>
-        </div>
 
         <q-banner v-if="!stripeConfigured" class="bg-warning text-dark q-mb-md" rounded>
           <template v-slot:avatar><q-icon name="mdi-alert" /></template>
@@ -134,14 +124,7 @@
               {{ $t('adminPackages.pluginRuntimeSubtitle') }}
             </div>
           </div>
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-refresh"
-            :loading="pluginLoading"
-            @click="loadPluginMetadata"
-          />
+
         </div>
 
         <q-banner
@@ -316,6 +299,8 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -474,7 +459,7 @@ async function loadPackages() {
 }
 
 async function loadPluginMetadata() {
-  pluginLoading.value = true
+  pluginLoading.value = !pluginRuntime.value
   try {
     const [runtimeRes, repositoriesRes, installedRes, validationRes] = await Promise.all([
       getPluginRuntimePolicy(),
@@ -536,4 +521,5 @@ onMounted(() => {
   loadPackages()
   loadPluginMetadata()
 })
+useAdminRefresh(loadPluginMetadata, 60000, {enabled: () => !pluginLoading.value})
 </script>

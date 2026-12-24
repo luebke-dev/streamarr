@@ -1,15 +1,9 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="row items-center justify-between q-mb-md">
-      <div class="text-h4">{{ $t('adminUsers.title') }}</div>
-      <q-btn
-        color="primary"
-        icon="mdi-plus"
-        :label="$t('adminUsers.addUser')"
-        no-caps
-        @click="$router.push('/admin/users/create')"
-      />
-    </div>
+    <AdminAddButton
+      :label="$t('adminUsers.addUser')"
+      @click="$router.push('/admin/users/create')"
+    />
 
     <q-card flat bordered>
       <q-card-section>
@@ -130,6 +124,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'

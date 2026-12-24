@@ -9,13 +9,6 @@
           @click="$router.push('/admin/page-layouts')"
           class="q-mb-sm"
         />
-        <h4 class="q-my-none">
-          {{
-            isCreateMode
-              ? $t('pageLayouts.create', 'Create Layout')
-              : $t('pageLayouts.edit', 'Edit Layout')
-          }}
-        </h4>
       </div>
     </div>
 

@@ -1,17 +1,11 @@
 <template>
   <component :is="embedded ? 'div' : QPage" class="q-pa-md">
     <div class="row justify-between items-center q-mb-lg">
-      <div>
+      <div v-if="embedded">
         <h4 class="q-my-none">{{ $t(`${tKey}.title`) }}</h4>
         <p class="text-grey-6 q-mb-none">{{ $t(`${tKey}.subtitle`) }}</p>
       </div>
-      <q-btn
-        flat
-        icon="mdi-arrow-left"
-        :label="$t(`${tKey}.backToIndexers`)"
-        @click="leave()"
-        class="q-ml-md"
-      />
+      <q-btn flat icon="mdi-arrow-left" :label="$t(`${tKey}.backToIndexers`)" @click="leave()" />
     </div>
 
     <q-card :class="embedded ? 'q-pa-sm' : 'q-pa-lg'" style="max-width: 900px" v-if="!loading">
@@ -143,16 +137,6 @@
               <p class="text-body2 text-grey-7 q-mb-none">
                 {{ $t(`${tKey}.categoriesDescription`) }}
               </p>
-              <q-btn
-                v-if="isEditMode"
-                flat
-                dense
-                icon="mdi-refresh"
-                :label="$t(`${tKey}.reloadCategories`)"
-                color="primary"
-                :loading="testingConnection"
-                @click="fetchCapsOnly"
-              />
             </div>
 
             <!-- Category tree from indexer -->
@@ -574,30 +558,6 @@ export default {
       }
     }
 
-    const fetchCapsOnly = async () => {
-      testingConnection.value = true
-      try {
-        const data = await fetchCaps()
-        if (data.connected) {
-          availableCategories.value = data.categories || []
-          syncSavedToSelected()
-        } else {
-          $q.notify({
-            type: 'negative',
-            message: data.error || t(`${tKey.value}.connectionFailed`),
-          })
-        }
-      } catch (err) {
-        logger.error('Failed to reload indexer caps', err)
-        $q.notify({
-          type: 'negative',
-          message: err?.response?.data?.detail || t(`${tKey.value}.connectionFailed`),
-        })
-      } finally {
-        testingConnection.value = false
-      }
-    }
-
     const loadIndexer = async () => {
       try {
         const indexerGuid = guid.value
@@ -719,7 +679,6 @@ export default {
       getSelectedCategory,
       toggleCategory,
       testConnection,
-      fetchCapsOnly,
       saveIndexer,
     }
   },

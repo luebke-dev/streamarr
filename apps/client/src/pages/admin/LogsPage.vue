@@ -1,11 +1,9 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminLogs.title') }}</div>
-
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md items-end">
-          <div class="col-12 col-md-5">
+          <div class="col-7 col-md-9">
             <q-select
               v-model="selectedSession"
               :options="sessionOptions"
@@ -39,7 +37,7 @@
               </template>
             </q-select>
           </div>
-          <div class="col-6 col-md-3">
+          <div class="col-5 col-md-3">
             <q-select
               v-model="tailLines"
               :options="tailOptions"
@@ -50,18 +48,7 @@
               map-options
             />
           </div>
-          <div class="col-6 col-md-4 row q-gutter-sm justify-end">
-            <q-btn
-              color="primary"
-              icon="mdi-refresh"
-              :label="$t('adminLogs.loadLogs')"
-              :loading="logsLoading"
-              :disable="!selectedSession"
-              @click="loadLogs"
-              no-caps
-            />
-            <q-toggle v-model="autoRefresh" :label="$t('adminLogs.autoRefresh')" />
-          </div>
+
         </div>
       </q-card-section>
 
@@ -153,11 +140,11 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
 import { getSessions, getSessionLogs, getActivityLogs } from 'src/services/systemAdminService'
-import { useInterval } from 'src/composables/useInterval'
 
 const { t } = useI18n()
 
@@ -168,7 +155,6 @@ const selectedSession = ref(null)
 const logs = ref('')
 const logsError = ref(null)
 const tailLines = ref(200)
-const autoRefresh = ref(false)
 const logContainer = ref(null)
 const activityLoading = ref(false)
 const activityLogs = ref([])
@@ -180,9 +166,6 @@ const activityFilters = ref({
   max_date: '',
 })
 
-const { start: startAutoRefresh, stop: stopAutoRefresh } = useInterval(() => {
-  if (selectedSession.value) loadLogs()
-}, 3000)
 
 const tailOptions = [
   { value: 50, label: '50' },
@@ -254,22 +237,29 @@ const loadSessions = async () => {
   }
 }
 
+let logRequest = 0
 const loadLogs = async () => {
-  if (!selectedSession.value) return
-  logsLoading.value = true
+  const request = ++logRequest
+  if (!selectedSession.value) {
+    logsLoading.value = false
+    return
+  }
+  logsLoading.value = !logs.value
   logsError.value = null
   try {
     const res = await getSessionLogs(selectedSession.value, { tail_lines: tailLines.value })
+    if (request !== logRequest) return
+    const node = logContainer.value
+    const follow = !node || node.scrollHeight - node.clientHeight - node.scrollTop < 32
     logs.value = res.logs || ''
     await nextTick()
-    if (logContainer.value) {
-      logContainer.value.scrollTop = logContainer.value.scrollHeight
-    }
+    if (follow && logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight
   } catch (error) {
+    if (request !== logRequest) return
     logger.error('Error loading logs:', error)
     logsError.value = error.response?.data?.detail || error.message
   } finally {
-    logsLoading.value = false
+    if (request === logRequest) logsLoading.value = false
   }
 }
 
@@ -301,24 +291,19 @@ const severityColor = (severity) => {
 
 const formatDateTime = (value) => (value ? new Date(value).toLocaleString() : '-')
 
-watch(autoRefresh, (val) => {
-  if (val) {
-    startAutoRefresh()
-  } else {
-    stopAutoRefresh()
-  }
-})
 
-watch(selectedSession, (val) => {
+watch([selectedSession, tailLines], () => {
   logs.value = ''
   logsError.value = null
-  if (val) loadLogs()
+  void loadLogs()
 })
 
 onMounted(() => {
   loadSessions()
   loadActivityLogs()
 })
+useAdminRefresh(loadLogs, 3000, {enabled: () => Boolean(selectedSession.value) && !logsLoading.value})
+useAdminRefresh(loadSessions, 30000, {enabled: () => !sessionsLoading.value})
 </script>
 
 <style lang="scss" scoped>

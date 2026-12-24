@@ -1,7 +1,7 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="row items-center justify-between q-mb-md">
-      <div class="text-h4">{{ $t('adminInvites.title') }}</div>
+    <AdminAddButton :label="$t('adminInvites.createInvite')" @click="showAddDialog = true" />
+    <div class="row items-center justify-end q-mb-md">
       <div class="row q-gutter-sm">
         <q-btn
           color="secondary"
@@ -10,13 +10,7 @@
           no-caps
           @click="cleanupExpired"
         />
-        <q-btn
-          color="primary"
-          icon="mdi-plus"
-          :label="$t('adminInvites.createInvite')"
-          no-caps
-          @click="showAddDialog = true"
-        />
+
       </div>
     </div>
 
@@ -213,6 +207,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { ref, onMounted } from 'vue'
 import {
   getInvites,

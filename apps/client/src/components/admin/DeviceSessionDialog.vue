@@ -5,14 +5,6 @@
         <q-icon name="mdi-card-account-details-outline" color="secondary" size="sm" />
         <div class="text-h6">{{ $t('adminDevices.sessionTitle') }}</div>
         <q-space />
-        <q-btn
-          flat
-          round
-          dense
-          icon="mdi-refresh"
-          :loading="sessionLoading"
-          @click="loadDeviceSession()"
-        />
       </q-card-section>
 
       <q-separator />
@@ -128,6 +120,7 @@
   </q-dialog>
 </template>
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getDeviceSession } from 'src/services/deviceService'
@@ -190,7 +183,7 @@ function viewDeviceSession(device) {
 
 async function loadDeviceSession(device = selectedSessionDevice.value) {
   if (!device?.guid) return
-  sessionLoading.value = true
+  sessionLoading.value = !selectedSession.value
   try {
     const result = await getDeviceSession(device.guid)
     if (selectedSessionDevice.value?.guid === device.guid) selectedSession.value = result
@@ -204,6 +197,9 @@ async function loadDeviceSession(device = selectedSessionDevice.value) {
 }
 
 defineExpose({ open: viewDeviceSession })
+useAdminRefresh(loadDeviceSession, 5000, {
+  enabled: () => showSessionDialog.value && !sessionLoading.value,
+})
 </script>
 <style scoped>
 .text-mono {

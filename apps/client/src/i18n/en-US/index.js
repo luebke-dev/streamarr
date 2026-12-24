@@ -4674,6 +4674,7 @@ export default {
 
   // Admin User Detail Page
   adminUserPage: {
+    title: 'User details',
     backToUsers: 'Back to Users',
     loading: 'Loading user details...',
     goBack: 'Go Back',

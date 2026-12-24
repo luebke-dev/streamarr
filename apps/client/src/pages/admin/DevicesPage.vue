@@ -1,7 +1,5 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminDevices.title') }}</div>
-
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md items-center">

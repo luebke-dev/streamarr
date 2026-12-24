@@ -4712,6 +4712,7 @@ export default {
 
   // Admin User Detail Page
   adminUserPage: {
+    title: 'Benutzerdetails',
     backToUsers: 'Zurück zu Benutzern',
     loading: 'Benutzerdetails werden geladen...',
     goBack: 'Zurück',

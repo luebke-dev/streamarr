@@ -34,4 +34,4 @@ Expand **Analyze disk usage** for the storage breakdown. Library, download and t
 
 ## Configuration
 
-Use the links to inspect indexers, downloaders and [Lightrays hosts](lightrays.md). Open a library from the media catalog to change its settings. If data appears stale, select **Refresh** and check **Tasks** for a failed or delayed scan.
+Use the links to inspect indexers, downloaders and [Lightrays hosts](lightrays.md). Open a library from the media catalog to change its settings. The dashboard updates automatically. If data remains stale, check **Tasks** for a failed or delayed scan.

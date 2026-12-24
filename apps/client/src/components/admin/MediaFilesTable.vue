@@ -15,7 +15,7 @@
         flat
         dense
         color="primary"
-        icon="mdi-refresh"
+        icon="mdi-file-search-outline"
         :label="$t('common.reprobeAll')"
         :loading="reprobingFiles"
         @click="$emit('reprobe-all')"
@@ -87,7 +87,7 @@
             flat
             round
             dense
-            icon="mdi-refresh"
+            icon="mdi-file-search-outline"
             color="primary"
             size="sm"
             :loading="reprobingFileId === props.row.guid"

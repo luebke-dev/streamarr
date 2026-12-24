@@ -1,34 +1,18 @@
 <template>
   <section class="link-settings">
-    <header class="row q-col-gutter-sm q-mb-lg" :class="inSetup ? 'items-start' : 'items-center'">
-      <div v-if="inSetup" class="col text-grey-4">
-        <p>{{ t('setupGuide.linkServices') }}</p>
-        <div class="text-caption text-grey-5">{{ t('setupGuide.linkChoice') }}</div>
-        <q-btn
-          flat
-          dense
-          no-caps
-          color="blue-3"
-          class="q-mt-xs"
-          icon-right="mdi-open-in-new"
-          :label="t('cloud.learn')"
-          @click="openExternalUrl('https://streamarr.luebke.dev/link/')"
-        />
-      </div>
-      <div v-else class="col">
-        <h1 class="text-h4 q-ma-none">Streamarr Link</h1>
-        <div class="text-grey-5 q-mt-xs">{{ t('cloud.subtitle') }}</div>
-      </div>
+    <header v-if="inSetup" class="q-mb-lg text-grey-4">
+      <p>{{ t('setupGuide.linkServices') }}</p>
+      <div class="text-caption text-grey-5">{{ t('setupGuide.linkChoice') }}</div>
       <q-btn
         flat
-        round
-        icon="mdi-refresh"
-        :aria-label="t('cloud.refresh')"
-        :loading="busy"
-        @click="load()"
-      >
-        <q-tooltip>{{ t('cloud.refresh') }}</q-tooltip>
-      </q-btn>
+        dense
+        no-caps
+        color="blue-3"
+        class="q-mt-xs"
+        icon-right="mdi-open-in-new"
+        :label="t('cloud.learn')"
+        @click="openExternalUrl('https://streamarr.luebke.dev/link/')"
+      />
     </header>
     <q-linear-progress v-if="busy && !state" indeterminate />
     <q-banner
@@ -330,6 +314,7 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import LinkBackups from './LinkBackups.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
@@ -423,7 +408,6 @@ function unlink() {
     load('disconnect'),
   )
 }
-let timer
 function resume() {
   if (!document.hidden && (state.value?.url || (!props.inSetup && state.value?.connected))) {
     void load()
@@ -431,17 +415,20 @@ function resume() {
 }
 onMounted(() => {
   void load()
-  timer = setInterval(() => {
-    const pending = state.value?.url && !state.value?.approval
-    if (!document.hidden && (pending || (!props.inSetup && state.value?.connected))) void load()
-  }, 15000)
   window.addEventListener('focus', resume)
   document.addEventListener('visibilitychange', resume)
 })
 onUnmounted(() => {
-  clearInterval(timer)
   window.removeEventListener('focus', resume)
   document.removeEventListener('visibilitychange', resume)
+})
+useAdminRefresh(load, 15000, {
+  enabled: () =>
+    !busy.value &&
+    (!props.inSetup ||
+      !state.value ||
+      Boolean(error.value) ||
+      (state.value.url && !state.value.approval)),
 })
 </script>
 

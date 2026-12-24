@@ -10,7 +10,7 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 
 1. Compose starts Lightrays automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [experimental Helm runtime](advanced/helm.md#workload-placement). A reachable API can accept settings before the host is ready to launch games.
 2. Open **Administration → Libraries → Games**. Enable the library, check the mounted path and choose any platform filters.
-3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and refresh its inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
+3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and review the inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
 4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.
 
 ## Session isolation
@@ -94,7 +94,7 @@ Private bindings belong to the game server. Under **Administration → Lightrays
 
 ## Network and server limits
 
-In **Administration → Lightrays**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. Use **Refresh** to reload the host and its settings after another administrator makes changes.
+In **Administration → Lightrays**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. If another administrator changes the host while you are editing, review your changes before discarding the draft and loading the new values.
 
 - **Network** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
 - **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.

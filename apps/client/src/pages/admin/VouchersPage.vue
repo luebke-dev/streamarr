@@ -1,8 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminVouchers.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminVouchers.subtitle') }}</div>
-
+    <AdminAddButton :label="$t('adminVouchers.createVoucher')" @click="openCreateDialog" />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md items-center">
@@ -36,12 +34,7 @@
               class="q-mr-sm"
               @click="openBatchDialog"
             />
-            <q-btn
-              color="primary"
-              icon="mdi-plus"
-              :label="$t('adminVouchers.createVoucher')"
-              @click="openCreateDialog"
-            />
+
           </div>
         </div>
 
@@ -283,6 +276,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'

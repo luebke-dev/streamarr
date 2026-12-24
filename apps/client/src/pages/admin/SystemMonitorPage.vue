@@ -2,19 +2,10 @@
   <q-page class="monitor">
     <header>
       <div>
-        <h1>{{ tr('title') }}</h1>
         <div class="text-grey-5">
           {{ latest ? tr('sample', { time: time(latest.at) }) : tr('waiting') }}
         </div>
       </div>
-      <q-btn
-        round
-        flat
-        icon="mdi-refresh"
-        :aria-label="t('sessionsPage.refresh')"
-        :loading="loading"
-        @click="load"
-      />
     </header>
     <div v-if="error || stale" role="alert" class="text-warning q-my-md">
       {{ tr(error ? 'unavailable' : 'stale') }}

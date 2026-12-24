@@ -1,25 +1,9 @@
 <template>
   <q-page class="admin-config">
-    <header class="config-heading">
-      <div>
-        <h1>{{ t('adminRuntimes.title') }}</h1>
-        <p>{{ t('adminRuntimes.subtitle') }}</p>
-      </div>
-      <q-btn
-        unelevated
-        color="primary"
-        icon="mdi-plus"
-        :label="t('adminRuntimes.createRuntime')"
-        no-caps
-        @click="openCreate"
-      />
-    </header>
+    <AdminAddButton :label="t('adminRuntimes.createRuntime')" @click="openCreate" />
 
     <q-banner v-if="failed" rounded class="bg-grey-10 text-warning" role="alert">
       {{ t('adminRuntimes.loadFailed') }}
-      <template #action>
-        <q-btn flat no-caps icon="mdi-refresh" :label="t('common.refresh')" @click="load" />
-      </template>
     </q-banner>
     <div v-else-if="loading" class="flex flex-center" style="min-height: 400px">
       <q-spinner color="primary" size="3em" />
@@ -394,6 +378,8 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { useRouter } from 'vue-router'
 import GameLauncherIcon from 'src/components/GameLauncherIcon.vue'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
@@ -759,6 +745,9 @@ async function deleteRuntime() {
 }
 
 onMounted(load)
+useAdminRefresh(load, 15000, {
+  enabled: () => failed.value && !loading.value && !showFormDialog.value && !showDeleteDialog.value,
+})
 </script>
 
 <style scoped>

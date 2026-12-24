@@ -1,10 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminMassOperations.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">
-      {{ $t('adminMassOperations.subtitle') }}
-    </div>
-
+    <AdminAddButton :label="$t('adminMassOperations.addRule')" @click="openCreate" />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -13,11 +9,7 @@
               <template v-slot:prepend><q-icon name="mdi-magnify" /></template>
             </q-input>
           </div>
-          <div class="col-12 col-md-6 text-right">
-            <q-btn color="primary" icon="mdi-plus"
-                   :label="$t('adminMassOperations.addRule')" @click="openCreate" unelevated />
           </div>
-        </div>
 
         <q-table flat bordered dark
           :rows="filteredRows" :columns="columns" row-key="guid"
@@ -170,6 +162,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'

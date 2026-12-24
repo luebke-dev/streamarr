@@ -1,10 +1,6 @@
 <template>
   <q-card>
     <q-card-section>
-      <div class="text-h6">{{ t('editUser.title') }}</div>
-    </q-card-section>
-
-    <q-card-section>
       <q-form @submit="$emit('submit')" class="q-gutter-md">
         <q-input
           v-model="model.first_name"

@@ -4,10 +4,6 @@
       <q-btn flat dense icon="mdi-arrow-left" :label="$t('common.back')" @click="$router.back()" />
     </div>
 
-    <div class="text-h4 q-mb-md">
-      {{ isEdit ? $t('adminPackages.editPackage') : $t('adminPackages.createPackage') }}
-    </div>
-
     <q-banner v-if="!stripeConfigured" class="bg-warning text-dark q-mb-md" rounded>
       <template v-slot:avatar><q-icon name="mdi-alert" /></template>
       {{ $t('adminPackages.stripeNotConfigured') }}

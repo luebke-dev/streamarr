@@ -3,9 +3,6 @@
     <!-- Header -->
     <div class="row q-mb-lg items-center">
       <q-btn flat round icon="mdi-arrow-left" @click="router.back()" class="q-mr-sm" />
-      <h4 class="q-my-none">
-        {{ isEditing ? $t('adminBanners.editBanner') : $t('adminBanners.createBanner') }}
-      </h4>
     </div>
 
     <!-- Loading -->

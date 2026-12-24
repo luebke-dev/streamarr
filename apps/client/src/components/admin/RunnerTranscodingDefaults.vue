@@ -2,9 +2,6 @@
   <section class="admin-card defaults">
     <q-banner v-if="loadError" dark class="bg-transparent text-warning" role="alert">
       {{ t('transcoding.loadError') }}
-      <template #action>
-        <q-btn flat no-caps icon="mdi-refresh" :label="t('runner.refresh')" @click="load" />
-      </template>
     </q-banner>
     <q-skeleton v-else-if="!settings" dark type="rect" height="70px" />
     <q-expansion-item
@@ -107,6 +104,7 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTranscodingSettings, saveTranscodingSettings } from 'src/services/libraryAdminService'
@@ -192,6 +190,7 @@ async function save() {
   }
 }
 defineExpose({ load, settings, hasChanges, saving })
+useAdminRefresh(load, 15000, { enabled: () => loadError.value && !hasChanges.value })
 </script>
 
 <style scoped lang="scss">

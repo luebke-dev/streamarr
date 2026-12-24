@@ -1,7 +1,6 @@
 <template>
   <q-page class="settings-page">
     <header>
-      <h1>{{ t('adminSettings.title') }}</h1>
       <q-tabs
         v-model="active"
         class="settings-tabs"
@@ -94,14 +93,6 @@
                   >{{ t('adminSettings.' + item.name + '.title') }} ·
                   {{ t('adminSettings.errors.loadFailed') }}</span
                 >
-                <q-btn
-                  flat
-                  no-caps
-                  icon="mdi-refresh"
-                  :aria-label="t('common.refresh')"
-                  @click="loadFlag(item)"
-                  :loading="pending.has(item.name)"
-                />
               </div>
             </div>
           </div>
@@ -164,6 +155,7 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -300,6 +292,11 @@ function reloadSettings() {
   ])
 }
 onMounted(() => Promise.all(features.map(loadFlag)))
+useAdminRefresh(
+  () =>
+    Promise.all(features.filter((item) => item.failed() && !pending.has(item.name)).map(loadFlag)),
+  15000,
+)
 </script>
 <style lang="scss">
 .settings-page {

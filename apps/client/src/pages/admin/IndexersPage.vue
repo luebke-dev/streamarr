@@ -1,8 +1,9 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminIndexers.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminIndexers.subtitle') }}</div>
-
+    <AdminAddButton
+      :label="$t('adminIndexers.addIndexer')"
+      @click="$router.push('/admin/indexers/create')"
+    />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -20,16 +21,6 @@
                 <q-icon name="mdi-magnify" />
               </template>
             </q-input>
-          </div>
-
-          <div class="col-12 col-md-6 text-right">
-            <q-btn
-              color="primary"
-              icon="mdi-plus"
-              :label="$t('adminIndexers.addIndexer')"
-              @click="$router.push('/admin/indexers/create')"
-              unelevated
-            />
           </div>
         </div>
 
@@ -95,6 +86,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {

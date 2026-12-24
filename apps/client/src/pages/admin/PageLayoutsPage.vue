@@ -1,16 +1,6 @@
 <template>
   <q-page padding>
-    <div class="row items-center q-mb-lg">
-      <div class="col">
-        <h4 class="q-my-none">{{ $t('adminMenu.pageLayouts', 'Page Layouts') }}</h4>
-        <p class="text-grey-6 q-mt-sm q-mb-none">
-          {{ $t('pageLayouts.description', 'Configure which sections appear on browse pages') }}
-        </p>
-      </div>
-      <div class="col-auto">
-        <q-btn color="primary" icon="mdi-plus" :label="$t('common.create')" @click="createLayout" />
-      </div>
-    </div>
+    <AdminAddButton :label="$t('common.create')" @click="createLayout" />
 
     <q-table
       ref="tableRef"
@@ -110,6 +100,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

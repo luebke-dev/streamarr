@@ -1,7 +1,5 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminWatchParties.title') }}</div>
-
     <!-- Stats Cards -->
     <div class="row q-col-gutter-md q-mb-md">
       <div class="col-12 col-sm-4">

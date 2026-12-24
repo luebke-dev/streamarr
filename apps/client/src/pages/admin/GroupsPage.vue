@@ -1,8 +1,9 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminGroups.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminGroups.subtitle') }}</div>
-
+    <AdminAddButton
+      :label="$t('adminGroups.createGroup')"
+      @click="$router.push('/admin/groups/create')"
+    />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -20,15 +21,6 @@
                 <q-icon name="mdi-magnify" />
               </template>
             </q-input>
-          </div>
-
-          <div class="col-12 col-md-6 text-right">
-            <q-btn
-              color="primary"
-              icon="mdi-plus"
-              :label="$t('adminGroups.createGroup')"
-              @click="$router.push('/admin/groups/create')"
-            />
           </div>
         </div>
 
@@ -137,6 +129,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'

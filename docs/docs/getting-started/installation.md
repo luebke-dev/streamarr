@@ -139,7 +139,7 @@ The Lightrays management API starts on the internal network. To launch Docker ga
 1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
 2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.
 3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use your actual base filename and retain existing overrides. For hardware rendering, [grant GPU access](../administration/lightrays.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
-4. Run `docker compose config -q`, then `docker compose up -d --wait`. Refresh **Administration → Lightrays**. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
+4. Run `docker compose config -q`, then `docker compose up -d --wait`. Open **Administration → Lightrays** to check the host. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
 
 ### Streamarr Link
 

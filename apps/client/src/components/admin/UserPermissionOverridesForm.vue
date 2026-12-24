@@ -14,14 +14,9 @@
 
     <q-card-section>
       <q-skeleton v-if="reading" height="96px" />
-      <q-btn
-        v-else-if="!loaded"
-        outline
-        no-caps
-        icon="mdi-refresh"
-        :label="$t('editUser.retryPermissions')"
-        @click="loadPermissionOverrides"
-      />
+      <q-banner v-else-if="!loaded" class="text-warning" role="alert">{{
+        $t('adminSettings.errors.loadFailed')
+      }}</q-banner>
       <q-form v-else @submit="savePermissionOverrides" class="q-gutter-md">
         <!-- Library Access -->
         <div class="text-subtitle1 q-mb-sm">{{ $t('adminGroups.libraryAccess') }}</div>
@@ -222,6 +217,7 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -315,4 +311,7 @@ const resetPermissionOverrides = async () => {
 }
 
 onMounted(loadPermissionOverrides)
+useAdminRefresh(loadPermissionOverrides, 15000, {
+  enabled: () => !loaded.value && !reading.value && !permLoading.value,
+})
 </script>

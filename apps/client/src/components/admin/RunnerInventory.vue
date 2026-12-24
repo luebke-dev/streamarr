@@ -11,7 +11,6 @@
     <q-linear-progress v-if="busy" indeterminate />
     <div v-else-if="failed" class="q-pa-md text-warning" role="alert">
       {{ t('runner.unavailable') }}
-      <q-btn flat no-caps icon="mdi-refresh" :label="t('runner.refresh')" @click="load" />
     </div>
     <template v-else-if="data">
       <p
@@ -111,6 +110,7 @@
   </section>
 </template>
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getRunnerInventory } from 'src/services/gameRuntimesService'
@@ -179,6 +179,7 @@ async function load() {
   }
 }
 onMounted(load)
+useAdminRefresh(load, 15000, { enabled: () => failed.value && !busy.value })
 </script>
 <style scoped lang="scss">
 .inventory,

@@ -1,11 +1,6 @@
 <template>
   <q-page padding>
     <div class="q-pa-md">
-      <div class="text-h4 q-mb-xs">{{ $t('admin.metadata.title') }}</div>
-      <p class="text-subtitle1 text-grey-7 q-mb-lg">
-        {{ $t('admin.metadata.description') }}
-      </p>
-
       <q-card flat bordered v-if="loading">
         <q-card-section>
           <div class="row justify-center">

@@ -15,7 +15,7 @@ Indexers are the search services Streamarr queries to find **releases** — down
 
 ## Adding an indexer
 
-Navigate to **Administration → Indexers** and click **Add Indexer**. A two-step wizard opens.
+Open **Administration → Indexers** and choose **+** at the bottom right. A two-step wizard opens.
 
 ### Step 1: Connection
 

@@ -205,6 +205,7 @@ const routes = [
       },
       {
         path: 'tasks/scan/:runId([a-zA-Z0-9_-]+)',
+        meta: { adminTitle: 'setupGuide.scanTitle' },
         component: () => import('src/pages/admin/SetupScan.vue'),
         props: true,
       },
@@ -218,14 +219,17 @@ const routes = [
       },
       {
         path: 'users/create',
+        meta: { adminTitle: 'adminUsers.addUser' },
         component: () => import('src/pages/admin/CreateUserPage.vue'),
       },
       {
         path: 'users/:guid',
+        meta: { adminTitle: 'adminUserPage.title' },
         component: () => import('src/pages/admin/UserPage.vue'),
       },
       {
         path: 'users/:guid/edit',
+        meta: { adminTitle: 'editUser.title' },
         component: () => import('src/pages/admin/EditUserPage.vue'),
       },
       {
@@ -234,10 +238,12 @@ const routes = [
       },
       {
         path: 'groups/create',
+        meta: { adminTitle: 'adminGroups.createGroup' },
         component: () => import('src/pages/admin/EditGroupPage.vue'),
       },
       {
         path: 'groups/:id/edit',
+        meta: { adminTitle: 'adminGroups.editGroup' },
         component: () => import('src/pages/admin/EditGroupPage.vue'),
       },
       {
@@ -250,10 +256,12 @@ const routes = [
       },
       {
         path: 'banners/create',
+        meta: { adminTitle: 'adminBanners.createBanner' },
         component: () => import('src/pages/admin/BannerFormPage.vue'),
       },
       {
         path: 'banners/:guid/edit',
+        meta: { adminTitle: 'adminBanners.editBanner' },
         component: () => import('src/pages/admin/BannerFormPage.vue'),
       },
       {
@@ -270,10 +278,12 @@ const routes = [
       },
       {
         path: 'page-layouts/create',
+        meta: { adminTitle: 'pageLayouts.create' },
         component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
       },
       {
         path: 'page-layouts/:guid',
+        meta: { adminTitle: 'pageLayouts.edit' },
         component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
       },
       {
@@ -282,10 +292,12 @@ const routes = [
       },
       {
         path: 'indexers/create',
+        meta: { adminTitle: 'createIndexer.title' },
         component: () => import('src/pages/admin/IndexerFormPage.vue'),
       },
       {
         path: 'indexers/:guid/edit',
+        meta: { adminTitle: 'editIndexer.title' },
         component: () => import('src/pages/admin/IndexerFormPage.vue'),
       },
       {
@@ -306,10 +318,12 @@ const routes = [
       },
       {
         path: 'packages/create',
+        meta: { adminTitle: 'adminPackages.createPackage' },
         component: () => import('src/pages/admin/EditPackagePage.vue'),
       },
       {
         path: 'packages/:guid/edit',
+        meta: { adminTitle: 'adminPackages.editPackage' },
         component: () => import('src/pages/admin/EditPackagePage.vue'),
       },
       {

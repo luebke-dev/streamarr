@@ -1,10 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminOverlays.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">
-      {{ $t('adminOverlays.subtitle') }}
-    </div>
-
+    <AdminAddButton :label="$t('adminOverlays.addTemplate')" @click="openCreate" />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -13,11 +9,7 @@
               <template v-slot:prepend><q-icon name="mdi-magnify" /></template>
             </q-input>
           </div>
-          <div class="col-12 col-md-6 text-right">
-            <q-btn color="primary" icon="mdi-plus"
-                   :label="$t('adminOverlays.addTemplate')" @click="openCreate" unelevated />
           </div>
-        </div>
 
         <q-table flat bordered dark
           :rows="filteredRows" :columns="columns" row-key="guid"
@@ -33,7 +25,7 @@
           </template>
           <template v-slot:body-cell-actions="props">
             <q-td :props="props">
-              <q-btn flat dense round icon="mdi-refresh" color="positive" size="sm"
+              <q-btn flat dense round icon="mdi-image-edit-outline" color="positive" size="sm"
                      @click="rerender(props.row)">
                 <q-tooltip>{{ $t('adminOverlays.rerender') }}</q-tooltip>
               </q-btn>
@@ -148,11 +140,9 @@
                 v-model="previewMediaGuid"
                 :label="$t('adminOverlays.previewMediaGuid')"
                 clearable
-                @keyup.enter="refreshPreview"
+                :debounce="300"
               >
-                <template v-slot:append>
-                  <q-btn flat dense round icon="mdi-refresh" @click="refreshPreview" />
-                </template>
+
               </q-input>
               <div class="q-mt-sm preview-frame">
                 <img v-if="previewSrc" :src="previewSrc"
@@ -180,8 +170,9 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import ConditionTreeEditor from 'src/components/ConditionTreeEditor.vue'
@@ -320,8 +311,12 @@ async function rerender(row) {
   }
 }
 
-function refreshPreview() {
+watch([previewMediaGuid, () => form.value.target,showDialog], () => {
   previewError.value = null
+  if (!showDialog.value || !previewMediaGuid.value) {
+    previewSrc.value = null
+    return
+  }
   if (!previewMediaGuid.value || !/^[0-9a-f-]{36}$/i.test(previewMediaGuid.value)) {
     previewError.value = t('adminOverlays.previewGuidInvalid')
     previewSrc.value = null
@@ -329,7 +324,7 @@ function refreshPreview() {
   }
   // Bust the browser cache so saves are visible on the next refresh.
   previewSrc.value = `${overlayPreviewUrl(previewMediaGuid.value, form.value.target)}&_=${Date.now()}`
-}
+})
 
 function onPreviewError() {
   previewError.value = t('adminOverlays.previewFailed')

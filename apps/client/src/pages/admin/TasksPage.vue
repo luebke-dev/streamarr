@@ -1,20 +1,8 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-sm">{{ $t('adminTasks.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminTasks.subtitle') }}</div>
-
     <section class="admin-card q-pa-md q-mb-lg">
       <div class="row items-center justify-between">
         <h2 class="text-h6 q-ma-none">{{ t('adminTasks.live') }} · {{ live.length }}</h2>
-        <q-btn
-          flat
-          round
-          dense
-          icon="mdi-refresh"
-          :aria-label="t('sessionsPage.refresh')"
-          :loading="liveLoading"
-          @click="loadLive"
-        />
       </div>
       <div v-if="liveFailed" role="alert" class="text-warning">{{ t('adminTasks.loadError') }}</div>
       <div v-else-if="!live.length && !liveLoading" class="text-grey-5">
@@ -109,7 +97,6 @@
             style="min-width: 160px"
             @update:model-value="loadTaskHistory"
           />
-          <q-btn flat round dense icon="mdi-refresh" @click="loadTaskHistory" />
         </div>
       </q-card-section>
       <q-table
@@ -196,6 +183,7 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed, onMounted } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
@@ -434,7 +422,7 @@ function formatDateTime(value) {
 }
 
 async function loadTaskHistory() {
-  historyLoading.value = true
+  historyLoading.value = taskHistory.value.length === 0
   try {
     const data = await getTaskHistory({ status: historyStatus.value, per_page: 50 })
     taskHistory.value = data.items || []
@@ -459,6 +447,7 @@ async function loadTaskRun(runId) {
 onMounted(() => {
   loadTaskHistory()
 })
+useAdminRefresh(loadTaskHistory, 30000, { enabled: () => !historyLoading.value })
 </script>
 
 <style scoped>

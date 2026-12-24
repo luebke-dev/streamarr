@@ -1,6 +1,5 @@
 <template>
   <q-page padding class="inbox">
-    <h1 class="text-h5">{{ $t('mediaReview') }}</h1>
     <q-tabs
       v-model="tab"
       align="left"
@@ -34,7 +33,6 @@
         {{ offset / 100 + 1 }}
         <q-btn round flat icon="mdi-chevron-right" :disable="!more" @click="offset += 100" />
       </template>
-      <q-btn round flat icon="mdi-refresh" :loading="busy" @click="load" />
     </div>
     <q-linear-progress v-if="busy" indeterminate />
     <q-form
@@ -221,6 +219,7 @@
   </q-page>
 </template>
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { computed, ref, watch } from 'vue'
 import { useAuthStore } from 'stores/auth'
 import { useAcquisition } from 'src/composables/useAcquisition'
@@ -268,10 +267,12 @@ function actions(c) {
   return c.kind === 'request' ? ['approve', 'decline', 'comment'] : ['resolve', 'comment']
 }
 let generation = 0
-async function load() {
+async function load(background = false) {
   const id = ++generation
-  rows.value = []
-  more.value = false
+  if (!background) {
+    rows.value = []
+    more.value = false
+  }
   const path = ['calendar', 'missing', 'upgrades'].includes(tab.value)
     ? 'overview/' + tab.value
     : tab.value
@@ -307,7 +308,8 @@ watch(
   },
   { flush: 'sync' },
 )
-watch([tab, start, offset], load, { immediate: true })
+watch([tab, start, offset], () => load(), { immediate: true })
+useAdminRefresh(() => load(true), 30000, { enabled: () => tab.value !== 'policy' && !busy.value })
 </script>
 <style scoped>
 .inbox {

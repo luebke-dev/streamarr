@@ -1,17 +1,5 @@
 <template>
   <q-page class="admin-dashboard">
-    <header class="dash-head">
-      <h1>{{ tr('overview') }}</h1>
-      <q-btn
-        flat
-        no-caps
-        icon="mdi-refresh"
-        :aria-label="tr('refresh')"
-        :label="$q.screen.gt.xs ? tr('refresh') : undefined"
-        :loading="busy"
-        @click="refresh"
-      />
-    </header>
     <div v-if="failures.length" role="alert" class="notice">
       <q-icon name="mdi-alert-circle-outline" /> {{ tr('stale') }}
       {{ failures.map((key) => tr(sourceLabels[key])).join(', ') }}
@@ -236,7 +224,7 @@ const trGames = ({ pc, retro, other }) =>
     .join(' · ')
 const status = (value) =>
   isKnownStatus(value) ? t('adminDownloads.statuses.' + value.toLowerCase()) : value
-const { data, catalog, indexedTotal, errors, failures, busy, refresh, jobs, offline } =
+const { data, catalog, indexedTotal, errors, failures, refresh, jobs, offline } =
   useDashboard()
 const sourceLabels = {
   summary: 'catalog',
@@ -305,7 +293,6 @@ async function loadStorage() {
   --gap: clamp(12px, 1.5vw, 22px);
   --pad: clamp(14px, 1.55vw, 22px);
 }
-.dash-head,
 .panel-head,
 .entry,
 .metric,
@@ -314,22 +301,14 @@ async function loadStorage() {
   align-items: center;
   gap: 12px;
 }
-.dash-head,
 .panel-head {
   justify-content: space-between;
 }
-.dash-head {
-  margin-bottom: 20px;
-}
-h1,
 h2 {
   margin: 0;
   line-height: 1.28;
   font-weight: 650;
   letter-spacing: -0.02em;
-}
-h1 {
-  font-size: clamp(24px, 2.4vw, 32px);
 }
 h2 {
   font-size: 17px;

@@ -1,7 +1,5 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ pageTitle }}</div>
-
     <GameLibraryAudit v-if="lcType === 'games'" />
     <!-- Library Configuration Card -->
     <q-card flat bordered class="q-mb-md">
@@ -430,14 +428,6 @@ const MEDIA_TYPE_META = {
 }
 
 const lcType = computed(() => mediaType.value?.toLowerCase() || null)
-
-const pageTitle = computed(() => {
-  const meta = MEDIA_TYPE_META[lcType.value]
-  if (meta) return t(meta.nameKey)
-  if (!library.value) return t('common.loading')
-  const fallback = MEDIA_TYPE_META[library.value.type?.toLowerCase()]
-  return fallback ? t(fallback.nameKey) : library.value.type
-})
 
 const enableLibraryLabel = computed(() => {
   const meta = MEDIA_TYPE_META[lcType.value]

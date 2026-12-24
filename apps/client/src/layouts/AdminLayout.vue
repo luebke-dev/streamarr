@@ -13,11 +13,10 @@
         />
 
         <q-toolbar-title class="row items-center no-wrap">
-          <router-link to="/" class="admin-brand">
+          <router-link to="/" class="admin-brand" :aria-label="$t('adminMenu.home')">
             <img src="/icons/streamarr.svg" width="32" height="32" alt="" />
-            <span class="ellipsis">{{ settingsStore.getSiteName }}</span>
           </router-link>
-          <span class="admin-breadcrumb gt-xs">{{ $t('adminDashboard.admin') }}</span>
+          <h1 class="admin-page-title">{{ pageTitle }}</h1>
         </q-toolbar-title>
 
         <q-btn
@@ -244,6 +243,17 @@ const groups = [
     ],
   },
 ]
+const titleFor = (key) => (key === 'Streamarr Link' ? key : t(key))
+const normalizedPath = (path) => path.replace(/\/$/, '')
+const pageLabels = new Map(
+  groups.flatMap(({ items }) => items.map(({ to, label }) => [normalizedPath(to), label])),
+)
+const pageTitle = computed(() => {
+  const path = normalizedPath(route.path)
+  const key = route.meta?.adminTitle ?? pageLabels.get(path)
+  if (key) return titleFor(key)
+  return t(path.startsWith('/admin/libraries/') ? 'adminMenu.libraries' : 'adminDashboard.admin')
+})
 const visibleGroups = computed(() => {
   const query = filter.value?.trim().toLocaleLowerCase() || ''
   return groups
@@ -257,7 +267,7 @@ const visibleGroups = computed(() => {
         )
         .map((item) => ({
           ...item,
-          title: item.label === 'Streamarr Link' ? item.label : t(item.label),
+          title: titleFor(item.label),
         }))
         .filter((item) => (item.title + ' ' + t(group.key)).toLocaleLowerCase().includes(query)),
     }))
@@ -268,7 +278,7 @@ watch(
   canAdminister,
   async (allowed) => {
     if (!allowed || route.path === '/admin/settings') return
-    await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
+    await settingsStore.fetchSubscriptionSettings()
   },
   { immediate: true },
 )

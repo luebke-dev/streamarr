@@ -1,10 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="text-h4 q-mb-md">{{ $t('adminSmartCollections.title') }}</div>
-    <div class="text-subtitle1 text-grey-7 q-mb-lg">
-      {{ $t('adminSmartCollections.subtitle') }}
-    </div>
-
+    <AdminAddButton :label="$t('adminSmartCollections.addRule')" @click="openCreate" />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -19,16 +15,7 @@
               </template>
             </q-input>
           </div>
-          <div class="col-12 col-md-6 text-right">
-            <q-btn
-              color="primary"
-              icon="mdi-plus"
-              :label="$t('adminSmartCollections.addRule')"
-              @click="openCreate"
-              unelevated
-            />
           </div>
-        </div>
 
         <q-table
           flat bordered dark
@@ -251,6 +238,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'

@@ -1,16 +1,7 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="row items-center justify-between q-gutter-sm q-mb-md">
-      <h1 class="text-h5 q-my-none">{{ t('sessionsPage.title') }}</h1>
+    <div class="row items-center justify-end q-mb-md">
       <div class="row items-center q-gutter-xs">
-        <q-btn
-          flat
-          round
-          icon="mdi-refresh"
-          :aria-label="t('sessionsPage.refresh')"
-          :loading="loading"
-          @click="load"
-        />
         <q-btn
           flat
           no-caps

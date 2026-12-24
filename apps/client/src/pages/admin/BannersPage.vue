@@ -1,15 +1,6 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="row items-center justify-between q-mb-md">
-      <div class="text-h4">{{ $t('adminBanners.title') }}</div>
-      <q-btn
-        color="primary"
-        icon="mdi-plus"
-        :label="$t('adminBanners.createBanner')"
-        no-caps
-        @click="router.push('/admin/banners/create')"
-      />
-    </div>
+    <AdminAddButton :label="$t('adminBanners.createBanner')" @click="router.push('/admin/banners/create')" />
 
     <!-- Loading State -->
     <div v-if="loading" class="flex flex-center" style="min-height: 400px">
@@ -108,6 +99,7 @@
 </template>
 
 <script setup>
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { getTypeColor } from 'src/utils/banner'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'

@@ -1,16 +1,11 @@
 <template>
   <q-page class="q-pa-md">
     <div class="row justify-between items-center q-mb-lg">
-      <div>
-        <h4 class="q-my-none">Create New User</h4>
-        <p class="text-grey-6 q-mb-none">Add a new user to the system</p>
-      </div>
       <q-btn
         flat
         icon="mdi-arrow-left"
         :label="$t('adminCreateUser.backToUsers')"
         @click="$router.push('/admin/users')"
-        class="q-ml-md"
       />
     </div>
 

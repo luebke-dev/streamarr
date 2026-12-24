@@ -1,33 +1,10 @@
 <template>
   <div class="runner-pool" :class="{ single: !caps }">
-    <header class="config-heading">
-      <div>
-        <h1>Lightrays</h1>
-        <p>{{ t('hosts.intro') }}</p>
-      </div>
-      <div class="row items-center q-gutter-x-sm">
-        <q-btn
-          round
-          flat
-          icon="mdi-refresh"
-          :aria-label="t('runner.refresh')"
-          :loading="action === 'load'"
-          :disable="busy || hasChanges"
-          @click="load()"
-        >
-          <q-tooltip>{{ t('runner.refresh') }}</q-tooltip>
-        </q-btn>
-        <q-btn
-          color="primary"
-          unelevated
-          no-caps
-          icon="mdi-server-plus"
-          :label="t('hosts.add')"
-          :disable="busy || hasChanges"
-          @click="openDialog('add')"
-        />
-      </div>
-    </header>
+    <AdminAddButton
+      :label="t('hosts.add')"
+      :disable="busy || hasChanges"
+      @click="openDialog('add')"
+    />
 
     <RunnerTranscodingDefaults
       ref="defaults"
@@ -38,9 +15,6 @@
 
     <q-banner v-if="issue === 'loadError'" rounded class="bg-grey-10 text-warning" role="alert">
       {{ t('hosts.loadError') }}
-      <template #action>
-        <q-btn flat no-caps icon="mdi-refresh" :label="t('runner.refresh')" @click="load()" />
-      </template>
     </q-banner>
     <q-skeleton v-if="busy && !rows.length" type="rect" height="250px" />
     <div v-else-if="!rows.length && !issue" class="admin-card empty">
@@ -248,7 +222,7 @@
               v-if="issue === 'stale'"
               flat
               no-caps
-              icon="mdi-refresh"
+              icon="mdi-undo-variant"
               :disable="busy"
               :label="t('hosts.reload')"
               @click="reloadPolicy"
@@ -362,6 +336,8 @@
 </template>
 
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -599,6 +575,9 @@ useGpuRefresh(
   },
 )
 onMounted(load)
+useAdminRefresh(load, 15000, {
+  enabled: () => issue.value === 'loadError' && !busy.value && !hasChanges.value && !dialog.value,
+})
 </script>
 <style scoped lang="scss">
 .runner-pool {

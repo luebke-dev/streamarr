@@ -2,9 +2,6 @@
   <q-linear-progress v-if="loading" indeterminate />
   <q-banner v-else-if="error" rounded class="bg-grey-10 text-warning" role="alert">
     {{ t('adminSettings.errors.loadFailed') }}
-    <template #action>
-      <q-btn flat no-caps icon="mdi-refresh" :label="t('common.refresh')" @click="refresh()" />
-    </template>
   </q-banner>
   <div v-else-if="values" class="settings-form">
     <div class="switch-list">
@@ -51,6 +48,7 @@
   </div>
 </template>
 <script setup>
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { reactive } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -112,4 +110,5 @@ function reload() {
   return refresh()
 }
 defineExpose({ reload })
+useAdminRefresh(refresh, 15000, { enabled: () => Boolean(error.value) && !loading.value })
 </script>

@@ -1,7 +1,6 @@
 <template>
   <q-page class="q-pa-md">
     <q-card flat bordered dark class="scan-panel q-pa-lg">
-      <h2 class="text-h5 q-mt-none">{{ t('setupGuide.scanTitle') }}</h2>
       <div role="status">
         <q-linear-progress v-if="state === 'queued'" indeterminate class="q-mb-md" />
         <p>{{ t('setupGuide.' + state) }}</p>

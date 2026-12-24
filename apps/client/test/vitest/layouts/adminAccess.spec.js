@@ -20,7 +20,8 @@ const settings = vi.hoisted(() => ({
   getSiteName: 'Streamarr',
   isSubscriptionsEnabled: false,
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/admin', query: {} }) }))
+const route = vi.hoisted(() => ({ path: '/admin', query: {}, meta: {} }))
+vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('src/composables/useCouchMode', () => ({
   useCouchDrawer: () => ({ leftDrawerOpen: ref(false), toggleLeftDrawer: vi.fn() }),
 }))
@@ -49,12 +50,27 @@ async function render() {
 }
 afterEach(() => {
   wrapper?.unmount()
+  route.path = '/admin'
+  route.meta = {}
   linkRoute.value = null
   setServerUrl('')
   check.mockReset()
   http.get.mockReset()
   vi.clearAllMocks()
 })
+it.each([
+  ['/admin/downloaders', {}, 'Downloader'],
+  ['/admin/downloaders/', {}, 'Downloader'],
+  ['/admin/users/example', { adminTitle: 'adminUserPage.title' }, 'Benutzerdetails'],
+])('uses one localized heading in the toolbar at %s', async (path, meta, title) => {
+  route.path = path
+  route.meta = meta
+  setServerUrl(local)
+  await render()
+  expect(wrapper.get('.admin-page-title').text()).toBe(title)
+  expect(wrapper.findAll('h1')).toHaveLength(1)
+})
+
 it('keeps administration off the relay by default and retries a known direct connection', async () => {
   setServerUrl(local)
   linkRoute.value = { local, remote }

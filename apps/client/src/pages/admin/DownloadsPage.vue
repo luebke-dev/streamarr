@@ -1,21 +1,5 @@
 <template>
   <q-page class="q-pa-md q-pa-md-lg">
-    <!-- Header -->
-    <div class="row items-start justify-between q-mb-md">
-      <div>
-        <div class="text-h4">{{ $t('adminDownloads.title') }}</div>
-        <div class="text-caption text-grey-6 q-mt-xs">{{ $t('adminDownloads.subtitle') }}</div>
-      </div>
-      <div class="row items-center q-gutter-sm">
-        <q-chip dense outline icon="mdi-autorenew" class="text-grey-5">
-          {{ $t('adminDownloads.autoRefresh') }}
-        </q-chip>
-        <q-btn flat dense round icon="mdi-refresh" :loading="loading" @click="refreshAll">
-          <q-tooltip>{{ $t('adminDownloads.refresh') }}</q-tooltip>
-        </q-btn>
-      </div>
-    </div>
-
     <!-- Control bar -->
     <q-card class="admin-card q-mb-md" flat>
       <q-card-section class="row items-center justify-between q-gutter-y-sm q-py-sm">

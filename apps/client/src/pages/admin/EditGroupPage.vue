@@ -4,14 +4,6 @@
       <div class="col-12 col-md-10 col-lg-8">
         <q-card>
           <q-card-section>
-            <div class="text-h5">
-              {{ isCreateMode ? $t('adminGroups.createGroup') : $t('adminGroups.editGroup') }}
-            </div>
-          </q-card-section>
-
-          <q-separator />
-
-          <q-card-section>
             <q-form @submit="saveGroup" class="q-gutter-md">
               <!-- Basic Information -->
               <div class="text-h6 q-mb-md">{{ $t('adminGroups.basicInfo') }}</div>

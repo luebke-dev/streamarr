@@ -6,7 +6,7 @@ description: Diagnose Streamarr activity and service health in the admin interfa
 
 ## System health
 
-Open **Administration → System health**. The page refreshes while visible. Use **Refresh** for a fresh snapshot. A new installation may show **Waiting for samples**.
+Open **Administration → System health**. The page refreshes while visible. A new installation may show **Waiting for samples**.
 
 | Panel | How to read it |
 | --- | --- |
@@ -22,7 +22,7 @@ For a current session, open [Active Sessions](dashboard.md#active-playbacks). Fo
 
 ## Logs
 
-- In **Administration → Logs**, choose a transcoding session and select **Load**. **Auto** refreshes its log. Direct playback does not need a video transcode container.
+- In **Administration → Logs**, choose a transcoding session. The log updates every three seconds while the page is visible. Scroll up to read older lines without jumping back to the end. Direct playback does not need a video transcode container.
 - Filter **Activity Logs** by event type, severity, entity type and date. Compare the timestamp with **Tasks → Run History**.
 - From the production Compose directory, use the commands below for process logs. Redact credentials, personal information, signed URLs and file paths before sharing output.
 

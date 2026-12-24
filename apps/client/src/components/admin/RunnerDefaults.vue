@@ -172,8 +172,8 @@
             v-if="issue === 'stale'"
             no-caps
             flat
-            icon="mdi-refresh"
-            :label="t('runner.refresh')"
+            icon="mdi-undo-variant"
+            :label="t('hosts.reload')"
             @click="emit('refresh')"
           />
           <q-btn
