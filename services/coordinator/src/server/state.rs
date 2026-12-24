@@ -148,6 +148,8 @@ pub struct Session {
 pub struct Peers {
     generation: u64,
     pub shared: bool,
+    pub(super) seats: super::party::Seats,
+    guests: HashSet<u64>,
     closed: bool,
     clients: HashMap<u64, tokio::sync::watch::Sender<bool>>,
     instances: HashMap<uuid::Uuid, u64>,
@@ -156,6 +158,47 @@ pub struct Peers {
 }
 
 impl Peers {
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    pub(super) fn is_guest(&self, id: u64) -> bool {
+        self.guests.contains(&id)
+    }
+
+    pub(super) fn owner_count(&self) -> usize {
+        self.clients.len() - self.guests.len()
+    }
+
+    pub(super) fn revoke_guest(&self, stream: &StreamSession, id: u64) {
+        if self.is_guest(id) {
+            stream.revoke_guest(id);
+            if let Some(tx) = self.clients.get(&id) {
+                let _ = tx.send(true);
+            }
+        }
+    }
+
+    pub(super) fn enter_guest(
+        &mut self,
+        ticket: uuid::Uuid,
+        stream: &StreamSession,
+    ) -> Option<(u64, tokio::sync::watch::Receiver<bool>, usize)> {
+        if self.closed {
+            return None;
+        }
+        let id = self.generation + 1;
+        let (pad, old) = self.seats.attach(ticket, id, Instant::now())?;
+        if let Some(old) = old {
+            self.revoke_guest(stream, old);
+        }
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        self.generation = id;
+        self.clients.insert(id, tx);
+        self.guests.insert(id);
+        Some((id, rx, pad))
+    }
+
     pub fn len(&self) -> usize {
         self.clients.len()
     }
@@ -186,7 +229,7 @@ impl Peers {
                     let _ = tx.send(true);
                 }
             }
-        } else if self.len() >= 2 || (!shared && self.len() > 0) {
+        } else if self.owner_count() >= 2 || (!shared && self.owner_count() > 0) {
             return None;
         }
         self.shared |= shared;
@@ -208,7 +251,7 @@ impl Peers {
     pub fn takeover(&self, id: u64) {
         if self.clients.contains_key(&id) {
             for (&other, tx) in &self.clients {
-                if other != id {
+                if other != id && !self.guests.contains(&other) {
                     let _ = tx.send(true);
                 }
             }
@@ -219,6 +262,9 @@ impl Peers {
         self.ready(id);
         self.retiring.retain(|_, (old, _)| *old != id);
         self.clients.remove(&id)?;
+        if self.guests.remove(&id) {
+            self.seats.leave(id);
+        }
         self.instances.retain(|_, current| *current != id);
         (self.len() == 0 && !self.closed).then_some(self.generation)
     }

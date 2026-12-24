@@ -400,7 +400,7 @@ pub(super) async fn handle_launch(
                     .find_map(|e| e.strip_prefix("RETRO_ANALOG_DEADZONE="))
                     .and_then(|v| v.parse::<f64>().ok())
                     .unwrap_or(crate::stream::DEFAULT_GAMEPAD_DEADZONE);
-                stream.configure_gamepad(receiver.as_deref(), deadzone);
+                stream.configure_gamepad(receiver.as_deref(), deadzone, launch.controllers);
 
                 container_name = Some(name);
             }

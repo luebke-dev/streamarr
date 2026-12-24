@@ -48,7 +48,18 @@ pub(super) async fn handle_ws_upgrade(
         )
             .into_response();
     };
-    if !principal.can_access(&session.owner_sub) {
+    let guest = if principal.has_scope("coordinator:guest") {
+        if !principal.has_scope("coordinator:ws") || principal.scopes.len() != 2 {
+            return forbidden("Invalid party ticket scope").into_response();
+        }
+        let Ok(ticket) = uuid::Uuid::parse_str(&principal.subject) else {
+            return forbidden("Invalid party ticket").into_response();
+        };
+        Some(ticket)
+    } else {
+        None
+    };
+    if guest.is_none() && !principal.can_access(&session.owner_sub) {
         return forbidden("Not authorized for this session").into_response();
     }
 
@@ -67,11 +78,20 @@ pub(super) async fn handle_ws_upgrade(
     }
     ws.protocols(["coordinator"])
         .on_upgrade(move |socket| {
-            handle_websocket(
-                socket, session_id, state, preference, shared, takeover, query,
-            )
+            let access = PeerAccess {
+                shared: shared || guest.is_some(),
+                takeover,
+                guest,
+            };
+            handle_websocket(socket, session_id, state, preference, access, query)
         })
         .into_response()
+}
+
+struct PeerAccess {
+    shared: bool,
+    takeover: bool,
+    guest: Option<uuid::Uuid>,
 }
 
 async fn handle_websocket(
@@ -79,8 +99,11 @@ async fn handle_websocket(
     session_id: String,
     state: Arc<AppState>,
     preference: crate::pipeline::encoder::VideoPreference,
-    shared: bool,
-    mut takeover: bool,
+    PeerAccess {
+        shared,
+        mut takeover,
+        guest,
+    }: PeerAccess,
     query: WsAuthQuery,
 ) {
     let bounds = query.fit_width.zip(query.fit_height);
@@ -108,11 +131,23 @@ async fn handle_websocket(
         return;
     };
     let mut peers = session.peers.lock().await;
-    let handoff = query.handoff == Some(true) && instance.is_some();
-    let admission = peers.enter_instance(shared, instance, handoff);
-    if let Some((id, _)) = &admission {
-        peer.register_inputs(*id, takeover, &session_id);
-    }
+    let handoff = guest.is_none() && query.handoff == Some(true) && instance.is_some();
+    let mut guest_pad = None;
+    let admission = if let Some(ticket) = guest {
+        peers
+            .enter_guest(ticket, &session.stream)
+            .map(|(id, rx, pad)| {
+                peer.register_guest(id, pad);
+                guest_pad = Some(pad);
+                (id, rx)
+            })
+    } else {
+        let admission = peers.enter_instance(shared, instance, handoff);
+        if let Some((id, _)) = &admission {
+            peer.register_inputs(*id, takeover, &session_id);
+        }
+        admission
+    };
     drop(peers);
     let Some((id, mut disconnected)) = admission else {
         let _ = ws_tx
@@ -242,7 +277,7 @@ async fn handle_websocket(
                         *session.last_activity_at.lock().await = Instant::now();
                         if text.starts_with(r#"{"type":"idle_limits","#) {
                             if let Ok(value) = serde_json::from_str::<IdleLimits>(&text) {
-                                limits = Some(value);
+                                if guest.is_none() {limits = Some(value);}
                             }
                             continue;
                         }
@@ -251,7 +286,7 @@ async fn handle_websocket(
                         // owns the game's lifetime until a client resumes it.
                         if text == r#"{"type":"keep_active"}"# {
                             peer.release_inputs();
-                            exit = PeerExit::KeepActive;
+                            if guest.is_none() { exit = PeerExit::KeepActive; }
                             let _ = ws_tx.send(Message::Text(r#"{"type":"detached"}"#.into())).await;
                             let _ = ws_tx.send(Message::Close(None)).await;
                             break;
@@ -269,7 +304,7 @@ async fn handle_websocket(
                                 takeover=false;
                             }
                         } else {
-                            handle_ws_message(&text, &session, &state, &peer);
+                            handle_ws_message(&text, &session, &state, &peer, guest.is_some());
                         }
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
@@ -284,10 +319,16 @@ async fn handle_websocket(
                 }
             }
             _ = timing.tick() => {
+                if guest.is_some() && !session.peers.lock().await.seats.active(id, Instant::now()) {
+                    let _ = ws_tx.send(Message::Text(r#"{"type":"detached"}"#.into())).await;
+                    break;
+                }
                 if ws_tx.send(Message::Text(peer.timing_report())).await.is_err() { break; }
             }
             _ = feedback.tick() => {
-                for msg in session.stream.feedback() {
+                let feedback_pad = if guest_pad.is_some() { guest_pad }
+                    else if session.stream.party_active() {Some(0)} else {None};
+                for msg in session.stream.feedback(feedback_pad) {
                     if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
                 }
             }
@@ -421,6 +462,13 @@ async fn finish_peer(
     peer.release_inputs();
     let _ = tokio::task::spawn_blocking(move || peer.stop_webrtc_pipeline()).await;
     let mut peers = session.peers.lock().await;
+    // Only the owner can change idle limits or request immediate teardown.
+    // A guest encoder failure on an otherwise parked game is a disconnect.
+    let exit = if peers.is_guest(id) {
+        PeerExit::Disconnected
+    } else {
+        exit
+    };
     let Some(generation) = peers.leave(id) else {
         return;
     };
@@ -455,17 +503,29 @@ async fn finish_peer(
     });
 }
 
-fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer: &StreamSession) {
+fn handle_ws_message(
+    text: &str,
+    session: &Session,
+    state: &Arc<AppState>,
+    peer: &StreamSession,
+    guest: bool,
+) {
     let data: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => {
-            log::warn!("Invalid JSON in WebSocket: {}", text);
+            log::warn!("Ignoring invalid signaling payload ({} bytes)", text.len());
             return;
         }
     };
 
     let msg_type = data.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
+    if guest
+        && !matches!(msg_type, "answer" | "ice" | "quality" | "keyframe")
+        && !crate::input::is_gamepad_message(msg_type)
+    {
+        return;
+    }
     match msg_type {
         "answer" => {
             let sdp = data.get("sdp").and_then(|v| v.as_str()).unwrap_or("");

@@ -5,6 +5,7 @@ pub(crate) mod auth;
 mod gpu;
 mod launch;
 pub(crate) mod metrics;
+mod party;
 mod preview;
 mod resources;
 mod sessions;
@@ -109,6 +110,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                     post(gesture::control::<gesture::Command>),
                 )
                 .route("/api/keyboard-mouse/:session_id", post(gesture::keyboard))
+                .route("/api/party/:session_id", post(party::handle))
                 .route("/api/snapshot/:session_id", get(preview::handle_snapshot))
                 .route("/api/relay/:session_id", post(sessions::handle_relay))
         } else {

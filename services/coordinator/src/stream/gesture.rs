@@ -37,7 +37,7 @@ impl Gesture for Command {
     }
 
     fn available(&self, inner: &SessionInner) -> bool {
-        !inner.virtual_pad.is_empty() || (inner.gamepad.is_some() && !self.buttons.contains(&16))
+        !inner.virtual_pad.is_empty() || (!inner.gamepads.is_empty() && !self.buttons.contains(&16))
     }
 
     fn events(&self) -> Result<Vec<Value>, StatusCode> {
@@ -227,13 +227,15 @@ fn press_events(
         return Err(StatusCode::CONFLICT);
     }
     {
-        let mut inner = stream.inner.lock();
-        if !available(&inner) {
+        if !available(&stream.inner.lock()) {
             return Err(StatusCode::CONFLICT);
         }
-        if !inner.note_and_allow_input() {
+        if !stream.input_budget.lock().allow() {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
+        stream
+            .input_activity
+            .store(super::unix_secs_now(), std::sync::atomic::Ordering::Relaxed);
     }
     routes.enter(GESTURE, false);
     for event in &events {
@@ -564,9 +566,13 @@ mod tests {
         receiver
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
-        stream.inner.lock().gamepad = Some(crate::input::gamepad::RemoteGamepad::for_receiver(
-            &receiver,
-        ));
+        stream
+            .inner
+            .lock()
+            .gamepads
+            .push(crate::input::gamepad::RemoteGamepad::for_receiver(
+                &receiver,
+            ));
         stream.routes.lock().enter(1, false);
         let held = press(&stream, &c, c.events().unwrap()).unwrap();
         assert!(stream.routes.lock().active(GESTURE));

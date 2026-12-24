@@ -36,7 +36,13 @@ for gaming in false true; do
   fi
   if [[ $gaming == true ]]; then
     grep -q 'name: COORDINATOR_K8S_NODE_NAME' <<<"$manifest"
-    grep -q 'protocol: UDP, port: 55400' <<<"$manifest"
+    for port in 55400 55401 55402 55403; do
+      grep -Fq "protocol: UDP, port: $port }" <<<"$manifest"
+    done
+    if grep -Fq 'protocol: UDP, port: 55404' <<<"$manifest"; then
+      echo "Unexpected fifth controller port" >&2
+      exit 1
+    fi
     grep -q 'name: streamarr-coordinator-session-runner' <<<"$manifest"
   elif grep -q 'session-runner' <<<"$manifest"; then
     echo "Unexpected game permissions in a media-only release" >&2

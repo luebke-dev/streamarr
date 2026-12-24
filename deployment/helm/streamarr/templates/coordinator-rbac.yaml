@@ -121,7 +121,10 @@ spec:
             matchLabels:
               {{- include "streamarr.selectorLabels" (dict "ctx" . "component" "coordinator") | nindent 14 }}
       ports:
-        - { protocol: UDP, port: 55400 }
+        # RetroArch selects a RetroPad by the receiving UDP port.
+        {{- range $port := untilStep 55400 55404 1 }}
+        - { protocol: UDP, port: {{ $port }} }
+        {{- end }}
   egress:
     - to:
         - namespaceSelector:

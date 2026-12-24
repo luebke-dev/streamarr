@@ -215,7 +215,14 @@ pub(super) async fn handle_sessions(
         .collect();
     let mut sessions = Vec::new();
     for (id, s) in visible {
-        let devices = s.peers.lock().await.len();
+        let devices = {
+            let peers = s.peers.lock().await;
+            if monitor {
+                peers.len()
+            } else {
+                peers.owner_count()
+            }
+        };
         let mut row = serde_json::json!({
             "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
             "input_idle_seconds": s.stream.seconds_since_input(),

@@ -149,19 +149,6 @@ pub(crate) struct SessionInner {
     /// Stops the compositor bus-watch thread on teardown.
     pub(crate) compositor_watch_stop: Arc<AtomicBool>,
 
-    // Input token bucket + activity tracking (S-M5, R-H1).
-    pub(crate) input_tokens: f64,
-    pub(crate) input_rate: f64,
-    pub(crate) input_last_refill: Instant,
-    /// Unix seconds of the last input event, updated by BOTH the WebSocket
-    /// and the WebRTC data-channel paths so an actively-played session over
-    /// the data channel is never idle-reaped (R-H1).
-    pub(crate) input_activity: Arc<AtomicI64>,
-
-    /// Remote-gamepad channel for player 1 (see [`crate::input::gamepad`]).
-    /// `None` until `configure_gamepad` enables it, which only happens for a
-    /// retro container. Sessions without it drop gamepad messages and never
-    /// open a UDP socket.
     video_preference: VideoPreference,
     gcc: bool,
     busy: bool,
@@ -171,7 +158,8 @@ pub(crate) struct SessionInner {
     packet_size: u32,
     audio_channels: u32,
     virtual_pad: Vec<crate::input::virtual_pad::Pad>,
-    pub(crate) gamepad: Option<crate::input::gamepad::RemoteGamepad>,
+    /// One UDP channel per player in a RetroArch session.
+    pub(crate) gamepads: Vec<crate::input::gamepad::RemoteGamepad>,
     /// Analog deadzone from the player's gaming preferences, applied to
     /// every incoming axis value before it is sent to the container.
     pub(crate) gamepad_deadzone: f64,
@@ -188,12 +176,15 @@ fn unix_secs_now() -> i64 {
 /// backend's `analog_deadzone` default so the two ends agree.
 pub const DEFAULT_GAMEPAD_DEADZONE: f64 = 0.15;
 
-impl SessionInner {
-    /// Record an input event and return whether it is within the per-session
-    /// rate budget. Runs under the `inner` lock held by the caller.
-    pub(crate) fn note_and_allow_input(&mut self) -> bool {
-        self.input_activity
-            .store(unix_secs_now(), Ordering::Relaxed);
+// Per-peer budget across both transports. One busy controller cannot
+// exhaust another player's allowance. Only accepted inputs reset idle time.
+struct InputBudget {
+    input_tokens: f64,
+    input_rate: f64,
+    input_last_refill: Instant,
+}
+impl InputBudget {
+    fn allow(&mut self) -> bool {
         let now = Instant::now();
         let elapsed = now.duration_since(self.input_last_refill).as_secs_f64();
         self.input_last_refill = now;
@@ -233,12 +224,23 @@ fn dispatch(inner_arc: &Arc<Mutex<SessionInner>>, event: &serde_json::Value) {
             let data = event;
             let player = data.get("player").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
             if data["type"] == "gamepadtrigger" {
-                if let (Some(pad), Some(index @ 0..=1), Some(value @ 0..=255)) = (
-                    inner.virtual_pad.get_mut(player),
-                    data["index"].as_u64(),
-                    data["value"].as_u64(),
-                ) {
-                    pad.trigger(index == 1, value as u8);
+                use crate::input::gamepad::{GamepadEvent, RetroPadButton};
+                if let (Some(index @ 0..=1), Some(value @ 0..=255)) =
+                    (data["index"].as_u64(), data["value"].as_u64())
+                {
+                    if let Some(pad) = inner.virtual_pad.get_mut(player) {
+                        pad.trigger(index == 1, value as u8);
+                    } else if let Some(pad) = inner.gamepads.get_mut(player) {
+                        // The network RetroPad only has digital L2/R2.
+                        pad.apply(GamepadEvent::Button {
+                            button: if index == 0 {
+                                RetroPadButton::L2
+                            } else {
+                                RetroPadButton::R2
+                            },
+                            pressed: value >= 128,
+                        });
+                    }
                 }
                 return;
             }
@@ -246,10 +248,7 @@ fn dispatch(inner_arc: &Arc<Mutex<SessionInner>>, event: &serde_json::Value) {
                 if let Some(pad) = inner.virtual_pad.get_mut(player) {
                     pad.apply(event);
                 }
-                if player != 0 {
-                    return;
-                }
-                if let Some(gp) = inner.gamepad.as_mut() {
+                if let Some(gp) = inner.gamepads.get_mut(player) {
                     gp.apply(event);
                 }
             }
@@ -291,6 +290,8 @@ pub struct StreamSession {
     routes: Arc<Mutex<crate::input::peers::Inputs>>,
     gesture: Arc<tokio::sync::Mutex<()>>,
     input_id: u64,
+    input_budget: Arc<Mutex<InputBudget>>,
+    input_activity: Arc<AtomicI64>,
     clipboard: Option<Arc<crate::input::clipboard::Clipboard>>,
     inputs: Option<Arc<Mutex<SessionInner>>>,
     lifecycle: Arc<Mutex<()>>,
@@ -317,6 +318,12 @@ impl StreamSession {
             .unwrap_or(2000.0);
 
         Ok(Self {
+            input_budget: Arc::new(Mutex::new(InputBudget {
+                input_tokens: input_rate,
+                input_rate,
+                input_last_refill: Instant::now(),
+            })),
+            input_activity: Arc::new(AtomicI64::new(unix_secs_now())),
             fps_limit: Arc::new(AtomicU64::new(fps as u64)),
             timing: Default::default(),
             frames: Default::default(),
@@ -347,10 +354,6 @@ impl StreamSession {
                 signaling_tx: None,
                 pipeline_error_tx: None,
                 compositor_watch_stop: Arc::new(AtomicBool::new(false)),
-                input_tokens: input_rate,
-                input_rate,
-                input_last_refill: Instant::now(),
-                input_activity: Arc::new(AtomicI64::new(unix_secs_now())),
                 video_preference: VideoPreference::H264,
                 gcc: false,
                 busy: false,
@@ -360,7 +363,7 @@ impl StreamSession {
                 packet_size: 1200,
                 audio_channels: 2,
                 virtual_pad: Vec::new(),
-                gamepad: None,
+                gamepads: Vec::new(),
                 gamepad_deadzone: DEFAULT_GAMEPAD_DEADZONE,
             })),
         })
@@ -455,6 +458,7 @@ impl StreamSession {
             root.fps,
         )?;
         peer.frames = self.frames.clone();
+        peer.input_activity = self.input_activity.clone();
         peer.routes = self.routes.clone();
         peer.inputs = Some(self.inner.clone());
         peer.configure_media(root.packet_size, root.audio_channels);
@@ -735,7 +739,7 @@ impl StreamSession {
         Ok(())
     }
 
-    /// Send a JSON input event to the compositor, honouring the per-session
+    /// Send a JSON input event to the compositor, honouring the per-peer
     /// input rate budget. Over-budget events are dropped (S-M5). Activity is
     /// recorded so the idle reaper sees data-channel/WS input (R-H1).
     pub fn send_input(&self, json_str: &str) {
@@ -746,6 +750,8 @@ impl StreamSession {
         let routes = self.routes.clone();
         let root = self.inputs.as_ref().unwrap_or(&self.inner).clone();
         let id = self.input_id;
+        let budget = self.input_budget.clone();
+        let activity = self.input_activity.clone();
         move |text| {
             if text.len() > 2048 {
                 return;
@@ -753,12 +759,32 @@ impl StreamSession {
             let Ok(event) = serde_json::from_str(text) else {
                 return;
             };
-            let mut routes = routes.lock();
-            if !root.lock().note_and_allow_input() {
+            if !budget.lock().allow() {
                 return;
             }
-            routes.route(id, &event, |v| dispatch(&root, v))
+            routes.lock().route(id, &event, |v| {
+                activity.store(unix_secs_now(), Ordering::Relaxed);
+                dispatch(&root, v);
+            })
         }
+    }
+
+    pub fn register_guest(&mut self, id: u64, player: usize) {
+        self.input_id = id;
+        self.clipboard = None;
+        self.routes.lock().enter_guest(id, player);
+    }
+
+    pub fn party_active(&self) -> bool {
+        self.routes.lock().party_active()
+    }
+
+    pub fn set_party(&self, enabled: bool) {
+        self.routes.lock().set_party(enabled)
+    }
+
+    pub fn revoke_guest(&self, id: u64) {
+        self.routes.lock().leave(id, |v| dispatch(&self.inner, v));
     }
 
     pub fn register_inputs(&mut self, id: u64, pending: bool, session_id: &str) {
@@ -767,13 +793,16 @@ impl StreamSession {
         let dir = std::path::Path::new(&root.lock().xdg_runtime_dir)
             .join("sessions")
             .join(session_id);
+        let budget = self.input_budget.clone();
+        let activity = self.input_activity.clone();
         self.clipboard = Some(Arc::new(crate::input::clipboard::Clipboard::new(
             dir,
             move |code| {
                 let routes = routes.lock();
-                if !routes.active(id) || !root.lock().note_and_allow_input() {
+                if !routes.active(id) || !budget.lock().allow() {
                     return false;
                 }
+                activity.store(unix_secs_now(), Ordering::Relaxed);
                 if let Some(code) = code {
                     routes.chord(code, |event| dispatch(&root, event));
                 }
@@ -819,13 +848,19 @@ impl StreamSession {
         inner.prefer_lan = prefer_lan;
     }
 
-    pub fn feedback(&self) -> Vec<String> {
+    pub fn pad_count(&self) -> usize {
+        let inner = self.inner.lock();
+        inner.virtual_pad.len().max(inner.gamepads.len()).min(4)
+    }
+
+    pub fn feedback(&self, player: Option<usize>) -> Vec<String> {
         self.inner
             .lock()
             .virtual_pad
             .iter_mut()
             .enumerate()
-            .filter_map(|(i, p)| p.feedback(i))
+            .filter(|(i, _)| player.is_none_or(|pad| *i == pad))
+            .filter_map(|(i, p)| p.feedback(if player.is_some() { 0 } else { i }))
             .collect()
     }
 
@@ -840,7 +875,7 @@ impl StreamSession {
     /// the packets find the container without pinning an IP that could
     /// change on restart.
     ///
-    pub fn configure_gamepad(&self, remote: Option<&str>, deadzone: f64) {
+    pub fn configure_gamepad(&self, remote: Option<&str>, deadzone: f64, controllers: u32) {
         let mut inner = self.inner.lock();
         inner.gamepad_deadzone = if deadzone.is_finite() {
             deadzone.clamp(0.0, 0.95)
@@ -850,7 +885,9 @@ impl StreamSession {
         let Some(container_name) = remote else {
             return;
         };
-        inner.gamepad = Some(crate::input::gamepad::RemoteGamepad::new(container_name, 0));
+        inner.gamepads = (0..controllers.clamp(1, 4) as u8)
+            .map(|player| crate::input::gamepad::RemoteGamepad::new(container_name, player))
+            .collect();
         log::info!(
             "Gamepad enabled for session (target {}:{}, deadzone {:.2})",
             container_name,
@@ -868,7 +905,7 @@ impl StreamSession {
         for pad in &mut inner.virtual_pad {
             pad.release();
         }
-        if let Some(gp) = inner.gamepad.as_mut() {
+        for gp in &mut inner.gamepads {
             gp.release_all();
         }
     }
@@ -882,7 +919,7 @@ impl StreamSession {
     /// Seconds elapsed since the last input event over any transport.
     /// Used by the idle reaper (R-H1).
     pub fn seconds_since_input(&self) -> i64 {
-        let last = self.inner.lock().input_activity.load(Ordering::Relaxed);
+        let last = self.input_activity.load(Ordering::Relaxed);
         (unix_secs_now() - last).max(0)
     }
 
@@ -1272,6 +1309,71 @@ mod tests {
             60,
         )
         .expect("new session")
+    }
+
+    #[test]
+    fn four_players_send_to_distinct_retropad_ports_and_revoke_independently() {
+        use crate::input::gamepad::{encode_joypad, RemoteGamepad, RetroPadButton};
+        use std::{net::UdpSocket, time::Duration};
+
+        let session = new_session();
+        session.inner.lock().phase = Phase::CompositorRunning;
+        session.set_party(true);
+        let mut receivers = Vec::new();
+        let mut peers = Vec::new();
+        for player in 0..4 {
+            let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+            receiver
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            session
+                .inner
+                .lock()
+                .gamepads
+                .push(RemoteGamepad::for_receiver(&receiver));
+            receivers.push(receiver);
+            let mut peer = session.peer(None).unwrap();
+            if player == 0 {
+                peer.register_inputs(1, false, "local-test");
+            } else {
+                peer.register_guest(1 + player as u64, player);
+                assert!(peer.clipboard.is_none());
+            }
+            peers.push(peer);
+        }
+        assert_eq!(session.pad_count(), 4);
+        let receive = |n: usize, button: RetroPadButton, down: bool| {
+            let mut packet = [0; 20];
+            assert_eq!(receivers[n].recv(&mut packet).unwrap(), packet.len());
+            assert_eq!(packet, encode_joypad(0, button as i32, down));
+        };
+        // One guest has exhausted its burst. Other peers retain separate budgets.
+        peers[3].input_budget.lock().input_rate = 0.0;
+        peers[3].send_input(r#"{"type":"gamepadbutton","index":3,"pressed":true}"#);
+        peers[3].input_budget.lock().input_rate = 100.0;
+        peers[3].input_budget.lock().input_tokens = 100.0;
+        for (n, peer) in peers.iter().enumerate() {
+            peer.send_input(r#"{"type":"gamepadbutton","player":0,"index":0,"pressed":true}"#);
+            receive(n, RetroPadButton::A, true);
+        }
+        session.revoke_guest(2);
+        receive(1, RetroPadButton::A, false);
+        peers[1].send_input(r#"{"type":"gamepadbutton","player":2,"index":1,"pressed":true}"#);
+        peers[2].send_input(r#"{"type":"gamepadtrigger","index":1,"value":240}"#);
+        receive(2, RetroPadButton::R2, true);
+        peers[2].send_input(r#"{"type":"gamepadtrigger","index":1,"value":0}"#);
+        receive(2, RetroPadButton::R2, false);
+        for n in [0, 2, 3] {
+            peers[n].release_inputs();
+            receive(n, RetroPadButton::A, false);
+        }
+        for receiver in receivers {
+            receiver.set_nonblocking(true).unwrap();
+            assert_eq!(
+                receiver.recv(&mut [0; 20]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
     }
 
     #[test]
