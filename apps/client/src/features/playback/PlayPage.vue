@@ -480,6 +480,23 @@ let playbackGuardTimer = null
 const savedTrackPreferences = ref(null)
 const videoElement = ref(null)
 const videoJsPlayer = ref(null)
+const uuid = computed(() => {
+  return route.params.id || route.params.guid || ''
+})
+const contentType = computed(
+  () =>
+    route.query.type ||
+    (route.query.play_command &&
+    (contentInfo.value?.episode_number != null || contentInfo.value?.media_type === 'EPISODES')
+      ? 'episode'
+      : 'movie'),
+) // 'movie' or 'episode'
+const playlistId = computed(() => route.query.playlist || route.query.playlist_id || '')
+const playlistIndex = computed(() => {
+  const parsed = Number.parseInt(route.query.playlist_index || '0', 10)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+})
+
 const playerState = ref(null)
 const {
   isFavorited,
@@ -558,23 +575,6 @@ async function openDownload(response) {
     localOpening = false
   }
 }
-
-const uuid = computed(() => {
-  return route.params.id || route.params.guid || ''
-})
-const contentType = computed(
-  () =>
-    route.query.type ||
-    (route.query.play_command &&
-    (contentInfo.value?.episode_number != null || contentInfo.value?.media_type === 'EPISODES')
-      ? 'episode'
-      : 'movie'),
-) // 'movie' or 'episode'
-const playlistId = computed(() => route.query.playlist || route.query.playlist_id || '')
-const playlistIndex = computed(() => {
-  const parsed = Number.parseInt(route.query.playlist_index || '0', 10)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
-})
 
 const gameParty = useGameParty({ store: partyStore, auth: authStore, uuid, contentInfo, route, t })
 const { controller: partyController, guest: partyGuest, localPads } = gameParty
@@ -2003,7 +2003,6 @@ const resetState = () => {
   isStartingPlayback.value = false // Reset playback guard
   resetEpisodeNavigation()
   resetPlaylistNavigation()
-  isFavorited.value = false
 
   // Clear any existing intervals
   stopProgressUpdates()

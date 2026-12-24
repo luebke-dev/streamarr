@@ -1,81 +1,57 @@
-/**
- * Favorite-toggle composable.
- *
- * Wraps GET /api/favorites/{typePrefix}/{guid}/status and
- * POST /api/favorites/{typePrefix}/{guid} into a reactive pair.
- *
- * Usage:
- *   const target = computed(() => ({ typePrefix: 'movies', guid: item.value?.guid }))
- *   const { isFavorited, toggling, checkStatus, toggle } = useFavorite(target)
- *
- * The target may be a ref, computed, or plain object. `checkStatus` is safe
- * to call when guid is falsy (no-op). `toggle` sets `toggling` during the
- * request and syncs `isFavorited` from the server response.
- *
- * @param {import('vue').Ref<{typePrefix: string, guid: string}> | () => {typePrefix: string, guid: string}} targetSource
- * @returns {{ isFavorited: import('vue').Ref<boolean>, toggling: import('vue').Ref<boolean>, checkStatus: () => Promise<void>, toggle: () => Promise<void> }}
- */
-import { ref, unref } from 'vue'
+import { ref, toValue, watch } from 'vue'
 import { api } from 'src/shared/api/client'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { logger } from 'src/shared/utils/logger'
 
-function resolveTarget(source) {
-  if (typeof source === 'function') return source()
-  return unref(source)
-}
-
+// The target may be a parent show rather than the displayed episode.
 export function useFavorite(targetSource) {
   const isFavorited = ref(false)
   const monitored = ref(false)
   const toggling = ref(false)
-
   let request = 0
 
-  async function checkStatus() {
+  function setStatus(favorite, monitor) {
+    isFavorited.value = Boolean(favorite)
+    monitored.value = Boolean(monitor)
+  }
+  function reset() {
+    request++
+    toggling.value = false
+    setStatus(false, false)
+  }
+  watch([() => toValue(targetSource)?.guid, () => toValue(targetSource)?.typePrefix], reset, {
+    flush: 'sync',
+  })
+
+  async function update(toggle) {
+    const target = toValue(targetSource)
+    if (!target?.guid || !target.typePrefix || toggling.value) return false
     const id = ++request
-    const target = resolveTarget(targetSource)
-    if (!target?.guid || !target?.typePrefix) return
+    const path = `/api/favorites/${target.typePrefix}/${target.guid}`
+    toggling.value = toggle
     try {
-      const response = await api.get(`/api/favorites/${target.typePrefix}/${target.guid}/status`)
-      const current = resolveTarget(targetSource)
-      if (
-        request !== id ||
-        current?.guid !== target.guid ||
-        current?.typePrefix !== target.typePrefix
-      )
-        return
-      isFavorited.value = response.data.is_favorited
-      monitored.value = response.data.monitored ?? false
+      const { data } = toggle ? await api.post(path) : await api.get(path + '/status')
+      if (toggle)
+        invalidateApiCache(['/api/favorites', '/api/page-layouts/', '/api/media/' + target.guid])
+      if (id !== request) return false
+      setStatus(data.is_favorited, data.monitored)
       return true
-    } catch (err) {
-      logger.error('Error checking favorite status:', err)
-    }
-  }
-
-  async function toggle() {
-    const target = resolveTarget(targetSource)
-    if (!target?.guid || !target?.typePrefix) return
-    const id = ++request
-    toggling.value = true
-    try {
-      const response = await api.post('/api/favorites/' + target.typePrefix + '/' + target.guid)
-      const current = resolveTarget(targetSource)
-      invalidateApiCache(['/api/favorites', '/api/page-layouts/', '/api/media/' + target.guid])
-      if (
-        request !== id ||
-        current?.guid !== target.guid ||
-        current?.typePrefix !== target.typePrefix
-      )
-        return
-      isFavorited.value = response.data.is_favorited
-      monitored.value = response.data.monitored ?? false
-    } catch (err) {
-      logger.error('Error toggling favorite:', err)
+    } catch (error) {
+      logger.error('Favorite request failed', error)
+      return false
     } finally {
-      toggling.value = false
+      if (id === request) toggling.value = false
     }
   }
 
-  return { isFavorited, monitored, toggling, checkStatus, toggle }
+  return {
+    isFavorited,
+    monitored,
+    toggling,
+    reset,
+    checkStatus: () => update(false),
+    toggle: () => update(true),
+    // A media user-data response already includes the favorite status.
+    fromUserData: (data) => setStatus(data.is_favorite, data.favorite_monitored),
+  }
 }

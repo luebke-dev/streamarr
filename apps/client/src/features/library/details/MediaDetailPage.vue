@@ -374,7 +374,7 @@ import {
   libraryForType,
 } from 'src/shared/composables/useMediaFormatters'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
-import { useFavorite } from 'src/features/library/useFavorite'
+import { useMediaUserData } from '../useMediaUserData'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { MediaTypes, getMediaItem, getMediaItemChildren, invalidateChildren } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
@@ -383,7 +383,6 @@ import { logger } from 'src/shared/utils/logger'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import MediaLoadingState from 'src/shared/components/MediaLoadingState.vue'
 import MediaErrorState from 'src/shared/components/MediaErrorState.vue'
-import { getViewingHistory } from 'src/features/playback/progress/historyApi'
 import MediaHeroSection from 'src/features/library/details/MediaHeroSection.vue'
 import PlaybackChoices from 'src/features/library/details/PlaybackChoices.vue'
 import MediaReview from 'src/features/acquisition/MediaReview.vue'
@@ -423,27 +422,6 @@ export default {
     const { t } = useI18n()
 
     const mediaGuidRef = computed(() => String(route.params.guid || ''))
-    const playbackData = ref({})
-    const {
-      canDownload,
-      allowed,
-      status: downloadStatus,
-      progress: downloadProgress,
-      error: downloadError,
-      busy: downloadBusy,
-      start: startDownload,
-      remove: removeDownload,
-    } = useOfflineDownload(mediaGuidRef, { playbackData })
-
-    const downloadLabel = computed(() => {
-      if (downloadStatus.value === 'ready') return t('mediaDetail.downloadReady')
-      if (downloadStatus.value === 'queued') return t('mediaDetail.downloadQueued')
-      if (downloadStatus.value === 'downloading') {
-        return t('mediaDetail.downloading', { percent: downloadProgress.value })
-      }
-      if (downloadStatus.value === 'failed') return t('mediaDetail.downloadFailed')
-      return t('mediaDetail.download')
-    })
     const $q = useQuasar()
     const authStore = useAuthStore()
     const remoteControlStore = useRemoteControlStore()
@@ -481,9 +459,6 @@ export default {
     const externalLinks = ref([])
     const downloads = ref([])
     const playingMedia = ref(false) // Prevent double-play
-    const lastPlayed = ref(null)
-    const isPlayed = ref(false)
-    const togglingPlayed = ref(false)
     const loadingInstantMix = ref(false)
 
     // WebSocket handler for cleanup
@@ -542,6 +517,48 @@ export default {
       isContainerType,
     } = typeFlags
 
+    // Resolve the GUID and type prefix to use for favoriting.
+    // Seasons and episodes always favorite their top-level show.
+    function getFavoriteTarget() {
+      if (isSeason.value || isEpisode.value) {
+        // Walk up to the show: prefer loaded showItem, fall back to parent_guid.
+        const showGuid =
+          showItem.value?.guid || (isSeason.value ? mediaItem.value?.parent_guid : null)
+        return { typePrefix: 'shows', guid: showGuid || mediaItem.value?.guid }
+      }
+      return {
+        typePrefix: libraryForType(mediaType.value)?.toLowerCase(),
+        guid: mediaItem.value?.guid,
+      }
+    }
+
+    const userState = useMediaUserData(mediaGuidRef, getFavoriteTarget, { initial: {} })
+    const { data: playbackData, isPlayed, lastPlayed, togglingPlayed } = userState
+    const {
+      isFavorited, monitored: favoriteMonitored, toggling: togglingFavorite, toggle: toggleFavorite,
+    } = userState.favorite
+    const feedbackSupported = computed(() => Boolean(libraryForType(mediaType.value)))
+
+    const {
+      canDownload,
+      allowed,
+      status: downloadStatus,
+      progress: downloadProgress,
+      error: downloadError,
+      busy: downloadBusy,
+      start: startDownload,
+      remove: removeDownload,
+    } = useOfflineDownload(mediaGuidRef, { playbackData })
+
+    const downloadLabel = computed(() => {
+      if (downloadStatus.value === 'ready') return t('mediaDetail.downloadReady')
+      if (downloadStatus.value === 'queued') return t('mediaDetail.downloadQueued')
+      if (downloadStatus.value === 'downloading') {
+        return t('mediaDetail.downloading', { percent: downloadProgress.value })
+      }
+      if (downloadStatus.value === 'failed') return t('mediaDetail.downloadFailed')
+      return t('mediaDetail.download')
+    })
     const party = usePartyStore()
 
     usePageTitle(() => {
@@ -876,17 +893,7 @@ export default {
         if (isStale()) return
 
         mediaItem.value = data
-        lastPlayed.value = null
-        if (isGame.value) {
-          getViewingHistory({ content_guid: guid, per_page: 1 })
-            .then(({ items }) => {
-              const date = items?.[0]?.last_watched_at
-              if (!isStale() && date) lastPlayed.value = new Date(date).toLocaleDateString()
-            })
-            .catch((e) => logger.debug('Game history unavailable', e))
-        }
-        playbackData.value = {}
-        isPlayed.value = isFavorited.value = favoriteMonitored.value = false
+        userState.reset()
         playQuery.value={}
         files.value = data.files || []
         releases.value = data.releases || []
@@ -942,10 +949,7 @@ export default {
         }
 
         // Fetch availability (triggers auto-search, determines playability)
-        await refreshAvailability()
-        if (isStale()) return
-
-        await loadUserDataStatus()
+        await Promise.all([refreshAvailability(), userState.load()])
         if (isStale()) return
 
         // Load downloads for admin
@@ -1091,71 +1095,29 @@ export default {
 
     // Add to list
     async function addToList() {
-      if (!mediaItem.value) return
+      const item = mediaItem.value
+      if (!item) return
       const { default: AddToListDialog } = await import('src/features/library/lists/AddToListDialog.vue')
+      if (item.guid !== mediaGuidRef.value) return
       $q.dialog({
         component: AddToListDialog,
         componentProps: {
-          mediaTitle: mediaItem.value.title || '',
-          mediaGuid: mediaItem.value.guid,
-          mediaType: mediaItem.value.media_type,
+          mediaTitle: item.title || '',
+          mediaGuid: item.guid,
+          mediaType: item.media_type,
         },
-      }).onOk(() => {})
-    }
-
-    // Resolve the GUID and type prefix to use for favoriting.
-    // Seasons and episodes always favorite their top-level show.
-    function getFavoriteTarget() {
-      if (isSeason.value || isEpisode.value) {
-        // Walk up to the show: prefer loaded showItem, fall back to parent_guid.
-        const showGuid =
-          showItem.value?.guid || (isSeason.value ? mediaItem.value?.parent_guid : null)
-        return { typePrefix: 'shows', guid: showGuid || mediaItem.value?.guid }
-      }
-      return {
-        typePrefix: libraryForType(mediaType.value)?.toLowerCase(),
-        guid: mediaItem.value?.guid,
-      }
-    }
-
-    const {
-      isFavorited,
-      monitored: favoriteMonitored,
-      toggling: togglingFavorite,
-      toggle: toggleFavorite,
-    } = useFavorite(getFavoriteTarget)
-
-    const feedbackSupported = computed(() => Boolean(libraryForType(mediaType.value)))
-
-    async function loadUserDataStatus() {
-      const guid = mediaItem.value?.guid
-      if (!guid) return
-      try {
-        const data = await mediaService.getMediaUserData(guid)
-        if (mediaItem.value?.guid !== guid) return
-        playbackData.value = data
-        isFavorited.value = data.is_favorite
-        favoriteMonitored.value = data.favorite_monitored
-        isPlayed.value = data.is_played
-      } catch (err) {
-        logger.debug('[MediaDetail] Could not load user data:', err)
-      }
+      })
     }
 
     async function togglePlayed() {
-      if (!mediaItem.value?.guid || isContainerType.value) return
-      togglingPlayed.value = true
+      if (isContainerType.value) return
       try {
-        const data = await mediaService.setMediaPlayed(mediaItem.value.guid, isPlayed.value)
-        isPlayed.value = Boolean(data?.is_played)
+        await userState.togglePlayed()
       } catch (err) {
         logger.error('Error toggling played state:', err)
         $q.notify({ type: 'negative', message: t('common.actionFailed') })
-      } finally {
-        togglingPlayed.value = false
       }
     }
-
 
     // WebSocket event handlers
     function handleReleasesUpdated(data) {

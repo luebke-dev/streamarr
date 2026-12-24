@@ -350,7 +350,6 @@ const saveIcon = computed(() => (isFavorited.value ? 'mdi-heart' : 'mdi-heart-ou
 watch(
   song,
   (guid) => {
-    isFavorited.value = false
     if (guid) void checkStatus()
   },
   { immediate: true },

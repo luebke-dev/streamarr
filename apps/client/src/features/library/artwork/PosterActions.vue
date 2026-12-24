@@ -43,14 +43,12 @@
   </q-dialog>
 </template>
 <script setup>
-import { inject } from 'vue'
+import { inject, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import { useFavorite } from 'src/features/library/useFavorite'
+import { useMediaUserData } from '../useMediaUserData'
 import ArtworkImage from './ArtworkImage.vue'
 import MediaFeedbackButtons from 'src/features/library/details/MediaFeedbackButtons.vue'
-import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
-import { getMediaUserData } from 'src/features/library/mediaService'
 
 const props = defineProps({
   guid: String,
@@ -63,18 +61,15 @@ const emit = defineEmits(['details', 'close'])
 const q = useQuasar()
 const { t } = useI18n()
 const reload = inject('reloadPosterRows', null)
-const { isFavorited, toggling, toggle } = useFavorite(() => ({
-  typePrefix: props.library.toLowerCase(),
-  guid: props.guid,
-}))
-const { data: userData } = useAsyncResource(
-  async () => {
-    const data = await getMediaUserData(props.guid)
-    isFavorited.value = data.is_favorite
-    return data
-  },
-  { immediate: true },
+const {
+  data: userData,
+  favorite: { isFavorited, toggling, toggle },
+  load,
+} = useMediaUserData(
+  () => props.guid,
+  () => ({ typePrefix: props.library.toLowerCase(), guid: props.guid }),
 )
+watch(() => props.guid, load, { immediate: true })
 let dirty = false
 let closed = false
 function changed(feedback) {
