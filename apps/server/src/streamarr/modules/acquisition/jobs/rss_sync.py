@@ -37,7 +37,8 @@ async def rss_sync_impl() -> dict:
                         f"RSS: polled {payload['indexers_polled']} indexer(s), "
                         f"{payload['feed_items']} item(s), "
                         f"{payload['matched_roots']} matched root(s), "
-                        f"{payload['triggered']} triggered"
+                        f"{payload['triggered']} favorite checks, "
+                        f"{payload.get('watch_searches', 0)} availability searches"
                     ),
                 )
             return payload

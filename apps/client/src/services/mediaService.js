@@ -154,8 +154,8 @@ export async function getMediaAvailability(guid) {
   return response.data
 }
 
-export async function toggleMediaWatch(guid) {
-  const response = await api.post(`/api/media/${guid}/watch`)
+export async function setMediaWatch(guid, enabled) {
+  const response = await api.post(`/api/media/${guid}/watch`, { enabled })
   invalidateMediaCache(guid)
   return response.data
 }

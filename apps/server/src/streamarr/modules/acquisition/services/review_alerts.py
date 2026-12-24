@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.models.media_watch import MediaIssue, ReviewThread
 from streamarr.modules.gaming.services import game_push
+from streamarr.modules.media.services.media_access import can_read_media
 from streamarr.modules.notifications.models.notification import Notification
 from streamarr.modules.notifications.services.notification import inbox_changed
 from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.permission import PermissionService
 
 logger = logging.getLogger(__name__)
 _ADMIN_TOPICS = {"admin_requests", "admin_issues"}
@@ -23,6 +25,7 @@ _EVENTS = {
     "approved": ("Freigegeben", "Approved"),
     "queued": ("Download beauftragt", "Download queued"),
     "waiting": ("Prüfung erforderlich", "Needs review"),
+    "matched": ("Passender Indexer-Treffer", "Matching release found"),
     "available": ("Verfügbar", "Available"),
     "declined": ("Abgelehnt", "Declined"),
     "resolved": ("Erledigt", "Resolved"),
@@ -53,6 +56,19 @@ async def _wake(owner: UUID, notice_id: UUID) -> None:
     except Exception:
         # The durable inbox still delivers the notice on reconnect.
         logger.warning("Review wake unavailable")
+
+
+async def owner_can_read(
+    db: AsyncSession, user_id: UUID, item, *, permanent_favorite: bool = False
+) -> bool:
+    """Recheck access after an asynchronous search, import or policy change."""
+    user = await db.get(User, user_id, populate_existing=True)
+    if not user or not user.is_active:
+        return False
+    permissions = await PermissionService(db).resolve_user_permissions(user.guid)
+    return (
+        not permanent_favorite or user.is_superuser or permissions.favorites_permanent
+    ) and can_read_media(user, permissions, item)
 
 
 async def commit_updates(

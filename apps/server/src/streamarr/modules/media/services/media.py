@@ -493,18 +493,6 @@ class MediaService:
         )
         return list(result.scalars().all())
 
-    async def get_watch(self, user_guid: uuid.UUID, item_guid: uuid.UUID):
-        """The MediaWatch row for (user, item), or None."""
-        from streamarr.modules.acquisition.models.media_watch import MediaWatch
-
-        result = await self.db.execute(
-            select(MediaWatch).where(
-                MediaWatch.user_guid == user_guid,
-                MediaWatch.media_item_guid == item_guid,
-            )
-        )
-        return result.scalars().first()
-
     async def get_by_external_id(
         self,
         provider: str,

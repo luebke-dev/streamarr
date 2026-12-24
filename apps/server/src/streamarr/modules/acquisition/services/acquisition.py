@@ -1,9 +1,7 @@
 """Policy shared by Smart Play, availability, requests and the existing download worker."""
 
-import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -14,20 +12,23 @@ from sqlalchemy import func, select
 from streamarr.modules.acquisition.models.media_watch import (
     MediaIssue,
     MediaRequest,
-    MediaWatch,
     ReviewThread,
 )
 from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
-from streamarr.modules.acquisition.services.review_alerts import commit_updates
-from streamarr.modules.media.models.media import MediaFile, MediaItem
-from streamarr.modules.notifications.models.notification import Notification
+from streamarr.modules.acquisition.services.review_alerts import (
+    commit_updates,
+    owner_can_read,
+)
+from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.playback.services.source_selection import local_source
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.group import UserGroupLink
 from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
 KEY = "automation.media_policy"
-ACTIVE = ("pending", "approved", "queued", "waiting")
+WATCH_STATES = ("watching", "matched")
+ACTIVE = ("pending", "approved", "queued", "waiting", *WATCH_STATES)
 
 
 class Assignment(BaseModel):
@@ -125,11 +126,8 @@ async def _validate_request(db, item):
         "GAMES",
     ):
         raise HTTPException(409, "Instant Download")
-    for path in await db.scalars(
-        select(MediaFile.file_path).filter_by(media_item_guid=item.guid)
-    ):
-        if await asyncio.to_thread(Path(path).is_file):
-            raise HTTPException(409, "Already available")
+    if await local_source(db, item.guid):
+        raise HTTPException(409, "Already available")
 
 
 def _request_limit(cfg: Policy, user_id: UUID, groups: set[UUID], library: str) -> int:
@@ -170,17 +168,6 @@ async def _request_status(db, user, item):
         )
         if count >= limit:
             raise HTTPException(429, "Request quota reached")
-    watch = await db.scalar(
-        select(MediaWatch).filter_by(user_guid=user.guid, media_item_guid=item.guid)
-    )
-    if not watch:
-        db.add(
-            MediaWatch(
-                guid=uuid4(),
-                user_guid=user.guid,
-                media_item_guid=item.guid,
-            )
-        )
     return status
 
 
@@ -200,8 +187,12 @@ async def _open_thread(db, user, item, model, **fields):
 async def submit_request(db, user, item, text):
     await _validate_request(db, item)
     existing = await _open_thread(db, user, item, MediaRequest)
-    if existing:
+    if existing and existing.status not in WATCH_STATES:
         return existing
+    if existing:
+        existing.status = "cancelled"
+        note(existing, user.guid, "")
+        await db.flush()
     request = MediaRequest(
         media_item_guid=item.guid,
         user_guid=user.guid,
@@ -213,6 +204,36 @@ async def submit_request(db, user, item, text):
     else:
         await commit_updates(db, [request], item.title, needs_review=True)
     return request
+
+
+async def set_watch(db, user, item, enabled: bool):
+    """Notification requests follow the normal quota and inbox, never the download queue."""
+    existing = await _open_thread(db, user, item, MediaRequest)
+    if existing:
+        if existing.status not in WATCH_STATES:
+            raise HTTPException(409, "Already requested")
+        if not enabled:
+            await transition(db, existing, item, user.guid, "cancel", "")
+        return {"is_watched": enabled, "request_guid": existing.guid}
+    if not enabled:
+        return {"is_watched": False}
+    if not category(item):
+        raise HTTPException(422, "Unsupported media type")
+    if await local_source(db, item.guid):
+        raise HTTPException(409, "Already available")
+    await _request_status(db, user, item)
+    entry = MediaRequest(
+        media_item_guid=item.guid, user_guid=user.guid, status="watching"
+    )
+    _record_thread(db, user, item, entry, "", "watch")
+    await db.commit()
+    # A search could have finished between the availability check and the click.
+    from streamarr.modules.acquisition.services.availability_requests import (
+        notify_matches,
+    )
+
+    await notify_matches(db, item.guid)
+    return {"is_watched": True, "request_guid": entry.guid}
 
 
 async def submit_issue(db, user, item, reason, text):
@@ -301,35 +322,20 @@ async def complete(db, item_id):
     item = await db.get(MediaItem, item_id)
     if not item:
         return
-    if not await db.scalar(
-        select(MediaFile.guid).filter_by(media_item_guid=item.guid).limit(1)
-    ):
+    if not await local_source(db, item.guid):
         return
-    requests = (
-        await db.scalars(
-            select(MediaRequest)
-            .filter_by(media_item_guid=item.guid)
-            .where(MediaRequest.status.in_(ACTIVE))
-            .with_for_update()
-        )
-    ).all()
-    notified = {case.user_guid for case in requests}
+    from streamarr.modules.acquisition.services.availability_requests import (
+        relevant_requests,
+    )
+
+    requests = await relevant_requests(db, item, released=False)
+    recipients = []
     for case in requests:
         case.status = "available"
         note(case, None, "")
-    for watch in await db.scalars(
-        select(MediaWatch).filter_by(media_item_guid=item.guid)
-    ):
-        if watch.user_guid not in notified:
-            db.add(
-                Notification(
-                    user_id=watch.user_guid,
-                    subject=item.title[:500],
-                    message="Available",
-                )
-            )
-        await db.delete(watch)
-    await commit_updates(db, requests, item.title)
+        if await owner_can_read(db, case.user_guid, item):
+            recipients.append(case)
+    await commit_updates(db, recipients, item.title)
 
 
 def record(db, guid, event, message):
@@ -372,7 +378,10 @@ async def transition(
     """Apply a validated action on a locked thread after the API authorizes the actor."""
     if action not in {"approve", "decline", "cancel", "resolve", "comment"}:
         raise HTTPException(422)
-    if case.status not in ("pending", "waiting"):
+    if isinstance(case, MediaRequest) and case.status in WATCH_STATES:
+        if action != "cancel" or actor_guid != case.user_guid:
+            raise HTTPException(409, "Personal availability request")
+    elif case.status not in ("pending", "waiting"):
         raise HTTPException(409)
     if action in ("approve", "decline") and not isinstance(case, MediaRequest):
         raise HTTPException(422)

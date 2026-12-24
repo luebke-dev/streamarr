@@ -95,6 +95,8 @@ If the desktop player loses its connection, it can retry from the last position.
 
 Choose **Report Problem** in the player for a wrong file, language, picture or sound problem. Include the episode and playback time. Open **Settings → My issues** to see replies and update your report. An administrator may have enabled an [automatic search for another version](../administration/acquisition.md#handle-playback-issues). Streamarr keeps the original file.
 
+If you see **Notify when available**, select it to get a notification at the first matching release. Open **Settings → My requests** to check the status or withdraw the alert. **Match found** means you can select the title and start playback. **Available** means a local file is ready. Watching for a match does not start a download. Favorites may download automatically according to server settings.
+
 For a missing title, use **Request** if the library offers it. Open **Settings → My requests** to follow the request. The server chooses the release according to the current library rules. Android lets you mute **My requests** and **My issues** separately.
 
 For a desktop app fault, use the [diagnostic report](desktop.md#reporting-a-problem).

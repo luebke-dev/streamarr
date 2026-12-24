@@ -16,8 +16,16 @@ Set **Enable On-Demand Downloads** under [Movies, Shows or Music](libraries.md).
 | --- | --- |
 | The client has a completed offline copy | The player prefers the local copy. |
 | A server file exists or a download is running | Streamarr plays the file or follows the current download. |
-| The title is missing and on-demand downloads are enabled | The existing playback search runs. A new request is unavailable. |
+| The title is missing and on-demand downloads are enabled | The player searches on demand. A user can follow a title with no matching release yet. |
 | The title is missing and on-demand downloads are disabled | The detail page offers a request. For shows this targets the selected episode. |
+
+## Availability alerts
+
+**Notify when available** creates a personal entry under **My requests**. It follows the request quota and appears in the administration list as **Watching**. It needs no approval. Users can withdraw it.
+
+Enable RSS sync and configure an RSS-capable indexer to check new releases in the background. A feed entry triggers the usual search for the specific title or episode. The first matching release with a usable link sends a personal notification through the requests channel. A file import changes the entry to **Available**. Search results can also trigger the alert without an RSS feed.
+
+An alert alone never queues a transfer. Playing the title starts an on-demand download when allowed. For monitored favorites, the existing automatic download and quality upgrade settings still apply. A favorite and an alert for the same episode share one search.
 
 ## Review a request
 

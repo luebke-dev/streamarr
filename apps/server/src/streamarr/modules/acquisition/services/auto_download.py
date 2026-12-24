@@ -55,6 +55,7 @@ class AutoDownloadService:
         replace_media_file_guid: str | None = None,
         backfill: bool = False,
         platform: str | None = None,
+        search_missing: bool = True,
     ) -> dict[str, Any] | None:
         """Automatically download the best available release for a media item.
 
@@ -84,7 +85,7 @@ class AutoDownloadService:
             return None
 
         plan = await self.plan_release(
-            media_item, user_guid, user_preferences, platform
+            media_item, user_guid, user_preferences, platform, search_missing=search_missing
         )
         if plan is None:
             return None
@@ -111,6 +112,7 @@ class AutoDownloadService:
         platform: str | None = None,
         *,
         excluded_titles: frozenset[str] = frozenset(),
+        search_missing: bool = True,
     ) -> ReleasePlan | None:
         """Use the same profile, language and scoring rules for every acquisition."""
         downloaders, link_types = await self._download_options(media_item)
@@ -118,7 +120,7 @@ class AutoDownloadService:
             logger.warning("No compatible music downloader configured")
             return None
         candidates = await self._release_candidates(
-            media_item, platform, link_types, user_guid, excluded_titles
+            media_item, platform, link_types, user_guid, excluded_titles, search_missing
         )
         if candidates is None:
             return None
@@ -188,12 +190,15 @@ class AutoDownloadService:
         link_types: frozenset[str],
         user_guid: str | None,
         excluded_titles: frozenset[str],
+        search_missing: bool = True,
     ) -> tuple[MediaItem, list[MediaRelease]] | None:
         """Search once if no cached release matches the requested format and downloader."""
         releases = self._usable_releases(item, platform, link_types, excluded_titles)
         if releases:
             return item, releases
 
+        if not search_missing:
+            return None
         refreshed = await self._search_missing(item, user_guid)
         if refreshed is None:
             return None
@@ -303,12 +308,12 @@ class AutoDownloadService:
         best, decisions = await self.rank_loaded(item)
         return item, best, decisions
 
-    async def rank_loaded(self, item: MediaItem):
+    async def rank_loaded(self, item: MediaItem, *, user_guid: str | None = None):
         """Explain a candidate with releases and links already loaded."""
         decisions: dict[str, dict] = {}
         if not item.releases:
             return None, decisions
-        params = await self._resolve_scoring_params(item, None)
+        params = await self._resolve_scoring_params(item, user_guid)
         best = await MediaService(self.db).select_best_release(
             item, item.releases, decisions=decisions, require_links=True, **params
         )

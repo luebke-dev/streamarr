@@ -20,6 +20,9 @@
             .join(' · ')
         }}
       </q-item-label>
+      <q-item-label v-if="watch" caption class="text-grey-4">
+        {{ t(entry.status === 'matched' ? 'acquisition.onPlay' : 'acquisition.onMatch') }}
+      </q-item-label>
       <q-item-label v-if="lastText && !expanded" class="ellipsis q-mt-xs text-grey-4">{{
         lastText
       }}</q-item-label>
@@ -55,6 +58,7 @@
       </div>
       <div v-if="open">
         <q-input
+          v-if="!watch"
           outlined
           dense
           dark
@@ -96,10 +100,14 @@ const emit = defineEmits(['toggle', 'updated'])
 const { t, busy, call } = useAcquisition()
 const entry = computed(() => props.row.entry)
 const issue = computed(() => Boolean(entry.value.reason))
-const open = computed(() => ['pending', 'waiting'].includes(entry.value.status))
+const watch = computed(() => ['watching', 'matched'].includes(entry.value.status))
+const open = computed(() =>
+  watch.value ? props.personal : ['pending', 'waiting'].includes(entry.value.status),
+)
 const text = ref('')
 const lastText = computed(() => entry.value.thread?.at(-1)?.text)
 const actions = computed(() => {
+  if (watch.value) return ['cancel']
   if (props.personal) return ['comment', 'cancel']
   return issue.value ? ['resolve', 'comment'] : ['approve', 'decline', 'comment']
 })
@@ -110,7 +118,12 @@ function date(value) {
   )
 }
 function status(value) {
-  const aliases = { cancelled: 'withdrawn', waiting: 'waitingForRetry' }
+  const aliases = {
+    cancelled: 'withdrawn',
+    waiting: 'waitingForRetry',
+    watching: 'watchingForRelease',
+    matched: 'releaseMatched',
+  }
   return t('acquisition.' + (aliases[value] || value))
 }
 

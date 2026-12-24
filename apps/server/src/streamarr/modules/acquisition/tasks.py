@@ -1,5 +1,6 @@
 import logging
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, select
 
@@ -101,6 +102,16 @@ async def rss_sync() -> dict:
     return await rss_sync_impl()
 
 
+@broker.task(task_name="streamarr.worker:process_rss_release")
+async def process_rss_release(item_id: str, favorite_id: str | None = None) -> None:
+    from streamarr.modules.acquisition.services.rss_sync import process_announcement
+
+    async with sessionmanager.session() as db:
+        await process_announcement(
+            db, UUID(item_id), UUID(favorite_id) if favorite_id else None
+        )
+
+
 @broker.task(
     task_name="streamarr.worker:tick_upgrade_scan", schedule=[{"cron": "*/15 * * * *"}]
 )  # Every 15 minutes
@@ -127,14 +138,17 @@ async def run_upgrade_search(media_item_guid: str) -> dict:
 )
 async def dispatch_media_requests():
     from streamarr.modules.acquisition.services.acquisition import retry_approved
+    from streamarr.modules.acquisition.services.availability_requests import (
+        reconcile_imports,
+    )
 
     async with sessionmanager.session() as db:
+        await reconcile_imports(db)
         return await retry_approved(db)
 
 
 @broker.task(task_name="streamarr.worker:process_issue")
 async def process_issue(issue_id: str) -> None:
-    from uuid import UUID
 
     from streamarr.modules.acquisition.services.issue_actions import run
 
@@ -155,7 +169,6 @@ async def reconcile_issues() -> None:
 
 @broker.task(task_name="streamarr.worker:acquire_request")
 async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
-    from uuid import UUID
 
     from streamarr.modules.acquisition.models.media_watch import MediaRequest
     from streamarr.modules.acquisition.services.acquisition import (

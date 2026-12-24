@@ -82,10 +82,6 @@ class UpgradeScanService:
 async def run_upgrade_search_impl(media_item_guid: str) -> dict:
     """Force a fresh release search then attempt a profile-gated upgrade."""
     from streamarr.core.database import sessionmanager
-    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-    from streamarr.modules.acquisition.services.quality_profile import (
-        QualityProfileService,
-    )
     from streamarr.modules.acquisition.services.release_search import (
         ReleaseSearchService,
     )
@@ -94,24 +90,25 @@ async def run_upgrade_search_impl(media_item_guid: str) -> dict:
         await ReleaseSearchService(db).search_and_store_releases(
             media_item_guid, None, force=True
         )
-        # The file we intend to replace = the current best existing file.
-        import uuid as _uuid
+        return await upgrade_cached(db, media_item_guid)
 
-        replace_guid = None
-        try:
-            mf = await QualityProfileService(db).best_existing_file(
-                _uuid.UUID(media_item_guid)
-            )
-            if mf is not None:
-                replace_guid = str(mf.guid)
-        except Exception as exc:
-            logger.debug("best_existing_file failed for %s: %s", media_item_guid, exc)
 
+async def upgrade_cached(db: AsyncSession, media_item_guid: str) -> dict:
+    """Apply the same upgrade policy after an RSS or scheduled search."""
+    from uuid import UUID
+
+    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+    from streamarr.modules.acquisition.services.quality_profile import (
+        QualityProfileService,
+    )
+
+    existing = await QualityProfileService(db).best_existing_file(UUID(media_item_guid))
+    result = None
+    if existing is not None:
         result = await AutoDownloadService(db).auto_download(
             media_item_guid,
-            None,
-            None,
             upgrade=True,
-            replace_media_file_guid=replace_guid,
+            replace_media_file_guid=str(existing.guid),
+            search_missing=False,
         )
     return {"media_item": media_item_guid, "dispatched": bool(result)}

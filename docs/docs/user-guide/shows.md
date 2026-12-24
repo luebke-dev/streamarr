@@ -35,7 +35,7 @@ The player shows the series name, episode number and title. **Previous Episode**
 
 ## Missing episodes
 
-- On the server, [Smart Play](streaming.md#smart-play) checks available files and the download policy. **Notify when available** lets you follow an unavailable title.
+- On the server, [Smart Play](streaming.md#smart-play) checks available files and the download policy. **Notify when available** follows the selected episode in **My requests**. A release for a different episode will not trigger the alert.
 - Adding a show to [Favorites](favorites.md#monitored-favorites) can enable monitoring when your administrator permits it.
 - On Android, you can separately [save upcoming episodes](devices.md#automatically-download-the-next-episode-on-android) to the phone while you watch over unmetered Wi-Fi.
 

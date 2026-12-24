@@ -10,9 +10,9 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError, MultipleResultsFound
+from sqlalchemy.exc import MultipleResultsFound
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -21,7 +21,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
-from streamarr.modules.acquisition.models.media_watch import MediaWatch
+from streamarr.modules.acquisition.services.acquisition import set_watch
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
 from streamarr.modules.collections.services.list import (
@@ -1232,39 +1232,16 @@ async def get_media_availability(
 
 
 @router.post("/{item_guid}/watch")
-async def toggle_media_watch(
+async def set_media_watch(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
+    enabled: bool = Body(True, embed=True, strict=True),
 ):
-    """Toggle watch status for a media item (notify when available)."""
-    # Check media item exists
-    media_item = await MediaService(db).get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-    require_media_read_access(
-        current_user,
-        permissions,
-        media_item,
-        hide_age_denials=True,
-    )
-
-    # Check if already watching
-    watch = await MediaService(db).get_watch(current_user.guid, item_guid)
-
-    if watch:
-        await db.delete(watch)
-        await db.commit()
-        return {"is_watched": False}
-    else:
-        new_watch = MediaWatch(user_guid=current_user.guid, media_item_guid=item_guid)
-        db.add(new_watch)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-        return {"is_watched": True}
+    """Set a personal availability request. Replaying a request is idempotent."""
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    return await set_watch(db, current_user, item, enabled)
 
 
 # ==================== Show Resume ====================

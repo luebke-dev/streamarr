@@ -15,7 +15,7 @@ Open **Movies** or [search](search.md) for a title. Select a poster for the syno
 | Button | What it does |
 |--------|--------------|
 | **Watch** | Starts Smart Play (see below) |
-| **Notify when available** | Shown instead of *Watch* when the title has no playable source yet — marks the title as *Watching* so it is tracked for you |
+| **Notify when available** | Follow a missing movie in **My requests**. You get a notification when a matching release is found. |
 | **Add to List** | Opens a dialog to pick one of your [lists](lists.md) |
 | **Favorite** | Heart icon — adds the title to your [favorites](favorites.md) |
 | **Like** / **Not interested** | [Rate this movie](favorites.md#adjusting-personal-recommendations) or select the same thumb again to clear your vote |

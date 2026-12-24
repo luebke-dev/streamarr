@@ -758,6 +758,10 @@ export default {
       subscribe,
       unsubscribe,
       getWebSocketHandler: () => websocketHandler.value,
+      onWatchError: (status) => $q.notify({
+        type: 'warning',
+        message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
+      }),
     })
 
     const { episode, seasonGuid, episodeCode, progress } = useDetailPlayback({

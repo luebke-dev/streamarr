@@ -3,11 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useDownloadPolling } from 'src/composables/useDownloadPolling'
 import { useMediaAvailability } from 'src/composables/useMediaAvailability'
-import { getMediaAvailability } from 'src/services/mediaService'
+import { getMediaAvailability, setMediaWatch } from 'src/services/mediaService'
 
 const socket = vi.hoisted(() => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }))
 vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => socket }))
-vi.mock('src/services/mediaService', () => ({ getMediaAvailability: vi.fn() }))
+vi.mock('src/services/mediaService', () => ({
+  getMediaAvailability: vi.fn(),
+  setMediaWatch: vi.fn(),
+}))
 
 let wrapper
 function setup(factory) {
@@ -108,4 +111,21 @@ it('uses the server phase even when progress resets or reaches 100', () => {
   expect(polling.downloadProgress.value).toBe(100)
   polling.setDownloadState({ download_status: 'Queued', download_progress: 0 })
   expect(polling.downloadPhase.value).toBe('queued')
+})
+
+it('watches the next episode once and ignores a late result on a different title', async () => {
+  const mediaItem = ref({ guid: 'series' })
+  const detail = setup(() => useMediaAvailability({ mediaItem, ...socket }))
+  detail.availability.value = { status: 'unavailable', target_guid: 'episode', is_watched: false }
+  const reply = Promise.withResolvers()
+  setMediaWatch.mockReturnValueOnce(reply.promise)
+  const pending = detail.toggleWatch()
+  await detail.toggleWatch()
+  expect(setMediaWatch).toHaveBeenCalledTimes(1)
+  expect(setMediaWatch).toHaveBeenCalledWith('episode', true)
+  mediaItem.value = { guid: 'next' }
+  detail.availability.value = { status: 'unavailable', is_watched: false }
+  reply.resolve({ is_watched: true })
+  await pending
+  expect(detail.availability.value.is_watched).toBe(false)
 })

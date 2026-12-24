@@ -1252,6 +1252,15 @@ class ListService:
         await self.db.commit()
 
     @staticmethod
+    def favorite_owners(item_guid):
+        """Actual list membership, even while the asynchronous monitor catches up."""
+        return (select(List.owner_guid)
+                .join(ListItem, ListItem.list_guid == List.guid)
+                .where(List.list_type == ListType.FAVORITES,
+                       ListItem.item_guid == item_guid,
+                       List.is_active.is_(True)))
+
+    @staticmethod
     def favorites_id(user_guid: str | uuid.UUID):
         """One Favorites list per owner, backed by the partial unique index."""
         return select(List.guid).where(

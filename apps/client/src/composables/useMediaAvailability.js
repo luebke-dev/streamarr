@@ -3,10 +3,17 @@ import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
 import * as mediaService from 'src/services/mediaService'
 import { logger } from 'src/utils/logger'
 
-export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWebSocketHandler }) {
+export function useMediaAvailability({
+  mediaItem,
+  subscribe,
+  unsubscribe,
+  getWebSocketHandler,
+  onWatchError,
+}) {
   const availability = ref(null)
   const retryTimers = useTimeoutRegistry()
   let pending = null
+  const mutations = new Set()
 
   function currentGuid() {
     return mediaItem.value?.guid ? String(mediaItem.value.guid) : null
@@ -65,15 +72,28 @@ export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWeb
 
   async function toggleWatch() {
     const guid = currentGuid()
-    if (!guid) return
-
+    const current = availability.value
+    if (!guid || !current) return
+    const target = String(current.target_guid || guid)
+    if (mutations.has(target)) return
+    mutations.add(target)
     try {
-      const data = await mediaService.toggleMediaWatch(guid)
-      if (currentGuid() === guid && availability.value) {
+      const data = await mediaService.setMediaWatch(target, !current.is_watched)
+      if (
+        currentGuid() === guid &&
+        String(availability.value?.target_guid || guid) === target &&
+        availability.value
+      ) {
         availability.value.is_watched = data.is_watched
+        if (pending?.guid === guid) pending.again = true
       }
     } catch (err) {
-      logger.error('Error toggling watch:', err)
+      logger.error('Error updating availability request:', err)
+      if (currentGuid() !== guid) return
+      onWatchError?.(err.response?.status)
+      if (err.response?.status === 409) await refreshAvailability()
+    } finally {
+      mutations.delete(target)
     }
   }
 

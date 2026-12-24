@@ -36,7 +36,6 @@ __all__ = [
     "MarkerType",
     "MarkerSource",
     "MediaItemTranslation",
-    "MediaWatch",
     "MediaIssue",
     "MediaRequest",
     "ArchivedFile",
@@ -80,7 +79,6 @@ from streamarr.modules.acquisition.models.media_watch import (
     ArchivedFile,
     MediaIssue,
     MediaRequest,
-    MediaWatch,
 )
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.artwork.models.banner import Banner, UserBannerDismissed

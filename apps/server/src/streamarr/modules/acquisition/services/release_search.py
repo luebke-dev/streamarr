@@ -135,6 +135,12 @@ class ReleaseSearchService:
 
         # Publish WebSocket event for real-time UI updates
         await self._publish_releases_updated(media_item, release_count, len(releases_data))
+        if matching_releases:
+            from streamarr.modules.acquisition.services.availability_requests import (
+                notify_matches,
+            )
+
+            await notify_matches(self.db, media_item.guid)
 
     # ------------------------------------------------------------------ #
     # Internal helpers

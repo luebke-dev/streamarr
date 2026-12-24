@@ -13,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.acquisition.models.media_watch import IssueReason, MediaIssue
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-from streamarr.modules.acquisition.services.review_alerts import commit_updates
+from streamarr.modules.acquisition.services.review_alerts import (
+    commit_updates,
+    owner_can_read,
+)
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import has_active_download
 from streamarr.modules.media.models.media import (
@@ -22,10 +25,7 @@ from streamarr.modules.media.models.media import (
     MediaRelease,
     MediaType,
 )
-from streamarr.modules.media.services.media_access import can_read_media
 from streamarr.modules.settings.models.setting import Setting
-from streamarr.modules.users.models.user import User
-from streamarr.modules.users.services.permission import PermissionService
 
 logger = logging.getLogger(__name__)
 KEY = "automation.issue_actions"
@@ -86,11 +86,7 @@ async def _allowed(db: AsyncSession, issue: MediaIssue, item: MediaItem) -> bool
         return False
     if (await policy(db)).actions.get(issue.reason) != issue.automation_action:
         return False
-    user = await db.get(User, issue.user_guid, populate_existing=True)
-    if not user or not user.is_active:
-        return False
-    permissions = await PermissionService(db).resolve_user_permissions(user.guid)
-    return can_read_media(user, permissions, item)
+    return await owner_can_read(db, issue.user_guid, item)
 
 
 async def _sources(db: AsyncSession, item_id: UUID) -> frozenset[str]:

@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.acquisition.models.media_watch import MediaWatch
+from streamarr.modules.acquisition.models.media_watch import MediaRequest
+from streamarr.modules.acquisition.services.acquisition import WATCH_STATES
 from streamarr.modules.downloads.services.download_control import (
     playback_download_phase,
 )
@@ -143,19 +143,13 @@ async def _check_leaf_availability(
         )
 
     if media_item.media_type == "SONGS" and await song_sources_failed(db, item_guid):
-        return AvailabilityResult(status="unavailable", target_guid=item_guid, download_status="failed")
+        return AvailabilityResult(status="unavailable", target_guid=item_guid, download_status="failed", is_watched=await _is_watched(db, item_guid, user_guid))
 
     # 3. Check for releases with download links
     has_releases, has_releases_with_links = await release_flags(db, item_guid)
     if has_releases_with_links:
-        # Releases exist with download links — can be downloaded
-        return AvailabilityResult(
-            status="downloading",
-            target_guid=item_guid,
-            download_progress=0.0,
-            download_status="preparing",
-            download_phase="preparing",
-        )
+        # Only a play action (or explicit automation) can start the transfer.
+        return AvailabilityResult(status="downloadable", target_guid=item_guid)
 
     # 4. Trigger auto-search if needed (24h cooldown)
     searched = await _maybe_trigger_search(db, media_item, user_guid)
@@ -227,7 +221,7 @@ async def _check_season_availability(
 async def _check_collection_availability(
     db: AsyncSession,
     item: MediaItem,
-    _user_guid: uuid.UUID,
+    user_guid: uuid.UUID,
 ) -> AvailabilityResult:
     """Check availability for artists/albums.
 
@@ -237,7 +231,7 @@ async def _check_collection_availability(
     """
     children = await _get_children(db, item.guid)
     if not children:
-        return AvailabilityResult(status="unavailable")
+        return AvailabilityResult(status="unavailable", is_watched=await _is_watched(db, item.guid, user_guid))
 
     # Resolve the leaf items (tracks) in ONE query instead of a get_children per
     # child: for an artist the leaves are the albums' tracks, for an album the
@@ -254,7 +248,7 @@ async def _check_collection_availability(
     leaf_guids = [gc.guid for gc in grandchildren]
     leaf_guids += [c.guid for c in children if c.guid not in parents_with_children]
     if not leaf_guids:
-        return AvailabilityResult(status="unavailable")
+        return AvailabilityResult(status="unavailable", is_watched=await _is_watched(db, item.guid, user_guid))
 
     # Two batched existence checks over all leaves (was O(albums×tracks) N+1).
     has_file = (
@@ -286,7 +280,7 @@ async def _check_collection_availability(
     if has_releases:
         return AvailabilityResult(status="downloadable", target_guid=item.guid)
 
-    return AvailabilityResult(status="unavailable")
+    return AvailabilityResult(status="unavailable", is_watched=await _is_watched(db, item.guid, user_guid))
 
 
 async def _get_children(db: AsyncSession, parent_guid: uuid.UUID) -> list[MediaItem]:
@@ -334,20 +328,9 @@ async def _is_watched(
     media_item_guid: uuid.UUID,
     user_guid: uuid.UUID,
 ) -> bool:
-    """Check if user has a watch entry for this media item."""
-    try:
-        result = await db.execute(
-            select(MediaWatch.guid)
-            .where(
-                MediaWatch.user_guid == user_guid,
-                MediaWatch.media_item_guid == media_item_guid,
-            )
-            .limit(1)
-        )
-        return result.scalars().first() is not None
-    except ProgrammingError:
-        # The media_watch table may not exist yet (migration not run) — recover
-        # the session and treat as not-watched. Any OTHER error propagates
-        # rather than being silently reported as "not watched".
-        await db.rollback()
-        return False
+    return bool(await db.scalar(
+        select(MediaRequest.guid)
+        .filter_by(user_guid=user_guid, media_item_guid=media_item_guid)
+        .where(MediaRequest.status.in_(WATCH_STATES))
+        .limit(1)
+    ))

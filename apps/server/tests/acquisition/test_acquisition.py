@@ -35,7 +35,7 @@ def item(kind="MOVIES", title="Test Movie", **kw):
     return MediaItem(guid=uuid4(), media_type=MediaType(kind), title=title, **kw)
 
 
-async def test_policy_gate_and_limits(db_session, test_user, test_superuser):
+async def test_policy_gate_and_limits(db_session, test_user, test_superuser, tmp_path):
     db = db_session
     a, b = item(), item()
     db.add_all([a, b])
@@ -68,7 +68,12 @@ async def test_policy_gate_and_limits(db_session, test_user, test_superuser):
         )
         job.assert_awaited_once()
     assert c.status == "queued"
-    db.add(MediaFile(media_item_guid=a.guid, file_path="/tmp/h.mkv", height=2160))
+    media = tmp_path / "import.mkv"
+    db.add(MediaFile(media_item_guid=a.guid, file_path=str(media), height=2160))
+    await db.flush()
+    await ac.complete(db, a.guid)
+    assert c.status == "queued"
+    media.touch()
     await db.flush()
     await ac.complete(db, a.guid)
     assert issue.status == "pending"
@@ -291,6 +296,7 @@ async def test_monitor_sweep_protects_manual_imports(db_session):
 
 async def test_offline_worker_no_release(db_session, test_user):
     from contextlib import asynccontextmanager
+
     from streamarr.modules.acquisition import tasks as worker
     from streamarr.modules.acquisition.models.media_watch import MediaRequest
 
@@ -326,6 +332,7 @@ async def test_local_video_import(db_session, test_superuser, tmp_path):
     import json
     import shutil
     import subprocess
+
     from streamarr.modules.libraries.types import get_plugin_instance
     from streamarr.modules.libraries.types.base import structure_probe_data
 

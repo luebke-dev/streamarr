@@ -192,8 +192,12 @@ async def _backfill(root_guid: str, user_guid: str | None) -> dict:
 
 
 async def unmonitor_favorite_impl(root_guid: str) -> dict:
+    from streamarr.modules.collections.services.list import ListService
+
     try:
         async with sessionmanager.session() as db:
+            if await db.scalar(ListService.favorite_owners(uuid.UUID(str(root_guid)))):
+                return {"skipped": "still_favorited", "root": root_guid}
             rows = await _collect_subtree(db, root_guid)
             if not rows:
                 return {"skipped": "root_gone", "root": root_guid}
