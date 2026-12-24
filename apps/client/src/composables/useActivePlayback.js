@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useWebSocket } from './useWebSocket'
 import { watchPlaybackDevices } from 'src/services/playbackDevices'
-import { activeCompanion, companionLifetime } from 'src/services/gameSessions'
+import { activeCompanion, companionLifetime } from 'src/features/gaming/sessions/gameSessions'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
 

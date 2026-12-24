@@ -14,7 +14,7 @@ vi.mock('src/stores/auth', () => ({
   useAuthStore: () => ({ initialized: true, isAuthenticated: true, user: { guid: 'owner' } }),
 }))
 vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => ({}) }))
-vi.mock('src/composables/useCouchMode', () => ({ useCouchMode: () => ({}) }))
+vi.mock('src/shared/navigation/useCouchMode', () => ({ useCouchMode: () => ({}) }))
 vi.mock('src/utils/posters', () => ({ posterUrl: () => null }))
 vi.mock('src/components/SearchGrid.vue', () => ({ default: { template: '<div />' } }))
 

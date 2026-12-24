@@ -126,7 +126,7 @@
 
 <script>
 import LiveMediaPreview from 'src/components/LiveMediaPreview.vue'
-import LiveGamePreview from 'src/components/LiveGamePreview.vue'
+import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, defineComponent, ref, onBeforeUnmount, watch } from 'vue'
@@ -147,7 +147,7 @@ import {
   gameRoute,
   isParkedGame,
   mergeLiveGames,
-} from 'src/services/gameSessions'
+} from 'src/features/gaming/sessions/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
 import { useInterval } from 'src/composables/useInterval'
 import { musicTags } from 'src/utils/musicTracks'

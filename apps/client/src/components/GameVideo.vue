@@ -444,8 +444,8 @@ import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { posterUrl } from 'src/utils/posters'
 import { otherOnlineDevices } from 'src/utils/onlineDevices'
 import { selectAndroidRemote as lockControls } from 'src/services/androidRemoteMedia'
-import { useGameRemote } from 'src/composables/useGameRemote'
-import GameMediaPicker from './GameMediaPicker.vue'
+import { useGameRemote } from 'src/features/gaming/sessions/useGameRemote'
+import GameMediaPicker from 'src/features/gaming/overlays/GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { getPlaybackResume } from 'src/services/userMediaService'
@@ -469,7 +469,7 @@ import { useNativePlayback } from 'src/composables/useNativePlayback'
 import { transcodeResolution, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/usePlayerControls'
 
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
-import { gameDrag, gamePosition } from 'src/composables/useGameLayout'
+import { gameDrag, gamePosition } from 'src/features/gaming/controllers/useGameLayout'
 import { usePlaybackRetry, transportFailure } from 'src/composables/usePlaybackRetry'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { androidMediaVolume } from 'src/services/nativePlayerCapacitor'
@@ -477,7 +477,7 @@ import { getNativePlayer } from 'src/services/nativePlayer'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 
-import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
+import { readPreferences, writePreferences } from 'src/features/gaming/sessions/gamePreferences'
 
 const emit = defineEmits([
   'preview-frame',

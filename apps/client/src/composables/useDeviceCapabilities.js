@@ -1,6 +1,6 @@
 import { logger } from 'src/utils/logger'
 import { getOrCreateDeviceId } from 'src/utils/deviceIdentity'
-import { gameResolutionValues } from 'src/utils/gamePreferences'
+import { gameResolutionValues } from 'src/features/gaming/sessions/gamePreferences'
 import { remoteCapabilities } from 'src/utils/onlineDevices'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { detectCodecCapabilities } from 'src/composables/usePlay'

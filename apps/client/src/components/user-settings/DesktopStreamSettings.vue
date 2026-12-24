@@ -203,7 +203,12 @@
 <script setup>
 import GamingControls from './GamingControls.vue'
 import GameSettingsGroup from './GameSettingsGroup.vue'
-import { gameShortcuts, shortcutCodes, shortcutMap, assignShortcut } from 'src/utils/gameShortcuts'
+import {
+  gameShortcuts,
+  shortcutCodes,
+  shortcutMap,
+  assignShortcut,
+} from 'src/features/gaming/controllers/gameShortcuts'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -218,7 +223,7 @@ import {
   streamSize,
   videoRate,
   writePreferences,
-} from 'src/utils/gamePreferences'
+} from 'src/features/gaming/sessions/gamePreferences'
 const { locale, t } = useI18n()
 const label = (de, en) => (locale.value.startsWith('de') ? de : en)
 const preferences = ref(readPreferences())

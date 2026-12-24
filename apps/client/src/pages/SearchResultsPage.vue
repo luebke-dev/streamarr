@@ -233,7 +233,7 @@ import { getTmdbImageUrl, libraryForType } from 'src/composables/useMediaFormatt
 import SearchGrid from 'components/SearchGrid.vue'
 import PosterCaption from 'components/PosterCaption.vue'
 import { useAuthStore } from 'src/stores/auth'
-import { useCouchMode } from 'src/composables/useCouchMode'
+import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'

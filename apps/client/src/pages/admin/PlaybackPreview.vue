@@ -11,7 +11,7 @@
 </template>
 <script setup>
 import { ref, watch, onUnmounted } from 'vue'
-import LiveGamePreview from 'src/components/LiveGamePreview.vue'
+import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import { playbackScene } from 'src/services/systemAdminService'
 const props = defineProps({
   row: { type: Object, required: true },

@@ -28,7 +28,7 @@ vi.mock('src/services/systemAdminService', () => ({
     ],
   }),
 }))
-vi.mock('src/services/coordinatorService', () => ({ gameContainerStats: vi.fn() }))
+vi.mock('src/features/gaming/sessions/coordinatorService', () => ({ gameContainerStats: vi.fn() }))
 vi.mock('src/services/acquisitionAdminService', () => ({
   getDashboardSummary: async () => ({
     catalog: { MOVIES: 12345, SHOWS: 35, SONGS: 123456 },

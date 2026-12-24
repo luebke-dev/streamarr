@@ -2,15 +2,15 @@ import { describe, it, expect, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import { getMediaStreams } from 'src/composables/usePlay'
 import { useNativeQuality } from 'src/composables/useNativeQuality'
-import { useGameQuality } from 'src/composables/useGameQuality'
-import { adaptVideo } from 'src/utils/gameAdaptation'
+import { useGameQuality } from 'src/features/gaming/streaming/useGameQuality'
+import { adaptVideo } from 'src/features/gaming/streaming/gameAdaptation'
 import {
   defaults,
   gameQualityKey,
   gameProfile,
   readPreferences,
   writePreferences,
-} from 'src/utils/gamePreferences'
+} from 'src/features/gaming/sessions/gamePreferences'
 
 vi.mock('src/composables/usePlay', () => ({
   getMediaStreams: vi.fn(),

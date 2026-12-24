@@ -10,7 +10,7 @@
 import { defineAsyncComponent, watch } from 'vue'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { useRoute } from 'vue-router'
-import { useCouchMode } from 'src/composables/useCouchMode'
+import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/stores/auth'
 import { useAppearanceStore } from 'src/stores/appearance'

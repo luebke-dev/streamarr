@@ -317,9 +317,9 @@ import { useOfflineStore } from 'stores/offline'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { Dialog, Notify } from 'quasar'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
-import PartyDialog from 'components/PartyDialog.vue'
-import { usePartyStore } from 'stores/party'
-import { usePartyConnection } from 'src/composables/usePartyWebSocket'
+import PartyDialog from 'src/features/parties/PartyDialog.vue'
+import { usePartyStore } from 'src/features/parties/party'
+import { usePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import {
   startPlayback as startUnifiedPlayback,
   getDirectFileUrl,
@@ -341,7 +341,7 @@ import { getNativePlayer } from 'src/services/nativePlayer'
 import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
 import { getPlaybackResume } from 'src/services/userMediaService'
 import { localPlaybackUrl, localBookUrl } from 'src/services/nativeOffline'
-import { gameResolutionOptions } from 'src/utils/gamePreferences'
+import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
@@ -356,8 +356,8 @@ import {
   DEFAULT_TRANSCODE_OPTIONS,
   transcodeResolution,
 } from 'src/composables/usePlayerControls'
-import { useGameLaunch } from 'src/composables/useGameLaunch'
-import { useGameParty } from 'src/composables/useGameParty'
+import { useGameLaunch } from 'src/features/gaming/sessions/useGameLaunch'
+import { useGameParty } from 'src/features/parties/useGameParty'
 import { useNextDownload } from 'src/composables/useNextDownload'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { usePlaylistNavigation } from 'src/composables/usePlaylistNavigation'
@@ -367,7 +367,7 @@ import { usePlaybackRetry, transportFailure } from 'src/composables/usePlaybackR
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { useMediaSession } from 'src/composables/useMediaSession'
 import { useRemoteControlReceiver } from 'src/composables/useRemoteControlReceiver'
-import { usePartySync } from 'src/composables/usePartySync'
+import { usePartySync } from 'src/features/parties/usePartySync'
 import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
 import { useStreamReadiness } from 'src/composables/useStreamReadiness'
 import * as mediaService from 'src/services/mediaService'
@@ -381,7 +381,9 @@ const CustomPlayerControls = defineAsyncComponent(
   () => import('components/CustomPlayerControls.vue'),
 )
 const SkipOverlay = defineAsyncComponent(() => import('components/SkipOverlay.vue'))
-const GameStreamView = defineAsyncComponent(() => import('components/GameStreamView.vue'))
+const GameStreamView = defineAsyncComponent(
+  () => import('src/features/gaming/streaming/GameStreamView.vue'),
+)
 const BookReader = defineAsyncComponent(() => import('components/BookReader.vue'))
 const PlayStatusScreen = defineAsyncComponent(() => import('components/PlayStatusScreen.vue'))
 const ReportProblemDialog = defineAsyncComponent(() => import('components/ReportProblemDialog.vue'))

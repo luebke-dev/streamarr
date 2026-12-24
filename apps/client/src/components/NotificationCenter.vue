@@ -136,7 +136,7 @@ import {
   gameRoute,
   isParkedGame,
   localGameSession,
-} from 'src/services/gameSessions'
+} from 'src/features/gaming/sessions/gameSessions'
 const q = useQuasar(),
   router = useRouter(),
   auth = useAuthStore(),

@@ -22,7 +22,7 @@ const settings = vi.hoisted(() => ({
 }))
 const route = vi.hoisted(() => ({ path: '/admin', query: {}, meta: {} }))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
-vi.mock('src/composables/useCouchMode', () => ({
+vi.mock('src/shared/navigation/useCouchMode', () => ({
   useCouchDrawer: () => ({ leftDrawerOpen: ref(false), toggleLeftDrawer: vi.fn() }),
   useCouchMode: () => ({ isSupported: true, active: false }),
 }))

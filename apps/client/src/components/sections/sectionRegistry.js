@@ -97,7 +97,7 @@ export const sectionRegistry = {
   game_launchers: {
     mediaType: 'GAMES',
     unique: true,
-    component: asyncSection(() => import('src/components/sections/GameLaunchersSection.vue')),
+    component: asyncSection(() => import('src/features/gaming/launchers/GameLaunchersSection.vue')),
     configForm: null,
     icon: 'mdi-rocket-launch-outline',
     label: 'Launchers',

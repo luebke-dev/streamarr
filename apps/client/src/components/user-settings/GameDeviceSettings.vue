@@ -174,7 +174,7 @@ import {
   displaySize,
   streamSize,
   webVideoRate,
-} from 'src/utils/gamePreferences'
+} from 'src/features/gaming/sessions/gamePreferences'
 
 const { t } = useI18n()
 const android = isAndroidApp()

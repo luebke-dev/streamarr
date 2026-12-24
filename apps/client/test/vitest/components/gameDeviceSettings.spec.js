@@ -4,7 +4,11 @@ import { nextTick } from 'vue'
 import { QBtnToggle, QSlider, QToggle, QSelect, QExpansionItem } from 'quasar'
 import GameDeviceSettings from 'src/components/user-settings/GameDeviceSettings.vue'
 import DesktopStreamSettings from 'src/components/user-settings/DesktopStreamSettings.vue'
-import { gameProfile, readPreferences, writePreferences } from 'src/utils/gamePreferences'
+import {
+  gameProfile,
+  readPreferences,
+  writePreferences,
+} from 'src/features/gaming/sessions/gamePreferences'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const android = vi.hoisted(() => vi.fn(() => true))

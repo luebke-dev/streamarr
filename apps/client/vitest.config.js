@@ -8,11 +8,12 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     setupFiles: 'test/vitest/setup-file.js',
-    include: ['src/**/*.vitest.{js,ts}', 'test/vitest/**/*.{test,spec}.{js,ts}'],
+    include: ['src/**/tests/**/*.{test,spec}.{js,ts}', 'test/vitest/**/*.{test,spec}.{js,ts}'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'cobertura'],
       include: ['src/**'],
+      exclude: ['src/**/tests/**'],
     },
   },
   plugins: [

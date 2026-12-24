@@ -62,7 +62,7 @@ import {
   broadcastInputs,
   playFacecam,
   selectBroadcastInput,
-} from 'src/utils/broadcastInputs'
+} from 'src/features/gaming/broadcast/broadcastInputs'
 const { t, locale } = useI18n()
 const text = (de, en) => (locale.value.startsWith('de') ? de : en)
 const devices = ref([]),

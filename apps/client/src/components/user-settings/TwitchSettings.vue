@@ -249,7 +249,7 @@ import {
   saveTwitchOptions,
   twitchChatSeconds,
   saveTwitchChatSeconds,
-} from 'src/utils/gamePreferences'
+} from 'src/features/gaming/sessions/gamePreferences'
 import { useAuthStore } from 'src/stores/auth'
 import { openExternalUrl, isDesktopApp } from 'src/utils/desktopPlatform'
 import {
@@ -259,7 +259,7 @@ import {
   twitchApp,
   twitchAutomation,
   setTwitchKey,
-} from 'src/services/coordinatorService'
+} from 'src/features/gaming/sessions/coordinatorService'
 const auth = useAuthStore()
 const options = ref(twitchOptions(auth.user?.guid))
 const seconds = ref(twitchChatSeconds(auth.user?.guid))

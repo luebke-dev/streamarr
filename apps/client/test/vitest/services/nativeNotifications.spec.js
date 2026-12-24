@@ -5,7 +5,7 @@ const api = vi.hoisted(() => ({ get: vi.fn() }))
 import { invoke } from '@tauri-apps/api/core'
 import { Notify } from 'quasar'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
-import { watchDesktopGames } from 'src/services/gameSessions'
+import { watchDesktopGames } from 'src/features/gaming/sessions/gameSessions'
 import { watchNativeInbox } from 'src/services/nativeNotifications'
 
 vi.mock('src/shared/api/client', () => ({ api }))

@@ -53,7 +53,7 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { approveDevicePairing } from 'src/services/deviceService'
 import { getServerUrl } from 'src/utils/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/services/qrPairing'
-import { readControllerLink } from 'src/services/couchController'
+import { readControllerLink } from 'src/features/gaming/couch-play/couchController'
 const props = defineProps({ controller: Boolean })
 const emit = defineEmits(['approved', 'controller'])
 const open = ref(false),

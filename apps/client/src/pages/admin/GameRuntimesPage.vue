@@ -406,7 +406,7 @@
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { useRouter } from 'vue-router'
-import GameLauncherIcon from 'src/components/GameLauncherIcon.vue'
+import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
 import {
   imageDefaults,

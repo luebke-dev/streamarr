@@ -22,7 +22,9 @@ import { playbackScene, getActivityLogs } from 'src/services/systemAdminService'
 import SessionsPage from 'src/pages/admin/SessionsPage.vue'
 import { getActivePlaybacks, stopActivePlayback } from 'src/services/systemAdminService'
 
-vi.mock('src/services/coordinatorService', () => ({ gameContainerStats: vi.fn(async () => ({})) }))
+vi.mock('src/features/gaming/sessions/coordinatorService', () => ({
+  gameContainerStats: vi.fn(async () => ({})),
+}))
 vi.mock('src/services/systemAdminService', () => ({
   getActivePlaybacks: vi.fn(),
   stopActivePlayback: vi.fn(async () => ({})),

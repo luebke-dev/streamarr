@@ -4,7 +4,7 @@ import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { clearAuthTokens, setServerUrl } from 'src/utils/authStorage'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 import { DEVICE_ID_KEY } from 'src/utils/deviceIdentity'
-import { gameResolutionValues } from './gamePreferences'
+import { gameResolutionValues } from 'src/features/gaming/sessions/gamePreferences'
 import { remoteCapabilities } from './onlineDevices'
 
 let offlineIdentity

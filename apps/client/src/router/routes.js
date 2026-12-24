@@ -2,7 +2,7 @@ const routes = [
   {
     path: '/controller',
     name: 'couch-controller',
-    component: () => import('pages/CouchControllerPage.vue'),
+    component: () => import('src/features/gaming/couch-play/CouchControllerPage.vue'),
     meta: { requiresAuth: false },
   },
   // Installation route (no auth required, only available before first user)
@@ -73,7 +73,7 @@ const routes = [
   {
     path: '/couch/play',
     name: 'couch-play',
-    component: () => import('pages/CouchPlayPage.vue'),
+    component: () => import('src/features/gaming/couch-play/CouchPlayPage.vue'),
     meta: { requiresAuth: true, pageTitle: 'party.couch.title' },
   },
 

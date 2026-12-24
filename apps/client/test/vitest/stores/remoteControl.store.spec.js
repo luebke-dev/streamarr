@@ -5,7 +5,7 @@ const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: 
 const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
 vi.mock('src/composables/useDeviceCapabilities', () => ({ registerDeviceCapabilities: vi.fn() }))
-vi.mock('stores/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
+vi.mock('src/features/parties/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
 

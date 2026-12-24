@@ -1,5 +1,5 @@
 import { onMounted, onBeforeUnmount } from 'vue'
-import { targets, neighbour } from 'src/utils/tvNavigation'
+import { targets, neighbour } from 'src/shared/navigation/tvNavigation'
 
 // Consume the existing couch reader, including native SDL devices which
 // WebKit does not expose. No second poller or duplicate button events.

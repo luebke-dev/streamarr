@@ -271,7 +271,7 @@ import {
 import { posterUrl } from 'src/utils/posters'
 import { usePageTitle } from 'src/composables/usePageTitle'
 import { useListTranslation } from 'src/composables/useListTranslation'
-import { useCouchMode } from 'src/composables/useCouchMode'
+import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 const couch = useCouchMode()
 function couchIdFor(item) {

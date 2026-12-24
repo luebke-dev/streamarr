@@ -1,4 +1,4 @@
-import { gameCommands } from './gamePreferences'
+import { gameCommands } from 'src/features/gaming/sessions/gamePreferences'
 
 // The web and native video players share these controls. Mute is handled by Video.js.
 export const videoCommands = [

@@ -1,7 +1,7 @@
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { h } from 'vue'
-import { providePartyConnection } from 'src/composables/usePartyWebSocket'
+import { providePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'

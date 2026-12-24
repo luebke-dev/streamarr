@@ -10,7 +10,7 @@ import {
   getServerUrl,
   clearAuthTokens,
 } from 'src/utils/authStorage'
-import { resolveWebSocketUrl } from 'src/utils/gameSocket'
+import { resolveWebSocketUrl } from 'src/features/gaming/streaming/gameSocket'
 
 const server = 'https://library.example'
 const login = { server, access: 'short', refresh: 'long' }

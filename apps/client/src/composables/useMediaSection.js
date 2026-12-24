@@ -1,5 +1,5 @@
 import { useRouter } from 'vue-router'
-import { usePartyStore } from 'stores/party'
+import { usePartyStore } from 'src/features/parties/party'
 import { getShowResume } from 'src/services/mediaComponentsService'
 import { getMediaItemChildren } from 'src/composables/useUnifiedMedia'
 import { logger } from 'src/utils/logger'

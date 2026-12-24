@@ -6,7 +6,7 @@ import {
   createWebHashHistory,
 } from 'vue-router'
 import routes from './routes'
-import { takeBrowserController } from 'src/services/couchController'
+import { takeBrowserController } from 'src/features/gaming/couch-play/couchController'
 import { needsServerAddress } from 'src/utils/authStorage'
 import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'

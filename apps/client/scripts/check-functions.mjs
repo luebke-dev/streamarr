@@ -21,7 +21,13 @@ for (const file of files) {
   const source = readFileSync(file, 'utf8')
   // Include tests, template bindings, namespace access and string-based lookups.
   for (const name of source.match(/[\w$]+/g) || []) names.set(name, (names.get(name) || 0) + 1)
-  if (!file.startsWith('src/') || file.endsWith('.ts') || file.startsWith('src/i18n/')) continue
+  if (
+    !file.startsWith('src/') ||
+    file.endsWith('.ts') ||
+    file.startsWith('src/i18n/') ||
+    file.includes('/tests/')
+  )
+    continue
   const tree = parse(source, {
     filePath: file,
     ecmaVersion: 'latest',
@@ -35,7 +41,8 @@ for (const file of files) {
     if (
       statement.type === 'ExportNamedDeclaration' &&
       fn?.type === 'FunctionDeclaration' &&
-      /^src\/(services|composables|utils)\//.test(file)
+      file.endsWith('.js') &&
+      !file.startsWith('src/boot/')
     ) {
       exports.set(fn.id.name, file + ':' + fn.loc.start.line)
     }

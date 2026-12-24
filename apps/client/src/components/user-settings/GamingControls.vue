@@ -153,15 +153,15 @@
 
 <script setup>
 import GameSettingsGroup from './GameSettingsGroup.vue'
-import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
+import TouchCameraSettings from 'src/features/gaming/controllers/TouchCameraSettings.vue'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
-import { useGameControlProfile } from 'src/composables/useGameLayout'
+import { useGameControlProfile } from 'src/features/gaming/controllers/useGameLayout'
 import {
   readPreferences,
   writePreferences,
   hasTouchGameControls,
   touchFields,
-} from 'src/utils/gamePreferences'
+} from 'src/features/gaming/sessions/gamePreferences'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'

@@ -321,7 +321,7 @@ import { useQuasar } from 'quasar'
 import { openExternalUrl } from 'src/utils/desktopPlatform'
 import { useI18n } from 'vue-i18n'
 import { cloudConnection, cloudUsage } from 'src/services/cloudService'
-import { relayProjection } from 'src/utils/gameDiagnostics'
+import { relayProjection } from 'src/features/gaming/streaming/gameDiagnostics'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
 
 const props = defineProps({ inSetup: Boolean })
