@@ -186,6 +186,35 @@ async def test_transcoding_is_revisioned_per_host_and_can_return_to_defaults(
     assert (await runners.hosts(db_session))[1].policy.transcoding.thread_count is None
 
 
+async def test_phone_channel_requires_a_dedicated_grant(client, monkeypatch):
+    active = node("b", roles=[])
+    sid, owner = uuid4().hex[:16], str(uuid4())
+    record = {"user_id": owner, "runner_id": active.id}
+    monkeypatch.setattr(
+        coordinator, "get_session_record", AsyncMock(return_value=record)
+    )
+    monkeypatch.setattr(runners, "by_id", AsyncMock(return_value=active))
+    for subject, scope, channel in [
+        (owner, "coordinator:ws", "/pad"),
+        (owner, "coordinator:ws coordinator:guest", "/pad"),
+        (owner, "coordinator:ws coordinator:pad", ""),
+        (owner, "coordinator:ws coordinator:ask", "/preview"),
+        (owner, "coordinator:ws coordinator:ask coordinator:pad", "/pad"),
+        ("not-a-lobby", "coordinator:ws coordinator:ask", "/pad"),
+    ]:
+        bound = f"{channel[1:]}:{sid}" if channel else sid
+        token = active.token(subject, scope, session_id=bound)
+        response = await client.get(
+            "/api/coordinator/signal-target",
+            headers={
+                "x-streamarr-signal-path": f"/api/coordinator-ws/{sid}{channel}",
+                "sec-websocket-protocol": "coordinator, " + token,
+            },
+        )
+        assert response.status_code == 403
+        assert "x-streamarr-runner" not in response.headers
+
+
 @pytest.mark.parametrize("preview", [False, True])
 async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket(
     client, monkeypatch, preview

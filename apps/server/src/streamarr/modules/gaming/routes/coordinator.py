@@ -177,6 +177,31 @@ async def _safe_release_slot(user_id: str, token: str) -> None:
         logger.warning("Failed to release coordinator reservation slot: %s", exc)
 
 
+def _require_signal_access(
+    claims: dict[str, Any], sid: str, channel: str | None, owner: str
+) -> None:
+    """Bind the signed ticket to exactly one session, channel and kind of peer."""
+    expected = f"{channel[1:]}:{sid}" if channel else sid
+    scope = str(claims.get("scope", ""))
+    scopes = scope.split()
+    if claims.get("sid") != expected or "coordinator:ws" not in scopes:
+        raise HTTPException(403)
+
+    # The runner consumes the opaque seat or lobby ID. It never authorizes
+    # a preview, a takeover, or any other session.
+    if channel == "/pad" or {"coordinator:pad", "coordinator:ask"}.intersection(scopes):
+        if channel != "/pad" or scope not in (couch.PAD_SCOPE, couch.ASK_SCOPE):
+            raise HTTPException(403)
+    elif "coordinator:guest" in scopes:
+        if channel or scope != party_games.GUEST_SCOPE:
+            raise HTTPException(403)
+    else:
+        if claims.get("sub") != owner:
+            raise HTTPException(403)
+        return
+    UUID(str(claims.get("sub", "")))
+
+
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 
@@ -215,24 +240,7 @@ async def signal_target(request: Request):
             audience=COORDINATOR_JWT_AUDIENCE,
             options={"require_exp": True, "require_aud": True, "require_sub": True},
         )
-        expected = f"{match[2][1:]}:{sid}" if match[2] else sid
-        scope = str(claims.get("scope", ""))
-        if claims.get("sid") != expected or "coordinator:ws" not in scope.split():
-            raise HTTPException(403)
-        if match[2] == "/pad" or {"coordinator:pad", "coordinator:ask"}.intersection(
-            scope.split()
-        ):
-            if match[2] != "/pad" or scope not in (couch.PAD_SCOPE, couch.ASK_SCOPE):
-                raise HTTPException(403)
-            UUID(str(claims["sub"]))
-        elif "coordinator:guest" in scope.split():
-            # The runner consumes the opaque seat ticket once. The ticket
-            # never authorizes a preview, a takeover, or any other session.
-            if match[2] or scope != party_games.GUEST_SCOPE:
-                raise HTTPException(403)
-            UUID(str(claims.get("sub", "")))
-        elif claims.get("sub") != record["user_id"]:
-            raise HTTPException(403)
+        _require_signal_access(claims, sid, match[2], record["user_id"])
         origin = await runners.proxy_origin(node)
     except (JWTError, ValueError, runners.Unavailable):
         raise HTTPException(403) from None
