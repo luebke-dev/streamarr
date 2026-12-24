@@ -35,7 +35,10 @@ from streamarr.modules.playback.services.decision import (
     direct_file_eligible,
     parse_probe_data,
 )
-from streamarr.modules.playback.services.media_marker import MediaMarkerService
+from streamarr.modules.playback.services.media_marker import (
+    MediaMarkerService,
+    missing_episode_markers,
+)
 from streamarr.modules.playback.services.play import (
     apply_audio_quality_restrictions,
     apply_quality_restrictions,
@@ -364,7 +367,7 @@ async def _enqueue_episode_analysis(season_id: UUID, episode_id: UUID) -> None:
 def schedule_episode_analysis(item, markers: list[PlayerMarker]) -> None:
     if item.media_type != MediaType.EPISODES or not item.parent_guid:
         return
-    if {"intro", "outro"}.issubset(marker.marker_type for marker in markers):
+    if not missing_episode_markers(markers):
         return
     _supervise_background_task(
         _enqueue_episode_analysis(item.parent_guid, item.guid),

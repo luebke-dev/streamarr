@@ -17,7 +17,10 @@ from streamarr.modules.computing.services.computing import (
 from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.modules.playback.models.media_marker import MarkerSource, MarkerType
 from streamarr.modules.playback.schemas.media_marker import MediaMarkerCreate
-from streamarr.modules.playback.services.media_marker import MediaMarkerService
+from streamarr.modules.playback.services.media_marker import (
+    MediaMarkerService,
+    missing_episode_markers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,9 +149,9 @@ class ChromaprintService:
             current = next((ep for ep in episodes if ep.guid == target and ep.files), None)
             if current is None:
                 return {"detected": 0, "skipped": "missing_episode"}
-            existing = await marker_service.get_effective_markers(target)
-            need_intro = existing.intro_start is None
-            include_outros = include_outros and existing.outro_start is None
+            missing = missing_episode_markers(await marker_service.get_effective_markers(target))
+            need_intro = MarkerType.INTRO in missing
+            include_outros = include_outros and MarkerType.OUTRO in missing
             # A playback request must not launch a full season scan. Reuse nearby
             # cached audio signatures and only write markers for this episode.
             peers = [ep for ep in episodes if ep.guid != target and ep.files]

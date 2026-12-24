@@ -33,6 +33,14 @@ SOURCE_PRIORITY = case(
 UNIQUE_MARKER_TYPES = {MarkerType.INTRO, MarkerType.OUTRO, MarkerType.CREDITS}
 
 
+def missing_episode_markers(markers: list[PlayerMarker]) -> set[MarkerType]:
+    """Episode credits already cover the ending that outro detection looks for."""
+    present = {marker.marker_type for marker in markers}
+    if MarkerType.CREDITS in present:
+        present.add(MarkerType.OUTRO)
+    return {MarkerType.INTRO, MarkerType.OUTRO}.difference(present)
+
+
 class MediaMarkerService:
     def __init__(self, db: AsyncSession):
         self.db = db

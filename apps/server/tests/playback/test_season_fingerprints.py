@@ -1,9 +1,12 @@
 import random
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.music.services.chromaprint import ChromaprintService
+from streamarr.modules.playback.models.media_marker import MediaMarker
 
 
 def test_local_timestamps_and_unmatched_episode():
@@ -57,8 +60,6 @@ def test_outro_uses_end_card_cluster_not_last_second():
 
 @pytest.mark.asyncio
 async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monkeypatch):
-    from uuid import uuid4
-
     from streamarr.modules.playback import tasks as worker
     from streamarr.modules.playback.services import session as playback
 
@@ -74,6 +75,59 @@ async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monke
     with pytest.raises(RuntimeError):
         await playback._enqueue_episode_analysis(season, episode)
     redis.delete.assert_awaited_once_with(f"markers:on-demand:{episode}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kinds", "include_outros", "need_intro", "need_outro"),
+    [
+        ([], True, True, True),
+        (["song", "ad"], True, True, True),
+        (["intro"], True, False, True),
+        (["outro"], True, True, False),
+        (["credits"], True, True, False),
+        (["intro", "outro"], True, False, False),
+        (["intro", "credits"], True, False, False),
+        ([], False, True, False),
+    ],
+)
+async def test_episode_analysis_only_runs_missing_detectors(
+    db_session, monkeypatch, kinds, include_outros, need_intro, need_outro
+):
+    season = MediaItem(guid=uuid4(), media_type=MediaType.SEASONS, title="Season")
+    db_session.add(season)
+    await db_session.flush()
+    episodes = [
+        MediaItem(
+            guid=uuid4(),
+            media_type=MediaType.EPISODES,
+            title=f"Episode {number}",
+            parent_guid=season.guid,
+            sequence_number=number,
+            files=[MediaFile(file_path=f"/library/{number}.mkv")],
+        )
+        for number in (1, 2)
+    ]
+    target = episodes[0].guid
+    db_session.add_all(episodes)
+    db_session.add_all(
+        MediaMarker(
+            media_item_guid=target, marker_type=kind, start_seconds=0, end_seconds=10
+        )
+        for kind in kinds
+    )
+    await db_session.flush()
+
+    service = ChromaprintService(db_session)
+    intro = AsyncMock(return_value=None)
+    outro = AsyncMock(return_value=0)
+    monkeypatch.setattr(service, "_intro_markers", intro)
+    monkeypatch.setattr(service, "_outro_markers", outro)
+    await service.detect_intros_for_season(
+        season.guid, target=target, include_outros=include_outros
+    )
+    assert intro.await_count == int(need_intro)
+    assert outro.await_count == int(need_outro)
 
 
 def test_separate_intro_and_outro():
