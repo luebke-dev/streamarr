@@ -13,6 +13,11 @@ export function isMediaGuid(guid) {
   return typeof guid === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(guid)
 }
 
+// Keep portrait artwork separate from wide screenshots, including in cached previews.
+export function posterPath(item) {
+  return item?.poster_url || item?.poster_path || item?.cover_url
+}
+
 export function localMediaGuid(item) {
   if (!item) return null
   return (

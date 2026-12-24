@@ -1,0 +1,60 @@
+import { mount } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
+import MediaHeroSection from 'src/components/MediaHeroSection.vue'
+
+vi.mock('src/components/ArtworkImage.vue', () => ({
+  default: { props: ['src'], template: '<img :src="src">' },
+}))
+
+it('keeps a game cover separate from the wide hero on small screens', async () => {
+  const wrapper = mount(MediaHeroSection, {
+    props: { title: 'Game', game: true, posterUrl: '/poster.jpg', backdropUrl: '/wide.jpg' },
+  })
+  expect(wrapper.get('.portrait-hero .hero-cover img').attributes('src')).toBe('/poster.jpg')
+  expect(Number(wrapper.get('.hero-cover img').attributes('ratio'))).toBe(2 / 3)
+  expect(wrapper.get('.hero-art').attributes('src')).toBe('/wide.jpg')
+  expect(Number(wrapper.get('.hero-art').attributes('ratio'))).toBe(16 / 9)
+  await wrapper.setProps({ backdropUrl: null })
+  expect(wrapper.find('.portrait-hero .hero-cover').exists()).toBe(true)
+  expect(wrapper.find('.hero-art').exists()).toBe(false)
+  await wrapper.setProps({ game: false })
+  expect(wrapper.classes()).not.toContain('portrait-hero')
+  expect(wrapper.get('.hero-cover img').attributes('src')).toBe('/poster.jpg')
+  await wrapper.setProps({ music: true })
+  expect(Number(wrapper.get('.hero-cover img').attributes('ratio'))).toBe(1)
+  wrapper.unmount()
+})
+
+it.each([null, '/icons/favicon-128x128.png'])(
+  'skips missing game art (%s) without moving the title',
+  (posterUrl) => {
+    const wrapper = mount(MediaHeroSection, {
+      props: { title: 'Game', game: true, posterUrl, backdropUrl: '/wide.jpg' },
+    })
+    expect(wrapper.classes()).not.toContain('portrait-hero')
+    expect(wrapper.find('.hero-cover').exists()).toBe(false)
+    expect(wrapper.get('h1').text()).toBe('Game')
+    wrapper.unmount()
+  },
+)
+
+it('recovers both season images independently and resets on a different series', async () => {
+  const wrapper = mount(MediaHeroSection, {
+    props: {
+      title: 'Season 2',
+      seasonShow: { poster_path: '/series.jpg', backdrop_path: '/wide.jpg' },
+      posterUrl: '/api/overlays/serve/a?target=POSTER',
+      backdropUrl: '/api/overlays/serve/a?target=BACKDROP',
+    },
+  })
+  const poster = wrapper.get('.portrait-hero .media-poster-large')
+  const backdrop = wrapper.get('.hero-art')
+  expect(poster.attributes('src')).toContain('target=POSTER')
+  await backdrop.trigger('error')
+  expect(decodeURIComponent(backdrop.attributes('src'))).toContain('/w1280/wide.jpg')
+  expect(poster.attributes('src')).toContain('target=POSTER')
+  await poster.trigger('error')
+  expect(decodeURIComponent(poster.attributes('src'))).toContain('/w780/series.jpg')
+  await wrapper.setProps({ posterUrl: '/api/overlays/serve/b?target=POSTER' })
+  expect(poster.attributes('src')).toContain('/serve/b')
+})

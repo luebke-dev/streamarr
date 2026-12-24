@@ -7,6 +7,7 @@
 
 import { api } from 'boot/axios'
 import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { posterPath } from 'src/utils/posters'
 
 export const metadataPolicy = { ttlMs: 5 * 60_000, staleTtlMs: 24 * 60 * 60_000 }
 
@@ -20,7 +21,6 @@ const previewFields = [
   'tagline',
   'media_type',
   'cast',
-  'poster_path',
   'backdrop_path',
   'release_date',
   'updated_at',
@@ -29,6 +29,7 @@ const previewFields = [
 
 function mediaPreview(item) {
   const preview = Object.fromEntries(previewFields.map((field) => [field, item[field]]))
+  preview.poster_path = posterPath(item)
   if (item.extra_data?.logo_path) preview.extra_data = { logo_path: item.extra_data.logo_path }
   return preview
 }

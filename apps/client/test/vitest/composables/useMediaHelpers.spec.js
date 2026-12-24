@@ -44,6 +44,14 @@ describe('getPosterUrl', () => {
     const url = 'https://example.com/image.jpg'
     expect(getPosterUrl({ poster_path: url })).toBe(url)
   })
+
+  it('uses the game cover through the artwork cache when no poster was supplied', () => {
+    const cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/game.jpg'
+    const game = { media_type: 'GAMES', cover_url: cover, backdrop_path: '/wide.jpg' }
+    expect(getPosterUrl(game)).toBe('/api/media/images/proxy?url=' + encodeURIComponent(cover))
+    expect(getPosterUrl({ ...game, poster_path: '/api/custom.jpg' })).toBe('/api/custom.jpg')
+    expect(getPosterUrl({ ...game, cover_url: null })).toBeNull()
+  })
 })
 
 // ─── getBackdropUrl ───────────────────────────────────────────────────────────

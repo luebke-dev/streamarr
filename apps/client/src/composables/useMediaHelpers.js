@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import { overlayServeUrl } from 'src/utils/posters'
+import { overlayServeUrl, posterPath } from 'src/utils/posters'
 import {
   getTmdbPosterUrl,
   getTmdbBackdropUrl,
@@ -25,7 +25,7 @@ export function useMediaHelpers() {
   const { t } = useI18n()
 
   const getPosterUrl = (media) => {
-    const poster = media?.poster_url || media?.poster_path
+    const poster = posterPath(media)
     if (!poster) return null
     return overlayServeUrl(media) || getTmdbPosterUrl(poster)
   }

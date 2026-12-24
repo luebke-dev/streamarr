@@ -3,6 +3,7 @@
     <!-- Loading Indicator -->
     <div v-if="loading && preview" class="media-detail-content" aria-busy="true">
       <MediaHeroSection
+        :game="getItemType(preview) === 'game'"
         :poster-url="getPosterUrl(preview)"
         :backdrop-url="getBackdropUrl(preview)"
         :title="preview.title"
@@ -33,6 +34,7 @@
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
         :title="heroTitle"
+        :game="isGame"
         :music="isMusicType"
         :height="isMusicType ? 'auto' : undefined"
         :logo-path="!isSeason && !isEpisode ? mediaItem.extra_data?.logo_path : null"
@@ -1259,6 +1261,7 @@ export default {
       availability,
       toggleWatch,
       castMembers,
+      getItemType,
       getPosterUrl,
       getBackdropUrl,
       formatYear,

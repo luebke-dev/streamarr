@@ -1,9 +1,13 @@
 <template>
-  <div class="media-hero" :class="{ 'season-hero': seasonShow, 'record-hero': music }">
+  <div
+    class="media-hero"
+    :class="{ 'portrait-hero': hasPoster && (seasonShow || game), 'record-hero': music }"
+  >
     <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
       <ArtworkImage
         v-if="backdropUrl"
         :src="backdropSource"
+        :ratio="16 / 9"
         @error="failedBackdrop = backdropUrl"
         class="absolute-full hero-art"
         :position="seasonShow ? 'center 15%' : 'center center'"
@@ -29,12 +33,11 @@
       <div class="hero-body">
         <div class="row items-end">
           <!-- Poster/Still Image -->
-          <div
-            v-if="posterUrl && !posterUrl.startsWith('/icons/favicon')"
-            class="col-auto hero-cover"
-          >
+          <div v-if="hasPoster" class="col-auto hero-cover">
             <ArtworkImage
               :src="posterSource"
+              :alt="title"
+              :ratio="music ? 1 : 2 / 3"
               class="media-poster-large"
               :style="posterStyle"
               @error="failedPoster = posterUrl"
@@ -109,6 +112,7 @@ const failedLogo = ref(null)
 const props = defineProps({
   logoPath: String,
   seasonShow: Object,
+  game: Boolean,
   music: Boolean,
   /**
    * URL for the backdrop image
@@ -181,6 +185,8 @@ const props = defineProps({
     default: 'No Image Available',
   },
 })
+
+const hasPoster = computed(() => !!props.posterUrl && !props.posterUrl.startsWith('/icons/favicon'))
 
 // Fall back to the original series art through the image cache if an
 // authenticated overlay request or its image decode fails.
@@ -371,9 +377,9 @@ const posterStyle = computed(() => ({
       position: absolute;
       inset: 0;
       height: 100%;
-      aspect-ratio: auto;
     }
     .bg-gradient-overlay {
+      aspect-ratio: auto;
       background: linear-gradient(180deg, #0002, #000e 86%, #000);
     }
     .hero-body,
@@ -391,36 +397,31 @@ const posterStyle = computed(() => ({
       width: 100%;
       margin: 0 0 22px;
     }
-    .hero-cover + .col {
-      width: 100%;
-      flex: 0 0 100%;
-    }
     .media-poster-large {
       width: clamp(128px, 45vw, 230px) !important;
       height: auto !important;
-      aspect-ratio: 1;
       border-radius: 12px;
     }
     .media-info-hero h1 {
       font-size: clamp(24px, 6.6vw, 32px);
     }
   }
-  .season-hero .hero-cover + .col {
+  .record-hero .hero-cover + .col,
+  .portrait-hero .hero-cover + .col {
     flex: 0 0 100%;
     width: 100%;
   }
-  .season-hero .hero-cover {
+  .portrait-hero .hero-cover {
     display: block;
     width: 100%;
     margin: 0 0 12px;
   }
-  .season-hero .media-poster-large {
+  .portrait-hero .media-poster-large {
     width: clamp(72px, 21vw, 104px) !important;
     height: auto !important;
-    aspect-ratio: 2 / 3;
     border-radius: 8px;
   }
-  .season-hero .has-art .hero-body {
+  .portrait-hero .has-art .hero-body {
     margin-top: clamp(-120px, -24vw, -80px);
   }
   .media-backdrop {
@@ -431,7 +432,6 @@ const posterStyle = computed(() => ({
     position: relative;
     display: block;
     height: auto;
-    aspect-ratio: 16 / 9;
   }
   .bg-gradient-overlay {
     background: linear-gradient(180deg, #0007, transparent 32%, transparent 58%, $dark);

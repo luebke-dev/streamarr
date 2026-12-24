@@ -41,7 +41,7 @@ import { buildSearchPayload, useSectionData } from 'src/composables/useSectionDa
 import { findSectionLists, sectionListBySource, sectionListItems } from 'src/services/sectionLists'
 import { getItemType, libraryForType } from 'src/composables/useMediaFormatters'
 import { musicPerformer } from 'src/utils/musicTracks'
-import { useMediaHelpers } from 'src/composables/useMediaHelpers'
+import { posterPath } from 'src/utils/posters'
 import HeroCarousel from 'src/components/HeroCarousel.vue'
 import { logger } from 'src/utils/logger'
 
@@ -53,7 +53,6 @@ const props = defineProps({
 defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
-const { getPosterUrl: getMediaPosterUrl } = useMediaHelpers()
 
 const showResumeInfo = ref({})
 
@@ -114,12 +113,6 @@ function getSubtitle(item) {
   return null
 }
 
-function getPosterUrl(item) {
-  if (!item) return null
-  if (item.cover_url) return item.cover_url
-  return getMediaPosterUrl(item)
-}
-
 async function fetchShowResumeInfo() {
   const shows = items.value.filter((item) => getItemType(item) === 'show')
   for (const show of shows) {
@@ -143,16 +136,14 @@ function carouselItems(rows) {
   const entries = (rows || []).map((item) =>
     item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item,
   )
-  if (!isMusic.value) return entries.filter((item) => item.backdrop_path || getPosterUrl(item))
+  if (!isMusic.value) return entries.filter((item) => item.backdrop_path || posterPath(item))
   // Keep albums without artwork accessible, but lead with a release that has a cover.
   const unique = new Map()
   for (const entry of entries) {
     if (entry.guid && !unique.has(entry.guid)) unique.set(entry.guid, entry)
   }
   const music = [...unique.values()]
-  const firstCover = music.findIndex(
-    (entry) => entry.poster_path || entry.poster_url || entry.cover_url,
-  )
+  const firstCover = music.findIndex(posterPath)
   if (firstCover > 0) music.unshift(...music.splice(firstCover, 1))
   return music
 }
@@ -198,7 +189,7 @@ async function loadFromTrending(mediaType) {
   }
 
   const slides = results
-    .filter((item) => getPosterUrl(item))
+    .filter(posterPath)
     .sort(() => Math.random() - 0.5)
     .slice(0, 20)
   return isMusic.value ? carouselItems(slides) : slides

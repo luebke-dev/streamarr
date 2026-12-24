@@ -88,6 +88,21 @@ it('shows only display fields from cache while checking current files and releas
   expect(fresh).toEqual({ title: 'Fresh', files: [] })
 })
 
+it('retains the game cover and the wide screenshot separately in the loading preview', async () => {
+  const onPreview = vi.fn()
+  const game = { media_type: 'GAMES', cover_url: '/game.jpg', backdrop_path: '/wide.jpg' }
+  mocks.get.mockResolvedValue({ data: game })
+  await getMediaItem('game')
+  await getMediaItem('game', { onPreview })
+  expect(onPreview).toHaveBeenCalledWith(
+    expect.objectContaining({
+      media_type: 'GAMES',
+      poster_path: '/game.jpg',
+      backdrop_path: '/wide.jpg',
+    }),
+  )
+})
+
 it('refreshes old credits in the background but always requests live resume state', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   await getPersonCredits('p')
