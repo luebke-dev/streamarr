@@ -24,32 +24,50 @@ async function checkIndexer(page) {
 
 async function checkRuntimeConfiguration(page) {
   const provider = base + '/api/downloaders/internal/usenet'
-  const open = async () => {
+  const dialog = page.locator('.downloader-dialog')
+  const open = async configured => {
     await page.goto(base + '/admin/downloaders')
     const list = page.locator('.downloaders .clients')
-    const access = list.locator('.provider-toggle')
-    await access.waitFor()
+    const services = list.locator('.service-entry')
+    await services.nth(1).waitFor()
     assert.equal(await list.count(), 1)
-    assert.equal(await list.locator('.service-entry').count(), 2)
+    assert.equal(await services.count(), 2)
     assert.equal(await list.locator('input[type=password]').count(), 0)
+    const usenet = services.filter({hasText:'Streamarr Usenet'})
+    await usenet.locator('.vpn-status').waitFor()
+    await usenet.locator('.downloader-activity .job-stats').waitFor()
     const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'GET')
-    await access.click()
+    if (configured) {
+      await usenet.getByRole('button', {name:/Actions|Aktionen/i}).click()
+      await page.locator('.service-menu').getByText(/^(Edit|Bearbeiten)$/i).click()
+    } else {
+      await usenet.getByRole('button', {name:/Edit|Bearbeiten/i}).click()
+    }
     const result = await response
     assert.equal(result.status(), 200)
-    const form = list.locator('#nntp-provider form')
-    await form.locator('.q-expansion-item .q-item').click()
+    const settings = await result.json()
+    assert.equal(Boolean(settings), configured)
+    if (settings) assert.ok(!('password' in settings))
+    await dialog.waitFor()
+    assert.equal(await dialog.locator('form').count(), 1)
+    assert.equal(await dialog.locator('.downloader-activity,.vpn-status').count(), 0)
+    const section = dialog.locator('.provider')
+    if (configured) await section.locator('.q-item').first().click()
+    const form = section.locator('.provider-form')
+    await form.locator('.advanced .q-item').click()
     return form
   }
-  const save = async form => {
+  const save = async () => {
     const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'PUT')
-    await form.locator('button[type=submit]').click()
+    await dialog.locator('button[type=submit]').click()
     const result = await response
     assert.equal(result.status(), 200)
     const body = await result.json()
     assert.ok(!('password' in body))
+    await dialog.waitFor({state:'hidden'})
     return body
   }
-  let form = await open()
+  let form = await open(false)
   await form.locator('input[placeholder="news.example.org"]').fill('news.invalid')
   await form.locator('input[type=text]').last().fill('fixture')
   await form.locator('input[type=password]').fill(randomBytes(18).toString('hex'))
@@ -57,14 +75,14 @@ async function checkRuntimeConfiguration(page) {
   await form.locator('.q-expansion-item input[type=number]').last().fill('2')
   const unpack = form.locator('.q-expansion-item .q-toggle')
   if ((await unpack.getAttribute('aria-checked')) !== 'true') await unpack.click()
-  const configured = await save(form)
+  const configured = await save()
   assert.equal(configured.direct_unpack, true)
   assert.equal(configured.max_concurrent_jobs, 2)
-  form = await open()
+  form = await open(true)
   assert.equal(await form.locator('input[type=password]').inputValue(), '')
   assert.equal(await form.locator('.q-expansion-item input[type=number]').first().inputValue(), '3')
   await form.locator('.q-expansion-item input[type=number]').first().fill('4')
-  assert.equal((await save(form)).pipeline_requests, 4)
+  assert.equal((await save()).pipeline_requests, 4)
 
   const endpoint = base + '/api/computing/hosts'
   const requests = []
@@ -173,17 +191,22 @@ async function checkMobileHistory(page) {
   await page.setViewportSize({ width: 393, height: 852 })
   const library = page.locator('.mobile-nav__item').last()
   const sheet = page.locator('.mobile-sheet')
-  // Open history from home, then select it again while already on the page.
+  await library.click()
+  await sheet.waitFor({ state: 'visible' })
+  assert.equal(await sheet.locator('a[href="/history"]').count(), 0)
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  // Both the home and history toolbars must lead back to the account overview.
   for (let attempt = 0; attempt < 2; attempt++) {
-    await library.click()
-    const history = sheet.locator('a').last()
-    await history.waitFor({ state: 'visible' })
-    assert.equal(await history.getAttribute('href'), '/history')
+    await page.locator('.stream-toolbar .account-button').click()
+    await page.waitForURL(base + '/settings')
+    const history = page.locator('.account-menu a[href="/history"]')
+    const title = await history.locator('span').innerText()
     await history.click()
-    await sheet.waitFor({ state: 'detached' })
     await page.waitForURL(base + '/history')
-    await page.locator('.history h1').waitFor()
-    assert.equal(await library.getAttribute('aria-current'), 'page')
+    await page.locator('.history-tools').waitFor()
+    assert.equal(await page.locator('.stream-toolbar h1.page-title').innerText(), title)
+    assert.notEqual(await library.getAttribute('aria-current'), 'page')
   }
 }
 
