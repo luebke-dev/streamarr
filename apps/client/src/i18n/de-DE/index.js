@@ -4550,6 +4550,13 @@ export default {
 
   // Admin Tasks Page
   adminTasks: {
+    available: 'Verfügbar',
+    noHistory: 'Keine passenden Ausführungen.',
+    cleanup_expired_invites_name: 'Abgelaufene Einladungen bereinigen',
+    cleanup_expired_invites_desc:
+      'Abgelaufene Einladungen aller Benutzer löschen. Gültige Links bleiben erhalten.',
+    confirmInviteCleanup:
+      'Alle abgelaufenen Einladungen auf diesem Server dauerhaft löschen? Das betrifft auch Einladungen anderer Benutzer.',
     live: 'Laufende Aufgaben',
     idle: 'Zurzeit läuft keine Aufgabe.',
     units: 'Bibliotheken',
@@ -4599,16 +4606,16 @@ export default {
       'Spieldateien, Installationen und BIOS-Dateien prüfen, ohne sie zu ändern.',
     backfill_age_ratings_name: 'Altersfreigaben ergänzen',
     backfill_age_ratings_desc: 'Fehlende Altersfreigaben für Filme und Serien bei TMDB abrufen.',
-    refresh_downloads_name: 'Refresh Downloads',
+    refresh_downloads_name: 'Downloads aktualisieren',
     refresh_downloads_desc:
       'Alle aktiven Downloads auf Statusaktualisierungen von den konfigurierten Download-Clients prüfen.',
-    import_trending_movies_name: 'Trending Movies Refresh',
+    import_trending_movies_name: 'Beliebte Filme aktualisieren',
     import_trending_movies_desc:
       'Die neuesten Trend-Filme von TMDB abrufen und die Trendingliste aktualisieren.',
-    import_trending_shows_name: 'Trending Shows Refresh',
+    import_trending_shows_name: 'Beliebte Serien aktualisieren',
     import_trending_shows_desc:
       'Die neuesten Trend-Serien von TMDB abrufen und die Trendingliste aktualisieren.',
-    import_trending_games_name: 'Trending Games Refresh',
+    import_trending_games_name: 'Beliebte Spiele aktualisieren',
     import_trending_games_desc:
       'Die neuesten Trend-Spiele von IGDB abrufen und die Trendingliste aktualisieren.',
     cleanup_orphaned_temp_files_name: 'Verwaiste Temp-Dateien bereinigen',
@@ -4631,10 +4638,9 @@ export default {
 
   // Admin Invites Page
   adminInvites: {
+    empty: 'Noch keine Einladungen auf diesem Server.',
     title: 'Einladungen',
     createInvite: 'Einladung erstellen',
-    cleanupExpired: 'Abgelaufene bereinigen',
-    search: 'Suchen',
     editInvite: 'Einladung bearbeiten',
     createNewInvite: 'Neue Einladung erstellen',
     description: 'Beschreibung',
@@ -4647,28 +4653,13 @@ export default {
     active: 'Aktiv',
     cancel: 'Abbrechen',
     save: 'Speichern',
-    delete: 'Löschen',
     deleteConfirm: 'Soll diese Einladung wirklich gelöscht werden?',
-    colDescription: 'Beschreibung',
     colCreatedBy: 'Erstellt von',
-    colUsedBy: 'Verwendet von',
-    colExpiresAt: 'Läuft ab am',
-    colUsage: 'Nutzung',
-    colActive: 'Aktiv',
-    colUsed: 'Verwendet',
-    colActions: 'Aktionen',
     system: 'System',
-    successCreated: 'Einladung erfolgreich erstellt',
-    successUpdated: 'Einladung erfolgreich aktualisiert',
-    successDeleted: 'Einladung erfolgreich gelöscht',
-    successCopied: 'Einladungslink in die Zwischenablage kopiert',
-    successCleanup: 'Abgelaufene Einladungen erfolgreich bereinigt',
     errorLoad: 'Einladungen konnten nicht geladen werden',
     errorCreate: 'Einladung konnte nicht erstellt werden',
     errorUpdate: 'Einladung konnte nicht aktualisiert werden',
     errorDelete: 'Einladung konnte nicht gelöscht werden',
-    errorCopy: 'Einladungslink konnte nicht kopiert werden',
-    errorCleanup: 'Abgelaufene Einladungen konnten nicht bereinigt werden',
   },
 
   // Admin Users Page

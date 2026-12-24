@@ -146,8 +146,8 @@ export async function runTask(taskId) {
   return response.data
 }
 
-export async function getTaskHistory(params = {}) {
-  const response = await api.get('/api/tasks/history', { params })
+export async function getTaskHistory(params = {}, signal) {
+  const response = await api.get('/api/tasks/history', { params, signal })
   return response.data
 }
 

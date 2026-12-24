@@ -1,415 +1,202 @@
 <template>
-  <q-page class="q-pa-md">
-    <AdminAddButton :label="$t('adminInvites.createInvite')" @click="showAddDialog = true" />
-    <div class="row items-center justify-end q-mb-md">
-      <div class="row q-gutter-sm">
-        <q-btn
-          color="secondary"
-          icon="mdi-broom"
-          :label="$t('adminInvites.cleanupExpired')"
-          no-caps
-          @click="cleanupExpired"
-        />
+  <AdminServiceList
+    remote
+    :title="t('adminInvites.title')"
+    :rows="rows"
+    :loading="loading"
+    :error="error ? t('adminInvites.errorLoad') : ''"
+    :empty-label="t('adminInvites.empty')"
+    :no-results="t('searchResultsPage.noResults')"
+    :sort-fields="sortFields"
+    :sort-label="t('invite.sort')"
+    initial-sort="created_at"
+    :add-label="t('adminInvites.createInvite')"
+    :disable-add="saving || deleting || error"
+    @add="editInvite(null)"
+    @query="search"
+  >
+    <template #default="{ row }">
+      <InvitationCard
+        admin
+        :row="row"
+        @edit="editInvite(row.invite)"
+        @remove="confirmDelete(row)"
+      />
+    </template>
+    <template #more>
+      <PageEndTrigger v-if="more && !loading && !error" @load="load(true)" />
+      <q-linear-progress v-if="loading && rows.length" class="q-mt-sm" indeterminate />
+    </template>
+    <template #dialogs>
+      <ConfirmDeleteDialog
+        v-model="showDeleteDialog"
+        :message="t('adminInvites.deleteConfirm')"
+        :loading="deleting"
+        @confirm="performDelete"
+      >
+        <q-card-section class="q-pt-none text-grey-5 text-break">{{
+          itemToDelete?.reference
+        }}</q-card-section>
+      </ConfirmDeleteDialog>
+      <q-dialog v-model="showAddDialog" persistent>
+        <q-card dark style="width: 460px; max-width: 94vw">
+          <q-card-section>
+            <div class="text-h6">
+              {{
+                selectedInvite ? $t('adminInvites.editInvite') : $t('adminInvites.createNewInvite')
+              }}
+            </div>
+          </q-card-section>
 
-      </div>
-    </div>
-
-    <q-card flat bordered>
-      <q-card-section>
-        <div class="row q-col-gutter-md q-mb-md">
-          <div class="col-12 col-md-6">
-            <q-input
-              v-model="filter"
-              :label="$t('adminInvites.search')"
-              outlined
-              dark
-              dense
-              clearable
-              debounce="300"
-            >
-              <template v-slot:prepend><q-icon name="mdi-magnify" /></template>
-            </q-input>
-          </div>
-        </div>
-
-        <q-table
-          flat
-          bordered
-          dark
-          ref="tableRef"
-          :rows="rows"
-          :columns="columns"
-          row-key="guid"
-          v-model:pagination="pagination"
-          :loading="loading"
-          :filter="filter"
-          binary-state-sort
-          @request="onRequest"
-        >
-          <template v-slot:body-cell-actions="props">
-            <q-td :props="props">
-              <q-btn
-                size="sm"
-                color="primary"
-                round
+          <q-card-section class="q-pt-none">
+            <q-form id="invite-limits" @submit="saveInvite" class="q-gutter-y-md">
+              <q-input
+                outlined
+                dark
                 dense
-                icon="mdi-pencil"
-                @click="editInvite(props.row)"
-                class="q-mr-xs"
+                v-model="inviteForm.description"
+                :label="$t('adminInvites.description')"
+                :hint="$t('adminInvites.descriptionHint')"
               />
-              <q-btn
-                size="sm"
-                color="negative"
-                round
+
+              <q-input
+                outlined
+                dark
                 dense
-                icon="mdi-delete"
-                @click="confirmDelete(props.row)"
+                v-model="inviteForm.expires_at"
+                :label="$t('adminInvites.expiresAt')"
+                type="datetime-local"
+                :max="selectedInvite ? localExpiry(selectedInvite?.expires_at) : undefined"
+                :hint="$t('adminInvites.expiresAtHint')"
               />
-              <q-btn
-                size="sm"
-                color="info"
-                round
+
+              <q-input
+                outlined
+                dark
                 dense
-                icon="mdi-content-copy"
-                @click="copyInviteLink(props.row)"
-                class="q-ml-xs"
+                v-model.number="inviteForm.max_uses"
+                :label="$t('adminInvites.maxUses')"
+                type="number"
+                :min="Math.max(1, selectedInvite?.current_uses || 0)"
+                max="100"
+                step="1"
+                required
+                :hint="$t('adminInvites.maxUsesHint')"
               />
-            </q-td>
-          </template>
 
-          <template v-slot:body-cell-is_active="props">
-            <q-td :props="props">
-              <q-icon
-                :name="props.value ? 'mdi-check-circle' : 'mdi-cancel'"
-                :color="props.value ? 'positive' : 'negative'"
+              <q-toggle
+                v-if="selectedInvite"
+                v-model="inviteForm.is_active"
+                :label="$t('adminInvites.active')"
               />
-            </q-td>
-          </template>
+            </q-form>
+          </q-card-section>
 
-          <template v-slot:body-cell-is_used="props">
-            <q-td :props="props">
-              <q-icon
-                :name="props.value ? 'mdi-check-circle' : 'mdi-cancel'"
-                :color="props.value ? 'positive' : 'grey'"
-              />
-            </q-td>
-          </template>
-
-          <template v-slot:body-cell-created_by_name="props">
-            <q-td :props="props">
-              <router-link
-                v-if="props.row.created_by"
-                :to="`/admin/users/${props.row.created_by.guid}`"
-                class="text-primary cursor-pointer"
-                style="text-decoration: none"
-              >
-                {{ props.row.created_by.first_name }} {{ props.row.created_by.last_name }}
-              </router-link>
-              <span v-else class="text-grey">{{ $t('adminInvites.system') }}</span>
-            </q-td>
-          </template>
-
-          <template v-slot:body-cell-used_by_name="props">
-            <q-td :props="props">
-              <router-link
-                v-if="props.row.used_by"
-                :to="`/admin/users/${props.row.used_by.guid}`"
-                class="text-primary cursor-pointer"
-                style="text-decoration: none"
-              >
-                {{ props.row.used_by.first_name }} {{ props.row.used_by.last_name }}
-              </router-link>
-              <span v-else class="text-grey">-</span>
-            </q-td>
-          </template>
-
-          <template v-slot:body-cell-expires_at="props">
-            <q-td :props="props">
-              <span :class="{ 'text-negative': isExpired(props.value) }">
-                {{ formatDate(props.value) }}
-              </span>
-            </q-td>
-          </template>
-
-          <template v-slot:body-cell-usage="props">
-            <q-td :props="props">
-              {{ props.row.current_uses || 0 }} / {{ props.row.max_uses }}
-            </q-td>
-          </template>
-        </q-table>
-      </q-card-section>
-    </q-card>
-
-    <!-- Invite Add/Edit Dialog -->
-    <q-dialog v-model="showAddDialog" persistent>
-      <q-card dark style="min-width: 400px">
-        <q-card-section>
-          <div class="text-h6">
-            {{ editMode ? $t('adminInvites.editInvite') : $t('adminInvites.createNewInvite') }}
-          </div>
-        </q-card-section>
-
-        <q-card-section class="q-pt-none">
-          <q-form id="invite-limits" @submit="saveInvite" class="q-gutter-md">
-            <q-input
-              outlined
-              dark
-              dense
-              v-model="inviteForm.description"
-              :label="$t('adminInvites.description')"
-              :hint="$t('adminInvites.descriptionHint')"
+          <q-card-actions align="right" class="text-primary">
+            <q-btn
+              flat
+              :label="$t('adminInvites.cancel')"
+              @click="showAddDialog = false"
+              :disable="saving"
             />
-
-            <q-input
-              outlined
-              dark
-              dense
-              v-model="inviteForm.expires_at"
-              :label="$t('adminInvites.expiresAt')"
-              type="datetime-local"
-              :max="editMode ? localExpiry(selectedInvite?.expires_at) : undefined"
-              :hint="$t('adminInvites.expiresAtHint')"
+            <q-btn
+              unelevated
+              no-caps
+              color="primary"
+              :label="$t('adminInvites.save')"
+              type="submit"
+              form="invite-limits"
+              :loading="saving"
             />
-
-            <q-input
-              outlined
-              dark
-              dense
-              v-model.number="inviteForm.max_uses"
-              :label="$t('adminInvites.maxUses')"
-              type="number"
-              :min="Math.max(1, selectedInvite?.current_uses || 0)"
-              max="100"
-              step="1"
-              required
-              :hint="$t('adminInvites.maxUsesHint')"
-            />
-
-            <q-toggle v-model="inviteForm.is_active" :label="$t('adminInvites.active')" />
-          </q-form>
-        </q-card-section>
-
-        <q-card-actions align="right" class="text-primary">
-          <q-btn flat :label="$t('adminInvites.cancel')" @click="cancelEdit" />
-          <q-btn flat :label="$t('adminInvites.save')" type="submit" form="invite-limits" :loading="saving" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
-    <!-- Invite Delete Confirmation Dialog -->
-    <ConfirmDeleteDialog
-      v-model="showDeleteDialog"
-      :message="$t('adminInvites.deleteConfirm')"
-      :loading="deleting"
-      @confirm="deleteInvite"
-    />
-  </q-page>
+          </q-card-actions>
+        </q-card>
+      </q-dialog>
+    </template>
+  </AdminServiceList>
 </template>
-
 <script setup>
-import AdminAddButton from 'components/admin/AdminAddButton.vue'
-import { ref, onMounted } from 'vue'
-import {
-  getInvites,
-  createInvite,
-  deleteInvite as deleteInviteRequest,
-} from 'src/services/socialService'
-import { updateInvite, cleanupInvites } from 'src/services/accessAdminService'
-import { useInviteLink } from 'src/composables/useInviteLink'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { date, useQuasar } from 'quasar'
-import { useAdminCrudList } from 'src/composables/useAdminCrudList'
-import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
-import { logger } from 'src/utils/logger'
+import { updateInvite } from 'src/services/accessAdminService'
+import { getInvites, createInvite, deleteInvite } from 'src/services/socialService'
+import { useAdminDelete } from 'src/composables/useAdminCrudList'
+import { useAdminPages } from 'src/composables/useAdminPages'
+import { useInvitationRows } from 'src/composables/useInvitationRows'
+import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
+import InvitationCard from 'src/components/InvitationCard.vue'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+
 const { t } = useI18n()
 const $q = useQuasar()
-
 const saving = ref(false)
-
-const {
-  tableRef,
-  rows,
-  filter,
-  loading,
-  pagination,
-  onRequest,
-  refresh,
-  showDeleteDialog,
-  itemToDelete: selectedInvite,
-  deleting,
-  confirmDelete,
-  performDelete: deleteInvite,
-} = useAdminCrudList({
-  fetchPage: async ({ page, rowsPerPage, sortBy, descending, filter }) => {
-    const data = await getInvites({
-      page,
-      size: rowsPerPage,
-      sort_by: sortBy,
-      sort_desc: descending,
-      search: filter,
-    })
-    return { items: data.items, total: data.total }
-  },
-  deleteItem: (invite) => deleteInviteRequest(invite.guid),
-  errorContext: 'invites',
-})
-
-// Dialog states
 const showAddDialog = ref(false)
-const editMode = ref(false)
-
-// Form data
-const inviteForm = ref({
-  description: '',
-  expires_at: '',
-  max_uses: 1,
-  is_active: true,
-})
-
-const columns = [
-  {
-    name: 'created_by_name',
-    align: 'left',
-    label: t('adminInvites.colCreatedBy'),
-    field: (row) =>
-      row.created_by
-        ? `${row.created_by.first_name} ${row.created_by.last_name}`
-        : t('adminInvites.system'),
-    sortable: false,
-  },
-  {
-    name: 'used_by_name',
-    align: 'left',
-    label: t('adminInvites.colUsedBy'),
-    field: (row) => (row.used_by ? `${row.used_by.first_name} ${row.used_by.last_name}` : '-'),
-    sortable: false,
-  },
-  {
-    name: 'expires_at',
-    align: 'left',
-    label: t('adminInvites.colExpiresAt'),
-    field: 'expires_at',
-    sortable: true,
-  },
-  {
-    name: 'usage',
-    align: 'center',
-    label: t('adminInvites.colUsage'),
-    field: 'usage',
-    sortable: false,
-  },
-  {
-    name: 'is_active',
-    align: 'center',
-    label: t('adminInvites.colActive'),
-    field: 'is_active',
-    sortable: true,
-  },
-  {
-    name: 'is_used',
-    align: 'center',
-    label: t('adminInvites.colUsed'),
-    field: 'is_used',
-    sortable: true,
-  },
-  {
-    name: 'actions',
-    align: 'center',
-    label: t('adminInvites.colActions'),
-    field: 'actions',
-    sortable: false,
-  },
+const selectedInvite = ref(null)
+const inviteForm = ref({})
+const sortFields = [
+  { key: 'created_at', label: 'invite.createdAt' },
+  { key: 'expires_at', label: 'invite.expiresAt' },
+  { key: 'description', label: 'adminInvites.description' },
+  { key: 'current_uses', label: 'invite.uses' },
 ]
 
+const {
+  rows: data,
+  loading,
+  more,
+  error,
+  load,
+  refresh,
+  search,
+} = useAdminPages(
+  (query, page, size, signal) =>
+    getInvites({ ...query, page, size, include_expired: true }, signal),
+  { enabled: () => !showAddDialog.value && !showDeleteDialog.value },
+)
+const rows = useInvitationRows(data)
+const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useAdminDelete({
+  deleteItem: (row) => deleteInvite(row.guid),
+  errorContext: 'invites',
+  refresh,
+  onError: () => $q.notify({ type: 'negative', message: t('adminInvites.errorDelete') }),
+})
+
 const localExpiry = (value) => (value ? date.formatDate(value, 'YYYY-MM-DDTHH:mm') : '')
-
-const saveInvite = async () => {
-  saving.value = true
-
-  try {
-    const inviteData = {
-      description: inviteForm.value.description || null,
-      max_uses: inviteForm.value.max_uses,
-      is_active: inviteForm.value.is_active,
-    }
-
-    const expires = inviteForm.value.expires_at
-    if (expires && (!editMode.value || expires !== localExpiry(selectedInvite.value?.expires_at))) {
-      inviteData.expires_at = new Date(expires).toISOString()
-    }
-    if (editMode.value) {
-      await updateInvite(selectedInvite.value.guid, inviteData)
-    } else {
-      await createInvite(inviteData)
-    }
-
-    showAddDialog.value = false
-    refresh()
-  } catch (err) {
-    logger.error('Failed to save invite', err)
-    const fallback = editMode.value
-      ? t('adminInvites.errorUpdate')
-      : t('adminInvites.errorCreate')
-    $q.notify({
-      type: 'negative',
-      message: err?.response?.data?.detail || fallback,
-    })
-  }
-
-  saving.value = false
-}
-
-const editInvite = (invite) => {
+function editInvite(invite) {
   selectedInvite.value = invite
-  editMode.value = true
   inviteForm.value = {
-    description: invite.description || '',
-    expires_at: localExpiry(invite.expires_at),
-    max_uses: invite.max_uses,
-    is_active: invite.is_active,
+    description: invite?.description || '',
+    expires_at: localExpiry(invite?.expires_at),
+    max_uses: invite?.max_uses ?? 1,
+    is_active: invite?.is_active ?? true,
   }
   showAddDialog.value = true
 }
-
-const copyInviteLink = useInviteLink()
-
-const cleanupExpired = async () => {
+async function saveInvite() {
+  if (saving.value) return
+  saving.value = true
+  const editing = selectedInvite.value
   try {
-    await cleanupInvites()
-    refresh()
-    $q.notify({ type: 'positive', message: t('adminInvites.successCleanup') })
+    const { description, max_uses, expires_at, is_active } = inviteForm.value
+    const payload = { description: description.trim() || null, max_uses }
+    if (expires_at && expires_at !== localExpiry(editing?.expires_at))
+      payload.expires_at = new Date(expires_at).toISOString()
+    if (editing) await updateInvite(editing.guid, { ...payload, is_active })
+    else await createInvite(payload)
+    showAddDialog.value = false
+    await refresh()
   } catch (err) {
-    logger.error('Failed to clean up expired invites', err)
+    const detail = err?.response?.data?.detail
     $q.notify({
       type: 'negative',
-      message: err?.response?.data?.detail || t('adminInvites.errorCleanup'),
+      message:
+        typeof detail === 'string'
+          ? detail
+          : t(editing ? 'adminInvites.errorUpdate' : 'adminInvites.errorCreate'),
     })
+  } finally {
+    saving.value = false
   }
 }
-
-const cancelEdit = () => {
-  showAddDialog.value = false
-  editMode.value = false
-  selectedInvite.value = null
-  inviteForm.value = {
-    description: '',
-    expires_at: '',
-    max_uses: 1,
-    is_active: true,
-  }
-}
-
-// Utility functions
-const formatDate = (dateString) => formatDateRaw(dateString, { fallback: '-' })
-
-const isExpired = (dateString) => {
-  if (!dateString) return false
-  return new Date(dateString) < new Date()
-}
-
-// Initialize
-onMounted(() => {
-  refresh()
-})
 </script>

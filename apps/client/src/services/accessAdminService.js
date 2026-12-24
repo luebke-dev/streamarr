@@ -163,11 +163,6 @@ export async function updateInvite(guid, inviteData) {
   return response.data
 }
 
-export async function cleanupInvites() {
-  const response = await api.post('/api/invites/cleanup')
-  return response.data
-}
-
 // MCP uses the existing per-user API key lifecycle with its own explicit grants.
 export async function getMcpAccess(userGuid) {
   return (await api.get('/api/api-keys/mcp', { params: { user_guid: userGuid } })).data

@@ -4515,6 +4515,13 @@ export default {
 
   // Admin Tasks Page
   adminTasks: {
+    available: 'Available',
+    noHistory: 'No matching task runs.',
+    cleanup_expired_invites_name: 'Clean up expired invitations',
+    cleanup_expired_invites_desc:
+      'Delete expired invitations across all accounts. Valid links remain available.',
+    confirmInviteCleanup:
+      'Permanently delete all expired invitations on this server, including invitations created by other users?',
     live: 'Running tasks',
     idle: 'No tasks running.',
     units: 'libraries',
@@ -4593,10 +4600,9 @@ export default {
 
   // Admin Invites Page
   adminInvites: {
+    empty: 'No invitations on this server yet.',
     title: 'Invites',
     createInvite: 'Create Invite',
-    cleanupExpired: 'Cleanup Expired',
-    search: 'Search',
     editInvite: 'Edit Invite',
     createNewInvite: 'Create New Invite',
     description: 'Description',
@@ -4609,28 +4615,13 @@ export default {
     active: 'Active',
     cancel: 'Cancel',
     save: 'Save',
-    delete: 'Delete',
     deleteConfirm: 'Are you sure you want to delete this invite?',
-    colDescription: 'Description',
     colCreatedBy: 'Created By',
-    colUsedBy: 'Used By',
-    colExpiresAt: 'Expires At',
-    colUsage: 'Usage',
-    colActive: 'Active',
-    colUsed: 'Used',
-    colActions: 'Actions',
     system: 'System',
-    successCreated: 'Invite created successfully',
-    successUpdated: 'Invite updated successfully',
-    successDeleted: 'Invite deleted successfully',
-    successCopied: 'Invite link copied to clipboard',
-    successCleanup: 'Expired invites cleaned up successfully',
     errorLoad: 'Failed to load invites',
     errorCreate: 'Failed to create invite',
     errorUpdate: 'Failed to update invite',
     errorDelete: 'Failed to delete invite',
-    errorCopy: 'Failed to copy invite link',
-    errorCleanup: 'Failed to cleanup expired invites',
   },
 
   // Admin Users Page

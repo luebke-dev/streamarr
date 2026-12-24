@@ -41,6 +41,7 @@
                   </q-item-section>
                 </q-item>
                 <q-separator dark />
+                <slot name="menu" />
                 <q-item clickable @click="emit('edit')">
                   <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
                   <q-item-section>{{ t('common.edit') }}</q-item-section>

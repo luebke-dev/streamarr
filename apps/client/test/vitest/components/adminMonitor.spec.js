@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
+import { Dialog, Notify } from 'quasar'
 import de from 'src/i18n/de-DE'
 import Monitor from 'src/pages/admin/SystemMonitorPage.vue'
 import SystemResources from 'src/pages/admin/SystemResources.vue'
@@ -11,8 +12,14 @@ import {
   getRunningTasks,
   getTasks,
   getTaskHistory,
+  runTask,
 } from 'src/services/systemAdminService'
 
+vi.mock('quasar', async (real) => ({
+  ...(await real()),
+  Dialog: { create: vi.fn() },
+  Notify: { create: vi.fn() },
+}))
 vi.mock('src/services/systemAdminService', () => ({
   getSystemMonitor: vi.fn(),
   getRunningTasks: vi.fn(),
@@ -46,6 +53,10 @@ function show(page) {
         'QTable',
         'QSelect',
         'QChip',
+        'QTab',
+        'QTabs',
+        'QInput',
+        'QTooltip',
         'QTd',
         'AsyncState',
       ].map((key) => [key, true]),
@@ -166,6 +177,9 @@ it('shows a localized scan in the task list and history, including a busy scan',
     await flushPromises()
     expect(wrapper.text()).toContain('Bibliotheken durchsuchen')
     expect(wrapper.text()).not.toContain('Scan Media Libraries')
+    expect(getTaskHistory).not.toHaveBeenCalled()
+    wrapper.vm.tab = 'history'
+    await flushPromises()
     const [row] = wrapper.vm.historyRows
     expect(row.message).toBe('Bibliotheken durchsuchen')
     expect(row.statusLabel).toBe('Fehlgeschlagen')
@@ -175,6 +189,43 @@ it('shows a localized scan in the task list and history, including a busy scan',
     wrapper.unmount()
   }
 })
+it('requires explicit confirmation on both first run and retry of invitation cleanup', async () => {
+  const task = { id: 'cleanup_expired_invites', category: 'cleanup' }
+  getTasks.mockResolvedValueOnce([task])
+  getRunningTasks.mockResolvedValue([])
+  getTaskHistory.mockResolvedValueOnce({
+    items: [
+      {
+        guid: 'failed',
+        event_type: 'task.failed',
+        extra_data: JSON.stringify({ task_id: task.id, status: 'failed', run_id: 'previous' }),
+      },
+    ],
+  })
+  const onOk = vi.fn()
+  vi.spyOn(Dialog, 'create').mockReturnValue({ onOk })
+  vi.spyOn(Notify, 'create').mockReturnValue(vi.fn())
+  const wrapper = show(Tasks)
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('Abgelaufene Einladungen bereinigen')
+    await wrapper.get('[aria-label^="Starten"]').trigger('click')
+    expect(Dialog.create).toHaveBeenCalledWith(expect.objectContaining({ focus: 'cancel' }))
+    expect(runTask).not.toHaveBeenCalled()
+    wrapper.vm.tab = 'history'
+    await flushPromises()
+    expect(wrapper.find('q-table-stub').exists()).toBe(false)
+    await wrapper.get('[aria-label^="Erneut starten"]').trigger('click')
+    expect(onOk).toHaveBeenCalledTimes(2)
+    expect(runTask).not.toHaveBeenCalled()
+    await onOk.mock.calls[1][0]()
+    expect(runTask).toHaveBeenCalledExactlyOnceWith(task.id)
+  } finally {
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  }
+})
+
 it('shows a real work-unit count and offers stop only for cooperative jobs', async () => {
   getRunningTasks.mockResolvedValue([
     { task_id: 'scan', run_id: 'r1', elapsed: 8, done: 2, total: 5, cancellable: true },

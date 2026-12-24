@@ -40,8 +40,8 @@ export async function deleteFriendship(guid) {
   return response.data
 }
 
-export async function getInvites(params) {
-  const response = await api.get('/api/invites', { params })
+export async function getInvites(params, signal) {
+  const response = await api.get('/api/invites', { params, signal })
   return response.data
 }
 

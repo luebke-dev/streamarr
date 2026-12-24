@@ -1,7 +1,6 @@
 <template>
   <AdminServiceList
     remote
-    class="directory"
     :title="t(prefix + '.title')"
     :add-label="addLabel"
     :error="error ? t(prefix + '.loadError') : ''"
@@ -61,13 +60,12 @@
   </AdminServiceList>
 </template>
 <script setup>
-import { ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useAdminDelete } from 'src/composables/useAdminCrudList'
-import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { useAdminPages } from 'src/composables/useAdminPages'
 import { getUsers, getGroups, deleteUser, deleteGroup } from 'src/services/accessAdminService'
 import { getDisplayName } from 'src/utils/userDisplay'
 import AdminServiceList from './AdminServiceList.vue'
@@ -91,81 +89,22 @@ const nameFor = props.groups ? (row) => row.name : getDisplayName
 const editPath = (row) => path + '/' + row.guid + '/edit'
 const destination = props.groups ? editPath : (row) => path + '/' + row.guid
 
-const pageSize = 24
-const rows = ref([])
-const loading = ref(false)
-const more = ref(false)
-const error = ref(false)
-let query = {
-  order_by: props.sortFields[0].key,
-  order_desc: props.sortFields[0].key === 'created_at',
-}
-let pages = 0
-let pending
-function stop() {
-  pending?.abort()
-  pending = null
-  loading.value = false
-}
-function search(next) {
-  stop()
-  query = next
-  rows.value = []
-  pages = 0
-  more.value = false
-  error.value = false
-  void load()
-}
-
-async function load(append = false) {
-  if (!visible() || loading.value || (append && !more.value)) return
-  const request = new AbortController()
-  pending = request
-  loading.value = true
-  const data = new Map(append ? rows.value.map((row) => [row.guid, row]) : [])
-  // A background refresh must preserve the loaded range and viewport. Only
-  // request pages that the administrator has reached.
-  const end = append ? pages + 1 : Math.max(1, pages)
-  try {
-    for (let page = append ? pages + 1 : 1; page <= end; page++) {
-      const result = props.groups
-        ? await getGroups(
-            { ...query, include_inactive: true, skip: (page - 1) * pageSize, limit: pageSize },
-            request.signal,
-          )
-        : await getUsers({ ...query, page, per_page: pageSize }, request.signal)
-      if (request.signal.aborted) return
-      for (const row of result) data.set(row.guid, row)
-      if (result.length === pageSize && page < end) continue
-      rows.value = [...data.values()]
-      pages = page
-      more.value = result.length === pageSize
-      error.value = false
-      break
-    }
-  } catch {
-    if (!request.signal.aborted) error.value = true
-  } finally {
-    if (pending === request) {
-      loading.value = false
-      pending = null
-    }
-  }
-}
+const { rows, loading, more, error, search, load, refresh } = useAdminPages(
+  (query, page, pageSize, signal) =>
+    props.groups
+      ? getGroups(
+          { ...query, include_inactive: true, skip: (page - 1) * pageSize, limit: pageSize },
+          signal,
+        )
+      : getUsers({ ...query, page, per_page: pageSize }, signal),
+  { initialSort: props.sortFields[0].key, enabled: () => !showDeleteDialog.value },
+)
 
 const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useAdminDelete({
   deleteItem: (row) => (props.groups ? deleteGroup : deleteUser)(row.guid),
   errorContext: prefix,
-  refresh() {
-    stop()
-    return load()
-  },
+  refresh,
   onError: () => q.notify({ type: 'negative', message: t(prefix + '.deleteError') }),
-})
-const { visible } = useAdminRefresh(load, 60000, {
-  immediate: true,
-  enabled: () => !showDeleteDialog.value && !loading.value,
-  pause: stop,
 })
 </script>
 <style scoped lang="scss">
@@ -181,9 +120,5 @@ const { visible } = useAdminRefresh(load, 60000, {
   background: #ffffff10;
   border-radius: 6px;
   font-size: 11px;
-}
-.directory :deep(.clients) {
-  gap: 10px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr));
 }
 </style>

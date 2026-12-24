@@ -75,7 +75,7 @@
       >
         {{ noResults }}
       </p>
-      <q-list v-if="filteredRows.length" dark class="clients">
+      <q-list v-if="filteredRows.length" dark :class="remote ? 'admin-directory' : 'clients'">
         <slot v-for="row in visibleRows" :key="row.key ?? row.guid" :row="row" />
       </q-list>
       <PageEndTrigger

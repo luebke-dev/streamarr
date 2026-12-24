@@ -1,160 +1,199 @@
 <template>
-  <q-page class="q-pa-md">
-    <section class="admin-card q-pa-md q-mb-lg">
-      <div class="row items-center justify-between">
-        <h2 class="text-h6 q-ma-none">{{ t('adminTasks.live') }} · {{ live.length }}</h2>
-      </div>
-      <div v-if="liveFailed" role="alert" class="text-warning">{{ t('adminTasks.loadError') }}</div>
-      <div v-else-if="!live.length && !liveLoading" class="text-grey-5">
-        {{ t('adminTasks.idle') }}
-      </div>
-      <div v-for="row in live" :key="row.run_id" class="live-row">
-        <div class="row items-center q-col-gutter-sm">
-          <div class="col" style="overflow-wrap: anywhere">
-            <strong>{{ knownTask(row) ? taskName(knownTask(row)) : row.task_id }}</strong>
-            <div class="text-grey-5">
-              {{ shortRunId(row.run_id) }} · {{ formatTime(row.elapsed) }}
-              <template v-if="row.done != null">
-                · {{ row.done }}<template v-if="row.total"> / {{ row.total }}</template>
-                {{ t(row.total ? 'adminTasks.units' : 'adminTasks.documents') }}</template
-              >
-            </div>
-          </div>
-          <q-btn
-            v-if="row.cancellable"
-            flat
-            no-caps
-            icon="mdi-stop"
-            color="warning"
-            :disable="row.stopping"
-            :label="t(row.stopping ? 'adminTasks.stopping' : 'adminTasks.stop')"
-            @click="confirmStop(row)"
-          />
-        </div>
-        <q-linear-progress
-          class="q-mt-sm"
-          rounded
-          color="teal-4"
-          :indeterminate="!row.total"
-          :value="row.total ? row.done / row.total : 0"
-        />
+  <q-page class="admin-config tasks">
+    <section :aria-label="t('adminTasks.live')" class="live" aria-live="polite">
+      <q-banner v-if="liveFailed" role="alert" rounded class="bg-grey-10 text-warning">{{
+        t('adminTasks.loadError')
+      }}</q-banner>
+      <template v-else-if="live.length">
+        <h2 class="section-title">{{ t('adminTasks.live') }} · {{ live.length }}</h2>
+        <q-list dark class="admin-directory">
+          <AdminServiceCard
+            :editable="false"
+            v-for="row in live"
+            :key="row.run_id"
+            class="live-row"
+            icon="mdi-progress-clock"
+            :label="knownTask(row) ? taskName(knownTask(row)) : row.task_id"
+          >
+            <template #caption>
+              <q-item-label caption>
+                {{ shortRunId(row.run_id) }} · {{ formatTime(row.elapsed) }}
+                <template v-if="row.done != null">
+                  · {{ row.done }}<template v-if="row.total"> / {{ row.total }}</template>
+                  {{ t(row.total ? 'adminTasks.units' : 'adminTasks.documents') }}
+                </template>
+              </q-item-label>
+            </template>
+            <template #actions>
+              <q-item-section v-if="row.cancellable" side>
+                <q-btn
+                  round
+                  flat
+                  icon="mdi-stop"
+                  color="warning"
+                  :disable="row.stopping"
+                  :aria-label="t(row.stopping ? 'adminTasks.stopping' : 'adminTasks.stop')"
+                  @click="confirmStop(row)"
+                >
+                  <q-tooltip>{{
+                    t(row.stopping ? 'adminTasks.stopping' : 'adminTasks.stop')
+                  }}</q-tooltip>
+                </q-btn>
+              </q-item-section>
+            </template>
+            <q-linear-progress
+              color="primary"
+              :indeterminate="!row.total"
+              :value="row.total ? row.done / row.total : 0"
+            />
+          </AdminServiceCard>
+        </q-list>
+      </template>
+      <div v-else class="idle text-grey-5">
+        <q-icon name="mdi-check-circle-outline" size="18px" />{{ t('adminTasks.idle') }}
       </div>
     </section>
-    <AsyncState :loading="loading" :error="error" :retry="refresh">
-      <div v-for="category in categories" :key="category.id" class="q-mb-lg">
-        <div class="text-overline text-grey-6 q-mb-sm">{{ categoryLabel(category.id) }}</div>
-        <div class="row q-gutter-md">
-          <q-card
-            v-for="task in tasksByCategory(category.id)"
-            :key="task.id"
-            flat
-            bordered
-            class="task-card"
-          >
-            <q-card-section>
-              <div class="row items-start no-wrap">
-                <q-icon
-                  :name="categoryIcon(task.category)"
-                  size="1.6rem"
-                  :color="categoryColor(task.category)"
-                  class="q-mr-md q-mt-xs"
-                />
-                <div class="col">
-                  <div class="text-subtitle1 text-weight-medium">{{ taskName(task) }}</div>
-                  <div class="text-body2 text-grey-6 q-mt-xs">{{ taskDesc(task) }}</div>
-                </div>
-              </div>
-            </q-card-section>
-            <q-card-actions align="right">
-              <q-btn
-                color="primary"
-                :label="
-                  runningTask === task.id ? $t('adminTasks.running') : $t('adminTasks.runTask')
-                "
-                :loading="runningTask === task.id"
-                :disable="!!runningTask || isRunning(task)"
-                icon="mdi-play"
-                no-caps
-                @click="runTask(task)"
-              />
-            </q-card-actions>
-          </q-card>
-        </div>
-      </div>
-    </AsyncState>
 
-    <q-card flat bordered class="q-mt-lg">
-      <q-card-section class="row items-center justify-between">
-        <div class="text-h6">{{ $t('adminTasks.runHistory') }}</div>
-        <div class="row q-gutter-sm">
-          <q-select
-            v-model="historyStatus"
-            :options="historyStatusOptions"
-            dense
-            outlined
-            emit-value
-            map-options
-            style="min-width: 160px"
-            @update:model-value="loadTaskHistory"
-          />
-        </div>
-      </q-card-section>
-      <q-table
-        :rows="historyRows"
-        :columns="historyColumns"
-        row-key="guid"
-        :loading="historyLoading"
-        flat
-        bordered
+    <q-tabs
+      v-model="tab"
+      dense
+      no-caps
+      align="left"
+      class="tab-bar"
+      active-color="white"
+      indicator-color="primary"
+    >
+      <q-tab name="catalog" :label="t('adminTasks.available')" />
+      <q-tab name="history" :label="t('adminTasks.runHistory')" />
+    </q-tabs>
+
+    <section v-if="tab === 'catalog'" :aria-label="t('adminTasks.available')">
+      <q-input
+        v-model="filter"
+        clearable
+        outlined
+        dense
         dark
-        :pagination="{ rowsPerPage: 10 }"
+        class="tools"
+        :label="t('common.search')"
       >
-        <template #body-cell-message="props">
-          <q-td :props="props" style="white-space: normal; overflow-wrap: anywhere">
-            <div>{{ props.row.message }}</div>
-            <div v-if="props.row.error" class="text-negative">{{ props.row.error }}</div>
-            <q-btn
-              v-if="props.row.event_type === 'task.failed' && props.row.task"
-              flat
-              no-caps
-              dense
-              icon="mdi-replay"
-              :disable="!!runningTask || isRunning(props.row.task)"
-              :label="t('adminTasks.retry')"
-              @click="runTask(props.row.task)"
-            />
-          </q-td>
-        </template>
-        <template v-slot:body-cell-status="props">
-          <q-td :props="props">
-            <q-chip
-              size="sm"
-              :color="historyStatusColor(props.row.status)"
-              text-color="white"
-              :label="props.row.statusLabel"
-            />
-          </q-td>
-        </template>
-        <template v-slot:body-cell-run_id="props">
-          <q-td :props="props">
-            <q-btn
-              flat
-              dense
-              no-caps
-              color="primary"
-              :label="shortRunId(props.row.runId)"
-              @click="loadTaskRun(props.row.runId)"
-            />
-          </q-td>
-        </template>
-        <template v-slot:body-cell-created_at="props">
-          <q-td :props="props">{{ formatDateTime(props.row.created_at) }}</q-td>
-        </template>
-      </q-table>
-    </q-card>
-
+        <template #prepend><q-icon name="mdi-magnify" size="20px" /></template>
+      </q-input>
+      <AsyncState :loading="loading" :error="error" :retry="refresh">
+        <p v-if="!categories.size" class="text-grey-5" role="status">
+          {{ t('searchResultsPage.noResults') }}
+        </p>
+        <section v-for="[category, items] in categories" :key="category">
+          <h2 class="section-title">{{ categoryLabel(category) }}</h2>
+          <q-list dark class="admin-directory">
+            <AdminServiceCard
+              :editable="false"
+              v-for="task in items"
+              :key="task.id"
+              :label="taskName(task)"
+              :icon="categoryIcon(category)"
+            >
+              <template #caption>
+                <q-item-label caption>{{ taskDesc(task) }}</q-item-label>
+              </template>
+              <template #actions>
+                <q-item-section side>
+                  <q-btn
+                    round
+                    flat
+                    icon="mdi-play"
+                    color="primary"
+                    :loading="runningTask === task.id"
+                    :disable="!!runningTask || isRunning(task)"
+                    :aria-label="
+                      t(isRunning(task) ? 'adminTasks.running' : 'adminTasks.runTask') +
+                      ' · ' +
+                      taskName(task)
+                    "
+                    @click="requestRun(task)"
+                  >
+                    <q-tooltip>{{ t('adminTasks.runTask') }}</q-tooltip>
+                  </q-btn>
+                </q-item-section>
+              </template>
+            </AdminServiceCard>
+          </q-list>
+        </section>
+      </AsyncState>
+    </section>
+    <section v-else :aria-label="t('adminTasks.runHistory')">
+      <q-select
+        v-model="historyStatus"
+        class="tools"
+        :label="t('adminTasks.status')"
+        :options="historyStatusOptions"
+        dense
+        outlined
+        dark
+        emit-value
+        map-options
+        @update:model-value="(status) => filterHistory({ status })"
+      />
+      <q-banner v-if="historyError" rounded role="alert" class="bg-grey-10 text-warning">{{
+        t('adminTasks.loadError')
+      }}</q-banner>
+      <p v-else-if="!historyLoading && !historyRows.length" role="status" class="text-grey-5">
+        {{ t('adminTasks.noHistory') }}
+      </p>
+      <q-list dark class="history">
+        <AdminServiceCard
+          :editable="false"
+          v-for="row in historyRows"
+          :key="row.guid"
+          :icon="categoryIcon(row.task?.category)"
+          :label="row.message"
+        >
+          <template #caption>
+            <q-item-label caption>
+              <span :class="'text-' + historyStatusColor(row.status)">{{ row.statusLabel }}</span>
+              · {{ formatDateTime(row.created_at) }}
+              <template v-if="row.duration != null"> · {{ formatDuration(row.duration) }}</template>
+            </q-item-label>
+            <q-item-label v-if="row.error" class="text-red-4" caption>{{ row.error }}</q-item-label>
+          </template>
+          <template #actions>
+            <q-item-section side>
+              <div class="row no-wrap">
+                <q-btn
+                  v-if="row.status === 'failed' && row.task"
+                  flat
+                  round
+                  icon="mdi-replay"
+                  :disable="!!runningTask || isRunning(row.task)"
+                  :aria-label="t('adminTasks.retry') + ' · ' + row.message"
+                  @click="requestRun(row.task)"
+                  ><q-tooltip>{{ t('adminTasks.retry') }}</q-tooltip></q-btn
+                >
+                <q-btn
+                  v-if="row.runId"
+                  flat
+                  round
+                  icon="mdi-chevron-right"
+                  :aria-label="t('adminTasks.runDetails') + ' · ' + shortRunId(row.runId)"
+                  @click="loadTaskRun(row.runId)"
+                  ><q-tooltip
+                    >{{ t('adminTasks.runDetails') }} · {{ shortRunId(row.runId) }}</q-tooltip
+                  ></q-btn
+                >
+              </div>
+            </q-item-section>
+          </template>
+        </AdminServiceCard>
+      </q-list>
+      <q-linear-progress v-if="historyLoading" indeterminate class="q-mt-sm" />
+      <PageEndTrigger v-else-if="historyMore && !historyError" @load="loadMoreHistory(true)" />
+    </section>
     <q-dialog v-model="showRunDialog">
-      <q-card style="width: 540px; max-width: 94vw">
+      <q-card
+        dark
+        class="admin-card"
+        style="width: 540px; max-width: 94vw; overflow-wrap: anywhere"
+      >
         <q-card-section>
           <div class="text-h6">{{ $t('adminTasks.runDetails') }}</div>
           <div class="text-caption text-grey-6">{{ selectedRun?.run_id }}</div>
@@ -184,10 +223,13 @@
 
 <script setup>
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
-import { useInterval } from 'src/composables/useInterval'
+import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import { useAdminPages } from 'src/composables/useAdminPages'
+import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
@@ -202,7 +244,9 @@ import {
 import { useAsyncResource } from 'src/composables/useAsyncResource'
 import AsyncState from 'src/components/AsyncState.vue'
 
-const { t } = useI18n()
+const { t, te, locale } = useI18n()
+const tab = ref('catalog')
+const historyVisible = () => tab.value === 'history'
 
 const {
   data: tasks,
@@ -227,7 +271,7 @@ async function loadLive() {
     const ended = live.value.some((prev) => !rows.some((row) => row.run_id === prev.run_id))
     live.value = rows
     liveFailed.value = false
-    if (ended) await loadTaskHistory()
+    if (ended && historyVisible()) await loadTaskHistory()
   } catch {
     liveFailed.value = true
     live.value = []
@@ -251,10 +295,24 @@ function confirmStop(row) {
     await loadLive()
   })
 }
-useInterval(loadLive, 5000, { immediate: true, runImmediately: true })
+useAdminRefresh(loadLive, 5000, { immediate: true })
 const runningTask = ref(null)
-const taskHistory = ref([])
-const historyLoading = ref(false)
+const {
+  rows: taskHistory,
+  loading: historyLoading,
+  error: historyError,
+  more: historyMore,
+  load: loadMoreHistory,
+  refresh: loadTaskHistory,
+  search: filterHistory,
+} = useAdminPages(
+  ({ status = 'all' }, page, per_page, signal) =>
+    getTaskHistory({ status, page, per_page }, signal),
+  { interval: 30000, enabled: historyVisible },
+)
+watch(tab, () => {
+  if (historyVisible()) void loadTaskHistory()
+})
 const historyStatus = ref('all')
 const showRunDialog = ref(false)
 const selectedRun = ref(null)
@@ -267,55 +325,17 @@ const historyStatusOptions = computed(() => [
   { value: 'failed', label: t('adminTasks.historyFailed') },
 ])
 
-const historyColumns = computed(() => [
-  {
-    name: 'created_at',
-    label: t('adminTasks.createdAt'),
-    field: 'created_at',
-    align: 'left',
-  },
-  {
-    name: 'status',
-    label: t('adminTasks.status'),
-    field: 'event_type',
-    align: 'left',
-  },
-  {
-    name: 'run_id',
-    label: t('adminTasks.runId'),
-    field: 'extra_data',
-    align: 'left',
-  },
-  {
-    name: 'duration',
-    label: t('adminTasks.duration'),
-    field: 'duration',
-    format: (v) => (v == null ? '–' : v < 1 ? '< 1 s' : formatTime(Math.floor(v))),
-    align: 'left',
-  },
-  {
-    name: 'message',
-    label: t('adminTasks.message'),
-    field: 'message',
-    align: 'left',
-  },
-])
-
+const { filter, filteredRows } = useAdminNameFilter(tasks, (task) =>
+  [taskName(task), taskDesc(task), categoryLabel(task.category)].join(' '),
+)
 const categories = computed(() => {
-  const seen = new Set()
-  const result = []
-  for (const task of tasks.value || []) {
-    if (!seen.has(task.category)) {
-      seen.add(task.category)
-      result.push({ id: task.category })
-    }
+  const groups = new Map()
+  for (const task of filteredRows.value) {
+    if (!groups.has(task.category)) groups.set(task.category, [])
+    groups.get(task.category).push(task)
   }
-  return result
+  return groups
 })
-
-function tasksByCategory(category) {
-  return (tasks.value || []).filter((t) => t.category === category)
-}
 
 function categoryLabel(category) {
   const map = {
@@ -339,35 +359,34 @@ function categoryIcon(category) {
   return map[category] ?? 'mdi-cog'
 }
 
-function categoryColor(category) {
-  const map = {
-    library: 'primary',
-    downloads: 'primary',
-    metadata: 'secondary',
-    cleanup: 'warning',
-    search: 'info',
-  }
-  return map[category] ?? 'grey'
-}
-
 function taskName(task) {
   const key = `adminTasks.${task.id}_name`
-  const val = t(key)
-  return val !== key ? val : task.name
+  return te(key) ? t(key) : task.name
 }
 
 function taskDesc(task) {
   const key = `adminTasks.${task.id}_desc`
-  const val = t(key)
-  return val !== key ? val : task.description
+  return te(key) ? t(key) : task.description
+}
+
+function requestRun(task) {
+  if (task.id !== 'cleanup_expired_invites') return runTask(task)
+  Dialog.create({
+    title: taskName(task),
+    message: t('adminTasks.confirmInviteCleanup'),
+    ok: { label: t('common.delete'), color: 'negative', noCaps: true },
+    cancel: { label: t('common.cancel'), flat: true, noCaps: true },
+    focus: 'cancel',
+  }).onOk(() => runTask(task))
 }
 
 async function runTask(task) {
+  if (runningTask.value || isRunning(task)) return
   runningTask.value = task.id
   try {
     await runTaskApi(task.id)
     Notify.create({ type: 'positive', message: t('adminTasks.successMessage') })
-    await Promise.all([loadLive(), loadTaskHistory()])
+    await Promise.all([loadLive(), historyVisible() && loadTaskHistory()])
   } catch (err) {
     Notify.create({ type: 'negative', message: t('adminTasks.errorMessage') })
     logger.error('Failed to run task:', err)
@@ -411,26 +430,18 @@ function shortRunId(runId) {
 }
 
 function historyStatusColor(status) {
-  if (status === 'failed') return 'negative'
+  if (status === 'failed') return 'red-4'
   if (status === 'completed') return 'positive'
   if (status === 'queued') return 'info'
   return 'grey'
 }
 
 function formatDateTime(value) {
-  return value ? new Date(value).toLocaleString() : '-'
+  return value ? new Date(value).toLocaleString(locale.value) : '-'
 }
 
-async function loadTaskHistory() {
-  historyLoading.value = taskHistory.value.length === 0
-  try {
-    const data = await getTaskHistory({ status: historyStatus.value, per_page: 50 })
-    taskHistory.value = data.items || []
-  } catch (err) {
-    logger.error('Failed to load task history:', err)
-  } finally {
-    historyLoading.value = false
-  }
+function formatDuration(value) {
+  return value < 1 ? '< 1 s' : formatTime(Math.floor(value))
 }
 
 async function loadTaskRun(runId) {
@@ -440,24 +451,58 @@ async function loadTaskRun(runId) {
     selectedRun.value = data
     showRunDialog.value = true
   } catch (err) {
+    Notify.create({ type: 'negative', message: t('adminTasks.loadError') })
     logger.error('Failed to load task run:', err)
   }
 }
-
-onMounted(() => {
-  loadTaskHistory()
-})
-useAdminRefresh(loadTaskHistory, 30000, { enabled: () => !historyLoading.value })
 </script>
 
-<style scoped>
-.task-card {
-  min-width: min(320px, 100%);
-  max-width: 420px;
-  flex: 1;
+<style scoped lang="scss">
+.tasks {
+  --inset: clamp(14px, 3vw, 22px);
+  padding-bottom: 48px;
+  :deep(.q-item__label--caption) {
+    color: #b4b8c2;
+    line-height: 1.45 !important;
+  }
+  :deep(.q-field__control) {
+    border-radius: 9px;
+  }
+}
+.live {
+  margin-bottom: 16px;
 }
 .live-row {
-  border-top: 1px solid #ffffff16;
-  padding: 14px 0;
+  overflow: hidden;
+}
+.idle,
+.section-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.section-title {
+  margin: 22px 0 10px;
+  font-weight: 600;
+  color: #d5d9e2;
+  letter-spacing: 0.01em;
+}
+.live .section-title {
+  margin-top: 0;
+}
+.tab-bar {
+  border-bottom: 1px solid var(--admin-line);
+  margin: 0 0 16px;
+}
+.tools {
+  max-width: 540px;
+  margin-bottom: 16px;
+}
+.history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 </style>

@@ -58,9 +58,13 @@ Open a movie, show, episode or game, open its administration panel, choose **Min
 
 ## Invites
 
-Turn on **Invitations** under **Settings → General**. Open **Invites → Create Invite**. Enter a description, expiry and maximum uses. Blank limits allow invitations without expiry or without a use count. Prefer a short expiry and one use for a personal invitation.
+Turn on **Invitations** under **Settings → General**. Open **Invites** and select **+**. Enter a description and a maximum number of uses. Leave the expiry blank to use the server default. For a personal invitation, choose a short lifetime and one use.
 
-Use the invite list to check usage and **Cleanup Expired** for expired entries. The separate [Invitations](../user-guide/friends.md#invites) flow creates a personal invitation.
+Search by description, creator or recipient. Each card shows the invitation status, dates and usage. Open its menu to copy an available link, edit limits or delete that invitation.
+
+To remove expired invitations for all users, open **Tasks → Cleanup → Clean up expired invitations**, select the play button and confirm. This task runs only when requested. Valid links remain available. Check the history tab for the result.
+
+The separate [Invitations](../user-guide/friends.md#invites) page creates personal invitations.
 
 ## Devices and sessions
 

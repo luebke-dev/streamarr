@@ -1,0 +1,79 @@
+import { ref } from 'vue'
+import { useAdminRefresh } from './useAdminRefresh'
+
+// Shared by the administrator card lists. Reload only the visible page range,
+// cancel obsolete searches and deduplicate rows across page boundaries.
+export function useAdminPages(
+  fetchPage,
+  { initialSort = 'created_at', pageSize = 24, interval = 60000, enabled } = {},
+) {
+  const rows = ref([])
+  const loading = ref(false)
+  const more = ref(false)
+  const error = ref(false)
+  let query = {
+    order_by: initialSort,
+    order_desc: initialSort === 'created_at',
+  }
+  let pages = 0
+  let pending
+  function stop() {
+    pending?.abort()
+    pending = null
+    loading.value = false
+  }
+  function search(next) {
+    stop()
+    query = next
+    rows.value = []
+    pages = 0
+    more.value = false
+    error.value = false
+    void load()
+  }
+
+  async function load(append = false) {
+    if (!visible() || loading.value || (append && !more.value)) return
+    const request = new AbortController()
+    pending = request
+    loading.value = true
+    const data = new Map(append ? rows.value.map((row) => [row.guid, row]) : [])
+    // A background refresh must preserve the loaded range and viewport. Only
+    // request pages that the administrator has reached.
+    const end = append ? pages + 1 : Math.max(1, pages)
+    try {
+      for (let page = append ? pages + 1 : 1; page <= end; page++) {
+        const response = await fetchPage(query, page, pageSize, request.signal)
+        if (request.signal.aborted) return
+        const result = Array.isArray(response) ? response : response.items
+        const hasMore =
+          response.total == null ? result.length === pageSize : page * pageSize < response.total
+        for (const row of result) data.set(row.guid, row)
+        if (hasMore && page < end) continue
+        rows.value = [...data.values()]
+        pages = page
+        more.value = hasMore
+        error.value = false
+        break
+      }
+    } catch {
+      if (!request.signal.aborted) error.value = true
+    } finally {
+      if (pending === request) {
+        loading.value = false
+        pending = null
+      }
+    }
+  }
+
+  function refresh() {
+    stop()
+    return load()
+  }
+  const { visible } = useAdminRefresh(load, interval, {
+    immediate: true,
+    enabled: () => !loading.value && (!enabled || enabled()),
+    pause: stop,
+  })
+  return { rows, loading, error, more, load, refresh, search }
+}

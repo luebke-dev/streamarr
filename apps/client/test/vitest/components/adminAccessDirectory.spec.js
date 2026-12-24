@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n'
 import de from 'src/i18n/de-DE'
 import UsersPage from 'src/pages/admin/UsersPage.vue'
 import GroupsPage from 'src/pages/admin/GroupsPage.vue'
+import InvitesPage from 'src/pages/admin/InvitesPage.vue'
 import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
@@ -14,7 +15,13 @@ const api = vi.hoisted(() => ({
   getGroups: vi.fn(),
   deleteUser: vi.fn(),
   deleteGroup: vi.fn(),
+  getInvites: vi.fn(),
+  createInvite: vi.fn(),
+  updateInvite: vi.fn(),
+  deleteInvite: vi.fn(),
 }))
+vi.mock('src/services/socialService', () => api)
+vi.mock('src/composables/useInviteLink', () => ({ useInviteLink: () => vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('src/services/accessAdminService', () => api)
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
@@ -44,6 +51,7 @@ async function show(component = UsersPage) {
         RouterLink: RouterLinkStub,
         ConfirmDeleteDialog: true,
         PageEndTrigger: true,
+        QDialog: true,
       },
     },
   })
@@ -59,6 +67,58 @@ afterEach(() => {
   page?.unmount()
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+it('shows admin invitations as cards and delegates global search to the server', async () => {
+  const invite = {
+    guid: 'invite',
+    description: 'Book club',
+    is_active: true,
+    created_by: person(5),
+    created_at: '2026-01-15T00:00:00Z',
+    expires_at: '2099-01-15T00:00:00Z',
+    current_uses: 1,
+    max_uses: 3,
+    token: 'never-render-this-code',
+  }
+  api.getInvites.mockResolvedValue({ items: [invite], total: 1 })
+  const list = await show(InvitesPage)
+  expect(page.find('table').exists()).toBe(false)
+  expect(page.text()).toContain('Book club')
+  expect(page.text()).toContain('Member 5')
+  expect(page.text()).toContain('1 / 3')
+  expect(page.html()).not.toContain('never-render-this-code')
+  expect(page.text()).not.toContain('bereinigen')
+  expect(page.find('.admin-add-button').exists()).toBe(true)
+  expect(api.getInvites.mock.calls[0][0]).toMatchObject({
+    page: 1,
+    size: 24,
+    include_expired: true,
+  })
+  list.vm.$emit('query', { search: 'Book', order_by: 'expires_at', order_desc: false })
+  await flushPromises()
+  expect(api.getInvites.mock.calls[1][0]).toMatchObject({
+    page: 1,
+    search: 'Book',
+    order_by: 'expires_at',
+    order_desc: false,
+  })
+  const card = page.getComponent(AdminServiceCard)
+  card.vm.$emit('edit')
+  await flushPromises()
+  await page.vm.saveInvite()
+  expect(api.updateInvite).toHaveBeenCalledWith('invite', {
+    description: 'Book club',
+    is_active: true,
+    max_uses: 3,
+  })
+  list.vm.$emit('add')
+  await page.vm.saveInvite()
+  expect(api.createInvite).toHaveBeenCalledWith({ description: null, max_uses: 1 })
+  card.vm.$emit('remove')
+  await flushPromises()
+  expect(page.getComponent(ConfirmDeleteDialog).props('modelValue')).toBe(true)
+  expect(api.deleteInvite).not.toHaveBeenCalled()
 })
 
 it('loads bounded pages on scroll, deduplicates entries and keeps them on refresh', async () => {
