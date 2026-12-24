@@ -4,7 +4,7 @@ import { it, expect, vi } from 'vitest'
 import { usePosterBadges } from 'src/composables/usePosterBadges'
 
 const mock = vi.hoisted(() => ({ post: vi.fn(), user: { guid: 'me' } }))
-vi.mock('boot/axios', () => ({ api: mock }))
+vi.mock('src/shared/api/client', () => ({ api: mock }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => mock }))
 vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => '' }))
 

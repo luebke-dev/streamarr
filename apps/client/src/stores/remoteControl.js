@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, nextTick } from 'vue'
 import { useAuthStore } from './auth'
 import { logger } from 'src/utils/logger'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 export const useRemoteControlStore = defineStore('remoteControl', createRemoteControl)
 

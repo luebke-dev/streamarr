@@ -1,5 +1,5 @@
 import { syncOfflinePositions } from './mediaComponentsService'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { catalogEntry, saveCatalogPage } from 'src/utils/apiCacheStorage'
 import { offlineScope, pinOfflineArtwork } from './offlineLibrary'
 

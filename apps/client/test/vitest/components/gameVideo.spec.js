@@ -5,7 +5,7 @@ const api = vi.hoisted(() => ({
       : { next_episode: { guid: 'second' } },
   }),
 }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'

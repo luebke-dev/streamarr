@@ -8,7 +8,7 @@ import UserRecordPanel from 'src/components/admin/UserRecordPanel.vue'
 import UserListsSection from 'src/components/admin/UserListsSection.vue'
 
 const get = vi.hoisted(() => vi.fn())
-vi.mock('boot/axios', () => ({ api: { get } }))
+vi.mock('src/shared/api/client', () => ({ api: { get } }))
 vi.mock('vue-router', async (original) => ({
   ...(await original()),
   useRouter: () => ({}),

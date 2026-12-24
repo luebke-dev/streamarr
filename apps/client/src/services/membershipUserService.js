@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 export async function redeemVoucher(code) {
   const response = await api.post('/api/vouchers/redeem', { code })

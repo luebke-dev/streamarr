@@ -12,7 +12,7 @@ import { SERVER_URL_KEY } from 'src/utils/authStorage'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 const copy = vi.hoisted(() => vi.fn())
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/composables/useClipboard', () => ({ useClipboard: () => ({ copy }) }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('quasar', async (original) => ({

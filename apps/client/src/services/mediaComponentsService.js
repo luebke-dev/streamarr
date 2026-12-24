@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getPositionHistory } from './userMediaService'
 import { downloadPosition, offlineItem, offlineItems, rememberPosition } from './offlineLibrary'
 

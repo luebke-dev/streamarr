@@ -3,7 +3,7 @@ import { ref, effectScope, nextTick } from 'vue'
 import { useNextDownload } from 'src/composables/useNextDownload'
 
 const mock = vi.hoisted(() => ({ start: vi.fn(), owner: 'alice' }))
-vi.mock('boot/axios', () => ({ api: { get: vi.fn() } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn() } }))
 vi.mock('src/stores/offline', () => ({
   useOfflineStore: () => ({ updateOfflineItem: vi.fn(async () => {}) }),
 }))
@@ -56,7 +56,7 @@ it('only preloads for an opted-in account after stable playback, cancelling a sk
 })
 
 it('stops at the requested count and only removes automatically saved episodes', async () => {
-  const { api } = await import('boot/axios')
+  const { api } = await import('src/shared/api/client')
   const { offlineItem } = await import('src/services/offlineLibrary')
   const { removeNativeDownload } = await import('src/services/nativeOffline')
   mock.owner = 'alice'

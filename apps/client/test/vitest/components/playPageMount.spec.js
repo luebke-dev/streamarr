@@ -6,7 +6,7 @@ import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Dialog, Notify } from 'quasar'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import PlayPage from 'src/pages/PlayPage.vue'
 
 vi.mock('quasar', async (original) => ({

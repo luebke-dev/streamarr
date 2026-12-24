@@ -14,7 +14,7 @@
  */
 
 import { defineBoot } from '#q-app/wrappers'
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 
 let _configPromise = null

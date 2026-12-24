@@ -1,5 +1,5 @@
 import { adminResource } from 'src/services/adminResource'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 const BASE = '/api/overlays'
 

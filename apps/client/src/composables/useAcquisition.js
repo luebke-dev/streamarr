@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useQuasar } from 'quasar'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'

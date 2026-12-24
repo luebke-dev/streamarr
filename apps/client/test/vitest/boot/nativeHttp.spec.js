@@ -28,7 +28,7 @@ it('sends JSON through Capacitor on WebViews without Request.body', async () => 
   )
   const fetch = vi.fn(async () => new Response('{}', { status: 200 }))
   vi.stubGlobal('fetch', fetch)
-  const { api } = await import('src/boot/axios')
+  const { api } = await import('src/shared/api/client')
   const credentials = { email: 'user@example.org', password: 'test-only' }
   await api.post('/api/auth/local/login', credentials)
 

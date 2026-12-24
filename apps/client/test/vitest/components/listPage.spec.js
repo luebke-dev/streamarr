@@ -2,14 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { QBtn, QIcon, QItem, QItemLabel, QItemSection, QVirtualScroll } from 'quasar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import ListPage from 'src/pages/ListPage.vue'
 import { useListsStore } from 'src/stores/lists'
 
 const { route, push } = vi.hoisted(() => ({ route: { params: { guid: 'mix' } }, push: vi.fn() }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'en-US' }, t: (key) => key }) }))
-vi.mock('src/boot/axios', () => ({ api: { get: vi.fn(), delete: vi.fn() } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn(), delete: vi.fn() } }))
 vi.mock('src/stores/auth', () => ({
   useAuthStore: () => ({ initialized: true, isAuthenticated: true, user: { guid: 'owner' } }),
 }))

@@ -5,8 +5,9 @@
  * for all media types (movies, shows, games, music, books).
  */
 
-import { api } from 'boot/axios'
-import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { api } from 'src/shared/api/client'
+import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { posterPath } from 'src/utils/posters'
 
 export const metadataPolicy = { ttlMs: 5 * 60_000, staleTtlMs: 24 * 60 * 60_000 }

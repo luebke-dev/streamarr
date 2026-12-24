@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-vi.mock('boot/axios', () => ({
+vi.mock('src/shared/api/client', () => ({
   api: {
     get: vi.fn(),
     post: vi.fn(),
   },
 }))
 
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useBannerStore } from 'src/stores/banners.js'
 
 beforeEach(() => {

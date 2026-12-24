@@ -15,7 +15,7 @@ import {
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const library = vi.hoisted(() => ({ loadMediaChildren: vi.fn(), invalidateChildren: vi.fn() }))
 vi.mock('src/services/mediaService', () => library)
-vi.mock('src/boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/composables/usePlay', () => ({
   getAudioFileUrl: (token) => 'local/' + token,
   getPlaylistUrl: vi.fn(),

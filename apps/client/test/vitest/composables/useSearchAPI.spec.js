@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 
-vi.mock('boot/axios', () => ({
+vi.mock('src/shared/api/client', () => ({
   api: {
     get: vi.fn(),
     post: vi.fn(),

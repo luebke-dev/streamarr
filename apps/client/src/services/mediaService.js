@@ -1,6 +1,6 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useMediaTypeMapping } from 'src/composables/useMediaTypeMapping'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import {
   getMediaItem,
   invalidateMediaCache,

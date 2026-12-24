@@ -8,10 +8,8 @@ const api = vi.hoisted(() => ({
   put: vi.fn(),
   delete: vi.fn(),
 }))
-vi.mock('src/boot/axios', () => ({
-  api,
-  // The auth store clears the shell's keyring copy on sign-out. Mocked so the test
-  // stays a unit test; without this export the store's import fails outright.
+vi.mock('src/shared/api/client', () => ({ api }))
+vi.mock('src/platform/desktop/session', () => ({
   forgetShellTokens: vi.fn().mockResolvedValue(undefined),
 }))
 

@@ -3,7 +3,7 @@ import { ref, effectScope, nextTick } from 'vue'
 import { mergeSearchHits } from 'src/utils/mergeSearchHits'
 import { usePersonResults } from 'src/composables/usePersonResults'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 it('keeps namesakes and different media types while preferring local hits', () => {
   const film = { title: 'X', type: 'movies', tmdb_id: 7 }

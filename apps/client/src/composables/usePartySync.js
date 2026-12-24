@@ -45,7 +45,7 @@
  */
 
 import { watch, onUnmounted } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 import { useInterval } from 'src/composables/useInterval'
 import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'

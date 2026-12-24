@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
 }))
 vi.mock('src/services/nativePlayer', () => ({ getNativePlayer: () => mocks }))
-vi.mock('src/boot/axios', () => ({ api: mocks }))
+vi.mock('src/shared/api/client', () => ({ api: mocks }))
 let scope
 beforeEach(() => {
   vi.useFakeTimers()

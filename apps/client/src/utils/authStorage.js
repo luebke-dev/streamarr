@@ -19,7 +19,7 @@ export const SERVER_URL_KEY = 'streamarr-server-url'
 //    A browser tab on either device is still the web build.
 //  • The Tauri shell manages its own keyring through shellTransport.
 //
-// The X-Client-Platform header in boot/axios.js selects cookie or body.
+// The X-Client-Platform header in shared/api/client.js selects cookie or body.
 
 export function isNativePlatform() {
   return Boolean(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.())

@@ -1,7 +1,7 @@
 import { overlayServeUrl } from 'src/utils/posters'
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { accountPermissions } from './accountPermissions'
 import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
 import { desktopOfflineOwner } from 'src/utils/desktopConnection'

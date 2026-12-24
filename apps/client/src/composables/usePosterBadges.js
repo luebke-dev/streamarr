@@ -1,5 +1,5 @@
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'src/stores/auth'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
 import { localMediaGuid, isMediaGuid } from 'src/utils/posters'

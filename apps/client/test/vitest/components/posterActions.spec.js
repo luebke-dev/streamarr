@@ -7,8 +7,8 @@ import { setRecommendationPreference } from 'src/services/mediaComponentsService
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
-vi.mock('src/composables/useApiResponseCache', () => ({ invalidateApiCache: vi.fn() }))
+vi.mock('src/shared/api/client', () => ({ api }))
+vi.mock('src/shared/api/responseCache', () => ({ invalidateApiCache: vi.fn() }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ invalidateMediaCache: vi.fn() }))
 vi.mock('src/services/mediaComponentsService', () => ({
   setRecommendationPreference: vi.fn(async (_, hidden) => ({ hidden })),

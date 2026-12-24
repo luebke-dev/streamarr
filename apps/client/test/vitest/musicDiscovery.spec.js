@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useSearchAPI } from 'src/composables/useSearchAPI'
 
 const api = vi.hoisted(() => ({ get: vi.fn().mockResolvedValue({ data: {} }), post: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ useQuasar: () => ({ notify: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('src/composables/useWebSocket', () => ({

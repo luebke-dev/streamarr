@@ -3,7 +3,7 @@ import { nextTick, reactive } from 'vue'
 import { localGameSession, watchAndroidGames } from 'src/services/gameSessions'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: {} }))
 vi.mock('src/utils/authStorage', () => ({
   getServerUrl: () => 'https://test.local',

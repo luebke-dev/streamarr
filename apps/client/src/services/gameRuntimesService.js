@@ -1,7 +1,7 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 // Game-runtimes (container-profile) admin API. Kept in the services layer so
-// components don't import `boot/axios` directly (see eslint.config.js — the
+// components don't import the HTTP client directly (see eslint.config.js — the
 // data layer is the one place allowed to talk to axios). A "runtime" is a
 // global ContainerProfile: the Docker image + Coordinator runtime_profile +
 // shared env + persistent-state scope a game launches with.

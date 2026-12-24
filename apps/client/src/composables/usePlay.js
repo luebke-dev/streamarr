@@ -5,7 +5,7 @@
  * for playing all media types (movies, shows, games, music).
  */
 
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'

@@ -1,5 +1,5 @@
 import { ref, toValue, watch } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
 import { getArtworkImageUrl } from './useMediaFormatters'
 

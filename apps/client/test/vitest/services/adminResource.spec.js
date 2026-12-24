@@ -4,7 +4,7 @@ import * as smart from 'src/services/smartCollectionService'
 import * as mass from 'src/services/massOperationService'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 it.each([
   [overlays, 'OverlayTemplate', '/api/overlays'],

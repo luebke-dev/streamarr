@@ -2,13 +2,13 @@ import { mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('boot/axios', () => ({
+vi.mock('src/shared/api/client', () => ({
   api: {
     get: vi.fn(),
   },
 }))
 
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useStreamReadiness } from 'src/composables/useStreamReadiness'
 
 function mountReadiness(options) {

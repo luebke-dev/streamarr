@@ -10,7 +10,7 @@ import de from 'src/i18n/de-DE'
 import en from 'src/i18n/en-US'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
-vi.mock('src/boot/axios', () => ({ api: {} }))
+vi.mock('src/shared/api/client', () => ({ api: {} }))
 vi.mock('src/composables/useFavorite', () => ({
   useFavorite: () => ({ isFavorited: ref(false), checkStatus: vi.fn() }),
 }))

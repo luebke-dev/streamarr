@@ -4,7 +4,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import ContinueWatching from 'src/components/ContinueWatching.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn(), music: vi.fn() }))
-vi.mock('boot/axios', () => ({ api: { get: mocks.get } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get } }))
 vi.mock('src/services/musicPlayback', () => ({ playLibraryMusic: mocks.music }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))

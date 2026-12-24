@@ -29,7 +29,7 @@ vi.mock('stores/auth', () => ({
 }))
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 vi.mock('quasar/wrappers', () => ({
   boot: (fn) => fn,

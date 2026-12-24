@@ -1,5 +1,5 @@
 import { ref, watch } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 export function usePersonResults(query, filtered) {
   const people = ref([])

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 let scope
 function navigation() {

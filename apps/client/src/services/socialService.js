@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 export async function getFriends() {
   const response = await api.get('/api/friends')

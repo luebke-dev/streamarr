@@ -1,4 +1,4 @@
-vi.mock('boot/axios', () => ({
+vi.mock('src/shared/api/client', () => ({
   api: {
     get: async (path) => ({
       data:

@@ -25,7 +25,7 @@ const api = vi.hoisted(() => ({
   post: vi.fn(),
   delete: vi.fn(),
 }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify, dialog }),

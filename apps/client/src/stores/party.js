@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
 

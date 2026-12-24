@@ -1,3 +1,4 @@
+import { api } from 'src/shared/api/client'
 import { computed, ref, watch } from 'vue'
 
 export function seekRegions(markers, duration) {
@@ -30,7 +31,6 @@ export function useSeekTimeline(props, duration, fallback = () => []) {
       const controller = new AbortController()
       cleanup(() => controller.abort())
       try {
-        const { api } = await import('src/boot/axios')
         const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/chapters', {
           signal: controller.signal,
         })

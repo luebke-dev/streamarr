@@ -16,8 +16,8 @@
  * @returns {{ isFavorited: import('vue').Ref<boolean>, toggling: import('vue').Ref<boolean>, checkStatus: () => Promise<void>, toggle: () => Promise<void> }}
  */
 import { ref, unref } from 'vue'
-import { api } from 'boot/axios'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { api } from 'src/shared/api/client'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { logger } from 'src/utils/logger'
 
 function resolveTarget(source) {

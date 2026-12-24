@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 export async function cloudConnection(command) {
   const result = command ? await api.post('/api/cloud', command) : await api.get('/api/cloud')

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const mockApi = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
-vi.mock('boot/axios', () => ({ api: mockApi }))
+vi.mock('src/shared/api/client', () => ({ api: mockApi }))
 
 import { mount } from '@vue/test-utils'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'

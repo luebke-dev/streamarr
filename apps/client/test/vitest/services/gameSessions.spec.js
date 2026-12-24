@@ -10,7 +10,7 @@ import {
   watchDesktopGames,
 } from 'src/services/gameSessions'
 
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
 vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => '' }))
 vi.mock('src/utils/logger', () => ({ logger: { warn: vi.fn() } }))

@@ -15,7 +15,7 @@ vi.mock('src/stores/lists', async (original) => ({
   ...(await original()),
   useListsStore: () => store,
 }))
-vi.mock('src/boot/axios', () => ({ api: {} }))
+vi.mock('src/shared/api/client', () => ({ api: {} }))
 
 function options() {
   return {

@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
-vi.mock('src/boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/composables/usePlay', () => ({
   getAudioFileUrl: () => 'file',
   getPlaylistUrl: vi.fn(),

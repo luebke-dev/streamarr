@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { syncLocalMetadata } from 'src/services/localMetadata'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), read: vi.fn(), save: vi.fn() }))
-vi.mock('boot/axios', () => ({ api: { get: mocks.get } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get } }))
 vi.mock('src/utils/apiCacheStorage', () => ({
   catalogEntry: mocks.read,
   saveCatalogPage: mocks.save,

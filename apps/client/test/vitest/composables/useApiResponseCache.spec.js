@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import {
   getMediaItem,
   getMediaItemChildren,
@@ -11,7 +12,7 @@ import { getShowResume } from 'src/services/mediaComponentsService'
 import { invalidateChildren, refreshMetadata } from 'src/services/mediaService'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
-vi.mock('boot/axios', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get, post: mocks.post } }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => mocks }))
 vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => mocks.server }))
 

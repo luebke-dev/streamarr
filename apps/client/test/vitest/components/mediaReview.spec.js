@@ -3,7 +3,7 @@ import { it, expect, vi } from 'vitest'
 import MediaReview from 'src/components/MediaReview.vue'
 
 const request = vi.hoisted(() => vi.fn(async () => ({ data: { status: 'pending' } })))
-vi.mock('boot/axios', () => ({ api: { request } }))
+vi.mock('src/shared/api/client', () => ({ api: { request } }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: vi.fn() }),

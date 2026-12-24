@@ -11,7 +11,7 @@ const events = vi.hoisted(() => ({
 }))
 vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => events }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
 const pc = { device_id: 'my/pc', is_ws_connected: true }
 const session = {

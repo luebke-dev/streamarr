@@ -1,7 +1,7 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 // Coordinator game-streaming API. Kept in the services layer so components and
-// composables don't import `boot/axios` directly (see eslint.config.js — the
+// composables don't import the HTTP client directly (see eslint.config.js — the
 // data layer is the one place allowed to talk to axios).
 
 /**

@@ -8,7 +8,7 @@ import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { watchDesktopGames } from 'src/services/gameSessions'
 import { watchNativeInbox } from 'src/services/nativeNotifications'
 
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
 vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => 'https://test.example' }))

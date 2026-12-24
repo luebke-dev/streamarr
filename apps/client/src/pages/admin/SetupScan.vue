@@ -42,7 +42,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTaskRun } from 'src/services/systemAdminService'
 import { listMediaItems } from 'src/composables/useUnifiedMedia'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
 import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
 

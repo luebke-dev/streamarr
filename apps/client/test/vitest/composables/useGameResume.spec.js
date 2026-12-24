@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { useGameResume } from 'src/composables/useGameResume'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/utils/logger', () => ({ logger: { debug: vi.fn() } }))
 const parked = { media_id: 'game', session_id: 'parked', devices: 0 }
 const router = { push: vi.fn() }

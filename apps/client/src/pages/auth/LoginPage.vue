@@ -169,7 +169,7 @@ import { computed, defineComponent, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
-import axios from 'axios'
+import { hasLocalServer } from 'src/services/serverDiscovery'
 import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/utils/authStorage'
 import { isServerAddress } from 'src/utils/serverAddress'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
@@ -314,32 +314,14 @@ export default defineComponent({
         error.value = route.query.error_description || route.query.error
       }
 
-      // ── 1. Probe current origin ──────────────────────────────────────────
-      // If the page is served from the same host as the backend, detect and
-      // lock the server URL automatically (no need for manual entry or QR scan).
-      const probeCurrentOrigin = async () => {
-        try {
-          const res = await axios.get(`${window.location.origin}/api/auth/status`, {
-            timeout: 3000,
-            // Accept only JSON – if the SPA serves its own index.html the
-            // content-type will be text/html, which we treat as "no backend".
-            headers: { Accept: 'application/json' },
-          })
-          // Verify the response is actually JSON (not the SPA's index.html)
-          const ct = res.headers?.['content-type'] || ''
-          if (ct.includes('application/json') && !serverUrlLocked.value) {
-            lockServerUrl(window.location.origin, 'origin')
-          }
-        } catch (e) {
-          // HTTP error responses from the real backend carry JSON content-type
-          const ct = e.response?.headers?.['content-type'] || ''
-          if (e.response && ct.includes('application/json') && !serverUrlLocked.value) {
-            lockServerUrl(window.location.origin, 'origin')
-          }
-          // Otherwise: network error, timeout, or SPA HTML → no backend here
-        }
+      if (
+        !isNativePlatform() &&
+        !isDesktopApp() &&
+        (await hasLocalServer()) &&
+        !serverUrlLocked.value
+      ) {
+        lockServerUrl(window.location.origin, 'origin')
       }
-      if (!isNativePlatform() && !isDesktopApp()) probeCurrentOrigin()
     })
 
     return {

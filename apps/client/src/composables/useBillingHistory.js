@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 import { formatAirDate } from 'src/composables/useMediaFormatters'
 

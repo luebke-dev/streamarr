@@ -1,5 +1,5 @@
-import { api } from 'boot/axios'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { api } from 'src/shared/api/client'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 
 // All three Quasar clients share the same account preferences.
 export function displayPreferences(id) {

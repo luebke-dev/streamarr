@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 
 // These admin editors use the same unpaginated list and GUID-based PATCH contract.
 export function adminResource(base) {

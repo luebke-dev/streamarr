@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-vi.mock('src/boot/axios', () => ({
+vi.mock('src/shared/api/client', () => ({
   api: {
     get: vi.fn(),
     post: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock('stores/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { useOfflineStore } from 'src/stores/offline'
 
 describe('useOfflineStore', () => {

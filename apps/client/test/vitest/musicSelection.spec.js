@@ -5,7 +5,7 @@ import { mergeSearchHits } from 'src/utils/mergeSearchHits'
 import { artistAlbums } from 'src/utils/musicTracks'
 
 const api = vi.hoisted(() => ({ post: vi.fn() }))
-vi.mock('src/boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 beforeEach(() => {
   api.post.mockReset().mockResolvedValue({ data: { guid: 'selected' } })

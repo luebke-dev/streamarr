@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('boot/axios', () => ({ api: {} }))
+vi.mock('src/shared/api/client', () => ({ api: {} }))
 vi.mock('src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))

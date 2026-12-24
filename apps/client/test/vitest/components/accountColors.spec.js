@@ -10,8 +10,8 @@ import de from 'src/i18n/de-DE'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 vi.mock('quasar', async (real) => ({ ...(await real()), Notify: { create: vi.fn() } }))
-vi.mock('boot/axios', () => ({ api }))
-vi.mock('src/composables/useApiResponseCache', () => ({ invalidateApiCache: vi.fn() }))
+vi.mock('src/shared/api/client', () => ({ api }))
+vi.mock('src/shared/api/responseCache', () => ({ invalidateApiCache: vi.fn() }))
 
 const path = '/api/users/me/display-preferences/appearance'
 const response = (colors) => ({ data: { custom: { colors } } })

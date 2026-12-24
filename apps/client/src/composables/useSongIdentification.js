@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 
 export function useSongIdentification({ uuid, transcodeStartPosition, streamPosition, t }) {

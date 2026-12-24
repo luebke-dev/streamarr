@@ -7,7 +7,7 @@ import AcquisitionPage from 'src/pages/AcquisitionPage.vue'
 import AcquisitionPolicy from 'src/components/admin/settings/AcquisitionPolicy.vue'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('boot/axios', () => ({ api: { request } }))
+vi.mock('src/shared/api/client', () => ({ api: { request } }))
 vi.mock('quasar', async (real) => ({
   ...(await real()),
   useQuasar: () => ({ notify: vi.fn() }),

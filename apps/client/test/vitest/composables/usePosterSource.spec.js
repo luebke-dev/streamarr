@@ -5,7 +5,7 @@ import { usePosterSource } from 'src/composables/usePosterSource'
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
-vi.mock('boot/axios', () => ({ api: { get } }))
+vi.mock('src/shared/api/client', () => ({ api: { get } }))
 vi.mock('src/utils/authStorage', () => ({
   getServerUrl: () => 'https://server.example',
   getAccessToken: () => 'test',

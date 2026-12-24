@@ -23,7 +23,8 @@ vi.mock('src/utils/logger', () => ({
   logger: { debug: vi.fn(), log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 
-import bootAxios, { api } from 'src/boot/axios'
+import bootAxios from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 
 const mockRouter = { push: vi.fn() }
 
@@ -183,4 +184,10 @@ describe('response interceptor: 401 without a refresh token', () => {
     expect(mockAuthStore.refreshAccessToken).toHaveBeenCalledTimes(1)
     expect(mockRouter.push).toHaveBeenCalledWith('/auth/login')
   })
+})
+
+it('preserves a 401 without a request config instead of raising a TypeError', async () => {
+  const error = {response:{status:401}}
+  await expect(responseRejected(error)).rejects.toBe(error)
+  expect(mockAuthStore.refreshAccessToken).not.toHaveBeenCalled()
 })

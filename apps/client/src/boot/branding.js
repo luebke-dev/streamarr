@@ -1,5 +1,5 @@
 import { defineBoot } from '#q-app/wrappers'
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { needsServerAddress } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 import { applyBranding } from 'src/utils/brandingTheme'

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 
 export const useBannerStore = defineStore('banners', {

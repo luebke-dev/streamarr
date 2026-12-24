@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { api, forgetShellTokens } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
+import { forgetShellTokens } from 'src/platform/desktop/session'
 import {
   buildServerUrl,
   clearAuthTokens,
@@ -12,7 +13,7 @@ import {
   saveAuthTokens,
 } from 'src/utils/authStorage'
 import { getDeviceInfo, getOrCreateDeviceId } from 'src/utils/deviceIdentity'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
 import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'

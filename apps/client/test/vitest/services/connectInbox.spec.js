@@ -5,7 +5,7 @@ import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/serv
 vi.mock('src/composables/useUnifiedMedia', () => ({
   getMediaItem: vi.fn(async () => ({ title: 'Selected', media_type: 'SONGS' })),
 }))
-vi.mock('boot/axios', () => ({ api: {} }))
+vi.mock('src/shared/api/client', () => ({ api: {} }))
 
 it('requires a current owned session and the same game before offering a resume action', () => {
   const detail = {

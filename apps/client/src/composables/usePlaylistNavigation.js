@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 

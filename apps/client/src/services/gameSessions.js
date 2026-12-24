@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
 import { nativeNotice } from './nativeNotifications'
 import { Notify } from 'quasar'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getServerUrl } from 'src/utils/authStorage'
 import { notificationLink } from './linkRouting'
 import { logger } from 'src/utils/logger'

@@ -57,34 +57,23 @@ export default [
 
       // allow debugger during development only
       'no-debugger': process.env.NODE_ENV === 'production' ? 'error' : 'off',
-
-      // Consolidate the data layer: raw `api`/axios access should flow through
-      // useUnifiedMedia / useSectionData / a service, not `boot/axios` directly.
-      // `warn` (not error) so the large body of existing call sites stays green
-      // while new violations surface in review.
-      'no-restricted-imports': [
-        'warn',
-        {
-          patterns: [
-            {
-              group: ['boot/axios', 'src/boot/axios'],
-              message:
-                'Do not import boot/axios directly from a page or component. Use a service in src/services (or a data-layer composable/store) instead.',
-            },
-          ],
-        },
-      ],
     },
   },
 
   {
-    // The data/state layer is allowed to talk to the HTTP client directly:
-    // services own the API surface, and stores/composables are the data-layer
-    // abstractions that pages and components consume. Pages and components must
-    // not import boot/axios themselves — they go through this layer.
-    files: ['src/services/**', 'src/stores/**', 'src/composables/**', 'src/boot/**'],
+    files: ['src/**/*.vue'],
     rules: {
-      'no-restricted-imports': 'off',
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['axios', 'boot/axios', '**/boot/axios', '**/shared/api/client'],
+              message: 'Keep HTTP requests in a service, store or data composable.',
+            },
+          ],
+        },
+      ],
     },
   },
 

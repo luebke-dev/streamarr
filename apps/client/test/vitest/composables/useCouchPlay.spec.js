@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
   pad: vi.fn(),
   suppress: vi.fn(),
 }))
-vi.mock('boot/axios', () => ({ api: {} }))
+vi.mock('src/shared/api/client', () => ({ api: {} }))
 vi.mock('stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('src/services/coordinatorService', () => api)
 vi.mock('src/services/gameSessions', () => api)

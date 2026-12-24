@@ -18,7 +18,7 @@ vi.mock('quasar', async (importOriginal) => {
 })
 
 const mockApi = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
-vi.mock('boot/axios', () => ({ api: mockApi }))
+vi.mock('src/shared/api/client', () => ({ api: mockApi }))
 
 import { useSettingsStore } from 'src/stores/settings'
 

@@ -1,5 +1,5 @@
 import { computed, ref, toValue, watch } from 'vue'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getServerUrl, linkRoute } from 'src/utils/authStorage'
 import { getLinkRoute, isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
 

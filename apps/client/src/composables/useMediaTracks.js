@@ -1,7 +1,7 @@
 import { getMediaStreams } from './usePlay'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { storeToRefs } from 'pinia'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { logger } from 'src/utils/logger'
 import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
 import { useVideoPlayerStore } from 'stores/videoPlayer'

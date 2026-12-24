@@ -27,7 +27,7 @@ import { useQuasar } from 'quasar'
 import { setMediaLike } from 'src/services/mediaService'
 import { setRecommendationPreference } from 'src/services/mediaComponentsService'
 import { invalidateMediaCache } from 'src/composables/useUnifiedMedia'
-import { invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 
 const props = defineProps({
   guid: { type: String, required: true },

@@ -1,4 +1,4 @@
-import { api } from 'src/boot/axios'
+import { api } from 'src/shared/api/client'
 import { MAX_REMOTE_TRACKS } from 'src/utils/musicTracks'
 
 const endpoint = (device) => '/api/devices/by-id/' + encodeURIComponent(device.device_id)

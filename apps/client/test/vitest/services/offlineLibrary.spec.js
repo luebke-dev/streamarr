@@ -3,7 +3,7 @@ import { effectScope, ref } from 'vue'
 
 const get = vi.fn()
 const post = vi.fn()
-vi.mock('src/boot/axios', () => ({ api: { get, post } }))
+vi.mock('src/shared/api/client', () => ({ api: { get, post } }))
 vi.mock('src/utils/desktopPlatform', () => ({
   isDesktopApp: () => false,
   isAndroidApp: () => true,

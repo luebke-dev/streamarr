@@ -2,7 +2,7 @@ import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QBtn, QCarousel, QCarouselControl, QCarouselSlide, QIcon } from 'quasar'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { useMediaRowActions } from 'src/composables/useMediaSection'
 import { playLibraryMusic } from 'src/services/musicPlayback'
 import { getGenresWithItems } from 'src/services/mediaComponentsService'
@@ -13,7 +13,7 @@ import MusicLibraryLinks from 'src/components/sections/MusicLibraryLinks.vue'
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
-vi.mock('boot/axios', () => ({ api: { get: vi.fn() } }))
+vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn() } }))
 vi.mock('src/services/musicPlayback', () => ({ playLibraryMusic: vi.fn() }))
 vi.mock('src/services/mediaComponentsService', () => ({ getGenresWithItems: vi.fn() }))
 

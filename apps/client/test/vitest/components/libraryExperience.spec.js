@@ -7,7 +7,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: 'de-DE' }) }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ audioLanguages: ['de', 'en'] }) }))
-vi.mock('boot/axios', () => ({ api }))
+vi.mock('src/shared/api/client', () => ({ api }))
 
 it('orders only enabled rows, preserves defaults and appends new rows', () => {
   const rows = ['a', 'b', 'c', 'd', 'e'].map((guid) => ({ guid, is_enabled: guid !== 'b' }))

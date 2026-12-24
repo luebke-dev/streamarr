@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { realPlayerTime } from 'src/composables/playbackPosition'
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { getPlaybackResume } from 'src/services/userMediaService'
 import { offlineItem, rememberVideoProgress } from 'src/services/offlineLibrary'
 import { useInterval } from 'src/composables/useInterval'

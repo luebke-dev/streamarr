@@ -1,5 +1,6 @@
-import { api } from 'boot/axios'
-import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { api } from 'src/shared/api/client'
+import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { metadataPolicy } from 'src/composables/useUnifiedMedia'
 import { downloadPosition, offlineItem, rememberPosition } from './offlineLibrary'
 

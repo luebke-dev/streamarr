@@ -13,7 +13,7 @@ const http = vi.hoisted(() => ({
   get: vi.fn(),
   interceptors: { response: { use: vi.fn(() => 42), eject: vi.fn() } },
 }))
-vi.mock('boot/axios', () => ({ api: http }))
+vi.mock('src/shared/api/client', () => ({ api: http }))
 const settings = vi.hoisted(() => ({
   fetchSiteName: vi.fn(),
   fetchSubscriptionSettings: vi.fn(),

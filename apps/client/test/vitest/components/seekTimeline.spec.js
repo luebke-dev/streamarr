@@ -4,7 +4,7 @@ import { seekRegions } from 'src/composables/useSeekTimeline'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 
 const get = vi.hoisted(() => vi.fn())
-vi.mock('src/boot/axios', () => ({ api: { get } }))
+vi.mock('src/shared/api/client', () => ({ api: { get } }))
 
 it('renders all intros only once, clips ends and ignores invalid ranges', () => {
   const markers = [

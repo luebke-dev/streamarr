@@ -37,7 +37,7 @@ export default defineBoot(({ app, router }) => {
         throw error
       }
     }
-    const { api } = await import('boot/axios')
+    const { api } = await import('src/shared/api/client')
     if (authStore.isAuthenticated) await api.get('/api/auth/me', { timeout: 5000 })
   }
 

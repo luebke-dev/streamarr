@@ -1,4 +1,4 @@
-import { api } from 'boot/axios'
+import { api } from 'src/shared/api/client'
 import { libraryForType } from 'src/composables/useMediaFormatters'
 
 export async function listLibraries(params) {

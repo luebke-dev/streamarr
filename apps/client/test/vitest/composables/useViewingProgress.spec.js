@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useViewingProgress } from 'src/composables/useViewingProgress'
 
 const post = vi.hoisted(() => vi.fn())
-vi.mock('boot/axios', () => ({ api: { post } }))
+vi.mock('src/shared/api/client', () => ({ api: { post } }))
 vi.mock('src/utils/authStorage', () => ({
   getAccessToken: () => 'test',
   getServerUrl: () => 'https://example.org',
