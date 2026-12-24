@@ -3,7 +3,7 @@ import { Notify } from 'quasar'
 
 // A party is only a way to discover / authorize the shared session. Launch
 // and reconnect stay on the same transport as a player's private stream.
-export function useGameParty({ store, uuid, contentInfo, route, t }) {
+export function useGameParty({ store, auth, uuid, contentInfo, route, t }) {
   const shareGame = ref(false)
   const controller = ref(0)
   const canShareGame = computed(() => {
@@ -16,6 +16,23 @@ export function useGameParty({ store, uuid, contentInfo, route, t }) {
           (!room.media_id || (room.media_type === 'game' && room.media_id === uuid.value))))
     )
   })
+  // The ticket establishes the role. Only the player's number can change on a
+  // roster refresh, not whether they have the host's controls.
+  watch(
+    () => store.activeParty,
+    (room) => {
+      if (
+        controller.value < 2 ||
+        !room?.game_session_id ||
+        room.game_session_id !== route.query.session
+      )
+        return
+      const slot = room.members?.find(
+        (m) => m.user_id === auth.user?.guid && m.is_connected,
+      )?.controller
+      if ([2, 3, 4].includes(slot)) controller.value = slot
+    },
+  )
   let created
   watch(uuid, () => {
     shareGame.value = false

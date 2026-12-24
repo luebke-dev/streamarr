@@ -932,6 +932,12 @@ it('guests have a local controller and leave without ending or parking someone e
   expect(view.findComponent({ name: 'TwitchButton' }).exists()).toBe(false)
   expect(view.find('[aria-label="playPage.gameMatchResolution"]').exists()).toBe(false)
   expect(view.find('[aria-label="playPage.gameKeyboard"]').exists()).toBe(false)
+  expect(view.emitted('party-reconnected')).toBeUndefined()
+  phase.value = 'reconnecting'
+  await flushPromises()
+  phase.value = 'streaming'
+  await flushPromises()
+  expect(view.emitted('party-reconnected')).toHaveLength(1)
   await view.get('.disconnect').trigger('click')
   expect(view.find('.end-game').exists()).toBe(false)
   await view.get('.keep-game').trigger('click')

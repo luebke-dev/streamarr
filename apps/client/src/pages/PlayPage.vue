@@ -88,6 +88,7 @@
       :remote-launch="!!remoteGame"
       :attached="Boolean(route.query.session)"
       :party-controller="partyController"
+      @party-reconnected="partyStore.fetchPartyDetails()"
       :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
       :session-id="nativeGame.sessionId || ''"
@@ -109,6 +110,7 @@
       :game-size="gameSize"
       :attached="Boolean(route.query.session)"
       :party-controller="partyController"
+      @party-reconnected="partyStore.fetchPartyDetails()"
       :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
       :ws-ticket="wsTicket"
@@ -561,7 +563,7 @@ const playlistIndex = computed(() => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
 })
 
-const gameParty = useGameParty({ store: partyStore, uuid, contentInfo, route, t })
+const gameParty = useGameParty({ store: partyStore, auth: authStore, uuid, contentInfo, route, t })
 const { shareGame, canShareGame, controller: partyController } = gameParty
 
 const {

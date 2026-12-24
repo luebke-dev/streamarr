@@ -1,4 +1,4 @@
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, ref, shallowReactive } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { useGameParty } from 'src/composables/useGameParty'
 
@@ -6,7 +6,7 @@ const notice = vi.hoisted(() => vi.fn())
 vi.mock('quasar', () => ({ Notify: { create: notice } }))
 
 function setup(room = null) {
-  const store = {
+  const store = shallowReactive({
     activeParty: room,
     isHost: true,
     endParty: vi.fn(),
@@ -15,12 +15,19 @@ function setup(room = null) {
     ),
     fetchPartyDetails: vi.fn(async () => store.activeParty),
     restoreParty: vi.fn(async () => store.activeParty),
-  }
+  })
   const route = { query: {} }
   const contentInfo = ref({ title: 'Test' })
   const scope = effectScope()
   const game = scope.run(() =>
-    useGameParty({ uuid: ref('title'), route, contentInfo, store, t: (key) => key }),
+    useGameParty({
+      uuid: ref('title'),
+      route,
+      contentInfo,
+      store,
+      auth: { user: { guid: 'guest' } },
+      t: (key) => key,
+    }),
   )
   return { game, store, route, contentInfo, scope }
 }
@@ -36,6 +43,32 @@ describe('game parties', () => {
       expect(game.canShareGame.value).toBe(false)
       scope.stop()
     }
+  })
+  it('follows a reassigned controller only for the same guest and session', async () => {
+    const { game, store, route, scope } = setup()
+    route.query = { party: 'room', session: 'attached' }
+    store.isHost = false
+    game.started({ controller: 2, session_id: 'attached' })
+    async function refresh(slot, id = 'attached', connected = true) {
+      store.activeParty = {
+        guid: 'room',
+        game_session_id: id,
+        members: [
+          { user_id: 'someone', controller: 2, is_connected: true },
+          { user_id: 'guest', controller: slot, is_connected: connected },
+        ],
+      }
+      await nextTick()
+    }
+    await refresh(3)
+    expect(game.controller.value).toBe(3)
+    await refresh(4, 'different')
+    await refresh(2, 'attached', false)
+    for (const invalid of [undefined, 0, 1, 5]) await refresh(invalid)
+    expect(game.controller.value).toBe(3)
+    await refresh(4)
+    expect(game.controller.value).toBe(4)
+    scope.stop()
   })
   it('reuses the same group after waiting for a download', async () => {
     const { game, store, scope } = setup()

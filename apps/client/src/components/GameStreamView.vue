@@ -1454,6 +1454,7 @@ const emit = defineEmits([
   'disconnected',
   'fullscreen',
   'match-resolution',
+  'party-reconnected',
 ])
 
 // Only the input transport changes. SDL already owns WebRTC and physical controllers.
@@ -1530,11 +1531,11 @@ if (desktop)
     () => props.desktopState.stats,
     (info) => stream.sampleNativeStats(info),
   )
-const hadDesktopFrame = ref(false)
+const hadFrame = ref(false)
 const desktopReconnecting = computed(
   () =>
     desktop &&
-    hadDesktopFrame.value &&
+    hadFrame.value &&
     ['connecting', 'negotiating'].includes(props.desktopState.phase),
 )
 const interrupted = computed(
@@ -1686,17 +1687,17 @@ const controllerIcon = computed(() => {
   return 'mdi-gamepad-variant'
 })
 trackStreamQuality(stats, interrupted)
-if (desktop)
-  watch(
-    () => props.desktopState.phase,
-    (phase) => {
-      if (phase === 'streaming') {
-        hadDesktopFrame.value = true
-        stream.applyQuality()
-      }
-    },
-    { immediate: true },
-  )
+watch(
+  () => desktop ? props.desktopState.phase : status.value,
+  (phase) => {
+    if (phase !== 'streaming') return
+    // A guest may have been assigned a different slot while disconnected.
+    if (hadFrame.value && guest.value && partyHere.value) emit('party-reconnected')
+    hadFrame.value = true
+    if (desktop) stream.applyQuality()
+  },
+  { immediate: true },
+)
 const health = computed(() => gameHealth(stats.value))
 const { warning, gpuPercent } = useGameWarnings({
   sessionId: () => props.sessionId,
