@@ -118,31 +118,34 @@ it('plays an entire album, queues next without interrupting, and goes back in sh
   expect(player.playOrder.map((i) => player.queue[i].guid)).toEqual(order.slice(1))
 })
 
-it('follows search with one acquisition request then waits for availability', async () => {
-  const player = setup()
-  api.post
-    .mockResolvedValueOnce({ data: { status: 'searching' } })
-    .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'queued' } })
-  api.get
-    .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'preparing' } })
-    .mockResolvedValueOnce({
-      data: { status: 'downloading', download_phase: 'transferring', download_progress: 38 },
-    })
-    .mockResolvedValueOnce({ data: { status: 'available' } })
-  const playing = player.play(tracks[2])
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(player.statusMessage).toBe('queued')
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(player.statusMessage).toBe('transferring')
-  expect(player.downloadProgress).toBe(38)
-  expect(player._audio.play).not.toHaveBeenCalled()
-  expect(api.post).toHaveBeenCalledTimes(2)
-  await vi.advanceTimersByTimeAsync(5000)
-  await playing
-  expect(api.post).toHaveBeenCalledTimes(3)
-  expect(player._audio.src).toBe('local/prepared')
-  expect(player.currentTrack.guid).toBe('three')
-})
+it.each([{ status: 'downloading', download_phase: 'preparing' }, { status: 'downloadable' }])(
+  'follows search with one acquisition request for $status then waits',
+  async (match) => {
+    const player = setup()
+    api.post
+      .mockResolvedValueOnce({ data: { status: 'searching' } })
+      .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'queued' } })
+    api.get
+      .mockResolvedValueOnce({ data: match })
+      .mockResolvedValueOnce({
+        data: { status: 'downloading', download_phase: 'transferring', download_progress: 38 },
+      })
+      .mockResolvedValueOnce({ data: { status: 'available' } })
+    const playing = player.play(tracks[2])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(player.statusMessage).toBe('queued')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(player.statusMessage).toBe('transferring')
+    expect(player.downloadProgress).toBe(38)
+    expect(player._audio.play).not.toHaveBeenCalled()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5000)
+    await playing
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expect(player._audio.src).toBe('local/prepared')
+    expect(player.currentTrack.guid).toBe('three')
+  },
+)
 
 it('ends waiting on a queue pause without resuming or submitting another download', async () => {
   const player = setup()

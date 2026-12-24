@@ -556,7 +556,7 @@ async def test_music_play_search_download_import(
     await run(search_media_item_releases)
     assert not transfers
     state = await check_availability(db, song, test_user.guid)
-    assert state.status == "downloadable" and state.download_phase is None
+    assert state.status == "downloading" and state.download_phase == "preparing"
     second = await resolve_play_action(db, song, song.guid, test_user.guid)
     assert second.status == "downloading"
     await run(auto_download_media_item)

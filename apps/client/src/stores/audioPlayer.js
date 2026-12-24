@@ -363,8 +363,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           }
           if (loadId !== this._loadId) return null
           const state = availabilityResp.data
-          const readyToAcquire = awaitingRelease && state?.status === 'downloading' &&
-            readDownloadPhase(state) === 'preparing'
+          const readyToAcquire = awaitingRelease && (
+            state?.status === 'downloadable' ||
+            (state?.status === 'downloading' && readDownloadPhase(state) === 'preparing')
+          )
           if (readyToAcquire || state?.status === 'available') {
             awaitingRelease = false
             playback = await requestPlayback()

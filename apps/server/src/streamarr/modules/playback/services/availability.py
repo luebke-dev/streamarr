@@ -14,6 +14,7 @@ from streamarr.modules.acquisition.services.acquisition import WATCH_STATES
 from streamarr.modules.downloads.services.download_control import (
     playback_download_phase,
 )
+from streamarr.modules.downloads.services.download_status import playback_requested
 from streamarr.modules.media.models.media import (
     MediaFile,
     MediaItem,
@@ -148,7 +149,16 @@ async def _check_leaf_availability(
     # 3. Check for releases with download links
     has_releases, has_releases_with_links = await release_flags(db, item_guid)
     if has_releases_with_links:
-        # Only a play action (or explicit automation) can start the transfer.
+        # A match alone does not queue a download. Only a play request bridges
+        # the gap between the search result and the downloader accepting it.
+        if await playback_requested(item_guid):
+            return AvailabilityResult(
+                status="downloading",
+                target_guid=item_guid,
+                download_progress=0.0,
+                download_status="preparing",
+                download_phase="preparing",
+            )
         return AvailabilityResult(status="downloadable", target_guid=item_guid)
 
     # 4. Trigger auto-search if needed (24h cooldown)

@@ -372,10 +372,9 @@ async def failed(db, guid):
         await commit_updates(db, requests, item.title, needs_review=True)
 
 
-async def transition(
-    db, case: ReviewThread, item: MediaItem, actor_guid: UUID, action: str, text: str
-):
-    """Apply a validated action on a locked thread after the API authorizes the actor."""
+def _validate_transition(
+    case: ReviewThread, actor_guid: UUID, action: str, text: str
+) -> None:
     if action not in {"approve", "decline", "cancel", "resolve", "comment"}:
         raise HTTPException(422)
     if isinstance(case, MediaRequest) and case.status in WATCH_STATES:
@@ -389,6 +388,14 @@ async def transition(
         raise HTTPException(422)
     if action == "comment" and not text.strip():
         raise HTTPException(422)
+
+
+async def transition(
+    db, case: ReviewThread, item: MediaItem, actor_guid: UUID, action: str, text: str
+):
+    """Apply a validated action on a locked thread after the API authorizes the actor."""
+    _validate_transition(case, actor_guid, action, text)
+
     case.status = {
         "approve": "approved",
         "decline": "declined",
