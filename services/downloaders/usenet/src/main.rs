@@ -10,7 +10,6 @@ mod webhooks;
 use crate::api::AppState;
 use crate::config::Config;
 use crate::db::Database;
-use crate::downloader::control::DownloadControl;
 use crate::downloader::worker::{DownloadWorker, JobStore};
 use crate::models::job::QueueEntry;
 use crate::queue::priority_queue::PriorityQueue;
@@ -18,6 +17,7 @@ use crate::webhooks::client::WebhookClient;
 use std::collections::HashMap;
 use std::sync::Arc;
 use streamarr_downloader_common::auth::ServiceAuth;
+use streamarr_downloader_common::control::DownloadControl;
 use tokio::sync::RwLock;
 use tracing::info;
 
@@ -62,9 +62,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db.outbox(),
         auth.clone(),
     )?);
-    let control = Arc::new(DownloadControl::new(config.download.speed_limit_kbps));
-
-    control.set_paused(db.queue_paused().map_err(|e| e.to_string())?);
+    let control = Arc::new(DownloadControl::open(
+        db.conn.clone(),
+        Some(config.download.speed_limit_kbps),
+    )?);
     tokio::spawn(webhook_client.clone().redelivery_loop());
 
     // Restore pending jobs from DB

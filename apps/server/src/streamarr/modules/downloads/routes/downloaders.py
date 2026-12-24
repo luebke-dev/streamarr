@@ -6,16 +6,20 @@ import uuid
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.routes.wireguard import router as wireguard_router
 from streamarr.modules.downloads.schemas.downloader import (
     DownloaderConfig,
+    DownloaderProfile,
     DownloaderRead,
+    DownloaderStatus,
     DownloaderType,
 )
+from streamarr.modules.downloads.services.download_control import DownloadControlService
 from streamarr.modules.downloads.services.downloader import (
     BUNDLED_ENDPOINTS,
     WEBHOOK_DOWNLOADERS,
@@ -188,6 +192,32 @@ def save_provider(update: ProviderUpdate, current_user: CurrentSuperuser):
         if tmp is not None:
             tmp.unlink(missing_ok=True)
     return data
+
+
+@router.get("/{downloader_id}/status", response_model=DownloaderStatus)
+async def downloader_status(
+    downloader_id: uuid.UUID | DownloaderProfile,
+    current_user: CurrentSuperuser,
+    db: DatabaseSession,
+    response: Response,
+) -> DownloaderStatus:
+    """Read one configured downloader or a fixed service during setup."""
+    if isinstance(downloader_id, uuid.UUID):
+        downloader = await DownloaderService(db).get_model_by_id(downloader_id)
+        if downloader is None:
+            raise HTTPException(404, "Downloader not found")
+    else:
+        # Discovery works before registration. No URL from the request is used.
+        downloader = Downloader(
+            type=WEBHOOK_DOWNLOADERS[downloader_id],
+            host=BUNDLED_ENDPOINTS[downloader_id],
+            verify_ssl=True,
+        )
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await DownloadControlService.status(downloader)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Downloader status unavailable") from None
 
 
 @router.get("/{downloader_id}", response_model=DownloaderRead)

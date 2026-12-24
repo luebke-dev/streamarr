@@ -97,6 +97,7 @@ curl http://127.0.0.1:3003/api/health
 | Method and path | Action |
 | --- | --- |
 | `POST /api/jobs/{id}/pause` or `/resume` | Pause or resume one job. |
+| `GET /api/status` | Return queue state, job counts, active NNTP connections and cached WireGuard information to Streamarr. |
 | `GET /api/control` | Read `paused` and `speed_limit_kbps`. |
 | `POST /api/control/pause` or `/api/control/resume` | Change the queue state. |
 | `POST /api/control/speedlimit` | Send a JSON object such as `{"kbps": 2048}`. Use zero to remove the limit. |

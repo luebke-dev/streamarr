@@ -3043,7 +3043,11 @@ export default {
     providerHint:
       'Verwende die Zugangsdaten deines Usenet-Anbieters. Sie gelten für neue Aufträge des internen Downloaders.',
     providerSetup: 'NNTP-Zugang einrichten',
-    providerSaved: 'NNTP-Zugang gespeichert',
+    providerChanged: 'Ungespeicherte Änderungen',
+    providerSaved: 'Der NNTP-Zugang ist gespeichert. Speichere den Downloader erneut.',
+    providerError:
+      'Der NNTP-Zugang konnte nicht gespeichert werden. Prüfe die Eingaben und versuche es erneut.',
+    providerPassword: 'Gib für die geänderte Verbindung das Passwort erneut ein.',
     providerUnavailable: 'Konfigurationsordner nicht verfügbar',
     plaintext: 'Ohne TLS werden die Zugangsdaten unverschlüsselt übertragen.',
     username: 'Benutzername',
@@ -3759,6 +3763,22 @@ export default {
 
   // Admin Downloaders Page
   adminDownloaders: {
+    activity: {
+      connections: 'Aktive Verbindungen',
+      peers: 'Verbundene Peers',
+      pause: 'Pausieren',
+      resume: 'Fortsetzen',
+      active: 'Aktiv',
+      queued: 'Wartend',
+      paused: 'Pausiert',
+      completed: 'Fertig',
+      failed: 'Fehlerhaft',
+      cancelled: 'Abgebrochen',
+      seeding: 'Seeding',
+      storage: 'Vor dem Fortsetzen den freien Speicher und die Laufwerke prüfen.',
+      controlFailed: 'Der Downloader hat die Änderung nicht bestätigt.',
+      unavailable: 'Status vorübergehend nicht verfügbar.',
+    },
     wireguard: {
       direct: 'Direkt',
       connecting: 'Verbindet …',
@@ -3768,16 +3788,15 @@ export default {
       checking: 'Prüfe …',
       unavailable: 'Status unbekannt',
       loadFailed: 'VPN-Status nicht verfügbar.',
-      scope:
-        'Dieser Downloader verwendet aktuell die direkte Verbindung. Mit WireGuard wartet er bei einem VPN-Ausfall, bis der Tunnel wieder steht.',
-      protected: 'Dieser Downloader überträgt Daten und DNS-Anfragen nur durch den Tunnel.',
+      scope: 'Mit WireGuard laufen Downloads und DNS-Anfragen ausschließlich über den VPN-Tunnel.',
       waiting:
         'Downloads sind gesperrt, bis der Tunnel verbunden ist. Ein direkter Verbindungsversuch ist ausgeschlossen.',
       endpoint: 'VPN-Server',
       handshake: 'Letzter Handshake',
       traffic: 'Empfangen / gesendet',
-      checkIp: 'VPN-IP prüfen',
-      ipService: 'Einmalige Anfrage über das VPN an ipify.org',
+      exitIp: 'VPN-IP',
+      ipService:
+        'Der Downloader prüft seine öffentliche IP alle fünf Minuten über den VPN-Tunnel bei ipify.org.',
       hint: 'Verwende pro Downloader einen eigenen Geräteschlüssel. Das Profil braucht eine feste Server-IP, DNS und eine Standardroute für jede verwendete IP-Version.',
       file: 'WireGuard-Profil (.conf)',
       keep: 'Lass das Feld leer, um das gespeicherte Profil zu behalten.',
@@ -3810,10 +3829,9 @@ export default {
       unreadable_profile: 'Das gespeicherte Profil ist nicht lesbar. Importiere es erneut.',
       confirm_direct: 'Bitte bestätige zuerst den Wechsel zur direkten Verbindung.',
       saveFailed: 'Die Änderung konnte nicht bestätigt werden. Prüfe den aktuellen Status.',
-      checkFailed: 'Die VPN-IP konnte nicht ermittelt werden.',
+      checkFailed: 'Nicht verfügbar',
     },
     title: 'Downloader',
-    subtitle: 'Richte Streamarr Usenet und Streamarr Torrent ein.',
     nntpHost: 'NNTP-Server',
     discoveryError: 'Die integrierten Dienste konnten nicht geprüft werden.',
     unknown: 'Einrichtungsstatus unbekannt',

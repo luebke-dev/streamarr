@@ -53,16 +53,21 @@ export async function discoverInternalDownloaders() {
 
 const wireGuardUrl = (service) => '/api/downloaders/internal/' + service + '/wireguard'
 
-export async function getDownloaderWireGuard(service) {
-  return (await api.get(wireGuardUrl(service))).data
+export async function getDownloaderStatus(target, signal) {
+  return (await api.get('/api/downloaders/' + encodeURIComponent(target) + '/status', { signal }))
+    .data
+}
+
+export async function setDownloaderPaused(guid, paused) {
+  return (
+    await api.post(
+      '/api/downloads/control/' + encodeURIComponent(guid) + '/' + (paused ? 'pause' : 'resume'),
+    )
+  ).data
 }
 
 export async function saveDownloaderWireGuard(service, settings) {
   return (await api.put(wireGuardUrl(service), settings)).data
-}
-
-export async function checkDownloaderExit(service) {
-  return (await api.post(wireGuardUrl(service) + '/check-ip', null, { timeout: 70000 })).data.ip
 }
 
 export async function getDownloaderTypes() {

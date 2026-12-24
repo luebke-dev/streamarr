@@ -9,7 +9,7 @@ use base64::Engine;
 use chrono::Utc;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use streamarr_downloader_common::destination;
+use streamarr_downloader_common::{control::DownloadControl, destination};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -18,6 +18,7 @@ pub struct DownloadWorker {
     queue: Arc<PriorityQueue>,
     db: Arc<Database>,
     network: DownloadNetwork,
+    control: Arc<DownloadControl>,
     webhook_client: Arc<WebhookClient>,
 }
 
@@ -27,6 +28,7 @@ impl DownloadWorker {
         queue: Arc<PriorityQueue>,
         db: Arc<Database>,
         network: DownloadNetwork,
+        control: Arc<DownloadControl>,
         webhook_client: Arc<WebhookClient>,
     ) -> Self {
         Self {
@@ -34,6 +36,7 @@ impl DownloadWorker {
             queue,
             db,
             network,
+            control,
             webhook_client,
         }
     }
@@ -41,9 +44,10 @@ impl DownloadWorker {
     pub async fn run(self: Arc<Self>) {
         let mut active = tokio::task::JoinSet::new();
         loop {
+            self.control.wait_if_paused().await;
             let access = self.network.acquire().await;
             let pending = !self.queue.is_empty();
-            if pending && access.ready() {
+            if pending && access.ready() && !self.control.is_paused() {
                 let (runtime, engine) = match access.resources.get(&self.config, &access).await {
                     Ok(engine) => engine,
                     Err(err) => {
@@ -53,10 +57,10 @@ impl DownloadWorker {
                         continue;
                     }
                 };
-                if let Some(slot) = self
-                    .queue
-                    .next(self.config.download.max_concurrent_jobs, true)
-                {
+                if let Some(slot) = self.queue.next(
+                    self.config.download.max_concurrent_jobs,
+                    !self.control.is_paused(),
+                ) {
                     let worker = self.clone();
                     let task = runtime.spawn(async move {
                         let _network_lease = access;
@@ -93,6 +97,7 @@ impl DownloadWorker {
     async fn process_job(&self, job_id: Uuid, engine: &TorrentEngine) -> rusqlite::Result<()> {
         info!("Starting torrent download for job {}", job_id);
 
+        self.control.wait_if_paused().await;
         let mut job = match self.db.get_job(job_id)? {
             Some(j) => j,
             None => {
@@ -125,16 +130,28 @@ impl DownloadWorker {
 
         // Add torrent to engine
         let handle = if let Some(ref magnet) = job.magnet_uri {
-            // Metadata acquisition can wait indefinitely for a peer. A
-            // cancelled magnet must release its slot and network lease too.
-            let metadata = engine.add_magnet(magnet, Some(dest_dir));
-            tokio::pin!(metadata);
-            loop {
-                tokio::select! {
-                    result = &mut metadata => break result,
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                        if self.db.get_job(job_id)?.is_none_or(|j| j.status == JobStatus::Cancelled) {
-                            return Ok(());
+            // A magnet waiting for its first peer has no rqbit handle to
+            // pause yet. Drop the lookup and restart it only on resume.
+            'lookup: loop {
+                self.control.wait_if_paused().await;
+                if self
+                    .db
+                    .get_job(job_id)?
+                    .is_none_or(|j| j.status == JobStatus::Cancelled)
+                {
+                    return Ok(());
+                }
+                let metadata = engine.add_magnet(magnet, Some(dest_dir.clone()));
+                tokio::pin!(metadata);
+                loop {
+                    tokio::select! {
+                        biased;
+                        result = &mut metadata => break 'lookup result,
+                        _ = self.control.wait_for_pause() => continue 'lookup,
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
+                            if self.db.get_job(job_id)?.is_none_or(|j| j.status == JobStatus::Cancelled) {
+                                return Ok(());
+                            }
                         }
                     }
                 }
@@ -180,7 +197,13 @@ impl DownloadWorker {
     ) -> rusqlite::Result<()> {
         let mut parked = false;
         loop {
-            tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+            // React immediately to a queue pause/resume, even for seeders.
+            // Keep polling while parked so cancellation still releases the slot.
+            tokio::select! {
+                _ = tokio::time::sleep(tokio::time::Duration::from_secs(1)) => {}
+                _ = self.control.wait_for_pause(), if !parked && !self.control.is_paused() => {}
+                _ = self.control.wait_if_paused(), if parked && self.control.is_paused() => {}
+            }
 
             // Check if cancelled
             if let Some(job) = self.db.get_job(job_id)? {
@@ -193,7 +216,7 @@ impl DownloadWorker {
                 return Ok(());
             }
 
-            let preempted = self.queue.is_preempted(job_id);
+            let preempted = self.control.is_paused() || self.queue.is_preempted(job_id);
             if preempted != parked {
                 // Torrent metadata can still be initializing. Retry the
                 // transition on the next poll without discarding pieces.
@@ -202,7 +225,7 @@ impl DownloadWorker {
                     Err(e) => warn!("Could not change priority for {job_id}: {e}"),
                 }
             }
-            if parked {
+            if parked || preempted {
                 continue;
             }
             let status = match engine.get_status(handle) {

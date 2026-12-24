@@ -18,7 +18,7 @@ HTTP API for downloading files from torrent magnet links and .torrent files with
 
 ## Streamarr setup
 
-Use the [built-in downloader settings](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services) in Streamarr. Keep the service on the internal network.
+Use the [built-in downloader settings](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services) in Streamarr. Keep the service on the internal network. Streamarr signs requests to `GET /api/status` for queue statistics, live peers and cached WireGuard information. The signed `POST /api/control/pause` and `POST /api/control/resume` operations affect this whole queue. The service persists the pause state in SQLite.
 
 Enable [WireGuard for downloads](../../../docs/docs/administration/downloaders.md#wireguard-for-downloads) in the service entry before starting jobs that require a VPN. Torrent file retrieval, trackers, DNS, supported peer discovery and outgoing peer connections use this downloader’s own tunnel. Keep the whole `/data` volume across upgrades.
 

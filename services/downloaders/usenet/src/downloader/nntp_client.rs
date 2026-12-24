@@ -561,11 +561,12 @@ impl Backoff {
 /// Single-server connection pool with health/penalty tracking.
 struct SingleServerPool {
     dialer: Dialer,
-    control: Option<std::sync::Arc<super::control::DownloadControl>>,
+    control: Option<std::sync::Arc<streamarr_downloader_common::control::DownloadControl>>,
     config: UsenetConfig,
     timeout: Duration,
     connections: tokio::sync::Mutex<Vec<NntpClient>>,
     semaphore: tokio::sync::Semaphore,
+    in_use: AtomicUsize,
     /// `false` after a permanent (auth) failure until the penalty elapses.
     active: AtomicBool,
     backoff: std::sync::Mutex<Backoff>,
@@ -586,6 +587,7 @@ impl SingleServerPool {
             control: None,
             connections: tokio::sync::Mutex::new(Vec::new()),
             semaphore: tokio::sync::Semaphore::new(max_conns),
+            in_use: AtomicUsize::new(0),
             active: AtomicBool::new(true),
             backoff: std::sync::Mutex::new(Backoff::default()),
             bad_cons: AtomicUsize::new(0),
@@ -864,7 +866,11 @@ impl SingleServerPool {
             }
         };
 
+        // Count only authenticated sockets checked out for a request. Idle,
+        // prewarmed and reconnecting connections do not count as active.
+        self.in_use.fetch_add(1, Ordering::Relaxed);
         Ok(NntpPoolGuard {
+            in_use: &self.in_use,
             client: Some(client),
             pool_conns: &self.connections,
             _permit: permit,
@@ -885,6 +891,13 @@ pub struct NntpPool {
 }
 
 impl NntpPool {
+    pub fn active_connections(&self) -> usize {
+        std::iter::once(&self.primary)
+            .chain(&self.backups)
+            .map(|pool| pool.in_use.load(Ordering::Relaxed))
+            .sum()
+    }
+
     pub fn with_backups(
         config: UsenetConfig,
         backup_configs: Vec<UsenetConfig>,
@@ -913,7 +926,7 @@ impl NntpPool {
 
     pub fn with_control(
         mut self,
-        control: &std::sync::Arc<super::control::DownloadControl>,
+        control: &std::sync::Arc<streamarr_downloader_common::control::DownloadControl>,
     ) -> Self {
         self.primary.control = Some(control.clone());
         for server in &mut self.backups {
@@ -1171,6 +1184,7 @@ impl NntpPool {
 }
 
 pub struct NntpPoolGuard<'a> {
+    in_use: &'a AtomicUsize,
     client: Option<NntpClient>,
     pool_conns: &'a tokio::sync::Mutex<Vec<NntpClient>>,
     _permit: tokio::sync::SemaphorePermit<'a>,
@@ -1197,6 +1211,7 @@ impl<'a> NntpPoolGuard<'a> {
 
 impl<'a> Drop for NntpPoolGuard<'a> {
     fn drop(&mut self) {
+        self.in_use.fetch_sub(1, Ordering::Relaxed);
         if let Some(client) = self.client.take() {
             if let Ok(mut conns) = self.pool_conns.try_lock() {
                 conns.push(client);

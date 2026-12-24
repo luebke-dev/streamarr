@@ -10,23 +10,29 @@ An [indexer](indexers.md) finds releases. A downloader transfers the selected fi
 
 The [Compose installation](../getting-started/installation.md#included-services) starts both services on its private network. **Administration → Downloaders** and the **Extensions** step during setup show discovered and configured downloaders in one list. A configured client replaces the matching suggestion. Another client of the same type at a different address has its own entry.
 
-Use the refresh button to check availability. Select **Use service** to review and save a detected client. For a service you already use, open its actions menu to edit or remove it. Search and sorting appear for lists of four or more downloaders.
+Streamarr checks availability automatically. To configure another instance, use **+** at the bottom right. Select **Use service** to review and save a detected client. For a service you already use, open its actions menu to edit or remove it. Search and sorting appear for lists of four or more downloaders.
 
 | Service | Address inside the standard Compose network | Accepts |
 | --- | --- | --- |
 | Streamarr Usenet | `http://usenet-downloader:3000` | NZB releases. Requires an NNTP provider. |
 | Streamarr Torrent | `http://torrent-downloader:3000` | Torrent links and magnet URIs. |
 
-The service addresses are for the server containers. Keep them private.
+Keep the service addresses private. Your browser and apps talk to the Streamarr API over HTTPS. Only the server contacts the downloaders using signed requests.
+
+### Read and control one queue
+
+While this page is visible, the app requests one status snapshot per service every five seconds. The counters show active, queued, paused, completed, failed and cancelled jobs. Seeding appears separately when present. Usenet counts connections currently handling requests. Torrent counts connected peers. A job can stay active with no connection while it waits for the provider or processes files.
+
+Choose **Pause** on a configured service to suspend that queue, including active transfers. The pause survives a service restart. Choose **Resume** to continue. Individually paused jobs stay paused. If storage is unavailable or full, restore it before resuming. Use [Downloads](#monitoring-the-download-queue) for individual jobs or for both queues at once.
 
 ### Usenet provider
 
-1. In the **Streamarr Usenet** entry, expand **Usenet provider (NNTP)**. The client loads the provider settings when you open this form.
+1. Open **Streamarr Usenet → ⋮ → Edit**. Use the pencil icon during setup or when the service still needs credentials. Expand **Usenet provider (NNTP)** if it is collapsed.
 2. Enter the NNTP host as a hostname, the provider’s port and TLS setting, your username and password, and the number of connections allowed by your plan.
 3. Under **Advanced settings**, choose the number of requests per connection and simultaneous downloads (1–16 each). Leave early extraction off if your archives need repair before extraction.
-4. Save and check the provider status. An indexer API key belongs on [Indexers](indexers.md). It cannot authenticate to the NNTP server.
+4. If you use WireGuard, select its profile in the same dialog. Select **Save** once. Streamarr applies VPN protection first, saves the NNTP settings and registers the service when it is ready. You can also save a VPN profile before entering credentials.
 
-New jobs pick up these settings without a restart. Jobs in progress keep their current connection pool. Leave the password blank to keep it when changing limits. Enter a password when changing the host, port, TLS mode or username.
+New jobs pick up these settings without a restart. Jobs in progress keep their current connection pool. Leave the password blank to keep it when changing limits. Enter a password when changing the host, port, TLS mode or username. Configure indexer API keys separately under [Indexers](indexers.md).
 
 ### WireGuard for downloads
 
@@ -35,7 +41,9 @@ Each built-in downloader can run its own WireGuard tunnel. A fresh downloader st
 1. Export a separate WireGuard device profile for each downloader. Two different VPN servers can still use the same device key. Use separate keys so the connections stay independent.
 2. Open **Administration → Downloaders** over HTTPS. Choose **Edit** on the built-in service, or **Use service** when adding it. In setup, use the pencil icon to edit an existing entry.
 3. Turn on **WireGuard**, choose the `.conf` file and select **Save**. When adding a downloader, Streamarr applies the VPN setting before registering it for downloads. The list shows the VPN status for each service.
-4. Wait for **Connected**. Open **Edit** to see the endpoint, last handshake and traffic counters. **Check VPN IP** sends a single HTTPS request to ipify.org through the tunnel. A failed check does not switch the service to direct mode.
+4. Look for the green shield next to the downloader name. Each service has its own card. Each protected service shows its public VPN IP, VPN endpoint, last handshake and traffic totals. The public IP can differ from the endpoint.
+
+Each connected downloader checks its public IP through the VPN over HTTPS at ipify.org when the tunnel connects and every five minutes afterwards, even with no app open. The overview reads the cached result. If the check fails, the downloader retries after one minute and never falls back to a direct connection. Disconnecting or changing profiles clears the saved result.
 
 To switch profiles, wait for active transfers to finish, choose a new file under **Edit** and select **Save**. Leave the file empty to keep the existing profile. **Cancel** discards pending changes.
 
@@ -59,9 +67,9 @@ An incomplete direct unpack can be retried after download and repair. If a valid
 | --- | --- |
 | `GET /api/downloaders/internal/usenet` | Read the host, port, TLS flag, username and connection count. The password is omitted. |
 | `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Optional fields are `pipeline_requests`, `max_concurrent_jobs` and `direct_unpack`. Supply `password` on first setup and when changing host, port, TLS or username. |
-| `GET /api/downloaders/internal/{service}/wireguard` | Read the state, endpoint, handshake time and traffic counters for `usenet` or `torrent`. The profile and keys remain private. |
+| `GET /api/downloaders/{downloader_id}/status` | Read queue state, counters, connections or peers, and WireGuard status including the cached public IP. Use the downloader UUID, or `usenet` or `torrent` for discovery. The response excludes keys and profile data. |
 | `PUT /api/downloaders/internal/{service}/wireguard` | Supply `enabled` and the profile text in `profile` on first use. Disabling an active VPN requires `confirm_direct: true`. Set `remove: true` as well to forget the saved profile. |
-| `POST /api/downloaders/internal/{service}/wireguard/check-ip` | Check the exit address of a connected tunnel. |
+| `POST /api/downloads/control/{downloader_id}/{action}` | Use a registered downloader UUID and either `pause` or `resume`. The server checks storage before resuming. |
 
 Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 

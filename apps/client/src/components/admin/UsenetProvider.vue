@@ -1,11 +1,18 @@
 <template>
-  <div class="provider">
+  <q-expansion-item
+    dark
+    v-model="expanded"
+    class="provider"
+    :inert="disabled"
+    :label="t('setupGuide.provider')"
+    :caption="summary"
+    icon="mdi-server-network"
+  >
     <q-linear-progress v-if="loading" indeterminate />
     <div v-else-if="!available" class="provider-alert" role="alert">
       <span>{{ t('setupGuide.providerUnavailable') }}</span>
-      <q-btn flat no-caps icon="mdi-refresh" :label="t('setupGuide.recheck')" @click="refresh" />
     </div>
-    <q-form v-else class="provider-form" @submit="save">
+    <div v-else class="provider-form">
       <p>{{ t('setupGuide.providerHint') }}</p>
       <div class="fields">
         <q-input
@@ -17,7 +24,7 @@
           placeholder="news.example.org"
           autocapitalize="off"
           spellcheck="false"
-          required
+          :required="changed"
           maxlength="253"
           pattern="[a-zA-Z0-9][a-zA-Z0-9.\-]*"
         />
@@ -30,7 +37,7 @@
             inputmode="numeric"
             v-model.number="form.port"
             label="Port"
-            required
+            :required="changed"
             min="1"
             max="65535"
           />
@@ -54,7 +61,7 @@
           autocapitalize="off"
           spellcheck="false"
           autocomplete="off"
-          required
+          :required="changed"
           maxlength="256"
         />
         <q-input
@@ -66,8 +73,8 @@
           type="password"
           maxlength="1024"
           autocomplete="new-password"
-          :required="needsPassword"
-          :hint="needsPassword ? undefined : t('setupGuide.keepPassword')"
+          :required="changed && needsPassword"
+          :hint="passwordHint"
         />
       </div>
       <q-input
@@ -79,7 +86,7 @@
         inputmode="numeric"
         v-model.number="form.connections"
         :label="t('setupGuide.connections')"
-        required
+        :required="changed"
         min="1"
         max="200"
       />
@@ -104,7 +111,7 @@
               min="1"
               max="16"
               step="1"
-              required
+              :required="changed"
               :label="t('setupGuide.' + key)"
             />
           </div>
@@ -112,55 +119,66 @@
           <p>{{ t('setupGuide.advancedUsenetHint') }}</p>
         </div>
       </q-expansion-item>
-      <p v-if="saveFailed" role="alert" class="text-negative">{{ t('setupGuide.failed') }}</p>
-      <div class="form-actions">
-        <q-btn flat no-caps :disable="busy" :label="t('common.cancel')" @click="$emit('close')" />
-        <q-btn
-          no-caps
-          unelevated
-          color="primary"
-          type="submit"
-          :loading="busy"
-          :disable="loading"
-          :label="t('common.save')"
-        />
-      </div>
-    </q-form>
-  </div>
+      <p v-if="saveFailed" role="alert" class="text-negative">
+        {{ t('setupGuide.providerError') }}
+      </p>
+    </div>
+  </q-expansion-item>
 </template>
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { useI18n } from 'vue-i18n'
-import { useQuasar } from 'quasar'
 import { getUsenetProvider, saveUsenetProvider } from 'src/services/acquisitionAdminService'
 
-const emit = defineEmits(['saved', 'close'])
+defineProps({ disabled: Boolean })
 const { t } = useI18n()
-const q = useQuasar()
+const expanded = ref(false)
 const loading = ref(false)
 const available = ref(false)
 const saved = ref(null)
 const form = ref({})
-const busy = ref(false)
 const saveFailed = ref(false)
+const defaults = {
+  host: '',
+  port: 563,
+  tls: true,
+  username: '',
+  connections: 10,
+  pipeline_requests: 1,
+  max_concurrent_jobs: 1,
+  direct_unpack: false,
+}
+const baseline = computed(() => ({ ...defaults, ...saved.value }))
+const changed = computed(
+  () =>
+    available.value &&
+    (!!form.value.password ||
+      Object.keys(defaults).some((key) => form.value[key] !== baseline.value[key])),
+)
 const needsPassword = computed(
   () =>
     !saved.value ||
     ['host', 'port', 'tls', 'username'].some((k) => form.value[k] !== saved.value[k]),
 )
-function reset() {
-  form.value = {
-    host: '',
-    port: 563,
-    tls: true,
-    username: '',
-    connections: 10,
-    pipeline_requests: 1,
-    max_concurrent_jobs: 1,
-    direct_unpack: false,
-    ...saved.value,
-    password: '',
-  }
+const passwordHint = computed(() => {
+  if (!saved.value) return undefined
+  return t(needsPassword.value ? 'setupGuide.providerPassword' : 'setupGuide.keepPassword')
+})
+const summary = computed(() => {
+  if (loading.value) return ''
+  if (!available.value) return t('setupGuide.providerUnavailable')
+  if (changed.value) return t('setupGuide.providerChanged')
+  return saved.value ? t('setupGuide.connected') : ''
+})
+const ready = computed(() => {
+  if (loading.value) return false
+  if (!changed.value) return true
+  return !!(form.value.host && form.value.username && (!needsPassword.value || form.value.password))
+})
+function reset(settings) {
+  saved.value = settings
+  form.value = { ...baseline.value, password: '' }
   saveFailed.value = false
 }
 function changeTls(tls) {
@@ -169,43 +187,60 @@ function changeTls(tls) {
 }
 
 async function refresh() {
-  if (loading.value || busy.value) return
+  if (loading.value || available.value) return
   loading.value = true
   try {
-    saved.value = await getUsenetProvider()
+    reset(await getUsenetProvider())
     available.value = true
-    reset()
+    expanded.value = !saved.value
   } catch {
-    available.value = false
+    expanded.value = true
   } finally {
     loading.value = false
   }
 }
-async function save() {
-  if (busy.value || loading.value || !available.value) return
-  busy.value = true
+async function apply() {
+  if (!changed.value || !ready.value) return false
   saveFailed.value = false
   try {
-    saved.value = await saveUsenetProvider({ ...form.value })
-    reset()
-    q.notify({ type: 'positive', message: t('setupGuide.providerSaved') })
-    emit('saved')
-    emit('close')
+    const { password, ...settings } = form.value
+    if (password) settings.password = password
+    reset(await saveUsenetProvider(settings))
+    return true
   } catch {
+    expanded.value = true
     saveFailed.value = true
-  } finally {
-    busy.value = false
+    return false
   }
 }
 
-onMounted(refresh)
+useAdminRefresh(refresh, 15000, { immediate: true, enabled: () => !available.value })
+defineExpose({ changed, ready, apply })
 </script>
 <style scoped lang="scss">
 .provider {
   container: nntp / inline-size;
+  border-top: 1px solid #ffffff20;
+  :deep(> .q-expansion-item__container > .q-item) {
+    min-height: 48px;
+    padding: 10px 0 0;
+    font-weight: 550;
+    font-size: 15px;
+    .q-item__section--avatar {
+      min-width: 27px;
+      padding-right: 8px;
+      .q-icon {
+        font-size: 19px;
+      }
+    }
+    .q-item__label--caption {
+      color: #b8bdc6;
+      font-weight: 400;
+    }
+  }
 }
 .provider-alert {
-  padding: 0 var(--inset) 12px;
+  padding-top: 8px;
   color: #e7bc6c;
   display: flex;
   align-items: center;
@@ -221,26 +256,18 @@ onMounted(refresh)
   align-items: start;
 }
 .provider-form {
-  padding: 4px var(--inset) var(--inset);
+  padding-top: 12px;
   p {
     margin: 0;
     color: #b3b7be;
     font-size: 13px;
     line-height: 1.5;
   }
-  :deep(.q-field__control) {
-    border-radius: 9px;
-  }
   :deep(.q-field--outlined .q-field__control:before) {
     border-color: #ffffff47;
   }
   :deep(.q-field__bottom) {
-    padding: 6px 2px 0;
     color: #a7acb6;
-    position: static;
-  }
-  :deep(.q-field--with-bottom) {
-    padding-bottom: 0;
   }
 }
 .connection {
@@ -262,17 +289,7 @@ onMounted(refresh)
 .extra {
   padding: 10px 0 16px;
 }
-.form-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  .q-btn {
-    min-height: 40px;
-    border-radius: 9px;
-  }
-}
-@container nntp (min-width: 560px) {
+@container nntp (min-width: 460px) {
   .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

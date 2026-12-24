@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from cachetools import TTLCache
@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
+from streamarr.modules.downloads.schemas.downloader import DownloaderStatus
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
@@ -33,6 +34,7 @@ from streamarr.modules.downloads.services.download_status import (
 )
 from streamarr.modules.downloads.services.downloader import (
     WEBHOOK_DOWNLOADERS,
+    DownloaderClient,
     DownloaderService,
 )
 
@@ -256,22 +258,55 @@ class DownloadControlService:
         logger.warning("Pausing downloads for storage protection: %s", blocked)
         await self.pause_all()
 
+    @staticmethod
+    async def status(downloader: Downloader) -> DownloaderStatus:
+        """One authenticated snapshot. Do not fetch payloads or job history."""
+        client = DownloaderService.get_client(downloader)
+        try:
+            async with asyncio.timeout(4):
+                result = DownloaderStatus.model_validate(await client.get_status())
+            if downloader.guid is not None:
+                _queue_paused[downloader.guid] = result.paused
+            return result
+        finally:
+            await _close(client)
+
+    @staticmethod
+    async def _change(
+        downloader: Downloader,
+        client: DownloaderClient,
+        action: Literal["pause", "resume"],
+    ) -> None:
+        try:
+            async with asyncio.timeout(10):
+                if action == "pause":
+                    await client.pause_queue()
+                else:
+                    await client.resume_queue()
+            _queue_paused[downloader.guid] = action == "pause"
+        finally:
+            await _close(client)
+
+    @staticmethod
+    async def change_queue(
+        downloader: Downloader, action: Literal["pause", "resume"]
+    ) -> None:
+        await DownloadControlService._change(
+            downloader, DownloaderService.get_client(downloader), action
+        )
+
     async def pause_all(self) -> dict[str, Any]:
         return await self._apply("pause")
 
     async def resume_all(self) -> dict[str, Any]:
         return await self._apply("resume")
 
-    async def _apply(self, action: str) -> dict[str, Any]:
+    async def _apply(self, action: Literal["pause", "resume"]) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
         for downloader, client in await self._clients():
             entry: dict[str, Any] = {"label": downloader.label, "ok": False}
             try:
-                if action == "pause":
-                    await client.pause_queue()
-                else:
-                    await client.resume_queue()
-                _queue_paused[downloader.guid] = action == "pause"
+                await self._change(downloader, client, action)
                 entry["ok"] = True
             except Exception as exc:  # noqa: BLE001
                 entry["error"] = str(exc)[:200]
@@ -279,7 +314,6 @@ class DownloadControlService:
                     "Queue %s failed for %s: %s", action, downloader.label, exc
                 )
             results.append(entry)
-            await _close(client)
         return {"action": action, "downloaders": results}
 
     async def set_speed_limit(self, kbps: int | None) -> dict[str, Any]:

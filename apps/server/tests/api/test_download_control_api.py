@@ -316,6 +316,58 @@ async def test_paused_queue_preview_keeps_identity_and_full_counts(
     assert data["jobs"][0]["name"] == job["name"]
 
 
+@pytest.mark.parametrize("target", ["usenet", "torrent"])
+async def test_pause_resume_only_one_queue(
+    client, db_session, admin_headers, monkeypatch, target
+):
+    import httpx
+
+    import streamarr.modules.storage.services.storage_cleanup as storage
+    from streamarr.core.config import settings
+    from streamarr.modules.downloads.service_auth import HEADER
+
+    monkeypatch.setattr(
+        settings, "downloader_webhook_secret", "disposable-downloader-secret"
+    )
+    monkeypatch.setattr(storage, "download_blockers", AsyncMock(return_value=[]))
+    ids = {name: uuid.uuid4() for name in ("usenet", "torrent")}
+    for name, guid in ids.items():
+        db_session.add(
+            Downloader(
+                guid=guid,
+                label=name,
+                host=f"http://{name}-downloader:3000",
+                type=f"{name}_downloader",
+                verify_ssl=True,
+            )
+        )
+    await db_session.commit()
+    calls = []
+
+    async def transport(_self, request, **_kwargs):
+        assert request.url.host == f"{target}-downloader"
+        assert request.headers[HEADER]
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"paused": request.url.path.endswith("pause")})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
+    url = f"/api/downloads/control/{ids[target]}"
+    response = await client.post(f"{url}/pause", headers=admin_headers)
+    assert response.json() == {"paused": True}
+    response = await client.post(f"{url}/resume", headers=admin_headers)
+    assert response.json() == {"paused": False}
+    monkeypatch.setattr(
+        storage, "download_blockers", AsyncMock(return_value=[{"low": True}])
+    )
+    assert (
+        await client.post(f"{url}/resume", headers=admin_headers)
+    ).status_code == 409
+    assert (
+        await client.post(f"{url}/unknown", headers=admin_headers)
+    ).status_code == 422
+    assert calls == ["/api/control/pause", "/api/control/resume"]
+
+
 async def test_storage_protection(client, admin_headers, monkeypatch):
     from streamarr.modules.storage.services import storage_cleanup
 

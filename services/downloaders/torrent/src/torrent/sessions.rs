@@ -27,6 +27,10 @@ impl Drop for Sessions {
 }
 
 impl Resources for Sessions {
+    fn connections(&self) -> usize {
+        self.engine.get().map_or(0, |engine| engine.live_peers())
+    }
+
     async fn shutdown(&mut self) {
         if let Some(rt) = self.runtime.take() {
             if let Some(engine) = self.engine.take() {

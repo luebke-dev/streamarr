@@ -30,23 +30,34 @@ class HttpDownloader(ABC):
         """Resume a paused download."""
         pass
 
-    @abstractmethod
-    async def pause_queue(self) -> Any:
-        """Pause all downloads."""
-        pass
+    async def _change_queue(self, paused: bool) -> dict[str, Any]:
+        action = "pause" if paused else "resume"
+        data = await self._request("POST", f"/api/control/{action}")
+        if not isinstance(data, dict) or data.get("paused") is not paused:
+            raise ValueError("Downloader did not acknowledge the queue state")
+        return data
 
-    @abstractmethod
-    async def resume_queue(self) -> Any:
-        """Resume all downloads."""
-        pass
+    async def pause_queue(self) -> dict[str, Any]:
+        return await self._change_queue(True)
 
-    async def get_control(self) -> dict[str, Any] | None:
-        """Queue control state (``paused``, ``speed_limit_kbps``).
+    async def resume_queue(self) -> dict[str, Any]:
+        return await self._change_queue(False)
 
-        Optional: clients that cannot report it return ``None`` and the UI
-        simply shows no toggle for that downloader.
-        """
-        return None
+    async def get_control(self) -> dict[str, Any]:
+        """Lightweight pause state used by playback and the global queue."""
+        data = await self._request("GET", "/api/control")
+        if not isinstance(data, dict) or not isinstance(data.get("paused"), bool):
+            raise ValueError("Invalid downloader control state")
+        return {
+            "paused": data["paused"],
+            "speed_limit_kbps": data.get("speed_limit_kbps") or None,
+        }
+
+    async def get_status(self) -> dict[str, Any]:
+        data = await self._request("GET", "/api/status")
+        if not isinstance(data, dict):
+            raise ValueError("Invalid downloader status")
+        return data
 
     async def set_speedlimit(self, limit_kbps: int | None) -> Any:
         """Cap the queue's download rate. ``None`` removes the cap."""

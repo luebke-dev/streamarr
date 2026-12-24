@@ -3,6 +3,8 @@ mod outbox;
 pub mod queue;
 pub mod webhooks;
 pub use outbox::Outbox;
+pub mod control;
 pub mod database;
 pub mod destination;
+pub mod status;
 pub mod vpn;

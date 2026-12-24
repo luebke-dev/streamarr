@@ -38,7 +38,7 @@ For a local playback test, select **Skip optional steps and review** and go to [
 | --- | --- |
 | **6 · Metadata** | Connect [providers](../administration/plugins.md) for artwork, descriptions and cast. This is separate from finding files. |
 | **7 · Playback** | Open [Transcoding defaults](../administration/transcoding.md#transcoding-defaults) in Lightrays. The included Lightrays host can transcode on the CPU. |
-| **8 · Extensions** | Add an [indexer](../administration/indexers.md) and [download client](../administration/downloaders.md) for on-demand transfers. Compose starts both internal services. Select **Use service** for the one you want. Enter your NNTP credentials for Usenet here or later in **Administration → Downloaders**. |
+| **8 · Extensions** | Add an [indexer](../administration/indexers.md) and [download client](../administration/downloaders.md) for on-demand transfers. Select **Use service** or the pencil icon beside the service. Enter your Usenet credentials and optional WireGuard profile in the same dialog, then select **Save**. |
 | **9 · Server address** | Save the origin users can reach, including the scheme and any port. Omit paths. It is used in invitations and sign-in. Saving it does not open a port. |
 | **10 · Streamarr Link** | [Connect the server](../administration/link.md) for optional remote access or relayed gaming. Select **Continue** to stay local. |
 

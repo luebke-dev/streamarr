@@ -1,5 +1,4 @@
 use super::{
-    fetch,
     store::{Policy, Store},
     Network, Resources, Route,
 };
@@ -8,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 #[derive(Serialize)]
-struct Status {
+pub(crate) struct Status {
+    exit_ip: Option<IpAddr>,
+    checking_exit: bool,
     device_id: Option<String>,
     configured: bool,
     enabled: bool,
@@ -42,10 +43,6 @@ impl<R: Resources> Network<R> {
     pub fn private_routes(&self) -> Router {
         Router::new()
             .route("/api/wireguard", get(status::<R>).put(update::<R>))
-            .route(
-                "/api/wireguard/check-ip",
-                axum::routing::post(check_ip::<R>),
-            )
             .with_state(self.clone())
     }
 
@@ -92,7 +89,7 @@ impl<R: Resources> Network<R> {
         Ok(self.describe(&active))
     }
 
-    fn describe(&self, active: &super::Access<R>) -> Status {
+    pub(crate) fn describe(&self, active: &super::Access<R>) -> Status {
         let store = &self.0.store;
         let profile = store.unseal(&active.policy).ok();
         let stats = if let Route::Protected { proxy, .. } = &active.route {
@@ -100,7 +97,13 @@ impl<R: Resources> Network<R> {
         } else {
             Default::default()
         };
+        let exit = match &active.route {
+            Route::Protected { proxy, exit, .. } if proxy.connected() => exit.snapshot(),
+            _ => Default::default(),
+        };
         Status {
+            exit_ip: exit.ip,
+            checking_exit: exit.checking,
             device_id: profile.as_ref().map(|p| store.device(p)),
             enabled: active.policy.enabled,
             configured: active.policy.sealed.is_some(),
@@ -133,26 +136,4 @@ async fn update<R: Resources>(
         .await
         .map_err(|_| UNAVAILABLE)?
         .map(Json)
-}
-
-#[derive(Serialize, Deserialize)]
-struct Address {
-    ip: IpAddr,
-}
-
-async fn check_ip<R: Resources>(State(net): State<Network<R>>) -> Result<Json<Address>, Error> {
-    // Explicit, one-shot opt-in. Never called by background health checks.
-    let active = net.acquire().await;
-    let Route::Protected { proxy, http } = &active.route else {
-        return Err(UNAVAILABLE);
-    };
-    if !proxy.connected() {
-        return Err(UNAVAILABLE);
-    }
-    let bytes = fetch(http, "https://api64.ipify.org?format=json", 256)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    serde_json::from_slice(&bytes)
-        .map(Json)
-        .map_err(|_| UNAVAILABLE)
 }

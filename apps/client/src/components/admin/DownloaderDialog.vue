@@ -4,7 +4,7 @@
       <q-card-section class="text-h6">
         {{
           t(
-            guid || profileOnly
+            guid || needsSetup
               ? 'adminDownloaders.editDownloader'
               : 'adminDownloaders.addDownloader',
           )
@@ -14,7 +14,7 @@
         <q-card-section class="client-form q-pt-none">
           <q-input
             v-model.trim="label"
-            :readonly="profileOnly || saving"
+            :readonly="saving"
             outlined
             dark
             dense
@@ -79,9 +79,14 @@
             :disable="saving"
             :label="t('adminDownloaders.fields.verifySSL')"
           />
+          <UsenetProvider
+            v-if="visible && tunnel?.target === 'usenet'"
+            ref="provider"
+            :disabled="saving"
+          />
           <DownloaderWireGuard
             v-if="visible && tunnel"
-            :key="tunnel.profile"
+            :key="tunnel.target"
             ref="vpn"
             :tunnel="tunnel"
             :disabled="saving"
@@ -113,6 +118,7 @@
 <script setup>
 import { computed, ref, shallowRef } from 'vue'
 import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
+import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import {
@@ -129,7 +135,8 @@ const saving = ref(false)
 const loadingTypes = ref(false)
 const tunnel = shallowRef(null)
 const vpn = ref(null)
-const profileOnly = ref(false)
+const provider = ref(null)
+const needsSetup = ref(false)
 const originalLabel = ref('')
 const types = ref([])
 const guid = ref(null)
@@ -139,14 +146,20 @@ const host = ref('')
 const verifySsl = ref(true)
 const ssl = computed(() => /^https:/i.test(host.value))
 const selectedType = computed(() => types.value.find((entry) => entry.domain === type.value))
-const updateRecord = computed(
-  () => !profileOnly.value && (!guid.value || !tunnel.value || originalLabel.value !== label.value),
-)
+const renamed = computed(() => originalLabel.value !== label.value)
+const updateRecord = computed(() => {
+  if (guid.value) return !tunnel.value || renamed.value
+  // An unconfigured service can store a VPN before it has NNTP credentials.
+  return !needsSetup.value || provider.value?.changed
+})
 const canSave = computed(() => {
   if (!selectedType.value || saving.value) return false
   if (!tunnel.value) return true
-  if (!tunnel.value.status) return !!guid.value && updateRecord.value && !vpn.value?.changed
-  return vpn.value?.ready && (updateRecord.value || vpn.value.changed)
+  if (tunnel.value.target === 'usenet' && !provider.value?.ready) return false
+  if (!tunnel.value.status)
+    return !!guid.value && renamed.value && !vpn.value?.changed && !provider.value?.changed
+  if (!updateRecord.value && renamed.value) return false
+  return vpn.value?.ready && (updateRecord.value || vpn.value.changed || provider.value?.changed)
 })
 
 function validateHost(value) {
@@ -178,7 +191,7 @@ function configuration() {
 
 async function open(row = {}, connection = null) {
   tunnel.value = connection
-  profileOnly.value = !!connection && !row.guid && row.ready === false
+  needsSetup.value = !!connection && !row.guid && row.ready === false
   guid.value = row.guid
   label.value = row.label || ''
   type.value = row.type || null
@@ -200,28 +213,40 @@ async function open(row = {}, connection = null) {
 }
 defineExpose({ open })
 
+async function saveRecord() {
+  const payload = configuration()
+  if (guid.value) {
+    await updateDownloader(guid.value, payload)
+  } else {
+    const created = await createDownloader(payload)
+    guid.value = created.guid
+  }
+  originalLabel.value = payload.label
+}
+
 async function saveDownloader() {
   if (!canSave.value) return
-  const payload = configuration()
-  const writeRecord = updateRecord.value
   const changeVpn = vpn.value?.changed
   const allowDirect = vpn.value?.needsConfirmation
+  const protect = changeVpn && !allowDirect
+  const changeProvider = provider.value?.changed
+  const writeRecord = updateRecord.value
   saving.value = true
   try {
-    // Enable protection before registration. A failed metadata update must
-    // never disable an existing tunnel, so opt-out is always applied last.
-    if (changeVpn && !allowDirect && !(await vpn.value.apply())) return
-    if (writeRecord) {
-      if (guid.value) {
-        await updateDownloader(guid.value, payload)
-      } else {
-        const created = await createDownloader(payload)
-        guid.value = created.guid
+    // Protect new NNTP traffic first and only allow direct traffic after all
+    // other writes succeed. Each successful step clears its own dirty state.
+    if (protect && !(await vpn.value.apply())) return
+    if (changeProvider) {
+      if (!(await provider.value.apply())) {
+        if (protect)
+          q.notify({ type: 'warning', message: t('adminDownloaders.wireguard.vpnSaved') })
+        return
       }
-      originalLabel.value = payload.label
+      needsSetup.value = false
     }
+    if (writeRecord) await saveRecord()
     if (changeVpn && allowDirect && !(await vpn.value.apply())) {
-      if (writeRecord) {
+      if (writeRecord || changeProvider) {
         emit('saved')
         q.notify({ type: 'warning', message: t('adminDownloaders.wireguard.recordSaved') })
       }
@@ -230,12 +255,15 @@ async function saveDownloader() {
     emit('saved')
     visible.value = false
   } catch {
+    if (changeProvider) emit('saved')
     q.notify({
-      type: 'negative',
+      type: changeProvider || protect ? 'warning' : 'negative',
       message: t(
-        changeVpn && !allowDirect
-          ? 'adminDownloaders.wireguard.vpnSaved'
-          : 'adminDownloaders.errorSave',
+        changeProvider
+          ? 'setupGuide.providerSaved'
+          : protect
+            ? 'adminDownloaders.wireguard.vpnSaved'
+            : 'adminDownloaders.errorSave',
       ),
     })
   } finally {

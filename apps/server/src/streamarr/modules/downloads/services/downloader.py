@@ -149,7 +149,7 @@ class DownloaderService:
         """
         client = self.get_client(downloader)
         try:
-            await self.client_request(downloader, client.get_downloads)
+            await self.client_request(downloader, client.get_status)
             return True
         except Exception:
             logger.info(

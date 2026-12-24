@@ -3,7 +3,7 @@ use super::archive;
 use crate::config::Config;
 use crate::db::Database;
 use crate::downloader::cache::ArticleCache;
-use crate::downloader::control::DownloadControl;
+use streamarr_downloader_common::control::DownloadControl;
 use crate::downloader::decoder::{decode_yenc, is_dmca_content};
 use crate::downloader::nntp_client::NntpPool;
 use crate::downloader::nzb_parser::parse_nzb;
@@ -61,6 +61,14 @@ impl SegmentFailure {
 pub struct ProviderPool(std::sync::Mutex<std::sync::Weak<NntpPool>>);
 
 impl Resources for ProviderPool {
+    fn connections(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+            .map_or(0, |pool| pool.active_connections())
+    }
+
     async fn shutdown(&mut self) {
         let pool = self
             .0
@@ -1352,7 +1360,7 @@ impl DownloadWorker {
 
     /// Keep the verified file prefixes and re-queue from them on explicit resume.
     async fn pause_storage(&self, job_id: Uuid, error_msg: &str) {
-        if let Err(err) = self.control.persist_pause(&self.db, true) {
+        if let Err(err) = self.control.persist_pause(true) {
             warn!("Could not persist global disk pause: {}", err);
         }
         let msg = error_msg.trim_start_matches("DISKFULL:").trim();

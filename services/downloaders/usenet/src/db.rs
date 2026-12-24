@@ -7,19 +7,14 @@ use streamarr_downloader_common::database::{counter, field, optional, sql_counte
 use uuid::Uuid;
 
 pub struct Database {
-    conn: std::sync::Arc<Mutex<Connection>>,
+    pub(crate) conn: std::sync::Arc<Mutex<Connection>>,
 }
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::open(path)?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS queue_control (
-                id INTEGER PRIMARY KEY CHECK(id=1),
-                paused INTEGER NOT NULL
-            );
-            INSERT OR IGNORE INTO queue_control VALUES(1,0);
-            CREATE TABLE IF NOT EXISTS file_prefix (
+            "CREATE TABLE IF NOT EXISTS file_prefix (
                 job TEXT NOT NULL, name TEXT NOT NULL, segments INTEGER NOT NULL,
                 bytes INTEGER NOT NULL, crc INTEGER NOT NULL, PRIMARY KEY(job,name)
             );
@@ -102,22 +97,6 @@ impl Database {
                 sql_counter(bytes)?,
                 crc
             ],
-        )?;
-        Ok(())
-    }
-
-    pub fn queue_paused(&self) -> Result<bool, rusqlite::Error> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        conn.query_row("SELECT paused FROM queue_control WHERE id=1", [], |row| {
-            row.get(0)
-        })
-    }
-
-    pub fn save_pause(&self, paused: bool) -> Result<(), rusqlite::Error> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        conn.execute(
-            "UPDATE queue_control SET paused=?1 WHERE id=1 AND paused<>?1",
-            [paused],
         )?;
         Ok(())
     }

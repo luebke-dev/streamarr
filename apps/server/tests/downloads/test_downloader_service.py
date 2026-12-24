@@ -175,7 +175,7 @@ class TestDownloaderResilience:
             return []
 
         client = AsyncMock()
-        client.get_downloads = flaky_get_downloads
+        client.get_status = flaky_get_downloads
         client.close = AsyncMock()
         monkeypatch.setattr(service, "get_client", lambda d: client)
 
@@ -199,7 +199,7 @@ class TestDownloaderResilience:
         )
 
         client = AsyncMock()
-        client.get_downloads = AsyncMock(side_effect=httpx.ConnectError("down"))
+        client.get_status = AsyncMock(side_effect=httpx.ConnectError("down"))
         client.close = AsyncMock()
         monkeypatch.setattr(service, "get_client", lambda d: client)
         monkeypatch.setattr(

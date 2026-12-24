@@ -1,0 +1,211 @@
+//! Private administrative routes shared by both downloader processes.
+//! The HTTP layer is always mounted behind ServiceAuth, never on /api/health.
+use crate::{
+    control::DownloadControl,
+    database,
+    queue::PriorityQueue,
+    vpn::{Network, Resources, Status},
+};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[derive(Default, Debug, Serialize, PartialEq, Eq)]
+struct Counts {
+    queued: u64,
+    active: u64,
+    paused: u64,
+    seeding: u64,
+    completed: u64,
+    failed: u64,
+    cancelled: u64,
+}
+
+#[derive(Serialize)]
+struct Control {
+    paused: bool,
+    speed_limit_kbps: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Overview {
+    #[serde(flatten)]
+    control: Control,
+    counts: Counts,
+    connections: usize,
+    wireguard: Status,
+}
+
+impl DownloadControl {
+    fn snapshot(&self) -> Control {
+        Control {
+            paused: self.is_paused(),
+            speed_limit_kbps: self.supports_rate_limit.then(|| self.speed_limit_kbps()),
+        }
+    }
+
+    /// The covering index serves history counts. Only in-flight jobs need
+    /// individual IDs to account for transfers parked by play-on-demand.
+    fn counts(&self, queue: &PriorityQueue, paused: bool) -> rusqlite::Result<Counts> {
+        let db = database::lock(&self.db)?;
+        let mut counts = Counts::default();
+        let mut groups=db.prepare_cached(
+            "SELECT status, COUNT(*) FROM jobs WHERE status NOT IN ('downloading','seeding') GROUP BY status",
+        )?;
+        let mut rows = groups.query([])?;
+        while let Some(row) = rows.next()? {
+            let count = database::counter(row, 1)?;
+            match row.get_ref(0)?.as_str()? {
+                "queued" => counts.queued = count,
+                "paused" => counts.paused = count,
+                "completed" => counts.completed = count,
+                "failed" => counts.failed = count,
+                "cancelled" => counts.cancelled = count,
+                _ => {}
+            }
+        }
+        let mut running = db.prepare_cached(
+            "SELECT id,status FROM jobs WHERE status IN ('downloading','seeding')",
+        )?;
+        let mut rows = running.query([])?;
+        while let Some(row) = rows.next()? {
+            if paused || queue.is_preempted(database::field(row, 0)?) {
+                counts.paused += 1;
+            } else if row.get_ref(1)?.as_str()? == "seeding" {
+                counts.seeding += 1;
+            } else {
+                counts.active += 1;
+            }
+        }
+        Ok(counts)
+    }
+}
+
+struct Service<R> {
+    network: Network<R>,
+    queue: Arc<PriorityQueue>,
+    control: Arc<DownloadControl>,
+}
+
+pub fn routes<R: Resources>(
+    control: Arc<DownloadControl>,
+    queue: Arc<PriorityQueue>,
+    network: Network<R>,
+) -> Router {
+    let mut router = Router::new()
+        .route("/api/control", get(current))
+        .route("/api/control/pause", post(|State(ctl)| change(ctl, true)))
+        .route("/api/control/resume", post(|State(ctl)| change(ctl, false)));
+    if control.supports_rate_limit {
+        router = router.route("/api/control/speedlimit", post(rate));
+    }
+    let status = Router::new()
+        .route("/api/status", get(overview::<R>))
+        .with_state(Arc::new(Service {
+            network,
+            queue,
+            control: control.clone(),
+        }));
+    router.with_state(control).merge(status)
+}
+
+async fn overview<R: Resources>(
+    State(service): State<Arc<Service<R>>>,
+) -> Result<Json<Overview>, StatusCode> {
+    let s = service.clone();
+    let (control, counts) = tokio::task::spawn_blocking(move || {
+        let control = s.control.snapshot();
+        let counts = s.control.counts(&s.queue, control.paused)?;
+        Ok::<_, rusqlite::Error>((control, counts))
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let lease = service.network.acquire().await;
+    Ok(Json(Overview {
+        control,
+        counts,
+        connections: lease.resources.connections(),
+        wireguard: service.network.describe(&lease),
+    }))
+}
+
+async fn current(State(control): State<Arc<DownloadControl>>) -> Json<Control> {
+    Json(control.snapshot())
+}
+
+async fn change(control: Arc<DownloadControl>, paused: bool) -> Result<Json<Control>, StatusCode> {
+    tokio::task::spawn_blocking(move || {
+        control
+            .persist_pause(paused)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(Json(control.snapshot()))
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+}
+
+#[derive(Deserialize)]
+struct SpeedLimitRequest {
+    kbps: u64,
+}
+
+async fn rate(
+    State(control): State<Arc<DownloadControl>>,
+    Json(req): Json<SpeedLimitRequest>,
+) -> Json<Control> {
+    control.set_speed_limit_kbps(req.kbps);
+    Json(control.snapshot())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{path::Path, sync::Mutex};
+    use uuid::Uuid;
+
+    #[test]
+    fn history_and_active_counts_respect_global_and_individual_pause() {
+        let db = database::open(Path::new(":memory:")).unwrap();
+        db.execute_batch("CREATE TABLE jobs (id TEXT, status TEXT, content BLOB);")
+            .unwrap();
+        for status in [
+            "queued",
+            "downloading",
+            "paused",
+            "completed",
+            "seeding",
+            "failed",
+            "failed",
+            "cancelled",
+        ] {
+            db.execute(
+                "INSERT INTO jobs(id,status) VALUES (?1,?2)",
+                [Uuid::new_v4().to_string(), status.into()],
+            )
+            .unwrap();
+        }
+        let control = DownloadControl::open(Arc::new(Mutex::new(db)), None).unwrap();
+        let queue = PriorityQueue::new();
+        let mut expected = Counts {
+            active: 1,
+            paused: 1,
+            queued: 1,
+            completed: 1,
+            seeding: 1,
+            failed: 2,
+            cancelled: 1,
+        };
+        assert_eq!(control.counts(&queue, false).unwrap(), expected);
+        expected.paused = 3;
+        expected.seeding = 0;
+        expected.active = 0;
+        assert_eq!(control.counts(&queue, true).unwrap(), expected);
+        assert_eq!(control.counts(&queue, false).unwrap().paused, 1);
+    }
+}

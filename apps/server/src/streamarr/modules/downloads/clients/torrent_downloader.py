@@ -71,15 +71,5 @@ class TorrentDownloader(HttpDownloader):
         logger.debug("torrent-downloader does not support resuming downloads")
         return None
 
-    async def pause_queue(self) -> Any:
-        """Pause queue is not supported — no-op."""
-        logger.debug("torrent-downloader does not support pausing the queue")
-        return None
-
-    async def resume_queue(self) -> Any:
-        """Resume queue is not supported — no-op."""
-        logger.debug("torrent-downloader does not support resuming the queue")
-        return None
-
 
 PLUGIN_CLASS = TorrentDownloader

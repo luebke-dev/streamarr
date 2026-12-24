@@ -2,23 +2,23 @@
 
 import asyncio
 import base64
-import ipaddress
 import secrets
 from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr
 from sqlalchemy import text
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.core.config import settings
 from streamarr.core.credentials import credential_cipher
 from streamarr.infrastructure.http.http import make_async_client
+from streamarr.modules.downloads.schemas.downloader import DownloaderProfile as Service
+from streamarr.modules.downloads.schemas.downloader import WireGuardStatus
 from streamarr.modules.downloads.service_auth import DownloaderAuth
 from streamarr.modules.downloads.services.downloader import BUNDLED_ENDPOINTS
 
-Service = Literal["usenet", "torrent"]
 router = APIRouter(prefix="/internal/{service}/wireguard")
 _MAX_PROFILE = 16 * 1024
 _PUBLIC_ERRORS = frozenset(
@@ -41,33 +41,6 @@ _PUBLIC_ERRORS = frozenset(
 )
 
 
-class WireGuardStatus(BaseModel):
-    model_config = ConfigDict(strict=True)
-
-    enabled: bool
-    configured: bool
-    state: Literal["direct", "connecting", "connected", "offline", "blocked"]
-    endpoint: str | None = None
-    last_handshake_at: int | None = None
-    sent_bytes: int = Field(ge=0)
-    received_bytes: int = Field(ge=0)
-    # Opaque comparison value used only between the coordinator and services.
-    device_id: str | None = Field(
-        default=None, exclude=True, pattern=r"^[a-zA-Z0-9_-]{43}$"
-    )
-
-    @field_validator("endpoint")
-    @classmethod
-    def endpoint_is_ip(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        raw, _, port = value.rpartition(":")
-        ip = ipaddress.ip_address(raw.removeprefix("[").removesuffix("]"))
-        if "%" in raw or not 1 <= int(port) <= 65535:
-            raise ValueError("Invalid endpoint")
-        return f"[{ip}]:{int(port)}" if ip.version == 6 else f"{ip}:{int(port)}"
-
-
 class WireGuardUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -75,10 +48,6 @@ class WireGuardUpdate(BaseModel):
     profile: SecretStr | None = None
     confirm_direct: bool = False
     remove: bool = False
-
-
-class ExitAddress(BaseModel):
-    ip: ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 async def _update_body(request: Request) -> WireGuardUpdate:
@@ -111,12 +80,11 @@ def _seal(service: Service, profile: SecretStr) -> str:
 
 async def _request(
     service: Service,
-    method: Literal["GET", "PUT", "POST"],
+    method: Literal["GET", "PUT"],
     body: dict | None = None,
 ) -> dict:
-    suffix = "/check-ip" if method == "POST" else ""
-    target = f"{BUNDLED_ENDPOINTS[service]}/api/wireguard{suffix}"
-    deadline = 65 if suffix else 10 if method == "PUT" else 4
+    target = f"{BUNDLED_ENDPOINTS[service]}/api/wireguard"
+    deadline = 10 if method == "PUT" else 4
     try:
         async with (
             asyncio.timeout(deadline),
@@ -144,13 +112,6 @@ def _status(data: dict) -> WireGuardStatus:
         return WireGuardStatus.model_validate(data)
     except ValueError:
         raise HTTPException(503, "unavailable") from None
-
-
-@router.get("", response_model=WireGuardStatus)
-async def wireguard_status(
-    service: Service, current_user: CurrentSuperuser
-) -> WireGuardStatus:
-    return _status(await _request(service, "GET"))
 
 
 @router.put("", response_model=WireGuardStatus)
@@ -181,17 +142,3 @@ async def configure_wireguard(
         if sibling and sibling.enabled and sibling.device_id:
             body["other_device_id"] = sibling.device_id
     return _status(await _request(service, "PUT", body))
-
-
-@router.post("/check-ip", response_model=ExitAddress)
-async def check_wireguard_ip(
-    service: Service, current_user: CurrentSuperuser
-) -> ExitAddress:
-    data = await _request(service, "POST")
-    try:
-        address = ExitAddress.model_validate(data)
-        if address.ip.is_global and "%" not in str(address.ip):
-            return address
-    except ValueError:
-        pass
-    raise HTTPException(503, "unavailable")

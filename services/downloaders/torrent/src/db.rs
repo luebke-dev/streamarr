@@ -6,7 +6,7 @@ use streamarr_downloader_common::database::{counter, field, optional, sql_counte
 use uuid::Uuid;
 
 pub struct Database {
-    conn: std::sync::Arc<Mutex<Connection>>,
+    pub(crate) conn: std::sync::Arc<Mutex<Connection>>,
 }
 
 impl Database {

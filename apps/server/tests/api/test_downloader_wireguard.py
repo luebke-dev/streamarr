@@ -23,6 +23,8 @@ STATUS = {
     "sent_bytes": 5,
     "last_handshake_at": 1_767_224_973,
     "device_id": "a" * 43,
+    "exit_ip": "1.1.1.1",
+    "checking_exit": False,
 }
 
 
@@ -34,10 +36,16 @@ def service_secret(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "method,action", [("GET", ""), ("PUT", ""), ("POST", "/check-ip")]
+    "method,action",
+    [
+        ("GET", "/api/downloaders/usenet/status"),
+        ("PUT", f"{ROOT}/usenet/wireguard"),
+        ("POST", "/api/downloads/control/64e72b02-3034-4f11-a63e-82c8e502ea30/pause"),
+        ("POST", "/api/downloads/control/64e72b02-3034-4f11-a63e-82c8e502ea30/resume"),
+    ],
 )
 async def test_admin_only(client, user_headers, method, action):
-    url = f"{ROOT}/usenet/wireguard{action}"
+    url = action
     assert (await client.request(method, url, headers=user_headers)).status_code == 403
     assert (await client.request(method, url)).status_code in {401, 403}
 
@@ -85,34 +93,117 @@ async def test_private_status_and_profile_import(
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
     url = f"{ROOT}/{service}/wireguard"
-    for response in (
-        await client.get(url, headers=admin_headers),
-        await client.put(
-            url, headers=admin_headers, json={"enabled": True, "profile": PROFILE}
-        ),
-    ):
-        assert response.status_code == 200
-        assert response.json() == {k: v for k, v in STATUS.items() if k != "device_id"}
-        assert "PrivateKey" not in response.text
+    response = await client.put(
+        url, headers=admin_headers, json={"enabled": True, "profile": PROFILE}
+    )
+    assert response.status_code == 200
+    assert response.json() == {k: v for k, v in STATUS.items() if k != "device_id"}
+    assert "PrivateKey" not in response.text
     sibling = "torrent" if service == "usenet" else "usenet"
-    assert calls == [(service, "GET"), (sibling, "GET"), (service, "PUT")]
+    assert calls == [(sibling, "GET"), (service, "PUT")]
 
 
-async def test_check_ip_is_explicit_and_never_uses_an_arbitrary_url(
-    client, admin_headers, monkeypatch
+COUNTS = {
+    "active": 2,
+    "queued": 3,
+    "paused": 1,
+    "seeding": 0,
+    "completed": 5,
+    "failed": 7,
+    "cancelled": 1,
+}
+
+
+@pytest.mark.parametrize(
+    "state,ip,expected",
+    [
+        ("connected", "1.1.1.1", "1.1.1.1"),
+        ("connected", "2606:4700:4700::1111", "2606:4700:4700::1111"),
+        ("connected", "127.0.0.1", None),
+        ("connected", "bad-ip", None),
+        ("offline", "1.1.1.1", None),
+    ],
+)
+async def test_status_uses_cached_ip_and_only_safe_fields(
+    client, admin_headers, monkeypatch, state, ip, expected
 ):
+    calls = []
+
     async def transport(_self, request, **_kwargs):
         _verify("torrent", request)
-        assert request.method == "POST"
-        assert request.url.path == "/api/wireguard/check-ip"
-        assert not request.content
-        return httpx.Response(200, json={"ip": "1.1.1.1", "extra": PROFILE})
+        calls.append((request.method, request.url.path))
+        return httpx.Response(
+            200,
+            json={
+                "paused": False,
+                "connections": 6,
+                "profile": PROFILE,
+                "secrets": PROFILE,
+                "counts": {**COUNTS, "history": PROFILE},
+                "wireguard": {
+                    **STATUS,
+                    "state": state,
+                    "exit_ip": ip,
+                    "sealed": PROFILE,
+                },
+            },
+        )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
-    r = await client.post(f"{ROOT}/torrent/wireguard/check-ip", headers=admin_headers)
-    assert r.status_code == 200 and r.json() == {"ip": "1.1.1.1"}
-    r = await client.get(f"{ROOT}/example/wireguard", headers=admin_headers)
+    r = await client.get("/api/downloaders/torrent/status", headers=admin_headers)
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "private, no-store"
+    assert r.json()["counts"] == COUNTS and r.json()["connections"] == 6
+    assert r.json()["wireguard"]["exit_ip"] == expected
+    assert "device_id" not in r.text and "PrivateKey" not in r.text
+    assert calls == [("GET", "/api/status")]
+    r = await client.get("/api/downloaders/bad-service/status", headers=admin_headers)
     assert r.status_code == 422
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["missing", "malformed", "redirect", "error"])
+async def test_control_and_status_target_only_configured_uuid(
+    client, admin_headers, db_session, monkeypatch, case
+):
+    import uuid
+
+    from streamarr.modules.downloads.models.downloader import Downloader
+
+    guid = uuid.uuid4()
+    if case != "missing":
+        db_session.add(
+            Downloader(
+                guid=guid,
+                label="Torrent",
+                host="http://torrent-downloader:3000",
+                type="torrent_downloader",
+                verify_ssl=True,
+            )
+        )
+        await db_session.commit()
+    calls = []
+
+    async def transport(_self, request, **_kwargs):
+        _verify("torrent", request)
+        calls.append(request.url.path)
+        if case == "redirect":
+            return httpx.Response(307, headers={"Location": "https://example.test"})
+        return httpx.Response(
+            200 if case == "malformed" else 503,
+            json={"paused": False, "error": PROFILE},
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
+    for result in [
+        await client.post(
+            f"/api/downloads/control/{guid}/pause", headers=admin_headers
+        ),
+        await client.get(f"/api/downloaders/{guid}/status", headers=admin_headers),
+    ]:
+        assert result.status_code == (404 if case == "missing" else 503)
+        assert "PrivateKey" not in result.text
+    assert calls == ([] if case == "missing" else ["/api/control/pause", "/api/status"])
 
 
 @pytest.mark.parametrize(

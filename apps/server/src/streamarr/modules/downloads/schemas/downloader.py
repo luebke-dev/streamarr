@@ -1,8 +1,9 @@
+import ipaddress
 import uuid
 from datetime import datetime
 from typing import Literal, get_args
 
-from pydantic import field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from streamarr.shared.schemas import BaseSchema
 
@@ -29,3 +30,80 @@ class DownloaderRead(DownloaderConfig):
     guid: uuid.UUID
     created_at: datetime
     updated_at: datetime
+
+
+DownloaderProfile = Literal["usenet", "torrent"]
+
+
+class WireGuardStatus(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    exit_ip: str | None = None
+    checking_exit: bool = False
+    enabled: bool
+    configured: bool
+    state: Literal["direct", "connecting", "connected", "offline", "blocked"]
+    endpoint: str | None = None
+    last_handshake_at: int | None = None
+    sent_bytes: int = Field(ge=0)
+    received_bytes: int = Field(ge=0)
+    # Opaque comparison value used only between the coordinator and services.
+    device_id: str | None = Field(
+        default=None, exclude=True, pattern=r"^[a-zA-Z0-9_-]{43}$"
+    )
+
+    @field_validator("endpoint")
+    @classmethod
+    def endpoint_is_ip(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        raw, _, port = value.rpartition(":")
+        ip = ipaddress.ip_address(raw.removeprefix("[").removesuffix("]"))
+        if "%" in raw or not 1 <= int(port) <= 65535:
+            raise ValueError("Invalid endpoint")
+        return f"[{ip}]:{int(port)}" if ip.version == 6 else f"{ip}:{int(port)}"
+
+    @model_validator(mode="after")
+    def public_address(self):
+        if not (self.enabled and self.configured and self.state == "connected"):
+            self.exit_ip = None
+            self.checking_exit = False
+        elif self.exit_ip:
+            # An invalid IP service response must not hide queue controls.
+            try:
+                address = ipaddress.ip_address(self.exit_ip)
+            except ValueError:
+                self.exit_ip = None
+            else:
+                self.exit_ip = (
+                    str(address)
+                    if (
+                        address.is_global
+                        and not address.is_multicast
+                        and "%" not in self.exit_ip
+                    )
+                    else None
+                )
+        return self
+
+
+class DownloaderCounts(BaseModel):
+    model_config = ConfigDict(strict=True)
+    queued: int = Field(ge=0)
+    active: int = Field(ge=0)
+    paused: int = Field(ge=0)
+    seeding: int = Field(ge=0)
+    completed: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    cancelled: int = Field(ge=0)
+
+
+class DownloaderStatus(BaseModel):
+    """Allowlist the aggregate fields exposed to an administrator."""
+
+    model_config = ConfigDict(strict=True)
+    paused: bool
+    speed_limit_kbps: int | None = Field(default=None, ge=0)
+    counts: DownloaderCounts
+    connections: int = Field(ge=0)
+    wireguard: WireGuardStatus

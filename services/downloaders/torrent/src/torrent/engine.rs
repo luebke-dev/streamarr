@@ -91,6 +91,10 @@ impl TorrentEngine {
         Err(AppError::Unavailable)
     }
 
+    pub fn live_peers(&self) -> usize {
+        self.session.stats_snapshot().peers.live as usize
+    }
+
     pub async fn stop(&self) {
         self.session.stop().await;
     }

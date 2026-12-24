@@ -1,6 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
@@ -110,6 +112,31 @@ async def resume_download_queue(db: DatabaseSession, current_user: CurrentSuperu
     )
     await _ensure_storage()
     return await DownloadControlService(db).resume_all()
+
+
+@router.post("/control/{downloader_id}/{action}")
+async def control_downloader(
+    downloader_id: uuid.UUID,
+    action: Literal["pause", "resume"],
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+):
+    """Change one configured queue without affecting individually paused jobs."""
+    from streamarr.modules.downloads.services.download_control import (
+        DownloadControlService,
+    )
+    from streamarr.modules.downloads.services.downloader import DownloaderService
+
+    downloader = await DownloaderService(db).get_model_by_id(downloader_id)
+    if downloader is None:
+        raise HTTPException(404, "Downloader not found")
+    if action == "resume":
+        await _ensure_storage()
+    try:
+        await DownloadControlService.change_queue(downloader, action)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Downloader control unavailable") from None
+    return {"paused": action == "pause"}
 
 
 @router.post("/control/speedlimit")

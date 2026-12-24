@@ -6,7 +6,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 use streamarr_downloader_common::queue::PLAY_NOW;
 use uuid::Uuid;
 
@@ -234,57 +233,6 @@ pub async fn resume_job(
         }
     }
     Ok(Json(response(&state, job)))
-}
-
-#[derive(Serialize)]
-pub struct ControlResponse {
-    pub paused: bool,
-    pub speed_limit_kbps: u64,
-}
-
-pub async fn get_control(State(state): State<AppState>) -> Json<ControlResponse> {
-    Json(ControlResponse {
-        paused: state.control.is_paused(),
-        speed_limit_kbps: state.control.speed_limit_kbps(),
-    })
-}
-
-pub async fn pause_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
-    state
-        .control
-        .persist_pause(&state.db, true)
-        .map_err(|e| AppError::Download(e.to_string()))?;
-    Ok(Json(ControlResponse {
-        paused: true,
-        speed_limit_kbps: state.control.speed_limit_kbps(),
-    }))
-}
-
-pub async fn resume_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
-    state
-        .control
-        .persist_pause(&state.db, false)
-        .map_err(|e| AppError::Download(e.to_string()))?;
-    Ok(Json(ControlResponse {
-        paused: false,
-        speed_limit_kbps: state.control.speed_limit_kbps(),
-    }))
-}
-
-#[derive(Deserialize)]
-pub struct SpeedLimitRequest {
-    pub kbps: u64,
-}
-
-pub async fn set_speed_limit(
-    State(state): State<AppState>,
-    Json(req): Json<SpeedLimitRequest>,
-) -> Json<ControlResponse> {
-    state.control.set_speed_limit_kbps(req.kbps);
-    Json(ControlResponse {
-        paused: state.control.is_paused(),
-        speed_limit_kbps: state.control.speed_limit_kbps(),
-    })
 }
 
 pub async fn cancel_job(

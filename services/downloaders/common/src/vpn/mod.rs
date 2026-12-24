@@ -5,6 +5,8 @@
 //! the change. A required tunnel that cannot start is a *blocked* route.
 mod api;
 mod dns;
+mod exit;
+pub(crate) use api::Status;
 mod profile;
 mod proxy;
 mod store;
@@ -29,6 +31,12 @@ use tunnel::offline;
 pub use tunnel::Tunnel;
 
 pub trait Resources: Default + Send + Sync + 'static {
+    /// Authenticated NNTP connections currently in use, or live peer links.
+    /// This must only observe resources, never initialize them.
+    fn connections(&self) -> usize {
+        0
+    }
+
     fn shutdown(&mut self) -> impl Future<Output = ()> + Send;
 }
 impl Resources for () {
@@ -59,6 +67,7 @@ enum Route {
     Protected {
         proxy: Arc<Proxy>,
         http: reqwest::Client,
+        exit: exit::ExitMonitor,
     },
     Blocked,
 }
@@ -76,7 +85,8 @@ impl Route {
         let proxy = Arc::new(Proxy::start(Tunnel::start(profile).await?).await?);
         let via = reqwest::Proxy::all(proxy.url()).map_err(|_| offline())?;
         let http = client.proxy(via).build().map_err(|_| offline())?;
-        Ok(Self::Protected { proxy, http })
+        let exit = exit::ExitMonitor::start(&proxy, &http);
+        Ok(Self::Protected { proxy, http, exit })
     }
 }
 
@@ -145,7 +155,7 @@ impl<R> Access<R> {
     fn http(&self) -> io::Result<&reqwest::Client> {
         match &self.route {
             Route::Direct(client) => Ok(client),
-            Route::Protected { proxy, http } if proxy.connected() => Ok(http),
+            Route::Protected { proxy, http, .. } if proxy.connected() => Ok(http),
             _ => Err(offline()),
         }
     }

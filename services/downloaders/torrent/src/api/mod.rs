@@ -1,3 +1,4 @@
+use streamarr_downloader_common::control::DownloadControl;
 pub mod health;
 pub mod jobs;
 
@@ -14,6 +15,7 @@ pub type DownloadNetwork =
 
 #[derive(Clone)]
 pub struct AppState {
+    pub control: Arc<DownloadControl>,
     pub db: Arc<Database>,
     pub queue: Arc<PriorityQueue>,
     pub config: Config,
@@ -22,6 +24,11 @@ pub struct AppState {
 
 pub fn router(state: AppState, auth: &ServiceAuth) -> Router {
     let vpn = state.network.private_routes();
+    let status = streamarr_downloader_common::status::routes(
+        state.control.clone(),
+        state.queue.clone(),
+        state.network.clone(),
+    );
     let private = Router::new()
         .route("/api/jobs", post(jobs::create_job))
         .route("/api/jobs", get(jobs::list_jobs))
@@ -30,5 +37,5 @@ pub fn router(state: AppState, auth: &ServiceAuth) -> Router {
         .route("/api/jobs/{id}", delete(jobs::cancel_job))
         .with_state(state);
     let health = Router::new().route("/api/health", get(health::health));
-    auth.protect(private.merge(vpn)).merge(health)
+    auth.protect(private.merge(vpn).merge(status)).merge(health)
 }
