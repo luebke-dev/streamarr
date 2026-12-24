@@ -4,7 +4,7 @@ description: Find the Streamarr administration pages for playback, downloads, li
 
 # Administration
 
-Sign in with an administrator account. Open the account menu and select **Administration**, or open `/admin`. The **Home** link returns to your personal library.
+Sign in with an administrator account. Select your initials or profile picture in the toolbar and choose **Administration**, or open `/admin`. The **Home** link returns to your personal library.
 
 For a new server, follow the [setup assistant](../getting-started/quick-start.md). Completing it closes the installer. Make subsequent changes in the administration pages below.
 

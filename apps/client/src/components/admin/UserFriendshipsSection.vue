@@ -27,14 +27,7 @@
         <template #body-cell-friend="props">
           <q-td :props="props">
             <div class="row items-center no-wrap q-gutter-sm">
-              <q-avatar size="32px" color="primary" text-color="white">
-                <img
-                  v-if="getFriend(props.row).picture"
-                  :src="getFriend(props.row).picture"
-                  :alt="`${getFriend(props.row).first_name} ${getFriend(props.row).last_name}`"
-                />
-                <span v-else>{{ getFriend(props.row).first_name?.[0] || '?' }}</span>
-              </q-avatar>
+              <UserAvatar :user="getFriend(props.row)" size="32px" />
               <div>
                 <div class="text-weight-medium">
                   {{ getFriend(props.row).first_name }} {{ getFriend(props.row).last_name }}
@@ -70,6 +63,7 @@
 </template>
 
 <script setup>
+import UserAvatar from 'src/components/UserAvatar.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 

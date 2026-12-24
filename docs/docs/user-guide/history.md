@@ -4,7 +4,7 @@ description: Find previous movies, episodes, games, music and books, see how lon
 
 # Viewing History
 
-On a phone, tap **Library** and scroll to **Viewing History** at the bottom of the sheet. On a larger screen, open the side menu and select **Viewing History**. You can also open `/history`.
+Select your initials or profile picture in the toolbar. Under **My account**, choose **Viewing History**. You can also open `/history`.
 
 ## Find an older entry
 

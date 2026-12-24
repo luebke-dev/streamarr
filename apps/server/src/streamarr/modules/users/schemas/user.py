@@ -32,6 +32,9 @@ class UserCreate(UserBase):
 
 
 class UserUpdate(BaseSchema):
+    # Omit to keep the picture, send null to switch to initials. Clients send
+    # a thumbnail only. Never accept a URL to be fetched by other clients.
+    avatar: str | None = Field(default=None, max_length=262144, repr=False)
     first_name: str | None = None
     last_name: str | None = None
     email: EmailStr | None = None

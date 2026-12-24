@@ -27,7 +27,7 @@ The original Beta 3 APKs on GitHub trust only system CAs. If you previously used
 
 1. Enter the address of **your server** including `https://` and the port if required. On your phone, `localhost` points to the phone itself.
 2. [Sign in](account.md) with the method offered by your server. Allow notifications when Android prompts you.
-3. Open **Library** in the bottom bar for your libraries, lists and **Viewing History**. Use **Search** for a title across libraries.
+3. Open **Library** in the bottom bar for your libraries and lists. To see [Viewing History](history.md), tap your initials or picture in the toolbar. Use **Search** for a title across libraries.
 4. If your server is registered with Link, use [Easy Login](account.md#sign-in-with-a-qr-code) on a second screen. Open **Settings → My Devices → Sign in a device with QR** on the phone and compare the numbers before approving.
 
 ### When the library works but administration does not

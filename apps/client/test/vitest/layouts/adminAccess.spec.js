@@ -33,7 +33,7 @@ vi.mock('src/services/linkRouting', async (real) => ({
 }))
 vi.mock('components/CouchModeButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/DrawerItem.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('components/UserMenu.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('components/AccountButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/GlobalBanners.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/FriendRequestBanner.vue', () => ({ default: { template: '<span />' } }))
 let wrapper

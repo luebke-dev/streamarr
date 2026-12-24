@@ -11,16 +11,20 @@ export function nameInitials(name) {
     .trim()
     .split(/\s+/)
     .slice(0, 2)
-    .map((part) => part[0])
+    .map((part) => Array.from(part)[0])
     .join('')
     .toUpperCase()
 }
 
 export function getInitials(user) {
-  return (
-    nameInitials(fullName(user)) ||
-    (user.email?.[0] || user.preferred_username?.[0] || '').toUpperCase()
-  )
+  if (!user) return '?'
+  const name =
+    fullName(user) ||
+    user.preferred_username?.trim() ||
+    user.username?.trim() ||
+    user.email?.split('@')[0] ||
+    ''
+  return Array.from(nameInitials(name)).slice(0, 2).join('') || '?'
 }
 
 export function ageLimitLabel(age, t) {

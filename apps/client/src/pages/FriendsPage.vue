@@ -54,14 +54,7 @@
         <q-list separator>
           <q-item v-for="req in pendingReceived" :key="req.guid">
             <q-item-section avatar>
-              <q-avatar color="primary" text-color="white">
-                <img
-                  v-if="req.requester.picture"
-                  :src="req.requester.picture"
-                  :alt="getDisplayName(req.requester)"
-                />
-                <span v-else>{{ getInitials(req.requester) }}</span>
-              </q-avatar>
+              <UserAvatar :user="req.requester" size="38px" />
             </q-item-section>
             <q-item-section>
               <q-item-label>{{ getDisplayName(req.requester) }}</q-item-label>
@@ -108,14 +101,7 @@
         <q-list separator>
           <q-item v-for="req in pendingSent" :key="req.guid">
             <q-item-section avatar>
-              <q-avatar color="grey-4" text-color="grey-8">
-                <img
-                  v-if="req.addressee.picture"
-                  :src="req.addressee.picture"
-                  :alt="getDisplayName(req.addressee)"
-                />
-                <span v-else>{{ getInitials(req.addressee) }}</span>
-              </q-avatar>
+              <UserAvatar :user="req.addressee" size="38px" />
             </q-item-section>
             <q-item-section>
               <q-item-label>{{ getDisplayName(req.addressee) }}</q-item-label>
@@ -156,14 +142,7 @@
       <q-list v-if="friends.length > 0" separator>
         <q-item v-for="friendship in friends" :key="friendship.guid">
           <q-item-section avatar>
-            <q-avatar color="primary" text-color="white">
-              <img
-                v-if="getFriend(friendship).picture"
-                :src="getFriend(friendship).picture"
-                :alt="getDisplayName(getFriend(friendship))"
-              />
-              <span v-else>{{ getInitials(getFriend(friendship)) }}</span>
-            </q-avatar>
+            <UserAvatar :user="getFriend(friendship)" size="38px" />
           </q-item-section>
           <q-item-section>
             <q-item-label>{{ getDisplayName(getFriend(friendship)) }}</q-item-label>
@@ -213,7 +192,8 @@
 </template>
 
 <script>
-import { getDisplayName, getInitials } from 'src/utils/userDisplay'
+import UserAvatar from 'src/components/UserAvatar.vue'
+import { getDisplayName } from 'src/utils/userDisplay'
 import { defineComponent, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -231,6 +211,7 @@ import { logger } from 'src/utils/logger'
 
 export default defineComponent({
   name: 'FriendsPage',
+  components: { UserAvatar },
   setup() {
     const { t } = useI18n()
     const $q = useQuasar()
@@ -413,7 +394,6 @@ export default defineComponent({
       sendingRequest,
       actionLoading,
       getDisplayName,
-      getInitials,
       getFriend,
       sendFriendRequest,
       acceptRequest,

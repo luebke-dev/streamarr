@@ -35,6 +35,6 @@ These preferences apply to your account. Administrators can [edit the shared lay
 
 ## Find your way around
 
-- On a phone, use **Home**, **Search** and **Library** in the bottom bar. Open **Library** to find your libraries, lists and history.
+- On a phone, use **Home**, **Search** and **Library** in the bottom bar. Open **Library** to find your libraries and lists.
 - On a larger screen, use the library links and the side menu. Select the magnifying glass or press `/` to [search](search.md).
-- Open the account menu for [Settings](settings.md). The [audio player](music.md#the-audio-player) stays available while you browse.
+- Select your initials or profile picture to open [Settings](settings.md) and [Viewing History](history.md). The [audio player](music.md#the-audio-player) stays available while you browse.

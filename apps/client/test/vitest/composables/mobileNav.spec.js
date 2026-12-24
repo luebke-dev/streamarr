@@ -20,8 +20,8 @@ describe('activeMobileTab', () => {
     }
   })
 
-  it('keeps the library tab active after opening viewing history from its sheet', () => {
-    expect(activeMobileTab({ path: '/history' })).toBe('library')
+  it('keeps the library tab inactive for account history', () => {
+    expect(activeMobileTab({ path: '/history' })).toBeNull()
     expect(activeMobileTab({ path: '/history', searchOpen: true })).toBe('search')
   })
 

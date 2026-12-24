@@ -10,7 +10,7 @@ Use **Friends** if someone already has an account on your server. Use **Invite F
 
 Friends is off by default. When an administrator enables it, you can send requests and find groups hosted by accepted friends. An invitation code lets you join other groups. Library permissions and age restrictions always apply.
 
-Open **User menu → Friends** (or navigate to `/friends`).
+Open **Settings → Friends** (or navigate to `/friends`).
 
 ### Sending a friend request
 
@@ -38,7 +38,7 @@ Accepted friends are listed with their avatar, display name, and email address. 
 
 ## Invites
 
-Open **User menu → Invite Friends** (or navigate to `/invite-a-friend`) to invite people who don't have an account yet.
+Open **Settings → Invite Friends** (or navigate to `/invite-a-friend`) to invite people who don't have an account yet.
 
 !!! info "Who can invite"
     The invite system must be enabled by your administrator. The server can also be configured so that only administrators may create invite links.

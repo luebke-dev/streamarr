@@ -28,13 +28,6 @@
             >
           </nav>
           <q-space />
-          <PartyButton />
-          <CouchModeButton />
-          <RemoteControlButton />
-
-          <NotificationCenter v-if="!nativeApp" />
-          <UserMenu />
-
           <q-btn
             v-if="authStore.isAdmin && layoutEditor?.layoutExists.value && !route.meta.localOnly"
             flat
@@ -47,6 +40,12 @@
           >
             <q-tooltip>{{ layoutEditLabel }}</q-tooltip>
           </q-btn>
+          <PartyButton />
+          <CouchModeButton />
+          <RemoteControlButton />
+
+          <NotificationCenter v-if="!nativeApp" />
+          <AccountButton />
 
           <q-btn
             v-if="!isMobile"
@@ -115,11 +114,6 @@
       <q-list dense>
         <q-item-label header>{{ $t('drawer.menu') }}</q-item-label>
         <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
-        <DrawerItem
-          icon="mdi-history"
-          :title="$t('viewingHistory.drawerTitle')"
-          :link="HISTORY_PATH"
-        />
         <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
         <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
       </q-list>
@@ -282,15 +276,6 @@
             </q-item-section>
           </q-item>
         </q-list>
-        <div v-if="authStore.isLoggedIn" class="mobile-sheet__history bg-dark">
-          <q-separator dark />
-          <DrawerItem
-            v-close-popup
-            icon="mdi-history"
-            :title="$t('viewingHistory.title')"
-            :link="HISTORY_PATH"
-          />
-        </div>
       </q-card>
     </q-dialog>
   </q-layout>
@@ -306,7 +291,7 @@ import { useListsStore } from 'src/stores/lists'
 import { useSettingsStore } from 'src/stores/settings'
 import DrawerItem from 'components/DrawerItem.vue'
 import NotificationCenter from 'components/NotificationCenter.vue'
-import UserMenu from 'components/UserMenu.vue'
+import AccountButton from 'components/AccountButton.vue'
 import { providePartyConnection } from 'src/composables/usePartyWebSocket'
 import PartyButton from 'components/PartyButton.vue'
 import RemoteControlButton from 'components/RemoteControlButton.vue'
@@ -319,7 +304,7 @@ import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { provideLayoutToolbar } from 'src/composables/useLayoutEditor'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
-import { activeMobileTab, HISTORY_PATH } from 'src/composables/mobileNav'
+import { activeMobileTab } from 'src/composables/mobileNav'
 import { useHeaderSearch } from 'src/composables/useHeaderSearch'
 
 import { useCouchDrawer, useCouchMode } from 'src/composables/useCouchMode'
@@ -829,12 +814,6 @@ onUnmounted(() => {
   max-height: 70vh;
   overflow-y: auto;
   border-radius: 16px 16px 0 0;
-
-  &__history {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 </style>

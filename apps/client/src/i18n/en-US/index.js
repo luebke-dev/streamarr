@@ -1589,6 +1589,13 @@ export default {
 
   // Settings
   settings: {
+    profilePhoto: 'Profile picture',
+    profilePhotoHint: 'JPG, PNG or WebP up to 10 MB',
+    selectPhoto: 'Choose picture',
+    replacePhoto: 'Change picture',
+    removePhoto: 'Remove',
+    invalidPhoto: 'Choose a valid JPG, PNG or WebP image up to 10 MB.',
+    connections: 'Community',
     updates: 'Desktop updates',
     homeHint: 'Choose the rows on your home screen and use the arrows to reorder them.',
     noHomeRows: 'No rows have been set up for your home screen yet.',

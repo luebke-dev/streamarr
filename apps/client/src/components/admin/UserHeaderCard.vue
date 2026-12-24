@@ -2,14 +2,7 @@
   <q-card flat bordered>
     <q-card-section>
       <div class="row items-center q-gutter-md">
-        <q-avatar size="80px" color="primary" text-color="white">
-          <img
-            v-if="user.picture"
-            :src="user.picture"
-            :alt="`${user.first_name} ${user.last_name}`"
-          />
-          <span v-else class="text-h4">{{ userInitials }}</span>
-        </q-avatar>
+        <UserAvatar :user="user" size="80px" />
         <div class="col">
           <div class="text-h5">{{ user.first_name }} {{ user.last_name }}</div>
           <div class="text-subtitle1 text-grey">{{ user.email }}</div>
@@ -47,10 +40,10 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import UserAvatar from 'src/components/UserAvatar.vue'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps({
+defineProps({
   user: {
     type: Object,
     required: true,
@@ -60,10 +53,4 @@ const props = defineProps({
 defineEmits(['edit'])
 
 const { t } = useI18n()
-
-const userInitials = computed(() => {
-  const first = props.user.first_name?.[0] || ''
-  const last = props.user.last_name?.[0] || ''
-  return (first + last).toUpperCase() || '?'
-})
 </script>

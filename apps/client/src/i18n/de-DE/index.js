@@ -1613,6 +1613,13 @@ export default {
 
   // Settings
   settings: {
+    profilePhoto: 'Profilbild',
+    profilePhotoHint: 'JPG, PNG oder WebP bis 10 MB',
+    selectPhoto: 'Bild wählen',
+    replacePhoto: 'Bild ändern',
+    removePhoto: 'Entfernen',
+    invalidPhoto: 'Bitte wähle ein gültiges JPG-, PNG- oder WebP-Bild bis 10 MB.',
+    connections: 'Community',
     updates: 'Desktop-Updates',
     homeHint: 'Wähle die Reihen für deine Startseite und ändere ihre Reihenfolge mit den Pfeilen.',
     noHomeRows: 'Für deine Startseite sind noch keine Reihen eingerichtet.',

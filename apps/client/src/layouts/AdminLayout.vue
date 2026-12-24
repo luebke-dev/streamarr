@@ -30,7 +30,7 @@
         />
 
         <CouchModeButton />
-        <UserMenu />
+        <AccountButton />
       </q-toolbar>
     </q-header>
 
@@ -127,7 +127,7 @@ import { useCouchDrawer } from 'src/composables/useCouchMode'
 import CouchModeButton from 'components/CouchModeButton.vue'
 import { useI18n } from 'vue-i18n'
 import DrawerItem from 'components/DrawerItem.vue'
-import UserMenu from 'components/UserMenu.vue'
+import AccountButton from 'components/AccountButton.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import { useSettingsStore } from 'src/stores/settings'

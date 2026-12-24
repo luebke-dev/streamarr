@@ -4,11 +4,14 @@ description: Adjust your Streamarr profile, preferred languages, playback defaul
 
 # Your settings
 
-Open the account menu and choose **Settings**, or go to `/settings`. The settings for the whole server are in [Administration](../administration/overview.md).
+Select your initials or profile picture in the toolbar to open **Settings**. You can also go to `/settings`. The settings for the whole server are in [Administration](../administration/overview.md).
+
+Under **My account**, choose [Viewing History](history.md) to return to a previous session. You can also open your membership and administration from here if your account has access. Friends and invitations appear when your server enables them. Scroll to the bottom of the settings menu to log out.
 
 ## Profile and security
 
 - **Profile** shows your name, email, optional username, account status and user ID. Select **Update Profile** to save changes.
+- To set a **Profile picture**, select **Choose picture** and pick a JPG, PNG or WebP up to 10 MB. Check the square crop and select **Update Profile**. Only a thumbnail is sent to the server. Friends and administrators can see it next to your name. To return to your initials, choose **Remove** and save again.
 - **Security** includes password controls for local accounts. For single sign-on, manage the password with the identity provider.
 - **My Devices** lets you [approve a login](account.md#sign-in-with-a-qr-code), review active devices and remove access.
 

@@ -209,6 +209,9 @@ async def update_user(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
+    if "avatar" in user_update.model_fields_set and user_guid != current_user.guid:
+        raise HTTPException(403, "Only the account owner can change a profile picture")
+
     # Only superusers may change privileged flags; strip them otherwise so a
     # user cannot escalate their own account via a self-update.
     if not current_user.is_superuser:

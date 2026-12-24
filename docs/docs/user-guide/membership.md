@@ -8,7 +8,7 @@ Some servers offer plans or vouchers for access to media and features. Your serv
 
 ## Opening the Membership page
 
-Open the user menu (your avatar in the toolbar) and select **Membership**, or navigate to `/membership` directly. The page is titled *"Manage your subscription and billing information"* and contains everything below on a single screen.
+Select your initials or profile picture in the toolbar and choose **Membership**, or navigate to `/membership` directly. The page is titled *"Manage your subscription and billing information"* and contains everything below on a single screen.
 
 ## Current plan
 

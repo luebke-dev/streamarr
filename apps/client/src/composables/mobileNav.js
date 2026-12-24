@@ -10,7 +10,6 @@
 
 /** Routes that are libraries; they share one tab. */
 export const LIBRARY_PATHS = ['/movies', '/shows', '/games', '/music', '/books']
-export const HISTORY_PATH = '/history'
 
 /**
  * @param {object} state
@@ -27,7 +26,7 @@ export function activeMobileTab({ path, searchOpen = false, sheetOpen = false })
 
   if (path === '/') return 'home'
   if (path === '/search') return 'search'
-  if (path === HISTORY_PATH || LIBRARY_PATHS.includes(path)) return 'library'
+  if (LIBRARY_PATHS.includes(path)) return 'library'
 
   return null
 }

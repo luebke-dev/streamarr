@@ -18,6 +18,7 @@ from streamarr.core.config import get_app_url, settings
 from streamarr.infrastructure.messaging.email import email_service
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.avatar import PICTURE_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -751,7 +752,11 @@ class AuthService:
         """Refresh profile claims without changing the owner of the account."""
         if not user.is_active:
             raise ValueError("user_inactive")
-        for field in ("first_name", "last_name", "preferred_username", "picture", "locale", "groups"):
+        # A local upload or explicit choice of initials takes priority on every login.
+        if user.picture != "" and not (user.picture or "").startswith(PICTURE_PREFIX):
+            if user_data.get("picture") is not None:
+                user.picture = user_data["picture"]
+        for field in ("first_name", "last_name", "preferred_username", "locale", "groups"):
             if user_data.get(field) is not None:
                 setattr(user, field, user_data[field])
         if user_data.get("email_verified") is True and user_data.get("email"):

@@ -4,6 +4,7 @@ User Service
 Handles all user-related business logic and database operations.
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.user import UserCreate, UserUpdate
+from streamarr.modules.users.services.avatar import encode_avatar
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,14 @@ class UserService:
     ) -> User:
         """Apply partial updates to an existing user model and persist."""
         update_data = user_update.model_dump(exclude_unset=True)
+        if "avatar" in update_data:
+            avatar = update_data.pop("avatar")
+            # An empty string records an explicit choice of initials for an
+            # OIDC account, distinct from a missing provider picture.
+            if avatar is None:
+                update_data["picture"] = "" if user.oidc_sub else None
+            else:
+                update_data["picture"] = await asyncio.to_thread(encode_avatar, avatar)
         for flag in ("is_active", "is_superuser"):
             if flag in update_data and update_data[flag] is None:
                 raise HTTPException(422, "Account flags must be booleans")

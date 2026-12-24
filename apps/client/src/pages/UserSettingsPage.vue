@@ -4,10 +4,7 @@
       <aside class="account-menu">
         <h1>{{ t('settings.title') }}</h1>
         <div class="identity">
-          <q-avatar size="44px">
-            <img v-if="account.picture" :src="account.picture" alt="" />
-            <span v-else>{{ initials }}</span>
-          </q-avatar>
+          <UserAvatar :user="account" size="48px" />
           <div class="identity-copy">
             <strong class="ellipsis">{{ displayName }}</strong>
             <span class="ellipsis">{{ account.email }}</span>
@@ -19,16 +16,24 @@
             <router-link
               v-for="item in group.items"
               :key="item.key"
-              :to="{ path: route.path, query: { ...route.query, section: item.key } }"
+              :to="item.to ?? { path: route.path, query: { ...route.query, section: item.key } }"
               :class="{ chosen: active === item.key }"
               :aria-current="active === item.key ? 'page' : null"
             >
               <q-icon :name="item.icon" size="21px" />
-              <span>{{ t('settings.' + item.key) }}</span>
+              <span>{{ t(item.label ?? 'settings.' + item.key) }}</span>
               <q-icon name="mdi-chevron-right" size="18px" />
             </router-link>
           </div>
         </nav>
+        <q-btn
+          no-caps
+          flat
+          class="account-signout full-width"
+          icon="mdi-logout"
+          :label="t('userMenu.logout')"
+          @click="confirmLogout"
+        />
       </aside>
 
       <section class="account-content" :aria-label="t('settings.' + active)">
@@ -67,6 +72,12 @@
               <q-card-section>
                 <h3 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h3>
                 <q-form @submit="updateProfile" class="profile-form">
+                  <AvatarField
+                    v-model="photoChange"
+                    :user="account"
+                    :disabled="updating"
+                    @reading="readingPhoto = $event"
+                  />
                   <div class="row q-col-gutter-md">
                     <div class="col-12 col-sm-6">
                       <q-input
@@ -125,7 +136,7 @@
                       color="primary"
                       :label="$t('settings.updateProfile')"
                       :loading="updating"
-                      :disable="updating || !hasProfileChanges"
+                      :disable="updating || readingPhoto || !hasProfileChanges"
                       no-caps
                       unelevated
                     />
@@ -135,7 +146,7 @@
                       :label="$t('common.reset')"
                       color="grey-4"
                       @click="resetProfileForm"
-                      :disable="updating || !hasProfileChanges"
+                      :disable="updating || readingPhoto || !hasProfileChanges"
                     />
                   </div>
                 </q-form>
@@ -476,7 +487,7 @@
 </template>
 
 <script setup>
-import { ageLimitLabel, getDisplayName, nameInitials } from 'src/utils/userDisplay'
+import { ageLimitLabel, getDisplayName } from 'src/utils/userDisplay'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
@@ -492,6 +503,8 @@ import { isServerAddress } from 'src/utils/serverAddress'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
 import { isDesktopApp, reloadDesktopWindow } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
+import AvatarField from 'src/components/user-settings/AvatarField.vue'
+import UserAvatar from 'src/components/UserAvatar.vue'
 import FormBanner from 'src/components/FormBanner.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
 import DesktopUpdatesSection from 'src/components/user-settings/DesktopUpdatesSection.vue'
@@ -520,29 +533,79 @@ const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
 const router = useRouter()
-const groups = [
-  {
-    label: 'myAccount',
-    items: [
-      { key: 'profile', icon: 'mdi-account-outline' },
-      { key: 'security', icon: 'mdi-shield-lock-outline' },
-      { key: 'devices', icon: 'mdi-devices' },
-      ...(isDesktop ? [{ key: 'connection', icon: 'mdi-server-network' }] : []),
-    ],
-  },
-  {
-    label: 'preferences',
-    items: [
-      { key: 'home', icon: 'mdi-home-outline' },
-      { key: 'language', icon: 'mdi-translate' },
-      { key: 'playback', icon: 'mdi-play-circle-outline' },
-      { key: 'gaming', icon: 'mdi-controller' },
-      ...(isDesktop ? [{ key: 'updates', icon: 'mdi-update' }] : []),
-    ],
-  },
-]
+const groups = computed(() =>
+  [
+    {
+      label: 'myAccount',
+      items: [
+        { key: 'profile', icon: 'mdi-account-outline' },
+        { key: 'history', icon: 'mdi-history', to: '/history', label: 'viewingHistory.title' },
+        { key: 'security', icon: 'mdi-shield-lock-outline' },
+        { key: 'devices', icon: 'mdi-devices' },
+        ...(settingsStore.isSubscriptionsEnabled
+          ? [
+              {
+                key: 'membership',
+                icon: 'mdi-wallet-membership',
+                to: '/membership',
+                label: 'userMenu.membership',
+              },
+            ]
+          : []),
+        ...(authStore.isAdmin
+          ? [
+              {
+                key: 'administration',
+                icon: 'mdi-cogs',
+                to: '/admin',
+                label: 'userMenu.administration',
+              },
+            ]
+          : []),
+        ...(isDesktop ? [{ key: 'connection', icon: 'mdi-server-network' }] : []),
+      ],
+    },
+    {
+      label: 'connections',
+      items: [
+        ...(settingsStore.isFriendsEnabled
+          ? [
+              {
+                key: 'friends',
+                icon: 'mdi-account-group-outline',
+                to: '/friends',
+                label: 'userMenu.friends',
+              },
+            ]
+          : []),
+        ...(settingsStore.isInvitesEnabled
+          ? [
+              {
+                key: 'invitations',
+                icon: 'mdi-account-plus-outline',
+                to: '/invite-a-friend',
+                label: 'userMenu.inviteFriends',
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      label: 'preferences',
+      items: [
+        { key: 'home', icon: 'mdi-home-outline' },
+        { key: 'language', icon: 'mdi-translate' },
+        { key: 'playback', icon: 'mdi-play-circle-outline' },
+        { key: 'gaming', icon: 'mdi-controller' },
+        ...(isDesktop ? [{ key: 'updates', icon: 'mdi-update' }] : []),
+      ],
+    },
+  ].filter((group) => group.items.length),
+)
 const selected = computed(() =>
-  groups.some((group) => group.items.some((item) => item.key === route.query.section)),
+  groups.value.some((group) =>
+    group.items.some((item) => !item.to && item.key === route.query.section),
+  ),
 )
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
 const sectionHints = {
@@ -558,10 +621,11 @@ const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore
 const displayName = computed(() =>
   getDisplayName(account.value, account.value.username || t('settings.profile')),
 )
-const initials = computed(() => nameInitials(displayName.value))
 const updating = ref(false)
 const updatingLanguages = ref(false)
 const originalProfileData = ref({})
+const photoChange = ref(undefined)
+const readingPhoto = ref(false)
 
 // Password change state
 const changingPassword = ref(false)
@@ -603,6 +667,7 @@ const isOIDCUser = computed(() => {
 
 const hasProfileChanges = computed(() => {
   return (
+    photoChange.value !== undefined ||
     profileForm.value.first_name !== originalProfileData.value.first_name ||
     profileForm.value.last_name !== originalProfileData.value.last_name ||
     profileForm.value.email !== originalProfileData.value.email ||
@@ -665,6 +730,8 @@ async function loadUserInfo() {
   try {
     const data = await getCurrentUser()
     userInfo.value = data
+    photoChange.value = undefined
+    if (authStore.user?.guid === data.guid) authStore.user.picture = data.picture
 
     // Initialize profile form
     profileForm.value = {
@@ -693,13 +760,19 @@ async function loadUserInfo() {
 }
 
 async function updateProfile() {
+  if (updating.value || readingPhoto.value || !hasProfileChanges.value) return
   updating.value = true
 
   try {
-    const data = await updateUser(userInfo.value.guid, profileForm.value)
+    const owner = userInfo.value.guid
+    const payload = { ...profileForm.value }
+    if (photoChange.value !== undefined) payload.avatar = photoChange.value
+    const data = await updateUser(owner, payload)
+    if (authStore.user?.guid !== owner) return
     const awaitingEmail = data.email.toLowerCase() !== profileForm.value.email.toLowerCase()
     profileForm.value.email = data.email
-    userInfo.value = { ...userInfo.value, ...profileForm.value }
+    userInfo.value = { ...userInfo.value, ...profileForm.value, picture: data.picture }
+    photoChange.value = undefined
     authStore.user = userInfo.value
     Notify.create({
       type: 'positive',
@@ -715,14 +788,31 @@ async function updateProfile() {
           : 'settings.profileUpdateError',
       ),
     })
-    logger.error('Failed to update profile:', error)
+    logger.error('Failed to update profile:', error.response?.status)
   } finally {
     updating.value = false
   }
 }
 
 function resetProfileForm() {
+  photoChange.value = undefined
   profileForm.value = { ...originalProfileData.value }
+}
+
+function confirmLogout() {
+  Dialog.create({
+    title: t('userMenu.logoutConfirmTitle'),
+    message: t('userMenu.logoutConfirmMessage'),
+    cancel: true,
+    persistent: true,
+  }).onOk(async () => {
+    try {
+      await authStore.logout()
+      await router.replace('/auth/login')
+    } catch (error) {
+      logger.error('Logout error:', error)
+    }
+  })
 }
 
 // Device management — delegated to DevicesSection component
@@ -795,6 +885,11 @@ async function saveDesktopServerUrl() {
 .account-menu {
   position: sticky;
   top: 88px;
+  max-height: calc(100dvh - 116px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 2px 6px 6px 2px;
   min-width: 0;
   h1 {
     margin: 0 0 22px;
@@ -812,11 +907,13 @@ async function saveDesktopServerUrl() {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: #101113;
-  .q-avatar {
-    background: #182c45;
-    color: var(--accent);
-    font-weight: 600;
-  }
+}
+.account-signout {
+  min-height: 46px;
+  margin-top: 20px;
+  color: #ffaaa7;
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
 .identity-copy {
   min-width: 0;
@@ -1003,6 +1100,9 @@ async function saveDesktopServerUrl() {
 @media (max-height: 680px) {
   .account-menu {
     position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
   }
 }
 @media (max-width: 820px) {
@@ -1011,6 +1111,9 @@ async function saveDesktopServerUrl() {
   }
   .account-menu {
     position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
   }
   .account-menu h1 {
     font-size: 24px;

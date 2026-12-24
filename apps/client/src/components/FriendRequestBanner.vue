@@ -6,14 +6,7 @@
       class="bg-primary text-white friend-request-banner"
     >
       <template v-slot:avatar>
-        <q-avatar color="white" text-color="primary" size="md">
-          <img
-            v-if="req.requester.picture"
-            :src="req.requester.picture"
-            :alt="getDisplayName(req.requester)"
-          />
-          <span v-else class="text-caption text-weight-bold">{{ getInitials(req.requester) }}</span>
-        </q-avatar>
+        <UserAvatar :user="req.requester" size="38px" />
       </template>
 
       <div class="banner-content">
@@ -44,7 +37,8 @@
 </template>
 
 <script setup>
-import { getDisplayName, getInitials } from 'src/utils/userDisplay'
+import UserAvatar from 'src/components/UserAvatar.vue'
+import { getDisplayName } from 'src/utils/userDisplay'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
