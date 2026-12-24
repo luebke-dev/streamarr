@@ -144,7 +144,10 @@ impl DisplayMeter {
     }
     pub(super) fn publish(&mut self, elapsed: f64, decoded: u64, rates: &mut LiveStats) {
         rates.render_fps = self.count as f64 / elapsed;
-        rates.render_ms = (self.count > 0).then(|| self.cost / self.count as f64);
+        rates.render_ms = match self.count {
+            0 => None,
+            count => Some(self.cost / count as f64),
+        };
         self.intervals.sort_unstable_by(f64::total_cmp);
         rates.frame_p95 = self
             .intervals

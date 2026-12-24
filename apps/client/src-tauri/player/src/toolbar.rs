@@ -500,6 +500,19 @@ impl LiveStats {
     }
 }
 
+/// Color conversion actually used on the game surface.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum GameColor {
+    #[serde(rename = "SDR")]
+    Sdr,
+    #[serde(rename = "10-bit SDR")]
+    Sdr10,
+    #[serde(rename = "HDR10 PQ → SDR")]
+    Pq,
+    #[serde(rename = "HLG → SDR")]
+    Hlg,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -874,17 +887,4 @@ mod tests {
         assert!(later > early);
         assert!(later >= Duration::from_secs(30));
     }
-}
-
-/// Color conversion actually used on the game surface.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum GameColor {
-    #[serde(rename = "SDR")]
-    Sdr,
-    #[serde(rename = "10-bit SDR")]
-    Sdr10,
-    #[serde(rename = "HDR10 PQ → SDR")]
-    Pq,
-    #[serde(rename = "HLG → SDR")]
-    Hlg,
 }
