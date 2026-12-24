@@ -39,15 +39,13 @@ MEDIA_TYPE_MAP = {
 
 
 def upgrade() -> None:
-    # Add new enum values to list_type
-    # PostgreSQL requires explicit ALTER TYPE for enums
-    op.execute("ALTER TYPE listtype ADD VALUE IF NOT EXISTS 'FAVORITES'")
-    op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'MUSIC'")
-    op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'BOOK'")
-    op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'AUDIOBOOK'")
-
-    # Commit the enum changes before using them
-    op.execute("COMMIT")
+    # New enum labels must be committed before their first use. A raw COMMIT
+    # desynchronizes asyncpg and Alembic for the remaining revisions.
+    with op.get_context().autocommit_block():
+        op.execute("ALTER TYPE listtype ADD VALUE IF NOT EXISTS 'FAVORITES'")
+        op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'MUSIC'")
+        op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'BOOK'")
+        op.execute("ALTER TYPE listitemtype ADD VALUE IF NOT EXISTS 'AUDIOBOOK'")
 
     conn = op.get_bind()
 
@@ -86,7 +84,7 @@ def upgrade() -> None:
         ).fetchall()
 
         item_count = 0
-        for fav_guid, media_guid, fav_created, media_type in favorites:
+        for _fav_guid, media_guid, fav_created, media_type in favorites:
             item_type = MEDIA_TYPE_MAP.get(media_type, "movie")
             item_guid = uuid.uuid4()
 
