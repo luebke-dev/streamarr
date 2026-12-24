@@ -7,7 +7,7 @@ import {
   pollLocalPairing,
   pairingServer,
 } from 'src/shared/devices/qrPairing'
-import QRCode from 'qrcode'
+import { qrFrame } from './qrFrame'
 import jsQR from 'jsqr'
 import { approveDevicePairing } from 'src/shared/devices/deviceApi'
 import { api } from 'src/shared/api/client'
@@ -36,18 +36,7 @@ afterEach(() => {
 
 it('scans a real QR and exchanges only a padded encrypted envelope through Link', async () => {
   const device = await createPairing()
-  const image = QRCode.create(device.qr).modules
-  const size = (image.size + 8) * 5
-  const pixels = new Uint8ClampedArray(size * size * 4).fill(255)
-  for (let y = 0; y < image.size; y++)
-    for (let x = 0; x < image.size; x++)
-      if (image.get(y, x)) {
-        for (let dy = 0; dy < 5; dy++)
-          for (let dx = 0; dx < 5; dx++) {
-            const offset = 4 * ((20 + y * 5 + dy) * size + 20 + x * 5 + dx)
-            pixels.fill(0, offset, offset + 3)
-          }
-      }
+  const { pixels, size } = qrFrame(device.qr)
   const scanned = jsQR(pixels, size, size)
   const phone = await parsePairing(scanned.data)
   expect(phone.code).toEqual(device.code)
