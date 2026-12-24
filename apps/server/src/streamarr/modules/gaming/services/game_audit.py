@@ -243,8 +243,8 @@ def _bios_file(slug, path):
 
 
 def _platform(row, path, retro, root, bios, report):
-    slug = platform_from_path(str(path)) if retro else "pc"
-    slug = slug or "unknown"
+    # A missing or misconfigured runtime must not turn a console file into a PC game.
+    slug = platform_from_path(str(path)) or ("unknown" if retro else "pc")
     if retro and not retro_core_for(slug) and slug not in STANDALONE_PROFILES:
         report("core", row)
     if requires_bios(slug) and slug not in bios:

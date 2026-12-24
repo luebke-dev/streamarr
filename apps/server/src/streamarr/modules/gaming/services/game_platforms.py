@@ -398,6 +398,22 @@ def is_xbox_manifest(path: str) -> bool:
     return os.path.basename(path).lower() == "appxmanifest.xml"
 
 
+def _folder_platform(parts: list[str]) -> str | None:
+    for folder in reversed(parts):
+        if slug := _ALIAS_TO_SLUG.get(_norm(folder)):
+            return slug
+    return None
+
+
+def _manifest_platform(parts: list[str]) -> str | None:
+    """Only accept a manifest in a title directory immediately below an Xbox root."""
+    xbox = {"xboxone", "xboxseries"}
+    if len(parts) < 2 or _ALIAS_TO_SLUG.get(_norm(parts[-2])) not in xbox:
+        return None
+    slug = _folder_platform(parts)
+    return slug if slug in xbox else None
+
+
 def platform_from_path(path: str | None) -> str | None:
     """Use directory context for shared formats, with a filename tag as fallback."""
     if not path or is_non_game_path(path):
@@ -408,33 +424,20 @@ def platform_from_path(path: str | None) -> str | None:
     ext = suffix.lower()
     if ext in {".exe", ".msi"}:
         return "pc"
+    if is_xbox_manifest(filename):
+        return _manifest_platform(parts)
     candidates = _FILE_PLATFORMS.get(ext)
-    manifest = is_xbox_manifest(filename)
-    if manifest and (
-        len(parts) < 2
-        or _ALIAS_TO_SLUG.get(_norm(parts[-2])) not in {"xboxone", "xboxseries"}
-    ):
+    if not candidates:
         return None
-    if not candidates and not manifest:
-        return None
-    if candidates and len(candidates) == 1 and ext != ".7z":
+    if len(candidates) == 1 and ext != ".7z":
         return next(iter(candidates))
-    # Prefer an exact system directory to words in a title.
-    for folder in reversed(parts):
-        if slug := _ALIAS_TO_SLUG.get(_norm(folder)):
-            if manifest:
-                return slug if slug in ("xboxone", "xboxseries") else None
-            if ext in {".7z", ".zip"} and is_retro_platform(slug):
-                return slug
-            if slug == "pc" or (candidates and slug in candidates):
-                return slug
-            return None
-    if manifest:
-        return None
+    if slug := _folder_platform(parts):
+        archive = ext in {".7z", ".zip"} and is_retro_platform(slug)
+        return slug if archive or slug == "pc" or slug in candidates else None
     if ext == ".iso" and stem.lower().endswith(".xiso"):
         return "xbox"
     for part in (*reversed(parts), stem):
-        if (slug := normalize_platform(part)) and candidates and slug in candidates:
+        if (slug := normalize_platform(part)) and slug in candidates:
             return slug
     return platform_from_extension(path)
 
