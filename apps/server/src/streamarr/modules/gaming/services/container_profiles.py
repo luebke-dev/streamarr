@@ -661,7 +661,7 @@ async def _emulator_config(db, media_item, profile, app_ref, selected_platform):
             if bios_mount:
                 derived_mounts.append(bios_mount)
             if profile.kind == "emulator":
-                derived_env["RETRO_ROM"] = rom_app_ref
+                derived_env["STREAMARR_GAME_FILE"] = rom_app_ref
 
     return app_ref, derived_mounts, derived_env
 

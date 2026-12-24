@@ -2,7 +2,7 @@
 # The image selects one emulator. The API only supplies a read-only game file.
 set -euo pipefail
 
-rom=${RETRO_ROM:?A game path is required}
+rom=${STREAMARR_GAME_FILE:?A game path is required}
 if [[ "$rom" != /rom/* || ! -f "$rom" || -L "$rom" || $(realpath -e -- "$rom") != "$rom" ]]; then
     echo "Expected a mounted game under /rom" >&2
     exit 64

@@ -291,7 +291,7 @@ async def test_standalone_is_an_explicit_local_profile(db_session, slug, file):
     )
     cfg = await cp.resolve_launch_config(db_session, game, slug)
     assert cfg["docker_image"] == f"ghcr.io/luebke-dev/streamarr-{slug}:local"
-    assert cfg["app_env"] == {"RETRO_ROM": "/rom/" + file.split("/")[-1]}
+    assert cfg["app_env"] == {"STREAMARR_GAME_FILE": "/rom/" + file.split("/")[-1]}
     assert cfg["state_scope"] == "game"
     assert len(cfg["app_mounts"]) == 1
     assert _mount_for(cfg, "/rom")["ro"]
