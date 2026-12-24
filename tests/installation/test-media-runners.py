@@ -101,10 +101,17 @@ async def token_for_job(owner, uid, sid):
 
 async def begin_recovery(api, owner, other):
     """Leave a live CPU encode on the disposable secondary before stopping it."""
+    # Fast hosts can finish the short fixture while Compose is shutting down
+    # the test client. Make the first segment available early and keep only
+    # this secondary encode single-threaded. The recovery uses normal settings.
     check(
         await api.put(
             HOSTS + "/" + other["id"],
-            json=policy(other, other["roles"]) | {"video_gpu": "cpu"},
+            json=policy(other, other["roles"])
+            | {
+                "video_gpu": "cpu",
+                "transcoding": {"thread_count": 1, "hls_segment_duration": 2},
+            },
         )
     )
     uid = uuid.uuid4()
@@ -138,6 +145,8 @@ async def verify_recovery(api, owner):
     # would mask a missing startup hook or an incorrect queue configuration.
     for _ in range(240):
         session = await sessions.get_session(RECOVERY)
+        if session and session.runner_id != "default" and session.status == "completed":
+            raise AssertionError("Fixture finished before the secondary was interrupted")
         if session and session.runner_id == "default":
             state = await job_request(session.container_id)
             if state["status"] in ("failed", "completed"):
