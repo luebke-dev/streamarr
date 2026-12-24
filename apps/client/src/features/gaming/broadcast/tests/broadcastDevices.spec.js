@@ -116,3 +116,19 @@ it.each(['retry', 'stop', 'denied'])(
     }
   },
 )
+
+it('stops the late camera track on entering picture in picture without requesting a broadcast', async () => {
+  const pending = Promise.withResolvers()
+  const capture = vi.fn(() => pending.promise)
+  const notify = vi.fn()
+  const devices = setup(capture, notify)
+  const opening = devices.toggleDevice('facecam')
+  window.dispatchEvent(new Event('streamarr-stop-capture'))
+  const stop = vi.fn()
+  pending.resolve({ getTracks: () => [{ stop }] })
+  await opening
+  expect(devices.states.facecam).toBe('off')
+  expect(stop).toHaveBeenCalledOnce()
+  expect(notify).not.toHaveBeenCalled()
+  expect(twitchCommand).not.toHaveBeenCalled()
+})

@@ -55,6 +55,7 @@
   </q-expansion-item>
 </template>
 <script setup>
+import { useMediaCapture, stopCapture } from 'src/platform/mediaCapture'
 import { onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -103,7 +104,7 @@ function stop() {
   generation++
   clearTimeout(timer)
   cancelAnimationFrame(frame)
-  stream?.getTracks().forEach((track) => track.stop())
+  stopCapture(stream)
   if (video.value) video.value.srcObject = null
   void audio?.close()
   stream = audio = null
@@ -123,9 +124,9 @@ async function test(kind) {
   active.value = kind
   error.value = ''
   try {
-    const local = await navigator.mediaDevices.getUserMedia(broadcastConstraints(kind))
+    const local = await capture(broadcastConstraints(kind))
     if (generation !== id) {
-      local.getTracks().forEach((t) => t.stop())
+      stopCapture(local)
       return
     }
     stream = local
@@ -166,14 +167,7 @@ async function test(kind) {
       ')'
   }
 }
-function hidden() {
-  if (document.hidden) stop()
-}
-document.addEventListener('visibilitychange', hidden)
+const capture = useMediaCapture(stop)
 navigator.mediaDevices?.addEventListener?.('devicechange', refresh)
-onBeforeUnmount(() => {
-  stop()
-  document.removeEventListener('visibilitychange', hidden)
-  navigator.mediaDevices?.removeEventListener?.('devicechange', refresh)
-})
+onBeforeUnmount(() => navigator.mediaDevices?.removeEventListener?.('devicechange', refresh))
 </script>

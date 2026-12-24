@@ -49,7 +49,8 @@
   </q-dialog>
 </template>
 <script setup>
-import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { useMediaCapture, stopCapture } from 'src/platform/mediaCapture'
+import { ref, shallowRef } from 'vue'
 import { approveDevicePairing } from 'src/shared/devices/deviceApi'
 import { getServerUrl } from 'src/platform/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/shared/devices/qrPairing'
@@ -68,7 +69,7 @@ const open = ref(false),
 let camera, timer, ctrl
 function release() {
   clearTimeout(timer)
-  camera?.getTracks().forEach((track) => track.stop())
+  stopCapture(camera)
   camera = null
   if (video.value) video.value.srcObject = null
 }
@@ -80,7 +81,10 @@ function stop() {
   message.value = ''
   busy.value = false
 }
-onBeforeUnmount(stop)
+const capture = useMediaCapture(() => {
+  open.value = false
+  stop()
+})
 // Draw on the decoded frame itself so a tilted code stays aligned even when
 // the preview is letterboxed or the camera moves during validation.
 function outline(ctx, location, valid) {
@@ -109,12 +113,12 @@ async function scan() {
   try {
     const { default: decode } = await import('jsqr')
     if (signal.aborted) return
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await capture({
       video: { facingMode: { ideal: 'environment' } },
       audio: false,
     })
     if (signal.aborted) {
-      stream.getTracks().forEach((t) => t.stop())
+      stopCapture(stream)
       return
     }
     camera = stream

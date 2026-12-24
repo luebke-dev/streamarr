@@ -1,5 +1,6 @@
+import { useMediaCapture, stopCapture } from 'src/platform/mediaCapture'
 import { broadcastConstraints, playFacecam } from 'src/features/gaming/broadcast/broadcastInputs'
-import { onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 import { twitchCommand } from 'src/features/gaming/sessions/coordinatorService'
 
 export function useBroadcastDevices(session, enabled, notify, removeBackground) {
@@ -16,7 +17,7 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
     clearInterval(d.renew)
     clearInterval(d.frames)
     clearTimeout(d.timer)
-    d.stream?.getTracks().forEach((track) => track.stop())
+    stopCapture(d.stream)
     if (d.video) d.video.srcObject = null
     d.socket?.close()
     void d.context?.close()
@@ -25,19 +26,8 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
     stop('facecam')
     stop('mic')
   }
-  function hidden() {
-    if (document.hidden) stopAll()
-  }
+  const capture = useMediaCapture(stopAll)
   watch([session, enabled], stopAll, { flush: 'sync' })
-  document.addEventListener('visibilitychange', hidden)
-  window.addEventListener('pagehide', stopAll)
-  window.addEventListener('streamarr-stop-capture', stopAll)
-  onBeforeUnmount(() => {
-    stopAll()
-    document.removeEventListener('visibilitychange', hidden)
-    window.removeEventListener('pagehide', stopAll)
-    window.removeEventListener('streamarr-stop-capture', stopAll)
-  })
   async function toggleDevice(kind) {
     if (devices.has(kind)) return stop(kind)
     if (!enabled() || document.hidden) return
@@ -63,9 +53,9 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
         await d.context.audioWorklet.addModule('/broadcast-mic.js')
         if (!current()) return
       }
-      const stream = await navigator.mediaDevices.getUserMedia(broadcastConstraints(kind))
+      const stream = await capture(broadcastConstraints(kind))
       if (!current()) {
-        stream.getTracks().forEach((t) => t.stop())
+        stopCapture(stream)
         return
       }
       d.stream = stream

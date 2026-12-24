@@ -134,3 +134,18 @@ it('releases a camera opened after leaving the scanner', async () => {
   await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
   expect(router.push).not.toHaveBeenCalled()
 })
+
+it.each(['pagehide', 'streamarr-stop-capture'])(
+  'stops scanning on %s before the next video frame',
+  async (event) => {
+    const pending = Promise.withResolvers()
+    camera.mockReturnValueOnce(pending.promise)
+    await scan(invite)
+    window.dispatchEvent(new Event(event))
+    pending.resolve(stream)
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(page.find('video').exists()).toBe(false)
+    expect(router.push).not.toHaveBeenCalled()
+  },
+)
