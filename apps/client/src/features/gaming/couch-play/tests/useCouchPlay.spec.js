@@ -228,7 +228,7 @@ describe('Couch controllers', () => {
     pads = pads.slice(1)
     paint()
     expect(calls).toHaveBeenCalledWith(0, null)
-    expect(calls).toHaveBeenCalledWith(1, readGamepad(pads[0]), 'Gamepad')
+    expect(calls).toHaveBeenCalledWith(1, readGamepad(pads[0]), pads[0])
     window.dispatchEvent(new Event('blur'))
     expect(calls).toHaveBeenCalledWith(1, null)
     stop()
@@ -285,6 +285,37 @@ describe('Couch controllers', () => {
     expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
     scope.stop()
+  })
+  it('routes a newly connected gamepad on its first press and consumes the assignment', async () => {
+    vi.stubGlobal('RTCPeerConnection', class {})
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const screens = [0, 1].map((index) => ({ index, pad: vi.fn() }))
+    const controls = useCouchControls(screens, () => [], null, vi.fn(), ref([]))
+    await controls.start()
+    try {
+      controls.select(1)
+      const pad = {
+        index: 5,
+        id: 'USB',
+        connected: true,
+        mapping: 'standard',
+        axes: [],
+        buttons: [{ pressed: true }],
+      }
+      const change = () =>
+        window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad }))
+      change()
+      expect(controls.routing.value).toEqual([1, 0])
+      expect(screens[1].pad).toHaveBeenLastCalledWith(null)
+      pad.buttons[0].pressed = false
+      change()
+      pad.buttons[0].pressed = true
+      change()
+      expect(screens[1].pad).toHaveBeenLastCalledWith(readGamepad(pad))
+    } finally {
+      await controls.stop()
+    }
   })
   it('routes native Android pads and consumes the button used to change seats', async () => {
     api.android.mockReturnValue(true)

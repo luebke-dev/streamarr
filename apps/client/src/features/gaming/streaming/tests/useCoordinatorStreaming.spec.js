@@ -204,6 +204,62 @@ describe('useCoordinatorStreaming gamepad', () => {
     return { messages, pad, wrapper, tick, channel, stream, socket, peer }
   }
 
+  it('persists four physical seats across a channel change without sending P2 input to P1', async () => {
+    const pads = [0, 1, 2, 3].map((i) => ({ ...makePad({ buttons: { [i]: true } }), index: 3 + i }))
+    const { peer, stream, wrapper, tick } = await connect(pads[0], { controllers: 4 })
+    navigator.getGamepads.mockReturnValue(pads)
+    tick()
+    const messages = []
+    const channel = {
+      label: 'input',
+      readyState: 'open',
+      send: (raw) => messages.push(JSON.parse(raw)),
+    }
+    peer.ondatachannel({ channel })
+    channel.onopen()
+    expect(messages.filter((m) => m.pressed)).toEqual([
+      { type: 'gamepadbutton', index: 0, pressed: true },
+      ...[1, 2, 3].map((player) => ({
+        type: 'gamepadbutton',
+        index: player,
+        player,
+        pressed: true,
+      })),
+    ])
+    messages.length = 0
+    navigator.getGamepads.mockReturnValue(pads.slice(1).reverse())
+    tick()
+    expect(messages).toEqual([{ type: 'gamepadbutton', index: 0, pressed: false }])
+    expect(stream.controllerConnected.value).toBe(false)
+    messages.length = 0
+    pads[1].buttons[1] = { pressed: false, value: 0 }
+    tick()
+    expect(messages).toEqual([{ type: 'gamepadbutton', index: 1, player: 1, pressed: false }])
+    wrapper.unmount()
+  })
+
+  it('does not forward held player-two buttons after closing the menu', async () => {
+    const { messages, stream, wrapper, tick } = await connect(makePad(), { controllers: 2 })
+    const other = { ...makePad({ buttons: { 2: true } }), index: 6 }
+    navigator.getGamepads.mockReturnValue([makePad(), other])
+    tick()
+    stream.capturePad(true)
+    expect(messages).toContainEqual({ type: 'gamepadbutton', player: 1, index: 2, pressed: false })
+    messages.length = 0
+    tick()
+    stream.capturePad(false)
+    tick()
+    expect(messages.some((m) => m.pressed)).toBe(false)
+    other.buttons[2] = { pressed: false, value: 0 }
+    tick()
+    other.buttons[2] = { pressed: true, value: 1 }
+    tick()
+    expect(messages.filter((m) => m.pressed)).toEqual([
+      { type: 'gamepadbutton', player: 1, index: 2, pressed: true },
+    ])
+    wrapper.unmount()
+  })
+
   it('releases the original native key and mapped mouse button when unbinding', () => {
     const nativeInput = vi.fn()
     let swapMouse = true

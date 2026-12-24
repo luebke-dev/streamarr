@@ -1,26 +1,13 @@
 import { adaptVideo, scales } from 'src/features/gaming/streaming/gameAdaptation'
 import { resolveWebSocketUrl } from 'src/features/gaming/streaming/gameSocket'
 import { ref, onUnmounted, watch } from 'vue'
-import {
-  androidGamePeer,
-  androidRumble,
-  setWebGameReady,
-  listenAndroidPad,
-} from 'src/platform/android/game'
+import { androidGamePeer, setWebGameReady } from 'src/platform/android/game'
 import { logger } from 'src/shared/utils/logger'
 import { isUsingLink, refreshServerRoute } from 'src/shared/api/linkRouting'
 import { gameStartRate, matchGameDisplay } from 'src/features/gaming/sessions/gamePreferences'
 import { gameTransport, counterDelay } from 'src/features/gaming/streaming/gameDiagnostics'
 import { getServerUrl } from 'src/platform/authStorage'
-import {
-  padHeld,
-  sendGamepadChanges,
-  neutral,
-  rawXboxMapping,
-  readGamepad,
-  localGamepads,
-} from 'src/features/gaming/controllers/gamepads'
-import { padReader } from 'src/shared/navigation/tvNavigation'
+import { useStreamGamepads } from '../controllers/useStreamGamepads'
 import { useInterval } from 'src/shared/composables/useInterval'
 
 // An accepted answer cannot be replaced without a new offer. Give a retry
@@ -51,9 +38,37 @@ export function useCoordinatorStreaming({
   const status = ref(nativeInput ? 'streaming' : 'idle') // idle | pending | connected | streaming | error
   const statusText = ref('')
   const streaming = ref(Boolean(nativeInput))
-  // Controller status, surfaced so the UI can show whether a pad is active.
-  const controllerConnected = ref(false)
-  const controllerName = ref('')
+  const {
+    controllerConnected,
+    controllerName,
+    capturePad,
+    navigateMenu,
+    resetControls,
+    suspendGamepad,
+    resumeGamepad,
+    bindGamepads,
+    unbindGamepads,
+    releaseGamepad,
+    resyncGamepads,
+    rumble,
+    stopRumble,
+    touchGamepad,
+    syncGamepad,
+    isSuspended,
+  } = useStreamGamepads({
+    android,
+    controllers,
+    onInputReset,
+    onPadMenu,
+    inputBlocked,
+    streaming,
+    quality,
+    rumbleEnabled,
+    phoneRumble,
+    inputTransport,
+    sendInput,
+    releaseInputs,
+  })
   const stats = ref({
     mbps: '0.0',
     fps: 0,
@@ -545,7 +560,7 @@ export function useCoordinatorStreaming({
         streaming.value = true
         setStatus('streaming', 'Streaming')
         startStats()
-        syncAndroidPad()
+        resyncGamepads()
       } else if (event.type === 'channel') {
         dataChannel = event.open
           ? {
@@ -569,7 +584,7 @@ export function useCoordinatorStreaming({
               },
             }
           : null
-        syncAndroidPad()
+        resyncGamepads()
       } else if (event.type === 'failed') {
         // GamePeer emits this for ICE failure, including before the first frame.
         logger.debug('Coordinator ICE failed', offeredCodec)
@@ -709,7 +724,7 @@ export function useCoordinatorStreaming({
           streaming.value = true
           setStatus('streaming', 'Streaming')
           startStats()
-          syncAndroidPad()
+          resyncGamepads()
           ws?.send(JSON.stringify({ type: 'ready' }))
           retireOutgoing()
         }
@@ -731,8 +746,8 @@ export function useCoordinatorStreaming({
       if (connection !== pc) return
       if (event.channel.label === 'input') {
         dataChannel = event.channel
-        event.channel.onopen = syncAndroidPad
-        syncAndroidPad()
+        event.channel.onopen = resyncGamepads
+        resyncGamepads()
       }
     }
 
@@ -789,7 +804,7 @@ export function useCoordinatorStreaming({
   const heldKeys = new Map()
   const heldButtons = new Map()
   function keyboardMouseBlocked() {
-    return controllerOnly || suspended || document.hidden || inputBlocked()
+    return controllerOnly || isSuspended() || document.hidden || inputBlocked()
   }
   function key(code, pressed, physical = false) {
     if (!code || !streaming.value || (pressed && keyboardMouseBlocked())) return
@@ -845,9 +860,9 @@ export function useCoordinatorStreaming({
     if (!nativeInput && e.ctrlKey && e.key === 'm') return
     const code = physicalKey(e)
     if (!code) return
-    if (nativeInput && suspended && document.hasFocus() && !videoEl?.closest('[inert]'))
+    if (nativeInput && isSuspended() && document.hasFocus() && !videoEl?.closest('[inert]'))
       resumeGamepad()
-    if (suspended) return
+    if (isSuspended()) return
     e.preventDefault()
     e.stopPropagation()
     if (!heldKeys.has(code)) key(code, true, true)
@@ -861,332 +876,6 @@ export function useCoordinatorStreaming({
     key(code, false, true)
   }
 
-  // Coordinator uses W3C positions. Keep the two triggers separate from
-  // the four stick axes even when an Xbox pad exposes Linux joystick order.
-  let gamepadRafId = null
-  let gamepadIndex = null
-  let gamepadTransport = null
-  let suspended = false
-  let rawXbox = false
-  const sentPads = new Map()
-  function syncGamepad(state, player = 0) {
-    const transport = inputTransport()
-    if (!transport) {
-      sentPads.clear()
-      return
-    }
-    if (transport !== gamepadTransport) sentPads.clear()
-    gamepadTransport = transport
-    const previous = sentPads.get(player)
-    const messages = transport.sendPad ? [] : null
-    function send(message) {
-      if (player) message.player = player
-      if (messages) messages.push(JSON.stringify(message))
-      else sendInput(message)
-    }
-    const next = sendGamepadChanges(previous, state, send)
-    if (messages?.length) transport.sendPad(messages, state.eventTime)
-    sentPads.set(player, next)
-  }
-
-  let vibrating = null
-  let phoneTimer
-  let pendingPhone
-
-  // RDR can update both motors several times per frame. Give the phone motor
-  // time to spin up before replacing a pulse, keeping only the latest update.
-  const phoneHold = 55
-  function phoneEffect(amplitude, duration) {
-    const now = performance.now()
-    const previous = vibrating?.phone ? vibrating : null
-    if (previous && now < previous.holdUntil) {
-      pendingPhone = { amplitude, end: now + duration }
-      if (!phoneTimer)
-        phoneTimer = setTimeout(
-          () => {
-            phoneTimer = null
-            const update = pendingPhone
-            pendingPhone = null
-            phoneEffect(update.amplitude, Math.round(update.end - performance.now()))
-          },
-          Math.ceil(previous.holdUntil - now),
-        )
-      return
-    }
-    clearTimeout(phoneTimer)
-    phoneTimer = pendingPhone = null
-    if (!amplitude || duration <= 0) return stopRumble()
-    const time = Math.max(phoneHold, duration)
-    // Avoid restarting sustained effects for duplicate or near-identical samples.
-    if (
-      previous &&
-      Math.abs(previous.amplitude - amplitude) < 10 &&
-      previous.end > now + 250 &&
-      now + time >= previous.end - phoneHold
-    )
-      return
-    vibrating = {
-      phone: true,
-      amplitude,
-      holdUntil: now + phoneHold,
-      end: now + time,
-      reset: () => androidRumble(0, 0, true),
-    }
-    androidRumble(amplitude, time, true)
-  }
-
-  function stopRumble() {
-    clearTimeout(phoneTimer)
-    phoneTimer = pendingPhone = null
-    const actuator = vibrating
-    vibrating = null
-    if (!actuator) return
-    try {
-      actuator.reset?.()?.catch?.(() => {})
-    } catch {
-      // The controller may already have disconnected.
-    }
-  }
-
-  if (android && phoneRumble) {
-    watch(
-      [streaming, phoneRumble, controllerConnected],
-      ([playing, enabled, connected]) => {
-        if (vibrating?.phone && (!playing || !enabled || connected)) stopRumble()
-      },
-      { flush: 'sync' },
-    )
-  }
-  function rumble({ player, low, high, duration }) {
-    const phone = android && !controllerConnected.value && phoneRumble?.value
-    if (
-      !(quality?.value.rumble ?? rumbleEnabled) ||
-      player !== 0 ||
-      !streaming.value ||
-      suspended ||
-      document.hidden ||
-      (!phone && !androidPad && gamepadIndex === null)
-    )
-      return
-    if (![low, high, duration].every(Number.isFinite)) return
-    const gain = (quality?.value.rumbleStrength ?? 100) / 100
-    if (!gain) return stopRumble()
-    const peak = Math.max(0, low, high)
-    const time = Math.min(5000, Math.round(duration))
-    if (phone) {
-      // Boost quieter game effects before applying the user's vibration limit.
-      const level = Math.cbrt(Math.min(1, peak / 65535))
-      return phoneEffect(Math.ceil(255 * gain * level), time)
-    }
-    if (duration <= 0 || !peak) return stopRumble()
-    const strength = (n) => Math.min(1, Math.max(0, (gain * n) / 65535))
-    if (androidPad) {
-      vibrating = { reset: () => androidRumble(0, 0) }
-      return androidRumble(Math.ceil(strength(peak) * 255), time)
-    }
-    try {
-      const actuator = navigator.getGamepads?.()[gamepadIndex]?.vibrationActuator
-      if (!actuator?.playEffect) return
-      vibrating = actuator
-      actuator
-        .playEffect('dual-rumble', {
-          duration: Math.min(duration, 5000),
-          strongMagnitude: strength(low),
-          weakMagnitude: strength(high),
-        })
-        ?.catch?.(() => {})
-    } catch {
-      // Haptics are optional, even on controllers reporting a vibration actuator.
-    }
-  }
-
-  function releaseGamepad() {
-    stopRumble()
-    for (const index of [...sentPads.keys()]) syncGamepad(neutral, index)
-    sentPads.clear()
-    gamepadTransport = null
-  }
-
-  function touchGamepad(state) {
-    if (controllerConnected.value || suspended || !streaming.value || document.hidden) return
-    syncGamepad(state)
-  }
-
-  let androidPad = null
-  let removePadListener
-  let viewTimer
-  function cancelView() {
-    clearTimeout(viewTimer)
-    viewTimer = undefined
-  }
-  const readMenu = padReader()
-  let repeat
-  function resetMenu() {
-    clearTimeout(repeat)
-    readMenu([], 0)
-  }
-  function navigateMenu(state = androidPad) {
-    clearTimeout(repeat)
-    if (!state || !menu || suspended || document.hidden) return
-    const { sticks, buttons } = state
-    const [x, y, rx, ry] = sticks
-    const axes =
-      Math.max(Math.abs(rx), Math.abs(ry)) > Math.max(Math.abs(x), Math.abs(y)) ? [rx, ry] : [x, y]
-    const pad = {
-      index: 0,
-      mapping: 'standard',
-      axes,
-      buttons: buttons.map((pressed) => ({ pressed })),
-    }
-    const actions = readMenu([pad], performance.now())
-    // Native pads send changes only. Use the same hold/repeat timing as couch mode.
-    if (androidPad && (buttons.slice(12).some(Boolean) || axes.some((v) => Math.abs(v) > 0.55)))
-      repeat = setTimeout(navigateMenu, 40)
-    for (const action of actions) {
-      if (!menu) break
-      onPadMenu?.(action)
-    }
-  }
-  let menu = false
-  let waitForRelease = false
-  function capturePad(enabled) {
-    if (menu === enabled) return
-    menu = enabled
-    resetMenu()
-    cancelView()
-    releaseGamepad()
-    waitForRelease = padHeld(androidPad || webPad)
-  }
-  function syncAndroidPad() {
-    if (androidPad && !menu && !waitForRelease && streaming.value && !suspended && !document.hidden)
-      syncGamepad(
-        viewTimer
-          ? { ...androidPad, buttons: androidPad.buttons.map((v, i) => i !== 8 && v) }
-          : androidPad,
-      )
-  }
-  function onAndroidPad(state) {
-    if (state.reset) {
-      onInputReset?.()
-      releaseInputs()
-      releaseGamepad()
-      return
-    }
-    if (state.guide) {
-      if (!suspended && !document.hidden) onPadMenu?.('guide')
-      return
-    }
-    if (state.disconnected) {
-      resetMenu()
-      cancelView()
-      if (androidPad) {
-        androidPad = null
-        waitForRelease = false
-        onGamepadDisconnected()
-      }
-      return
-    }
-    if (!androidPad) onGamepadDisconnected()
-    const before = androidPad || neutral
-    androidPad = state
-    controllerConnected.value = true
-    controllerName.value = state.name
-    if (suspended || document.hidden) return
-    // Android may reserve Guide. Briefly defer only View so View + Menu
-    // opens the overlay without changing the camera or pausing the game.
-    if (state.buttons[8] && state.buttons[9] && !before.buttons[9] && (menu || viewTimer)) {
-      cancelView()
-      onPadMenu?.('guide')
-      return
-    }
-    if (menu) return navigateMenu()
-    if (waitForRelease && padHeld(state)) return
-    waitForRelease = false
-    if (onPadMenu && state.buttons[8] && !before.buttons[8] && !state.buttons[9]) {
-      viewTimer = setTimeout(() => {
-        viewTimer = undefined
-        syncAndroidPad()
-      }, 240)
-    } else if (viewTimer && !state.buttons[8]) {
-      cancelView()
-      if (streaming.value) syncGamepad(before)
-    }
-    syncAndroidPad()
-  }
-  function onGamepadConnected({ gamepad }) {
-    if (androidPad) return
-    if (gamepadIndex !== null) return
-    releaseGamepad()
-    gamepadIndex = gamepad.index
-    controllerConnected.value = true
-    controllerName.value = gamepad.id || ''
-    rawXbox = rawXboxMapping(gamepad)
-    startGamepadPolling()
-  }
-
-  function onGamepadDisconnected(event) {
-    if (androidPad) return
-    if (event?.gamepad && event.gamepad.index !== gamepadIndex) return
-    releaseGamepad()
-    gamepadIndex = null
-    controllerConnected.value = false
-    controllerName.value = ''
-  }
-
-  let webPad = neutral,
-    guideHeld = false
-  function pollGamepad() {
-    gamepadRafId = requestAnimationFrame(pollGamepad)
-    if (androidPad || suspended || document.hidden) return
-    let pads
-    try {
-      pads = Array.from(navigator.getGamepads?.() || []).filter((p) => p?.connected)
-    } catch {
-      onGamepadDisconnected()
-      return
-    }
-    let pad = pads.find((p) => p.index === gamepadIndex)
-    if (!pad) {
-      if (gamepadIndex !== null) onGamepadDisconnected()
-      pad = pads[0]
-      if (!pad) return
-      onGamepadConnected({ gamepad: pad })
-    }
-    if (!streaming.value) return
-    webPad = readGamepad(pad)
-    const guide = !!pad.buttons[rawXbox ? 8 : 16]?.pressed
-    if (guide && !guideHeld) onPadMenu?.('guide')
-    guideHeld = guide
-    if (waitForRelease) {
-      waitForRelease = padHeld(webPad)
-      return
-    }
-    if (menu) navigateMenu(webPad)
-    else syncGamepad(webPad)
-  }
-
-  function startGamepadPolling() {
-    if (nativeInput) return
-    if (gamepadRafId === null && typeof requestAnimationFrame === 'function') {
-      gamepadRafId = requestAnimationFrame(pollGamepad)
-    }
-  }
-
-  function resetControls() {
-    resetMenu()
-    cancelView()
-    releaseInputs()
-    if (androidPad) androidPad = neutral
-    releaseGamepad()
-  }
-  function suspendGamepad() {
-    resetControls()
-    suspended = true
-  }
-  function resumeGamepad() {
-    // Refocusing a window must not return control to the game behind a dialog.
-    suspended = document.hidden || (inputBlocked() && !menu)
-  }
   function visibilityChanged() {
     if (document.hidden) {
       suspendGamepad()
@@ -1209,14 +898,6 @@ export function useCoordinatorStreaming({
       resumeWhenVisible = undefined
       resume?.()
     }
-  }
-
-  function stopGamepadPolling() {
-    if (gamepadRafId !== null) {
-      cancelAnimationFrame(gamepadRafId)
-      gamepadRafId = null
-    }
-    onGamepadDisconnected()
   }
 
   function onMousemove(e) {
@@ -1357,29 +1038,7 @@ export function useCoordinatorStreaming({
     window.addEventListener('blur', suspendGamepad)
     window.addEventListener('focus', resumeGamepad)
     document.addEventListener('visibilitychange', visibilityChanged)
-    if (nativeInput) return // Physical controllers stay with SDL.
-    if (controllers > 1) {
-      removePadListener = localGamepads({
-        count: controllers,
-        listen: android ? listenAndroidPad : null,
-        onGuide: () => onPadMenu?.('guide'),
-        onPad: (index, state, name) => {
-          if (!index) {
-            controllerConnected.value = Boolean(state)
-            controllerName.value = name || ''
-            if (state && menu) return navigateMenu(state)
-          }
-          if (!suspended && streaming.value && !menu) syncGamepad(state || neutral, index)
-        },
-      })
-      return
-    }
-    if (android) removePadListener = listenAndroidPad(onAndroidPad)
-    window.addEventListener('gamepadconnected', onGamepadConnected)
-    window.addEventListener('gamepaddisconnected', onGamepadDisconnected)
-    // A pad connected before the stream started fires no event, so pick it
-    // up on the next frame.
-    startGamepadPolling()
+    if (!nativeInput) bindGamepads() // Physical desktop controllers stay with SDL.
 
     // We deliberately do NOT auto-send a resize on every window / fullscreen
     // change: each server-side resize rebuilds the whole WebRTC pipeline
@@ -1404,13 +1063,7 @@ export function useCoordinatorStreaming({
     window.removeEventListener('blur', suspendGamepad)
     window.removeEventListener('focus', resumeGamepad)
     document.removeEventListener('visibilitychange', visibilityChanged)
-    window.removeEventListener('gamepadconnected', onGamepadConnected)
-    window.removeEventListener('gamepaddisconnected', onGamepadDisconnected)
-    cancelView()
-    resetMenu()
-    removePadListener?.()
-    androidPad = null
-    stopGamepadPolling()
+    unbindGamepads()
     lastSentResize = { w: 0, h: 0 }
   }
 

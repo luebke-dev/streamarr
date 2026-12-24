@@ -34,20 +34,20 @@ export function readGamepad(pad) {
 
 // Keep physical slots stable. Unplugging P1 must never move P2 to the
 // host's character. Android assigns these slots at its native event source.
-export function localGamepads({ count, listen, onPad, onGuide }) {
+export function localGamepads({ count, listen, onPad, onGuide, onReset, replayNative = false }) {
   const slots = Array(count).fill(null)
   const native = Array(count).fill(null)
   let frame
   let paused = document.hidden
   let closed = false
-  let guide = false
+  const guide = new Set()
   let usingNative = false
   function release() {
     for (let i = 0; i < count; i++) {
       if (slots[i] != null || native[i]) onPad(i, null)
     }
     native.fill(null)
-    guide = false
+    guide.clear()
   }
   function suspend() {
     paused = true
@@ -63,7 +63,11 @@ export function localGamepads({ count, listen, onPad, onGuide }) {
 
   const remove = listen?.((state) => {
     if (closed) return
-    if (state.reset) return release()
+    if (state.reset) {
+      release()
+      onReset?.()
+      return
+    }
     if (state.guide) {
       if (!paused) onGuide?.()
       return
@@ -81,17 +85,50 @@ export function localGamepads({ count, listen, onPad, onGuide }) {
     } else if (!paused) {
       native[index] = state
       // Button edges can be shorter than a frame.
-      onPad(index, state, state.name)
+      onPad(index, state)
     }
   })
+  function browserPad(pad) {
+    if (closed || usingNative || paused || !pad?.connected) return
+    let index = slots.indexOf(pad.index)
+    if (index < 0) index = slots.indexOf(null)
+    if (index < 0) return
+    slots[index] = pad.index
+    const pressed = pad.buttons[rawXboxMapping(pad) ? 8 : 16]?.pressed
+    if (pressed && !guide.has(index)) onGuide?.()
+    if (pressed) guide.add(index)
+    else guide.delete(index)
+    onPad(index, readGamepad(pad), pad)
+  }
+  function unplug(index) {
+    slots[index] = null
+    guide.delete(index)
+    onPad(index, null)
+  }
+  function connected(event) {
+    browserPad(event.gamepad)
+  }
+  function disconnected(event) {
+    if (usingNative) return
+    if (!event.gamepad) {
+      release()
+      slots.fill(null)
+      return
+    }
+    const index = slots.indexOf(event.gamepad.index)
+    if (index >= 0) unplug(index)
+  }
   function update() {
     if (closed) return
     frame = requestAnimationFrame(update)
     if (paused) return
     if (usingNative) {
-      native.forEach((state, i) => {
-        if (state) onPad(i, state, state.name)
-      })
+      // Split-screen peers can become ready or change seats between native
+      // events. Single-stream clients only need the original button edges.
+      if (replayNative)
+        native.forEach((state, i) => {
+          if (state) onPad(i, state)
+        })
       return
     }
     let pads = []
@@ -101,30 +138,21 @@ export function localGamepads({ count, listen, onPad, onGuide }) {
       /* Treat revoked access as unplugging every device. */
     }
     slots.forEach((id, index) => {
-      if (id != null && !pads.some((p) => p.index === id)) {
-        slots[index] = null
-        onPad(index, null)
-      }
+      if (id != null && !pads.some((p) => p.index === id)) unplug(index)
     })
-    let held = false
-    for (const pad of pads) {
-      let index = slots.indexOf(pad.index)
-      if (index < 0) index = slots.indexOf(null)
-      if (index < 0) continue
-      slots[index] = pad.index
-      onPad(index, readGamepad(pad), pad.id)
-      held ||= Boolean(pad.buttons[rawXboxMapping(pad) ? 8 : 16]?.pressed)
-    }
-    if (held && !guide) onGuide?.()
-    guide = held
+    pads.forEach(browserPad)
   }
+  window.addEventListener('gamepadconnected', connected)
+  window.addEventListener('gamepaddisconnected', disconnected)
   window.addEventListener('blur', suspend)
   window.addEventListener('focus', focus)
   document.addEventListener('visibilitychange', visibility)
-  frame = requestAnimationFrame(update)
+  if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(update)
   return () => {
     closed = true
-    cancelAnimationFrame(frame)
+    if (frame != null) cancelAnimationFrame(frame)
+    window.removeEventListener('gamepadconnected', connected)
+    window.removeEventListener('gamepaddisconnected', disconnected)
     window.removeEventListener('blur', suspend)
     window.removeEventListener('focus', focus)
     document.removeEventListener('visibilitychange', visibility)

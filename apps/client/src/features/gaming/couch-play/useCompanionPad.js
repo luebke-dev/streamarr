@@ -37,9 +37,6 @@ export function useCompanionPad({ android, blocked, send }) {
     publish()
   }
   function onPad(_, state) {
-    // Native pads emit edges directly and replay the same snapshot on every
-    // display frame. The companion has no video stream that needs resync.
-    if (state && physical === state) return
     connected.value = !!state
     physical = state || neutral
     if (blocked.value || waitForRelease) {

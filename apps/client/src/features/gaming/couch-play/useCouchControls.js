@@ -62,7 +62,7 @@ export function useCouchControls(screens, tilesFor, native, onGuide, monitors) {
     opened = false
   function select(index) {
     assigning.value = assigning.value === index ? null : index
-    waitForRelease = true
+    waitForRelease = down.size > 0
     for (const screen of screens) screen.pad(null)
   }
   function swap(input) {
@@ -139,6 +139,7 @@ export function useCouchControls(screens, tilesFor, native, onGuide, monitors) {
       if (typeof RTCPeerConnection === 'undefined') throw new Error('WebRTC unavailable')
       remove = localGamepads({
         count,
+        replayNative: true,
         onPad,
         onGuide,
         listen: android ? listenAndroidPad : null,
