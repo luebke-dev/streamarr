@@ -20,7 +20,6 @@
       <q-list v-if="partyStore.isInParty" class="scroll">
         <PartyDetails @play="openGame" />
         <section v-if="canHost" class="q-pa-md">
-          <PartyGamePicker v-model="game" />
           <PartyGameMode
             v-if="partyStore.isHost"
             :model-value="room.game_mode || 'single'"
@@ -32,14 +31,13 @@
           <p class="text-caption text-grey-5 q-my-sm">{{ t('party.shareHint') }}</p>
           <div v-if="error" class="text-negative" role="alert">{{ error }}</div>
           <q-btn
-            v-if="game"
             unelevated
             no-caps
             color="primary"
             icon="mdi-controller"
             :disable="busy"
-            :label="t('party.hostGame')"
-            @click="hostGame(game.guid)"
+            :label="t('party.browseGames')"
+            @click="browseGames"
           />
         </section>
       </q-list>
@@ -155,14 +153,8 @@
               {{ $t('party.noParties') }}
             </p>
           </template>
-          <PartyCouch
-            v-else-if="tab === 'couch'"
-            :suggestion="game"
-            @launch="launchCouch"
-            @paired="onDialogOK"
-          />
+          <PartyCouch v-else-if="tab === 'couch'" @browse="browseGames" @paired="onDialogOK" />
           <q-form v-else @submit="submit()">
-            <PartyGamePicker v-if="allowGames" class="q-mb-md" v-model="game" />
             <q-input
               v-model.trim="partyName"
               outlined
@@ -194,7 +186,7 @@
               <q-btn
                 type="submit"
                 color="primary"
-                :label="$t(game ? 'party.createAndPlay' : 'party.createParty')"
+                :label="$t('party.createParty')"
                 unelevated
                 no-caps
                 :disable="busy"
@@ -217,12 +209,10 @@ import { usePartyStore } from 'stores/party'
 import PartyDetails from './PartyDetails.vue'
 import PartyCouch from './PartyCouch.vue'
 import PartyGameMode from './PartyGameMode.vue'
-import PartyGamePicker from './PartyGamePicker.vue'
 
 const props = defineProps({
   fromPlayer: Boolean,
   games: Boolean,
-  suggestion: { type: Object, default: null },
   mediaId: { type: String, default: null },
   mediaType: { type: String, default: null },
 })
@@ -232,8 +222,7 @@ const { t } = useI18n()
 const router = useRouter()
 const partyStore = usePartyStore()
 const allowGames = computed(() => props.games && !props.fromPlayer && !props.mediaId)
-const game = ref(allowGames.value ? props.suggestion : null)
-const tab = ref(game.value && !partyStore.isInParty ? 'create' : 'join')
+const tab = ref('join')
 const room = computed(() => partyStore.activeParty)
 const gameMode = ref('single')
 const canHost = computed(
@@ -257,7 +246,7 @@ async function setMode(value) {
     pending.value = ''
   }
 }
-const forGame = computed(() => Boolean(game.value) || props.mediaType === 'game')
+const forGame = computed(() => props.mediaType === 'game')
 const partyName = ref('')
 const allowControl = ref(false)
 const joinCode = ref('')
@@ -290,9 +279,6 @@ async function loadDirectory() {
 onMounted(async () => {
   if (partyStore.isInParty) {
     await partyStore.fetchPartyDetails()
-    if (!game.value && room.value?.media_type === 'game' && room.value.media_id) {
-      game.value = { guid: room.value.media_id, title: room.value.media_title }
-    }
   }
   if (!partyStore.isInParty) await loadDirectory()
 })
@@ -301,17 +287,9 @@ function joinWithCode() {
   if (validCode.value) submit({ party_code: joinCode.value.toUpperCase() })
 }
 
-function launchCouch(target) {
-  if (!target) return
+function browseGames() {
   onDialogOK()
-  return router.push(target)
-}
-
-function hostGame(mediaId) {
-  const target = partyStore.planGame(mediaId)
-  if (!target) return
-  onDialogOK()
-  return router.push(target)
+  return router.push('/games')
 }
 
 function openGame() {
@@ -327,17 +305,12 @@ async function submit(invitation) {
   error.value = ''
   try {
     if (!invitation) {
-      const chosen = game.value
-      await partyStore.createParty(
-        chosen?.guid ?? props.mediaId,
-        chosen ? 'game' : props.mediaType,
-        {
-          name: partyName.value || null,
-          allowControl: !chosen && allowControl.value,
-          gameMode: gameMode.value,
-        },
-      )
-      if (chosen) await hostGame(chosen.guid)
+      await partyStore.createParty(props.mediaId, props.mediaType, {
+        name: partyName.value || null,
+        allowControl: allowControl.value,
+        gameMode: gameMode.value,
+      })
+      onDialogOK()
       return
     }
     const party = await partyStore.joinParty(invitation)

@@ -5,7 +5,13 @@ import { logger } from 'src/utils/logger'
 import { applyBranding } from 'src/utils/brandingTheme'
 
 export default defineBoot(async () => {
-  if (typeof document === 'undefined' || navigator.onLine === false || needsServerAddress()) return
+  if (
+    typeof document === 'undefined' ||
+    location.pathname === '/controller' ||
+    navigator.onLine === false ||
+    needsServerAddress()
+  )
+    return
 
   try {
     const [configurationResponse, themeResponse] = await Promise.all([

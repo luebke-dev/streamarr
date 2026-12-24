@@ -5,7 +5,7 @@
  * playback state, member updates, and automatic subscription management.
  */
 
-import { inject, onUnmounted, provide, shallowRef, watch } from 'vue'
+import { inject, onUnmounted, provide, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWebSocket } from './useWebSocket'
 import { usePartyStore } from 'stores/party'
@@ -13,26 +13,12 @@ import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
 
 const partyConnection = Symbol('partyConnection')
-const gameHint = Symbol('partyGameHint')
-
-// Use the detail page's already authorized data as the picker suggestion.
-export function usePartyGameHint(current) {
-  const hint = inject(gameHint, null)
-  if (hint && current) {
-    hint.value = current
-    onUnmounted(() => {
-      if (hint.value === current) hint.value = null
-    })
-  }
-  return () => hint?.value?.() ?? null
-}
 
 // A group can start without a title. Keep its one subscription across the library and player.
 export function providePartyConnection() {
   const party = usePartyWebSocket()
   party.initialize()
   provide(partyConnection, party)
-  provide(gameHint, shallowRef(null))
 }
 
 export function usePartyConnection() {

@@ -26,11 +26,76 @@ export const usePartyStore = defineStore('party', () => {
   const controlsParty = computed(() => isHost.value || Boolean(activeParty.value?.allow_control))
   const controllerBusy = ref(false)
 
+  // Keep the couch setup in this tab while the players browse the ordinary
+  // library. No session starts until the last independent game is selected.
+  const couchSelection = ref(null)
+  const choosingGame = computed(() =>
+    Boolean(
+      couchSelection.value ||
+      (controlsParty.value && activeParty.value?.guid && !activeParty.value.game_session_id),
+    ),
+  )
+
+  function browseCouch({ count, seats, layout }) {
+    if (isInParty.value || ![2, 3, 4].includes(count)) return false
+    if (
+      seats &&
+      (seats.length !== count - 1 ||
+        seats.some((seat) => !['guest', 'account'].includes(seat.kind)))
+    )
+      return false
+    launch = null
+    couchSelection.value = {
+      count,
+      layout,
+      index: 0,
+      screens: seats
+        ? [{ kind: 'host' }, ...seats.map(({ kind, same }) => ({ kind, same }))]
+        : null,
+    }
+    return true
+  }
+
+  function cancelCouch() {
+    couchSelection.value = null
+  }
+
+  function selectGame(item) {
+    if (!choosingGame.value || !item?.guid || item.launcher || item.extra_data?.launcher)
+      return null
+    const setup = couchSelection.value
+    if (!setup) return planGame(item.guid)
+    const { screens, index, count, layout } = setup
+    if (!screens) {
+      cancelCouch()
+      return planGame(item.guid, { pads: count })
+    }
+    screens[index].game = { mediaId: item.guid, title: item.title }
+    const next = screens.findIndex((slot) => !slot.same && !slot.game)
+    if (next !== -1) {
+      setup.index = next
+      return { path: '/games' }
+    }
+    cancelCouch()
+    return planScreens(
+      screens.map((s) => ({
+        kind: s.kind,
+        ...(s.same ? screens[0].game : s.game),
+      })),
+      layout,
+    )
+  }
+
   // A party-ID in a URL is never sufficient to select a game or claim a pad.
   let launch
   function planGame(mediaId, { pads = null } = {}) {
     const room = activeParty.value?.guid
-    if (pads ? ![2, 3, 4].includes(pads) : !room || !controlsParty.value) return null
+    if (
+      pads
+        ? isInParty.value || ![2, 3, 4].includes(pads)
+        : !room || !controlsParty.value || activeParty.value.game_session_id
+    )
+      return null
     const id = crypto.randomUUID()
     launch = { id, mediaId, pads, room: pads ? null : room, until: Date.now() + 300000 }
     return { name: 'play', params: { id: mediaId }, query: { type: 'game', lobby: id } }
@@ -70,6 +135,8 @@ export const usePartyStore = defineStore('party', () => {
 
   // Actions
   function activate(party, host) {
+    cancelCouch()
+    launch = null
     activeParty.value = party
     members.value = party.members || []
     isHost.value = host
@@ -242,6 +309,7 @@ export const usePartyStore = defineStore('party', () => {
 
   function resetState() {
     stopHeartbeat()
+    cancelCouch()
     launch = null
     refreshRevision++
     activeParty.value = null
@@ -298,6 +366,11 @@ export const usePartyStore = defineStore('party', () => {
     changeController,
     gameTarget,
     setGameMode,
+    couchSelection,
+    browseCouch,
+    cancelCouch,
+    choosingGame,
+    selectGame,
     planGame,
     takeGameLaunch,
     planScreens,

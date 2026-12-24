@@ -33,7 +33,7 @@ it('loads runtime stats only on expansion and hides telemetry after disconnect',
   expect(wrapper.text()).toContain('adminDashboard.gameCapture Vulkan')
   expect(wrapper.text()).toContain('0.40 %')
   await wrapper.setProps({ game: { ...game, devices: 0 } })
-  expect(wrapper.text()).toContain('adminDashboard.parked')
+  expect(wrapper.text()).toContain('common.parked')
   expect(wrapper.text()).not.toContain('60 FPS')
   wrapper.unmount()
 })

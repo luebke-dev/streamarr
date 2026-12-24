@@ -12,10 +12,8 @@ import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
 import { usePartyStore } from 'stores/party'
 import PartyDialog from './PartyDialog.vue'
-import { usePartyGameHint } from 'src/composables/usePartyWebSocket'
 
 const props = defineProps({ games: Boolean })
-const gameHint = usePartyGameHint()
 
 const $q = useQuasar()
 const route = useRoute()
@@ -27,7 +25,7 @@ function open() {
     component: PartyDialog,
     componentProps: playing
       ? { mediaId: route.params.id, mediaType: route.query.type || 'movie', fromPlayer: true }
-      : { games: props.games, suggestion: route.name === 'media-detail' ? gameHint() : null },
+      : { games: props.games },
   })
 }
 </script>

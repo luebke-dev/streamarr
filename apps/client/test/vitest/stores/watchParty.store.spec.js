@@ -20,6 +20,68 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 import { usePartyStore } from 'src/stores/party'
 
 describe('usePartyStore', () => {
+  it('creates an empty party and consumes the ordinary library launch once', async () => {
+    const s = usePartyStore()
+    mockApi.post.mockResolvedValueOnce({ data: { guid: 'room' } })
+    await s.createParty(null, null, { gameMode: 'multi' })
+    expect(mockApi.post).toHaveBeenCalledWith('/api/parties', {
+      name: null,
+      allow_control: false,
+      game_mode: 'multi',
+    })
+    expect(s.selectGame({ guid: 'store', extra_data: { launcher: 'steam' } })).toBeNull()
+    const { query } = s.selectGame({ guid: 'g' })
+    expect(s.takeGameLaunch(query.lobby, 'g')).toMatchObject({ room: 'room', mediaId: 'g' })
+    expect(s.takeGameLaunch(query.lobby, 'g')).toBeNull()
+    s.activeParty.game_session_id = 'already-started'
+    expect(s.selectGame({ guid: 'other' })).toBeNull()
+    s.resetState()
+    s.activeParty = { guid: 'room' }
+    expect(s.selectGame({ guid: 'g' })).toBeNull()
+    s.activeParty.allow_control = true
+    expect(s.selectGame({ guid: 'g' }).name).toBe('play')
+  })
+
+  it('selects separate games through the library and reuses P1 only for matching seats', () => {
+    const s = usePartyStore()
+    const seats = [
+      { kind: 'guest', same: true },
+      { kind: 'account', same: false },
+      { kind: 'guest', same: false },
+    ]
+    expect(s.browseCouch({ count: 4, seats, layout: 'grid' })).toBe(true)
+    expect(s.selectGame({ guid: 'first', title: 'Racing' })).toEqual({ path: '/games' })
+    expect(s.couchSelection.index).toBe(2)
+    expect(s.selectGame({ guid: 'store', launcher: 'steam' })).toBeNull()
+    expect(s.couchSelection.index).toBe(2)
+    expect(s.selectGame({ guid: 'second' })).toEqual({ path: '/games' })
+    const target = s.selectGame({ guid: 'third' })
+    expect(target.name).toBe('couch-play')
+    expect(s.couchSelection).toBeNull()
+    const plan = s.takeScreens(target.query.lobby)
+    expect(plan.screens.map((g) => [g.kind, g.mediaId])).toEqual([
+      ['host', 'first'],
+      ['guest', 'first'],
+      ['account', 'second'],
+      ['guest', 'third'],
+    ])
+    expect(plan.layout).toBe('grid')
+    expect(s.takeScreens(target.query.lobby)).toBeNull()
+  })
+
+  it('uses the chosen local controller count and never retains it after cancellation', () => {
+    const s = usePartyStore()
+    s.browseCouch({ count: 4 })
+    s.cancelCouch()
+    expect(s.selectGame({ guid: 'g' })).toBeNull()
+    s.browseCouch({ count: 3 })
+    const target = s.selectGame({ guid: 'g' })
+    expect(s.takeGameLaunch(target.query.lobby, 'g')).toMatchObject({ pads: 3, room: null })
+    s.browseCouch({ count: 2 })
+    s.resetState()
+    expect(s.couchSelection).toBeNull()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mockApi.get.mockResolvedValue({ data: {} })

@@ -59,6 +59,21 @@ describe('game parties', () => {
       scope.stop()
     }
   })
+  it('restores a parked couch layout without giving a party spectator local pads', async () => {
+    const { game, route, scope } = setup()
+    const target = { session_id: 'attached' }
+    route.query = { pads: '3' }
+    expect(await game.prepare(target)).toBeNull()
+    expect(game.localPads.value).toBe(3)
+    route.query = { pads: '99' }
+    await game.prepare(target)
+    expect(game.localPads.value).toBeNull()
+    route.query = { pads: '3', party: 'other' }
+    await expect(game.prepare(target)).rejects.toThrow('party.unavailable')
+    expect(game.localPads.value).toBeNull()
+    scope.stop()
+  })
+
   it('follows a reassigned controller only for the same guest and session', async () => {
     const { game, store, route, scope } = setup()
     route.query = { party: 'room', session: 'attached' }

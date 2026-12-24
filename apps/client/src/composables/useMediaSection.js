@@ -1,4 +1,5 @@
 import { useRouter } from 'vue-router'
+import { usePartyStore } from 'stores/party'
 import { getShowResume } from 'src/services/mediaComponentsService'
 import { getMediaItemChildren } from 'src/composables/useUnifiedMedia'
 import { logger } from 'src/utils/logger'
@@ -88,6 +89,10 @@ export function useMediaRowActions() {
       return
     }
 
+    if (type === 'game') {
+      const target = usePartyStore().selectGame(item)
+      if (target) return router.push(target)
+    }
     const playType = type === 'game' ? 'game' : 'movie'
     router.push(`/play/${item.guid}?type=${playType}`)
   }

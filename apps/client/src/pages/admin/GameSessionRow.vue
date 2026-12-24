@@ -11,7 +11,7 @@
             >{{ t('playPage.' + quality) }} ·
           </span>
           {{ game.user_name || game.user_id }} ·
-          {{ game.devices ? tr('gameDevices') + ' ' + game.devices : tr('parked') }}
+          {{ game.devices ? tr('gameDevices') + ' ' + game.devices : t('common.parked') }}
           <template v-if="game.runner_name"> · {{ game.runner_name }}</template>
         </q-item-label>
         <q-item-label v-if="summary" caption class="text-grey-4">{{ summary }}</q-item-label>

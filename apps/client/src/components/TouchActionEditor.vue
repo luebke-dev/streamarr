@@ -87,6 +87,7 @@
             :placeholder="keyLabel(entry.code)"
           />
           <select
+            v-if="!padOnly"
             :value="isPad(entry.code) ? 'pad' : 'keyboard'"
             :aria-label="t('playPage.actionInput')"
             @change="changeInput(entry, i, $event.target.value)"
@@ -245,12 +246,16 @@ import {
   repeatDelay,
 } from 'src/utils/touchActions'
 const { t } = useI18n()
-const props = defineProps({ item: Object, radial: Boolean })
+const props = defineProps({ item: Object, radial: Boolean, padOnly: Boolean })
 const emit = defineEmits(['save', 'close', 'remove'])
 const icon = ref(actionIcons.includes(props.item?.icon) ? props.item.icon : '')
 const name = ref(props.item?.name ?? (props.radial ? t('playPage.wheelName') : ''))
 function binding(i) {
-  return { code: actionCodes[i], mods: [], name: '' }
+  return {
+    code: props.padOnly ? padCodes[i % padCodes.length] : actionCodes[i],
+    mods: [],
+    name: '',
+  }
 }
 const items = ref(
   props.item?.items.map((e) => ({ ...e, mods: [...(e.mods || [])] })) ??

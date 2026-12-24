@@ -44,6 +44,12 @@ export function useGameParty({ store, auth, uuid, contentInfo, route, t }) {
   async function prepare(target) {
     controller.value = 0
     if (target) {
+      // Re-create the local input layout when resuming from the library.
+      // Only the Coordinator can authorize a phone for these slots.
+      localPads.value =
+        !route.query.party && ['2', '3', '4'].includes(route.query.pads)
+          ? Number(route.query.pads)
+          : null
       // Restore existing membership after a reload. Never silently join a
       // new group, or turn a failed attachment into a private launch.
       if (route.query.party) {

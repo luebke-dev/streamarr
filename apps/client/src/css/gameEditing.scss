@@ -1,0 +1,32 @@
+.layout-grid::before {
+  background-image:
+    linear-gradient(#a7dcff35 1px, transparent 1px),
+    linear-gradient(90deg, #a7dcff35 1px, transparent 1px) !important;
+  background-size: 24px 24px !important;
+  background-position: calc(50% + 12px) calc(50% + 12px) !important;
+}
+.editing {
+  touch-action: none;
+  user-select: none;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: #040d1d77;
+  }
+  :deep([data-move]) {
+    outline: 1px dashed #7ccaff;
+    cursor: move;
+    touch-action: none;
+    pointer-events: auto;
+  }
+  :deep([data-selected]) {
+    outline: 2px solid #70dcff;
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+  :deep([data-move] *) {
+    pointer-events: none;
+  }
+}

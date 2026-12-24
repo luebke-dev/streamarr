@@ -1,5 +1,5 @@
 import { onScopeDispose, ref, watch } from 'vue'
-import { activeGames, canJoinGame, gameRoute } from 'src/services/gameSessions'
+import { activeGames, canJoinGame, gameRoute, isParkedGame } from 'src/services/gameSessions'
 import { logger } from 'src/utils/logger'
 
 export function useGameResume(gameId, router, warn) {
@@ -12,8 +12,7 @@ export function useGameResume(gameId, router, warn) {
       const rows = await activeGames(false)
       if (current !== version) return
       const matches = rows.filter((s) => s.media_id === id && s.session_id)
-      session.value =
-        matches.find((s) => s.devices === 0) ?? matches.find(canJoinGame) ?? matches[0] ?? null
+      session.value = matches.find(isParkedGame) ?? matches.find(canJoinGame) ?? matches[0] ?? null
       return session.value
     } catch (error) {
       logger.debug('Game sessions unavailable', error)

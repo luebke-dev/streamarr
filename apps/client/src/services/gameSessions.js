@@ -15,7 +15,12 @@ export async function gameLaunchers() {
 export function gameRoute(session, mode = 'join') {
   return {
     path: '/play/' + encodeURIComponent(session.media_id),
-    query: { type: 'game', session: session.session_id, mode },
+    query: {
+      type: 'game',
+      session: session.session_id,
+      mode,
+      ...([2, 3, 4].includes(session.local_pads) ? { pads: String(session.local_pads) } : {}),
+    },
   }
 }
 
@@ -27,6 +32,11 @@ export async function activeGames(previews = true) {
   const params = previews ? { previews, live_preview: true } : { previews }
   const { data } = await api.get('/api/coordinator/sessions', { params })
   return data
+}
+
+// Guests do not use an owner's two device slots but keep the session live.
+export function isParkedGame(session) {
+  return session?.parked ?? session?.devices === 0
 }
 
 // The server enforces the limit when issuing a join ticket. Existing
@@ -243,7 +253,7 @@ export function watchDesktopGames(router, auth, reveal, t) {
         const remote = () => current() && localGameSession.value !== id
         const title = row.title || 'Streamarr'
         const body = t(
-          'viewingHistory.' + (idle ? 'idleGame' : row.devices ? 'remoteGame' : 'parkedGame'),
+          'viewingHistory.' + (idle ? 'idleGame' : isParkedGame(row) ? 'parkedGame' : 'remoteGame'),
           { minutes: row.inactivity_minutes },
         )
         if (!remote()) return
@@ -304,9 +314,14 @@ export function watchDesktopGames(router, auth, reveal, t) {
             const local = id === localGameSession.value
             const idle =
               row.inactivity_minutes > 0 && row.input_idle_seconds >= 60 * row.inactivity_minutes
-            next.set(id, { idle, local, devices: row.devices })
+            const parked = isParkedGame(row)
+            next.set(id, { idle, local, devices: row.devices, parked })
             if (local) continue
-            if (!prior || (idle && !prior.idle) || (row.devices !== prior.devices && !prior.local))
+            if (
+              !prior ||
+              (idle && !prior.idle) ||
+              (!prior.local && (row.devices !== prior.devices || parked !== prior.parked))
+            )
               void announce(row, idle)
           }
           for (const [id, dismiss] of notices) {

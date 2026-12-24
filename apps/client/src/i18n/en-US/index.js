@@ -2441,6 +2441,7 @@ export default {
 
   // Common
   common: {
+    parked: 'Parked',
     posterActions: 'Actions for {title}',
     posterDetails: 'View details',
     onServer: 'Available on the server',
@@ -4050,7 +4051,6 @@ export default {
     systemLoad: 'System usage',
     history: 'History',
     gameSessions: 'Game sessions',
-    parked: 'Parked',
     gameDevices: 'Devices',
     gameLoss: 'Packet loss',
     gameIdle: 'No input',
@@ -4260,6 +4260,9 @@ export default {
   // Party
   party: {
     couch: {
+      sameGame: 'Same game as player 1',
+      pickSeat: 'Choose a game for player {n} and press Play.',
+      pickShared: 'Choose a game for {n} players and press Play.',
       layout: 'Layout',
       horizontal: 'Side by side',
       vertical: 'Stacked',
@@ -4281,6 +4284,44 @@ export default {
       moveFailed: 'This display is unavailable.',
       audio: 'Audio',
       title: 'Couch Play',
+      addPhone: 'Connect a phone',
+      usePhone: 'Use phone as controller',
+      scanPhone: 'Scan controller code',
+      phoneInfo: 'Enter your name. The host approves your controller on the game screen.',
+      phoneHow:
+        'Everyone scans this code with their phone camera or in Streamarr and enters a name. Guests don’t need an account.',
+      phoneCheck: 'Match the number on the phone and select a player slot to approve.',
+      phoneLifetime: 'Shared code · {seconds}s left',
+      phoneDisconnect: 'Disconnect',
+      phoneUnavailable:
+        'Unable to connect a phone. Check that the game is running and the server is reachable over HTTPS.',
+      phoneExpired:
+        'This code is invalid or has expired. Scan the current code on the game screen.',
+      phoneEnded: 'Disconnected. Scan the code on the game screen to rejoin.',
+      phoneJoining: 'Connecting…',
+      phoneName: 'Your name',
+      phoneJoin: 'Join',
+      phoneApp: 'Open in Streamarr',
+      phoneBrowser: 'No app? Select Join to use your browser.',
+      phoneWrongServer:
+        'This invitation is for another server. Open it in your browser or select the matching server in Streamarr.',
+      phoneBusy: 'End your current playback or controller connection before joining.',
+      phoneWait: 'Waiting for approval. Show the host this number.',
+      phoneDenied: 'Your request was declined.',
+      phoneTimeout: 'Your request expired. You can try again while the code is valid.',
+      phoneConflict: 'The request or player slot is no longer available.',
+      phoneAllow: 'Approve {name} as player {n}',
+      phoneDeny: 'Decline',
+      phoneRenew: 'Show a new code',
+      phoneFull: 'No free slots',
+      phoneNotReady: 'Not ready',
+      phoneFree: 'No phone connected',
+      phoneSettings: 'Customize controller',
+      phoneFullscreen: 'Toggle fullscreen',
+      rotatePhone: 'Turn your phone sideways for more room.',
+      temporaryPad:
+        'Guest layout changes last for this connection. Only gamepad input is available.',
+      padOnly: 'Using your controller profile. Keyboard shortcuts stay saved and are hidden here.',
       mode: 'Play mode',
       same: 'Local multiplayer',
       split: 'Split screen',
@@ -4292,14 +4333,11 @@ export default {
         'Two to four streams of the same or different games. Each seat has its own controller.',
       streamLimit:
         'Including guests, your account needs {required} game streams. Your limit is {limit}. Choose “Own account” for more players or use local multiplayer.',
-      host: 'Player 1 · My account',
-      sameAs: 'Same as player 1 · {game}',
       guest: 'Guest',
       account: 'Own account',
       guestHint:
         'Guests play without a Streamarr account. Their saves are discarded when the game ends. Some games require a separate store login.',
       accountHint: 'Players confirm a code on their own device. Saves stay with their account.',
-      start: 'Start Couch Play',
       useCode: 'Connect with a code',
       code: 'Code on the shared display',
       shareWith: 'Player {n} on the screen shared by {name}',
@@ -4332,13 +4370,8 @@ export default {
     },
     // General
     title: 'Parties',
-    pickGame: 'Choose a game',
-    searchGame: 'Search your games',
-    noGames: 'No games found',
-    createAndPlay: 'Create party and play',
-    hostGame: 'Start game',
-    hostHint: 'Share your screen, sound and controllers with this party.',
-    noLaunch: 'This party is no longer ready for that game. Choose it again in Parties.',
+    browseGames: 'Browse games',
+    noLaunch: 'This party is no longer ready for that game. Choose it again in the library.',
     gameGroup: 'Game party',
     shareHint:
       'When you start a game in a party, everyone with access sees the entire game screen, including menus, and hears the game audio.',
@@ -4448,6 +4481,8 @@ export default {
     direct: 'Direct stream',
     games: 'Game sessions',
     transcodes: 'Transcodes',
+    confirmParkedGame:
+      'End the parked game “{content}” for {user}? Unsaved game progress may be lost.',
     confirmGame:
       'End “{content}” for {user} on all connected devices? Unsaved game progress may be lost.',
     cleanup: 'Cleanup',

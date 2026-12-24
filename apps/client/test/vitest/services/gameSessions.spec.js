@@ -4,6 +4,7 @@ const api = vi.hoisted(() => ({ get: vi.fn() }))
 import { Notify } from 'quasar'
 import {
   canJoinGame,
+  gameRoute,
   companionForSession,
   localGameSession,
   watchDesktopGames,
@@ -13,6 +14,14 @@ vi.mock('boot/axios', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
 vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => '' }))
 vi.mock('src/utils/logger', () => ({ logger: { warn: vi.fn() } }))
+
+it('carries only a valid local seat count through a couch resume', () => {
+  const row = { media_id: 'game', session_id: 'id', parked: true }
+  expect(gameRoute({ ...row, local_pads: 3 }).query.pads).toBe('3')
+  for (const local_pads of [undefined, 1, 5, '2']) {
+    expect(gameRoute({ ...row, local_pads }).query.pads).toBeUndefined()
+  }
+})
 
 let stop
 afterEach(() => {

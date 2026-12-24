@@ -133,3 +133,22 @@ export function rawXboxMapping(gamepad) {
     gamepad.buttons.length <= 15
   )
 }
+
+// Keep deltas relative to the last value on the wire, including a return to zero.
+const GAMEPAD_AXIS_EPSILON = 0.01
+export function sendGamepadChanges(previous, state, send) {
+  state.buttons.forEach((pressed, index) => {
+    if (previous?.buttons[index] !== pressed) send({ type: 'gamepadbutton', index, pressed })
+  })
+  state.triggers.forEach((value, index) => {
+    if (previous?.triggers[index] !== value) send({ type: 'gamepadtrigger', index, value })
+  })
+  const sticks = state.sticks.map((value, index) => {
+    const last = previous?.sticks[index]
+    if (last === value || (value !== 0 && Math.abs(last - value) < GAMEPAD_AXIS_EPSILON))
+      return last
+    send({ type: 'gamepadaxis', stick: index < 2 ? 0 : 1, axis: index % 2, value })
+    return value
+  })
+  return { ...state, sticks }
+}

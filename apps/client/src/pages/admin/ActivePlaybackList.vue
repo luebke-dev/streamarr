@@ -4,6 +4,10 @@
       {{ t('adminDashboard.stale') }}
       {{ unavailable.map((key) => t('sessionsPage.' + key)).join(', ') }}
     </div>
+    <div v-if="parkedCount" class="row items-center q-px-md q-py-xs text-grey-5 text-caption">
+      <q-icon name="mdi-pause-circle-outline" size="16px" class="q-mr-xs" />
+      {{ t('common.parked') }} · {{ parkedCount }}
+    </div>
     <div v-for="item in paused" :key="item.player_id" class="row items-center q-px-md q-py-sm">
       <span class="col ellipsis">{{ item.user_name }} · {{ title(item) }}</span>
       <q-btn
@@ -36,6 +40,7 @@
           @click="confirm([row])"
         />
         <q-btn
+          v-if="!row.parked"
           flat
           dense
           no-caps
@@ -156,6 +161,7 @@ const props = defineProps({
   rows: { type: Array, required: true },
   unavailable: { type: Array, default: () => [] },
   limit: Number,
+  parkedCount: Number,
 })
 const emit = defineEmits(['refresh'])
 const { t } = useI18n()
@@ -245,7 +251,11 @@ function confirm(rows) {
     rows.length > 1
       ? t('sessionsPage.confirmTerminateAll', { count: rows.length })
       : t(
-          row.kind === 'game' ? 'sessionsPage.confirmGame' : 'sessionsPage.confirmTerminateSingle',
+          row.parked
+            ? 'sessionsPage.confirmParkedGame'
+            : row.kind === 'game'
+              ? 'sessionsPage.confirmGame'
+              : 'sessionsPage.confirmTerminateSingle',
           {
             content: title(row),
             count: row.devices,

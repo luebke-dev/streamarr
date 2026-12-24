@@ -1,18 +1,21 @@
 <template>
   <q-btn
-    round
+    :round="!controller"
     flat
+    no-caps
+    align="left"
     icon="mdi-qrcode-scan"
-    class="scan-button"
-    :aria-label="$t('auth.qrScan')"
+    :class="controller ? 'full-width' : 'scan-button'"
+    :label="controller ? $t('party.couch.usePhone') : undefined"
+    :aria-label="$t(controller ? 'party.couch.usePhone' : 'auth.qrScan')"
     @click="open = true"
   >
-    <q-tooltip>{{ $t('auth.qrScan') }}</q-tooltip>
+    <q-tooltip v-if="!controller">{{ $t('auth.qrScan') }}</q-tooltip>
   </q-btn>
   <q-dialog v-model="open" @show="scan" @before-hide="stop">
     <q-card dark style="width: 390px; max-width: 94vw">
       <q-card-section>
-        <div class="text-h6">{{ $t('auth.qrScan') }}</div>
+        <div class="text-h6">{{ $t(controller ? 'party.couch.scanPhone' : 'auth.qrScan') }}</div>
         <div v-if="message" role="status" class="q-mt-sm">{{ $t('auth.' + message) }}</div>
         <template v-else-if="pair">
           <div class="text-center q-my-md text-h4" style="letter-spacing: 0.15em">
@@ -50,7 +53,9 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { approveDevicePairing } from 'src/services/deviceService'
 import { getServerUrl } from 'src/utils/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/services/qrPairing'
-const emit = defineEmits(['approved'])
+import { readControllerLink } from 'src/services/couchController'
+const props = defineProps({ controller: Boolean })
+const emit = defineEmits(['approved', 'controller'])
 const open = ref(false),
   busy = ref(false),
   video = ref(null),
@@ -132,14 +137,19 @@ async function scan() {
           })
           if (qr) {
             release()
-            const parsed = await parsePairing(qr.data).catch(() => null)
+            const parsed = props.controller
+              ? readControllerLink(qr.data)
+              : await parsePairing(qr.data).catch(() => null)
             if (signal.aborted) return
             outline(ctx, qr.location, !!parsed)
             detected.value = true
             timer = setTimeout(() => {
               if (signal.aborted) return
               detected.value = false
-              if (parsed) pair.value = parsed
+              if (parsed && props.controller) {
+                open.value = false
+                emit('controller', parsed)
+              } else if (parsed) pair.value = parsed
               else message.value = 'qrInvalid'
             }, 800)
             return

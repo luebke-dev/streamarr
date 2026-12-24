@@ -3313,6 +3313,7 @@ export default {
 
   // Common actions
   common: {
+    parked: 'Geparkt',
     posterActions: 'Aktionen für {title}',
     posterDetails: 'Details anzeigen',
     onServer: 'Auf dem Server verfügbar',
@@ -4084,7 +4085,6 @@ export default {
     systemLoad: 'Systemauslastung',
     history: 'Verlauf',
     gameSessions: 'Spielsitzungen',
-    parked: 'Geparkt',
     gameDevices: 'Geräte',
     gameLoss: 'Paketverlust',
     gameIdle: 'Ohne Eingabe',
@@ -4294,6 +4294,9 @@ export default {
   // Party
   party: {
     couch: {
+      sameGame: 'Gleiches Spiel wie Spieler 1',
+      pickSeat: 'Wähle ein Spiel für Spieler {n} und drücke „Spielen“.',
+      pickShared: 'Wähle ein Spiel für {n} Spieler und drücke „Spielen“.',
       layout: 'Anordnung',
       horizontal: 'Nebeneinander',
       vertical: 'Übereinander',
@@ -4315,6 +4318,46 @@ export default {
       moveFailed: 'Der Bildschirm ist nicht mehr verfügbar.',
       audio: 'Ton',
       title: 'Couch Play',
+      addPhone: 'Handy verbinden',
+      usePhone: 'Handy als Controller',
+      scanPhone: 'Controller-Code scannen',
+      phoneInfo:
+        'Gib deinen Namen ein. Der Gastgeber gibt deinen Controller am Spielbildschirm frei.',
+      phoneHow:
+        'Alle scannen denselben Code mit der Handy-Kamera oder in Streamarr und geben ihren Namen ein. Gäste brauchen kein Konto.',
+      phoneCheck: 'Vergleiche die Nummer mit dem Handy und wähle zum Zulassen einen Spielerplatz.',
+      phoneLifetime: 'Gemeinsamer Code · noch {seconds} s',
+      phoneDisconnect: 'Trennen',
+      phoneUnavailable:
+        'Handy-Verbindung nicht möglich. Prüfe, ob das Spiel läuft und der Server über HTTPS erreichbar ist.',
+      phoneExpired: 'Code abgelaufen oder ungültig. Scanne den aktuellen Code am Spielbildschirm.',
+      phoneEnded: 'Verbindung beendet. Zum erneuten Verbinden den Code am Spielbildschirm scannen.',
+      phoneJoining: 'Verbinde …',
+      phoneName: 'Dein Name',
+      phoneJoin: 'Beitreten',
+      phoneApp: 'In Streamarr öffnen',
+      phoneBrowser: 'Keine App? Mit „Beitreten“ kannst du direkt im Browser spielen.',
+      phoneWrongServer:
+        'Die Einladung gehört zu einem anderen Server. Öffne sie im Browser oder wähle in Streamarr den passenden Server.',
+      phoneBusy: 'Beende die aktuelle Wiedergabe oder Controller-Verbindung, bevor du beitrittst.',
+      phoneWait: 'Warte auf die Freigabe. Zeige dem Gastgeber diese Nummer.',
+      phoneDenied: 'Deine Anfrage wurde abgelehnt.',
+      phoneTimeout:
+        'Die Anfrage ist abgelaufen. Du kannst erneut beitreten, solange der Code gültig ist.',
+      phoneConflict: 'Die Anfrage oder der Spielerplatz ist nicht mehr verfügbar.',
+      phoneAllow: '{name} als Spieler {n} zulassen',
+      phoneDeny: 'Ablehnen',
+      phoneRenew: 'Neuen Code anzeigen',
+      phoneFull: 'Kein Platz frei',
+      phoneNotReady: 'Noch nicht bereit',
+      phoneFree: 'Kein Handy verbunden',
+      phoneSettings: 'Controller anpassen',
+      phoneFullscreen: 'Vollbild umschalten',
+      rotatePhone: 'Dreh das Handy für mehr Platz ins Querformat.',
+      temporaryPad:
+        'Als Gast kannst du das Layout für diese Verbindung anpassen. Nur Controller-Eingaben sind möglich.',
+      padOnly:
+        'Du nutzt dein Controller-Profil. Tastaturkürzel bleiben gespeichert und sind hier ausgeblendet.',
       mode: 'Spielmodus',
       same: 'Lokaler Multiplayer',
       split: 'Splitscreen',
@@ -4326,15 +4369,12 @@ export default {
         'Zwei bis vier Streams für dasselbe oder verschiedene Spiele. Jeder Platz hat einen eigenen Controller.',
       streamLimit:
         'Mit den Gästen braucht dein Konto {required} Spielstreams. Dein Limit ist {limit}. Wähle für weitere Spieler „Eigenes Konto“ oder nutze lokalen Multiplayer.',
-      host: 'Spieler 1 · Mein Konto',
-      sameAs: 'Wie Spieler 1 · {game}',
       guest: 'Gast',
       account: 'Eigenes Konto',
       guestHint:
         'Gäste spielen ohne Streamarr-Konto. Ihre Spielstände werden beim Beenden gelöscht. Manche Spiele verlangen eine eigene Store-Anmeldung.',
       accountHint:
         'Mitspieler bestätigen den Code auf ihrem eigenen Gerät. Ihre Spielstände bleiben bei ihrem Konto.',
-      start: 'Couch Play starten',
       useCode: 'Mit Code verbinden',
       code: 'Code vom gemeinsamen Bildschirm',
       shareWith: 'Spieler {n} auf dem Bildschirm von {name}',
@@ -4367,14 +4407,8 @@ export default {
     },
     // General
     title: 'Parties',
-    pickGame: 'Spiel auswählen',
-    searchGame: 'Spiele durchsuchen',
-    noGames: 'Keine Spiele gefunden',
-    createAndPlay: 'Party erstellen und spielen',
-    hostGame: 'Spiel starten',
-    hostHint: 'Teile Spielbild, Ton und Controller mit dieser Party.',
-    noLaunch:
-      'Diese Party ist für das Spiel nicht mehr verfügbar. Wähle es unter Parties erneut aus.',
+    browseGames: 'Zur Spielebibliothek',
+    noLaunch: 'Die Party ist für dieses Spiel nicht mehr verfügbar. Wähle das Spiel erneut aus.',
     gameGroup: 'Spielparty',
     shareHint:
       'Wenn du in der Party ein Spiel startest, sehen und hören alle berechtigten Mitglieder das Spiel inklusive der Menüs.',
@@ -4486,6 +4520,8 @@ export default {
     direct: 'Direktstream',
     games: 'Spielsitzungen',
     transcodes: 'Transcodierungen',
+    confirmParkedGame:
+      'Das geparkte Spiel „{content}“ von {user} beenden? Ungespeicherter Spielfortschritt kann verloren gehen.',
     confirmGame:
       '„{content}“ für {user} auf allen verbundenen Geräten beenden? Ungespeicherter Spielfortschritt kann verloren gehen.',
     cleanup: 'Bereinigen',

@@ -328,7 +328,7 @@ internal object GameSessions {
             }
             val status = when {
                 count >= 2 -> if (de) "2 Geräte verbunden" else "2 devices connected"
-                count == 0 -> if (de) "Zum Fortsetzen bereit" else "Ready to resume"
+                row.optBoolean("parked", count == 0) -> if (de) "Geparkt" else "Parked"
                 else -> if (de) "Auf einem anderen Gerät" else "On another device"
             }
             val metrics = row.optJSONObject("context")

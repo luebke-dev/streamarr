@@ -12,7 +12,13 @@ import { isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
 import { gameStartRate, matchGameDisplay } from 'src/utils/gamePreferences'
 import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
-import { neutral, rawXboxMapping, readGamepad, localGamepads } from 'src/utils/gamepads'
+import {
+  sendGamepadChanges,
+  neutral,
+  rawXboxMapping,
+  readGamepad,
+  localGamepads,
+} from 'src/utils/gamepads'
 import { padReader } from 'src/utils/tvNavigation'
 import { useInterval } from 'src/composables/useInterval'
 
@@ -856,7 +862,6 @@ export function useCoordinatorStreaming({
 
   // Coordinator uses W3C positions. Keep the two triggers separate from
   // the four stick axes even when an Xbox pad exposes Linux joystick order.
-  const GAMEPAD_AXIS_EPSILON = 0.01
   let gamepadRafId = null
   let gamepadIndex = null
   let gamepadTransport = null
@@ -878,21 +883,9 @@ export function useCoordinatorStreaming({
       if (messages) messages.push(JSON.stringify(message))
       else sendInput(message)
     }
-    state.buttons.forEach((pressed, index) => {
-      if (previous?.buttons[index] !== pressed) send({ type: 'gamepadbutton', index, pressed })
-    })
-    state.triggers.forEach((value, index) => {
-      if (previous?.triggers[index] !== value) send({ type: 'gamepadtrigger', index, value })
-    })
-    const sticks = state.sticks.map((value, index) => {
-      const last = previous?.sticks[index]
-      if (last === value || (value !== 0 && Math.abs(last - value) < GAMEPAD_AXIS_EPSILON))
-        return last
-      send({ type: 'gamepadaxis', stick: index < 2 ? 0 : 1, axis: index % 2, value })
-      return value
-    })
+    const next = sendGamepadChanges(previous, state, send)
     if (messages?.length) transport.sendPad(messages, state.eventTime)
-    sentPads.set(player, { ...state, sticks })
+    sentPads.set(player, next)
   }
 
   let vibrating = null

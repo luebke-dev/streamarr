@@ -94,6 +94,30 @@ it('hides an empty series row after the finale', async () => {
   expect(wrapper.find('.continue-watching-section').exists()).toBe(false)
 })
 
+it('keeps the pulse on parked games and resumes the same session', async () => {
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...active, devices: 0, parked: true }] : [],
+  }))
+  await show()
+  const card = wrapper.get('.live-frame')
+  expect(card.get('.parked-game').text()).toBe('common.parked')
+  expect(card.attributes('aria-label')).toContain('common.parked')
+  await card.trigger('click')
+  expect(mocks.push).toHaveBeenCalledWith({
+    path: '/play/game',
+    query: { type: 'game', session: 'running', mode: 'join' },
+  })
+})
+
+it('does not label a party with only guest connections as parked', async () => {
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...active, devices: 0, parked: false }] : [],
+  }))
+  await show()
+  expect(wrapper.get('.live-frame').attributes('aria-label')).toContain('viewingHistory.liveGame')
+  expect(wrapper.find('.parked-game').exists()).toBe(false)
+})
+
 it('promotes one live preview above history and joins the same session via TV play', async () => {
   await show()
   const cards = wrapper.findAll('[data-couch-item]')

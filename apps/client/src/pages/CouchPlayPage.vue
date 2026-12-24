@@ -156,6 +156,17 @@
       </div>
       <header v-if="visible">
         <q-btn
+          v-if="controllerHost"
+          round
+          flat
+          dense
+          icon="mdi-cellphone-wireless"
+          :aria-label="label('addPhone')"
+          @click="offerPhone"
+        >
+          <q-tooltip>{{ label('addPhone') }}</q-tooltip>
+        </q-btn>
+        <q-btn
           v-if="screens.length > 1"
           flat
           dense
@@ -228,6 +239,14 @@
           @click="exit"
         />
       </header>
+      <q-dialog :model-value="!!phone" @update:model-value="phone = null" @hide="resumeControls">
+        <CouchControllerInvite
+          v-if="phone"
+          :target="phone"
+          :screens="phoneTargets"
+          @close="phone = null"
+        />
+      </q-dialog>
     </template>
   </main>
 </template>
@@ -240,6 +259,7 @@ import { Dialog, Notify, useQuasar } from 'quasar'
 import { invoke } from '@tauri-apps/api/core'
 import { usePartyStore } from 'stores/party'
 import { useCouchScreen } from 'src/composables/useCouchScreen'
+import CouchControllerInvite from 'src/components/CouchControllerInvite.vue'
 import { useCouchControls } from 'src/composables/useCouchControls'
 import { usesNativeGameStream } from 'src/composables/useNativeGameStream'
 import { screenLayout, screenTiles } from 'src/utils/couchLayout'
@@ -303,6 +323,14 @@ async function arrange(targets) {
 }
 const visible = ref(true)
 const hold = ref(false)
+const phone = ref(null)
+const phoneTargets = computed(() => screens.map((screen) => screen.controllerTarget()))
+const controllerHost = computed(() => phoneTargets.value.find((target) => target?.session_id))
+function offerPhone() {
+  if (!controllerHost.value) return
+  hold.value = true
+  phone.value = controllerHost.value
+}
 let timer,
   leaving = false,
   finished

@@ -43,7 +43,7 @@
           <q-item-section
             ><q-item-label>{{ s.title }}</q-item-label
             ><q-item-label caption>{{
-              t(s.devices ? 'viewingHistory.remoteGame' : 'viewingHistory.parkedGame')
+              t(isParkedGame(s) ? 'viewingHistory.parkedGame' : 'viewingHistory.remoteGame')
             }}</q-item-label></q-item-section
           >
           <q-item-section side
@@ -134,6 +134,7 @@ import {
   canJoinGame,
   endOwnGame,
   gameRoute,
+  isParkedGame,
   localGameSession,
 } from 'src/services/gameSessions'
 const q = useQuasar(),

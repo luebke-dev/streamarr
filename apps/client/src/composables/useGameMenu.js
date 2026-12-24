@@ -27,7 +27,7 @@ export function useGameMenu({
   )
   const menuScope = computed(() => {
     if (!padMenu.value || gameVideo.value?.visible) return ''
-    if (gameDialog.value) return '.exit-card'
+    if (gameDialog.value) return '.exit-layer'
     if (gameVideo.value?.optionsOpen) return '.pip-options'
     if (gameVideo.value?.mixer) return '.audio-mixer'
     if (settingsOpen.value) return '.pad-options'

@@ -30,12 +30,13 @@
       <q-skeleton v-else-if="!result" height="80px" />
       <template v-else>
         <div class="row items-center justify-between q-pa-md">
-          <strong>{{ t('adminDashboard.activeStreams') }} · {{ rows.length }}</strong>
+          <strong>{{ t('adminDashboard.activeStreams') }} · {{ result.active_count }}</strong>
           <span class="text-grey-5">{{ t('sessionsPage.uniqueUsers') }} · {{ users }}</span>
         </div>
         <ActivePlaybackList
           ref="list"
           :rows="rows"
+          :parked-count="result.parked_count"
           :unavailable="result.unavailable"
           @refresh="load"
         />
@@ -59,7 +60,10 @@ const { t } = useI18n()
 const result = ref(null)
 const list = ref(null)
 const rows = computed(() => result.value?.sessions || [])
-const users = computed(() => new Set(rows.value.map((row) => row.user_guid).filter(Boolean)).size)
+const users = computed(() => {
+  const active = rows.value.filter((row) => !row.parked)
+  return new Set(active.map((row) => row.user_guid).filter(Boolean)).size
+})
 const loading = ref(false)
 const cleaning = ref(false)
 const failed = ref(false)

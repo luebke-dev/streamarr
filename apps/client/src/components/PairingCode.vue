@@ -24,7 +24,8 @@
   </div>
 </template>
 <script setup>
-import { onMounted, onBeforeUnmount, ref, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { renderQr } from 'src/utils/qrCanvas'
 import { createPairing, pollLocalPairing, pollPairing } from 'src/services/qrPairing'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
@@ -68,15 +69,8 @@ async function start() {
   seconds.value = 120
   try {
     const pair = await createPairing()
-    const { default: QR } = await import('qrcode')
-    await nextTick()
+    await renderQr(canvas, pair.qr, signal)
     if (signal.aborted) return
-    await QR.toCanvas(canvas.value, pair.qr, { width: 440, margin: 4 })
-    if (signal.aborted) return
-    // qrcode also sets inline CSS dimensions. Keep the high-resolution bitmap,
-    // but let the available column width determine its square display size.
-    canvas.value.style.removeProperty('width')
-    canvas.value.style.removeProperty('height')
     code.value = pair.code
     expiry = pair.expires
     clock = setInterval(() => {

@@ -50,6 +50,17 @@ if ! grep -q 'supportsPictureInPicture' "$main/AndroidManifest.xml"; then
   sed -i 's|android:launchMode="singleTask"|& android:supportsPictureInPicture="true"|' "$main/AndroidManifest.xml"
 fi
 grep -q 'supportsPictureInPicture="true"' "$main/AndroidManifest.xml"
+if ! grep -q 'android:host="controller"' "$main/AndroidManifest.xml"; then
+  sed -i '/android:name="\.MainActivity"/,/<\/activity>/ { /<\/activity>/i\
+            <intent-filter>\
+                <action android:name="android.intent.action.VIEW" />\
+                <category android:name="android.intent.category.DEFAULT" />\
+                <category android:name="android.intent.category.BROWSABLE" />\
+                <data android:scheme="streamarr" android:host="controller" android:pathPrefix="/" />\
+            </intent-filter>
+  }' "$main/AndroidManifest.xml"
+fi
+grep -q 'android:host="controller"' "$main/AndroidManifest.xml"
 if ! grep -q 'android:windowBackground' "$res/values/styles.xml"; then
   sed -i '/android:background">@null/a\        <item name="android:windowBackground">@android:color/black</item>\n        <item name="android:enforceNavigationBarContrast">false</item>' "$res/values/styles.xml"
 fi

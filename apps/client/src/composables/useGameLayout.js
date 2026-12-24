@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
+import { defaults, readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
 const controlKeys = [
   'touchMode',
@@ -30,8 +30,8 @@ function snapshot(settings) {
   return Object.fromEntries(controlKeys.map((key) => [key, settings[key]]))
 }
 
-export function useGameControlProfile(gameId, auth) {
-  const settings = readPreferences()
+export function useGameControlProfile(gameId, auth, { temporary = false } = {}) {
+  const settings = temporary ? { ...defaults, touchLayout: {} } : readPreferences()
   const profile = settings.touchProfiles?.[gameId]
   const standard = ref(snapshot(settings))
   // The selected layout remains in controls for native clients and older profiles.
@@ -137,7 +137,7 @@ export function useGameControlProfile(gameId, auth) {
       void upload()
     }
   }
-  if (auth?.user?.guid && gameId) {
+  if (!temporary && auth?.user?.guid && gameId) {
     auth
       .fetchGamingPreferences()
       .then(applyProfiles)
@@ -152,7 +152,7 @@ export function useGameControlProfile(gameId, auth) {
     void upload()
   }
   function selectProfile(enabled) {
-    if (!gameId || enabled === personal.value) return
+    if (temporary || !gameId || enabled === personal.value) return
     // Read a fresh copy so nested positions never share references with the standard.
     if (!selected.value)
       game.value = { list: [{ name: '', controls: snapshot(readPreferences()) }], index: 0 }
@@ -162,6 +162,7 @@ export function useGameControlProfile(gameId, auth) {
   watch(
     [personal, controls, game],
     ([active, value]) => {
+      if (temporary) return
       const latest = readPreferences()
       if (!active) Object.assign(latest, value)
       if (gameId && selected.value) {
@@ -362,5 +363,26 @@ export function useGameLayout(controls) {
     finishLayout,
     resetLayout,
     intercept,
+  }
+}
+
+// The phone-only view uses the same touch controls, sizing and gestures as video.
+export function touchGamepadOptions(controls, editing, preview) {
+  return {
+    preview,
+    gcdSeconds: controls.gcdSeconds,
+    fade: controls.touchFade && !editing,
+    leftControl: controls.leftControl,
+    movementSpeed: controls.movementSpeed,
+    rightControl: controls.rightControl,
+    speed: controls.cameraSpeed,
+    lockLeft: controls.lockLeft,
+    lockRight: controls.lockRight,
+    lockRadius: controls.lockRadius,
+    style: {
+      opacity: editing && !preview ? 1 : controls.touchOpacity / 100,
+      '--pad-scale': controls.touchScale / 100,
+      '--pad-inset': controls.touchInset + 'px',
+    },
   }
 }

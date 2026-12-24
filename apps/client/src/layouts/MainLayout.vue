@@ -99,6 +99,7 @@
           </q-input>
         </template>
       </q-toolbar>
+      <CouchSelectionBar v-if="route.name !== 'play'" />
     </q-header>
 
     <CouchSearch v-model="tvSearch" />
@@ -296,6 +297,7 @@ import PartyButton from 'components/PartyButton.vue'
 import RemoteControlButton from 'components/RemoteControlButton.vue'
 import CouchModeButton from 'components/CouchModeButton.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
+import CouchSelectionBar from 'components/CouchSelectionBar.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import AudioPlayer from 'components/AudioPlayer.vue'
 import { useRemoteControlStore } from 'src/stores/remoteControl'

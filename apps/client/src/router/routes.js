@@ -1,4 +1,10 @@
 const routes = [
+  {
+    path: '/controller',
+    name: 'couch-controller',
+    component: () => import('pages/CouchControllerPage.vue'),
+    meta: { requiresAuth: false },
+  },
   // Installation route (no auth required, only available before first user)
   {
     path: '/install',

@@ -24,7 +24,11 @@
           :data-couch-item="item.guid"
           @tv-play.stop="navigateToPlay(item)"
           :aria-label="
-            isActive(item) ? getTitle(item) + ' · ' + $t('viewingHistory.liveGame') : getTitle(item)
+            isActive(item)
+              ? getTitle(item) +
+                ' · ' +
+                $t(isParkedGame(item.live) ? 'common.parked' : 'viewingHistory.liveGame')
+              : getTitle(item)
           "
           :aria-disabled="!!item.live && !canJoinGame(item.live)"
           :role="isMusicItem(item) ? 'group' : 'button'"
@@ -65,6 +69,10 @@
                 class="absolute-bottom playback-progress"
               />
             </ArtworkImage>
+            <span v-if="isParkedGame(item.live)" class="parked-game" aria-hidden="true">
+              <q-icon name="mdi-pause-circle-outline" size="15px" />
+              {{ $t('common.parked') }}
+            </span>
             <template v-if="isMusicItem(item)">
               <button
                 type="button"
@@ -133,7 +141,13 @@ import {
 } from 'src/composables/useMediaFormatters'
 import { getViewingHistory } from 'src/services/userMediaService'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
-import { activeGames, canJoinGame, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
+import {
+  activeGames,
+  canJoinGame,
+  gameRoute,
+  isParkedGame,
+  mergeLiveGames,
+} from 'src/services/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
 import { useInterval } from 'src/composables/useInterval'
 import { musicTags } from 'src/utils/musicTracks'
@@ -491,6 +505,7 @@ export default defineComponent({
       musicCredit,
       isMusicItem,
       isActive,
+      isParkedGame,
       sectionTitle,
       emptyPlaceholder,
     }
@@ -549,6 +564,22 @@ export default defineComponent({
 .preview {
   position: relative;
   border-radius: 8px;
+}
+
+.parked-game {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  background: #000c;
+  border-radius: 12px;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .preview .rounded-borders {

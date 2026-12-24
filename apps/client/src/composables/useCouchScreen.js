@@ -169,5 +169,11 @@ export function useCouchScreen(seat, index, native) {
     return release()
   }
 
-  return { seat, index, phase, volume, video, code, start, close, pad, needsPlay }
+  function controllerTarget() {
+    if (closed || phase.value !== 'playing') return null
+    if (paired) return grant ? { display: { room: grant.room, code: grant.code } } : null
+    return session?.session_id ? { session_id: session.session_id } : null
+  }
+
+  return { seat, index, phase, volume, video, code, start, close, pad, needsPlay, controllerTarget }
 }

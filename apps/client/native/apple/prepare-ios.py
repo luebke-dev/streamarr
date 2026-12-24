@@ -39,6 +39,7 @@ def configure():
     info = plistlib.loads(file.read_bytes())
     info.update(
         CFBundleDisplayName=conf["appName"],
+        CFBundleURLTypes=[{"CFBundleURLSchemes": ["streamarr"]}],
         NSLocalNetworkUsageDescription="Connect to your Streamarr server on the local network.",
         NSCameraUsageDescription="Scan a Streamarr sign-in code or share your camera in a broadcast.",
         NSMicrophoneUsageDescription="Share your microphone when you enable it for a broadcast.",

@@ -28,58 +28,7 @@
       @lostpointercapture.capture="handleSurface"
       @click.capture="intercept"
     >
-      <div v-if="editing && guide" class="layout-guides" :style="{ '--guide-x':guide.x+'px','--guide-y':guide.y+'px' }" />
-      <TouchActionEditor v-if="editing && editorAction" :item="positions[editorAction.id]" :radial="editorAction.radial"
-        @close="editorAction=null" @remove="changeAction(null)" @save="changeAction"/>
-      <div v-if="editing" class="layout-tools">
-        <q-btn flat dense :icon="preview?'mdi-pencil':'mdi-eye-outline'" :aria-pressed="preview" :aria-label="$t('playPage.layoutPreview')" @click="togglePreview" />
-        <span v-if="preview" class="layout-hint">{{ $t('playPage.previewHint') }}</span>
-        <template v-else>
-        <template v-if="touchMode==='pad' && !keyboard">
-          <q-btn flat dense icon="mdi-plus-circle-outline" :aria-label="$t('playPage.addAction')" @click="openAction(false)" />
-          <q-btn flat dense icon="mdi-chart-donut" :aria-label="$t('playPage.addWheel')" @click="openAction(true)" />
-          <q-btn v-if="positions[selected]?.items" flat dense icon="mdi-pencil" :aria-label="$t('playPage.editAction')" @click="openAction(isWheel(positions[selected]),selected)" />
-        </template>
-        <q-btn flat dense icon="mdi-grid" :aria-label="$t('playPage.layoutGrid')" :color="grid?'primary':undefined" :aria-pressed="grid" @click="grid=!grid" />
-        <q-btn flat dense icon="mdi-undo" :aria-label="$t('playPage.layoutUndo')" :disable="!canUndo" @click="undo" />
-        <q-btn
-          flat
-          dense
-          icon="mdi-restore"
-          :aria-label="$t('playPage.layoutReset')"
-          @click="resetLayout"
-        />
-        <q-btn
-          flat
-          dense
-          icon="mdi-close"
-          :aria-label="$t('playPage.cancel')"
-          @click="finishLayout(false)"
-        />
-        <q-btn
-          flat
-          dense
-          color="positive"
-          icon="mdi-check"
-          :aria-label="$t('playPage.layoutSave')"
-          @click="finishLayout(true)"
-        />
-        <label v-if="selected" class="layout-size">
-          <q-icon name="mdi-resize" size="18px" />
-          <input
-            v-model.number="size"
-            @change="endResize"
-            type="range"
-            min="50"
-            max="200"
-            step="5"
-            :aria-label="$t('playPage.touchScale')"
-          />
-          <output>{{ size }}%</output>
-        </label>
-        <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
-        </template>
-      </div>
+      <TouchLayoutTools v-if="editing" :layout="layout" :actions="touchMode==='pad' && !keyboard" v-model:editor="editorAction" />
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
       <div
         v-if="embedded"
@@ -106,25 +55,11 @@
         "
         :key="String(editing) + personal + layouts.game.value.index + preview"
         :class="{ 'edge-controls': android }"
-        :preview="preview"
-        :gcd-seconds="controls.gcdSeconds"
+        v-bind="touchGamepadOptions(controls, editing, preview)"
         :actions-blocked="interrupted || !!gameDialog || settingsOpen || !!editorAction"
         @key="stream.key"
-        :fade="controls.touchFade && !editing"
-        :left-control="controls.leftControl"
-        :movement-speed="controls.movementSpeed"
-        :right-control="controls.rightControl"
-        :speed="controls.cameraSpeed"
         @toggle-toolbar="!editing && toggleByTap()"
-        :lock-left="controls.lockLeft"
-        :lock-right="controls.lockRight"
-        :lock-radius="controls.lockRadius"
         :positions="positions"
-        :style="{
-          opacity: editing && !preview ? 1 : controls.touchOpacity / 100,
-          '--pad-scale': controls.touchScale / 100,
-          '--pad-inset': controls.touchInset + 'px',
-        }"
         @input="stream.touchGamepad"
       />
       <TouchTrackpad
@@ -321,32 +256,8 @@
             {{ (stats?.loss || 0).toFixed(1) }}%
           </div>
         </div>
-        <div v-if="gameId" class="profile-picker">
-          <div class="row no-wrap items-center q-mb-xs">
-            <strong>{{ $t('playPage.layoutProfile') }}</strong>
-            <span class="ellipsis q-ml-sm">{{ gameTitle }}</span>
-          </div>
-          <div class="profile-switch" role="group" :aria-label="$t('playPage.layoutProfile')">
-            <q-btn
-              v-for="own in [false, true]"
-              :key="String(own)"
-              flat
-              no-caps
-              :aria-pressed="personal === own"
-              :icon="own ? 'mdi-gamepad-variant' : 'mdi-earth'"
-              :label="$t(own ? 'playPage.layoutGame' : 'playPage.layoutDefault')"
-              @click="selectProfile(own)"
-            />
-          </div>
-          <GameProfilePicker v-if="personal" :layouts="layouts" />
-          <label class="row items-center justify-between q-mt-sm">
-            {{ $t('playPage.sharedGcd') }}
-            <select class="gcd-select" v-model="controls.gcdSeconds">
-              <option :value="0">{{ $t('playPage.gcdOff') }}</option>
-              <option v-for="n in 40" :key="n" :value="n/10">{{ (n/10).toLocaleString() }} s</option>
-            </select>
-          </label>
-        </div>
+        <TouchControlSettings :profile="profile" :game-id="gameId" :game-title="gameTitle" :touch-mode="touchMode"
+          :toolbar-locked="toolbarLocked" :show-lens="!desktop && touchDevice" @edit="beginEdit">
         <details v-if="desktop && embedded">
           <summary>{{ $t('playPage.gameInputProfile') }}</summary>
           <div class="column">
@@ -379,40 +290,7 @@
             </label>
           </div>
         </details>
-        <q-btn
-          outline
-          no-caps
-          icon="mdi-cursor-move"
-          class="full-width q-mb-sm"
-          :label="$t('playPage.layoutEdit')"
-          :disable="toolbarLocked"
-          @click="beginEdit"
-        />
-        <div v-if="touchMode === 'pad'" class="column q-gutter-y-sm q-mb-sm">
-          <q-toggle dense v-model="controls.touchFade" :label="$t('playPage.touchFade')" />
-          <q-toggle v-if="!desktop && touchDevice" dense v-model="controls.touchLens" :label="$t('playPage.touchLens')" />
-          <small v-if="!desktop && touchDevice && controls.touchLens">{{ $t('playPage.touchLensHint') }}</small>
-        </div>
-        <TouchCameraSettings v-if="touchMode === 'pad'" left v-model="controls.leftControl" v-model:speed="controls.movementSpeed" />
-        <TouchCameraSettings v-if="touchMode === 'pad'" v-model="controls.rightControl" v-model:speed="controls.cameraSpeed" />
-        <div class="row items-center justify-between q-mb-xs">
-          <strong>{{ $t('playPage.lockSticks') }}</strong>
-          <q-toggle v-if="['stick', 'floating'].includes(controls.leftControl)" v-model="controls.lockLeft" dense :label="$t('playPage.lockLeft')" />
-          <q-toggle v-if="['stick', 'floating'].includes(controls.rightControl)" v-model="controls.lockRight" dense :label="$t('playPage.lockRight')" />
-        </div>
-        <label
-          v-for="field in fields"
-          v-show="field.key !== 'lockRadius' || (['stick', 'floating'].includes(controls.leftControl) && controls.lockLeft) || (['stick', 'floating'].includes(controls.rightControl) && controls.lockRight)"
-          :key="field.key"
-          >{{ $t('playPage.' + field.key) }} · {{ controls[field.key] }}
-          <input
-            type="range"
-            :min="field.min"
-            :max="field.max"
-            :step="field.step || 1"
-            v-model.number="controls[field.key]"
-          />
-        </label>
+        </TouchControlSettings>
       </div>
       <div
         v-if="editing && !preview"
@@ -466,7 +344,7 @@
         class="stream-toolbar"
         role="group"
         :aria-label="$t('playPage.gameToolbar')"
-        :class="{ visible: toolbarVisible || interrupted, mobile: touchDevice }"
+        :class="{ visible: toolbarVisible || interrupted, mobile: touchDevice, desktop }"
         :inert="!toolbarVisible && !interrupted"
       >
         <div class="toolbar-row" :class="{ 'game-control-bar': touchDevice }">
@@ -495,6 +373,11 @@
             @click="resumeDesktop"
           >
             <q-tooltip>{{ $t('playPage.nativeGame.resume') }}</q-tooltip>
+          </q-btn>
+          <q-btn v-if="localPads > 1 && !partyHere && !guest && !editing" flat dense round
+            icon="mdi-cellphone-wireless" :aria-label="$t('party.couch.addPhone')"
+            @click="openGameDialog('phone')">
+            <q-tooltip>{{ $t('party.couch.addPhone') }}</q-tooltip>
           </q-btn>
           <q-btn v-if="partyHere && !editing" flat dense no-caps
             icon="mdi-account-multiple" :size="touchDevice ? '15px' : 'sm'"
@@ -1012,7 +895,9 @@
     </div>
 
     <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
-      <section v-if="gameDialog === 'party'" class="exit-card" role="dialog"
+      <CouchControllerInvite v-if="gameDialog === 'phone'" :target="{session_id:sessionId}"
+        :count="localPads" @close="dismissDialog" />
+      <section v-else-if="gameDialog === 'party'" class="exit-card" role="dialog"
         aria-modal="true" aria-labelledby="party-title">
         <div class="row no-wrap items-center justify-between">
           <h2 id="party-title">{{ t('party.gameGroup') }}</h2>
@@ -1204,7 +1089,6 @@ import { useGameShortcuts } from 'src/composables/useGameShortcuts'
 import { useGameDialogs } from 'src/composables/useGameDialogs'
 import GameLauncherIcon from 'src/components/GameLauncherIcon.vue'
 import { useGameNetwork } from 'src/composables/useGameNetwork'
-import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { shortcutMap } from 'src/utils/gameShortcuts'
 import { useI18n } from 'vue-i18n'
@@ -1215,9 +1099,9 @@ import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
 import TouchTrackpad from './TouchTrackpad.vue'
 import { useGameLens } from 'src/composables/useGameLens'
-import { isWheel } from 'src/utils/touchActions'
-import GameProfilePicker from './GameProfilePicker.vue'
-import TouchActionEditor from './TouchActionEditor.vue'
+import TouchControlSettings from './TouchControlSettings.vue'
+import CouchControllerInvite from './CouchControllerInvite.vue'
+import TouchLayoutTools from './TouchLayoutTools.vue'
 import TouchGamepad from './TouchGamepad.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { Notify } from 'quasar'
@@ -1248,7 +1132,6 @@ import {
   gameResolutions as resolutions,
   gameToolbarKeys,
   pacingModes,
-  touchFields,
   gameHealth,
   hasTouchGameControls,
   twitchOptions,
@@ -1259,7 +1142,7 @@ import {
 
 import { useGameQuality } from 'src/composables/useGameQuality'
 import { useGameWarnings } from 'src/composables/useGameWarnings'
-import { useGameLayout, gamePosition, useGameControlProfile } from 'src/composables/useGameLayout'
+import { touchGamepadOptions, useGameLayout, gamePosition, useGameControlProfile } from 'src/composables/useGameLayout'
 import GameVideo from './GameVideo.vue'
 import PartyDetails from './PartyDetails.vue'
 import PartyControllerButton from './PartyControllerButton.vue'
@@ -1336,7 +1219,8 @@ const android = isAndroidApp()
 const immersive = ref(false)
 const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
-const { controls, personal, selectProfile, flush, layouts } = useGameControlProfile(props.gameId, auth)
+const profile = useGameControlProfile(props.gameId, auth)
+const { controls, personal, flush, layouts } = profile
 const qualityScope = gameQualityKey(auth.user?.guid, props.gameId)
 const saved = readPreferences(qualityScope)
 const shortcuts = shortcutMap(saved.shortcuts)
@@ -1369,16 +1253,9 @@ function resizeTo(size) {
 
 const keyboard = ref(false)
 const settingsOpen = ref(false)
-const { editing, positions, selected, size, editLayout, finishLayout, resetLayout, intercept,
-  grid, guide, preview, togglePreview, canUndo, undo, action, endResize } = useGameLayout(controls)
+const layout = useGameLayout(controls)
+const { editing, positions, editLayout, finishLayout, intercept, grid, preview, togglePreview } = layout
 const editorAction = ref(null)
-function openAction(radial,id) {
-  editorAction.value = {radial,id:id || 'action-'+generateDeviceId()}
-}
-function changeAction(value) {
-  action(editorAction.value.id, value)
-  editorAction.value = null
-}
 watch(editing, value=>{ if (!value) editorAction.value=null })
 function updateFrame(frame, key = 'pip') {
   if (!editing.value && !toolbarLocked.value)
@@ -1400,7 +1277,6 @@ function beginEdit() {
   if (gameVideo.value?.visible) gameVideo.value.dismiss()
   editLayout()
 }
-const fields = [...touchFields, { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 }]
 const guestPad = ref(true)
 const touchMode = computed(() => spectating.value ? 'off' : guest.value ? (guestPad.value ? 'pad' : 'off') : controls.value.touchMode)
 function chooseMode(mode) {
@@ -2330,7 +2206,8 @@ function onMatchResolution() {
   }
 }
 .tool-divider {
-  flex: 0 0 1px;
+  flex: none;
+  width: 1px;
   height: 22px;
   margin-inline: 5px;
   background: #ffffff45;
@@ -2379,33 +2256,6 @@ function onMatchResolution() {
 }
 .slow {
   color: #ffb56a;
-}
-.profile-picker {
-  margin-bottom: 12px;
-  span {
-    color: #b6c7d9;
-  }
-}
-.gcd-select {
-  background: #172539;
-  color: white;
-  padding: 8px;
-  border: 0;
-  border-radius: 10px;
-}
-.profile-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: #ffffff12;
-  padding: 3px;
-  border-radius: 20px;
-  .q-btn {
-    border-radius: 18px;
-    padding: 4px;
-  }
-  [aria-pressed='true'] {
-    background: #1468bf;
-  }
 }
 .quality .fair {
   color: #ffd184;
@@ -2462,8 +2312,11 @@ function onMatchResolution() {
 .stream-toolbar.mobile {
   top: max(6px, env(safe-area-inset-top));
   max-width: calc(100% - 104px);
-  .q-btn {
-    flex: 0 0 42px;
+  // WebKit ignores a button's flex basis when measuring max-content.
+  // Include controls rendered by child components in the intrinsic width.
+  .toolbar-row > :deep(.q-btn) {
+    flex: none;
+    width: 42px;
     height: 42px;
     border-radius: 50%;
   }
@@ -2510,6 +2363,19 @@ function onMatchResolution() {
   align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.stream-toolbar.desktop {
+  max-width: calc(100% - 16px);
+  .toolbar-row {
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow: visible;
+  }
+  .stream-status {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 }
 .game-stream-wrapper :deep([data-tv-focus]) {
   box-shadow:
@@ -2606,84 +2472,5 @@ function onMatchResolution() {
   color: white;
   z-index: 2;
 }
-.layout-grid::before {
-  background-image: linear-gradient(#a7dcff35 1px, transparent 1px),linear-gradient(90deg,#a7dcff35 1px, transparent 1px) !important;
-  background-size:24px 24px !important;
-  background-position:calc(50% + 12px) calc(50% + 12px) !important;
-}
-.layout-guides {
-  position:absolute;inset:0;pointer-events:none;z-index:35;
-  background:linear-gradient(#72e4ff,#72e4ff) var(--guide-x) 0/1px 100% no-repeat,
-    linear-gradient(#72e4ff,#72e4ff) 0 var(--guide-y)/100% 1px no-repeat;
-}
-.layout-tools {
-  position: absolute;
-  flex-wrap:wrap;
-  justify-content:center;
-  width:max-content;
-  z-index: 40;
-  top: max(18%, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  padding: 4px;
-  max-width: 98%;
-  background: var(--game-panel);
-  border: 1px solid #82ceff88;
-  border-radius: 16px;
-  color: white;
-  .q-btn {
-    min-width: min(11vw, 42px);
-    min-height: 40px;
-  }
-  .layout-size,
-  .layout-hint {
-    width: min(210px, 85vw);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    border-left: 1px solid #ffffff38;
-    padding: 4px 12px;
-    font-size: 13px;
-    min-height: 36px;
-    text-align: center;
-    input {
-      flex: 1;
-      min-width: 0;
-      accent-color: #70dcff;
-      height: 32px;
-    }
-    output {
-      min-width: 42px;
-      font-variant-numeric: tabular-nums;
-    }
-  }
-}
-.editing {
-  touch-action: none;
-  user-select: none;
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    background: #040d1d77;
-  }
-  :deep([data-move]) {
-    outline: 1px dashed #7ccaff;
-    cursor: move;
-    touch-action: none;
-    pointer-events: auto;
-  }
-  :deep([data-selected]) {
-    outline: 2px solid #70dcff;
-    outline-offset: 2px;
-    border-radius: 12px;
-  }
-  :deep([data-move] *) {
-    pointer-events: none;
-  }
-}
 </style>
+<style scoped lang="scss" src="src/css/gameEditing.scss"></style>

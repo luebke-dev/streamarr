@@ -39,7 +39,6 @@
       :label="t('party.couch.layout')"
       class="q-mb-md"
     />
-    <PartyGamePicker v-model="game" :label="split ? t('party.couch.host') : t('party.pickGame')" />
     <template v-if="split">
       <section v-for="(slot, index) in seats" :key="index" class="screen-options q-mt-sm">
         <div class="row items-center justify-between q-mb-sm">
@@ -54,10 +53,7 @@
             :aria-label="t('party.couch.player', { n: index + 2 })"
           />
         </div>
-        <PartyGamePicker
-          v-model="slot.game"
-          :label="game ? t('party.couch.sameAs', { game: game.title }) : t('party.pickGame')"
-        />
+        <q-toggle v-model="slot.same" :label="t('party.couch.sameGame')" />
       </section>
       <p class="text-caption text-grey-5 q-mt-sm q-mb-none">{{ t('party.couch.guestHint2') }}</p>
       <p class="text-caption text-grey-5 q-mt-sm q-mb-none" v-if="has('guest')">
@@ -76,8 +72,8 @@
         color="primary"
         unelevated
         icon="mdi-controller"
-        :label="t('party.couch.start')"
-        :disable="!game?.guid || overLimit"
+        :label="t('party.browseGames')"
+        :disable="overLimit"
         @click="start"
       />
     </div>
@@ -91,6 +87,7 @@
       :label="t('party.couch.useCode')"
       @click="joining = true"
     />
+    <ApproveDevice controller @controller="openPhone" />
   </section>
 </template>
 
@@ -99,14 +96,20 @@ import { computed, ref, watch } from 'vue'
 import { accountPermissions } from 'src/services/accountPermissions'
 import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'stores/party'
-import PartyGamePicker from './PartyGamePicker.vue'
 import CouchPair from './CouchPair.vue'
+import { useRouter } from 'vue-router'
+import ApproveDevice from './user-settings/ApproveDevice.vue'
+import { pairFromApp } from 'src/services/couchController'
 
-const props = defineProps({ suggestion: { type: Object, default: null } })
-const emit = defineEmits(['launch', 'paired'])
+const emit = defineEmits(['browse', 'paired'])
+const router = useRouter()
+function openPhone(link) {
+  pairFromApp(link)
+  emit('paired')
+  router.push({ name: 'couch-controller' })
+}
 const { t } = useI18n()
 const party = usePartyStore()
-const game = ref(props.suggestion)
 const count = ref(2)
 const split = ref(false)
 const joining = ref(false)
@@ -125,7 +128,7 @@ const counts = [2, 3, 4].map((value) => ({ value, label: String(value) }))
 const profiles = computed(() =>
   ['guest', 'account'].map((value) => ({ value, label: t('party.couch.' + value) })),
 )
-const others = ref(Array.from({ length: 3 }, () => ({ game: null, kind: 'guest' })))
+const others = ref(Array.from({ length: 3 }, () => ({ same: true, kind: 'guest' })))
 const seats = computed(() => others.value.slice(0, count.value - 1))
 const has = (kind) => seats.value.some((s) => s.kind === kind)
 const limit = ref(null)
@@ -152,19 +155,13 @@ watch(split, async (active, _, onCleanup) => {
 })
 
 function start() {
-  if (!game.value?.guid || overLimit.value) return
-  if (!split.value) return emit('launch', party.planGame(game.value.guid, { pads: count.value }))
-  const screens = [{ game: game.value, kind: 'host' }, ...seats.value]
-  emit(
-    'launch',
-    party.planScreens(
-      screens.map((s) => {
-        const item = s.game || game.value
-        return { mediaId: item.guid, title: item.title, kind: s.kind }
-      }),
-      layout.value,
-    ),
-  )
+  if (overLimit.value) return
+  const ready = party.browseCouch({
+    count: count.value,
+    layout: layout.value,
+    seats: split.value ? seats.value : null,
+  })
+  if (ready) emit('browse')
 }
 </script>
 

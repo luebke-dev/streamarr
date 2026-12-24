@@ -364,7 +364,7 @@ import { useMediaAdminActions } from 'src/composables/useMediaAdminActions'
 import { useMediaAvailability } from 'src/composables/useMediaAvailability'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import { usePageTitle } from 'src/composables/usePageTitle'
-import { usePartyGameHint } from 'src/composables/usePartyWebSocket'
+import { usePartyStore } from 'stores/party'
 import { useMediaTypeFlags } from 'src/composables/useMediaTypeFlags'
 import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
 import {
@@ -542,12 +542,7 @@ export default {
       isContainerType,
     } = typeFlags
 
-    usePartyGameHint(() => {
-      const item = mediaItem.value
-      return isGame.value && item?.guid && !item.extra_data?.launcher
-        ? { guid: item.guid, title: item.title }
-        : null
-    })
+    const party = usePartyStore()
 
     usePageTitle(() => {
       if (isSeason.value) return 'show.season'
@@ -661,7 +656,7 @@ export default {
     const placeholderText = computed(() => t(`${mediaType.value}.noPosterAvailable`))
 
     const { session: gameSession, resume: resumeGame } = useGameResume(
-      computed(() => isGame.value && !remoteControlStore.hasRemoteTarget ? mediaItem.value?.guid : null),
+      computed(() => isGame.value && !party.choosingGame && !remoteControlStore.hasRemoteTarget ? mediaItem.value?.guid : null),
       router,
       (key) => $q.notify({ type: 'warning', message: t(key) }),
     )
@@ -978,7 +973,11 @@ export default {
       playingMedia.value = true
 
       try {
-        if (isGame.value && !newSession && await resumeGame()) return
+        if (isGame.value) {
+          const target = party.selectGame(mediaItem.value)
+          if (target) return await router.push(target)
+          if (!newSession && await resumeGame()) return
+        }
 
         // For shows and seasons, use availability target
         if ((isShow.value || isSeason.value) && availability.value?.target_guid) {

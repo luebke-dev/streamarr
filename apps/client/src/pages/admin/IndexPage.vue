@@ -19,7 +19,7 @@
         <AdminPanel
           icon="mdi-play-circle-outline"
           :title="tr('activeStreams')"
-          :count="data.sessions ? sessions.length : null"
+          :count="data.sessions?.active_count"
           to="/admin/active-sessions"
           :action="tr('viewAll')"
         >
@@ -28,6 +28,7 @@
           <ActivePlaybackList
             v-else
             :rows="sessions"
+            :parked-count="data.sessions.parked_count"
             :unavailable="data.sessions?.unavailable"
             :limit="5"
             @refresh="refresh"

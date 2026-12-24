@@ -21,6 +21,8 @@ import { nativeNotice, watchNativeInbox } from 'src/services/nativeNotifications
 import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
 import { watchAndroidAudio } from 'src/services/androidAudio'
 import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
+import { watchControllerLinks } from 'src/services/couchController'
+import { isNativePlatform } from 'src/utils/authStorage'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { gameResolutionValues } from 'src/utils/gamePreferences'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
@@ -48,6 +50,12 @@ export default boot(({ router, app }) => {
     unsubscribe = null
   }
 
+  if (isNativePlatform()) {
+    const stopLinks = watchControllerLinks(router, key => Notify.create({
+      message: app.config.globalProperties.$t('party.couch.' + key), icon: 'mdi-cellphone-link-off', position: 'top',
+    }))
+    if (import.meta.hot) import.meta.hot.dispose(stopLinks)
+  }
   const ws = useWebSocket()
   const authStore = useAuthStore()
   if (isDesktopApp() || isAndroidApp()) {

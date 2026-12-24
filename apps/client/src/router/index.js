@@ -6,6 +6,7 @@ import {
   createWebHashHistory,
 } from 'vue-router'
 import routes from './routes'
+import { takeBrowserController } from 'src/services/couchController'
 import { needsServerAddress } from 'src/utils/authStorage'
 import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'
@@ -23,6 +24,7 @@ import { logger } from 'src/utils/logger'
  */
 
 export default defineRouter(function (/* { store, ssrContext } */) {
+  takeBrowserController()
   const createHistory = process.env.SERVER
     ? createMemoryHistory
     : process.env.VUE_ROUTER_MODE === 'history'
@@ -56,6 +58,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
   }
 
   Router.beforeEach(async (to, from, next) => {
+    if (to.name === 'couch-controller') return next()
     try {
       const authStore = useAuthStore()
 

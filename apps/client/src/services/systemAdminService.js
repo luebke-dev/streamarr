@@ -99,12 +99,14 @@ export async function getSessions() {
 }
 
 export async function getActivePlaybacks() {
-  const { data } = await api.get('/api/sessions/active')
+  const { data } = await api.get('/api/sessions/active', { params: { include_parked: true } })
   return data
 }
 
-export async function stopActivePlayback({ kind, session_id }) {
-  return api.delete(`/api/sessions/active/${kind}/${encodeURIComponent(session_id)}`)
+export async function stopActivePlayback({ kind, session_id, parked }) {
+  return api.delete(`/api/sessions/active/${kind}/${encodeURIComponent(session_id)}`, {
+    params: parked ? { parked: true } : {},
+  })
 }
 
 export async function cleanupSessions() {

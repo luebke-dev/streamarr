@@ -50,8 +50,19 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
     user_guid: 'a',
   }
   const transcode = { kind: 'transcode', session_id: 't', content_title: 'Episode', user_guid: 'b' }
+  const parked = {
+    ...game,
+    user_guid: 'other',
+    session_id: 'paused',
+    title: 'Rally',
+    content_title: 'Rally',
+    devices: 0,
+    parked: true,
+  }
   getActivePlaybacks.mockResolvedValue({
-    sessions: [direct, game, transcode],
+    sessions: [direct, game, transcode, parked],
+    active_count: 3,
+    parked_count: 1,
     unavailable: [],
     resources: { tx_bps: 1250000, gpus: [{ name: 'Test GPU', busy: 42 }] },
   })
@@ -82,7 +93,8 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
   })
   try {
     await flushPromises()
-    expect(wrapper.findAll('.playbacks .q-expansion-item')).toHaveLength(3)
+    expect(wrapper.findAll('.playbacks .q-expansion-item')).toHaveLength(4)
+    expect(wrapper.text()).toContain('Geparkt · 1')
     expect(wrapper.text()).toContain('Aktive Wiedergaben · 3')
     // Older servers still include host counters in the sessions response.
     expect(wrapper.text()).not.toContain('10.0 Mbit/s')
@@ -98,6 +110,14 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
     await flushPromises()
     expect(stopActivePlayback).toHaveBeenCalledWith(game)
     expect(getActivePlaybacks).toHaveBeenCalledTimes(2)
+    const row = wrapper.findAll('.game-row')[1]
+    await row.get('.q-item').trigger('click')
+    expect(row.findAll('button')).toHaveLength(1)
+    await row.get('button').trigger('click')
+    expect(wrapper.get('[role=dialog]').text()).toContain('geparkte Spiel „Rally“')
+    await wrapper.get('[role=dialog] .text-negative').trigger('click')
+    await flushPromises()
+    expect(stopActivePlayback).toHaveBeenLastCalledWith(parked)
   } finally {
     wrapper.unmount()
   }
