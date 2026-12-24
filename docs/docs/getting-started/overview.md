@@ -33,7 +33,7 @@ These are starting points for a home server. Size it for the most demanding comb
 | --- | --- | --- |
 | Watch movies and shows, play music or read books | Enable the relevant [libraries](../administration/libraries.md) and [try one local file](quick-start.md). Tag [music](../administration/libraries.md#music) by artist and album. Follow the [books and audiobooks guide](../administration/libraries.md#books-and-audiobooks) for book folders. | A mini PC or NAS with a recent 4-core CPU, 8 GB of RAM and an SSD for Streamarr data. Direct play works without a GPU. |
 | Convert video for a client | Configure [transcoding](../administration/transcoding.md) for files the client cannot play directly. | For frequent conversions, try 4–8 CPU cores, 16 GB of RAM and integrated graphics that support your codecs. |
-| Stream games | Enable **Games** and configure a [game runner](../administration/game-streaming.md) in Coordinator. | Meet the game's recommended specs for the target resolution. Leave room for Streamarr and video encoding. |
+| Stream games | Enable **Games** and configure a [game runner](../administration/game-streaming.md) in Coordinator. | Meet the game's recommended specs for the target resolution, leave room for video encoding and [prefer a local SSD for games](#where-to-install-games). |
 | Play together | Use one stream for a [shared game](../user-guide/watch-parties.md) or start separate games for split screens. | A game with built-in multiplayer runs once. Each independent game needs its own CPU, RAM, video memory and encoding capacity. |
 | Find missing media | Configure [indexers](../administration/indexers.md), [downloaders](../administration/downloaders.md) and [acquisition rules](../administration/acquisition.md). | Leave [working space](#storage) for simultaneous downloads and extraction. |
 
@@ -92,15 +92,21 @@ Choose the cards to test. The command uses the installed image and leaves runnin
 
 ## Storage
 
-Keep the database, artwork and preview caches on an SSD when possible. The guided setup defaults to `/var/lib/streamarr`. Manual Compose defaults to `./data`. You can split the following folders during [installation](installation.md#before-you-confirm). Check free space on the disk that holds Docker images as well. If you have a NAS and a small PC, you can run Streamarr on the PC and mount just the library from the NAS.
+Keep the database, artwork and preview caches on an SSD when possible. The guided setup defaults to `/var/lib/streamarr`. Manual Compose defaults to `./data`. You can split the following folders during [installation](installation.md#before-you-confirm). Check free space on the disk that holds Docker images as well. You can keep movies and shows on a NAS and choose a separate folder for games.
 
 - **PostgreSQL and Redis** benefit from low latency. Use local SSD storage for the database and queue. Keep your settings and keys private.
 - **Cache and transcoding** can share an SSD. Use a separate fast disk for temporary segments if several people often transcode at once.
 - **Usenet and torrents** need space for large transfers and the unpacked files. An SSD speeds up extraction. A large HDD works well for sustained transfers and seeding.
 - **Game state** holds runner configuration, game profiles and saves. Keep it on reliable local storage and include it in backups.
-- **Library**. Use local disks or a mounted NAS. If you add [more Coordinator hosts](../administration/coordinator.md), make the same media available to each host that needs it.
+- **Media libraries**. Local disks and mounted NAS shares work well for movies, shows, music and books. If you add [more Coordinator hosts](../administration/coordinator.md), make the same files available to each host that needs them.
 - **Working space**. Allow for incomplete downloads, unpacking, imported files and temporary video segments. An archive and its extracted files can coexist. Size this space for the largest jobs you run together.
 - **Backups**. Use a different disk or mounted NAS and keep a separate copy of the data you need to restore. [Link backups](../administration/link.md) cover the database. Keep your own backup of media and game saves.
+
+### Where to install games
+
+Use a **local SSD** for game installations on the Coordinator host that runs them. An HDD or a slow network share can increase load times and cause stuttering when you enter a new area.
+
+A **high-speed NAS** can work well if it delivers both high throughput and low latency for small reads. Try loading the same save from the NAS and a local SSD, then follow the same route through the game. If load times are similar and movement stays smooth, the NAS is a good fit. If you use [split screen](../user-guide/watch-parties.md#split-screen), repeat the test with your usual number of games running at once.
 
 ## Network and client
 
