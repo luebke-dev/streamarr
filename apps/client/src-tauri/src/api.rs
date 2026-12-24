@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use streamarr_desktop_player::capabilities::Capabilities;
 use streamarr_desktop_player::profile::ServerAddress;
 use streamarr_desktop_player::session::{
     classify_login_status, classify_refresh_status, login_body, native_headers, DeviceIdentity,
@@ -514,50 +513,6 @@ impl ApiClient {
                 response.status().as_u16()
             )))
         }
-    }
-
-    // ── Device registration (plan task 1.5) ──
-
-    /// Reports this client's capabilities for a device.
-    pub async fn put_capabilities(
-        &self,
-        access_token: &str,
-        device_guid: &str,
-        capabilities: &Capabilities,
-    ) -> Result<Value, ApiError> {
-        let response = self
-            .bearer(
-                self.request(
-                    reqwest::Method::PUT,
-                    &format!("/api/devices/me/{device_guid}/capabilities"),
-                ),
-                access_token,
-            )
-            .json(&capabilities.device_payload())
-            .send()
-            .await
-            .map_err(|e| ApiError::Unexpected(e.to_string()))?;
-        read_json(response).await
-    }
-
-    /// Fetches the capabilities the server has stored for a device.
-    pub async fn get_capabilities(
-        &self,
-        access_token: &str,
-        device_guid: &str,
-    ) -> Result<Value, ApiError> {
-        let response = self
-            .bearer(
-                self.request(
-                    reqwest::Method::GET,
-                    &format!("/api/devices/me/{device_guid}/capabilities"),
-                ),
-                access_token,
-            )
-            .send()
-            .await
-            .map_err(|e| ApiError::Unexpected(e.to_string()))?;
-        read_json(response).await
     }
 }
 

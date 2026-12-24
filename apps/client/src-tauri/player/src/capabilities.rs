@@ -6,7 +6,7 @@
 //!    h264/AC3 file being transcoded (`Audio: ac3 → aac`) although the client can
 //!    play AC3 natively. The reason was that no capabilities were sent, so the
 //!    server fell back to conservative defaults.
-//! 2. **The web client's HDR probe is wrong.** `apps/client/src/composables/usePlay.js`
+//! 2. **The web client's HDR probe is wrong.** `apps/client/src/platform/web/codecs.js`
 //!    probes with `type: 'media-source'`, which asks the *browser* what it can
 //!    decode — irrelevant when the video is decoded by mpv outside the webview.
 //!
@@ -14,14 +14,8 @@
 //! client does not claim becomes a transcode, and every codec it claims wrongly
 //! becomes a file that fails to play.
 //!
-//! # Two field names for one thing
-//!
-//! The play endpoint takes `client_max_resolution`
-//! (`api/v1/playback_params.py`), while the device-capability endpoint takes
-//! `max_resolution` (`schemas/device.py`). They mean the same thing. Rather than
-//! let callers guess, [`Capabilities::play_query`] and
-//! [`Capabilities::device_payload`] each emit the right name, and a golden test
-//! pins both against the server sources.
+//! The shell uses [`Capabilities::play_query`] for playback. The common client
+//! registers the measured decoder with the server on all platforms.
 
 use serde::{Deserialize, Serialize};
 
@@ -294,29 +288,6 @@ impl Capabilities {
         out
     }
 
-    /// JSON body for `PUT /api/devices/me/{guid}/capabilities`.
-    ///
-    /// Field names follow `schemas/device.py::DeviceCapabilitiesUpdate`. Note
-    /// `max_resolution` without the `client_` prefix, and that the codec lists
-    /// are JSON *arrays* here while the play endpoint wants comma-separated
-    /// strings for the same data.
-    pub fn device_payload(&self) -> serde_json::Value {
-        serde_json::json!({
-            "supported_video_codecs": self.video_codecs.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-            "supported_audio_codecs": self.audio_codecs.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-            "supported_containers": self.containers.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-            "max_resolution": self.max_resolution.as_str(),
-            "app_name": self.app_name,
-            "app_version": self.app_version,
-            // A native mpv client always direct-plays when the codec matches; it
-            // never needs the server to transcode for container reasons. Stating
-            // this is what stops the server from transcoding "just in case".
-            "supports_direct_play": true,
-            "supports_direct_stream": true,
-            "supports_transcoding": true,
-        })
-    }
-
     /// Whether a source file can be played without transcoding.
     ///
     /// Used by the UI to explain *why* something is being transcoded, and to
@@ -476,27 +447,6 @@ mod tests {
             !q.iter().any(|(k, _)| k == "max_resolution"),
             "the play endpoint does not know `max_resolution`"
         );
-    }
-
-    #[test]
-    fn device_payload_uses_max_resolution_without_prefix() {
-        let payload = caps().device_payload();
-        assert_eq!(payload["max_resolution"], "4k");
-        assert!(
-            payload.get("client_max_resolution").is_none(),
-            "the device endpoint does not know `client_max_resolution`"
-        );
-    }
-
-    /// The play endpoint wants comma-separated strings, the device endpoint wants
-    /// JSON arrays — same data, different shape.
-    #[test]
-    fn device_payload_uses_arrays_not_strings() {
-        let payload = caps().device_payload();
-        assert!(payload["supported_video_codecs"].is_array());
-        assert_eq!(payload["supported_video_codecs"][0], "h264");
-        assert_eq!(payload["app_name"], "Streamarr Desktop");
-        assert_eq!(payload["supports_direct_play"], true);
     }
 
     #[test]

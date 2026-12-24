@@ -203,7 +203,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { formatDuration, formatFileSize } from 'src/composables/useMediaFormatters'
-import { getCodecCapabilities } from 'src/composables/usePlay'
+import { getCodecCapabilities } from 'src/platform/capabilities'
 import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({

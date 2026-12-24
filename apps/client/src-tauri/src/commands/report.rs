@@ -931,9 +931,7 @@ pub async fn report_problem(
 /// codec from them: a wrong claim produces a stream that plays badly, and nothing
 /// in any log would say what was claimed.
 fn capabilities_summary(app: &tauri::AppHandle) -> Option<String> {
-    // The display size is part of the claim, so it is measured rather than
-    // assumed — the same defect as the hardcoded 1920 in `register_capabilities`,
-    // which existed once already.
+    // Report the dimensions measured for the active display.
     let width = crate::commands::session::current_display_size(app)
         .map(|(width, _)| width)
         .unwrap_or(0);

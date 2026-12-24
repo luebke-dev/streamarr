@@ -4,8 +4,6 @@ import { isDesktopApp } from 'src/platform/runtime'
 import { clearAuthTokens, setServerUrl } from 'src/platform/authStorage'
 import { setLocalStorageItem } from 'src/shared/utils/storageQuota'
 import { DEVICE_ID_KEY } from 'src/shared/session/deviceIdentity'
-import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
-import { remoteCapabilities } from 'src/shared/devices/onlineDevices'
 
 let offlineIdentity
 export function desktopOfflineOwner() {
@@ -61,27 +59,4 @@ export async function selectPairingProfile(server) {
     await rollback()
     throw error
   }
-}
-
-export async function registerDesktopControls(api) {
-  const connection = await invoke('desktop_connection')
-  const devices = (await api.get('/api/devices/me')).data.items || []
-  const device = devices.find((item) => item.device_id === connection.device_id)
-  if (!device) throw new Error('Native desktop device is not registered')
-  const path = `/api/devices/me/${device.guid}/capabilities`
-  const current = { ...(await api.get(path)).data }
-  delete current.device_guid
-  delete current.device_id
-  const measured = await invoke('capabilities')
-  return api.put(path, {
-    ...current,
-    game_resolutions: gameResolutionValues({ desktop: true }),
-    ...remoteCapabilities(),
-    supported_video_codecs: measured.video_codecs,
-    supported_audio_codecs: measured.audio_codecs,
-    supported_containers: measured.containers,
-    max_resolution: measured.max_resolution,
-    app_name: measured.app_name,
-    app_version: measured.app_version,
-  })
 }

@@ -1,10 +1,6 @@
 import { defineBoot } from '#q-app/wrappers'
 import { isDesktopApp, openExternalUrl } from 'src/platform/runtime'
 import { logger } from 'src/shared/utils/logger'
-import { watch } from 'vue'
-import { useAuthStore } from 'src/shared/session/auth'
-import { api } from 'src/shared/api/client'
-import { registerDesktopControls, synchronizeDesktopConnection } from 'src/platform/desktop/desktopConnection'
 
 function isExternalNavigation(url) {
   if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
@@ -20,13 +16,6 @@ function findAnchor(target) {
 
 export default defineBoot(() => {
   if (!isDesktopApp()) return
-  const auth = useAuthStore()
-  watch(() => auth.isAuthenticated, (authenticated) => {
-    synchronizeDesktopConnection().catch(()=>{})
-    if (authenticated) registerDesktopControls(api).catch((error) => {
-      logger.warn('[Desktop] Capability registration failed:', error)
-    })
-  }, { immediate: true })
 
   document.addEventListener('click', (event) => {
     const anchor = findAnchor(event.target)

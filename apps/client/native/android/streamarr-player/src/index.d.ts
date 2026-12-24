@@ -82,11 +82,13 @@ export interface PlayerTracks {
 
 /** Measured from MediaCodec and the display — not from the WebView. */
 export interface PlayerCapabilities {
-  videoCodecs: string[]
-  audioCodecs: string[]
+  video_codecs: string[]
+  audio_codecs: string[]
   containers: string[]
-  maxResolution: string | null
-  supportsHdr: boolean
+  max_resolution: string | null
+  hdr_supported: boolean
+  display_width?: number
+  display_height?: number
   source: 'android'
 }
 

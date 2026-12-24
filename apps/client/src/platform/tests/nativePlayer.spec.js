@@ -35,7 +35,7 @@ function fakePlugin(overrides = {}) {
     seek: vi.fn().mockResolvedValue(undefined),
     setTrack: vi.fn().mockResolvedValue(undefined),
     tracks: vi.fn().mockResolvedValue({ audio: [], subtitles: [] }),
-    capabilities: vi.fn().mockResolvedValue({ videoCodecs: ['h264'] }),
+    capabilities: vi.fn().mockResolvedValue({ video_codecs: ['h264'] }),
     addListener: vi.fn(async (name, handler) => {
       listeners.push({ name, handler })
       return { remove: vi.fn().mockResolvedValue(undefined) }

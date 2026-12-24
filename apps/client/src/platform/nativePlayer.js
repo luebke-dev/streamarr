@@ -40,7 +40,7 @@ import { createCapacitorAdapter } from 'src/platform/android/nativePlayerCapacit
  * composable that consumes them have to move together, and a number is cheaper to grep
  * than a comment.
  */
-export const NATIVE_PLAYER_CONTRACT_VERSION = 1
+export const NATIVE_PLAYER_CONTRACT_VERSION = 2
 
 /** @type {null | (() => object)} */
 let injectedFactory = null

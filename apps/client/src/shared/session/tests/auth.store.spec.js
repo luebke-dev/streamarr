@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   delete: vi.fn(),
 }))
 vi.mock('src/shared/api/client', () => ({ api }))
+vi.mock('src/shared/session/codecSettings', () => ({ syncCodecSettings: vi.fn() }))
 vi.mock('src/platform/desktop/session', () => ({
   forgetShellTokens: vi.fn().mockResolvedValue(undefined),
 }))
@@ -279,10 +280,7 @@ describe('handleLoginCallback', () => {
   })
 
   it('loads tokens from the URL fragment', async () => {
-    api.get
-      .mockResolvedValueOnce({ data: { id: 42 } })
-      .mockResolvedValueOnce({ data: { codec_match_bonus: 5, codec_mismatch_penalty: 10 } })
-    api.put.mockResolvedValueOnce({ data: {} })
+    api.get.mockResolvedValueOnce({ data: { id: 42 } })
     window.history.pushState({}, '', '/auth/callback#access_token=access&refresh_token=refresh')
     const store = useAuthStore()
 

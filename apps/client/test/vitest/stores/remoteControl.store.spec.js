@@ -4,7 +4,7 @@ import { nextTick, reactive } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
 const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
-vi.mock('src/composables/useDeviceCapabilities', () => ({ registerDeviceCapabilities: vi.fn() }))
+vi.mock('src/composables/useDeviceCapabilities', () => ({ registerDeviceCapabilities: vi.fn(), resetDeviceCapabilityRegistration: vi.fn() }))
 vi.mock('src/features/parties/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
 vi.mock('src/platform/runtime', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))

@@ -6,6 +6,8 @@
  * on platforms where the browser really is the decoder.
  */
 
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('src/shared/utils/logger', () => ({
@@ -17,9 +19,9 @@ vi.mock('src/platform/nativePlayer', () => ({
   getNativePlayer: () => nativePlayer,
 }))
 
-const detectCodecCapabilities = vi.fn()
-vi.mock('src/composables/usePlay', () => ({
-  detectCodecCapabilities: (...args) => detectCodecCapabilities(...args),
+const getCodecCapabilities = vi.fn()
+vi.mock('src/platform/capabilities', () => ({
+  getCodecCapabilities: (...args) => getCodecCapabilities(...args),
 }))
 
 const getMyDevices = vi.fn()
@@ -51,7 +53,7 @@ const ANDROID_CAPS = {
 beforeEach(() => {
   nativePlayer = null
   resetDeviceCapabilityRegistration()
-  detectCodecCapabilities.mockReset()
+  getCodecCapabilities.mockReset()
   getMyDevices.mockReset()
   updateMyDeviceCapabilities.mockReset()
 })
@@ -73,6 +75,26 @@ describe('toDeviceCapabilitiesPayload', () => {
     expect(payload).not.toHaveProperty('source')
   })
 
+  const schema = resolve('../server/src/streamarr/modules/devices/schemas/device.py')
+  it.runIf(existsSync(schema))('matches the server device schema on every platform', async () => {
+    const fields = readFileSync(schema, 'utf8')
+      .split('class DeviceCapabilitiesUpdate(')[1]
+      .split('\nclass ')[0]
+    nativePlayer = { platform: 'desktop' }
+    getCodecCapabilities.mockResolvedValue({
+      ...ANDROID_CAPS,
+      source: 'shell',
+      app_version: 'test',
+    })
+    getMyDevices.mockResolvedValue([{ guid: 'dev-guid', device_id: 'device-1' }])
+    const payload = await registerDeviceCapabilities()
+    expect(payload).toHaveProperty('max_resolution')
+    expect(payload).not.toHaveProperty('client_max_resolution')
+    for (const key of Object.keys(payload)) {
+      expect(fields).toContain('\n    ' + key + ':')
+    }
+  })
+
   it('omits an unknown resolution instead of sending null', () => {
     // `max_resolution: null` would fail validation; leaving the field out keeps whatever the
     // device registered before.
@@ -87,7 +109,7 @@ describe('registerDeviceCapabilities', () => {
     nativePlayer = null
 
     await expect(registerDeviceCapabilities()).resolves.toBeNull()
-    expect(detectCodecCapabilities).not.toHaveBeenCalled()
+    expect(getCodecCapabilities).not.toHaveBeenCalled()
     expect(updateMyDeviceCapabilities).not.toHaveBeenCalled()
   })
 
@@ -95,7 +117,7 @@ describe('registerDeviceCapabilities', () => {
     'advertises media and game commands together on %s',
     async (platform) => {
       nativePlayer = platform === 'web' ? null : { platform, negotiation: 'ui' }
-      detectCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
+      getCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
       getMyDevices.mockResolvedValue([
         {
           guid: 'dev-guid',
@@ -128,9 +150,60 @@ describe('registerDeviceCapabilities', () => {
     },
   )
 
+  it('uses the shell identity and desktop resolutions without a second device request', async () => {
+    nativePlayer = { platform: 'desktop', negotiation: 'shell' }
+    getCodecCapabilities.mockResolvedValue({
+      ...ANDROID_CAPS,
+      source: 'shell',
+      app_name: 'Streamarr Desktop',
+      app_version: 'test',
+    })
+    getMyDevices.mockResolvedValue([
+      { guid: 'other', device_id: 'other' },
+      {
+        guid: 'right',
+        device_id: 'device-1',
+        device_info: { capabilities: { max_bitrate: 5500 } },
+      },
+    ])
+    await Promise.all([registerDeviceCapabilities(), registerDeviceCapabilities()])
+    expect(getMyDevices).toHaveBeenCalledTimes(1)
+    expect(updateMyDeviceCapabilities).toHaveBeenCalledTimes(1)
+    expect(updateMyDeviceCapabilities).toHaveBeenCalledWith(
+      'right',
+      expect.objectContaining({
+        supported_video_codecs: ANDROID_CAPS.video_codecs,
+        app_name: 'Streamarr Desktop',
+        app_version: 'test',
+        supports_play_queue: true,
+        supports_remote_play_media: true,
+        max_bitrate: 5500,
+        supported_commands: expect.arrayContaining(['pause', 'play_game']),
+        game_resolutions: expect.arrayContaining([
+          'auto',
+          'side-by-side',
+          '5120x1440',
+          '2560x1440',
+          '3440x1440',
+        ]),
+      }),
+    )
+  })
+
+  it('discards an old login measurement and allows registering on the next login', async () => {
+    nativePlayer = { platform: 'android' }
+    getCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
+    getMyDevices.mockResolvedValue([{ guid: 'dev-guid', device_id: 'device-1' }])
+    const old = registerDeviceCapabilities()
+    resetDeviceCapabilityRegistration()
+    await expect(old).resolves.toBeNull()
+    await registerDeviceCapabilities()
+    expect(updateMyDeviceCapabilities).toHaveBeenCalledTimes(1)
+  })
+
   it('registers the measured capabilities once per device', async () => {
     nativePlayer = { platform: 'android', negotiation: 'ui' }
-    detectCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
+    getCodecCapabilities.mockResolvedValue(ANDROID_CAPS)
     getMyDevices.mockResolvedValue([
       { guid: 'dev-guid', device_id: 'device-1' },
       { guid: 'other-guid', device_id: 'device-2' },
@@ -153,7 +226,7 @@ describe('registerDeviceCapabilities', () => {
     // If the shell could not answer, "this device plays nothing" would be worse than the
     // stale record it replaced.
     nativePlayer = { platform: 'android', negotiation: 'ui' }
-    detectCodecCapabilities.mockResolvedValue({
+    getCodecCapabilities.mockResolvedValue({
       video_codecs: [],
       audio_codecs: [],
       containers: [],

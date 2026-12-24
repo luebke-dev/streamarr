@@ -267,7 +267,8 @@ pub struct CapabilitiesView {
     pub audio_codecs: Vec<String>,
     pub containers: Vec<String>,
     pub max_resolution: String,
-    pub supports_hdr: bool,
+    pub hdr_supported: bool,
+    pub source: &'static str,
     pub hardware_decode: bool,
     pub app_name: String,
     pub app_version: String,
@@ -300,7 +301,8 @@ impl CapabilitiesView {
                 .map(|c| c.as_str().to_string())
                 .collect(),
             max_resolution: caps.max_resolution.as_str().to_string(),
-            supports_hdr: caps.supports_hdr,
+            hdr_supported: caps.supports_hdr,
+            source: "shell",
             hardware_decode: caps.hardware_decode,
             app_name: caps.app_name.clone(),
             app_version: caps.app_version.clone(),
@@ -309,48 +311,6 @@ impl CapabilitiesView {
             play_query: caps.play_query(),
         }
     }
-}
-
-/// Reports the capabilities to the server for this device (plan task 1.5).
-#[tauri::command]
-pub async fn register_capabilities(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
-    let device_guid = state
-        .device
-        .guid
-        .clone()
-        .ok_or("Dieses Gerät ist dem Server noch nicht bekannt")?;
-    let access = {
-        let tokens = state.tokens.lock().unwrap();
-        tokens.load().ok_or("Nicht angemeldet")?.access_token
-    };
-    let client = state.api().map_err(|e| e.to_string())?;
-
-    // The display's real width, not a hardcoded 1920. `current_display_size` existed but
-    // was never called, so every installation reported 1080p regardless of its screen —
-    // on a 5120-wide monitor that understates the capability and invites the server to
-    // transcode or downscale media the screen could show natively.
-    let display_width = current_display_size(&app).map(|(w, _)| w).unwrap_or(1920);
-
-    // Measured, not assumed: the display's EDID answers the HDR half and the installed
-    // mpv answers the renderer half. Claiming either without a probe is a claim the server
-    // acts on — wrongly in both directions (plan §10).
-    let detected = detect_capabilities(display_width);
-    for note in &detected.notes {
-        log::info!("Fähigkeiten: {note}");
-    }
-    let caps = detected.capabilities;
-    log::info!(
-        "Melde Geräte-Capabilities: Auflösung {} bei Anzeigebreite {}",
-        caps.max_resolution.as_str(),
-        display_width
-    );
-    client
-        .put_capabilities(&access, &device_guid, &caps)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 /// The server's own answer about login options. Needs no authentication, so the
@@ -486,6 +446,18 @@ mod tests {
     }
 
     #[test]
+    fn decoder_contract_matches_the_web_and_android_players() {
+        let caps = Capabilities::detect(3840, false, false, true, "2026.2.1");
+        let value = serde_json::to_value(CapabilitiesView::from(&caps, 3840, 2160)).unwrap();
+        for field in ["video_codecs", "audio_codecs", "containers"] {
+            assert!(value[field].is_array(), "missing {field}");
+        }
+        assert!(value["max_resolution"].is_string());
+        assert_eq!(value["hdr_supported"], caps.supports_hdr);
+        assert_eq!(value["source"], "shell");
+    }
+
+    #[test]
     fn the_capabilities_view_exposes_the_play_query() {
         let caps = Capabilities::detect(3840, false, false, true, "2026.2.1");
         let view = CapabilitiesView::from(&caps, 3840, 2160);
@@ -573,13 +545,6 @@ mod tests {
         assert!(!stored_needs_refresh(&pair(u64::MAX), SystemTime::now()));
     }
 
-    /// The reported resolution must follow the display, not a constant.
-    ///
-    /// Guards the defect this fixed: `register_capabilities` passed a literal `1920`, so
-    /// a 4K or ultrawide screen advertised 1080p and the server was free to transcode
-    /// media the screen could have shown as it was.
-    /// The capabilities must follow measurements, not constants.
-    ///
     /// Guards the state this replaced: `hardware_decode` was passed as a literal `true`
     /// and HDR as a literal `false`, with a comment saying "until a display probe exists".
     /// Both are now probed, so this test asserts the two halves agree with the probes

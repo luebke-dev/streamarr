@@ -2,13 +2,8 @@ import { isTauri as isTauriRuntime } from '@tauri-apps/api/core'
 
 const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
-let desktopRuntime
-
 export function isDesktopApp() {
-  if (desktopRuntime === undefined) {
-    desktopRuntime = isTauriRuntime()
-  }
-  return desktopRuntime
+  return Boolean(globalThis.window?.__TAURI_INTERNALS__ || isTauriRuntime())
 }
 
 /**

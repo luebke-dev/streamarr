@@ -14,6 +14,8 @@ import {
 
 vi.mock('src/composables/usePlay', () => ({
   getMediaStreams: vi.fn(),
+}))
+vi.mock('src/platform/capabilities', () => ({
   getCodecCapabilities: async () => ({ max_resolution: '1080p' }),
 }))
 

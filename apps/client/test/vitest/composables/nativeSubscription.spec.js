@@ -1,14 +1,14 @@
 import { it, expect, vi } from 'vitest'
 import { effectScope } from 'vue'
 const native = vi.hoisted(() => ({
-  contractVersion: 1,
+  contractVersion: 2,
   subscribe: vi.fn().mockResolvedValue(() => {}),
   stop: vi.fn().mockResolvedValue(null),
   start: vi.fn().mockResolvedValue({ item_guid: 'test' }),
 }))
 vi.mock('src/platform/nativePlayer', () => ({
   getNativePlayer: () => native,
-  NATIVE_PLAYER_CONTRACT_VERSION: 1,
+  NATIVE_PLAYER_CONTRACT_VERSION: 2,
 }))
 import { useNativePlayback } from 'src/composables/useNativePlayback'
 

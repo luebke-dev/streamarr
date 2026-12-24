@@ -264,45 +264,6 @@ fn play_query_field_names_match_the_server() {
     }
 }
 
-/// The device-capability endpoint uses a *different* name for the same concept.
-/// Pinning both stops a well-meaning "unify the names" change from breaking one
-/// of the two endpoints.
-#[test]
-fn device_payload_field_names_match_the_server_schema() {
-    let Some(schema) = read("apps/server/src/streamarr/modules/devices/schemas/device.py") else {
-        eprintln!("skipping: schemas/device.py not available");
-        return;
-    };
-
-    use streamarr_desktop_player::capabilities::Capabilities;
-    let payload = Capabilities::detect(3840, true, true, true, "0.1.0").device_payload();
-    let object = payload.as_object().expect("payload is an object");
-
-    for key in object.keys() {
-        // Pydantic declares fields as `name: type = Field(...)`, so the bare
-        // identifier followed by a colon is the declaration — not a quoted
-        // string. (An earlier version of this test required quotes and failed on
-        // a perfectly good schema.)
-        let declared =
-            schema.contains(&format!("{key}:")) || schema.contains(&format!("\"{key}\""));
-        assert!(
-            declared,
-            "schemas/device.py no longer declares `{key}` — the device endpoint \
-             would reject or ignore it"
-        );
-    }
-
-    // The distinction that matters: this endpoint does NOT know the prefixed name.
-    assert!(
-        object.contains_key("max_resolution"),
-        "the device endpoint expects `max_resolution`"
-    );
-    assert!(
-        !object.contains_key("client_max_resolution"),
-        "`client_max_resolution` belongs to the play endpoint, not this one"
-    );
-}
-
 /// The codec names the client sends must be ones the server can match. The server
 /// normalises aliases in `libraries/base.py`, so the canonical spellings have to
 /// appear there.

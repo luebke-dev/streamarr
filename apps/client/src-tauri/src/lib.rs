@@ -301,7 +301,6 @@ pub fn run() {
             commands::session::desktop_connection,
             commands::session::capabilities,
             commands::session::token_backend,
-            commands::session::register_capabilities,
             commands::session::auth_status,
             commands::session::diagnose_connection,
             commands::bridge::api_request,

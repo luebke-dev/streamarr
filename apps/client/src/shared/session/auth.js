@@ -1,3 +1,4 @@
+import { syncCodecSettings } from './codecSettings'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api } from 'src/shared/api/client'
@@ -129,7 +130,8 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await api.get('/api/auth/me')
       user.value = response.data
       isAuthenticated.value = true
-      syncCodecSettings().catch((err) => logger.warn('Codec sync failed (non-fatal):', err))
+      const owner = user.value?.guid
+      if (owner) void syncCodecSettings(() => user.value?.guid === owner)
       return response.data
     } catch (error) {
       logger.error('Failed to fetch user info:', error)
@@ -402,78 +404,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function detectSupportedVideoCodecs() {
-    const video = document.createElement('video')
-    const codecs = []
-    // H.264 / AVC
-    if (video.canPlayType('video/mp4; codecs="avc1.42E01E"')) codecs.push('h264')
-    // H.265 / HEVC
-    if (
-      video.canPlayType('video/mp4; codecs="hev1.1.6.L93.90"') ||
-      video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.90"')
-    )
-      codecs.push('hevc')
-    // AV1
-    if (
-      video.canPlayType('video/mp4; codecs="av01.0.04M.08"') ||
-      video.canPlayType('video/webm; codecs="av01"')
-    )
-      codecs.push('av1')
-    // VP9
-    if (video.canPlayType('video/webm; codecs="vp9"')) codecs.push('vp9')
-    // VP8
-    if (video.canPlayType('video/webm; codecs="vp8"')) codecs.push('vp8')
-    return codecs
-  }
-
-  function detectSupportedAudioCodecs() {
-    const video = document.createElement('video')
-    const codecs = []
-    // AAC
-    if (video.canPlayType('audio/mp4; codecs="mp4a.40.2"')) codecs.push('aac')
-    // MP3
-    if (video.canPlayType('audio/mpeg')) codecs.push('mp3')
-    // Opus
-    if (
-      video.canPlayType('audio/ogg; codecs="opus"') ||
-      video.canPlayType('audio/webm; codecs="opus"')
-    )
-      codecs.push('opus')
-    // Vorbis
-    if (video.canPlayType('audio/ogg; codecs="vorbis"')) codecs.push('vorbis')
-    // AC-3 (Dolby Digital)
-    if (video.canPlayType('audio/ac3') || video.canPlayType('audio/mp4; codecs="ac-3"'))
-      codecs.push('ac3')
-    // E-AC-3 (Dolby Digital Plus)
-    if (video.canPlayType('audio/eac3') || video.canPlayType('audio/mp4; codecs="ec-3"'))
-      codecs.push('eac3')
-    // FLAC
-    if (video.canPlayType('audio/flac')) codecs.push('flac')
-    return codecs
-  }
-
-  async function syncCodecSettings() {
-    try {
-      const supportedVideoCodecs = detectSupportedVideoCodecs()
-      const supportedAudioCodecs = detectSupportedAudioCodecs()
-
-      // Fetch current settings to preserve existing bonus/penalty values
-      const currentRes = await api.get('/api/users/me/codec-settings')
-      const current = currentRes.data
-
-      await api.put('/api/users/me/codec-settings', {
-        supported_video_codecs: supportedVideoCodecs,
-        supported_audio_codecs: supportedAudioCodecs,
-        // Keep existing bonus/penalty or fall back to sensible defaults
-        codec_match_bonus: current.codec_match_bonus || 5,
-        codec_mismatch_penalty: current.codec_mismatch_penalty || 10,
-      })
-    } catch (error) {
-      // Non-critical — don't block login on failure
-      logger.warn('Failed to sync codec settings:', error)
-    }
-  }
-
   async function updateLanguageSettings(settings) {
     try {
       const response = await api.put('/api/users/me/language-settings', settings)
@@ -589,9 +519,6 @@ export const useAuthStore = defineStore('auth', () => {
     updatePlaybackPreferences,
     fetchGamingPreferences,
     updateGamingPreferences,
-    syncCodecSettings,
-    detectSupportedVideoCodecs,
-    detectSupportedAudioCodecs,
     getDeviceInfo,
   }
 })

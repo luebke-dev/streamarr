@@ -1,5 +1,6 @@
 import { ref } from 'vue'
-import { getMediaStreams, getCodecCapabilities } from 'src/composables/usePlay'
+import { getMediaStreams } from 'src/composables/usePlay'
+import { getCodecCapabilities } from 'src/platform/capabilities'
 import { recoveryQuality, serverQualities } from 'src/composables/nativePlaybackExtras'
 import { logger } from 'src/shared/utils/logger'
 

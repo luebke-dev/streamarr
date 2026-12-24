@@ -26,7 +26,7 @@ import { watchControllerLinks } from 'src/features/gaming/couch-play/couchContro
 import { isNativePlatform } from 'src/platform/authStorage'
 import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
-import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
+import { registerDeviceCapabilities, resetDeviceCapabilityRegistration } from 'src/composables/useDeviceCapabilities'
 
 import { revealDesktop as showDesktop } from 'src/platform/desktop/shell'
 
@@ -188,7 +188,8 @@ export default boot(({ router, app }) => {
     () => authStore.isAuthenticated,
     (authenticated, _, onCleanup) => {
       if (!authenticated) return
-      if (!isDesktopApp()) void registerDeviceCapabilities({ includeWeb: true })
+      void registerDeviceCapabilities({ includeWeb: true })
+      onCleanup(resetDeviceCapabilityRegistration)
       const off = ws.on('remote_control', handleCommand)
       onCleanup(off)
     },

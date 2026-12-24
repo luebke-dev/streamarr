@@ -1,3 +1,4 @@
+import { isDesktopApp } from 'src/platform/runtime'
 import { SHELL_EVENTS } from 'src/platform/playerEvents'
 
 /**
@@ -15,11 +16,6 @@ import { SHELL_EVENTS } from 'src/platform/playerEvents'
 
 import { logger } from 'src/shared/utils/logger'
 
-/**
- * The events the shell emits — see `apps/client/src-tauri/src/commands/player.rs`.
- *
- * Errors after load are distinct from an intentional stop.
- */
 /** Loads the Tauri core API, or `null` when this is not a Tauri window. */
 async function tauriCore() {
   try {
@@ -31,24 +27,12 @@ async function tauriCore() {
 }
 
 /**
- * Whether this is a Tauri window.
- *
- * `window.__TAURI_INTERNALS__` is what `@tauri-apps/api`'s own `isTauri()` checks, so this
- * agrees with `desktopPlatform.isDesktopApp()` without importing it — an import that would
- * pull the Tauri client into every bundle just to answer a boolean.
- */
-function hasTauriRuntime() {
-  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
-}
-
-/**
  * Creates the desktop adapter, or `null` outside a Tauri window.
  *
  * @param {object} [runtime] Injected API for tests: `{ invoke, listen }`.
  */
 export function createTauriAdapter(runtime = null) {
-  const available = runtime ? true : hasTauriRuntime()
-  if (!available) return null
+  if (!runtime && !isDesktopApp()) return null
 
   /** Resolves `invoke`, from the injected runtime or the real client. */
   async function invoke(command, args) {

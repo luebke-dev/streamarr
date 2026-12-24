@@ -20,9 +20,9 @@ import com.getcapacitor.JSObject
  * The returned shape is the one `usePlay.js` already reads from the desktop shell, so the
  * server-side negotiation gets a truthful capability set without a platform branch:
  *
- *     { videoCodecs, audioCodecs, containers, maxResolution, supportsHdr, source }
+ *     { video_codecs, audio_codecs, containers, max_resolution, hdr_supported, source }
  *
- * What this does *not* claim is HDR *playback* on an arbitrary screen. `supportsHdr` here
+ * What this does *not* claim is HDR *playback* on an arbitrary screen. `hdr_supported` here
  * reports what the display advertises; Media3 only uses it when the device's decoder and
  * the panel agree, and the plan keeps HDR out of v1 until it is measured against a real
  * panel.
@@ -75,15 +75,16 @@ object CapabilityProbe {
 
         val size = displaySize(context)
         return JSObject().apply {
-            put("videoCodecs", strings(video))
-            put("audioCodecs", strings(audio))
+            put("video_codecs", strings(video))
+            put("audio_codecs", strings(audio))
             put("containers", strings(CONTAINERS))
             // The label is what the play endpoint can act on.
-            put("maxResolution", size?.let { resolutionLabel(it.first, it.second) })
-            // The raw size is kept for the dialog and for bug reports: the label is coarse
-            // (a 1440p phone reports "1080p"), and "which panel is this?" is a real question.
-            put("displayResolution", size?.let { "${it.first}x${it.second}" })
-            put("supportsHdr", displaySupportsHdr(context))
+            put("max_resolution", size?.let { resolutionLabel(it.first, it.second) } ?: org.json.JSONObject.NULL)
+            size?.let {
+                put("display_width", it.first)
+                put("display_height", it.second)
+            }
+            put("hdr_supported", displaySupportsHdr(context))
             // Which decoder this answer is about: the interface shows it in the playback
             // dialog, and a bug report can tell a measurement from a browser guess.
             put("source", "android")
