@@ -76,13 +76,6 @@ export async function resetQualityProfile(type, favorites) {
   return response.data
 }
 
-// ---- Platform options ----
-
-export async function getPlatforms() {
-  const response = await api.get('/api/platforms')
-  return response.data
-}
-
 // ---- Metadata providers (admin config) ----
 
 export async function getMetadataProviders() {

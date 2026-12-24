@@ -341,8 +341,8 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useQuasar } from 'quasar'
+import { getPlatforms } from 'src/features/gaming/gameCatalog'
 import {
-  getPlatforms,
   getLibrary,
   getLibraryConfig,
   saveLibraryConfig,

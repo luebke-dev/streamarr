@@ -1,9 +1,7 @@
 import { ref, shallowRef, provide, inject, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useLayoutOptions } from './useLayoutOptions'
 import { logger } from 'src/shared/utils/logger'
 import {
-  getGenres,
-  getLists,
-  getPlatforms,
   getPageLayout,
   createPageLayout,
   updateSectionsOrder,
@@ -26,12 +24,8 @@ export function useLayoutEditor() {
   const layoutExists = ref(false)
   const layoutGuid = ref(null)
   const allSections = ref([])
-  const genreOptions = ref([])
-  const listOptions = ref([])
-  const platformOptions = ref([])
+  const { genreOptions, listOptions, platformOptions, loadReferenceData } = useLayoutOptions()
   const saving = ref(false)
-  const referenceLoaded = ref(false)
-  let referenceLoadPromise = null
 
   // Dialog state
   const showConfigDialog = ref(false)
@@ -42,34 +36,6 @@ export function useLayoutEditor() {
   function init(guid, sections) {
     layoutGuid.value = guid
     allSections.value = [...sections].sort((a, b) => a.order_index - b.order_index)
-  }
-
-  async function loadReferenceData() {
-    if (referenceLoaded.value) return
-    if (referenceLoadPromise) return referenceLoadPromise
-
-    referenceLoadPromise = (async () => {
-      const [genreData, listData, platformData] = await Promise.all([
-        getGenres(),
-        getLists({ per_page: 100 }),
-        getPlatforms(),
-      ])
-      genreOptions.value = (genreData || []).map((g) => ({ value: g.id, label: g.name }))
-      listOptions.value = (listData.items || listData || []).map((l) => ({
-        value: l.guid,
-        label: l.name,
-      }))
-      platformOptions.value = (platformData || []).map((p) => ({ value: p.id, label: p.name }))
-      referenceLoaded.value = true
-    })()
-
-    try {
-      await referenceLoadPromise
-    } catch (error) {
-      logger.error('Error loading reference data:', error)
-    } finally {
-      referenceLoadPromise = null
-    }
   }
 
   function toggleEditMode() {

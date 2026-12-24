@@ -1,14 +1,12 @@
+import { collectPages } from 'src/shared/api/collectPages'
 import { api } from 'src/shared/api/client'
 
 // All consumers need the same list, including devices beyond the first page.
-export async function getMyDevices() {
-  const devices = []
-  for (let page = 1; ; page++) {
+export function getMyDevices() {
+  return collectPages(async (page) => {
     const { data } = await api.get('/api/devices/me', { params: { page, page_size: 100 } })
-    const { items = [], total } = data
-    devices.push(...items)
-    if (!items.length || !total || devices.length >= total) return devices
-  }
+    return data
+  })
 }
 
 export async function discoverCastTargets(params = {}, signal) {

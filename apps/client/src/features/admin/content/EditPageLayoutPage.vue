@@ -121,7 +121,7 @@
                       <div class="col">
                         <div class="row items-center">
                           <q-icon
-                            :name="sectionTypeIcon(section.section_type)"
+                            :name="getSectionIcon(section.section_type)"
                             size="sm"
                             color="primary"
                             class="q-mr-sm"
@@ -188,6 +188,7 @@
       :sections="sections"
       :genre-options="genreOptions"
       :list-options="listOptions"
+      :platform-options="platformOptions"
       :saving="savingSection"
       @save="saveSection"
     />
@@ -217,7 +218,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useLayoutOptions } from 'src/features/library/home/useLayoutOptions'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
@@ -230,8 +232,6 @@ import {
   createPageLayoutSection,
   updatePageLayoutSection,
   deletePageLayoutSection,
-  getGenres,
-  getLists,
 } from 'src/features/admin/content/contentAdminService'
 import SectionConfigDialog from 'src/features/library/sections/SectionConfigDialog.vue'
 import { getSectionIcon, getSectionLabel } from 'src/features/library/sections/sectionRegistry'
@@ -265,12 +265,7 @@ const deletingSection = ref(false)
 
 // Options data
 const libraryOptions = ref([])
-const genreOptions = ref([])
-const listOptions = ref([])
-
-function sectionTypeIcon(type) {
-  return getSectionIcon(type)
-}
+const { genreOptions, listOptions, platformOptions, loadReferenceData } = useLayoutOptions()
 
 function sectionTypeLabel(type) {
   return getSectionLabel(type, t)
@@ -339,7 +334,6 @@ function openAddSection() {
 }
 
 // When showAddSection changes, open dialog
-import { watch } from 'vue'
 watch(showAddSection, (val) => {
   if (val) {
     openAddSection()
@@ -405,33 +399,20 @@ async function deleteSection() {
   }
 }
 
-// Load reference data
-async function loadReferenceData() {
+async function loadLibraries() {
   try {
-    const [libData, genreData, listData] = await Promise.all([
-      listLibraries(),
-      getGenres(),
-      getLists({ per_page: 100 }),
-    ])
-
-    libraryOptions.value = (libData || []).map((l) => ({
-      value: l.guid,
-      label: l.name,
-      type: l.type,
-    }))
-    genreOptions.value = (genreData || []).map((g) => ({ value: g.id, label: g.name }))
-    listOptions.value = (listData.items || listData || []).map((l) => ({
-      value: l.guid,
-      label: l.name,
+    const libraries = await listLibraries()
+    libraryOptions.value = libraries.map(({ guid, name, type }) => ({
+      value: guid,
+      label: name,
+      type,
     }))
   } catch (error) {
-    logger.error('Error loading reference data:', error)
+    logger.error('Failed to load layout libraries', error)
   }
 }
 
-onMounted(async () => {
-  await Promise.all([loadReferenceData(), loadLayout()])
-})
+onMounted(() => Promise.all([loadLibraries(), loadReferenceData(), loadLayout()]))
 </script>
 
 <style lang="scss" scoped>

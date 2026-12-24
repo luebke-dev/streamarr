@@ -346,3 +346,20 @@ describe('fetchUserLists', () => {
     expect(store.userLists).toEqual([])
   })
 })
+
+it('stops a paged read immediately after switching accounts', async () => {
+  const store = useListsStore()
+  let finish
+  api.get.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  const first = store.fetchUserLists('first')
+  await store.fetchUserLists(null)
+  finish({ data: { items: [{ guid: 'old' }], total: 120 } })
+  await first
+  expect(api.get).toHaveBeenCalledTimes(1)
+  expect(store.userLists).toEqual([])
+  expect(store.loading).toBe(false)
+})

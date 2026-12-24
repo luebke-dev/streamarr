@@ -1,3 +1,4 @@
+import { allLists } from './listApi'
 import { defineStore } from 'pinia'
 import { searchMedia } from 'src/features/search/searchApi'
 import { api } from 'src/shared/api/client'
@@ -79,21 +80,18 @@ export const useListsStore = defineStore('lists', () => {
 
     if (!userGuid) {
       userLists.value = []
+      initialized.value = false
+      loading.value = false
       return
     }
 
     try {
       loading.value = true
 
-      const response = await api.get(`/api/lists`, {
-        params: {
-          per_page: 50,
-          owner_guid: userGuid,
-        },
-      })
-
-      if (currentRequest !== userListsRequestId) return
-      userLists.value = response.data.items || []
+      const current = () => currentRequest === userListsRequestId
+      const lists = await allLists({ owner_guid: userGuid }, current)
+      if (!current()) return
+      userLists.value = lists
       initialized.value = true
     } catch (error) {
       if (currentRequest !== userListsRequestId) return

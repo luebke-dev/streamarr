@@ -1,10 +1,11 @@
+import { listPage } from './listApi'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 
 const listCache = { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 }
 
 export async function findSectionLists(params) {
-  const { data } = await cachedApiGet('/api/lists', { params }, listCache)
-  return data.items || []
+  const { items } = await listPage(params, listCache)
+  return items
 }
 
 export async function sectionListBySource(source) {
