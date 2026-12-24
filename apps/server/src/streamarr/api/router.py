@@ -44,6 +44,7 @@ from streamarr.modules.devices.routes.offline import router as devices_offline_r
 from streamarr.modules.downloads.routes.downloaders import router as downloaders_router
 from streamarr.modules.downloads.routes.downloads import router as downloads_router
 from streamarr.modules.downloads.routes.webhooks import router as webhooks_router
+from streamarr.modules.downloads.routes.wireguard import router as wireguard_router
 from streamarr.modules.gaming.routes.game_runtimes import router as game_runtimes_router
 from streamarr.modules.gaming.routes.lightrays import router as lightrays_router
 from streamarr.modules.gaming.routes.platforms import router as platforms_router
@@ -120,6 +121,7 @@ router.include_router(branding_router, prefix="/branding", tags=["branding"])
 router.include_router(cast_router, prefix="/cast", tags=["cast"])
 router.include_router(client_logs_router, prefix="/client-logs", tags=["client-logs"])
 router.include_router(collections_router, prefix="/collections", tags=["collections"])
+router.include_router(wireguard_router, prefix="/downloaders", tags=["downloaders"])
 router.include_router(downloaders_router, prefix="/downloaders", tags=["downloaders"])
 router.include_router(devices_router, prefix="/devices", tags=["devices"])
 router.include_router(devices_offline_router, prefix="/devices", tags=["devices"])

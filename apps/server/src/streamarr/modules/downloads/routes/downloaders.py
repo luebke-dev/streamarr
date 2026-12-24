@@ -10,7 +10,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
-from streamarr.modules.downloads.routes import wireguard
 from streamarr.modules.downloads.schemas.downloader import (
     DownloaderConfig,
     DownloaderRead,
@@ -23,7 +22,6 @@ from streamarr.modules.downloads.services.downloader import (
 )
 
 router = APIRouter()
-router.include_router(wireguard.router)
 
 
 class DownloaderTypeInfo(BaseModel):

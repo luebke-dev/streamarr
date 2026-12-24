@@ -77,15 +77,12 @@ class AutoDownloadService:
         if not link_types:
             logger.warning("No compatible music downloader configured")
             return None
-        releases = self._usable_releases(media_item, requested_quality, platform, link_types)
-        if not releases:
-            media_item = await self._search_missing(media_item, user_guid)
-            if not media_item:
-                return None
-            releases = self._usable_releases(media_item, requested_quality, platform, link_types)
-            if not releases:
-                logger.warning("No usable release for media item %s", media_item_guid)
-                return None
+        candidates = await self._release_candidates(
+            media_item, requested_quality, platform, link_types, user_guid
+        )
+        if candidates is None:
+            return None
+        media_item, releases = candidates
 
         # Resolve user preferences and codec settings
         scoring_params = await self._resolve_scoring_params(media_item, user_guid)
@@ -138,6 +135,28 @@ class AutoDownloadService:
             kind for kind in DOWNLOAD_LINK_TYPES
             if DownloaderService.compatible_clients(downloaders, kind)
         )
+
+    async def _release_candidates(
+        self,
+        item: MediaItem,
+        quality: str,
+        platform: str | None,
+        link_types: frozenset[str],
+        user_guid: str | None,
+    ) -> tuple[MediaItem, list[MediaRelease]] | None:
+        """Search once if no cached release matches the requested format and downloader."""
+        releases = self._usable_releases(item, quality, platform, link_types)
+        if releases:
+            return item, releases
+
+        refreshed = await self._search_missing(item, user_guid)
+        if refreshed is None:
+            return None
+        releases = self._usable_releases(refreshed, quality, platform, link_types)
+        if not releases:
+            logger.warning("No usable release for media item %s", refreshed.guid)
+            return None
+        return refreshed, releases
 
     def _usable_releases(self, item, quality, platform, link_types=DOWNLOAD_LINK_TYPES):
         releases = self._filter_blacklisted(item.releases or [])
