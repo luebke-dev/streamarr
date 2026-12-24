@@ -77,13 +77,8 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
-import {
-  getUser,
-  createUser,
-  updateUser,
-  updateUserPassword,
-  setUserAgeLimit,
-} from 'src/features/admin/access/accessAdminService'
+import { getUser, createUser, setUserAgeLimit } from 'src/features/admin/access/accessAdminService'
+import { updateUser, updateUserPassword } from 'src/shared/session/userApi'
 import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
 import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
 import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'

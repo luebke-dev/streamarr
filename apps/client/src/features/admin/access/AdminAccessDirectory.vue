@@ -66,12 +66,8 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useListDelete } from 'src/shared/composables/useResourceList'
 import { usePagedRows } from 'src/shared/composables/usePagedRows'
-import {
-  getUsers,
-  getGroups,
-  deleteUser,
-  deleteGroup,
-} from 'src/features/admin/access/accessAdminService'
+import { getUsers, getGroups, deleteGroup } from 'src/features/admin/access/accessAdminService'
+import { deleteUser } from 'src/shared/session/userApi'
 import { getDisplayName } from 'src/shared/utils/userDisplay'
 import EntryList from 'src/shared/components/lists/EntryList.vue'
 import EntryCard from 'src/shared/components/lists/EntryCard.vue'

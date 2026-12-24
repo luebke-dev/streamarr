@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useRowFilter } from 'src/shared/composables/useResourceList'
 import { coerceInt, coerceNumber } from 'src/shared/utils/formNumbers'
 import { getInitials, getDisplayName } from 'src/shared/utils/userDisplay'
-import { getTypeColor } from 'src/utils/banner'
+import { getTypeColor } from 'src/features/notifications/banner'
 
 it('filters updated local rows and restores all rows on clear', () => {
   const rows = ref([{ name: 'ABC' }, { name: 'DEF' }])

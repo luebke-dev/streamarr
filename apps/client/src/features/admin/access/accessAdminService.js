@@ -17,24 +17,9 @@ export async function createUser(userData) {
   return response.data
 }
 
-export async function updateUser(guid, userData) {
-  const response = await api.put(`/api/users/${guid}`, userData)
-  return response.data
-}
-
 export async function setUserAgeLimit(guid, age) {
   const response = await api.put(`/api/users/${guid}/parental-control`, { parental_max_age: age })
   return response.data.parental_max_age
-}
-
-export async function updateUserPassword(guid, payload) {
-  const response = await api.put(`/api/users/${guid}/password`, payload)
-  return response.data
-}
-
-export async function deleteUser(guid) {
-  const response = await api.delete(`/api/users/${guid}`)
-  return response.data
 }
 
 // --- Account detail panels ---

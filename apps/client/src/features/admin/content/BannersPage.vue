@@ -100,7 +100,7 @@
 
 <script setup>
 import FloatingAddButton from 'src/shared/components/lists/FloatingAddButton.vue'
-import { getTypeColor } from 'src/utils/banner'
+import { getTypeColor } from 'src/features/notifications/banner'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

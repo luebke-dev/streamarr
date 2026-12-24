@@ -161,7 +161,7 @@ import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { useSettingsStore } from 'stores/settings'
+import { useSettingsStore } from 'src/features/settings/settings'
 import { publicOrigin } from 'src/shared/utils/publicOrigin'
 import {
   getFavoritesSettings,

@@ -95,22 +95,22 @@ const routes = [
       },
       {
         path: '/history',
-        component: () => import('pages/ViewingHistoryPage.vue'),
+        component: () => import('src/features/account/history/ViewingHistoryPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'viewingHistory.title' },
       },
       {
         path: '/membership',
-        component: () => import('pages/MembershipPage.vue'),
+        component: () => import('src/features/account/membership/MembershipPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'membership.title' },
       },
       {
         path: '/friends',
-        component: () => import('pages/FriendsPage.vue'),
+        component: () => import('src/features/account/social/FriendsPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'friends.title' },
       },
       {
         path: '/invite-a-friend',
-        component: () => import('pages/InviteFriendsPage.vue'),
+        component: () => import('src/features/account/social/InviteFriendsPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'invite.title' },
       },
       {
@@ -122,13 +122,13 @@ const routes = [
 
       {
         path: '/requests',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'requests', personal: true },
         meta: { requiresAuth: true, pageTitle: 'acquisition.myRequests' },
       },
       {
         path: '/issues',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'issues', personal: true },
         meta: { requiresAuth: true, pageTitle: 'acquisition.myIssues' },
       },
@@ -157,7 +157,7 @@ const routes = [
       },
       {
         path: '/settings',
-        component: () => import('pages/UserSettingsPage.vue'),
+        component: () => import('src/features/account/UserSettingsPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'settings.title' },
       },
       {
@@ -197,22 +197,22 @@ const routes = [
       },
       {
         path: 'requests',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'requests' },
       },
       {
         path: 'issues',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'issues' },
       },
       {
         path: 'missing',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'missing' },
       },
       {
         path: 'replaced',
-        component: () => import('pages/AcquisitionPage.vue'),
+        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
         props: { view: 'replaced' },
       },
       {
@@ -396,7 +396,7 @@ const routes = [
   // but you can also remove it
   {
     path: '/:catchAll(.*)*',
-    component: () => import('pages/ErrorNotFound.vue'),
+    component: () => import('src/shared/navigation/ErrorNotFound.vue'),
     meta: { requiresAuth: true },
   },
 ]

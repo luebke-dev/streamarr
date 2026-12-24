@@ -20,8 +20,9 @@ const api = vi.hoisted(() => ({
   updateInvite: vi.fn(),
   deleteInvite: vi.fn(),
 }))
-vi.mock('src/services/socialService', () => api)
-vi.mock('src/composables/useInviteLink', () => ({ useInviteLink: () => vi.fn() }))
+vi.mock('src/features/account/social/socialService', () => api)
+vi.mock('src/shared/session/userApi', () => api)
+vi.mock('src/features/account/social/useInviteLink', () => ({ useInviteLink: () => vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('src/features/admin/access/accessAdminService', () => api)
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))

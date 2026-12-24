@@ -13,13 +13,13 @@ import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/shared/session/auth'
-import { useAppearanceStore } from 'src/stores/appearance'
+import { useAppearanceStore } from 'src/features/account/appearance/appearance'
 import { catalogScope } from 'src/shared/api/cachedRequests'
 import { startMetadataSync } from 'src/services/localMetadata'
 
 const desktop = isDesktopApp()
 const DesktopUpdatePrompt = defineAsyncComponent(
-  () => import('src/components/DesktopUpdatePrompt.vue'),
+  () => import('src/features/desktop/DesktopUpdatePrompt.vue'),
 )
 
 // Keep one reader alive across setup, sign-in, offline, admin and playback routes.

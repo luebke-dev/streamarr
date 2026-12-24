@@ -800,8 +800,7 @@ it.each([
 it('saves Twitch chat and launch mode independently for the current player', async () => {
   const { twitchAccount } = await import('src/features/gaming/sessions/coordinatorService')
   const { twitchOptions } = await import('src/features/gaming/sessions/gamePreferences')
-  const { default: TwitchSettings } =
-    await import('src/components/user-settings/TwitchSettings.vue')
+  const { default: TwitchSettings } = await import('src/features/account/gaming/TwitchSettings.vue')
   account.user = { guid: 'tester' }
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
   const view = mount(TwitchSettings, {

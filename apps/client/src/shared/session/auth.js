@@ -1,3 +1,4 @@
+import { getCurrentUser } from './userApi'
 import { syncCodecSettings } from './codecSettings'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
@@ -127,12 +128,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function fetchUserInfo() {
     try {
-      const response = await api.get('/api/auth/me')
-      user.value = response.data
+      const profile = await getCurrentUser()
+      user.value = profile
       isAuthenticated.value = true
       const owner = user.value?.guid
       if (owner) void syncCodecSettings(() => user.value?.guid === owner)
-      return response.data
+      return profile
     } catch (error) {
       logger.error('Failed to fetch user info:', error)
       // Only tear down the session on a definitive auth rejection. Transient

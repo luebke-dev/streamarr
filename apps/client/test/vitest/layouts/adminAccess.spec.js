@@ -26,16 +26,20 @@ vi.mock('src/shared/navigation/useCouchMode', () => ({
   useCouchDrawer: () => ({ leftDrawerOpen: ref(false), toggleLeftDrawer: vi.fn() }),
   useCouchMode: () => ({ isSupported: true, active: false }),
 }))
-vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
+vi.mock('src/features/settings/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/features/auth/authService', () => ({ getInstallWizard: vi.fn() }))
 vi.mock('src/shared/api/linkRouting', async (real) => ({
   ...(await real()),
   refreshServerRoute: check,
 }))
 vi.mock('src/shared/navigation/DrawerItem.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('components/AccountButton.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('components/GlobalBanners.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('components/FriendRequestBanner.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('src/features/account/AccountButton.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('src/features/notifications/GlobalBanners.vue', () => ({
+  default: { template: '<span />' },
+}))
+vi.mock('src/features/account/social/FriendRequestBanner.vue', () => ({
+  default: { template: '<span />' },
+}))
 let wrapper
 async function render() {
   http.get.mockResolvedValue({ data: { url: remote, administration_enabled: false } })

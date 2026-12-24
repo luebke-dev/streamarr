@@ -63,7 +63,7 @@
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
-import { useSettingsStore } from 'src/stores/settings'
+import { useSettingsStore } from 'src/features/settings/settings'
 import { useLibraryScan } from 'src/composables/useLibraryScan'
 
 const props = defineProps({ mediaType: String, afterScan: Boolean })

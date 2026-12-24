@@ -386,7 +386,9 @@ const GameStreamView = defineAsyncComponent(
 )
 const BookReader = defineAsyncComponent(() => import('components/BookReader.vue'))
 const PlayStatusScreen = defineAsyncComponent(() => import('components/PlayStatusScreen.vue'))
-const ReportProblemDialog = defineAsyncComponent(() => import('components/ReportProblemDialog.vue'))
+const ReportProblemDialog = defineAsyncComponent(
+  () => import('src/features/acquisition/ReportProblemDialog.vue'),
+)
 const IdentifySongDialog = defineAsyncComponent(() => import('components/IdentifySongDialog.vue'))
 
 const props = defineProps({ playbackRoute: Object, mini: Boolean })

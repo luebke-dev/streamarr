@@ -229,7 +229,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingsForm from './SettingsForm.vue'
-import { acquisitionRequest, issueReasons } from 'src/composables/useAcquisition'
+import { acquisitionRequest, issueReasons } from 'src/features/acquisition/useAcquisition'
 
 const { t } = useI18n()
 const requests = ref(null)

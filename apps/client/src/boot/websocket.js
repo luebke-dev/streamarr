@@ -37,8 +37,8 @@ export default defineBoot(({ app, router }) => {
         throw error
       }
     }
-    const { api } = await import('src/shared/api/client')
-    if (authStore.isAuthenticated) await api.get('/api/auth/me', { timeout: 5000 })
+    const { getCurrentUser } = await import('src/shared/session/userApi')
+    if (authStore.isAuthenticated) await getCurrentUser({ timeout: 5000 })
   }
 
   // Login often changes both values in the same tick. Open one connection

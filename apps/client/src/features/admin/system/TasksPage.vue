@@ -242,7 +242,7 @@ import {
   getTaskRun,
 } from 'src/features/admin/system/systemAdminService'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
-import AsyncState from 'src/components/AsyncState.vue'
+import AsyncState from 'src/shared/components/AsyncState.vue'
 
 const { t, te, locale } = useI18n()
 const tab = ref('catalog')

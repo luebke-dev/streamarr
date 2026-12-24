@@ -1,6 +1,7 @@
 <template>
   <div>
     <PasswordField
+      autocomplete="new-password"
       :model-value="modelValue"
       :label="passwordLabel"
       :dark="dark"
@@ -9,6 +10,7 @@
       @update:model-value="$emit('update:modelValue', $event)"
     />
     <PasswordField
+      autocomplete="new-password"
       :model-value="confirm"
       :label="confirmLabel"
       :dark="dark"
@@ -44,7 +46,7 @@ defineEmits(['update:modelValue', 'update:confirm'])
 const passwordRules = computed(() => {
   const rules = [
     (val) => !!val || props.messages.required,
-    (val) => val.length >= props.minLength || props.messages.minLength,
+    (val) => val?.length >= props.minLength || props.messages.minLength,
   ]
   if (props.requireComplexity) {
     rules.push((val) => /(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(val) || props.messages.complexity)

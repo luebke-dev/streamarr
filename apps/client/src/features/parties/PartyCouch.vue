@@ -98,7 +98,7 @@ import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'src/features/parties/party'
 import CouchPair from './CouchPair.vue'
 import { useRouter } from 'vue-router'
-import ApproveDevice from 'src/components/user-settings/ApproveDevice.vue'
+import ApproveDevice from 'src/features/account/devices/ApproveDevice.vue'
 import { pairFromApp } from 'src/features/gaming/couch-play/couchController'
 
 const emit = defineEmits(['browse', 'paired'])

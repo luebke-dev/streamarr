@@ -102,7 +102,7 @@
 </template>
 
 <script setup>
-import { getTypeColor } from 'src/utils/banner'
+import { getTypeColor } from 'src/features/notifications/banner'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
