@@ -6,7 +6,13 @@ import { logger } from 'src/shared/utils/logger'
 import { musicTags } from 'src/features/music/musicTracks'
 
 export function useMediaAdminActions({
-  mediaItem, files, releases, downloads, loadMediaItem, isSuperuser, onDiscographyRefresh,
+  mediaItem,
+  files,
+  releases,
+  downloads,
+  loadMediaItem,
+  isSuperuser,
+  onDiscographyRefresh,
 }) {
   const refreshingMetadata = ref(false)
   const searchingReleases = ref(false)
@@ -15,6 +21,7 @@ export function useMediaAdminActions({
   const deletingFileId = ref(null)
   const downloadingReleaseId = ref(null)
   const timers = useTimeoutRegistry()
+  let pageRevision = 0
   let releaseTimer
   let releaseSearch = 0
   const revisions = new Map()
@@ -86,79 +93,75 @@ export function useMediaAdminActions({
     }
   }
 
-  async function downloadRelease(release) {
-    if (!guid() || !release?.links?.length) return
-
-    downloadingReleaseId.value = release.guid
+  // The dialog can outlive a change of title. Let the server finish the
+  // requested operation, but only update the view that started it.
+  async function changeMedia(action, { busy, pending = true, onSuccess } = {}) {
+    if (!canMutateMedia() || busy?.value) return
+    const id = guid()
+    const page = pageRevision
+    const current = () => page === pageRevision && id === guid()
+    const idle = busy?.value
+    if (busy) busy.value = pending
     try {
-      await mediaService.downloadMediaRelease(guid(), release.guid)
-    } catch {
-      // silently ignore
+      await action(id)
+      if (current()) onSuccess?.()
+    } catch (error) {
+      logger.error('Media change failed', error.response?.status)
     } finally {
-      downloadingReleaseId.value = null
+      if (busy && current()) busy.value = idle
     }
   }
 
-  async function deleteRelease(release) {
-    if (!canMutateMedia() || !release) return
-    try {
-      await mediaService.deleteMediaRelease(guid(), release.guid)
-      releases.value = releases.value.filter((item) => item.guid !== release.guid)
-    } catch {
-      // silently ignore
-    }
+  function downloadRelease(release) {
+    if (!release?.guid || !release.links?.length) return
+    return changeMedia((id) => mediaService.downloadMediaRelease(id, release.guid), {
+      busy: downloadingReleaseId,
+      pending: release.guid,
+    })
   }
 
-  async function deleteAllReleases() {
-    if (!canMutateMedia()) return
-    try {
-      await mediaService.deleteAllMediaReleases(guid())
-      releases.value = []
-    } catch {
-      // silently ignore
-    }
+  function deleteRelease(release) {
+    if (!release?.guid) return
+    return changeMedia((id) => mediaService.deleteMediaRelease(id, release.guid), {
+      onSuccess: () => {
+        releases.value = releases.value.filter((item) => item.guid !== release.guid)
+      },
+    })
   }
 
-  async function reprobeFile(file) {
-    if (!canMutateMedia() || !file) return
-
-    reprobingFileId.value = file.guid
-    try {
-      await mediaService.reprobeMediaFile(guid(), file.guid)
-      timers.schedule(loadMediaItem, 3000)
-    } catch (err) {
-      logger.error('Error reprobing file:', err)
-    } finally {
-      reprobingFileId.value = null
-    }
+  function deleteAllReleases() {
+    return changeMedia(mediaService.deleteAllMediaReleases, {
+      onSuccess: () => {
+        releases.value = []
+      },
+    })
   }
 
-  async function deleteFile(file) {
-    if (!canMutateMedia() || !file) return
-
-    deletingFileId.value = file.guid
-    try {
-      await mediaService.deleteMediaFile(guid(), file.guid)
-      files.value = files.value.filter((item) => item.guid !== file.guid)
-    } catch (err) {
-      logger.error('Error deleting file:', err)
-    } finally {
-      deletingFileId.value = null
-    }
+  function reprobeFile(file) {
+    if (!file?.guid) return
+    return changeMedia((id) => mediaService.reprobeMediaFile(id, file.guid), {
+      busy: reprobingFileId,
+      pending: file.guid,
+      onSuccess: () => timers.schedule(loadMediaItem, 3000),
+    })
   }
 
-  async function reprobeAllFiles() {
-    if (!canMutateMedia()) return
+  function deleteFile(file) {
+    if (!file?.guid) return
+    return changeMedia((id) => mediaService.deleteMediaFile(id, file.guid), {
+      busy: deletingFileId,
+      pending: file.guid,
+      onSuccess: () => {
+        files.value = files.value.filter((item) => item.guid !== file.guid)
+      },
+    })
+  }
 
-    reprobingFiles.value = true
-    try {
-      await mediaService.reprobeAllMediaFiles(guid())
-      timers.schedule(loadMediaItem, 5000)
-    } catch (err) {
-      logger.error('Error reprobing all files:', err)
-    } finally {
-      reprobingFiles.value = false
-    }
+  function reprobeAllFiles() {
+    return changeMedia(mediaService.reprobeAllMediaFiles, {
+      busy: reprobingFiles,
+      onSuccess: () => timers.schedule(loadMediaItem, 5000),
+    })
   }
 
   function finishDiscography(request, success) {
@@ -179,7 +182,10 @@ export function useMediaAdminActions({
       const item = await mediaService.reloadMediaItem(id)
       if (revision !== artistRead || guid() !== id || item?.guid !== id) return
       mediaItem.value = item
-      if (updated || (item.last_metadata_updated_at && item.last_metadata_updated_at !== request?.previous))
+      if (
+        updated ||
+        (item.last_metadata_updated_at && item.last_metadata_updated_at !== request?.previous)
+      )
         finishDiscography(request, true)
     } catch (error) {
       logger.warn('Could not reload artist', error)
@@ -189,48 +195,51 @@ export function useMediaAdminActions({
   function ensureDiscography() {
     const item = mediaItem.value
     if (item?.media_type !== 'ARTISTS' || musicTags(item).release_groups?.length) return
-    if (item.external_ids?.some((link) => ['spotify', 'musicbrainz_artist'].includes(link.provider)))
+    if (
+      item.external_ids?.some((link) => ['spotify', 'musicbrainz_artist'].includes(link.provider))
+    )
       return refreshMetadata(true)
   }
 
   async function refreshMetadata(automatic = false) {
     if (!canMutateMedia() || refreshingMetadata.value) return
 
-    refreshingMetadata.value = true
-    if (mediaItem.value.media_type === 'ARTISTS') {
-      const request = { id: guid(), previous: mediaItem.value.last_metadata_updated_at, automatic }
-      discography = request
-      try {
-        await mediaService.refreshMetadata(request.id)
-        // The socket normally completes this. Recheck after a lost event or
-        // while offline, without remounting the page or restarting the job.
-        const delays = [5000, 10000, 20000, 30000, 30000]
-        const retry = () => {
-          if (request !== discography) return
-          if (!delays.length) return finishDiscography(request, false)
-          request.timer = timers.schedule(async () => {
-            await reloadArtist()
-            retry()
-          }, delays.shift())
-        }
-        retry()
-      } catch (error) {
-        logger.warn('Could not refresh artist', error)
-        finishDiscography(request, false)
-      }
-      return
+    if (mediaItem.value.media_type !== 'ARTISTS') {
+      return changeMedia(mediaService.refreshMetadata, {
+        busy: refreshingMetadata,
+        onSuccess: () => timers.schedule(loadMediaItem, 2000),
+      })
     }
+
+    refreshingMetadata.value = true
+    const request = { id: guid(), previous: mediaItem.value.last_metadata_updated_at, automatic }
+    discography = request
     try {
-      await mediaService.refreshMetadata(guid())
-      timers.schedule(loadMediaItem, 2000)
-    } catch (err) {
-      logger.error('Error refreshing metadata:', err)
-    } finally {
-      refreshingMetadata.value = false
+      await mediaService.refreshMetadata(request.id)
+      // The socket normally completes this. Recheck after a lost event or
+      // while offline, without remounting the page or restarting the job.
+      const delays = [5000, 10000, 20000, 30000, 30000]
+      const retry = () => {
+        if (request !== discography) return
+        if (!delays.length) return finishDiscography(request, false)
+        request.timer = timers.schedule(async () => {
+          await reloadArtist()
+          retry()
+        }, delays.shift())
+      }
+      retry()
+    } catch (error) {
+      logger.warn('Could not refresh artist', error)
+      finishDiscography(request, false)
     }
   }
 
   function clearAdminTimers() {
+    pageRevision++
+    reprobingFileId.value = null
+    deletingFileId.value = null
+    downloadingReleaseId.value = null
+    reprobingFiles.value = false
     releaseSearch++
     artistRead++
     discography = null

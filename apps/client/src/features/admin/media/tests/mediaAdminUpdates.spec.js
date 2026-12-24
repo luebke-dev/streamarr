@@ -8,6 +8,9 @@ import * as mediaService from 'src/features/library/mediaService'
 vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: vi.fn() }))
 vi.mock('src/features/library/mediaService', () => ({
   searchMediaReleases: vi.fn(),
+  deleteAllMediaReleases: vi.fn(),
+  reprobeMediaFile: vi.fn(),
+  downloadMediaRelease: vi.fn(),
   refreshMetadata: vi.fn(),
   reloadMediaItem: vi.fn(),
 }))
@@ -16,6 +19,7 @@ let wrapper
 function setup(isAdmin = true) {
   const mediaItem = ref({ guid: 'movie' })
   const onDiscographyRefresh = vi.fn()
+  const loadMediaItem = vi.fn()
   const releases = ref([])
   const files = ref([])
   let actions
@@ -23,6 +27,7 @@ function setup(isAdmin = true) {
     setup() {
       actions = useMediaAdminActions({
         mediaItem,
+        loadMediaItem,
         releases,
         files,
         isSuperuser: ref(isAdmin),
@@ -31,7 +36,7 @@ function setup(isAdmin = true) {
       return () => null
     },
   })
-  return { actions, mediaItem, releases, files, onDiscographyRefresh }
+  return { actions, mediaItem, releases, files, onDiscographyRefresh, loadMediaItem }
 }
 
 afterEach(() => {
@@ -124,4 +129,47 @@ it('leaves the current discography intact if the worker has no trustworthy resul
   expect(onDiscographyRefresh).toHaveBeenCalledExactlyOnceWith(false)
   expect(mediaService.reloadMediaItem).not.toHaveBeenCalled()
   expect(mediaItem.value).toEqual(updated)
+})
+
+it('does not remove the next title’s releases after a late admin response', async () => {
+  const { actions, mediaItem, releases } = setup()
+  const pending = Promise.withResolvers()
+  mediaService.deleteAllMediaReleases.mockReturnValue(pending.promise)
+  const task = actions.deleteAllReleases()
+  actions.clearAdminTimers()
+  mediaItem.value = { guid: 'next' }
+  releases.value = [{ guid: 'new' }]
+  pending.resolve()
+  await task
+  expect(releases.value).toEqual([{ guid: 'new' }])
+})
+
+it('does not schedule old file jobs after returning to the same title', async () => {
+  vi.useFakeTimers()
+  const { actions, loadMediaItem } = setup()
+  const pending = Promise.withResolvers()
+  mediaService.reprobeMediaFile.mockReturnValueOnce(pending.promise)
+  const task = actions.reprobeFile({ guid: 'file' })
+  actions.clearAdminTimers()
+  expect(actions.reprobingFileId.value).toBeNull()
+  pending.resolve()
+  await task
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(loadMediaItem).not.toHaveBeenCalled()
+  await actions.reprobeFile({ guid: 'file' })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(loadMediaItem).toHaveBeenCalledTimes(1)
+})
+
+it('only starts an admin release download once while it is pending', async () => {
+  const { actions } = setup()
+  const pending = Promise.withResolvers()
+  const release = { guid: 'download', links: ['local'] }
+  mediaService.downloadMediaRelease.mockReturnValue(pending.promise)
+  const first = actions.downloadRelease(release)
+  const second = actions.downloadRelease(release)
+  pending.resolve()
+  await Promise.all([first, second])
+  expect(mediaService.downloadMediaRelease).toHaveBeenCalledExactlyOnceWith('movie', 'download')
+  expect(actions.downloadingReleaseId.value).toBeNull()
 })

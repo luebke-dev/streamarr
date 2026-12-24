@@ -348,7 +348,7 @@
 
 <script>
 import { useDetailPlayback } from 'src/features/library/details/useDetailPlayback'
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useOfflineDownload } from 'src/features/downloads/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
@@ -360,12 +360,10 @@ import { playerTrack } from 'src/features/music/musicTracks'
 import { musicDeviceName } from 'src/features/music/musicPlayback'
 import MusicQueueButton from 'src/features/music/MusicQueueButton.vue'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
-import { useMediaAdminActions } from 'src/features/admin/media/useMediaAdminActions'
-import { useMediaAvailability } from 'src/features/library/details/useMediaAvailability'
+import { useDetailData } from './useDetailData'
 import { useMediaHelpers } from 'src/features/library/details/useMediaHelpers'
 import { usePageTitle } from 'src/shared/navigation/usePageTitle'
 import { usePartyStore } from 'src/features/parties/party'
-import { useMediaTypeFlags } from 'src/features/library/details/useMediaTypeFlags'
 import { useMediaCastPlayback } from 'src/features/remote-control/useMediaCastPlayback'
 import {
   getItemType,
@@ -373,10 +371,8 @@ import {
   getFileName,
   libraryForType,
 } from 'src/shared/composables/useMediaFormatters'
-import { useWebSocket } from 'src/shared/api/useWebSocket'
-import { useMediaUserData } from '../useMediaUserData'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import { MediaTypes, getMediaItem, getMediaItemChildren, invalidateChildren } from 'src/features/library/mediaApi'
+import { MediaTypes } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 
@@ -425,7 +421,6 @@ export default {
     const $q = useQuasar()
     const authStore = useAuthStore()
     const remoteControlStore = useRemoteControlStore()
-    const { subscribe, unsubscribe, onReconnected } = useWebSocket()
     const playbackTimers = useTimeoutRegistry()
 
     const {
@@ -440,67 +435,37 @@ export default {
       getMediaStatus,
     } = useMediaHelpers()
 
-    // State
-    const loading = ref(true)
-    const preview = ref(null)
-    const error = ref(null)
-    const mediaItem = ref(null)
-    const parentItem = ref(null) // Season item (for episodes)
-    const showItem = ref(null) // Show item (for episodes/seasons)
-    const files = ref([])
-    const playQuery=ref({})
+    const {
+      loading, preview, errorKey, mediaItem, parentItem, showItem, files, releases, externalLinks,
+      downloads, children, typeFlags, userState, admin, loadMediaItem, availability, toggleWatch,
+    } = useDetailData(mediaGuidRef, {
+      isSuperuser: computed(() => authStore.isSuperuser),
+      onWatchError: (status) => $q.notify({
+        type: 'warning',
+        message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
+      }),
+      onDiscographyRefresh: (ok) => $q.notify({
+        type: ok ? 'positive' : 'warning',
+        message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
+      }),
+    })
+    const error = computed(() => errorKey.value ? t(errorKey.value) : null)
+    const playQuery = ref({})
+    const adminOpen = ref(false)
+    const playingMedia = ref(false)
+    const loadingInstantMix = ref(false)
+    watch(loading, (busy) => {
+      if (!busy) return
+      playQuery.value = {}
+      adminOpen.value = false
+    })
+
     function returnToLibrary(){
       if(router.options.history.state.back?.split('?')[0]==='/search')router.back()
       else router.push(backRoute.value)
     }
     const fileDuration = computed(() => files.value[0]?.duration || 0)
-    const children = ref([]) // For shows: seasons; for series: episodes
-    const releases = ref([])
-    const externalLinks = ref([])
-    const downloads = ref([])
-    const playingMedia = ref(false) // Prevent double-play
-    const loadingInstantMix = ref(false)
 
-    // WebSocket handler for cleanup
-    const websocketHandler = ref(null)
-    const activeSubscriptionGuid = ref(null)
-
-    // Monotonic token guarding loadMediaItem against out-of-order responses:
-    // fast A->B navigation must not let A's slower fetch overwrite B's state.
-    let currentLoadId = 0
-    let musicRefreshTimer
-    let musicRevision = 0
-
-    async function refreshMusicChildren(guid, loadId) {
-      const revision = ++musicRevision
-      const current = () => currentLoadId === loadId && revision === musicRevision
-      let updated = false
-      const cached = await getMediaItemChildren(guid, true, (items) => {
-        if (!current()) return
-        updated = true
-        children.value = items || []
-      })
-      if (current() && !updated) children.value = cached || []
-    }
-
-    function musicChanged(guid, loadId) {
-      if (loadId !== currentLoadId || musicRefreshTimer) return
-      // Coalesce a burst of committed albums, without polling during idle periods.
-      musicRefreshTimer = playbackTimers.schedule(async () => {
-        musicRefreshTimer = null
-        if (loadId !== currentLoadId) return
-        try {
-          ++musicRevision
-          await invalidateChildren(guid)
-          if (loadId === currentLoadId) await refreshMusicChildren(guid, loadId)
-        } catch (err) {
-          logger.debug('Music refresh failed', err)
-        }
-      }, 200)
-    }
-
-    // Media type detection + boolean flags (shared with cast/playback routing)
-    const typeFlags = useMediaTypeFlags({ mediaItem, children })
     const {
       mediaType,
       isMovie,
@@ -517,22 +482,23 @@ export default {
       isContainerType,
     } = typeFlags
 
-    // Resolve the GUID and type prefix to use for favoriting.
-    // Seasons and episodes always favorite their top-level show.
-    function getFavoriteTarget() {
-      if (isSeason.value || isEpisode.value) {
-        // Walk up to the show: prefer loaded showItem, fall back to parent_guid.
-        const showGuid =
-          showItem.value?.guid || (isSeason.value ? mediaItem.value?.parent_guid : null)
-        return { typePrefix: 'shows', guid: showGuid || mediaItem.value?.guid }
-      }
-      return {
-        typePrefix: libraryForType(mediaType.value)?.toLowerCase(),
-        guid: mediaItem.value?.guid,
-      }
-    }
+    const {
+      refreshingMetadata,
+      searchingReleases,
+      reprobingFiles,
+      reprobingFileId,
+      deletingFileId,
+      downloadingReleaseId,
+      searchReleases,
+      downloadRelease,
+      deleteRelease,
+      deleteAllReleases,
+      reprobeFile,
+      reprobeAllFiles,
+      deleteFile,
+      refreshMetadata,
+    } = admin
 
-    const userState = useMediaUserData(mediaGuidRef, getFavoriteTarget, { initial: {} })
     const { data: playbackData, isPlayed, lastPlayed, togglingPlayed } = userState
     const {
       isFavorited, monitored: favoriteMonitored, toggling: togglingFavorite, toggle: toggleFavorite,
@@ -678,7 +644,6 @@ export default {
       (key) => $q.notify({ type: 'warning', message: t(key) }),
     )
 
-    const adminOpen = ref(false)
     const canRateAge = computed(() =>
       isGame.value || isMovie.value || isShow.value || isSeason.value || isEpisode.value,
     )
@@ -767,202 +732,9 @@ export default {
       return mediaItem.value.cast
     })
 
-    const {
-      availability,
-      refreshAvailability,
-      toggleWatch,
-      clearAvailabilityTimers,
-      unsubscribeAvailabilityTarget,
-    } = useMediaAvailability({
-      mediaItem,
-      subscribe,
-      unsubscribe,
-      getWebSocketHandler: () => websocketHandler.value,
-      onWatchError: (status) => $q.notify({
-        type: 'warning',
-        message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
-      }),
-    })
-
     const { episode, seasonGuid, episodeCode, progress } = useDetailPlayback({
       mediaItem, isShow, isSeason, children, availability, playbackData, files, playQuery,
     })
-
-    const {
-      refreshingMetadata,
-      searchingReleases,
-      reprobingFiles,
-      reprobingFileId,
-      deletingFileId,
-      downloadingReleaseId,
-      loadReleasesData,
-      loadDownloadsData,
-      handleFilesUpdated,
-      searchReleases,
-      downloadRelease,
-      deleteRelease,
-      deleteAllReleases,
-      reprobeFile,
-      reprobeAllFiles,
-      deleteFile,
-      refreshMetadata,
-      ensureDiscography,
-      reloadArtist,
-      clearAdminTimers,
-    } = useMediaAdminActions({
-      mediaItem,
-      files,
-      releases,
-      downloads,
-      loadMediaItem,
-      isSuperuser: computed(() => authStore.isSuperuser),
-      onDiscographyRefresh: (ok) => $q.notify({
-        type: ok ? 'positive' : 'warning',
-        message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
-      }),
-    })
-
-    // Load media item with all related data
-    async function loadMediaItem() {
-      const guid = route.params.guid
-      if (!guid) {
-        error.value = t('common.noIdProvided')
-        return
-      }
-
-      // Claim this invocation's token; any later loadMediaItem() supersedes it.
-      playbackTimers.clear(musicRefreshTimer)
-      musicRefreshTimer = null
-      const loadId = ++currentLoadId
-      preview.value = null
-      const isStale = () => loadId !== currentLoadId
-
-      loading.value = true
-      error.value = null
-      children.value = []
-      parentItem.value = null
-      showItem.value = null
-      clearAdminTimers()
-      clearAvailabilityTimers()
-      if (activeSubscriptionGuid.value && websocketHandler.value) {
-        unsubscribeAvailabilityTarget(activeSubscriptionGuid.value)
-        unsubscribe('media_item', activeSubscriptionGuid.value, websocketHandler.value)
-        activeSubscriptionGuid.value = null
-        websocketHandler.value = null
-      }
-
-      availability.value = null
-      adminOpen.value = false
-      try {
-        // Subscribe to WebSocket events BEFORE fetching, so we don't miss
-        // events triggered by the fetch (e.g. background release search)
-        websocketHandler.value = async (event, data) => {
-          if (isStale()) return
-          logger.debug('[MediaDetail] WebSocket event:', event, data)
-          if (event === 'children_updated') {
-            if (typeof data?.discography_updated === 'boolean' && mediaItem.value?.guid === guid)
-              return reloadArtist(data.discography_updated)
-            musicChanged(guid, loadId)
-          } else if (event === 'releases_updated') {
-            handleReleasesUpdated(data)
-            refreshAvailability()
-          } else if (event === 'files_updated' || event === 'media_available') {
-            handleFilesUpdated(data)
-            refreshAvailability()
-          } else if (event === 'download_updated') {
-            loadDownloadsData()
-            refreshAvailability()
-          }
-        }
-
-        subscribe('media_item', guid, websocketHandler.value)
-        activeSubscriptionGuid.value = String(guid)
-        logger.debug('[MediaDetail] Subscribed to media_item:', guid)
-
-        // Load media item with files and releases
-        const data = await getMediaItem(guid, {
-          onPreview: (item) => {
-            if (!isStale() && item?.guid === guid) preview.value = item
-          },
-          load_files: true,
-          load_releases: true,
-          load_external_ids: true,
-        })
-        // A newer navigation started while this fetch was in flight; drop it so
-        // its data can't overwrite the item the URL now points at.
-        if (isStale()) return
-
-        mediaItem.value = data
-        userState.reset()
-        playQuery.value={}
-        files.value = data.files || []
-        releases.value = data.releases || []
-        externalLinks.value = data.external_links || []
-
-        // Shows contain seasons; explicit SEASONS items contain episodes.
-        // Older databases represented both levels as SHOWS, hence the fallback.
-        if (data.media_type === 'SHOWS' || data.media_type === 'SEASONS') {
-          const childrenData = await getMediaItemChildren(guid, true)
-          if (isStale()) return
-          children.value = childrenData || []
-          logger.debug(
-            'Loaded children:',
-            children.value.length,
-            'for',
-            data.parent_guid ? 'season' : 'show',
-          )
-        }
-
-        // For artists, load albums; for albums, load tracks
-        if (data.media_type === 'ARTISTS' || data.media_type === 'ALBUMS') {
-          void ensureDiscography()
-          await refreshMusicChildren(guid, loadId)
-          if (isStale()) return
-        }
-
-        // For episodes/seasons: load parent hierarchy
-        if (data.parent_guid) {
-          try {
-            const parent = await getMediaItem(data.parent_guid, {
-              load_files: false,
-              load_releases: false,
-              load_external_ids: false,
-            })
-            if (isStale()) return
-            parentItem.value = parent
-            // If parent itself has a parent (episode -> season -> show)
-            if (parent.parent_guid) {
-              const show = await getMediaItem(parent.parent_guid, {
-                load_files: false,
-                load_releases: false,
-                load_external_ids: false,
-              })
-              if (isStale()) return
-              showItem.value = show
-            } else {
-              // parent IS the show
-              showItem.value = parent
-            }
-          } catch (e) {
-            logger.warn('[MediaDetail] Could not load parent hierarchy:', e)
-          }
-        }
-
-        // Fetch availability (triggers auto-search, determines playability)
-        await Promise.all([refreshAvailability(), userState.load()])
-        if (isStale()) return
-
-        // Load downloads for admin
-        await loadDownloadsData()
-      } catch (err) {
-        if (isStale()) return
-        logger.error('Error loading media item:', err)
-        error.value = t('common.failedToLoadDetails')
-      } finally {
-        // Only the most recent invocation owns the shared loading flag.
-        if (!isStale()) loading.value = false
-      }
-    }
 
     // Play media
     async function playMedia(newSession = false) {
@@ -1119,53 +891,6 @@ export default {
       }
     }
 
-    // WebSocket event handlers
-    function handleReleasesUpdated(data) {
-      logger.debug('[MediaDetail] Releases updated:', data)
-
-      // Reload releases
-      if (mediaItem.value) {
-        loadReleasesData()
-        loadDownloadsData()
-      }
-    }
-
-    // Re-fetch availability + files after WS reconnects so events missed
-    // during the disconnect gap don't leave this page showing stale state.
-    const stopReconnectListener = onReconnected(() => {
-      if ((isArtist.value || isAlbum.value) && activeSubscriptionGuid.value) {
-        musicChanged(activeSubscriptionGuid.value, currentLoadId)
-        if (isArtist.value) void reloadArtist()
-      }
-      if (mediaItem.value) {
-        refreshAvailability()
-      }
-    })
-
-    // Cleanup on unmount
-    onUnmounted(() => {
-      currentLoadId++
-      playbackTimers.clear(musicRefreshTimer)
-      musicRefreshTimer = null
-      stopReconnectListener()
-      if (activeSubscriptionGuid.value && websocketHandler.value) {
-        unsubscribeAvailabilityTarget(activeSubscriptionGuid.value)
-        unsubscribe('media_item', activeSubscriptionGuid.value, websocketHandler.value)
-        logger.debug('[MediaDetail] Unsubscribed from media_item:', activeSubscriptionGuid.value)
-      }
-    })
-
-    // Watch route changes to reload
-    watch(
-      () => route.params.guid,
-      (newGuid) => {
-        if (newGuid) {
-          loadMediaItem()
-        }
-      },
-      { immediate: true },
-    )
-
     return {
       loading,
       preview,
@@ -1257,7 +982,7 @@ export default {
       downloadRelease,
       deleteRelease,
       deleteAllReleases,
-      loadDownloadsData,
+      loadMediaItem,
       reprobeFile,
       reprobeAllFiles,
       deleteFile,
