@@ -48,4 +48,4 @@ Show, season, and episode metadata — titles, descriptions, artwork, air dates,
 - [Streaming & Playback](streaming.md) — Smart Play and all player controls
 - [Viewing History](history.md) — Continue and your watch history
 - [Favorites](favorites.md) — managing favorites
-- [Watch Parties](watch-parties.md) — watch episodes together
+- [Parties](watch-parties.md) — watch episodes together

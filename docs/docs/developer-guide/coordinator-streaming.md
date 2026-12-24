@@ -87,9 +87,19 @@ to the next launch. Run `game-live-check` with `GAME_CODEC` set to `auto`,
 
 ## Group controller checks
 
-The host opts in at launch. Streamarr binds one Watch Party to the new session and asks Coordinator to reserve the first pad for the host. A guest uses the existing join path. The API checks the current account, library, rating, game permission and connected membership. It locks both the party and the member row before asking Coordinator for a seat. The single-use signaling ticket contains an opaque reservation ID and only works for that session.
+Party playback control selects who can start a game. The API records the game owner separately from the party owner. It binds a fresh Coordinator session to the party and announces the change. Each device obtains its own ticket through the existing reconnect service after the API checks membership, game permission, library access and age restrictions.
+
+A party guest joins as a spectator. A ticket without a controller field identifies an owner connection, and controller zero identifies a spectator. The party controller endpoint locks the party and membership, checks the session ID and forwards the authenticated actor's claim, release or handoff. Coordinator rewires the active input route under the session lock and releases held buttons. A guest taking controller 1 never receives owner credentials.
 
 Coordinator maps guest input to the assigned pad before processing it. It rejects keyboard, mouse, clipboard and host controls on guest connections. Leaving the game releases the pad. Removing a member or closing the group invalidates the corresponding reservations and peers. A 10-second membership heartbeat renews connected seats. If the API becomes unreachable, a seat expires after 35 seconds without renewal.
+
+### Couch Play
+
+Local multiplayer uses the existing launch and input paths with two to four controllers. Independent screens launch fresh games sequentially. A temporary guest receives a random profile identifier and a disposable home. Personal seats use a short-lived Redis invitation bound to a specific game, seat and display. The player reviews it and approves from their own signed-in client. The display receives only a single-use viewer ticket for that game and its controller. Closing the display revokes that grant and leaves the personal session with its owner.
+
+The Linux desktop client draws up to four WebRTC streams into one Wayland surface per display. The client computes normalized tiles per monitor and hands the entire assignment to the native renderer together. Multiple seats on a secondary display share one video-only GTK window. Closing the window returns all of its seats to the main grid. The existing peer, audio and input stay associated with the seat. The main window keeps all controls.
+
+To test local split screen, start four independent sessions on one device. Use the 2 + 2 layout to move two to a second monitor. Check that each controller affects only its assigned game. Close the second window and check that all four players return to the grid without starting new sessions.
 
 To check a build, start a local multiplayer title and join from a second account. Verify independent controller input and matching player numbers on both devices. Hold a direction on the second pad, then remove that member. The direction should return to neutral, the guest should disconnect and the host should keep playing. The API scenarios are in `apps/server/tests/api/test_party_games.py`. The Coordinator tests also check separate remote gamepad ports with loopback receivers.
 

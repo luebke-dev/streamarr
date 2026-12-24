@@ -1,5 +1,5 @@
 ---
-description: Connect a remote MCP client to your Streamarr server over HTTPS. Use a personal key to search media, control your players, manage playlists and join watch parties.
+description: Connect a remote MCP client to your Streamarr server over HTTPS. Use a personal key to search media, control your players, manage playlists and join parties.
 ---
 
 # Connect an MCP client

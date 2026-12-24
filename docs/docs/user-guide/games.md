@@ -43,7 +43,9 @@ You can still start a configured game directly from its poster. Your personal in
 
 ## Play with friends
 
-Turn on **Play with a group** when choosing the resolution to share a local multiplayer session across devices. The host keeps controller 1. Up to three other eligible members can join using [Watch and play together](watch-parties.md#play-a-game-together).
+Open **Parties** in the toolbar. For [play across devices](watch-parties.md#play-a-game-together), choose a shared controller or multiple controllers. New players start as spectators.
+
+At one device, choose [Couch Play](watch-parties.md#couch-play-on-one-device). **Local multiplayer** runs one game with several controllers. **Split screen** runs two to four copies of the same or different games on one monitor. The Linux desktop app under Wayland also supports [multiple monitors](watch-parties.md#multiple-monitors-on-linux), including two games on each of two screens.
 
 ## Choosing a client
 

@@ -10,7 +10,7 @@ The [wide home screen](desktop-home.jpg) and [library home](home.jpg) come from 
 
 The web app shows the cast alongside [Interstellar](movie.jpg) in a wide window and below the synopsis of [The Wild Robot](charge-detail.jpg) in a compact window. The [season tabs and episodes](series.jpg) use the same library in the web app.
 
-The guides also show [book search results](reader.jpg), [recent games](games.jpg) and [the watch party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
+The guides also show [book search results](reader.jpg), [recent games](games.jpg) and [the party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
 
 ## Web player
 

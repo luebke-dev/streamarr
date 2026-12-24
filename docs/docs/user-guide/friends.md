@@ -35,7 +35,7 @@ Each card shows the person's avatar, name and email address. Select the remove i
 
 | Feature | What it does |
 |---------|--------------|
-| **Watch Together** | Find groups hosted by friends and [join without a code](watch-parties.md). |
+| **Parties** | Find parties hosted by friends and [join without a code](watch-parties.md). |
 | **Friends are watching** | Friend activity feeds your personal recommendations, including a *"Friends are watching"* row — see [Home and libraries](dashboard.md) |
 | **Instant friendship on invites** | Anyone who registers through your invite link becomes your friend automatically |
 
@@ -80,6 +80,6 @@ To revoke an invite, click the trash icon and confirm — the link stops working
 
 ## Next steps
 
-- [Watch Parties](watch-parties.md) — watch together with your friends
+- [Parties](watch-parties.md) — watch together with your friends
 - [Home and libraries](dashboard.md) — where friend-based recommendations appear
 - [User Settings](settings.md) — profile, language, and playback preferences

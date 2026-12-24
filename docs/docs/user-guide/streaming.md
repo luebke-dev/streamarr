@@ -43,7 +43,7 @@ In the web player, move the pointer or tap the video to show the controls. The t
 - Select a time on the progress bar or drag to seek. Hover for the target time and a thumbnail when available.
 - Use the heart to save a favorite. Smaller screens group secondary actions such as [Identify Song](music.md#whats-that-song) and **Report Problem** in the **⋮** menu.
 - Choose **Fullscreen** to fill the screen. **Mini player** keeps the video in Streamarr as you browse. **Picture-in-Picture** opens a floating window in compatible browsers.
-- Use **Transfer playback** to continue on another signed-in device. Transfers and the mini player are unavailable during a [watch party](watch-parties.md).
+- Use **Transfer playback** to continue on another signed-in device. Transfers and the mini player are unavailable during a [party](watch-parties.md).
 
 ### Quality
 
@@ -104,4 +104,4 @@ For a desktop app fault, use the [diagnostic report](desktop.md#reporting-a-prob
 ## Watching somewhere else
 
 - [Devices, Casting & Offline](devices.md) — cast to Chromecast, AirPlay, or DLNA devices, remote-control your other signed-in devices, and download titles for offline playback
-- [Watch Parties](watch-parties.md) — watch together in sync with friends
+- [Parties](watch-parties.md) — watch together in sync with friends

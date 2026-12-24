@@ -291,9 +291,16 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Coordinator sends RetroPad packets to the session IP assigned by the container runtime. Keep UDP ports 55400–55403 private to the session network. Each port corresponds to one player, starting at 55400 for player 1. The development stack has a separate internal bridge for RetroArch.
 
-For [group play](../user-guide/watch-parties.md#play-a-game-together), check that the emulator core or game supports local multiplayer. RetroArch uses its built-in network gamepads. PC games and standalone emulators require [virtual pads](../developer-guide/coordinator.md) on the runner. Sharing needs at least two pads. If the host cannot supply them, the game starts privately and the host sees a warning.
+For [Parties](../user-guide/watch-parties.md#play-a-game-together), RetroArch uses its built-in network gamepads. PC games and standalone emulators require [virtual pads](../developer-guide/coordinator.md) on the runner.
 
-Each connected device uses its own WebRTC stream. Budget for encoder capacity, upload bandwidth and any relay traffic per player. Each participant needs a separate account, permission to stream games and access to the game under the library and age rules.
+| Mode | Server capacity |
+| --- | --- |
+| One controller passed between remote players | One game session and one pad |
+| Remote local multiplayer | One game session, up to four pads and one WebRTC stream per connected device, including spectators |
+| Couch Play with built-in multiplayer | One game session, one stream and two to four local controllers |
+| Couch Play with independent games | Two to four game sessions, each with a WebRTC stream and controller. Two monitors with two players each still need four sessions. |
+
+Each remote participant needs game access under the account, library and age rules. Budget for encoding, upload and any relay traffic per viewing device. In split screen, temporary guests count toward the host's stream limit. A player using their own account needs a free stream on that account. The same persistent profile cannot be opened twice. Temporary players have an empty game home and only read-only game mounts. Keep store profiles and private saves out of shared mounts.
 
 Check the client settings under **Settings → Cloud Gaming → Controls → Controller**. Test the D-pad and analog sticks separately. See [desktop gamepads](../user-guide/desktop.md#gamepads) and [touch controls](../user-guide/games.md#controller-and-touch-input).
 

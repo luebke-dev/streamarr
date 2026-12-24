@@ -54,7 +54,7 @@ The native apps support media playback and native game streaming. On Windows, in
 - **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
-- **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
+- **[Parties](https://streamarr.luebke.dev/user-guide/watch-parties/).** Watch in sync, pass a controller between friends or play together on one device with up to four controllers. Couch Play also supports up to four independent game streams in split screen or across monitors on Linux under Wayland.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
 - **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Let an assistant find titles, control your devices or start a game. Each key starts with catalog access. Grant game snapshots, controller input and keyboard or mouse control separately.

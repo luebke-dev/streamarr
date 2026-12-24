@@ -11,7 +11,7 @@ Open **Administration → Settings**. This page affects the whole server. Person
 - **Site name** appears in the application toolbar.
 - **Server address** is the origin used for sign-in and invitations. Include the scheme and any nonstandard port. Omit the path. For example, use `https://media.example.org`. Save and try the address from a second device.
 - **Invitations** and **Subscriptions** enable the corresponding features for users.
-- **Friends** is off by default. Signed-in users can find all open [Watch Together](../user-guide/watch-parties.md) groups for videos they can access. Enable it to limit discovery to accepted friends of the host. Existing memberships remain valid. A code lets other users join while library permissions and age limits still apply. Turning Friends off preserves friendships.
+- **Friends** is off by default. Signed-in users can find all open [parties](../user-guide/watch-parties.md) for games and videos they can access. Enable it to limit discovery to accepted friends of the host. Existing memberships remain valid. A code lets other users join while library permissions and age limits still apply. Turning Friends off preserves friendships.
 - **Keep favorites** protects favorites during automatic cleanup. Automatic downloads have separate switches under **Automation**.
 
 ## Sign-in
