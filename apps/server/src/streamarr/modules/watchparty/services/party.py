@@ -22,8 +22,10 @@ from streamarr.modules.watchparty.schemas.party import (
     WatchPartyResponse,
     WatchPartyUpdate,
 )
+from streamarr.modules.watchparty.services import games
 from streamarr.modules.watchparty.services.access import (
     active_party,
+    connected_member,
     discoverable,
     participating,
     playable_party,
@@ -146,6 +148,14 @@ class WatchPartyService:
             user_id: ID of the user leaving
             party_id: ID of the session to leave
         """
+        # Serialize departure with a concurrent controller reservation.
+        room = (
+            await self.db.execute(
+                select(WatchParty.owner_id, WatchParty.game_session_id)
+                .where(WatchParty.guid == party_id)
+                .with_for_update(of=WatchParty)
+            )
+        ).one_or_none()
         stmt = select(WatchPartyMember).where(
             WatchPartyMember.party_id == party_id,
             WatchPartyMember.user_id == user_id,
@@ -163,6 +173,10 @@ class WatchPartyService:
             # If owner left, end the session
             if member.is_host:
                 await self.end_session(party_id)
+            elif room and room.game_session_id:
+                await games.revoke(
+                    party_id, room.owner_id, room.game_session_id, user_id
+                )
 
     async def kick_member(
         self, party_id: uuid.UUID, host_id: uuid.UUID, target_user_id: uuid.UUID
@@ -185,6 +199,7 @@ class WatchPartyService:
                 active_party(),
                 await playable_party(self.db, host_id),
             )
+            .with_for_update(of=WatchParty)
             .options(selectinload(WatchParty.members))
         )
         result = await self.db.execute(stmt)
@@ -205,15 +220,17 @@ class WatchPartyService:
         if target_member.is_host:
             raise ValueError("Cannot remove the host")
 
+        game_session_id = session.game_session_id
         target_member.is_connected = False
         target_member.left_at = datetime.now(UTC)
         await self.db.commit()
 
-        logger.info("Host %s kicked user %s from session %s", host_id, target_user_id, party_id)
+        await games.revoke(party_id, host_id, game_session_id, target_user_id)
+        logger.info(
+            "Host %s kicked user %s from session %s", host_id, target_user_id, party_id
+        )
 
-    async def end_session(
-        self, party_id: uuid.UUID, host_id: uuid.UUID | None = None
-    ):
+    async def end_session(self, party_id: uuid.UUID, host_id: uuid.UUID | None = None):
         """
         End a session. If host_id is provided, validates ownership.
 
@@ -224,7 +241,11 @@ class WatchPartyService:
         Raises:
             ValueError: If session not found or user is not the host
         """
-        stmt = select(WatchParty).where(WatchParty.guid == party_id)
+        stmt = (
+            select(WatchParty)
+            .where(WatchParty.guid == party_id)
+            .with_for_update(of=WatchParty)
+        )
         result = await self.db.execute(stmt)
         session = result.scalar_one_or_none()
 
@@ -234,10 +255,12 @@ class WatchPartyService:
         if host_id is not None and session.owner_id != host_id:
             raise ValueError("Only the host can end the session")
 
+        owner, game = session.owner_id, session.game_session_id
         session.is_active = False
         session.ended_at = datetime.now(UTC)
         await self.db.commit()
 
+        await games.revoke(party_id, owner, game)
         logger.info("Ended session %s", party_id)
 
     async def update_session(
@@ -264,6 +287,7 @@ class WatchPartyService:
                 active_party(),
                 await playable_party(self.db, host_id),
             )
+            .with_for_update(of=WatchParty)
             .options(selectinload(WatchParty.members))
         )
         result = await self.db.execute(stmt)
@@ -278,10 +302,12 @@ class WatchPartyService:
         # Update fields if provided
         if data.name is not None:
             session.name = data.name
-        if data.allow_control is not None:
+        if data.allow_control is not None and session.media_type != "game":
             session.allow_control = data.allow_control
 
         if data.media_id is not None and data.media_id != session.media_id:
+            if session.game_session_id:
+                raise ValueError("End the shared game before changing titles")
             await set_party_media(self.db, session, host_id, data.media_id)
             session.current_time = 0
             session.is_playing = False
@@ -332,6 +358,8 @@ class WatchPartyService:
             raise ValueError("You are not a member of this session")
 
         # Check if user has control permission
+        if session.media_type == "game":
+            raise ValueError("Game parties use controller input")
         if not session.allow_control and not member.is_host:
             raise ValueError("Only the host can control playback")
 
@@ -369,14 +397,19 @@ class WatchPartyService:
             m.user_id == user_id and m.is_connected for m in session.members
         ):
             raise ValueError("You are not a member of this session")
-        return await self._session_to_response(session)
+        result = await self._session_to_response(session)
+        await games.populate_controllers(result)
+        return result
 
     async def directory(self, user_id: uuid.UUID) -> WatchPartyDirectory:
         """List eligible parties in one projection without loading secrets or rosters."""
         friends_only = await SettingsService(self.db).is_friends_enabled()
         connected = (
             select(func.count(WatchPartyMember.guid))
-            .where(WatchPartyMember.party_id == WatchParty.guid, WatchPartyMember.is_connected)
+            .where(
+                WatchPartyMember.party_id == WatchParty.guid,
+                WatchPartyMember.is_connected,
+            )
             .scalar_subquery()
         )
         stmt = (
@@ -385,6 +418,7 @@ class WatchPartyService:
                 WatchParty.name,
                 User.first_name.label("owner_name"),
                 MediaItem.title.label("media_title"),
+                WatchParty.media_type,
                 connected.label("member_count"),
                 (WatchParty.owner_id == user_id).label("is_owner"),
                 participating(user_id).label("is_member"),
@@ -408,20 +442,43 @@ class WatchPartyService:
 
     async def heartbeat(self, party_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         """Only renew a connected membership while the title remains accessible."""
-        visible = select(WatchParty.guid).where(
-            WatchParty.guid == party_id, active_party(), await playable_party(self.db, user_id)
-        )
+        room = (
+            await self.db.execute(
+                select(
+                    WatchParty.owner_id,
+                    WatchParty.game_session_id,
+                    (await playable_party(self.db, user_id)).label("allowed"),
+                ).where(
+                    WatchParty.guid == party_id,
+                    active_party(),
+                    participating(user_id),
+                )
+            )
+        ).one_or_none()
+        if not room:
+            return False
+        if not room.allowed:
+            # Stop the input path on the first denied heartbeat. The short
+            # Coordinator lease is the fallback during a network failure.
+            if room.game_session_id and room.owner_id != user_id:
+                await games.revoke(
+                    party_id, room.owner_id, room.game_session_id, user_id
+                )
+            return False
         renewed = await self.db.scalar(
             update(WatchPartyMember)
             .where(
-                WatchPartyMember.party_id.in_(visible),
-                WatchPartyMember.user_id == user_id,
-                WatchPartyMember.is_connected,
+                WatchPartyMember.party_id == party_id,
+                connected_member(user_id),
             )
             .values(last_heartbeat=datetime.now(UTC))
             .returning(WatchPartyMember.guid)
         )
         await self.db.commit()
+        if renewed is not None and room.game_session_id:
+            return await games.keep_alive(
+                self.db, party_id, room.owner_id, room.game_session_id, user_id
+            )
         return renewed is not None
 
     async def _session_to_response(self, session: WatchParty) -> WatchPartyResponse:
@@ -469,6 +526,7 @@ class WatchPartyService:
             owner_id=session.owner_id,
             media_id=session.media_id,
             media_type=session.media_type,
+            game_session_id=session.game_session_id,
             media_title=session.media_title,
             current_time=session.current_time,
             adjusted_current_time=adjusted_time,
@@ -521,24 +579,5 @@ class WatchPartyService:
         ]
 
     async def admin_end_session(self, party_id: uuid.UUID):
-        """
-        Force-end a watch party (admin only).
-
-        Args:
-            party_id: ID of the session to end
-
-        Raises:
-            ValueError: If session not found
-        """
-        stmt = select(WatchParty).where(WatchParty.guid == party_id)
-        result = await self.db.execute(stmt)
-        session = result.scalar_one_or_none()
-
-        if not session:
-            raise ValueError("Session not found")
-
-        session.is_active = False
-        session.ended_at = datetime.now(UTC)
-        await self.db.commit()
-
-        logger.info("Admin force-ended session %s", party_id)
+        """End a group and revoke its controllers as an authorized administrator."""
+        await self.end_session(party_id)

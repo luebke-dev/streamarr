@@ -16,34 +16,6 @@ from streamarr.modules.users.models.user import User
 
 
 @pytest.fixture
-async def game_media(db_session: AsyncSession) -> MediaItem:
-    _now = datetime.now(UTC)
-    library = Library(
-        guid=uuid.uuid4(),
-        name="Games Library",
-        type="GAMES",
-        plugin_id="games",
-        path="/library/games",
-        enabled=True,
-        created_at=_now,
-        updated_at=_now,
-    )
-    db_session.add(library)
-    await db_session.flush()
-
-    media = MediaItem(
-        guid=uuid.uuid4(),
-        title="Test Game",
-        media_type=MediaType.GAMES,
-        library_guid=library.guid,
-    )
-    db_session.add(media)
-    await db_session.commit()
-    await db_session.refresh(media)
-    return media
-
-
-@pytest.fixture
 async def movie_media(db_session: AsyncSession) -> MediaItem:
     _now = datetime.now(UTC)
     library = Library(

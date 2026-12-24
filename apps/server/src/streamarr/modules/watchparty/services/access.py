@@ -17,6 +17,11 @@ from streamarr.modules.users.services.permission import PermissionService
 from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
 
 _VIDEO = {MediaType.MOVIES: "movie", MediaType.EPISODES: "episode"}
+_MEDIA_TYPES = {**_VIDEO, MediaType.GAMES: "game"}
+
+
+def _allowed_types(permissions):
+    return _MEDIA_TYPES if permissions and permissions.max_game_streams > 0 else _VIDEO
 
 
 def active_party():
@@ -27,14 +32,21 @@ def active_party():
     )
 
 
+def connected_member(user_id: uuid.UUID):
+    return and_(WatchPartyMember.user_id == user_id, WatchPartyMember.is_connected)
+
+
 def participating(user_id: uuid.UUID, *, control: bool = False):
     """A past membership grants neither read access nor control."""
-    member = WatchParty.members.any(
-        and_(WatchPartyMember.user_id == user_id, WatchPartyMember.is_connected)
-    )
+    member = WatchParty.members.any(connected_member(user_id))
     if control:
         member = and_(member, WatchParty.allow_control)
-    return or_(WatchParty.owner_id == user_id, member)
+    eligible = or_(WatchParty.owner_id == user_id, member)
+    return (
+        and_(eligible, WatchParty.media_type.is_distinct_from("game"))
+        if control
+        else eligible
+    )
 
 
 def discoverable(user_id: uuid.UUID, friends_only: bool):
@@ -65,7 +77,10 @@ async def playable_party(db: AsyncSession, user_id: uuid.UUID):
     user, permissions = await _viewer(db, user_id)
     title = visible_items(
         select(MediaItem.guid)
-        .where(MediaItem.guid == WatchParty.media_id, MediaItem.media_type.in_(_VIDEO))
+        .where(
+            MediaItem.guid == WatchParty.media_id,
+            MediaItem.media_type.in_(_allowed_types(permissions)),
+        )
         .correlate(WatchParty),
         user,
         permissions,
@@ -79,10 +94,12 @@ async def set_party_media(
     """Only share the type and title resolved from the host's available media."""
     user, permissions = await _viewer(db, user_id)
     item = await get_visible_media_item(db, media_id, user, permissions)
-    if item.media_type not in _VIDEO:
-        raise ValueError("Watch parties require a movie or episode")
+    if item.media_type not in _allowed_types(permissions):
+        raise ValueError("Unsupported or unavailable party media")
+    if item.media_type == MediaType.GAMES:
+        party.allow_control = False
     party.media_id = item.guid
-    party.media_type = _VIDEO[item.media_type]
+    party.media_type = _MEDIA_TYPES[item.media_type]
     party.media_title = item.title
 
 

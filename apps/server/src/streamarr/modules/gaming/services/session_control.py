@@ -137,6 +137,9 @@ async def stop_game(
     if result.get("status") == "detached":
         return result
 
+    from streamarr.modules.watchparty.services.games import game_finished
+
+    await game_finished(db, session_id)
     # Release the Redis tracking entry and capture the start time so we
     # can record final play duration in viewing history.
     meta = None

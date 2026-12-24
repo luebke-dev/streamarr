@@ -63,6 +63,7 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.watchparty.services import games as party_games
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ router.include_router(push_router)
 
 
 class LaunchRequest(BaseModel):
+    party_id: UUID | None = None
     width: int = Field(default=1920, ge=64, le=7680)
     height: int = Field(default=1080, ge=64, le=4320)
     fps: int = Field(default=60, ge=15, le=120)
@@ -95,6 +97,7 @@ class GamePlatform(BaseModel):
 
 
 class LaunchResponse(BaseModel):
+    party_shared: bool | None = None
     session_id: str
     websocket_url: str
     ws_ticket: str = ""
@@ -210,11 +213,16 @@ async def signal_target(request: Request):
             options={"require_exp": True, "require_aud": True, "require_sub": True},
         )
         expected = f"preview:{sid}" if match[2] else sid
-        if (
-            claims.get("sid") != expected
-            or claims.get("sub") != record["user_id"]
-            or ("coordinator:ws" not in str(claims.get("scope", "")).split())
-        ):
+        scope = str(claims.get("scope", ""))
+        if claims.get("sid") != expected or "coordinator:ws" not in scope.split():
+            raise HTTPException(403)
+        if "coordinator:guest" in scope.split():
+            # The runner consumes the opaque seat ticket once. The ticket
+            # never authorizes a preview, a takeover, or any other session.
+            if match[2] or scope != party_games.GUEST_SCOPE:
+                raise HTTPException(403)
+            UUID(str(claims.get("sub", "")))
+        elif claims.get("sub") != record["user_id"]:
             raise HTTPException(403)
         origin = await runners.proxy_origin(node)
     except (JWTError, ValueError, runners.Unavailable):
@@ -352,6 +360,31 @@ async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, m
     return reservation
 
 
+def _stream_limit(permissions) -> int:
+    limit = permissions.max_game_streams if permissions else 0
+    if limit <= 0:
+        raise HTTPException(403, "Game streaming is not allowed for your account.")
+    return limit
+
+
+async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
+    game, launcher = await _game_target(db, media_id, current_user, permissions)
+    limit = _stream_limit(permissions)
+    if launcher and body.platform is not None:
+        raise HTTPException(400, "A launcher has no platform selection")
+    if body.party_id:
+        if launcher:
+            raise HTTPException(400, "A launcher cannot be shared")
+        await party_games.host_room(db, body.party_id, current_user.guid, game)
+    try:
+        config = await resolve_launch_config(
+            db, game, body.platform, launcher_profile=launcher
+        )
+    except EmulatorSetupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return game, launcher, config, limit
+
+
 @router.post("/launch/{media_id}", response_model=LaunchResponse)
 async def coordinator_launch(
     media_id: UUID,
@@ -362,36 +395,13 @@ async def coordinator_launch(
     permissions: UserPermissionsDep,
 ):
     """Start a game or a published launcher through the same session service."""
-    media_item, launcher_profile = await _game_target(db, media_id, current_user, permissions)
-    if launcher_profile and body.platform is not None:
-        raise HTTPException(400, "A launcher has no platform selection")
-
-    # Enforce permissions.max_game_streams. ``0`` means streaming is fully
-    # disabled for this user; a positive cap blocks launches once that
-    # many sessions are already running. The actual count→check→reserve is
-    # done atomically just before launch (see reserve_session_slot below) to
-    # avoid a TOCTOU race between two concurrent launches.
-    max_game_streams = permissions.max_game_streams if permissions else 0
-    if max_game_streams <= 0:
-        raise HTTPException(
-            status_code=403,
-            detail="Game streaming is not allowed for your account.",
-        )
-
+    # The actual count and slot reservation are atomic just before launch.
+    media_item, launcher_profile, launch_config, max_game_streams = await _launch_target(
+        db, media_id, body, current_user, permissions
+    )
     gaming_prefs = current_user.gaming_preferences or {}
     keyboard_layout, mouse_speed = _input_preferences(gaming_prefs)
 
-    # Resolve the effective launch config from the game's container profile
-    # (extra_data.coordinator.profile) merged with any per-game overrides. When a
-    # game references no profile this falls back to the builtin "steam" profile,
-    # preserving today's image/runtime_profile behaviour. The resulting Docker
-    # image still goes through the same admin-gated validation as before.
-    try:
-        launch_config = await resolve_launch_config(
-            db, media_item, body.platform, launcher_profile=launcher_profile
-        )
-    except EmulatorSetupError as exc:
-        raise HTTPException(409, str(exc)) from exc
     docker_image = _validate_coordinator_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
     app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
@@ -444,7 +454,7 @@ async def coordinator_launch(
             height=body.height,
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
-            controllers=body.controllers,
+            controllers=4 if body.party_id else body.controllers,
             packet_size=body.packet_size,
             audio_channels=body.audio_channels,
             user_id=str(current_user.guid),
@@ -479,13 +489,18 @@ async def coordinator_launch(
             await _safe_release_slot(str(current_user.guid), reservation)
 
     session_id = data["session_id"]
-    await session_control.record_game_start(db, session_id, current_user.guid, media_item.guid)
+    owner, game_id = current_user.guid, media_item.guid
+    shared = None
+    if body.party_id:
+        shared = await party_games.publish(db, body.party_id, owner, media_item, session_id)
+    await session_control.record_game_start(db, session_id, owner, game_id)
     return LaunchResponse(
+        party_shared=shared,
         session_id=session_id,
         websocket_url=data.get("websocket_url") or data.get("ws_url") or "",
         ws_ticket=data.get("ws_ticket") or "",
         ice_servers=await game_ice(
-            str(current_user.guid),
+            str(owner),
             session_id,
             data.get("ice_servers", []),
             via_link=request.headers.get("x-streamarr-remote") == "1",
@@ -629,41 +644,49 @@ async def reconnect(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
-    """Renew only the owner's WebSocket access, without allocating a new stream."""
+    """Attach the owner or one eligible member of an explicitly shared game."""
     user_id = str(current_user.guid)
-    scope = "coordinator:ws"
-    ice = None
-    if body.mode != "reconnect":
-        ice = await _join_servers(body, user_id)
-        scope += f" coordinator:{body.mode}"
     record = await get_session_record(body.session_id)
-    if not record or record.get("user_id") != user_id or not record.get("media_id"):
+    if not record or not record.get("user_id") or not record.get("media_id"):
         raise HTTPException(status_code=404, detail="Session not found")
-    if not permissions or permissions.max_game_streams <= 0:
-        raise HTTPException(status_code=403, detail="Game streaming disabled")
-    await _game_target(db, UUID(record["media_id"]), current_user, permissions)
+    owner = record["user_id"]
+    guest = owner != user_id
+    if guest and (body.mode == "takeover" or
+                  (body.mode == "join" or body.media_id) and str(body.media_id) != record["media_id"]):
+        raise HTTPException(404, "Session not found")
+    _stream_limit(permissions)
+    ice = None
+    extra: dict[str, Any] = {}
     try:
         node = await session_host(body.session_id, record)
-        ticket = node.token(user_id, scope, session_id=body.session_id)
+        if guest:
+            # claim rechecks current library, age and membership in the same query.
+            extra = await party_games.claim(db, body.session_id, current_user.guid, record, node)
+        else:
+            scope = "coordinator:ws"
+            if body.mode != "reconnect":
+                ice = await _join_servers(body, user_id)
+                scope += f" coordinator:{body.mode}"
+            await _game_target(db, UUID(record["media_id"]), current_user, permissions)
+            extra["ws_ticket"] = node.token(user_id, scope, session_id=body.session_id)
     except runners.Unavailable:
         raise HTTPException(503, "Game runner unavailable") from None
-    extra: dict[str, str | list[dict]] = {}
     if body.mode != "reconnect":
         url = session_websocket_url(body.session_id, node.id)
-        if body.width and body.height:
+        if not guest and body.width and body.height:
             url += f"?fit_width={body.width}&fit_height={body.height}"
-        extra = {"session_id": body.session_id, "websocket_url": url}
-    if not ticket:
+        extra.update(session_id=body.session_id, websocket_url=url)
+    if not extra.get("ws_ticket"):
         raise HTTPException(status_code=503, detail="Ticket signing unavailable")
     ice = await game_ice(
-        user_id,
+        owner,
         body.session_id,
         ice if node.id == runners.PRIMARY else None,
         via_link=request.headers.get("x-streamarr-remote") == "1",
     )
     if ice is not None:
         extra["ice_servers"] = ice
-    return {"ws_ticket": ticket, **extra}
+    return extra
 
 
 @router.post("/stop")

@@ -16,7 +16,7 @@ class WatchPartyCreate(BaseModel):
     name: str | None = None
     allow_control: bool = False
     media_id: uuid.UUID | None = None
-    media_type: Literal["movie", "episode"] | None = None
+    media_type: Literal["movie", "episode", "game"] | None = None
 
 
 class WatchPartyJoin(BaseModel, extra="forbid"):
@@ -24,7 +24,8 @@ class WatchPartyJoin(BaseModel, extra="forbid"):
 
     party_id: uuid.UUID | None = None
     party_code: str | None = Field(
-        default=None, pattern=rf"^(?:[A-Za-z0-9]{{6}}|[A-Za-z0-9]{{{SESSION_CODE_LENGTH}}})$"
+        default=None,
+        pattern=rf"^(?:[A-Za-z0-9]{{6}}|[A-Za-z0-9]{{{SESSION_CODE_LENGTH}}})$",
     )
 
     @model_validator(mode="after")
@@ -40,7 +41,7 @@ class WatchPartyUpdate(BaseModel):
     name: str | None = None
     allow_control: bool | None = None
     media_id: uuid.UUID | None = None
-    media_type: Literal["movie", "episode"] | None = None
+    media_type: Literal["movie", "episode", "game"] | None = None
 
 
 class PlaybackSync(BaseModel):
@@ -58,6 +59,7 @@ class WatchPartyMemberResponse(BaseModel):
     guid: uuid.UUID
     user_id: uuid.UUID
     username: str  # From User model
+    controller: int | None = Field(default=None, ge=1, le=4)
     is_host: bool
     is_connected: bool
     last_position: float | None
@@ -74,6 +76,7 @@ class WatchPartyResponse(BaseModel):
     owner_id: uuid.UUID
     media_id: uuid.UUID | None
     media_type: str | None
+    game_session_id: str | None = None
     media_title: str | None
     current_time: float
     adjusted_current_time: float | None = None
@@ -94,6 +97,7 @@ class WatchPartyListResponse(BaseModel):
     name: str | None
     owner_name: str
     media_title: str | None
+    media_type: str | None = None
     member_count: int
     is_owner: bool
     is_member: bool

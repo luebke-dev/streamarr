@@ -17,6 +17,7 @@ from streamarr.modules.watchparty.schemas.party import (
     WatchPartyResponse,
     WatchPartyUpdate,
 )
+from streamarr.modules.watchparty.services import events
 from streamarr.modules.watchparty.services import playback as party_controls
 from streamarr.modules.watchparty.services.party import WatchPartyService
 from streamarr.modules.watchparty.services.playback import _party_value_error_status
@@ -130,23 +131,14 @@ async def update_watch_party(
     try:
         result = await service.update_session(session_id, current_user.guid, data)
 
-        # Broadcast media change to all party members so they navigate to the new content
         if data.media_id is not None:
-            ws_manager = get_websocket_manager()
-            if ws_manager:
-                await ws_manager.broadcast_to_resource(
-                    resource_type="party",
-                    resource_id=str(session_id),
-                    event="party_media_changed",
-                    data={
-                        "party_id": str(session_id),
-                        "media_id": str(data.media_id),
-                        "media_type": result.media_type,
-                        "media_title": result.media_title,
-                        "from_user_id": str(current_user.guid),
-                    },
-                )
-
+            await events.media_changed(
+                session_id,
+                current_user.guid,
+                data.media_id,
+                result.media_type,
+                result.media_title,
+            )
         return result
     except ValueError as e:
         raise HTTPException(status_code=_party_value_error_status(e), detail=str(e))
