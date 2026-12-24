@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { api } from 'src/shared/api/client'
+import { getInvoices } from './membershipUserService'
 import { logger } from 'src/shared/utils/logger'
 import { formatAirDate } from 'src/shared/composables/useMediaFormatters'
 
@@ -89,8 +89,8 @@ export function useBillingHistory() {
   async function refresh() {
     try {
       loading.value = true
-      const { data } = await api.get('/api/subscriptions/invoices')
-      billingHistory.value = Array.isArray(data) ? data.map(mapInvoice) : []
+      const invoices = await getInvoices()
+      billingHistory.value = invoices.map(mapInvoice)
     } catch (err) {
       // 402/501 = Stripe not configured — that's not user-facing noise.
       const status = err?.response?.status

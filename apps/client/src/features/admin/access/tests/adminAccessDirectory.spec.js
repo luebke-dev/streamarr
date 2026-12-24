@@ -25,6 +25,7 @@ vi.mock('src/shared/session/userApi', () => api)
 vi.mock('src/features/account/social/useInviteLink', () => ({ useInviteLink: () => vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('src/features/admin/access/accessAdminService', () => api)
+vi.mock('src/shared/api/groups', () => api)
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('vue-router', async (original) => ({ ...(await original()), useRouter: () => ({ push }) }))
 vi.mock('quasar', async (original) => ({

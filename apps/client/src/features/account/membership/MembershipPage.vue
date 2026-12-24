@@ -142,18 +142,9 @@
             bordered
             class="plan-card full-height column"
             :class="{
-              'plan-card--popular': plan.popular,
               'plan-card--current': plan.id === currentPlan?.id,
             }"
           >
-            <q-badge
-              v-if="plan.popular"
-              color="primary"
-              floating
-              :label="$t('membership.mostPopular')"
-              class="plan-badge"
-            />
-
             <q-card-section class="col">
               <div class="text-h6 text-weight-bold q-mb-sm">{{ plan.name }}</div>
               <div class="row items-baseline q-mb-sm">
@@ -450,17 +441,8 @@ onMounted(async () => {
     transform: translateY(-2px);
   }
 
-  &--popular {
-    border-color: var(--q-primary);
-  }
-
   &--current {
     border-color: var(--q-positive);
-  }
-
-  .plan-badge {
-    top: 12px;
-    right: 12px;
   }
 }
 </style>

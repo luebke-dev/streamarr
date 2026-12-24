@@ -60,11 +60,8 @@ import { useI18n } from 'vue-i18n'
 import { useRowFilter } from 'src/shared/composables/useResourceList'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
-import {
-  getActiveGroups,
-  getUserGroupIds,
-  setGroupMembership,
-} from 'src/features/admin/access/accessAdminService'
+import { getActiveGroups } from 'src/shared/api/groups'
+import { getUserGroupIds, setGroupMembership } from 'src/features/admin/access/accessAdminService'
 import { getDisplayName } from 'src/shared/utils/userDisplay'
 
 const props = defineProps({ user: { type: Object, required: true } })

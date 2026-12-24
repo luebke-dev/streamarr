@@ -282,15 +282,8 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/shared/utils/logger'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
-import {
-  getVouchers,
-  getPackages,
-  createVoucher as createVoucherApi,
-  batchCreateVouchers,
-  updateVoucher,
-  deleteVoucher as deleteVoucherApi,
-  exportVouchersCsv,
-} from 'src/features/admin/system/systemAdminService'
+import { getPackages } from 'src/shared/api/subscriptions'
+import { getVouchers, createVoucher as createVoucherApi, batchCreateVouchers, updateVoucher, deleteVoucher as deleteVoucherApi, exportVouchersCsv } from './billingAdminService'
 
 const { t } = useI18n()
 const $q = useQuasar()

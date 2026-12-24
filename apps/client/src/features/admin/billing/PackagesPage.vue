@@ -301,17 +301,16 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/shared/utils/logger'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import { getPackages, getStripeConfig } from 'src/shared/api/subscriptions'
 import {
-  getPackages,
-  getStripeConfig,
   getPluginRuntimePolicy,
   getPluginRepositories,
   getInstalledPlugins,
   getPluginValidation,
   syncPluginRepository,
-  deletePackage as deletePackageApi,
-} from 'src/features/admin/system/systemAdminService'
-import { getActiveGroups } from 'src/features/admin/access/accessAdminService'
+} from 'src/features/admin/system/pluginApi'
+import { deletePackage as deletePackageApi } from './billingAdminService'
+import { getActiveGroups } from 'src/shared/api/groups'
 
 const { t } = useI18n()
 const $q = useQuasar()

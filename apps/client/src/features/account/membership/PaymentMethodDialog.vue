@@ -63,8 +63,9 @@
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue'
-import { getStripe } from 'src/boot/stripe'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { getConfiguredServerUrl } from 'src/platform/authStorage'
+import { getStripe } from './stripe'
 import { logger } from 'src/shared/utils/logger'
 import { createSetupIntent } from 'src/features/account/membership/membershipUserService'
 
@@ -80,12 +81,17 @@ const cardError = ref('')
 const cardholderName = ref('')
 const cardElementRef = ref(null)
 
+let revision = 0
+let server = null
 let stripe = null
 let elements = null
 let cardElement = null
 let clientSecret = null
 
 function resetState() {
+  revision++
+  server = null
+  initialising.value = false
   cardError.value = ''
   cardholderName.value = ''
   if (cardElement) {
@@ -104,23 +110,24 @@ function resetState() {
 }
 
 async function initStripe() {
+  const current = ++revision
+  server = getConfiguredServerUrl()
+  const active = () => current === revision && server === getConfiguredServerUrl()
   initialising.value = true
   try {
-    stripe = await getStripe()
-    if (!stripe) {
-      stripeAvailable.value = false
-      return
-    }
-
+    const instance = await getStripe()
+    if (!active() || !instance) return
     const data = await createSetupIntent()
+    if (!active()) return
+    stripe = instance
     clientSecret = data.client_secret
-
     elements = stripe.elements({ clientSecret })
-    stripeAvailable.value = true
 
-    // Wait one tick so the v-if branch is rendered before mounting.
+    // The form is below the loading branch. Render it before mounting Stripe.
+    stripeAvailable.value = true
+    initialising.value = false
     await nextTick()
-    if (!cardElementRef.value) return
+    if (!active() || !cardElementRef.value) return
 
     cardElement = elements.create('card', {
       hidePostalCode: false,
@@ -139,16 +146,24 @@ async function initStripe() {
       cardError.value = event.error ? event.error.message : ''
     })
   } catch (err) {
-    logger.error('Failed to initialise Stripe payment dialog', err)
+    if (!active()) return
+    logger.error('Failed to initialise Stripe payment dialog')
     stripeAvailable.value = false
     emit('error', err)
   } finally {
-    initialising.value = false
+    if (current === revision) initialising.value = false
   }
 }
 
 async function onSubmit() {
-  if (!stripe || !cardElement || !clientSecret) return
+  if (
+    submitting.value ||
+    !stripe ||
+    !cardElement ||
+    !clientSecret ||
+    server !== getConfiguredServerUrl()
+  )
+    return
   submitting.value = true
   cardError.value = ''
   try {
@@ -165,7 +180,7 @@ async function onSubmit() {
     emit('success', { paymentMethodId: setupIntent.payment_method })
     emit('update:modelValue', false)
   } catch (err) {
-    logger.error('confirmCardSetup threw', err)
+    logger.error('Unable to confirm card setup')
     cardError.value = err?.message || 'Unexpected error'
     emit('error', err)
   } finally {
@@ -187,7 +202,9 @@ watch(
       resetState()
     }
   },
+  { immediate: true },
 )
+onBeforeUnmount(resetState)
 </script>
 
 <style lang="scss" scoped>

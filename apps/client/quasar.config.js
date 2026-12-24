@@ -32,7 +32,6 @@ export default defineConfig((ctx) => {
       'branding',
       'websocket',
       'remoteControl',
-      'stripe',
       'desktop',
     ],
 

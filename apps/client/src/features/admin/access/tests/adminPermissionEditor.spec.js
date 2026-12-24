@@ -12,7 +12,8 @@ import UserPlaybackPreferencesForm from 'src/features/admin/users/UserPlaybackPr
 import PlaybackSkipFields from 'src/features/playback/markers/PlaybackSkipFields.vue'
 import PermissionDefaultsCard from 'src/features/admin/configuration/PermissionDefaultsCard.vue'
 import { groupFields, permissionDefaults } from 'src/features/admin/access/userEditOptions'
-import { getActiveGroups, setGroupMembership } from 'src/features/admin/access/accessAdminService'
+import { getActiveGroups } from 'src/shared/api/groups'
+import { setGroupMembership } from 'src/features/admin/access/accessAdminService'
 
 const push = vi.hoisted(() => vi.fn())
 const notify = vi.hoisted(() => vi.fn())

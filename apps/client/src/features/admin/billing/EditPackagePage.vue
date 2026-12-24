@@ -101,13 +101,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/shared/utils/logger'
-import {
-  getStripeConfig,
-  getPackage,
-  createPackage,
-  updatePackage,
-} from 'src/features/admin/system/systemAdminService'
-import { getActiveGroups } from 'src/features/admin/access/accessAdminService'
+import { getStripeConfig } from 'src/shared/api/subscriptions'
+import { getPackage, createPackage, updatePackage } from './billingAdminService'
+import { getActiveGroups } from 'src/shared/api/groups'
 
 const route = useRoute()
 const router = useRouter()

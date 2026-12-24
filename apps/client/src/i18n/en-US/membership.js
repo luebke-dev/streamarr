@@ -14,7 +14,6 @@ export default {
     yearly: 'Yearly',
     availablePlans: 'Available Plans',
     upgradeSubtitle: 'Choose the plan that works best for you',
-    mostPopular: 'Most Popular',
     upgrade: 'Upgrade',
     downgrade: 'Downgrade',
     subscribe: 'Subscribe',
