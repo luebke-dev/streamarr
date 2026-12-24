@@ -82,10 +82,10 @@ export function resourceGroups(history, tr) {
       const id = gpu.id ?? gpu.name + ':' + index
       const name = duplicate ? gpu.name + ' · ' + (gpu.id?.slice(0, 6) ?? index + 1) : gpu.name
       const readings = points.map((sample) => {
-        if (gpu.id) return sample?.gpus.find((card) => card.id === gpu.id)
+        if (gpu.id) return sample?.gpus?.find((card) => card.id === gpu.id)
         if (sample === inventory) return gpu
         // Never splice two identically named GPUs together on an older runner.
-        const matches = sample?.gpus.filter((card) => !card.id && card.name === gpu.name)
+        const matches = sample?.gpus?.filter((card) => !card.id && card.name === gpu.name)
         return !duplicate && matches?.length === 1 ? matches[0] : null
       })
       return {
@@ -110,6 +110,15 @@ export function resourceGroups(history, tr) {
       }
     })
     const rows = metrics.length ? [{ id: 'system', metrics }, ...devices] : devices
-    return { id: host.id, name: host.name, status: host.status, rows }
+    return {
+      id: host.id,
+      name: host.name,
+      status: host.status,
+      icon: host.id === 'api' ? 'mdi-server-outline' : 'mdi-server-network',
+      statusLabel: tr(
+        host.status === 'unavailable' ? 'noSample' : host.status === 'gpu_only' ? 'gpuOnly' : 'ok',
+      ),
+      rows,
+    }
   })
 }

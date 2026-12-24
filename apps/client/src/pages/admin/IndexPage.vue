@@ -14,60 +14,37 @@
       {{ tr('storage.' + alert.name) }} · {{ tr('storage.' + alert.level) }}
       <span v-if="alert.free != null">{{ formatFileSize(alert.free) }} {{ tr('free') }}</span>
     </div>
-    <div class="metrics">
-      <router-link
-        v-for="card in metrics"
-        :key="card.label"
-        :to="'/admin/' + card.path"
-        class="metric admin-card"
-        :style="{ '--tone': card.color }"
-      >
-        <span class="glyph"><q-icon :name="'mdi-' + card.icon" size="21px" /></span>
-        <div>
-          <div class="muted">{{ tr(card.label) }}</div>
-          <strong>{{ number(card.value) }}</strong>
-          <small v-if="card.note">{{ card.note }}</small>
-        </div>
-      </router-link>
-    </div>
     <div class="dash-grid">
       <div class="stack">
-        <section class="admin-card" v-if="data.sessions">
-          <div class="panel-head">
-            <h2>{{ tr('activeStreams') }} · {{ sessions.length }}</h2>
-            <router-link to="/admin/active-sessions">{{ tr('viewAll') }}</router-link>
-          </div>
+        <AdminPanel
+          icon="mdi-play-circle-outline"
+          :title="tr('activeStreams')"
+          :count="data.sessions ? sessions.length : null"
+          to="/admin/active-sessions"
+          :action="tr('viewAll')"
+        >
+          <q-skeleton v-if="!data.sessions && !errors.sessions" dark height="74px" />
+          <div v-else-if="!data.sessions" class="empty">{{ tr('noData') }}</div>
           <ActivePlaybackList
+            v-else
             :rows="sessions"
             :unavailable="data.sessions?.unavailable"
             :limit="5"
             @refresh="refresh"
           />
-        </section>
+        </AdminPanel>
 
-        <section class="admin-card" aria-labelledby="system-load">
-          <div class="panel-head">
-            <h2 id="system-load">{{ tr('systemLoad') }}</h2>
-            <router-link to="/admin/monitor">{{ tr('history') }}</router-link>
-          </div>
-          <SystemResources :snapshot="data.resources" :failed="errors.resources" />
-        </section>
-
-        <section class="admin-card">
-          <div class="panel-head">
-            <h2>
-              {{ tr('activeDownloads')
-              }}<template v-if="jobs.length"> · {{ jobs.length }}</template>
-            </h2>
-            <router-link to="/admin/downloads">{{ tr('viewAll') }}</router-link>
-          </div>
-          <div class="queue-info" v-if="jobs.length && data.queue.speed_bps > 0">
-            {{ formatSpeed(data.queue.speed_bps) }}
-          </div>
+        <AdminPanel
+          icon="mdi-download-outline"
+          :title="tr('activeDownloads')"
+          :count="data.queue && !(offline.length && !jobs.length) ? jobs.length : null"
+          to="/admin/downloads"
+          :action="tr('viewAll')"
+        >
           <div v-if="offline.length" class="notice">
             {{ tr('unreachable') }} {{ offline.map((d) => d.label).join(', ') }}
           </div>
-          <q-skeleton v-if="!data.queue && !errors.queue" height="72px" />
+          <q-skeleton v-if="!data.queue && !errors.queue" dark height="72px" />
           <div class="empty" v-else-if="!jobs.length">
             {{ errors.queue || offline.length ? tr('noData') : tr('queueIdle') }}
           </div>
@@ -81,43 +58,50 @@
               <div class="ellipsis" :title="job.name">
                 {{ job.name || job.downloader || job.id || tr('unknownJob') }}
               </div>
-              <div class="muted">
-                {{
-                  [
-                    status(job.status),
-                    downloadEta(job) &&
-                      t('adminDownloads.remaining', { time: formatTime(downloadEta(job)) }),
-                    job.speed_bps > 0 && formatSpeed(job.speed_bps),
-                    job.total_bytes > 0 &&
-                      formatFileSize(job.downloaded_bytes) +
-                        ' / ' +
-                        formatFileSize(job.total_bytes),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                }}
-              </div>
+              <div class="muted">{{ detail(job) }}</div>
               <q-linear-progress
-                v-if="job.progress > 0"
+                v-if="job.progress != null"
                 rounded
                 size="4px"
                 :value="Math.min(1, job.progress / 100)"
+                :aria-label="job.name || tr('unknownJob')"
                 color="blue-5"
                 class="q-mt-xs"
               />
             </div>
-            <span class="percent" v-if="job.progress > 0"
+            <span class="percent" v-if="job.progress != null"
               >{{ Math.min(100, Math.round(job.progress)) }}%</span
             >
           </div>
-        </section>
+          <div v-if="jobs.length > 1 && data.queue.speed_bps > 0" class="queue-info">
+            <q-icon name="mdi-arrow-down" />
+            {{ formatSpeed(data.queue.speed_bps) }}
+          </div>
+        </AdminPanel>
+
+        <AdminPanel
+          id="system-load"
+          icon="mdi-pulse"
+          :title="tr('systemLoad')"
+          to="/admin/monitor"
+          :action="tr('history')"
+        >
+          <SystemResources :snapshot="data.resources" :failed="errors.resources" />
+        </AdminPanel>
       </div>
       <aside class="stack">
-        <section class="admin-card">
-          <div class="panel-head">
-            <h2>{{ tr('catalog') }}</h2>
-            <b>{{ indexedTotal == null ? '–' : formatFileSize(indexedTotal) }}</b>
-          </div>
+        <router-link class="online admin-card" to="/admin/users">
+          <q-icon class="admin-glyph" name="mdi-account-group-outline" size="20px" />
+          <span>{{ tr('activeUsers') }}</span>
+          <strong>{{ number(data.online?.count) }}</strong>
+          <span v-if="data.summary" class="muted">/ {{ number(data.summary.users) }}</span>
+          <q-icon name="mdi-chevron-right" size="20px" class="muted" />
+        </router-link>
+
+        <AdminPanel :title="tr('catalog')" icon="mdi-bookshelf">
+          <template #extra>{{
+            indexedTotal == null ? '–' : formatFileSize(indexedTotal)
+          }}</template>
           <div v-if="indexedTotal" class="storage-bar" aria-hidden="true">
             <span
               v-for="item in catalog.filter((row) => row.size > 0)"
@@ -175,33 +159,34 @@
               </template>
             </div>
           </q-expansion-item>
-        </section>
-        <section class="admin-card">
-          <div class="panel-head">
-            <h2>{{ tr('systemInfo') }}</h2>
-            <router-link to="/admin/settings">{{ t('adminMenu.settings') }}</router-link>
-          </div>
+        </AdminPanel>
+        <AdminPanel
+          icon="mdi-tune-variant"
+          :title="tr('systemInfo')"
+          to="/admin/settings"
+          :action="t('adminMenu.settings')"
+        >
           <router-link
             class="entry"
             v-for="item in system"
             :key="item.path"
             :to="'/admin/' + item.path"
           >
-            <span class="copy">{{ tr(item.label) }}</span
-            ><b>{{ number(item.count) }}</b
+            <span class="copy">{{ tr(item.label) }}</span><b>{{ number(item.count) }}</b
             ><q-icon class="muted" name="mdi-chevron-right" />
           </router-link>
           <div class="entry">
             <span class="copy">{{ tr('libraries') }}</span>
             <b>{{ number(data.summary?.libraries) }}</b>
           </div>
-        </section>
+        </AdminPanel>
       </aside>
     </div>
   </q-page>
 </template>
 
 <script setup>
+import AdminPanel from 'src/components/admin/AdminPanel.vue'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getStorageOverview } from 'src/services/acquisitionAdminService'
@@ -224,8 +209,7 @@ const trGames = ({ pc, retro, other }) =>
     .join(' · ')
 const status = (value) =>
   isKnownStatus(value) ? t('adminDownloads.statuses.' + value.toLowerCase()) : value
-const { data, catalog, indexedTotal, errors, failures, refresh, jobs, offline } =
-  useDashboard()
+const { data, catalog, indexedTotal, errors, failures, refresh, jobs, offline } = useDashboard()
 const sourceLabels = {
   summary: 'catalog',
   queue: 'activeDownloads',
@@ -234,23 +218,17 @@ const sourceLabels = {
   resources: 'systemLoad',
 }
 const sessions = computed(() => data.sessions?.sessions || [])
-const metrics = computed(() => [
-  {
-    label: 'activeUsers',
-    icon: 'account-group-outline',
-    path: 'users',
-    color: '#66daca',
-    value: data.online?.count,
-    note: data.summary && '/ ' + number(data.summary.users),
-  },
-  {
-    label: 'activeStreams',
-    icon: 'movie-play',
-    path: 'active-sessions',
-    color: '#ac9aff',
-    value: data.sessions?.sessions?.length,
-  },
-])
+function detail(job) {
+  const eta = downloadEta(job)
+  return [
+    job.speed_bps > 0 ? formatSpeed(job.speed_bps) : status(job.status),
+    eta && t('adminDownloads.remaining', { time: formatTime(eta) }),
+    job.total_bytes > 0 &&
+      formatFileSize(job.downloaded_bytes) + ' / ' + formatFileSize(job.total_bytes),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 const system = computed(() => [
   { count: data.summary?.indexers, label: 'activeIndexers', path: 'indexers' },
   { count: data.summary?.downloaders, label: 'configured', path: 'downloaders' },
@@ -293,31 +271,13 @@ async function loadStorage() {
   --gap: clamp(12px, 1.5vw, 22px);
   --pad: clamp(14px, 1.55vw, 22px);
 }
-.panel-head,
 .entry,
-.metric,
+.online,
 .queue-info {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.panel-head {
-  justify-content: space-between;
-}
-h2 {
-  margin: 0;
-  line-height: 1.28;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-h2 {
-  font-size: 17px;
-}
-.panel-head {
-  padding: 14px var(--pad);
-  min-height: 60px;
-}
-.metrics,
 .dash-grid,
 .stack {
   display: grid;
@@ -325,39 +285,23 @@ h2 {
   align-content: start;
   min-width: 0;
 }
-.metrics {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: var(--gap);
-}
 .dash-grid {
-  grid-template-columns: minmax(0, 1.8fr) minmax(330px, 1fr);
+  grid-template-columns: minmax(0, 1.65fr) minmax(325px, 1fr);
 }
-.metric {
-  padding: var(--pad);
-  gap: 14px;
-}
-.glyph {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
-}
-.metric strong {
-  font-size: 26px;
-  line-height: 1.2;
-}
-.metric small {
-  margin-left: 7px;
-  color: #bbb;
-  font-size: 13px;
+.online {
+  padding: 14px var(--pad);
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 550;
+  --icon-tone: #66daca;
+  strong {
+    margin-left: auto;
+    font-size: 21px;
+  }
 }
 .muted,
 .queue-info {
-  color: #aaa;
+  color: #a7acb6;
   font-size: 13px;
 }
 a {
@@ -370,12 +314,6 @@ a:hover {
 a:focus-visible {
   outline: 2px solid #68b7ff;
   outline-offset: -2px;
-}
-.panel-head a,
-.panel-head :deep(.q-btn) {
-  color: #83c0ff;
-  font-size: 13px;
-  font-weight: 600;
 }
 .entry {
   padding: 13px var(--pad);
@@ -393,14 +331,16 @@ a:focus-visible {
   font-weight: 600;
 }
 .queue-info {
-  padding: 0 var(--pad) 14px;
-  flex-wrap: wrap;
-  gap: 4px 16px;
+  padding: 10px var(--pad);
+  justify-content: flex-end;
+  gap: 5px;
+  border-top: 1px solid var(--admin-line);
+  .q-icon {
+    color: #a3caff;
+  }
 }
 .notice {
   color: #ffcb86;
-}
-.notice {
   background: #e8a24a10;
   padding: 10px 16px;
   margin-bottom: 12px;
@@ -409,7 +349,7 @@ a:focus-visible {
   overflow-wrap: anywhere;
 }
 .empty {
-  color: #aaa;
+  color: #a7acb6;
   text-align: center;
   padding: 24px 12px;
 }
@@ -442,31 +382,24 @@ div.catalog-row {
   border-top: 1px solid #ffffff10;
   margin-top: 12px;
 }
-@media (max-width: 1180px) {
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 1090px) {
   .dash-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  aside.stack {
+    display: contents;
+  }
+  .online {
+    grid-row: 1;
+  }
 }
 @media (max-width: 600px) {
-  .metric {
-    align-items: start;
-    gap: 8px;
-    flex-direction: column;
-    position: relative;
-    padding: 12px;
+  .online {
+    padding-block: 10px;
   }
-  .glyph {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-  }
-  .metric strong {
-    font-size: 22px;
+  .online .admin-glyph {
+    width: 32px;
+    height: 32px;
   }
   .entry {
     gap: 9px;
@@ -474,15 +407,8 @@ div.catalog-row {
   .copy .ellipsis:first-child {
     font-size: 14px;
   }
-  .muted,
-  .metric small {
+  .muted {
     font-size: 12px;
-  }
-  .panel-head {
-    gap: 6px;
-  }
-  h2 {
-    font-size: 16px;
   }
 }
 </style>

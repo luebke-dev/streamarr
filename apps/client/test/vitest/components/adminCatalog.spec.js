@@ -64,6 +64,10 @@ it('shows counts and storage together and loads disk details only on demand', as
   })
   try {
     await flushPromises()
+    expect(wrapper.text().match(/Aktive Wiedergaben/g)).toHaveLength(1)
+    expect(wrapper.text().indexOf('Aktive Downloads')).toBeLessThan(
+      wrapper.text().indexOf('Systemauslastung'),
+    )
     expect(wrapper.text().match(/Aktive Downloads/g)).toHaveLength(1)
     expect(wrapper.text()).toContain('Active file')
     expect(wrapper.text()).not.toContain('Waiting file')

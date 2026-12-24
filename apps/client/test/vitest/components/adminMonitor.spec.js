@@ -122,6 +122,7 @@ it('shows GPU, history and service failures separately from unavailable checks',
   const wrapper = show(Monitor)
   try {
     await flushPromises()
+    expect(wrapper.get('.check').text()).toContain('Worker')
     expect(wrapper.text()).toContain('75 %')
     expect(wrapper.text()).toContain('VRAM · Card A')
     expect(wrapper.text()).toContain('Nicht erreichbar')
@@ -185,6 +186,35 @@ it('shows a real work-unit count and offers stop only for cooperative jobs', asy
     expect(wrapper.findAll('.live-row')).toHaveLength(2)
     expect(wrapper.text()).toContain('2 / 5')
     expect(wrapper.findAll('.live-row q-btn-stub')).toHaveLength(1)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('filters charts with a single runner and distinguishes missing storage data from empty disks', async () => {
+  getSystemMonitor.mockResolvedValue({
+    at: 100,
+    interval: 15,
+    history: [
+      {
+        at: 100,
+        cpu: 1,
+        hosts: [{ id: 'one', name: 'Rack A', cpu: 34, status: 'ok' }],
+        storage: { cache: { used: 0, total: 10 }, downloads: { used: 0, total: 0 } },
+      },
+    ],
+  })
+  const wrapper = show(Monitor)
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('.disk')[0].text()).toContain('0 %')
+    expect(wrapper.findAll('.disk')[1].text()).toContain('–')
+    expect(wrapper.findAll('.disk')[1].text()).not.toContain('0 %')
+    expect(wrapper.text()).toContain('Streamarr API')
+    wrapper.getComponent({ name: 'QSelect' }).vm.$emit('update:modelValue', 'one')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Streamarr API')
+    expect(wrapper.text()).toContain('34 %')
   } finally {
     wrapper.unmount()
   }

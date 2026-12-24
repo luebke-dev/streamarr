@@ -4,7 +4,7 @@ description: Inspect active video, music and game sessions, review active downlo
 
 # Dashboard and sessions
 
-Open **Administration → Dashboard**. The first counters show users online and active playbacks. A connected device may be idle, and one user can have more than one playback.
+Open **Administration → Dashboard**. The online count links to user management. Each activity panel shows its own count. On smaller screens, tap the arrow beside a heading for details. A connected device may be idle, and one user can have more than one playback.
 
 ## Active playbacks
 
@@ -16,15 +16,15 @@ The dashboard combines direct playback, direct streams, transcodes and games. Us
 
 For shared games, the last reporting device supplies the measurements. Samples expire after 15 seconds and disappear on disconnect. An empty value can mean no client has reported recently. Viewing these metrics gives no access to the game screen.
 
+## Active downloads
+
+This panel contains active transfers ordered by progress. Open [Downloads](downloaders.md#monitoring-the-download-queue) to see queued or paused transfers and speed controls. An empty dashboard panel does not imply an empty queue.
+
 ## System usage
 
 The dashboard shows the latest sample even when nobody is playing anything. Each [Lightrays host](lightrays.md) has its own CPU, memory, network and GPU readings. Each GPU shows its load and video memory separately. Streamarr also reports the API host and its network traffic.
 
 Choose **History** to [compare hosts](monitoring.md#system-health). When a game or transcode has a known host, its name appears in **Active playbacks**. The CPU and RAM in the expanded game details belong to the game container.
-
-## Active downloads
-
-This panel contains active transfers ordered by progress. Open [Downloads](downloaders.md#monitoring-the-download-queue) to see queued or paused transfers and speed controls. An empty dashboard panel does not imply an empty queue.
 
 ## Media catalog
 

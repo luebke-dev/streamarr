@@ -1,11 +1,12 @@
 import { usePlaybackEvents } from './usePlaybackEvents'
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import {
   getDashboardSummary,
   getDownloadOverview,
   getOnlineUsers,
 } from 'src/services/acquisitionAdminService'
 import { getActivePlaybacks, getSystemMonitor } from 'src/services/systemAdminService'
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { logger } from 'src/utils/logger'
 
 const categories = [
@@ -108,10 +109,8 @@ export function useDashboard() {
     await pending.get('sessions')
     await load('sessions')
   })
-  let timer
   let tick = 0
   function poll() {
-    if (document.hidden) return
     load('queue')
     tick++
     if (!connected.value || tick % 3 === 0) load('sessions')
@@ -121,17 +120,13 @@ export function useDashboard() {
     }
     if (tick % 12 === 0) load('summary')
   }
-  const visible = () => {
-    if (!document.hidden) refresh()
-  }
-  onMounted(() => {
-    refresh()
-    timer = setInterval(poll, 5000)
-    document.addEventListener('visibilitychange', visible)
-  })
-  onUnmounted(() => {
-    clearInterval(timer)
-    document.removeEventListener('visibilitychange', visible)
+  // Refresh all panels when returning to the dashboard. Each source shares
+  // its own pending request, so a slow query never blocks the faster panels.
+  useAdminRefresh(poll, 5000, {
+    immediate: true,
+    onShow: () => {
+      void refresh()
+    },
   })
   return {
     data,

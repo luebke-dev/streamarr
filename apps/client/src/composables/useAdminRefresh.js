@@ -6,17 +6,17 @@ import { useInterval } from 'src/composables/useInterval'
 export function useAdminRefresh(
   read,
   intervalMs = 30000,
-  { enabled = () => true, immediate = false, pause = () => {} } = {},
+  { enabled = () => true, immediate = false, pause = () => {}, onShow = read } = {},
 ) {
   let active = false
   let pending = false
   const visible = () => active && !document.hidden
 
-  async function run() {
+  async function run(action = read) {
     if (!visible() || pending || !enabled()) return
     pending = true
     try {
-      await read()
+      await action()
     } finally {
       pending = false
     }
@@ -29,7 +29,7 @@ export function useAdminRefresh(
       pause()
     } else {
       timer.start()
-      void run()
+      void run(onShow)
     }
   }
   function stop() {
@@ -40,7 +40,7 @@ export function useAdminRefresh(
     active = true
     document.addEventListener('visibilitychange', sync)
     if (visible()) timer.start()
-    if (immediate) void run()
+    if (immediate) void run(onShow)
   })
   onActivated(() => {
     if (active) return

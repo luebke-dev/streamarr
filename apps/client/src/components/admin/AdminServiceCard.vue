@@ -2,7 +2,7 @@
   <div class="service-entry admin-card" role="listitem">
     <q-item class="service" tag="div" role="group" :aria-label="label">
       <q-item-section avatar>
-        <q-icon :name="icon" size="21px" class="service-icon" />
+        <q-icon :name="icon" size="21px" class="admin-glyph" />
       </q-item-section>
       <q-item-section>
         <q-item-label class="service-name">
@@ -92,8 +92,6 @@ const { t } = useI18n()
   }
   .name {
     font-weight: 550;
-  }
-  .name {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -101,13 +99,6 @@ const { t } = useI18n()
   }
   .q-item__label {
     overflow-wrap: anywhere;
-  }
-  .service-icon {
-    width: 38px;
-    height: 38px;
-    background: #77aeff18;
-    color: #a3caff;
-    border-radius: 11px;
   }
 }
 .service-menu {
@@ -122,7 +113,7 @@ const { t } = useI18n()
     .q-item__section--avatar {
       min-width: 40px;
     }
-    .service-icon {
+    .admin-glyph {
       width: 31px;
       height: 31px;
     }

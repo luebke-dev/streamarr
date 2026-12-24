@@ -10,9 +10,9 @@ Open **Administration → System health**. The page refreshes while visible. A n
 
 | Panel | How to read it |
 | --- | --- |
-| Resources | Compare CPU, RAM, traffic and individual GPUs. With multiple Lightrays hosts, use **All hosts** to select a single host. |
+| Resources | Compare CPU, RAM, traffic and individual GPUs. Select a host from **All hosts** to isolate its graphs. Each GPU has its own pair of charts. |
 | Disk usage | Multiple directories can share one disk. Check free space before starting a large job. |
-| Services | Review database, Redis, search and configured download integrations. An indexer with no search or RSS sample in the past 24 hours can appear as **Unknown**. |
+| Services | Unavailable services appear first. Check the status of the database, Redis, search and download integrations. An indexer with no search or RSS sample in the past 24 hours can appear as **Unknown**. |
 
 The API and Lightrays can run on the same machine. They then see the same host CPU and RAM. Network rates cover each service's network namespace. Avoid adding readings from shared hosts or interfaces.
 

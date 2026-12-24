@@ -8,14 +8,17 @@
     <template v-else>
       <article v-for="group in groups" :key="group.id" class="node">
         <header>
-          <q-icon :name="group.id === 'api' ? 'mdi-server-outline' : 'mdi-server-network'" />
+          <q-icon :name="group.icon" />
           <strong>{{ group.name }}</strong>
-          <span v-if="group.status === 'unavailable'" class="text-warning">
-            {{ tr('noSample') }}
-          </span>
-          <span v-else-if="group.status === 'gpu_only'">{{ tr('gpuOnly') }}</span>
-          <span v-else-if="group.id === 'api'">{{ tr('sample', { time: sampleTime }) }}</span>
-          <span v-else class="text-teal-4">{{ tr('ok') }}</span>
+          <span v-if="group.id === 'api'">{{ tr('sample', { time: sampleTime }) }}</span>
+          <span
+            v-else
+            :class="{
+              'text-warning': group.status === 'unavailable',
+              'text-teal-4': group.status === 'ok',
+            }"
+            >{{ group.statusLabel }}</span
+          >
         </header>
         <div v-for="row in group.rows" :key="row.id" :class="{ device: row.name }">
           <div v-if="row.name" class="device-name">
