@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import { nativePlugin } from 'src/platform/android/plugin'
 
@@ -12,6 +13,5 @@ export async function nativeNotice(title, body, options = {}) {
     return null
   }
   if (!isDesktopApp()) throw new Error('No native notification service')
-  const { invoke } = await import('@tauri-apps/api/core')
   return invoke('notify_native', { ...text, join: options.join, takeover: options.takeover })
 }

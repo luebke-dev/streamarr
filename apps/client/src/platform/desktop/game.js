@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from 'src/shared/utils/logger'
 
@@ -27,7 +28,6 @@ export const desktopGame = {
 
 // If either subscription fails, the other one must not survive the view.
 export async function listenDesktopGame(picture, menu) {
-  const { listen } = await import('@tauri-apps/api/event')
   const removePicture = await listen('game:picture', ({ payload }) => picture(payload))
   try {
     const removePad = await listen('game:pad-menu', ({ payload }) => menu(payload))

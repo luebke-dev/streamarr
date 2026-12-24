@@ -1,57 +1,14 @@
+import { invoke as tauriInvoke } from '@tauri-apps/api/core'
+import { listen as tauriListen } from '@tauri-apps/api/event'
 import { isDesktopApp } from 'src/platform/runtime'
 import { SHELL_EVENTS } from 'src/platform/playerEvents'
-
-/**
- * The desktop adapter: Tauri commands, mpv behind them.
- *
- * This is the code that used to live inside `useNativePlayback`. It moved here unchanged
- * in behaviour — same command names, same payloads, same event names — because those are
- * a contract with `apps/client/src-tauri/src/commands/player.rs`, and the desktop tests
- * assert exactly them. The move is what lets Android reuse the composable.
- *
- * Imports of `@tauri-apps/api` stay dynamic: a Capacitor or plain-web bundle must not
- * pull the Tauri client in, and a failed import is a normal state on those platforms
- * rather than an error to report.
- */
-
 import { logger } from 'src/shared/utils/logger'
 
-/** Loads the Tauri core API, or `null` when this is not a Tauri window. */
-async function tauriCore() {
-  try {
-    return await import('@tauri-apps/api/core')
-  } catch (error) {
-    logger.debug('Tauri-API nicht verfügbar:', error)
-    return null
-  }
-}
-
-/**
- * Creates the desktop adapter, or `null` outside a Tauri window.
- *
- * @param {object} [runtime] Injected API for tests: `{ invoke, listen }`.
- */
+/** Native mpv playback via the desktop shell. The injected API is used in tests. */
 export function createTauriAdapter(runtime = null) {
   if (!runtime && !isDesktopApp()) return null
-
-  /** Resolves `invoke`, from the injected runtime or the real client. */
-  async function invoke(command, args) {
-    // Commands without arguments are called with one argument only. Passing `undefined`
-    // explicitly changes what the shell receives (`null` instead of no payload), and the
-    // desktop tests assert the call shape.
-    const call = (fn) => (args === undefined ? fn(command) : fn(command, args))
-    if (runtime?.invoke) return call(runtime.invoke)
-    const core = await tauriCore()
-    if (!core) throw new Error('Die Tauri-API ist nicht erreichbar.')
-    return call(core.invoke)
-  }
-
-  /** Resolves `listen`, from the injected runtime or the real client. */
-  async function listen(eventName, handler) {
-    if (runtime?.listen) return runtime.listen(eventName, handler)
-    const { listen: realListen } = await import('@tauri-apps/api/event')
-    return realListen(eventName, handler)
-  }
+  const invoke = runtime?.invoke ?? tauriInvoke
+  const listen = runtime?.listen ?? tauriListen
 
   return {
     platform: 'desktop',

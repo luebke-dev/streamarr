@@ -280,7 +280,7 @@ async function mount() {
     return
   if (isDesktopApp()) {
     try {
-      const controls = await desktopNavigation()
+      const controls = desktopNavigation()
       const state = await controls.state()
       const connected = await controls.pads()
       if (token !== generation) return

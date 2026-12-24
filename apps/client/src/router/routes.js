@@ -1,3 +1,5 @@
+import EmptyLayout from 'src/layouts/EmptyLayout.vue'
+
 const routes = [
   {
     path: '/controller',
@@ -8,7 +10,7 @@ const routes = [
   // Installation route (no auth required, only available before first user)
   {
     path: '/install',
-    component: () => import('layouts/EmptyLayout.vue'),
+    component: EmptyLayout,
     meta: { requiresAuth: false },
     children: [
       {
@@ -21,7 +23,7 @@ const routes = [
   // Authentication routes (no auth required)
   {
     path: '/auth',
-    component: () => import('layouts/EmptyLayout.vue'),
+    component: EmptyLayout,
     meta: { requiresAuth: false },
     children: [
       {
@@ -59,7 +61,7 @@ const routes = [
   // Public registration route with invite token as query parameter
   {
     path: '/register',
-    component: () => import('layouts/EmptyLayout.vue'),
+    component: EmptyLayout,
     meta: { requiresAuth: false },
     children: [
       {
@@ -80,7 +82,7 @@ const routes = [
   // Main application routes (auth required)
   {
     path: '/',
-    component: () => import('layouts/MainLayout.vue'),
+    component: () => import('src/layouts/MainLayout.vue'),
     meta: { requiresAuth: true },
     children: [
       {
@@ -177,14 +179,14 @@ const routes = [
   // Keep the guided setup outside the admin shell, with the same access checks.
   {
     path: '/admin/setup',
-    component: () => import('layouts/EmptyLayout.vue'),
+    component: EmptyLayout,
     meta: { requiresAuth: true, requiresAdmin: true },
     children: [{ path: '', component: () => import('src/features/setup/SetupPage.vue') }],
   },
   // Admin routes
   {
     path: '/admin',
-    component: () => import('layouts/AdminLayout.vue'),
+    component: () => import('src/layouts/AdminLayout.vue'),
     meta: { requiresAuth: true, requiresAdmin: true },
     children: [
       {

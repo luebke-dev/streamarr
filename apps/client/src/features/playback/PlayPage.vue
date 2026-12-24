@@ -378,6 +378,7 @@ import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
 import * as mediaService from 'src/features/library/mediaService'
 import { getServerUrl } from 'src/platform/authStorage'
+import SkipOverlay from './markers/SkipOverlay.vue'
 import 'video.js/dist/video-js.css'
 
 const VideoPlayer = defineAsyncComponent(() =>
@@ -385,9 +386,6 @@ const VideoPlayer = defineAsyncComponent(() =>
 )
 const CustomPlayerControls = defineAsyncComponent(
   () => import('src/features/playback/controls/CustomPlayerControls.vue'),
-)
-const SkipOverlay = defineAsyncComponent(
-  () => import('src/features/playback/markers/SkipOverlay.vue'),
 )
 const GameStreamView = defineAsyncComponent(
   () => import('src/features/gaming/streaming/GameStreamView.vue'),

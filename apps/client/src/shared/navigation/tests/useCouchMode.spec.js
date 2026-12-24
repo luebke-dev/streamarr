@@ -45,9 +45,7 @@ async function mountComposable(useFn) {
   })
   const wrapper = mount(Comp)
   mounted.push(wrapper)
-  // `onMounted` awaits dynamic imports, which need a macrotask to resolve — a
-  // microtask drain is not enough. Real timers here, so every test that wants
-  // fake ones installs them *after* mounting.
+  // Let the initial shell state and controller list settle.
   await new Promise((resolve) => setTimeout(resolve, 0))
   return { api, wrapper }
 }
@@ -100,12 +98,18 @@ describe('useCouchMode', () => {
     },
   )
 
-  it('supports browser navigation without importing the Tauri bridge', async () => {
+  it('keeps the window usable when the desktop shell is unavailable', async () => {
+    invoke.mockRejectedValueOnce(new Error('unavailable'))
+    const { useCouchMode } = await freshModule()
+    const { api } = await mountComposable(useCouchMode)
+    expect(invoke).toHaveBeenCalledWith('couch_state')
+    expect(api.isSupported.value).toBe(false)
+  })
+
+  it('supports browser navigation without calling the Tauri bridge', async () => {
     desktop = false
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    // Not one Tauri call: the module is not even imported, so the web build
-    // cannot fail on a throwing import.
     expect(invoke).not.toHaveBeenCalled()
     expect(api.isSupported.value).toBe(true)
   })
