@@ -3,7 +3,7 @@
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import ForeignKey, func, text, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 # base64 token instead would case-fold letters and collapse the keyspace.
 _SESSION_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 SESSION_CODE_LENGTH = 8
+GameMode = Literal["single", "multi"]
 
 
 def generate_session_code() -> str:
@@ -66,6 +67,11 @@ class WatchParty(Base):
     )  # 'movie', 'episode', etc.
     game_session_id: Mapped[str | None] = mapped_column(
         types.String(16), unique=True, index=True
+    )
+    # The account running a game can differ from the party moderator.
+    game_host_id: Mapped[uuid.UUID | None] = mapped_column(types.Uuid)
+    game_mode: Mapped[GameMode] = mapped_column(
+        types.String(8), default="single", server_default="single"
     )
     media_title: Mapped[str | None] = mapped_column()  # Cached for display
 

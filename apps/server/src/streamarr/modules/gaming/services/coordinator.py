@@ -178,6 +178,7 @@ async def launch_session(
     fps: int = 60,
     bitrate_kbps: int = 10000,
     controllers: int = 1,
+    fresh: bool = False,
     packet_size: int = 1200,
     audio_channels: int = 2,
     user_id: str | None = None,
@@ -267,6 +268,8 @@ async def launch_session(
         "start_virtual_compositor": True,
         "start_audio_server": True,
     }
+    if fresh:
+        payload["fresh"] = True
     if render_node:
         payload["render_node"] = render_node
     # Per-app state identifier. Defaults to `{user_id}-default` when

@@ -6,7 +6,21 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from streamarr.modules.watchparty.models.party import SESSION_CODE_LENGTH
+from streamarr.modules.watchparty.models.party import SESSION_CODE_LENGTH, GameMode
+
+
+class PartyController(BaseModel, extra="forbid"):
+    """Bind the action to the game the user actually sees."""
+
+    game_session_id: str = Field(pattern=r"^[a-f0-9]{16}$")
+    action: Literal["claim", "unclaim", "pass"]
+    target: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if (self.action == "pass") != (self.target is not None):
+            raise ValueError("Only a handover needs a recipient")
+        return self
 
 
 # Request schemas
@@ -15,6 +29,7 @@ class WatchPartyCreate(BaseModel):
 
     name: str | None = None
     allow_control: bool = False
+    game_mode: GameMode = "single"
     media_id: uuid.UUID | None = None
     media_type: Literal["movie", "episode", "game"] | None = None
 
@@ -40,6 +55,7 @@ class WatchPartyUpdate(BaseModel):
 
     name: str | None = None
     allow_control: bool | None = None
+    game_mode: GameMode | None = None
     media_id: uuid.UUID | None = None
     media_type: Literal["movie", "episode", "game"] | None = None
 
@@ -60,6 +76,7 @@ class WatchPartyMemberResponse(BaseModel):
     user_id: uuid.UUID
     username: str  # From User model
     controller: int | None = Field(default=None, ge=1, le=4)
+    watching: bool = False
     is_host: bool
     is_connected: bool
     last_position: float | None
@@ -77,6 +94,9 @@ class WatchPartyResponse(BaseModel):
     media_id: uuid.UUID | None
     media_type: str | None
     game_session_id: str | None = None
+    game_mode: GameMode = "single"
+    game_host_id: uuid.UUID | None = None
+    controllers_available: int | None = Field(default=None, ge=0, le=3)
     media_title: str | None
     current_time: float
     adjusted_current_time: float | None = None

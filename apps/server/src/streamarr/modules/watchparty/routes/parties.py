@@ -9,6 +9,7 @@ from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSe
 from streamarr.api.rate_limit import join_rate_limit
 from streamarr.infrastructure.messaging.websocket import get_websocket_manager
 from streamarr.modules.watchparty.schemas.party import (
+    PartyController,
     PlaybackSync,
     WatchPartyAdminResponse,
     WatchPartyCreate,
@@ -17,7 +18,7 @@ from streamarr.modules.watchparty.schemas.party import (
     WatchPartyResponse,
     WatchPartyUpdate,
 )
-from streamarr.modules.watchparty.services import events
+from streamarr.modules.watchparty.services import events, games
 from streamarr.modules.watchparty.services import playback as party_controls
 from streamarr.modules.watchparty.services.party import WatchPartyService
 from streamarr.modules.watchparty.services.playback import _party_value_error_status
@@ -97,6 +98,18 @@ async def get_watch_party(
     return session
 
 
+@router.post("/{session_id}/controller", status_code=status.HTTP_204_NO_CONTENT)
+async def change_game_controller(
+    session_id: uuid.UUID,
+    data: PartyController,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+) -> Response:
+    """Claim, release or hand over a pad on the current game without reconnecting."""
+    await games.change_controller(db, session_id, current_user.guid, data)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{session_id}/sync", response_model=WatchPartyResponse)
 async def sync_playback(
     session_id: uuid.UUID,
@@ -131,6 +144,8 @@ async def update_watch_party(
     try:
         result = await service.update_session(session_id, current_user.guid, data)
 
+        if data.game_mode is not None or data.allow_control is not None:
+            await events.roster_changed(session_id)
         if data.media_id is not None:
             await events.media_changed(
                 session_id,

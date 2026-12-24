@@ -1,12 +1,13 @@
 """Coordinator cloud-gaming API — launch / stop / stats for game streaming sessions."""
 
+import asyncio
 import logging
 import re
 import time
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.integrations.steam.importer import import_steam_games
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
@@ -24,7 +26,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
 )
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
-from streamarr.modules.gaming.services import launchers, session_control
+from streamarr.modules.gaming.services import couch, launchers, session_control
 from streamarr.modules.gaming.services.container_profiles import (
     EmulatorSetupError,
     available_platforms,
@@ -75,6 +77,7 @@ router.include_router(push_router)
 
 class LaunchRequest(BaseModel):
     party_id: UUID | None = None
+    couch: Literal["host", "guest"] | None = None
     width: int = Field(default=1920, ge=64, le=7680)
     height: int = Field(default=1080, ge=64, le=4320)
     fps: int = Field(default=60, ge=15, le=120)
@@ -372,10 +375,13 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
     limit = _stream_limit(permissions)
     if launcher and body.platform is not None:
         raise HTTPException(400, "A launcher has no platform selection")
+    if launcher and (body.party_id or body.couch):
+        raise HTTPException(400, "A launcher cannot be shared")
+    if body.couch and (body.party_id or body.controllers != 1):
+        raise HTTPException(400, "Each local screen uses one independent controller")
     if body.party_id:
-        if launcher:
-            raise HTTPException(400, "A launcher cannot be shared")
-        await party_games.host_room(db, body.party_id, current_user.guid, game)
+        room = await party_games.host_room(db, body.party_id, current_user.guid)
+        body.controllers = 1 if room.game_mode == "single" else 4
     try:
         config = await resolve_launch_config(
             db, game, body.platform, launcher_profile=launcher
@@ -395,6 +401,10 @@ async def coordinator_launch(
     permissions: UserPermissionsDep,
 ):
     """Start a game or a published launcher through the same session service."""
+    return await _start_game(media_id, body, request, db, current_user, permissions)
+
+
+async def _start_game(media_id, body: LaunchRequest, request, db, current_user, permissions) -> LaunchResponse:
     # The actual count and slot reservation are atomic just before launch.
     media_item, launcher_profile, launch_config, max_game_streams = await _launch_target(
         db, media_id, body, current_user, permissions
@@ -439,6 +449,9 @@ async def coordinator_launch(
         profile_name=launch_config.get("profile_name"),
     )
 
+    if body.couch == "guest":
+        app_id = f"guest:{uuid4().hex}"
+
     reservation = None
     try:
         reservation = await _reserve_game_slot(
@@ -454,7 +467,8 @@ async def coordinator_launch(
             height=body.height,
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
-            controllers=4 if body.party_id else body.controllers,
+            controllers=body.controllers,
+            fresh=bool(body.couch or body.party_id),
             packet_size=body.packet_size,
             audio_channels=body.audio_channels,
             user_id=str(current_user.guid),
@@ -505,6 +519,58 @@ async def coordinator_launch(
             data.get("ice_servers", []),
             via_link=request.headers.get("x-streamarr-remote") == "1",
         ) or [],
+    )
+
+
+@router.post("/couch/create", dependencies=[Depends(rate_limit(max_calls=20, window_seconds=60, scope="couch-screen"))])
+async def create_screen(
+    body: couch.ScreenRequest, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    """Offer one local screen for a specific game for three minutes."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await couch.create(db, body, current_user, permissions)
+
+
+@router.post("/couch/preview", dependencies=[Depends(join_rate_limit)])
+async def preview_screen(
+    body: couch.Lookup, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await couch.preview(db, body, current_user, permissions)
+
+
+@router.post("/couch/approve", dependencies=[Depends(join_rate_limit)])
+async def approve_screen(
+    body: couch.Pairing, request: Request, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    """Consent on the player's device. Never return an owner ticket to the display."""
+    grant = await couch.reserve(db, body, current_user, permissions)
+    launched = None
+    try:
+        launched = await _start_game(
+            grant.media_id, LaunchRequest(couch="host", width=1280, height=720, bitrate_kbps=6000),
+            request, db, current_user, permissions
+        )
+        await couch.attach(body, grant, launched.session_id)
+    except (Exception, asyncio.CancelledError):
+        # Never terminate an existing profile. Only roll back the fresh launch
+        # made here if the screen closed or attaching it failed.
+        try:
+            if launched:
+                await stop_game(launched.session_id, db, current_user, end=True)
+        finally:
+            await couch.cancel(body, grant)
+        raise
+    return {"status": "approved"}
+
+
+@router.post("/couch/display")
+async def shared_screen(
+    body: couch.Display, request: Request, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await couch.display(
+        db, body, current_user, permissions, via_link=request.headers.get("x-streamarr-remote")=="1"
     )
 
 
@@ -660,8 +726,8 @@ async def reconnect(
     try:
         node = await session_host(body.session_id, record)
         if guest:
-            # claim rechecks current library, age and membership in the same query.
-            extra = await party_games.claim(db, body.session_id, current_user.guid, record, node)
+            # Recheck current library, age and membership before granting video.
+            extra = await party_games.watch(db, body.session_id, current_user.guid, record, node)
         else:
             scope = "coordinator:ws"
             if body.mode != "reconnect":

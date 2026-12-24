@@ -65,7 +65,7 @@ def discoverable(user_id: uuid.UUID, friends_only: bool):
     return or_(participating(user_id), friend)
 
 
-async def _viewer(db: AsyncSession, user_id: uuid.UUID):
+async def party_viewer(db: AsyncSession, user_id: uuid.UUID):
     user = await db.get(User, user_id)
     if user is None or not user.is_active:
         raise ValueError("Not authorized")
@@ -74,7 +74,7 @@ async def _viewer(db: AsyncSession, user_id: uuid.UUID):
 
 async def playable_party(db: AsyncSession, user_id: uuid.UUID):
     """A party code can replace a friendship, never a library or age grant."""
-    user, permissions = await _viewer(db, user_id)
+    user, permissions = await party_viewer(db, user_id)
     title = visible_items(
         select(MediaItem.guid)
         .where(
@@ -92,7 +92,7 @@ async def set_party_media(
     db: AsyncSession, party: WatchParty, user_id: uuid.UUID, media_id: uuid.UUID
 ) -> None:
     """Only share the type and title resolved from the host's available media."""
-    user, permissions = await _viewer(db, user_id)
+    user, permissions = await party_viewer(db, user_id)
     item = await get_visible_media_item(db, media_id, user, permissions)
     if item.media_type not in _allowed_types(permissions):
         raise ValueError("Unsupported or unavailable party media")

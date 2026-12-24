@@ -59,6 +59,7 @@ class WatchPartyService:
             owner_id=user_id,
             name=data.name,
             allow_control=data.allow_control,
+            game_mode=data.game_mode,
         )
         if data.media_id is not None:
             await set_party_media(self.db, session, user_id, data.media_id)
@@ -151,7 +152,7 @@ class WatchPartyService:
         # Serialize departure with a concurrent controller reservation.
         room = (
             await self.db.execute(
-                select(WatchParty.owner_id, WatchParty.game_session_id)
+                select(WatchParty.game_host_id, WatchParty.game_session_id)
                 .where(WatchParty.guid == party_id)
                 .with_for_update(of=WatchParty)
             )
@@ -174,8 +175,8 @@ class WatchPartyService:
             if member.is_host:
                 await self.end_session(party_id)
             elif room and room.game_session_id:
-                await games.revoke(
-                    party_id, room.owner_id, room.game_session_id, user_id
+                await games.depart(
+                    self.db, party_id, room.game_host_id, room.game_session_id, user_id
                 )
 
     async def kick_member(
@@ -221,11 +222,14 @@ class WatchPartyService:
             raise ValueError("Cannot remove the host")
 
         game_session_id = session.game_session_id
+        game_host_id = session.game_host_id
         target_member.is_connected = False
         target_member.left_at = datetime.now(UTC)
         await self.db.commit()
 
-        await games.revoke(party_id, host_id, game_session_id, target_user_id)
+        await games.depart(
+            self.db, party_id, game_host_id, game_session_id, target_user_id
+        )
         logger.info(
             "Host %s kicked user %s from session %s", host_id, target_user_id, party_id
         )
@@ -255,7 +259,7 @@ class WatchPartyService:
         if host_id is not None and session.owner_id != host_id:
             raise ValueError("Only the host can end the session")
 
-        owner, game = session.owner_id, session.game_session_id
+        owner, game = session.game_host_id, session.game_session_id
         session.is_active = False
         session.ended_at = datetime.now(UTC)
         await self.db.commit()
@@ -298,6 +302,13 @@ class WatchPartyService:
 
         if session.owner_id != host_id:
             raise ValueError("Only the host can update the session")
+
+        if data.game_mode is not None and data.game_mode != session.game_mode:
+            if session.game_session_id:
+                raise ValueError(
+                    "Choose the controller layout before launching the game"
+                )
+            session.game_mode = data.game_mode
 
         # Update fields if provided
         if data.name is not None:
@@ -445,7 +456,7 @@ class WatchPartyService:
         room = (
             await self.db.execute(
                 select(
-                    WatchParty.owner_id,
+                    WatchParty.game_host_id,
                     WatchParty.game_session_id,
                     (await playable_party(self.db, user_id)).label("allowed"),
                 ).where(
@@ -460,9 +471,9 @@ class WatchPartyService:
         if not room.allowed:
             # Stop the input path on the first denied heartbeat. The short
             # Coordinator lease is the fallback during a network failure.
-            if room.game_session_id and room.owner_id != user_id:
-                await games.revoke(
-                    party_id, room.owner_id, room.game_session_id, user_id
+            if room.game_session_id:
+                await games.depart(
+                    self.db, party_id, room.game_host_id, room.game_session_id, user_id
                 )
             return False
         renewed = await self.db.scalar(
@@ -477,7 +488,7 @@ class WatchPartyService:
         await self.db.commit()
         if renewed is not None and room.game_session_id:
             return await games.keep_alive(
-                self.db, party_id, room.owner_id, room.game_session_id, user_id
+                self.db, party_id, room.game_host_id, room.game_session_id, user_id
             )
         return renewed is not None
 
@@ -527,6 +538,8 @@ class WatchPartyService:
             media_id=session.media_id,
             media_type=session.media_type,
             game_session_id=session.game_session_id,
+            game_host_id=session.game_host_id,
+            game_mode=session.game_mode,
             media_title=session.media_title,
             current_time=session.current_time,
             adjusted_current_time=adjusted_time,
