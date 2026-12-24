@@ -73,6 +73,25 @@ async def check_session_access(
             )
 
 
+async def _session_changed(owner: UUID) -> None:
+    await playback_changed()
+    await queue_sync(str(owner))
+
+
+async def record_game_start(
+    db: AsyncSession, session_id: str, owner: UUID, media_id: UUID
+) -> None:
+    """Announce every session, but only record catalog games in viewing history."""
+    if not launchers.identify(media_id):
+        try:
+            await ViewingHistoryService(db).start_game(
+                owner, media_id, playback_ref(session_id)
+            )
+        except Exception as exc:
+            logger.warning("Failed to write game stream history: %s", exc)
+    await _session_changed(owner)
+
+
 async def checkpoint_game(
     db, session_id: str, record: dict, elapsed: int, *, leaving: bool
 ):
@@ -114,8 +133,7 @@ async def stop_game(
         ) from exc
 
     owner = admin_owner or current_user.guid
-    await playback_changed()
-    await queue_sync(str(owner))
+    await _session_changed(owner)
     if result.get("status") == "detached":
         return result
 

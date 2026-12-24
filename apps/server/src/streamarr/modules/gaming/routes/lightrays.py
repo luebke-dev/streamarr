@@ -56,15 +56,11 @@ from streamarr.modules.gaming.services.session_control import (
     check_session_access,
     stop_game,
 )
-from streamarr.modules.gaming.services.session_updates import (
-    personal_session_cards,
-    queue_sync,
-)
+from streamarr.modules.gaming.services.session_updates import personal_session_cards
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
-from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -478,17 +474,7 @@ async def lightrays_launch(
             await _safe_release_slot(str(current_user.guid), reservation)
 
     session_id = data["session_id"]
-
-    if launcher_profile is None:
-        try:
-            await ViewingHistoryService(db).start_game(
-                current_user.guid, media_item.guid, playback_ref(session_id)
-            )
-        except Exception as exc:
-            logger.warning("Failed to write game stream history: %s", exc)
-
-    await playback_changed()
-    await queue_sync(str(current_user.guid))
+    await session_control.record_game_start(db, session_id, current_user.guid, media_item.guid)
     return LaunchResponse(
         session_id=session_id,
         websocket_url=data.get("websocket_url") or data.get("ws_url") or "",

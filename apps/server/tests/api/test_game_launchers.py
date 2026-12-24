@@ -391,7 +391,9 @@ async def test_launcher_reuses_game_session(client, admin_headers, test_superuse
         patch(
             f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "session"})
         ) as start,
-        patch(f"{ROUTE}.ViewingHistoryService.start_game") as history,
+        patch.object(session_control.ViewingHistoryService, "start_game") as history,
+        patch.object(session_control, "playback_changed") as changed,
+        patch.object(session_control, "queue_sync") as sync,
     ):
         assert (
             await client.post(url, headers=admin_headers, json={"platform": "n64"})
@@ -403,6 +405,8 @@ async def test_launcher_reuses_game_session(client, admin_headers, test_superuse
         assert r.status_code == 200, r.text
         start.assert_awaited_once()
         history.assert_not_called()
+        changed.assert_awaited_once_with()
+        sync.assert_awaited_once_with(str(test_superuser.guid))
     sent = start.await_args.kwargs
     assert sent["app_id"] == f"{test_superuser.guid}-{profile['name']}"
     assert sent["media_id"] == target
