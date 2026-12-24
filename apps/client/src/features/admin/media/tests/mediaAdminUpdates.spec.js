@@ -2,9 +2,9 @@ import { mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useMediaAdminActions } from 'src/features/admin/media/useMediaAdminActions'
-import * as mediaService from 'src/services/mediaService'
+import * as mediaService from 'src/features/library/mediaService'
 
-vi.mock('src/services/mediaService', () => ({
+vi.mock('src/features/library/mediaService', () => ({
   searchMediaReleases: vi.fn(),
   loadMediaItem: vi.fn(),
   refreshMetadata: vi.fn(),

@@ -1,8 +1,12 @@
 import { api } from 'src/shared/api/client'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
-import { metadataPolicy } from 'src/composables/useUnifiedMedia'
-import { downloadPosition, offlineItem, rememberPosition } from './offlineLibrary'
+import { metadataPolicy } from 'src/features/library/mediaApi'
+import {
+  downloadPosition,
+  offlineItem,
+  rememberPosition,
+} from 'src/features/downloads/offlineLibrary'
 
 // --- Persons ---
 export async function getPerson(guid, { autoImport = true } = {}) {

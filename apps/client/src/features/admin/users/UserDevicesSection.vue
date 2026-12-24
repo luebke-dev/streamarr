@@ -52,7 +52,7 @@ import { getUserDevices } from 'src/features/admin/access/accessAdminService'
 import { computed, ref } from 'vue'
 import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
 import { useI18n } from 'vue-i18n'
-import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
+import { formatDate as formatDateRaw } from 'src/shared/composables/useMediaFormatters'
 
 defineProps({ userGuid: { type: String, required: true } })
 

@@ -311,7 +311,7 @@ import {
   formatRelativeTime,
   formatTime,
   formatSpeed,
-} from 'src/composables/useMediaFormatters'
+} from 'src/shared/composables/useMediaFormatters'
 import {
   listDownloads,
   setDownloadPaused,

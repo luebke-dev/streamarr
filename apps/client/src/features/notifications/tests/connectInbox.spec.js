@@ -1,8 +1,13 @@
 import { it, expect, vi } from 'vitest'
 import { ref, reactive, nextTick } from 'vue'
 import { gameNotice } from 'src/features/notifications/inbox'
-import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
-vi.mock('src/composables/useUnifiedMedia', () => ({
+import {
+  syncMusic,
+  controlMusic,
+  musicQueueIds,
+  playMusicQueue,
+} from 'src/features/music/musicConnect'
+vi.mock('src/features/library/mediaApi', () => ({
   getMediaItem: vi.fn(async () => ({ title: 'Selected', media_type: 'SONGS' })),
 }))
 vi.mock('src/shared/api/client', () => ({ api: {} }))

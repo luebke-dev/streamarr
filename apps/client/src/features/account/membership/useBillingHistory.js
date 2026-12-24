@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
-import { formatAirDate } from 'src/composables/useMediaFormatters'
+import { formatAirDate } from 'src/shared/composables/useMediaFormatters'
 
 /**
  * Billing-history composable for the membership page.

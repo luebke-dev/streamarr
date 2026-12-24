@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
+import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
 import { getDisplayName } from 'src/shared/utils/userDisplay'
 
 export function useInvitationRows(data) {

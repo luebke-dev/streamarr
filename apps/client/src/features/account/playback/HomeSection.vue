@@ -56,8 +56,12 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchPageLayoutViaApi } from 'src/services/userMediaService'
-import { getSectionLabel } from 'src/components/sections/sectionRegistry'
-import { arrangeHome, readHomePreferences, saveHomePreferences } from 'src/services/homeSections'
+import { getSectionLabel } from 'src/features/library/sections/sectionRegistry'
+import {
+  arrangeHome,
+  readHomePreferences,
+  saveHomePreferences,
+} from 'src/features/library/home/homeSections'
 const { t } = useI18n()
 const loading = ref(true)
 const saved = ref(false)

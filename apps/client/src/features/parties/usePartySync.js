@@ -49,7 +49,7 @@ import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
 import { useInterval } from 'src/shared/composables/useInterval'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import { realPlayerTime as computeRealPlayerTime } from 'src/composables/playbackPosition'
+import { realPlayerTime as computeRealPlayerTime } from 'src/features/playback/progress/playbackPosition'
 
 const SYNC_TOLERANCE = 2.0
 const HOST_SYNC_INTERVAL_MS = 10000

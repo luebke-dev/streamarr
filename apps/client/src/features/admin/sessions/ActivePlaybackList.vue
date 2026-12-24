@@ -153,7 +153,7 @@ import PlaybackPreview from './PlaybackPreview.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Notify, Dialog } from 'quasar'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import {
   stopActivePlayback,
   controlPlayer,

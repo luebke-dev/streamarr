@@ -135,7 +135,7 @@ import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
 import { getMyDevices } from 'src/shared/devices/deviceApi'
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { listMediaItems, getShowHierarchy } from 'src/composables/useUnifiedMedia'
+import { listMediaItems, getShowHierarchy } from 'src/features/library/mediaApi'
 const props = defineProps({
   device: Object,
   currentDeviceId: String,

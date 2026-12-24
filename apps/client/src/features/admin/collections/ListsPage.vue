@@ -191,7 +191,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAdminLists, deleteAdminList } from 'src/features/admin/content/contentAdminService'
 import { useResourceList } from 'src/shared/composables/useResourceList'
-import { formatDate } from 'src/composables/useMediaFormatters'
+import { formatDate } from 'src/shared/composables/useMediaFormatters'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 
 const { t } = useI18n()

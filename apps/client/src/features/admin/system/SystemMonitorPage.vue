@@ -148,7 +148,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
-import { formatFileSize } from 'src/composables/useMediaFormatters'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 import { getSystemMonitor } from 'src/features/admin/system/systemAdminService'
 import { isStale, resourceGroups } from 'src/features/admin/dashboard/systemResources'
 const { t, te, locale } = useI18n()

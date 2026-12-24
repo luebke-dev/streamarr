@@ -14,7 +14,7 @@ const status = vi.hoisted(() => vi.fn())
 vi.mock('src/features/auth/authService', () => ({ getInstallStatus: status }))
 
 const downloads = vi.hoisted(() => [])
-vi.mock('src/services/offlineLibrary', () => ({
+vi.mock('src/features/downloads/offlineLibrary', () => ({
   offlineItems: () => downloads,
   offlineItem: (id) => downloads.find((item) => item.guid === id),
 }))

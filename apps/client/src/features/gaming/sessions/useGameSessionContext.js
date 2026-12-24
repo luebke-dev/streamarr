@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { useInterval } from 'src/shared/composables/useInterval'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import { companionForSession, publishGameContext } from 'src/features/gaming/sessions/gameSessions'
 
 export function useGameSessionContext({

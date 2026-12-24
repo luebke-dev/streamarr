@@ -85,12 +85,12 @@ const routes = [
     children: [
       {
         path: '',
-        component: () => import('pages/MediaListPage.vue'),
+        component: () => import('src/features/library/MediaListPage.vue'),
         meta: { requiresAuth: true, isHome: true, pageTitle: 'home', contentHeading: true },
       },
       {
         path: '/favorites',
-        component: () => import('pages/FavoritesPage.vue'),
+        component: () => import('src/features/library/FavoritesPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'favorites.title' },
       },
       {
@@ -116,7 +116,7 @@ const routes = [
       {
         path: '/play/:id',
         name: 'play',
-        component: () => import('pages/PlayPage.vue'),
+        component: () => import('src/features/playback/PlayPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'settings.playback' },
       },
 
@@ -136,23 +136,23 @@ const routes = [
       {
         path: '/media/:guid',
         name: 'media-detail',
-        component: () => import('pages/MediaDetailPage.vue'),
+        component: () => import('src/features/library/details/MediaDetailPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'moviePage.details', contentHeading: true },
       },
       // Library browse pages — /movies, /shows, /games, /music, /books
       {
         path: '/:mediaType(movies|shows|games|music|books)',
-        component: () => import('pages/MediaListPage.vue'),
+        component: () => import('src/features/library/MediaListPage.vue'),
         meta: { requiresAuth: true, contentHeading: true },
       },
       {
         path: '/lists/:guid',
-        component: () => import('pages/ListPage.vue'),
+        component: () => import('src/features/library/lists/ListPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'listPage.list', contentHeading: true },
       },
       {
         path: '/playlists/:guid',
-        component: () => import('pages/ListPage.vue'),
+        component: () => import('src/features/library/lists/ListPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'listPage.playlist', contentHeading: true },
       },
       {
@@ -162,13 +162,13 @@ const routes = [
       },
       {
         path: '/search',
-        component: () => import('pages/SearchResultsPage.vue'),
+        component: () => import('src/features/search/SearchResultsPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'mobileNav.search', contentHeading: true },
       },
       {
         path: '/person/:guid',
         name: 'person',
-        component: () => import('pages/PersonPage.vue'),
+        component: () => import('src/features/library/people/PersonPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'searchResultsPage.people', contentHeading: true },
       },
     ],

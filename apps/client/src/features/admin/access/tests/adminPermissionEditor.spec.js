@@ -9,7 +9,7 @@ import UserGroupMembership from 'src/features/admin/users/UserGroupMembership.vu
 import UserPermissionOverridesForm from 'src/features/admin/users/UserPermissionOverridesForm.vue'
 import PermissionFields from 'src/features/admin/access/PermissionFields.vue'
 import UserPlaybackPreferencesForm from 'src/features/admin/users/UserPlaybackPreferencesForm.vue'
-import PlaybackSkipFields from 'src/components/PlaybackSkipFields.vue'
+import PlaybackSkipFields from 'src/features/playback/markers/PlaybackSkipFields.vue'
 import PermissionDefaultsCard from 'src/features/admin/configuration/PermissionDefaultsCard.vue'
 import { groupFields, permissionDefaults } from 'src/features/admin/access/userEditOptions'
 import { getActiveGroups, setGroupMembership } from 'src/features/admin/access/accessAdminService'

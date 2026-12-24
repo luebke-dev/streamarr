@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import * as mediaService from 'src/services/mediaService'
+import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 
 export function useMediaProviderRepair({ mediaItem, t, onMediaUpdated }) {

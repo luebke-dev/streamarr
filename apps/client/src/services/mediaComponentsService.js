@@ -1,6 +1,11 @@
 import { api } from 'src/shared/api/client'
 import { getPositionHistory } from './userMediaService'
-import { downloadPosition, offlineItem, offlineItems, rememberPosition } from './offlineLibrary'
+import {
+  downloadPosition,
+  offlineItem,
+  offlineItems,
+  rememberPosition,
+} from 'src/features/downloads/offlineLibrary'
 
 export async function getContinueWatching(params = {}) {
   const response = await api.get('/api/viewing-history/continue-watching', { params })

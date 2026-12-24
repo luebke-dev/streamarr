@@ -34,7 +34,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatFileSize } from 'src/composables/useMediaFormatters'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({ status: { type: Object, required: true } })
 const { t, locale } = useI18n()

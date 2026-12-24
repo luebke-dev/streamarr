@@ -15,7 +15,7 @@ import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useAppearanceStore } from 'src/features/account/appearance/appearance'
 import { catalogScope } from 'src/shared/api/cachedRequests'
-import { startMetadataSync } from 'src/services/localMetadata'
+import { startMetadataSync } from 'src/features/downloads/localMetadata'
 
 const desktop = isDesktopApp()
 const DesktopUpdatePrompt = defineAsyncComponent(

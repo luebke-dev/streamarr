@@ -17,7 +17,7 @@ vi.mock('vue-i18n', () => ({
     t: (key, values) => (values?.duration ? key + ' ' + values.duration : key),
   }),
 }))
-vi.mock('src/components/ArtworkImage.vue', () => ({
+vi.mock('src/features/library/artwork/ArtworkImage.vue', () => ({
   default: { props: ['src'], template: '<img :src="src">' },
 }))
 const sample = (num = 0) => ({

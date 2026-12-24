@@ -144,7 +144,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
 import { getAdminParties, endAdminParty } from 'src/features/admin/system/systemAdminService'
-import { formatDate } from 'src/composables/useMediaFormatters'
+import { formatDate } from 'src/shared/composables/useMediaFormatters'
 
 const { t } = useI18n()
 

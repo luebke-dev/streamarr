@@ -322,7 +322,7 @@ import { openExternalUrl } from 'src/platform/runtime'
 import { useI18n } from 'vue-i18n'
 import { cloudConnection, cloudUsage } from 'src/features/admin/link/cloudService'
 import { relayProjection } from 'src/features/gaming/streaming/gameDiagnostics'
-import { formatFileSize } from 'src/composables/useMediaFormatters'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({ inSetup: Boolean })
 const panelClass = computed(() => (props.inSetup ? 'col-12' : 'col-12 col-md-6'))

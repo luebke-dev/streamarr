@@ -233,8 +233,8 @@ import {
   getGenres,
   getLists,
 } from 'src/features/admin/content/contentAdminService'
-import SectionConfigDialog from 'src/components/sections/SectionConfigDialog.vue'
-import { getSectionIcon, getSectionLabel } from 'src/components/sections/sectionRegistry'
+import SectionConfigDialog from 'src/features/library/sections/SectionConfigDialog.vue'
+import { getSectionIcon, getSectionLabel } from 'src/features/library/sections/sectionRegistry'
 
 const route = useRoute()
 const router = useRouter()

@@ -21,7 +21,7 @@ const offline = vi.hoisted(() => ({
   fetchManifest: vi.fn(async () => ({ items: [] })),
   statusOrder: [],
 }))
-vi.mock('src/stores/offline', () => ({ useOfflineStore: () => offline }))
+vi.mock('src/features/downloads/offline', () => ({ useOfflineStore: () => offline }))
 vi.mock('src/shared/devices/deviceApi', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/shared/session/deviceIdentity', () => ({ getStoredDeviceId: () => 'phone' }))
 function show() {

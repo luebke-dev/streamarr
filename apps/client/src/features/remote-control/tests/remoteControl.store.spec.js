@@ -3,7 +3,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { nextTick, reactive } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
 const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
-vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
+vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: mockMedia.getMediaItem }))
 vi.mock('src/shared/devices/registerDevice', () => ({ registerDeviceCapabilities: vi.fn(), resetDeviceCapabilityRegistration: vi.fn() }))
 vi.mock('src/features/parties/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
 vi.mock('src/platform/runtime', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
@@ -36,7 +36,7 @@ vi.mock('quasar/wrappers', () => ({
 }))
 
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
-import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import bootRemoteControl from 'src/boot/remoteControl'
 
 describe('useRemoteControlStore', () => {

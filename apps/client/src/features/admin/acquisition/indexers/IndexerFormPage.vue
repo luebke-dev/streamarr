@@ -263,7 +263,7 @@ import {
   indexerMediaTypes,
   indexerCategoryGroups,
 } from 'src/features/admin/acquisition/indexers/indexerCategories'
-import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
+import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({ embedded: Boolean, indexerId: String })
 const emit = defineEmits(['close'])

@@ -1,4 +1,4 @@
-import { formatFileSize, formatSpeed } from 'src/composables/useMediaFormatters'
+import { formatFileSize, formatSpeed } from 'src/shared/composables/useMediaFormatters'
 
 export function isStale(snapshot) {
   const last = snapshot?.history?.at(-1)

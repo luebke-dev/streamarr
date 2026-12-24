@@ -55,7 +55,7 @@ import PlaybackPreview from './PlaybackPreview.vue'
 import { gameHealth } from 'src/features/gaming/sessions/gamePreferences'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatFileSize, formatTime } from 'src/composables/useMediaFormatters'
+import { formatFileSize, formatTime } from 'src/shared/composables/useMediaFormatters'
 import { gameContainerStats } from 'src/features/gaming/sessions/coordinatorService'
 
 const props = defineProps({ game: { type: Object, required: true } })

@@ -215,11 +215,11 @@ import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
+import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
 import * as deviceService from 'src/shared/devices/deviceApi'
 import { logger } from 'src/shared/utils/logger'
 import { getStoredDeviceId } from 'src/shared/session/deviceIdentity'
-import { useOfflineStore } from 'src/stores/offline'
+import { useOfflineStore } from 'src/features/downloads/offline'
 
 const props = defineProps({ review: { type: String, default: '' } })
 const ws = useWebSocket()

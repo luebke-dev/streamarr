@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { formatTime } from 'src/shared/composables/useMediaFormatters'
 
 export function useDeviceFormatters() {
   const { t } = useI18n()

@@ -128,7 +128,7 @@ import {
   inspectGameLibrary,
   getLastGameAudit,
 } from 'src/features/admin/game-runtimes/gameRuntimesService'
-import { formatFileSize } from 'src/composables/useMediaFormatters'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 const { t, locale } = useI18n()
 const tr = (key, values) => t('gameAudit.' + key, values || {})
 const busy = ref(false)

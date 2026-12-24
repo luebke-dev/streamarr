@@ -72,11 +72,11 @@
 <script setup>
 import UserRecordPanel from './UserRecordPanel.vue'
 import { getUserViewingHistory } from 'src/features/admin/access/accessAdminService'
-import ArtworkImage from 'src/components/ArtworkImage.vue'
+import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatTime, formatDate } from 'src/composables/useMediaFormatters'
-import { useViewingHistory } from 'src/composables/useViewingHistory'
+import { formatTime, formatDate } from 'src/shared/composables/useMediaFormatters'
+import { useViewingHistory } from 'src/features/playback/progress/useViewingHistory'
 
 defineProps({ userGuid: { type: String, required: true } })
 

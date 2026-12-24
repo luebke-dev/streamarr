@@ -117,8 +117,12 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import MediaItemsTable from 'src/components/MediaItemsTable.vue'
-import { formatFileSize, formatDuration, getFileName } from 'src/composables/useMediaFormatters'
+import MediaItemsTable from 'src/features/library/details/MediaItemsTable.vue'
+import {
+  formatFileSize,
+  formatDuration,
+  getFileName,
+} from 'src/shared/composables/useMediaFormatters'
 
 defineProps({
   files: {

@@ -1094,7 +1094,7 @@ import { shortcutMap } from 'src/features/gaming/controllers/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/features/gaming/streaming/desktopGameHud'
 import { pingLabel } from 'src/features/gaming/streaming/gameDiagnostics'
-import { usePosterSource } from 'src/composables/usePosterSource'
+import { usePosterSource } from 'src/features/library/artwork/usePosterSource'
 import { desktopGame, listenDesktopGame } from 'src/platform/desktop/game'
 import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
 import TouchTrackpad from 'src/features/gaming/controllers/TouchTrackpad.vue'
@@ -1117,7 +1117,7 @@ import {
 import { useCoordinatorStreaming } from 'src/features/gaming/streaming/useCoordinatorStreaming'
 import { useGameSessionContext } from 'src/features/gaming/sessions/useGameSessionContext'
 import TwitchButton from 'src/features/gaming/broadcast/TwitchButton.vue'
-import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
+import { formatTime, getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
 import { useAuthStore } from 'src/shared/session/auth'
 import {
   localGameSession,
@@ -1143,7 +1143,7 @@ import {
 import { useGameQuality } from 'src/features/gaming/streaming/useGameQuality'
 import { useGameWarnings } from 'src/features/gaming/overlays/useGameWarnings'
 import { touchGamepadOptions, useGameLayout, gamePosition, useGameControlProfile } from 'src/features/gaming/controllers/useGameLayout'
-import GameVideo from 'src/components/GameVideo.vue'
+import GameVideo from 'src/features/gaming/overlays/GameVideo.vue'
 import PartyDetails from 'src/features/parties/PartyDetails.vue'
 import PartyControllerButton from 'src/features/parties/PartyControllerButton.vue'
 const props = defineProps({

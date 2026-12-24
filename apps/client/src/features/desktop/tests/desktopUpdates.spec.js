@@ -23,8 +23,8 @@ vi.mock('quasar', async (original) => ({
   },
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => mock.auth }))
-vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => mock.audio }))
-vi.mock('src/stores/videoPlayer', () => ({ useVideoPlayerStore: () => mock.video }))
+vi.mock('src/features/music/audioPlayer', () => ({ useAudioPlayerStore: () => mock.audio }))
+vi.mock('src/features/playback/videoPlayer', () => ({ useVideoPlayerStore: () => mock.video }))
 vi.mock('vue-router', () => ({ useRoute: () => mock.route }))
 
 const server = { minimum: '2026.12.0-beta.2', recommended: '2027.1.0-beta.2' }

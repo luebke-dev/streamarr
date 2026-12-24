@@ -41,10 +41,10 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTaskRun } from 'src/features/admin/system/systemAdminService'
-import { listMediaItems } from 'src/composables/useUnifiedMedia'
+import { listMediaItems } from 'src/features/library/mediaApi'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
-import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
-import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
+import { libraryScanTask, scanErrorState } from 'src/features/library/useLibraryScan'
+import LibraryEmptyState from 'src/features/library/LibraryEmptyState.vue'
 
 const props = defineProps({ runId: { type: String, required: true } })
 const { t } = useI18n()

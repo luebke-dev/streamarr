@@ -9,7 +9,7 @@ import { getServerUrl, getAccessToken } from 'src/platform/authStorage'
  *
  * The server already owns the state machine (`/api/devices/{guid}/offline-items` with
  * `queued → downloading → ready`), and the web build already downloads through the manifest's
- * signed URLs (`src/stores/offline.js`). This module adds only what a browser cannot do: put
+ * signed URLs (`src/features/downloads/offline.js`). This module adds only what a browser cannot do: put
  * the bytes into app storage and play them back without a network.
  *
  * Deliberately not a store: it holds no state that the server or the disk also holds. The

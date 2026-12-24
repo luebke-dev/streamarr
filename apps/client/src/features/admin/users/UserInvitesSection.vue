@@ -29,7 +29,7 @@ import UserRecordPanel from './UserRecordPanel.vue'
 import { getUserInvites } from 'src/features/admin/access/accessAdminService'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
+import { formatDate as formatDateRaw } from 'src/shared/composables/useMediaFormatters'
 
 defineProps({ userGuid: { type: String, required: true } })
 

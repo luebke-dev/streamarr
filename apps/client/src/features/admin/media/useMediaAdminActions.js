@@ -1,8 +1,8 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import * as mediaService from 'src/services/mediaService'
+import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
-import { musicTags } from 'src/utils/musicTracks'
+import { musicTags } from 'src/features/music/musicTracks'
 
 export function useMediaAdminActions({
   mediaItem, files, releases, downloads, loadMediaItem, isSuperuser, onDiscographyRefresh,

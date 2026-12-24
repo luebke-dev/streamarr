@@ -242,7 +242,7 @@ import { getInstallWizard, completeInstallWizard } from 'src/features/auth/authS
 import LinkSettings from 'src/features/admin/link/LinkSettings.vue'
 import SetupAcquisition from 'src/features/setup/SetupAcquisition.vue'
 import { getSystemSettings, saveSystemSettings } from 'src/features/admin/system/systemAdminService'
-import { useLibraryScan } from 'src/composables/useLibraryScan'
+import { useLibraryScan } from 'src/features/library/useLibraryScan'
 import { publicOrigin } from 'src/shared/utils/publicOrigin'
 
 const { t } = useI18n()

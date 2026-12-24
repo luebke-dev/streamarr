@@ -23,7 +23,7 @@ import {
   getUserPlaybackPreferences,
   updateUserPlaybackPreferences,
 } from 'src/features/admin/access/accessAdminService'
-import PlaybackSkipFields from 'src/components/PlaybackSkipFields.vue'
+import PlaybackSkipFields from 'src/features/playback/markers/PlaybackSkipFields.vue'
 import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
 import SettingsForm from 'src/features/admin/configuration/SettingsForm.vue'
 const props = defineProps({ userGuid: { type: String, required: true } })

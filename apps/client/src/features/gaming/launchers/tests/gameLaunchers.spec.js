@@ -3,7 +3,10 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import GameLaunchersSection from 'src/features/gaming/launchers/GameLaunchersSection.vue'
 import GameRuntimesPage from 'src/features/admin/game-runtimes/GameRuntimesPage.vue'
 import UserPermissionOverridesForm from 'src/features/admin/users/UserPermissionOverridesForm.vue'
-import { getSectionComponent, getSectionTypeOptions } from 'src/components/sections/sectionRegistry'
+import {
+  getSectionComponent,
+  getSectionTypeOptions,
+} from 'src/features/library/sections/sectionRegistry'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 const push = vi.hoisted(() => vi.fn())

@@ -6,9 +6,9 @@
  * it navigates to the PlayPage to start playback.
  */
 
-import { useAudioPlayerStore } from 'stores/audioPlayer'
+import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { receivePlayback } from 'src/features/remote-control/mediaHandoff'
-import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
+import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/features/music/musicConnect'
 import { Notify } from 'quasar'
 import { watch } from 'vue'
 import { boot } from 'quasar/wrappers'
@@ -19,8 +19,8 @@ import { useRemoteControlStore } from 'src/features/remote-control/remoteControl
 import { logger } from 'src/shared/utils/logger'
 import { nativeNotice } from 'src/platform/notifications'
 import { watchNativeInbox } from 'src/features/notifications/nativeNotifications'
-import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
-import { watchAndroidAudio } from 'src/services/androidAudio'
+import { watchAndroidRemote } from 'src/features/remote-control/androidRemoteMedia'
+import { watchAndroidAudio } from 'src/features/music/androidAudio'
 import { watchAndroidGames, watchDesktopGames } from 'src/features/gaming/sessions/gameSessions'
 import { watchControllerLinks } from 'src/features/gaming/couch-play/couchController'
 import { isNativePlatform } from 'src/platform/authStorage'

@@ -1,5 +1,5 @@
 import { api } from 'src/shared/api/client'
-import { MAX_REMOTE_TRACKS } from 'src/utils/musicTracks'
+import { MAX_REMOTE_TRACKS } from 'src/features/music/musicTracks'
 
 const endpoint = (device) => '/api/devices/by-id/' + encodeURIComponent(device.device_id)
 async function nowPlaying(device) {
@@ -61,8 +61,8 @@ export async function receivePlayback(device, router, expectedGuid = null) {
   try {
     let ok
     if (['audio', 'music'].includes(playing.media_type)) {
-      const { playMusicQueue } = await import('src/services/musicConnect')
-      const { useAudioPlayerStore } = await import('src/stores/audioPlayer')
+      const { playMusicQueue } = await import('src/features/music/musicConnect')
+      const { useAudioPlayerStore } = await import('src/features/music/audioPlayer')
       if (transfer !== pending) return false
       const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
       const index = data.queue_state?.current_index

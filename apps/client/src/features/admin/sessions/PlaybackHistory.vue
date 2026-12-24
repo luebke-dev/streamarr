@@ -18,7 +18,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import { getActivityLogs } from 'src/features/admin/system/systemAdminService'
 const props = defineProps({ version: Number })
 const rows = ref([]),

@@ -32,7 +32,7 @@ vi.mock('src/services/mediaComponentsService', () => ({
   getContinueWatching: vi.fn(),
   saveViewingHistory: vi.fn(),
 }))
-vi.mock('src/composables/usePlay', () => ({}))
+vi.mock('src/features/playback/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 const platform = vi.hoisted(() => ({ android: true }))
 vi.mock('src/platform/runtime', () => ({
@@ -212,7 +212,7 @@ it('asks before ending a joined session and lets the user retry a failed stop', 
 })
 
 it('keeps the game visible when an Android overlay starts playback', async () => {
-  const { useNativePlayback } = await import('src/composables/useNativePlayback')
+  const { useNativePlayback } = await import('src/features/playback/native/useNativePlayback')
   const { effectScope } = await import('vue')
   const scope = effectScope()
   document.body.classList.add('streamarr-native-video')

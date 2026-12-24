@@ -12,7 +12,7 @@ import {
   provideLayoutEditor,
   provideLayoutToolbar,
   useLayoutEditor,
-} from 'src/composables/useLayoutEditor'
+} from 'src/features/library/home/useLayoutEditor'
 
 vi.mock('src/features/admin/content/contentAdminService', () => ({
   getGenres: async () => [],

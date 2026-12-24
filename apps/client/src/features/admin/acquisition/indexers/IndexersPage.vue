@@ -85,7 +85,7 @@ import IndexerFormPage from './IndexerFormPage.vue'
 import { useListDelete } from 'src/shared/composables/useResourceList'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { listIndexers, deleteIndexer } from 'src/features/admin/acquisition/acquisitionAdminService'
-import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
+import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
 import { indexerMediaTypes } from 'src/features/admin/acquisition/indexers/indexerCategories'
 
 const props = defineProps({ embedded: Boolean })

@@ -23,7 +23,7 @@ import {
   NATIVE_PLAYER_CONTRACT_VERSION,
 } from 'src/platform/nativePlayer'
 import { createCapacitorAdapter, toAndroidTrackSelection } from 'src/platform/android/nativePlayerCapacitor'
-import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
+import { useNativePlayback, usesNativePlayback } from 'src/features/playback/native/useNativePlayback'
 
 /** A plugin stub shaped like the real bridge: methods plus `addListener`. */
 function fakePlugin(overrides = {}) {

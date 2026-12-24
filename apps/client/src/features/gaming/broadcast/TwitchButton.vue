@@ -193,7 +193,7 @@
 </template>
 <script setup>
 import { gameDrag, gamePosition } from 'src/features/gaming/controllers/useGameLayout'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import { useBroadcastDevices } from 'src/features/gaming/broadcast/useBroadcastDevices'
 import TwitchChat from './TwitchChat.vue'
 import { normalizeChannel } from 'src/features/gaming/broadcast/twitchChat'

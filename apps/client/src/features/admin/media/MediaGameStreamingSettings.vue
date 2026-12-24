@@ -87,7 +87,7 @@ import { validLimits } from 'src/features/admin/game-runtimes/runnerSettings'
 import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { MediaTypes, updateMediaItem } from 'src/composables/useUnifiedMedia'
+import { MediaTypes, updateMediaItem } from 'src/features/library/mediaApi'
 import { listRuntimes } from 'src/features/admin/game-runtimes/gameRuntimesService'
 import { logger } from 'src/shared/utils/logger'
 

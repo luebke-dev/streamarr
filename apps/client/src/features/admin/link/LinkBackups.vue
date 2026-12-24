@@ -110,7 +110,7 @@ import { computed, ref, watch } from 'vue'
 import { useQuasar, exportFile } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { cloudBackup } from 'src/features/admin/link/cloudService'
-import { formatFileSize } from 'src/composables/useMediaFormatters'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({ state: { type: Object, required: true } })
 const emit = defineEmits(['refresh'])

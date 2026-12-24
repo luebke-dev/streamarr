@@ -1,5 +1,5 @@
 import { api } from 'src/shared/api/client'
-import { libraryForType } from 'src/composables/useMediaFormatters'
+import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 
 export async function listLibraries(params) {
   const { data } = await api.get('/api/libraries', { params })

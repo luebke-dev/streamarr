@@ -6,10 +6,10 @@ import {
   getMediaItem,
   getMediaItemChildren,
   getShowHierarchy,
-} from 'src/composables/useUnifiedMedia'
+} from 'src/features/library/mediaApi'
 import { getPersonCredits } from 'src/services/userMediaService'
 import { getShowResume } from 'src/services/mediaComponentsService'
-import { invalidateChildren, refreshMetadata } from 'src/services/mediaService'
+import { invalidateChildren, refreshMetadata } from 'src/features/library/mediaService'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
 vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get, post: mocks.post } }))
@@ -176,7 +176,7 @@ it('ignores a delayed response for an invalidated artist and keeps unrelated alb
 })
 
 it('reuses prepared episode details once within the same playback scope', async () => {
-  const { playbackMetadata } = await import('src/composables/usePlaybackBootstrap')
+  const { playbackMetadata } = await import('src/features/playback/usePlaybackBootstrap')
   mocks.get.mockResolvedValue({ data: { guid: 'b', files: [{ guid: 'file' }] } })
   await playbackMetadata('b', true)
   expect((await playbackMetadata('b')).files).toHaveLength(1)
@@ -190,7 +190,7 @@ it('reuses prepared episode details once within the same playback scope', async 
 })
 
 it('expires preparation and rechecks missing files', async () => {
-  const { playbackMetadata } = await import('src/composables/usePlaybackBootstrap')
+  const { playbackMetadata } = await import('src/features/playback/usePlaybackBootstrap')
   vi.useFakeTimers()
   mocks.get.mockResolvedValueOnce({ data: { guid: 'b', files: [1] } })
   await playbackMetadata('b', true)
@@ -202,7 +202,7 @@ it('expires preparation and rechecks missing files', async () => {
 })
 
 it('paints home from cache before layout or preferences return and isolates the editor', async () => {
-  const { loadPageSections } = await import('src/services/homeSections')
+  const { loadPageSections } = await import('src/features/library/home/homeSections')
   const layout = vi.fn()
   const preferences = vi.fn()
   mocks.get.mockImplementation(async (url) => ({
@@ -229,7 +229,7 @@ it('paints home from cache before layout or preferences return and isolates the 
 })
 
 it('reuses the rendered layout for a library without loading home preferences', async () => {
-  const { loadPageSections } = await import('src/services/homeSections')
+  const { loadPageSections } = await import('src/features/library/home/homeSections')
   const layout = vi.fn()
   const preferences = vi.fn()
   mocks.get.mockResolvedValue({ data: { catalog_empty: true } })
@@ -243,7 +243,7 @@ it('reuses the rendered layout for a library without loading home preferences', 
 })
 
 it('retains the last home when offline without sharing it with another account', async () => {
-  const { loadPageSections } = await import('src/services/homeSections')
+  const { loadPageSections } = await import('src/features/library/home/homeSections')
   const layout = vi.fn()
   await loadPageSections(false, layout, vi.fn())
   layout.mockClear()

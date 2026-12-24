@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Install from 'src/features/setup/InstallPage.vue'
 import Setup from 'src/features/setup/SetupPage.vue'
 import Scan from 'src/features/setup/SetupScan.vue'
-import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
+import LibraryEmptyState from 'src/features/library/LibraryEmptyState.vue'
 
 const svc = vi.hoisted(() =>
   Object.fromEntries(
@@ -43,7 +43,7 @@ vi.mock('src/features/admin/link/cloudService', () => svc)
 vi.mock('src/features/admin/libraries/libraryAdminService', () => svc)
 vi.mock('src/features/admin/system/systemAdminService', () => svc)
 vi.mock('src/features/admin/acquisition/acquisitionAdminService', () => svc)
-vi.mock('src/composables/useUnifiedMedia', () => svc)
+vi.mock('src/features/library/mediaApi', () => svc)
 const global = {
   mocks: { $t: (key) => key },
   stubs: {

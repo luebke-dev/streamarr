@@ -46,12 +46,12 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
-import PlaybackSkipFields from 'src/components/PlaybackSkipFields.vue'
+import PlaybackSkipFields from 'src/features/playback/markers/PlaybackSkipFields.vue'
 import { logger } from 'src/shared/utils/logger'
 
-import { checkDownloads, offlineScope } from 'src/services/offlineLibrary'
+import { checkDownloads, offlineScope } from 'src/features/downloads/offlineLibrary'
 import { isAndroidApp } from 'src/platform/runtime'
-import { prefetchEnabled, downloadOptions } from 'src/composables/useNextDownload'
+import { prefetchEnabled, downloadOptions } from 'src/features/downloads/useNextDownload'
 
 const owner = offlineScope()
 const prefetch = ref(prefetchEnabled(owner))

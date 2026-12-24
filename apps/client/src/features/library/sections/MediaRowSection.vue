@@ -1,0 +1,102 @@
+<template>
+  <div v-if="visible" class="section-container">
+    <div class="section-header" :class="{ 'with-actions': $slots.actions }">
+      <h4 class="section-title">{{ title }}</h4>
+      <slot name="actions" />
+      <q-btn
+        v-if="showSeeAll"
+        flat
+        dense
+        color="grey-4"
+        icon="mdi-arrow-right"
+        :label="$t('common.seeAll', 'See all')"
+        class="see-all-btn"
+        @click="$emit('see-all')"
+      />
+    </div>
+
+    <div class="media-row">
+      <div v-if="loading" class="media-scrollable-row" aria-busy="true">
+        <div v-for="i in 8" :key="i" class="media-item" aria-hidden="true">
+          <q-skeleton type="rect" class="rounded-borders" style="aspect-ratio: 2/3; height: auto" />
+        </div>
+      </div>
+
+      <div v-else-if="items.length === 0 && emptyText" class="media-row-placeholder">
+        <div class="placeholder-content">
+          <q-icon :name="emptyIcon" size="2em" color="grey-5" />
+          <p class="text-grey-5 q-mt-sm">{{ emptyText }}</p>
+        </div>
+      </div>
+
+      <div v-else class="media-scrollable-row">
+        <div v-for="item in items" :key="item.guid || item.id" class="media-item">
+          <slot name="item" :item="item">
+            <PosterCard
+              :media="item"
+              :type="getItemType(item)"
+              :title="item.title"
+              :couch-id="String(item.guid || item.id || item.title)"
+              :friend-watchers="item.friend_watchers"
+              @tv-play="play(item)"
+              :image-url="getPosterUrl(item)"
+              :subtitle="getItemSubtitle(item)"
+              :rating="item.rating"
+              :platforms="item.platforms"
+              :content-rating="item.content_rating"
+              :min-age="item.min_age"
+              style="margin-bottom: 0"
+              class="genre-media-card"
+              @click="$emit('item-click', item)"
+            />
+            <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
+          </slot>
+          <slot name="caption" :item="item" />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
+import PosterCard from 'src/features/library/artwork/PosterCard.vue'
+import { useMediaSection } from 'src/features/library/home/useMediaSection'
+import { libraryForType } from 'src/shared/composables/useMediaFormatters'
+
+const props = defineProps({
+  title: { type: String, required: true },
+  items: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+  showSeeAll: { type: Boolean, default: false },
+  emptyText: { type: String, default: null },
+  emptyIcon: { type: String, default: 'mdi-inbox-outline' },
+})
+
+const emit = defineEmits(['see-all', 'item-click', 'play-item'])
+function play(item) {
+  const guid = item.guid || (item.in_library && item.id)
+  if (!guid) return
+  const type = (item.media_type || item.type || '').toUpperCase()
+  if (['GAME', 'GAMES'].includes(type) && item.availability_status !== 'available') return
+  if (
+    libraryForType(type) !== 'MUSIC' &&
+    !['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type)
+  )
+    return
+  emit('play-item', item.guid ? item : { ...item, guid })
+}
+
+const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
+
+// Hide entirely when there is no content and no placeholder configured
+const visible = computed(() => props.loading || props.items.length > 0 || !!props.emptyText)
+</script>
+
+<style scoped>
+.with-actions {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+</style>

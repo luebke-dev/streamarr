@@ -23,7 +23,7 @@ vi.mock('src/features/gaming/sessions/coordinatorService', () => ({
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => bridge.auth }))
 vi.mock('src/shared/api/client', () => ({ api: { get: bridge.get, post: bridge.post } }))
-vi.mock('src/components/GameVideo.vue', () => ({
+vi.mock('src/features/gaming/overlays/GameVideo.vue', () => ({
   default: {
     name: 'GameVideo',
     template: '<div />',

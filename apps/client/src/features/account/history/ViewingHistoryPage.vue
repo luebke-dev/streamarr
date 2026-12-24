@@ -170,9 +170,13 @@ import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { useViewingHistory } from 'src/composables/useViewingHistory'
-import { formatTime, formatEpisodeTitle, playbackTypeFor } from 'src/composables/useMediaFormatters'
+import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import { useViewingHistory } from 'src/features/playback/progress/useViewingHistory'
+import {
+  formatTime,
+  formatEpisodeTitle,
+  playbackTypeFor,
+} from 'src/shared/composables/useMediaFormatters'
 import { getViewingHistory } from 'src/services/userMediaService'
 
 const { t, locale } = useI18n()
