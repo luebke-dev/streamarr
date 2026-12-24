@@ -32,8 +32,10 @@ export function useCompanionPad({ android, blocked, send }) {
     })
   }
   function onTouch(state) {
-    if (closed || blocked.value || document.hidden) return
-    touch = state
+    if (closed || blocked.value) return
+    // TouchGamepad resets while hidden. Forget its held keys even though
+    // the connection has already released them and publish() will be skipped.
+    touch = document.hidden ? neutral : state
     publish()
   }
   function onPad(_, state) {

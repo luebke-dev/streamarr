@@ -174,3 +174,27 @@ it('releases the held button before closing the session and ignores further inpu
     socket.close.mock.invocationCallOrder[0],
   )
 })
+
+it('does not replay a held touch when a physical pad reports after the app returns', async () => {
+  join()
+  expect(page.find('[data-tv-game]').exists()).toBe(true)
+  const touch = page.get('button.key-0')
+  touch.element.setPointerCapture = vi.fn()
+  await touch.trigger('pointerdown', { pointerId: 7 })
+  expect(events()).toEqual([{ type: 'gamepadbutton', index: 0, pressed: true }])
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    connection.release()
+    document.dispatchEvent(new Event('visibilitychange'))
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    pads = [button(1)]
+    frame()
+    expect(events().slice(1)).toEqual([
+      { type: 'gamepadbutton', index: 0, pressed: false },
+      { type: 'gamepadbutton', index: 1, pressed: true },
+    ])
+  } finally {
+    hidden.mockRestore()
+  }
+})

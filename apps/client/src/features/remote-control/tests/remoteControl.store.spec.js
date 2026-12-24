@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { nextTick, reactive } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
 const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
 vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: mockMedia.getMediaItem }))
@@ -10,12 +10,11 @@ vi.mock('src/platform/runtime', () => ({ isAndroidApp: () => false, isDesktopApp
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
 
 
-// Mock WebSocket composable — must be hoisted so the store captures the mock at creation
-const mockWs = vi.hoisted(() => ({
-  isConnected: { value: false },
+const mockWs = {
+  isConnected: ref(false),
   send: vi.fn(),
   on: vi.fn(() => vi.fn()),
-}))
+}
 
 vi.mock('src/shared/api/useWebSocket', () => ({
   useWebSocket: () => mockWs,
