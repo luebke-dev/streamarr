@@ -9,7 +9,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "check:architecture": "node scripts/check-functions.mjs",
+    "check:architecture": "node scripts/check-client.mjs",
     "lint": "eslint -c ./eslint.config.js \"./src/**/*.{js,cjs,mjs,vue}\"",
     "format": "prettier --write \"**/*.{js,vue,scss,html,md,json}\" --ignore-path .gitignore",
     "test": "vitest",
