@@ -146,7 +146,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
-import { useLinkAdministration } from 'src/composables/useLinkAdministration'
+import { useLinkAdministration } from 'src/features/admin/link/useLinkAdministration'
 import { gameLaunchers } from 'src/features/gaming/sessions/gameSessions'
 import { useAuthStore } from 'src/shared/session/auth'
 

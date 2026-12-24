@@ -52,8 +52,8 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { useInviteLink } from 'src/composables/useInviteLink'
-import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import ServiceMetrics from 'src/components/admin/AdminServiceMetrics.vue'
+import ServiceCard from 'src/shared/components/lists/EntryCard.vue'
+import ServiceMetrics from 'src/shared/components/lists/EntryMetrics.vue'
 
 defineProps({ row: { type: Object, required: true }, admin: Boolean })
 const emit = defineEmits(['edit', 'remove'])

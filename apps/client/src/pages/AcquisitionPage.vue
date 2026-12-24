@@ -1,5 +1,5 @@
 <template>
-  <AdminServiceList
+  <EntryList
     :title="title"
     :rows="rows"
     :loading="loading"
@@ -17,7 +17,7 @@
         @toggle="opened = opened === row.guid ? null : row.guid"
         @updated="refresh"
       />
-      <AdminServiceCard
+      <EntryCard
         v-else
         :label="row.title"
         :icon="archived ? 'mdi-file-restore-outline' : 'mdi-magnify'"
@@ -43,21 +43,21 @@
             </q-btn>
           </q-item-section>
         </template>
-      </AdminServiceCard>
+      </EntryCard>
     </template>
     <template #more>
       <PageEndTrigger v-if="more && !loading && !error" @load="load(true)" />
     </template>
-  </AdminServiceList>
+  </EntryList>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { acquisitionRequest, useAcquisition } from 'src/composables/useAcquisition'
-import { useAdminPages } from 'src/composables/useAdminPages'
-import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
-import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import { usePagedRows } from 'src/shared/composables/usePagedRows'
+import EntryList from 'src/shared/components/lists/EntryList.vue'
+import EntryCard from 'src/shared/components/lists/EntryCard.vue'
 import MediaThreadCard from 'src/components/MediaThreadCard.vue'
 import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 
@@ -71,7 +71,7 @@ const title = computed(() =>
     ? t(props.view === 'issues' ? 'acquisition.myIssues' : 'acquisition.myRequests')
     : t('acquisition.' + props.view),
 )
-const { rows, loading, error, more, load, refresh, search } = useAdminPages(fetchPage, {
+const { rows, loading, error, more, load, refresh, search } = usePagedRows(fetchPage, {
   pageSize: 100,
   interval: 30000,
   enabled: () => !busy.value,

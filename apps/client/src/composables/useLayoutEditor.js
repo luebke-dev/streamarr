@@ -10,7 +10,7 @@ import {
   createPageLayoutSection,
   updatePageLayoutSection,
   deletePageLayoutSection,
-} from 'src/services/contentAdminService'
+} from 'src/features/admin/content/contentAdminService'
 
 const LAYOUT_EDITOR_KEY = Symbol('layoutEditor')
 const LAYOUT_TOOLBAR_KEY = Symbol('layoutToolbar')

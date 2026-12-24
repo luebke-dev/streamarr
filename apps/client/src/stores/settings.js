@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
-import { listLibraries } from 'src/services/libraryAdminService'
-import { getSystemSettings, saveSystemSettings } from 'src/services/systemAdminService'
+import { listLibraries } from 'src/features/admin/libraries/libraryAdminService'
+import { getSystemSettings, saveSystemSettings } from 'src/features/admin/system/systemAdminService'
 
 // Shared libraries <-> API field mapping, used by both fetch and update so the
 // two directions can never drift apart.

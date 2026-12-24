@@ -167,7 +167,7 @@
     padding: 0 18px;
     gap: 8px;
   }
-  .q-page:has(.admin-add-button) {
+  .q-page:has(.floating-add-button) {
     padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
   }
   .admin-nav {

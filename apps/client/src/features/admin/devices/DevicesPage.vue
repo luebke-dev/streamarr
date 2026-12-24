@@ -229,7 +229,7 @@ import {
   deleteDevice as deleteDeviceRequest,
   updateDevice,
 } from 'src/features/admin/devices/deviceAdmin'
-import { useAdminCrudList } from 'src/composables/useAdminCrudList'
+import { useResourceList } from 'src/shared/composables/useResourceList'
 import { logger } from 'src/shared/utils/logger'
 import { useDeviceFormatters } from 'src/shared/devices/useDeviceFormatters'
 import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
@@ -258,7 +258,7 @@ const {
   deleting,
   confirmDelete,
   performDelete: deleteDevice,
-} = useAdminCrudList({
+} = useResourceList({
   fetchPage: async ({ page, rowsPerPage, filter }) => {
     const params = {
       page,

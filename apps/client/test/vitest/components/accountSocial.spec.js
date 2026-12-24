@@ -4,8 +4,8 @@ import { createI18n } from 'vue-i18n'
 import de from 'src/i18n/de-DE'
 import FriendsPage from 'src/pages/FriendsPage.vue'
 import InviteFriendsPage from 'src/pages/InviteFriendsPage.vue'
-import ServiceList from 'src/components/admin/AdminServiceList.vue'
-import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import ServiceList from 'src/shared/components/lists/EntryList.vue'
+import ServiceCard from 'src/shared/components/lists/EntryCard.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import { SERVER_URL_KEY } from 'src/platform/authStorage'
@@ -67,7 +67,7 @@ it('uses one invitations title and creates one private link from the floating bu
   expect(list.props('title')).toBe('Einladungen')
   expect(page.find('table').exists()).toBe(false)
   expect(page.find('p').text()).toBe(de.invite.noInvites)
-  const add = page.get('.admin-add-button')
+  const add = page.get('.floating-add-button')
   expect(add.attributes('aria-label')).toBe('Link erstellen')
   await add.trigger('click')
   await flushPromises()
@@ -166,7 +166,7 @@ it.each([
 it('shows the request form only through the plus button and checks the address', async () => {
   await friends()
   expect(page.find('input[type="email"]').exists()).toBe(false)
-  await page.get('.admin-add-button').trigger('click')
+  await page.get('.floating-add-button').trigger('click')
   const email = page.get('input[type="email"]')
   await email.setValue('bad')
   await page.get('form').trigger('submit')

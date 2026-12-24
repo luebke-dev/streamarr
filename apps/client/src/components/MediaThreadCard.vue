@@ -1,5 +1,5 @@
 <template>
-  <AdminServiceCard
+  <EntryCard
     :label="row.title"
     :to="'/media/' + entry.media_item_guid"
     :icon="issue ? 'mdi-flag-outline' : 'mdi-inbox-arrow-down-outline'"
@@ -83,13 +83,13 @@
         </div>
       </div>
     </section>
-  </AdminServiceCard>
+  </EntryCard>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { issueReasons, useAcquisition } from 'src/composables/useAcquisition'
-import AdminServiceCard from './admin/AdminServiceCard.vue'
+import EntryCard from 'src/shared/components/lists/EntryCard.vue'
 
 const props = defineProps({
   row: { type: Object, required: true },

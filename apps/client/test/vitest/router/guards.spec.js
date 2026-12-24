@@ -11,7 +11,7 @@ const mockAuthStore = vi.hoisted(() => ({
 }))
 
 const status = vi.hoisted(() => vi.fn())
-vi.mock('src/services/authService', () => ({ getInstallStatus: status }))
+vi.mock('src/features/auth/authService', () => ({ getInstallStatus: status }))
 
 const downloads = vi.hoisted(() => [])
 vi.mock('src/services/offlineLibrary', () => ({

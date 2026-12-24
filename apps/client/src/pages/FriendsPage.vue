@@ -126,12 +126,12 @@
 import { computed, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import ServiceList from 'src/components/admin/AdminServiceList.vue'
-import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import ServiceList from 'src/shared/components/lists/EntryList.vue'
+import ServiceCard from 'src/shared/components/lists/EntryCard.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
-import { useAdminDelete } from 'src/composables/useAdminCrudList'
-import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { useListDelete } from 'src/shared/composables/useResourceList'
+import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import {
   getFriends,
@@ -167,7 +167,7 @@ const { data, loading, error, refresh } = useAsyncResource(
   () => Promise.all([getPendingFriendRequests(), getSentFriendRequests(), getFriends()]),
   { initial: [[], [], []], immediate: true },
 )
-const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useAdminDelete({
+const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useListDelete({
   deleteItem: (row) => (row.incoming ? rejectFriendRequest(row.guid) : deleteFriendship(row.guid)),
   errorContext: 'friends',
   refresh,
@@ -256,7 +256,7 @@ async function accept(row) {
   }
 }
 
-useAdminRefresh(refresh, 30000, {
+usePageRefresh(refresh, 30000, {
   enabled: () => !adding.value && !showDeleteDialog.value && !busy.value && !loading.value,
 })
 </script>

@@ -491,7 +491,11 @@ import { loadLocale } from 'src/i18n'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/stores/settings'
 import { getCurrentUser } from 'src/services/socialService'
-import { deleteUser, updateUser, updateUserPassword } from 'src/services/accessAdminService'
+import {
+  deleteUser,
+  updateUser,
+  updateUserPassword,
+} from 'src/features/admin/access/accessAdminService'
 import { getServerUrl } from 'src/platform/authStorage'
 import { isServerAddress } from 'src/shared/utils/serverAddress'
 import { selectPairingProfile } from 'src/platform/desktop/desktopConnection'

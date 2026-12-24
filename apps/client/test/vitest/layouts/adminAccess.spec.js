@@ -27,7 +27,7 @@ vi.mock('src/shared/navigation/useCouchMode', () => ({
   useCouchMode: () => ({ isSupported: true, active: false }),
 }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
-vi.mock('src/services/authService', () => ({ getInstallWizard: vi.fn() }))
+vi.mock('src/features/auth/authService', () => ({ getInstallWizard: vi.fn() }))
 vi.mock('src/shared/api/linkRouting', async (real) => ({
   ...(await real()),
   refreshServerRoute: check,

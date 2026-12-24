@@ -11,7 +11,7 @@ import { needsServerAddress } from 'src/platform/authStorage'
 import { synchronizeDesktopConnection } from 'src/platform/desktop/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'
 import { useAuthStore } from 'src/shared/session/auth'
-import { getInstallStatus } from 'src/services/authService'
+import { getInstallStatus } from 'src/features/auth/authService'
 import { logger } from 'src/shared/utils/logger'
 
 /*

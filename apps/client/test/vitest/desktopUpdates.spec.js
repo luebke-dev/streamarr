@@ -11,7 +11,7 @@ import en from 'src/i18n/en-US'
 
 const mock = vi.hoisted(() => ({ invoke: vi.fn(), server: vi.fn(), saved: null, desktop: true }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke, Channel: class {} }))
-vi.mock('src/services/systemAdminService', () => ({ getSystemSettings: mock.server }))
+vi.mock('src/features/admin/system/systemAdminService', () => ({ getSystemSettings: mock.server }))
 vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => mock.desktop }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),

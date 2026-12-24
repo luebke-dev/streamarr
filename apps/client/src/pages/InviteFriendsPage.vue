@@ -37,10 +37,10 @@
 import { ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import ServiceList from 'src/components/admin/AdminServiceList.vue'
+import ServiceList from 'src/shared/components/lists/EntryList.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
-import { useAdminDelete } from 'src/composables/useAdminCrudList'
-import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { useListDelete } from 'src/shared/composables/useResourceList'
+import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { useInviteLink } from 'src/composables/useInviteLink'
 import { useInvitationRows } from 'src/composables/useInvitationRows'
@@ -55,7 +55,7 @@ const { data, loading, error, refresh } = useAsyncResource(getAllInvites, {
   initial: [],
   immediate: true,
 })
-const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useAdminDelete({
+const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useListDelete({
   deleteItem: (row) => deleteInvite(row.guid),
   errorContext: 'invites',
   refresh,
@@ -84,7 +84,7 @@ async function createLink() {
   }
 }
 
-useAdminRefresh(refresh, 60000, {
+usePageRefresh(refresh, 60000, {
   enabled: () => !creating.value && !showDeleteDialog.value && !loading.value,
 })
 </script>

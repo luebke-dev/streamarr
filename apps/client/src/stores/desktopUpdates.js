@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { checkDesktopUpdate, installDesktopUpdate } from 'src/platform/desktop/updates'
 import { isDesktopApp } from 'src/platform/runtime'
-import { getSystemSettings } from 'src/services/systemAdminService'
+import { getSystemSettings } from 'src/features/admin/system/systemAdminService'
 
 const PREFERENCE = 'streamarr.desktop.updates'
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000

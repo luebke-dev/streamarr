@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { runTask } from 'src/services/systemAdminService'
+import { runTask } from 'src/features/admin/system/systemAdminService'
 
 export const libraryScanTask = 'scan_media_libraries'
 

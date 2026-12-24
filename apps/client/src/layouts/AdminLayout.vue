@@ -115,8 +115,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { getInstallWizard } from 'src/services/authService'
-import { adminSteps } from 'src/components/setupSteps'
+import { getInstallWizard } from 'src/features/auth/authService'
+import { adminSteps } from 'src/features/setup/setupSteps'
 import { useCouchDrawer } from 'src/shared/navigation/useCouchMode'
 import { useI18n } from 'vue-i18n'
 import DrawerItem from 'src/shared/navigation/DrawerItem.vue'
@@ -125,7 +125,7 @@ import PageToolbarTitle from 'src/shared/navigation/PageToolbarTitle.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import { useSettingsStore } from 'src/stores/settings'
-import { useLinkAdministration } from 'src/composables/useLinkAdministration'
+import { useLinkAdministration } from 'src/features/admin/link/useLinkAdministration'
 
 const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer()
 const settingsStore = useSettingsStore()

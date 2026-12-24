@@ -14,7 +14,7 @@ import {
   useLayoutEditor,
 } from 'src/composables/useLayoutEditor'
 
-vi.mock('src/services/contentAdminService', () => ({
+vi.mock('src/features/admin/content/contentAdminService', () => ({
   getGenres: async () => [],
   getLists: async () => [],
   getPlatforms: async () => [],

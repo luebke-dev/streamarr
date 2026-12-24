@@ -13,7 +13,7 @@ const routes = [
     children: [
       {
         path: '',
-        component: () => import('pages/auth/InstallPage.vue'),
+        component: () => import('src/features/setup/InstallPage.vue'),
         meta: { requiresAuth: false },
       },
     ],
@@ -26,32 +26,32 @@ const routes = [
     children: [
       {
         path: 'login',
-        component: () => import('pages/auth/LoginPage.vue'),
+        component: () => import('src/features/auth/LoginPage.vue'),
         meta: { requiresAuth: false },
       },
       {
         path: 'callback',
-        component: () => import('pages/auth/CallbackPage.vue'),
+        component: () => import('src/features/auth/CallbackPage.vue'),
         meta: { requiresAuth: false },
       },
       {
         path: 'register/:token',
-        component: () => import('pages/auth/RegisterPage.vue'),
+        component: () => import('src/features/auth/RegisterPage.vue'),
         meta: { requiresAuth: false },
       },
       {
         path: 'forgot-password',
-        component: () => import('pages/auth/ForgotPasswordPage.vue'),
+        component: () => import('src/features/auth/ForgotPasswordPage.vue'),
         meta: { requiresAuth: false },
       },
       {
         path: 'verify-email',
-        component: () => import('pages/auth/VerifyEmailPage.vue'),
+        component: () => import('src/features/auth/VerifyEmailPage.vue'),
         meta: { requiresAuth: false },
       },
       {
         path: 'reset-password',
-        component: () => import('pages/auth/ResetPasswordPage.vue'),
+        component: () => import('src/features/auth/ResetPasswordPage.vue'),
         meta: { requiresAuth: false },
       },
     ],
@@ -64,7 +64,7 @@ const routes = [
     children: [
       {
         path: '',
-        component: () => import('pages/auth/RegisterPage.vue'),
+        component: () => import('src/features/auth/RegisterPage.vue'),
         meta: { requiresAuth: false },
       },
     ],
@@ -179,7 +179,7 @@ const routes = [
     path: '/admin/setup',
     component: () => import('layouts/EmptyLayout.vue'),
     meta: { requiresAuth: true, requiresAdmin: true },
-    children: [{ path: '', component: () => import('pages/admin/SetupPage.vue') }],
+    children: [{ path: '', component: () => import('src/features/setup/SetupPage.vue') }],
   },
   // Admin routes
   {
@@ -189,11 +189,11 @@ const routes = [
     children: [
       {
         path: '',
-        component: () => import('pages/admin/IndexPage.vue'),
+        component: () => import('src/features/admin/dashboard/DashboardPage.vue'),
       },
       {
         path: 'active-sessions',
-        component: () => import('src/pages/admin/SessionsPage.vue'),
+        component: () => import('src/features/admin/sessions/SessionsPage.vue'),
       },
       {
         path: 'requests',
@@ -217,71 +217,71 @@ const routes = [
       },
       {
         path: 'downloads',
-        component: () => import('src/pages/admin/DownloadsPage.vue'),
+        component: () => import('src/features/admin/acquisition/DownloadsPage.vue'),
       },
       {
         path: 'downloaders',
-        component: () => import('src/pages/admin/DownloadersPage.vue'),
+        component: () => import('src/features/admin/acquisition/downloaders/DownloadersPage.vue'),
       },
       {
         path: 'metadata',
-        component: () => import('src/pages/admin/MetadataPage.vue'),
+        component: () => import('src/features/admin/libraries/MetadataPage.vue'),
       },
       {
         path: 'libraries/:id',
-        component: () => import('src/pages/admin/LibrarySettingsPage.vue'),
+        component: () => import('src/features/admin/libraries/LibrarySettingsPage.vue'),
         props: (route) => ({ libraryId: route.params.id }),
       },
       {
         path: 'logs',
-        component: () => import('src/pages/admin/LogsPage.vue'),
+        component: () => import('src/features/admin/system/LogsPage.vue'),
       },
       {
         path: 'monitor',
-        component: () => import('src/pages/admin/SystemMonitorPage.vue'),
+        component: () => import('src/features/admin/system/SystemMonitorPage.vue'),
       },
       {
         path: 'tasks/scan/:runId([a-zA-Z0-9_-]+)',
         meta: { pageTitle: 'setupGuide.scanTitle' },
-        component: () => import('src/pages/admin/SetupScan.vue'),
+        component: () => import('src/features/setup/SetupScan.vue'),
         props: true,
       },
       {
         path: 'tasks',
-        component: () => import('src/pages/admin/TasksPage.vue'),
+        component: () => import('src/features/admin/system/TasksPage.vue'),
       },
       {
         path: 'users',
-        component: () => import('src/pages/admin/UsersPage.vue'),
+        component: () => import('src/features/admin/access/UsersPage.vue'),
       },
       {
         path: 'users/create',
         meta: { pageTitle: 'adminUsers.addUser' },
-        component: () => import('src/pages/admin/EditUserPage.vue'),
+        component: () => import('src/features/admin/users/EditUserPage.vue'),
       },
       {
         path: 'users/:guid',
         meta: { pageTitle: 'adminUserPage.title' },
-        component: () => import('src/pages/admin/UserPage.vue'),
+        component: () => import('src/features/admin/users/UserPage.vue'),
       },
       {
         path: 'users/:guid/edit',
         meta: { pageTitle: 'editUser.title' },
-        component: () => import('src/pages/admin/EditUserPage.vue'),
+        component: () => import('src/features/admin/users/EditUserPage.vue'),
       },
       {
         path: 'groups',
-        component: () => import('src/pages/admin/GroupsPage.vue'),
+        component: () => import('src/features/admin/access/GroupsPage.vue'),
       },
       {
         path: 'groups/create',
         meta: { pageTitle: 'adminGroups.createGroup' },
-        component: () => import('src/pages/admin/EditGroupPage.vue'),
+        component: () => import('src/features/admin/access/EditGroupPage.vue'),
       },
       {
         path: 'groups/:id/edit',
         meta: { pageTitle: 'adminGroups.editGroup' },
-        component: () => import('src/pages/admin/EditGroupPage.vue'),
+        component: () => import('src/features/admin/access/EditGroupPage.vue'),
       },
       {
         path: 'devices',
@@ -289,105 +289,105 @@ const routes = [
       },
       {
         path: 'banners',
-        component: () => import('src/pages/admin/BannersPage.vue'),
+        component: () => import('src/features/admin/content/BannersPage.vue'),
       },
       {
         path: 'banners/create',
         meta: { pageTitle: 'adminBanners.createBanner' },
-        component: () => import('src/pages/admin/BannerFormPage.vue'),
+        component: () => import('src/features/admin/content/BannerFormPage.vue'),
       },
       {
         path: 'banners/:guid/edit',
         meta: { pageTitle: 'adminBanners.editBanner' },
-        component: () => import('src/pages/admin/BannerFormPage.vue'),
+        component: () => import('src/features/admin/content/BannerFormPage.vue'),
       },
       {
         path: 'invites',
-        component: () => import('src/pages/admin/InvitesPage.vue'),
+        component: () => import('src/features/admin/access/InvitesPage.vue'),
       },
       {
         path: 'lists',
-        component: () => import('src/pages/admin/ListsPage.vue'),
+        component: () => import('src/features/admin/collections/ListsPage.vue'),
       },
       {
         path: 'page-layouts',
-        component: () => import('src/pages/admin/PageLayoutsPage.vue'),
+        component: () => import('src/features/admin/content/PageLayoutsPage.vue'),
       },
       {
         path: 'page-layouts/create',
         meta: { pageTitle: 'pageLayouts.create' },
-        component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
+        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
       },
       {
         path: 'page-layouts/:guid',
         meta: { pageTitle: 'pageLayouts.edit' },
-        component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
+        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
       },
       {
         path: 'indexers',
-        component: () => import('src/pages/admin/IndexersPage.vue'),
+        component: () => import('src/features/admin/acquisition/indexers/IndexersPage.vue'),
       },
       {
         path: 'indexers/create',
         meta: { pageTitle: 'createIndexer.title' },
-        component: () => import('src/pages/admin/IndexerFormPage.vue'),
+        component: () => import('src/features/admin/acquisition/indexers/IndexerFormPage.vue'),
       },
       {
         path: 'indexers/:guid/edit',
         meta: { pageTitle: 'editIndexer.title' },
-        component: () => import('src/pages/admin/IndexerFormPage.vue'),
+        component: () => import('src/features/admin/acquisition/indexers/IndexerFormPage.vue'),
       },
       {
         path: 'link',
-        component: () => import('src/pages/admin/CloudPage.vue'),
+        component: () => import('src/features/admin/link/CloudPage.vue'),
       },
       {
         path: 'settings',
-        component: () => import('src/pages/admin/SettingsPage.vue'),
+        component: () => import('src/features/admin/configuration/SettingsPage.vue'),
       },
       {
         path: 'parties',
-        component: () => import('src/pages/admin/PartiesPage.vue'),
+        component: () => import('src/features/admin/sessions/PartiesPage.vue'),
       },
       {
         path: 'packages',
-        component: () => import('src/pages/admin/PackagesPage.vue'),
+        component: () => import('src/features/admin/billing/PackagesPage.vue'),
       },
       {
         path: 'packages/create',
         meta: { pageTitle: 'adminPackages.createPackage' },
-        component: () => import('src/pages/admin/EditPackagePage.vue'),
+        component: () => import('src/features/admin/billing/EditPackagePage.vue'),
       },
       {
         path: 'packages/:guid/edit',
         meta: { pageTitle: 'adminPackages.editPackage' },
-        component: () => import('src/pages/admin/EditPackagePage.vue'),
+        component: () => import('src/features/admin/billing/EditPackagePage.vue'),
       },
       {
         path: 'vouchers',
-        component: () => import('src/pages/admin/VouchersPage.vue'),
+        component: () => import('src/features/admin/billing/VouchersPage.vue'),
       },
       {
         path: 'smart-collections',
-        component: () => import('src/pages/admin/SmartCollectionsPage.vue'),
+        component: () => import('src/features/admin/collections/SmartCollectionsPage.vue'),
       },
       {
         path: 'overlays',
-        component: () => import('src/pages/admin/OverlayTemplatesPage.vue'),
+        component: () => import('src/features/admin/overlays/OverlayTemplatesPage.vue'),
       },
       {
         path: 'mass-operations',
-        component: () => import('src/pages/admin/MassOperationsPage.vue'),
+        component: () => import('src/features/admin/collections/MassOperationsPage.vue'),
       },
       {
         path: 'coordinator',
         name: 'admin-coordinator',
-        component: () => import('src/pages/admin/CoordinatorPage.vue'),
+        component: () => import('src/features/admin/coordinator/CoordinatorPage.vue'),
       },
       {
         path: 'game-profiles',
         name: 'admin-game-profiles',
-        component: () => import('src/pages/admin/GameRuntimesPage.vue'),
+        component: () => import('src/features/admin/game-runtimes/GameRuntimesPage.vue'),
       },
     ],
   },

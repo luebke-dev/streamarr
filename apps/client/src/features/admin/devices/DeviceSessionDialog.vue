@@ -120,7 +120,7 @@
   </q-dialog>
 </template>
 <script setup>
-import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getDeviceSession } from 'src/features/admin/devices/deviceAdmin'
@@ -197,7 +197,7 @@ async function loadDeviceSession(device = selectedSessionDevice.value) {
 }
 
 defineExpose({ open: viewDeviceSession })
-useAdminRefresh(loadDeviceSession, 5000, {
+usePageRefresh(loadDeviceSession, 5000, {
   enabled: () => showSessionDialog.value && !sessionLoading.value,
 })
 </script>

@@ -90,7 +90,7 @@ stages = ["pre-push"]
 [[repos.hooks]]
 id = "ui-smoke"
 name = "Setup, game sessions and metadata tests"
-entry = "sh -c 'cd apps/client && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js src/features/gaming/sessions/tests/gameSessions.spec.js test/vitest/services/localMetadata.spec.js test/vitest/composables/quality.spec.js'"
+entry = "sh -c 'cd apps/client && exec node_modules/.bin/vitest run src/features/setup/tests/setupGuide.spec.js src/features/gaming/sessions/tests/gameSessions.spec.js test/vitest/services/localMetadata.spec.js test/vitest/composables/quality.spec.js'"
 language = "system"
 files = '^apps/client/'
 pass_filenames = false

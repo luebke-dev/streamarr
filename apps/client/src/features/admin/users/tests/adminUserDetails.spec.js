@@ -1,0 +1,163 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
+import { reactive, nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
+import de from 'src/i18n/de-DE'
+import UserPage from 'src/features/admin/users/UserPage.vue'
+import UserRecordPanel from 'src/features/admin/users/UserRecordPanel.vue'
+import UserListsSection from 'src/features/admin/users/UserListsSection.vue'
+
+const get = vi.hoisted(() => vi.fn())
+vi.mock('src/shared/api/client', () => ({ api: { get } }))
+vi.mock('vue-router', async (original) => ({
+  ...(await original()),
+  useRouter: () => ({}),
+  useRoute: () => route,
+}))
+vi.mock('src/shared/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
+
+let route
+let view
+const result = (data) => Promise.resolve({ data })
+const listPage = (page, total = 23) => ({
+  items: [
+    {
+      guid: 'a' + page,
+      name: 'List page ' + page,
+      list_type: 'USER',
+      visibility: 'PUBLIC',
+      item_count: 11,
+      like_count: 8,
+    },
+  ],
+  total,
+})
+function load(path, options) {
+  switch (path) {
+    case '/api/users/alpha':
+      return result({ guid: 'alpha', first_name: 'Ada', last_name: 'Lovelace', is_active: true })
+    case '/api/users/alpha/stats':
+      return result({ total_movies_watched: 11, total_episodes_watched: 9 })
+    case '/api/users/alpha/invites':
+      return result({ items: [], total: 143 })
+    case '/api/users/alpha/viewing-history':
+    case '/api/devices/user/alpha':
+      return result({ items: [], total: 0 })
+    case '/api/downloads':
+    case '/api/users/alpha/friendships':
+      return result([])
+    case '/api/lists/users/alpha/lists':
+      return result(listPage(options.params.page))
+    default:
+      throw new Error('Unexpected request to ' + path)
+  }
+}
+async function show() {
+  view = mount(UserPage, {
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'de', messages: { de } })],
+      stubs: {
+        QPage: { template: '<main><slot/></main>' },
+        QResizeObserver: true,
+        UserAvatar: true,
+        RouterLink: RouterLinkStub,
+        DeviceSessionDialog: true,
+        ArtworkImage: true,
+      },
+    },
+  })
+  await flushPromises()
+}
+async function tab(index) {
+  await view.findAll('.access-tabs .q-tab')[index].trigger('click')
+  await flushPromises()
+}
+beforeEach(() => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  route = reactive({ params: { guid: 'alpha' } })
+  get.mockReset().mockImplementation(load)
+})
+afterEach(() => {
+  view?.unmount()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+it('only reads the profile on entry and loads device sessions separately', async () => {
+  await show()
+  expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/users/alpha'])
+  await tab(2)
+  expect(get).toHaveBeenLastCalledWith('/api/devices/user/alpha', {
+    params: { page: 1, page_size: 10 },
+  })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(view.text()).toContain(de.adminUserPage.noDevices)
+})
+it('uses totals for visible lists and invites and defers unrelated activity until expanded', async () => {
+  await show()
+  await tab(1)
+  expect(view.find('.stats').text()).toContain('23')
+  expect(view.find('.stats').text()).toContain('143')
+  expect(get).toHaveBeenCalledWith('/api/users/alpha/invites', {
+    params: { page: 1, per_page: 10 },
+  })
+  expect(get).not.toHaveBeenCalledWith('/api/users/alpha/friendships')
+  const download = view.find('.record-toggle[aria-label="' + de.adminUserPage.downloads + '"]')
+  expect(get.mock.calls.some(([path]) => path === '/api/downloads')).toBe(false)
+  await download.trigger('click')
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith('/api/downloads', { params: { user_guid: 'alpha' } })
+  expect(view.text()).toContain(de.adminUserPage.noDownloads)
+})
+it('moves to the requested page, ignores delayed responses and keeps the total', async () => {
+  await show()
+  await tab(1)
+  const lists = view.findComponent(UserListsSection)
+  await lists.get('button.record-toggle').trigger('click')
+  expect(lists.text()).toContain('List page 1')
+  let resolve
+  get.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done
+      }),
+  )
+  const panel = lists.findComponent(UserRecordPanel)
+  panel.vm.requestPage({ pagination: { page: 2, rowsPerPage: 10, rowsNumber: 23 } })
+  panel.vm.requestPage({ pagination: { page: 3, rowsPerPage: 10, rowsNumber: 23 } })
+  await flushPromises()
+  resolve({ data: listPage(2) })
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith('/api/lists/users/alpha/lists', {
+    params: { page: 3, per_page: 10 },
+  })
+  expect(lists.text()).toContain('List page 3')
+  expect(lists.text()).not.toContain('List page 2')
+  expect(view.get('.stats').text()).toContain('23')
+})
+it('shows a load failure instead of claiming there are no devices and retries only while visible', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  await show()
+  get.mockRejectedValueOnce(new Error('offline'))
+  await tab(2)
+  expect(view.text()).toContain(de.adminUserPage.sectionFailed)
+  expect(view.text()).not.toContain(de.adminUserPage.noDevices)
+  await tab(0)
+  const reads = get.mock.calls.length
+  await vi.advanceTimersByTimeAsync(61000)
+  expect(get).toHaveBeenCalledTimes(reads)
+  await tab(2)
+  expect(view.text()).toContain(de.adminUserPage.noDevices)
+})
+it('clears private details on an account change, including when access is denied', async () => {
+  await show()
+  await tab(1)
+  expect(view.find('.stats').exists()).toBe(true)
+  get.mockRejectedValueOnce({ response: { status: 403 } })
+  route.params.guid = 'other'
+  await nextTick()
+  expect(view.find('.stats').exists()).toBe(false)
+  await flushPromises()
+  expect(view.text()).toContain(de.adminUserPage.errorForbidden)
+  expect(view.text()).not.toContain('Ada')
+})

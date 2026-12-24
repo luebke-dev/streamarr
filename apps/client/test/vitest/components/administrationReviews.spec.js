@@ -4,7 +4,7 @@ import { createI18n } from 'vue-i18n'
 import { QSelect } from 'quasar'
 import de from 'src/i18n/de-DE'
 import AcquisitionPage from 'src/pages/AcquisitionPage.vue'
-import AcquisitionPolicy from 'src/components/admin/settings/AcquisitionPolicy.vue'
+import AcquisitionPolicy from 'src/features/admin/configuration/AcquisitionPolicy.vue'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('src/shared/api/client', () => ({ api: { request } }))

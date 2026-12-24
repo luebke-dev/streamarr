@@ -40,7 +40,7 @@ vi.mock('quasar', async (real) => ({
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
-vi.mock('src/services/accessAdminService', () => ({
+vi.mock('src/features/admin/access/accessAdminService', () => ({
   updateUser: (...args) => write(...args),
   deleteUser: vi.fn(),
   updateUserPassword: vi.fn(),

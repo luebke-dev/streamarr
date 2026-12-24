@@ -4,7 +4,7 @@
  *
  * `loadAll()` is invoked at most once per "session" (or whenever the cache is
  * cleared via the returned `invalidate()` function). The returned `paginate`
- * fits the `fetchPage` signature expected by `useAdminCrudList`.
+ * fits the `fetchPage` signature expected by `useResourceList`.
  *
  * @param {Object} options
  * @param {() => Promise<any[]>} options.loadAll Fetches the full row set.
