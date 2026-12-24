@@ -184,6 +184,7 @@ export default {
     moveDown: 'Nach unten',
   },
   adminSmartCollections: {
+    acquireMovies: 'Fehlende Filme automatisch importieren und überwachen',
     title: 'Smart Collections',
     subtitle: 'Listen automatisch aus externen Quellen befüllen.',
     addRule: 'Regel hinzufügen',

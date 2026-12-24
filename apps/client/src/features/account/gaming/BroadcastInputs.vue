@@ -1,18 +1,13 @@
 <template>
   <q-expansion-item
     icon="mdi-video"
-    :label="text('Kamera und Mikrofon', 'Camera and microphone')"
+    :label="t('broadcastInputs.title')"
     @hide="stop"
     @show="refresh"
   >
     <div class="q-pa-md">
       <p>
-        {{
-          text(
-            'Lokaler Test ohne Übertragung. Die Auswahl gilt beim nächsten Einschalten der Quelle.',
-            'Local test only. Selection applies the next time you enable the source.',
-          )
-        }}
+        {{ t('broadcastInputs.localHint') }}
       </p>
       <div
         v-for="kind in ['facecam', 'mic']"
@@ -33,7 +28,7 @@
         <q-btn
           no-caps
           :icon="active === kind ? 'mdi-stop' : 'mdi-play'"
-          :label="active === kind ? text('Stoppen', 'Stop') : text('Lokal testen', 'Test locally')"
+          :label="active === kind ? t('twitch.end') : t('broadcastInputs.test')"
           @click="test(kind)"
         />
       </div>
@@ -48,9 +43,9 @@
         v-if="active === 'mic'"
         size="10px"
         :value="level"
-        :aria-label="text('Mikrofonpegel', 'Microphone level')"
+        :aria-label="t('broadcastInputs.level')"
       />
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error" role="alert">{{ t(error.key, error.args) }}</p>
     </div>
   </q-expansion-item>
 </template>
@@ -64,14 +59,13 @@ import {
   playFacecam,
   selectBroadcastInput,
 } from 'src/features/gaming/broadcast/broadcastInputs'
-const { t, locale } = useI18n()
-const text = (de, en) => (locale.value.startsWith('de') ? de : en)
+const { t } = useI18n()
 const devices = ref([]),
   selected = ref(broadcastInputs()),
   active = ref(''),
   level = ref(0),
   video = ref(null),
-  error = ref('')
+  error = ref(null)
 let stream,
   audio,
   frame,
@@ -87,17 +81,18 @@ function choices(kind) {
   }))
   if (selected.value[kind] && !options.some((o) => o.value === selected.value[kind]))
     options.push({
-      label: text('Gerät nicht verfügbar', 'Device unavailable'),
+      label: t('broadcastInputs.unavailable'),
       value: selected.value[kind],
       disable: true,
     })
-  return [{ label: text('Systemstandard', 'System default'), value: '' }, ...options]
+  return [{ label: t('broadcastInputs.systemDefault'), value: '' }, ...options]
 }
 async function refresh() {
   try {
     devices.value = await navigator.mediaDevices.enumerateDevices()
+    if (error.value?.key === 'broadcastInputs.accessDenied') error.value = null
   } catch {
-    error.value = text('Gerätezugriff nicht verfügbar', 'Device access unavailable')
+    error.value = { key: 'broadcastInputs.accessDenied' }
   }
 }
 function stop() {
@@ -122,7 +117,7 @@ async function test(kind) {
   if (previous === kind) return
   const id = generation
   active.value = kind
-  error.value = ''
+  error.value = null
   try {
     const local = await capture(broadcastConstraints(kind))
     if (generation !== id) {
@@ -157,14 +152,12 @@ async function test(kind) {
       }
       meter()
     }
-  } catch (e) {
+  } catch (cause) {
     if (generation !== id) return
     stop()
-    error.value =
-      text('Gerät prüfen oder Zugriff erlauben', 'Check device or allow access') +
-      ' (' +
-      e.name +
-      ')'
+    error.value = cause?.name
+      ? { key: 'broadcastInputs.accessHint', args: { reason: cause.name } }
+      : { key: 'broadcastInputs.accessDenied' }
   }
 }
 const capture = useMediaCapture(stop)

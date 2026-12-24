@@ -69,7 +69,7 @@ export default boot(({ router, app }) => {
   const remoteControlStore = useRemoteControlStore()
   const audio = useAudioPlayerStore()
   if (isAndroidApp()) {
-    const stopGames = watchAndroidGames(router, authStore)
+    const stopGames = watchAndroidGames(router, authStore, app.config.globalProperties.$t)
     const localAudio = watchAndroidAudio(authStore, audio)
     const stopRemote = watchAndroidRemote(authStore, ws, localAudio.active)
     if (import.meta.hot) import.meta.hot.dispose(() => {

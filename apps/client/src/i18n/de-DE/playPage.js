@@ -1,5 +1,6 @@
 export default {
   playPage: {
+    gameSessionUnavailable: 'Spielsitzung nicht erreichbar',
     gameInputProfile: 'Maus und Controller',
     inputrelative: 'Relative Maus',
     inputswapMouse: 'Maustasten tauschen',
@@ -351,6 +352,11 @@ export default {
     gameStreaming: 'Spiel wird gestreamt',
     // Nativer Spielestream (Desktop-App): das Bild zeichnet die Shell.
     nativeGame: {
+      noResponse: 'Der Spielestream hat keine Antwort geliefert.',
+      unsupportedBuild:
+        'Diese Version enthält kein Spiel-Streaming. Installiere das Desktop-Paket oder baue die App mit der Funktion gamestream.',
+      unexpectedResponse: 'Unbekannte Antwort vom Spielestream ({kind}).',
+      desktopOnly: 'Der native Spielestream ist nur in der Desktop-App verfügbar.',
       buttons: {
         menu: 'Menü',
         media: 'Medien',

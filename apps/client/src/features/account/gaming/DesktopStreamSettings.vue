@@ -13,12 +13,7 @@
       <div class="q-pa-md">
         <template v-if="group.key === 'quality'">
           <p class="text-caption">
-            {{
-              label(
-                'Änderungen gelten ab dem nächsten Spielstart.',
-                'Changes apply on the next launch.',
-              )
-            }}
+            {{ t('desktopGame.nextLaunch') }}
           </p>
           <q-btn-toggle
             v-model="network"
@@ -28,19 +23,14 @@
             class="q-mb-sm"
             :aria-label="t('settings.gameNetwork')"
             :options="[
-              { value: 'default', label: label('Standard', 'Default') },
+              { value: 'default', label: t('playPage.layoutDefault') },
               { value: 'ethernet', label: 'LAN' },
               { value: 'wifi', label: 'Wi-Fi' },
               { value: 'cellular', label: t('playPage.cellular') },
             ]"
           />
           <div v-if="network !== 'default'" class="text-caption q-mb-sm">
-            {{
-              label(
-                'Bildrate, Bitrate und adaptive Qualität wechseln mit dem Netzwerk. Alle anderen Einstellungen gelten für jedes Profil.',
-                'Frame rate, bitrate and adaptive quality follow the network. All other settings apply to every profile.',
-              )
-            }}
+            {{ t('desktopGame.networkHint') }}
           </div>
         </template>
         <div class="desktop-fields">
@@ -65,7 +55,7 @@
             <q-toggle
               :model-value="!settings.bitrate"
               @update:model-value="update('bitrate', $event ? 0 : rate)"
-              :label="label('Automatische Bitrate', 'Automatic bitrate')"
+              :label="t('settings.gameAutoRate')"
             />
             <q-space /><strong>{{ size.width }} × {{ size.height }} · {{ rate }} Mbit/s</strong>
           </div>
@@ -83,49 +73,23 @@
             class="q-mt-sm text-orange-3 bg-transparent"
             rounded
           >
-            {{
-              label(
-                `Mit H.264 sendet Coordinator ${h264.width} × ${h264.height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.`,
-                `With H.264, Coordinator streams at ${h264.width} × ${h264.height}. Full width requires HEVC or AV1 support on the host.`,
-              )
-            }}
+            {{ t('desktopGame.h264Hint', { width: h264.width, height: h264.height }) }}
           </q-banner>
           <q-banner
             v-if="settings.codec === 'hevc444'"
             class="q-mt-sm text-orange-3 bg-transparent"
             rounded
           >
-            {{
-              label(
-                '4:4:4 erhält feine Farbkanten und nutzt den Softwaredecoder. Bei Rucklern die Bildrate oder Auflösung reduzieren.',
-                '4:4:4 preserves fine color detail and uses software decoding. Reduce frame rate or resolution if playback stutters.',
-              )
-            }}
+            {{ t('desktopGame.fullChroma') }}
           </q-banner>
         </template>
-        <div class="desktop-switches q-mt-sm">
-          <q-toggle
-            v-for="[key, de, en] in toggles[group.key]"
-            :key="key"
-            :model-value="settings[key]"
-            @update:model-value="update(key, $event)"
-            :label="label(de, en)"
-          />
-        </div>
+        <DesktopGameToggles :fields="toggles[group.key]" :settings="settings" @update="update" />
       </div>
     </q-expansion-item>
   </GameSettingsGroup>
   <GamingControls>
     <template #keyboard>
-      <div class="desktop-switches q-mt-sm">
-        <q-toggle
-          v-for="[key, de, en] in toggles['keyboard']"
-          :key="key"
-          :model-value="settings[key]"
-          @update:model-value="update(key, $event)"
-          :label="label(de, en)"
-        />
-      </div>
+      <DesktopGameToggles :fields="toggles.keyboard" :settings="settings" @update="update" />
     </template>
     <template #controller>
       <q-select
@@ -134,26 +98,15 @@
         dense
         :model-value="settings.controllers"
         :options="[1, 2, 3, 4]"
-        :label="label('Controller für PC-Spiele', 'Controllers for PC games')"
+        :label="t('desktopGame.controllers')"
         @update:model-value="update('controllers', $event)"
       />
-      <div class="desktop-switches q-mt-sm">
-        <q-toggle
-          v-for="[key, de, en] in toggles['controller']"
-          :key="key"
-          :model-value="settings[key]"
-          @update:model-value="update(key, $event)"
-          :label="label(de, en)"
-        />
-      </div>
+      <DesktopGameToggles :fields="toggles.controller" :settings="settings" @update="update" />
     </template>
-    <q-expansion-item
-      icon="mdi-keyboard-f1"
-      :label="label('Tastenkürzel im Spiel', 'In-game shortcuts')"
-    >
+    <q-expansion-item icon="mdi-keyboard-f1" :label="t('desktopGame.shortcuts')">
       <div class="q-pa-md">
         <p class="text-grey-5">
-          {{ label('Strg + Alt + Umschalt zusammen mit', 'Use Ctrl + Alt + Shift with') }}
+          {{ t('desktopGame.chord') }}
         </p>
         <div class="row q-col-gutter-md">
           <q-select
@@ -172,28 +125,18 @@
             "
           />
           <p>
-            {{
-              label(
-                'Belegte Tasten werden getauscht. F11 bleibt Vollbild.',
-                'Assigned keys swap places. F11 always toggles fullscreen.',
-              )
-            }}
+            {{ t('desktopGame.swap') }}
           </p>
           <q-btn
             flat
             no-caps
             icon="mdi-restore"
-            :label="label('Kürzel zurücksetzen', 'Reset shortcuts')"
+            :label="t('desktopGame.reset')"
             @click="update('shortcuts', {})"
           />
         </div>
         <p class="text-caption text-grey-5 q-mt-sm q-mb-none">
-          {{
-            label(
-              '„Controller als Maus“ über das Pfeilsymbol in der Spielleiste umschalten. Die Menütaste bleibt im Spiel verfügbar.',
-              'Toggle controller mouse mode with the pointer icon in the game toolbar. Start stays available in the game.',
-            )
-          }}
+          {{ t('desktopGame.pointerHint') }}
         </p>
       </div>
     </q-expansion-item>
@@ -202,6 +145,7 @@
 </template>
 <script setup>
 import { keyLabel } from 'src/features/gaming/controllers/touchActions'
+import DesktopGameToggles from './DesktopGameToggles.vue'
 import GamingControls from './GamingControls.vue'
 import GameSettingsGroup from './GameSettingsGroup.vue'
 import {
@@ -220,8 +164,7 @@ import {
   streamSize,
   videoRate,
 } from 'src/features/gaming/sessions/gamePreferences'
-const { locale, t } = useI18n()
-const label = (de, en) => (locale.value.startsWith('de') ? de : en)
+const { t } = useI18n()
 const { network, settings, update, reset: resetFields, error } = useGameDevicePreferences('default')
 function reset() {
   resetFields([
@@ -245,12 +188,8 @@ const fields = computed(() => [
     t('playPage.framePacing'),
     pacingModes.map((value) => opt(value, t('playPage.pacingModes.' + value))),
   ],
-  ['resolution', label('Auflösung', 'Resolution'), gameResolutionOptions(t, { desktop: true })],
-  [
-    'fps',
-    label('Bildrate', 'Frame rate'),
-    [30, 40, 50, 60, 90, 120].map((v) => opt(v, v + ' FPS')),
-  ],
+  ['resolution', t('playPage.gameResolution'), gameResolutionOptions(t, { desktop: true })],
+  ['fps', t('playPage.fpsCap'), [30, 40, 50, 60, 90, 120].map((v) => opt(v, v + ' FPS'))],
   [
     'codec',
     'Codec',
@@ -267,17 +206,13 @@ const fields = computed(() => [
     'Decoder',
     [opt('auto', 'Auto'), opt('hardware', 'Hardware'), opt('software', 'Software')],
   ],
-  [
-    'latency',
-    label('Netzwerkpuffer', 'Network buffer'),
-    [10, 20, 35, 50, 75, 100].map((v) => opt(v, v + ' ms')),
-  ],
+  ['latency', t('desktopGame.latency'), [10, 20, 35, 50, 75, 100].map((v) => opt(v, v + ' ms'))],
   [
     'packetSize',
-    label('RTP-Paketgröße', 'RTP packet size'),
+    t('desktopGame.packetSize'),
     [900, 1100, 1200, 1300, 1400].map((v) => opt(v, v + ' B')),
   ],
-  ['audioChannels', 'Audio', [opt(2, 'Stereo'), opt(6, '5.1'), opt(8, '7.1')]],
+  ['audioChannels', t('player.audio'), [opt(2, 'Stereo'), opt(6, '5.1'), opt(8, '7.1')]],
 ])
 function selectedLabel(key) {
   const options = fields.value.find(([field]) => field === key)?.[2]
@@ -301,8 +236,8 @@ const groups = computed(() => [
     label: t('settings.gameDisplay'),
     summary: [
       selectedLabel('framePacing'),
-      settings.value.fullscreen && label('Vollbild', 'Fullscreen'),
-      settings.value.vsync && 'VSync',
+      settings.value.fullscreen && t('playPage.gameFullscreen'),
+      settings.value.vsync && t('desktopGame.vsync'),
     ]
       .filter(Boolean)
       .join(' · '),
@@ -311,34 +246,34 @@ const groups = computed(() => [
   {
     key: 'audio',
     icon: 'mdi-volume-high',
-    label: label('Ton', 'Audio'),
+    label: t('player.audio'),
     summary: selectedLabel('audioChannels'),
     fields: ['audioChannels'],
   },
 ])
 const toggles = {
   quality: [
-    ['adaptive', 'Adaptive Qualität', 'Adaptive quality'],
-    ['warnings', 'Verbindungswarnungen', 'Connection warnings'],
+    ['adaptive', 'playPage.adaptive'],
+    ['warnings', 'playPage.streamWarnings'],
   ],
   display: [
-    ['fullscreen', 'Vollbild', 'Fullscreen'],
-    ['vsync', 'VSync', 'VSync'],
-    ['linear', 'Lineare Skalierung', 'Linear scaling'],
-    ['stats', 'Leistungsanzeige', 'Statistics overlay'],
-    ['keepAwake', 'Bildschirm wach halten', 'Keep display awake'],
+    ['fullscreen', 'playPage.gameFullscreen'],
+    ['vsync', 'desktopGame.vsync'],
+    ['linear', 'desktopGame.linear'],
+    ['stats', 'desktopGame.stats'],
+    ['keepAwake', 'desktopGame.keepAwake'],
   ],
-  audio: [['muteUnfocused', 'Ton bei Fokusverlust aus', 'Mute on focus loss']],
+  audio: [['muteUnfocused', 'desktopGame.muteUnfocused']],
   keyboard: [
-    ['relative', 'Relative Maus für Spiele', 'Relative gaming mouse'],
-    ['swapMouse', 'Maustasten tauschen', 'Swap mouse buttons'],
-    ['reverseScroll', 'Scrollrichtung umkehren', 'Reverse scrolling'],
-    ['grabKeyboard', 'Systemtasten einfangen', 'Capture system keys'],
+    ['relative', 'playPage.inputrelative'],
+    ['swapMouse', 'playPage.inputswapMouse'],
+    ['reverseScroll', 'playPage.inputreverseScroll'],
+    ['grabKeyboard', 'desktopGame.grabKeyboard'],
   ],
   controller: [
-    ['rumble', 'Controller-Vibration', 'Controller vibration'],
-    ['swapFace', 'A/B und X/Y tauschen', 'Swap A/B and X/Y'],
-    ['backgroundPad', 'Controller bei Fokusverlust aktiv', 'Background controller input'],
+    ['rumble', 'settings.padRumble'],
+    ['swapFace', 'playPage.inputswapFace'],
+    ['backgroundPad', 'desktopGame.backgroundPad'],
   ],
 }
 const shortcutTitles = {
@@ -355,14 +290,9 @@ const bindings = computed(() => resolveShortcuts(settings.value.shortcuts).bindi
 </script>
 
 <style scoped>
-.desktop-fields,
-.desktop-switches {
+.desktop-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 14px;
-}
-.desktop-switches {
-  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-  gap: 2px 16px;
 }
 </style>

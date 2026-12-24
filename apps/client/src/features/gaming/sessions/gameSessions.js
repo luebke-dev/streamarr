@@ -78,7 +78,7 @@ export function mergeLiveGames(history, sessions) {
   return [...games, ...history.filter((item) => !active.has(id(item)))]
 }
 
-export function watchAndroidGames(router, auth) {
+export function watchAndroidGames(router, auth, t) {
   const player = nativePlugin()
   if (!player) return
   const owner = () => (auth.isLoggedIn ? auth.user?.guid || '' : '')
@@ -133,9 +133,7 @@ export function watchAndroidGames(router, auth) {
     } catch {
       Notify.create({
         type: 'negative',
-        message: navigator.language.startsWith('de')
-          ? 'Spielsitzung nicht erreichbar'
-          : 'Game session unavailable',
+        message: topic ? t('inbox.error') : t('playPage.gameSessionUnavailable'),
       })
     } finally {
       sync()

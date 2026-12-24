@@ -183,6 +183,7 @@ export default {
     moveDown: 'Move down',
   },
   adminSmartCollections: {
+    acquireMovies: 'Automatically import and monitor missing movies',
     title: 'Smart Collections',
     subtitle: 'Populate lists automatically from external sources.',
     addRule: 'Add rule',

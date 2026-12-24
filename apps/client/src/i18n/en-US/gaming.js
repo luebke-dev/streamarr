@@ -1,4 +1,39 @@
 export default {
+  desktopGame: {
+    nextLaunch: 'Changes apply on the next launch.',
+    networkHint:
+      'Frame rate, bitrate and adaptive quality follow the network. All other settings apply to every profile.',
+    fullChroma:
+      '4:4:4 preserves fine color detail and uses software decoding. Reduce frame rate or resolution if playback stutters.',
+    controllers: 'Controllers for PC games',
+    shortcuts: 'In-game shortcuts',
+    chord: 'Use Ctrl + Alt + Shift with',
+    swap: 'Assigned keys swap places. F11 always toggles fullscreen.',
+    reset: 'Reset shortcuts',
+    pointerHint:
+      'Toggle controller mouse mode with the pointer icon in the game toolbar. Start stays available in the game.',
+    latency: 'Network buffer',
+    packetSize: 'RTP packet size',
+    h264Hint:
+      'With H.264, Coordinator streams at {width} × {height}. Full width requires HEVC or AV1 support on the host.',
+    vsync: 'VSync',
+    linear: 'Linear scaling',
+    stats: 'Statistics overlay',
+    keepAwake: 'Keep display awake',
+    muteUnfocused: 'Mute on focus loss',
+    grabKeyboard: 'Capture system keys',
+    backgroundPad: 'Background controller input',
+  },
+  broadcastInputs: {
+    title: 'Camera and microphone',
+    localHint: 'Local test only. Selection applies the next time you enable the source.',
+    test: 'Test locally',
+    level: 'Microphone level',
+    unavailable: 'Device unavailable',
+    systemDefault: 'System default',
+    accessDenied: 'Device access unavailable',
+    accessHint: 'Check the device or allow access ({reason})',
+  },
   desktopShortcuts: {
     controls: 'Toolbar and mouse capture',
     stats: 'Diagnostics',

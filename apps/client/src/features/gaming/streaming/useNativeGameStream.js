@@ -44,10 +44,11 @@ async function desktopNetwork() {
  * A plain function so the mapping is testable without a Tauri runtime — the same
  * shape as `reducePlayerEvent` for media.
  */
-export function reduceGameOutcome(state, outcome) {
+export function reduceGameOutcome(state, outcome, t) {
   const next = { ...state, error: null, errorStatus: null }
   if (!outcome) {
-    next.error = 'Der Spielestream hat keine Antwort geliefert.'
+    next.running = false
+    next.error = t('playPage.nativeGame.noResponse')
     return next
   }
   switch (outcome.kind) {
@@ -71,16 +72,11 @@ export function reduceGameOutcome(state, outcome) {
       break
     case 'notInBuild':
       next.running = false
-      // A distinct case, and worth its own wording: a build without the
-      // `gamestream` feature is a legitimate configuration, and a user told
-      // "failed" would go looking for a bug that is not there.
-      next.error =
-        'Dieser Build enthält kein Spiel-Streaming. Installiere die Paketversion, ' +
-        'oder baue mit dem Feature `gamestream`.'
+      next.error = t('playPage.nativeGame.unsupportedBuild')
       break
     default:
       next.running = false
-      next.error = `Unbekannte Antwort: ${outcome.kind}`
+      next.error = t('playPage.nativeGame.unexpectedResponse', { kind: String(outcome.kind) })
   }
   return next
 }
@@ -103,7 +99,7 @@ export function emptyGameState() {
   }
 }
 
-export function useNativeGameStream({ onEnded, selectedResolution, qualityScope } = {}) {
+export function useNativeGameStream({ onEnded, selectedResolution, qualityScope, t }) {
   const state = ref(emptyGameState())
   // The controllers are a single resource: while a game runs it owns them, and
   // the couch interface must stop polling or the two would split the event
@@ -122,7 +118,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     if (!usesNativeGameStream()) {
       state.value = {
         ...emptyGameState(),
-        error: 'Der native Spielestream ist nur in der Desktop-App verfügbar.',
+        error: t('playPage.nativeGame.desktopOnly'),
       }
       return null
     }
@@ -161,7 +157,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
         bitrateKbps: videoRate(options, { width, height }),
         options,
       })
-      state.value = reduceGameOutcome({ ...state.value, network: transport }, outcome)
+      state.value = reduceGameOutcome({ ...state.value, network: transport }, outcome, t)
       if (state.value.running) {
         // Order matters: the couch poll is stopped *before* this one starts, so
         // no event is drained by the wrong reader in between.
@@ -172,7 +168,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     } catch (error) {
       // A thrown error is the command itself failing — a different situation
       // from the shell answering `refused`, and it is worth showing as such.
-      logger.error('Spielestream konnte nicht gestartet werden:', error)
+      logger.error('Could not start game stream', error)
       state.value = {
         ...emptyGameState(),
         error: String(error?.message || error),
@@ -211,7 +207,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
           void fetchStats(timer)
         }
       } catch (error) {
-        logger.warn('Spielzustand nicht abrufbar:', error)
+        logger.warn('Could not retrieve game state', error)
       } finally {
         polling = false
       }
@@ -253,7 +249,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
       const stats = await desktopGame.stats()
       if (timer === pollTimer) state.value = { ...state.value, stats }
     } catch (error) {
-      logger.debug('Statistik nicht abrufbar:', error)
+      logger.debug('Could not retrieve game statistics', error)
     } finally {
       if (timer === statsTimer) statsTimer = undefined
     }
@@ -267,7 +263,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
       const { stopGameSession } = await import('src/features/gaming/sessions/coordinatorService')
       await stopGameSession(id)
     } catch (error) {
-      logger.warn('Spielsitzung konnte nicht freigegeben werden', error)
+      logger.warn('Could not release game session', error)
     }
   }
 
@@ -280,7 +276,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
       state.value = { ...state.value, running: false, phase: 'stopped' }
       return wasRunning
     } catch (error) {
-      logger.warn('Spielestream konnte nicht beendet werden:', error)
+      logger.warn('Could not stop game stream', error)
       return false
     } finally {
       if (release) await releaseServer()

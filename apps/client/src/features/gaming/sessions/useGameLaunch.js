@@ -65,6 +65,7 @@ export function useGameLaunch({
   // the status handling; only the player differs.
   const qualityScope = (id) => gameQualityKey(userId(), id)
   const native = useNativeGameStream({
+    t,
     qualityScope,
     selectedResolution,
     onEnded: (phase) => {

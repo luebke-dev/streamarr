@@ -1,4 +1,40 @@
 export default {
+  desktopGame: {
+    nextLaunch: 'Änderungen gelten ab dem nächsten Spielstart.',
+    networkHint:
+      'Bildrate, Bitrate und adaptive Qualität wechseln mit dem Netzwerk. Alle anderen Einstellungen gelten für jedes Profil.',
+    fullChroma:
+      '4:4:4 erhält feine Farbkanten und nutzt den Softwaredecoder. Bei Rucklern die Bildrate oder Auflösung reduzieren.',
+    controllers: 'Controller für PC-Spiele',
+    shortcuts: 'Tastenkürzel im Spiel',
+    chord: 'Strg + Alt + Umschalt zusammen mit',
+    swap: 'Belegte Tasten werden getauscht. F11 bleibt Vollbild.',
+    reset: 'Kürzel zurücksetzen',
+    pointerHint:
+      '„Controller als Maus“ über das Pfeilsymbol in der Spielleiste umschalten. Die Menütaste bleibt im Spiel verfügbar.',
+    latency: 'Netzwerkpuffer',
+    packetSize: 'RTP-Paketgröße',
+    h264Hint:
+      'Mit H.264 sendet Coordinator {width} × {height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.',
+    vsync: 'VSync',
+    linear: 'Lineare Skalierung',
+    stats: 'Leistungsanzeige',
+    keepAwake: 'Bildschirm wach halten',
+    muteUnfocused: 'Ton bei Fokusverlust aus',
+    grabKeyboard: 'Systemtasten einfangen',
+    backgroundPad: 'Controller bei Fokusverlust aktiv',
+  },
+  broadcastInputs: {
+    title: 'Kamera und Mikrofon',
+    localHint:
+      'Lokaler Test ohne Übertragung. Die Auswahl gilt beim nächsten Einschalten der Quelle.',
+    test: 'Lokal testen',
+    level: 'Mikrofonpegel',
+    unavailable: 'Gerät nicht verfügbar',
+    systemDefault: 'Systemstandard',
+    accessDenied: 'Gerätezugriff nicht verfügbar',
+    accessHint: 'Gerät prüfen oder Zugriff erlauben ({reason})',
+  },
   desktopShortcuts: {
     controls: 'Spielleiste und Mausfang',
     stats: 'Diagnose',

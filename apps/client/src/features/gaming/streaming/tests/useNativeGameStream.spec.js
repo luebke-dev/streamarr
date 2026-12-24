@@ -13,6 +13,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import de from 'src/i18n/de-DE'
+
+const { t } = createI18n({ legacy: false, locale: 'de', messages: { de } }).global
 
 const invoke = vi.fn()
 vi.mock('src/shared/navigation/useCouchMode', () => ({
@@ -60,12 +64,16 @@ describe('usesNativeGameStream', () => {
 describe('reduceGameOutcome', () => {
   it('marks a started stream as running', async () => {
     const { reduceGameOutcome, emptyGameState } = await freshModule()
-    const next = reduceGameOutcome(emptyGameState(), {
-      kind: 'started',
-      sessionId: 's1',
-      width: 2560,
-      height: 1440,
-    })
+    const next = reduceGameOutcome(
+      emptyGameState(),
+      {
+        kind: 'started',
+        sessionId: 's1',
+        width: 2560,
+        height: 1440,
+      },
+      t,
+    )
     expect(next.running).toBe(true)
     expect(next.sessionId).toBe('s1')
     expect(next.width).toBe(2560)
@@ -77,7 +85,7 @@ describe('reduceGameOutcome', () => {
     // a bug; a build without the `gamestream` feature is a legitimate
     // configuration and the message should say so.
     const { reduceGameOutcome, emptyGameState } = await freshModule()
-    const next = reduceGameOutcome(emptyGameState(), { kind: 'notInBuild' })
+    const next = reduceGameOutcome(emptyGameState(), { kind: 'notInBuild' }, t)
     expect(next.running).toBe(false)
     expect(next.error).toContain('gamestream')
     expect(next.error).not.toContain('fehlgeschlagen')
@@ -88,12 +96,16 @@ describe('reduceGameOutcome', () => {
     // wait" — and matching on the message text would break the moment the
     // wording changed.
     const { reduceGameOutcome, emptyGameState } = await freshModule()
-    const next = reduceGameOutcome(emptyGameState(), {
-      kind: 'refused',
-      problem: 'Der Server hat den Start abgelehnt (HTTP 409).',
-      advice: 'Die ROM wird geladen.',
-      status: 409,
-    })
+    const next = reduceGameOutcome(
+      emptyGameState(),
+      {
+        kind: 'refused',
+        problem: 'Der Server hat den Start abgelehnt (HTTP 409).',
+        advice: 'Die ROM wird geladen.',
+        status: 409,
+      },
+      t,
+    )
     expect(next.errorStatus).toBe(409)
     expect(next.error).toContain('409')
     expect(next.error).toContain('Die ROM wird geladen')
@@ -101,27 +113,35 @@ describe('reduceGameOutcome', () => {
 
   it('clears a previous error status on success', async () => {
     const { reduceGameOutcome, emptyGameState } = await freshModule()
-    const failed = reduceGameOutcome(emptyGameState(), {
-      kind: 'refused',
-      problem: 'x',
-      advice: null,
-      status: 500,
-    })
+    const failed = reduceGameOutcome(
+      emptyGameState(),
+      {
+        kind: 'refused',
+        problem: 'x',
+        advice: null,
+        status: 500,
+      },
+      t,
+    )
     expect(failed.errorStatus).toBe(500)
-    const started = reduceGameOutcome(failed, {
-      kind: 'started',
-      sessionId: 's',
-      width: 1,
-      height: 1,
-    })
+    const started = reduceGameOutcome(
+      failed,
+      {
+        kind: 'started',
+        sessionId: 's',
+        width: 1,
+        height: 1,
+      },
+      t,
+    )
     expect(started.errorStatus).toBeNull()
   })
 
   it('reports a missing answer rather than pretending success', async () => {
     const { reduceGameOutcome, emptyGameState } = await freshModule()
-    const next = reduceGameOutcome(emptyGameState(), null)
+    const next = reduceGameOutcome({ ...emptyGameState(), running: true }, null, t)
     expect(next.running).toBe(false)
-    expect(next.error).toBeTruthy()
+    expect(next.error).toBe(de.playPage.nativeGame.noResponse)
   })
 })
 
@@ -147,7 +167,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream()
+          api = useNativeGameStream({ t })
           return () => h('div')
         },
       }),
@@ -182,7 +202,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     })
     const wrapper = mount({
       setup() {
-        api = useNativeGameStream()
+        api = useNativeGameStream({ t })
         return () => null
       },
     })
@@ -212,7 +232,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream()
+          api = useNativeGameStream({ t })
           return () => h('div')
         },
       }),
@@ -247,7 +267,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     let api
     const wrapper = mount({
       setup() {
-        api = useNativeGameStream()
+        api = useNativeGameStream({ t })
         return () => h('div')
       },
     })
@@ -286,7 +306,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream()
+          api = useNativeGameStream({ t })
           return () => h('div')
         },
       }),
@@ -443,7 +463,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream()
+          api = useNativeGameStream({ t })
           return () => h('div')
         },
       }),
@@ -470,7 +490,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream()
+          api = useNativeGameStream({ t })
           return () => h('div')
         },
       }),
@@ -496,7 +516,7 @@ it.each(['detached', 'failed', null, 'ended', 'stopped'])(
     const view = mount(
       defineComponent({
         setup() {
-          api = useNativeGameStream({ onEnded })
+          api = useNativeGameStream({ t, onEnded })
           return () => h('div')
         },
       }),

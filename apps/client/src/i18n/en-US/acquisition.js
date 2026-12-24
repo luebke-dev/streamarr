@@ -113,6 +113,16 @@ export default {
   },
   // Scoring Rules Page
   qualityProfile: {
+    formatsAndDelays: 'Formats and delays',
+    addFormat: 'Add custom format',
+    contains: 'Contains ({example})',
+    required: 'Required',
+    points: 'Score',
+    minimum_score: 'Minimum score',
+    target_score: 'Target score',
+    upgrade_delta: 'Upgrade gain',
+    usenet_delay: 'Usenet (min)',
+    torrent_delay: 'Torrent (min)',
     title: 'Quality Profile',
     description:
       'Ordered list of allowed qualities. Releases are picked by the highest allowed quality; upgrades continue until the cutoff is reached.',

@@ -56,18 +56,18 @@
         {{ $t('qualityProfile.cutoffHint') }}
       </div>
 
-      <q-expansion-item icon="mdi-tune" :label="de ? 'Formate und Wartezeiten' : 'Formats and delays'" class="q-mb-lg">
+      <q-expansion-item icon="mdi-tune" :label="t('qualityProfile.formatsAndDelays')" class="q-mb-lg">
         <div class="row q-gutter-sm">
-          <q-input v-for="[key, label] in fields" :key="key" v-model.number="form[key]" type="number" clearable :label="label" @clear="form[key] = key.endsWith('score') ? null : 0" />
+          <q-input v-for="key in fields" :key="key" v-model.number="form[key]" type="number" clearable :label="t('qualityProfile.' + key)" @clear="form[key] = key.endsWith('score') ? null : 0" />
         </div>
         <div v-for="(rule,i) in form.formats" :key="i" class="row items-center q-gutter-sm">
-          <q-input v-model="rule.name" label="Name" />
-          <q-input v-model="rule.contains" :label="de ? 'Enthält (A|B)' : 'Contains (A|B)'" />
-          <q-input v-model.number="rule.points" type="number" :label="de ? 'Punkte' : 'Score'" />
-          <q-toggle v-model="rule.required" :label="de ? 'Pflicht' : 'Required'" />
-          <q-btn flat round icon="mdi-delete" @click="form.formats.splice(i,1)" />
+          <q-input v-model="rule.name" :label="t('common.name')" />
+          <q-input v-model="rule.contains" :label="t('qualityProfile.contains', { example: 'A|B' })" />
+          <q-input v-model.number="rule.points" type="number" :label="t('qualityProfile.points')" />
+          <q-toggle v-model="rule.required" :label="t('qualityProfile.required')" />
+          <q-btn flat round icon="mdi-delete" :aria-label="t('common.delete')" @click="form.formats.splice(i,1)" />
         </div>
-        <q-btn flat icon="mdi-plus" label="Custom format" @click="form.formats.push({ name:'', contains:'', points:0, required:false })" />
+        <q-btn flat icon="mdi-plus" :label="t('qualityProfile.addFormat')" @click="form.formats.push({ name:'', contains:'', points:0, required:false })" />
       </q-expansion-item>
       <div class="row q-gutter-sm">
         <q-btn
@@ -128,8 +128,7 @@ const buildForm = () => {
   }
 }
 
-const de = useI18n().locale.value.startsWith('de')
-const fields = [['minimum_score', de ? 'Mindestpunkte' : 'Minimum score'], ['target_score', de ? 'Zielpunkte' : 'Target score'], ['upgrade_delta', de ? 'Mindestgewinn' : 'Upgrade gain'], ['usenet_delay','Usenet (min)'], ['torrent_delay','Torrent (min)']]
+const fields = ['minimum_score', 'target_score', 'upgrade_delta', 'usenet_delay', 'torrent_delay']
 const form = ref(buildForm())
 
 watch(

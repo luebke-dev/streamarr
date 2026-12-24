@@ -1,6 +1,9 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
+import de from 'src/i18n/de-DE'
+import en from 'src/i18n/en-US'
 import { QBtnToggle, QSlider, QToggle, QSelect, QExpansionItem } from 'quasar'
 import GameDeviceSettings from 'src/features/account/gaming/GameDeviceSettings.vue'
 import DesktopStreamSettings from 'src/features/account/gaming/DesktopStreamSettings.vue'
@@ -10,7 +13,6 @@ import {
   writePreferences,
 } from 'src/features/gaming/sessions/gamePreferences'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const android = vi.hoisted(() => vi.fn(() => true))
 const desktop = vi.hoisted(() => vi.fn(() => false))
 vi.mock('src/platform/runtime', () => ({ isAndroidApp: android, isDesktopApp: desktop }))
@@ -20,8 +22,9 @@ const auth = vi.hoisted(() => ({
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 
-function mountDevice() {
-  return mount(GameDeviceSettings, { global: { mocks: { $t: (key) => key } } })
+function mountDevice(component = GameDeviceSettings) {
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { de, en } })
+  return mount(component, { global: { plugins: [i18n] } })
 }
 
 afterEach(() => {
@@ -34,16 +37,16 @@ afterEach(() => {
 it('keeps desktop stream settings, shortcuts and shared controller options together', async () => {
   android.mockReturnValue(false)
   desktop.mockReturnValue(true)
-  const view = mount(DesktopStreamSettings)
+  const view = mountDevice(DesktopStreamSettings)
   await flushPromises()
   const groups = view.findAllComponents(QExpansionItem)
   expect(groups.map((g) => g.props('label'))).toEqual([
-    'settings.gameQuality',
-    'settings.gameDisplay',
-    'Audio',
-    'settings.keyboardAndMouse',
-    'settings.controller',
-    'In-game shortcuts',
+    en.settings.gameQuality,
+    en.settings.gameDisplay,
+    en.player.audio,
+    en.settings.keyboardAndMouse,
+    en.settings.controller,
+    en.desktopGame.shortcuts,
   ])
   expect(groups[3].props('caption')).toContain('Deutsch')
   const choose = (label, value) =>
@@ -58,13 +61,33 @@ it('keeps desktop stream settings, shortcuts and shared controller options toget
     .find((field) => field.props('label') === 'Decoder')
   expect(decoder.props('disable')).toBe(true)
   expect(decoder.props('modelValue')).toBe('software')
-  choose('settings.keyboardLayout', 'gb')
+  choose(en.settings.keyboardLayout, 'gb')
   await flushPromises()
   expect(auth.updateGamingPreferences).toHaveBeenCalledWith(
     expect.objectContaining({ keyboard_layout: 'gb', mouse_speed: 1.5 }),
   )
   expect(readPreferences()).toMatchObject({ codec: 'hevc444', mouseSpeed: 1.5 })
   expect(groups[3].props('caption')).toContain('English (UK)')
+  const rumble = view
+    .findAllComponents(QToggle)
+    .find((field) => field.props('label') === en.settings.padRumble)
+  rumble.vm.$emit('update:modelValue', false)
+  await nextTick()
+  expect(readPreferences().rumble).toBe(false)
+  choose(en.desktopShortcuts.controls, 'KeyP')
+  await nextTick()
+  expect(readPreferences().shortcuts).toMatchObject({ controls: 'KeyP', picker: 'KeyM' })
+  view.vm.$i18n.locale = 'de'
+  await nextTick()
+  expect(groups[5].props('label')).toBe('Tastenkürzel im Spiel')
+  expect(rumble.props('label')).toBe('Controller-Vibration')
+  expect(
+    view
+      .findAllComponents(QSelect)
+      .find((field) => field.props('label') === de.desktopShortcuts.controls)
+      .props('modelValue'),
+  ).toBe('KeyP')
+  expect(view.text()).not.toContain('desktopShortcuts.')
   view.unmount()
 })
 
@@ -74,11 +97,11 @@ it('restores the saved keyboard layout if changing it failed', async () => {
   auth.updateGamingPreferences.mockRejectedValueOnce(new Error('offline'))
   const field = view
     .findAllComponents(QSelect)
-    .find((f) => f.props('label') === 'settings.keyboardLayout')
+    .find((f) => f.props('label') === en.settings.keyboardLayout)
   field.vm.$emit('update:modelValue', 'fr')
   await flushPromises()
   expect(field.props('modelValue')).toBe('de')
-  expect(view.get('[role="alert"]').text()).toContain('settings.gameSaveError')
+  expect(view.get('[role="alert"]').text()).toContain(en.settings.gameSaveError)
   view.unmount()
 })
 
@@ -96,7 +119,7 @@ it('edits the same per-network profiles used by the game and preserves other set
   await nextTick()
   const auto = view
     .findAllComponents(QToggle)
-    .find((t) => t.props('label') === 'settings.gameAutoRate')
+    .find((t) => t.props('label') === en.settings.gameAutoRate)
   auto.vm.$emit('update:modelValue', true)
   await nextTick()
   expect(gameProfile(readPreferences(), 'cellular')).toEqual({ ...cellular, fps: 45, bitrate: 0 })
@@ -114,7 +137,7 @@ it('keeps automatic bitrate and layout edits when changing vibration in the brow
   writePreferences({ ...readPreferences(), touchScale: 75 })
   const rumble = view
     .findAllComponents(QToggle)
-    .find((t) => t.props('label') === 'settings.padRumble')
+    .find((t) => t.props('label') === en.settings.padRumble)
   rumble.vm.$emit('update:modelValue', false)
   await nextTick()
   expect(readPreferences()).toMatchObject({ rumble: false, bitrate: 0, touchScale: 75 })
@@ -124,7 +147,7 @@ it('keeps automatic bitrate and layout edits when changing vibration in the brow
 it('merges desktop profile changes with newer touch, audio and network settings', async () => {
   android.mockReturnValue(false)
   desktop.mockReturnValue(true)
-  const view = mount(DesktopStreamSettings)
+  const view = mountDevice(DesktopStreamSettings)
   await flushPromises()
   const network = view.findComponent(QBtnToggle)
   network.vm.$emit('update:modelValue', 'wifi')
@@ -170,11 +193,11 @@ it('limits a desktop reset to its own controls and leaves other device and game 
     shortcuts: { mute: 'KeyW' },
     networkProfiles: { wifi: { fps: 40 } },
   })
-  const view = mount(DesktopStreamSettings)
+  const view = mountDevice(DesktopStreamSettings)
   await flushPromises()
   await view
     .findAll('button')
-    .find((button) => button.text() === 'common.reset')
+    .find((button) => button.text() === en.common.reset)
     .trigger('click')
   expect(readPreferences()).toMatchObject({ ...other, fps: 60, fullscreen: true })
   expect(readPreferences().shortcuts || {}).toEqual({})
@@ -193,7 +216,7 @@ it('reports storage errors on Android and keeps showing only saved values', asyn
   try {
     fps.vm.$emit('update:modelValue', 45)
     await nextTick()
-    expect(view.get('[role="alert"]').text()).toContain('settings.gameSaveError')
+    expect(view.get('[role="alert"]').text()).toContain(en.settings.gameSaveError)
     expect(fps.props('modelValue')).toBe(before)
     fps.vm.$emit('update:modelValue', 50)
     await nextTick()
