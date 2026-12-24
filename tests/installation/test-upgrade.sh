@@ -5,10 +5,22 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 candidate=${1:?Pass the candidate image tag}
 [[ $candidate =~ ^[[:alnum:]_][[:alnum:]_.-]{0,127}$ ]] || exit 2
-baseline=2026.12.0-beta.2
+baseline=${2:-2026.12.0-beta.3}
 # Pin the released Compose file itself so moving paths or rewriting history
 # cannot change which configuration is paired with the baseline images.
-baseline_compose_blob=a391cd58ecbb2739b509b9171e040024a3a3bb9d
+case "$baseline" in
+    2026.12.0-beta.2)
+        baseline_compose_blob=a391cd58ecbb2739b509b9171e040024a3a3bb9d
+        expected_schema=tmdbscope001
+        expected_grants='[]'
+        ;;
+    2026.12.0-beta.3)
+        baseline_compose_blob=fcb153a32802b174b70952c9c0a01a3322e0ea7c
+        expected_schema=billinglink001
+        expected_grants='["activity"]'
+        ;;
+    *) echo "Unsupported upgrade baseline: $baseline" >&2; exit 2 ;;
+esac
 git -C "$here" cat-file -e "$baseline_compose_blob"
 root=$(mktemp -d)
 cd "$root"
@@ -24,6 +36,8 @@ unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG DATA_DIR REGISTR
 git -C "$here" cat-file blob "$baseline_compose_blob" >compose.yaml
 bash "$here/../../deployment/streamarr.sh" --bundle >streamarr.sh
 printf 'IMAGE_TAG=%s\n' "$baseline" >.env
+# Digest-pinned Postgres images need not have a local postgres:16 tag.
+db_image=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["db"]["image"])')
 cleanup() {
     if (( $? != 0 )); then
         docker compose ps -a || true
@@ -35,7 +49,7 @@ cleanup() {
     # this test's private directory, after all writers have stopped.
     if [[ -d "$root/data" || -d "$root/restored" ]]; then
         docker run --rm --pull=never --network none --user 0:0 \
-            -v "$root:/scratch:rw,z" --entrypoint find postgres:16 \
+            -v "$root:/scratch:rw,z" --entrypoint find "$db_image" \
             /scratch -xdev -mindepth 1 -delete
         rmdir "$root"
     else
@@ -57,6 +71,7 @@ FROM viewing_history h JOIN "user" u ON u.guid = h.user_guid
 JOIN media_file f ON f.media_item_guid = h.media_item_guid
 WHERE f.file_path = '/library/movies/Upgrade.webm';
 SELECT guid, user_guid, status, progress FROM download WHERE title = 'Paused fixture';
+SELECT guid, kind, docker_image, state_scope, env FROM container_profile WHERE name = 'upgrade-fixture';
 SQL
 }
 key_hash() {
@@ -66,6 +81,9 @@ verify() {
     python3 "$here/test-first-run.py" --verify
     test "$(key_hash)" = "$key"
     test "$(library_state)" = "$original"
+    if [[ $(schema) != tmdbscope001 ]]; then
+        test "$(sql <<<"SELECT mcp_permissions::jsonb FROM api_key WHERE name = 'Fixture'")" = "$expected_grants"
+    fi
 }
 docker compose up -d --wait --wait-timeout 300
 setup_key=$(docker compose run -T --rm --no-deps backend python -m streamarr.runtime.setup_key)
@@ -73,7 +91,7 @@ setup_key=$(docker compose run -T --rm --no-deps backend python -m streamarr.run
 STREAMARR_TEST_SETUP_KEY="$setup_key" python3 "$here/test-first-run.py"
 unset setup_key
 before=$(schema)
-test "$before" = tmdbscope001
+test "$before" = "$expected_schema"
 sql <<'SQL'
 WITH movie AS (
     INSERT INTO media_item (guid, title, media_type, availability_status, monitored, created_at, updated_at)
@@ -96,7 +114,12 @@ INSERT INTO download (title, type, downloader_id, user_guid, status, progress)
 SELECT 'Paused fixture', 'nzb', client.guid, "user".guid, 'Paused', 35 FROM client, "user";
 INSERT INTO api_key (guid, user_guid, name, key_prefix, key_hash, created_at)
 SELECT gen_random_uuid(), guid, 'Fixture', 'unused', 'disabled', now() FROM "user";
+INSERT INTO container_profile (name, kind, docker_image, env, state_scope)
+VALUES ('upgrade-fixture', 'steam', 'example.invalid/custom:1', '{"FLAG":"test"}', 'user');
 SQL
+if [[ $expected_grants != '[]' ]]; then
+    sql <<<"UPDATE api_key SET mcp_permissions = '$expected_grants' WHERE name = 'Fixture'"
+fi
 original=$(library_state)
 grep -Fq '|/library/movies/Upgrade.webm|' <<<"$original"
 grep -Fq '|Paused|35' <<<"$original"
@@ -117,9 +140,10 @@ docker compose up -d --wait --wait-timeout 300
 after=$(schema)
 test -n "$after" && test "$before" != "$after" || exit 1
 verify
-test "$(sql <<<"SELECT mcp_permissions::text FROM api_key WHERE name = 'Fixture'")" = '[]'
+test "$(sql <<<'SELECT count(*) FROM "user" WHERE game_launchers_enabled')" = 0
+test "$(sql <<<"SELECT count(*) FROM container_profile WHERE name = 'upgrade-fixture' AND launcher IS NULL")" = 1
 docker compose exec -T backend sh -ec 'test "$(cat /user-data/upgrade-test.save)" = saved'
-echo "Verified libraries, progress, paused download, game save and restricted MCP permissions"
+echo "Verified libraries, progress, paused download, game save, launcher isolation and MCP permissions"
 echo "Upgrade verified: $before -> $after"
 docker compose down --timeout 30
 

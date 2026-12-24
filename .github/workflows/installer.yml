@@ -32,14 +32,19 @@ jobs:
     needs: config
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ['2026.12.0-beta.2', '2026.12.0-beta.3']
     env:
       IMAGE_TAG: ${{ inputs.image_tag || 'main' }}
+      BASELINE: ${{ matrix.baseline }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Verify upgrade and rollback with the previous Compose release
-        run: bash tests/installation/test-upgrade.sh "$IMAGE_TAG"
+      - name: Verify upgrade and rollback with the released Compose file
+        run: bash tests/installation/test-upgrade.sh "$IMAGE_TAG" "$BASELINE"
 
   install:
     if: github.event_name != 'pull_request'

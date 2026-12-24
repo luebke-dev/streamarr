@@ -68,6 +68,21 @@
       "pinDigests": true
     },
     {
+      "description": "Keep server and docs images on the tested Python minor in apps/server/.python-version. Allow patches and digest refreshes.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "python",
+        "library/python",
+        "docker.io/library/python"
+      ],
+      "allowedVersions": "/^3\\.13(\\.|-|$)/"
+    },
+    {
       "matchManagers": [
         "helm-values",
         "docker-compose"
