@@ -78,7 +78,7 @@ export function watchNativeInbox(auth, ws) {
               // GameSessions and the desktop game watcher already handle idle alerts.
               if (!detail.read_at && !gameNotice(detail, [])) {
                 const topic = reviewTopic(detail)
-                if (!topic?.startsWith('admin_') || auth.isAdmin) {
+                if (!topic?.startsWith('admin_') || auth.isSuperuser) {
                   await nativeNotice(detail.subject, detail.message, { id: row.guid, topic, owner })
                 }
                 if (!current()) return

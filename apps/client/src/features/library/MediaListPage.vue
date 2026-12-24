@@ -55,7 +55,11 @@
     <!-- Admin empty state: no layout OR layout exists but has no sections.
          Branches on layoutExists to either create the layout row first or
          drop straight into edit mode with the "add section" dialog open. -->
-    <div v-else-if="authStore.isAdmin" class="flex flex-center q-pa-xl" style="min-height: 50vh">
+    <div
+      v-else-if="authStore.isSuperuser"
+      class="flex flex-center q-pa-xl"
+      style="min-height: 50vh"
+    >
       <div class="text-center">
         <q-icon name="mdi-view-dashboard-outline" size="4em" color="grey-6" />
         <div class="text-h6 text-grey-5 q-mt-md">
@@ -254,7 +258,7 @@ async function loadLayout() {
   }
   try {
     await loadPageSections(
-      authStore.isAdmin,
+      authStore.isSuperuser,
       applyLayout,
       (prefs) => {
         if (current()) homePrefs.value = prefs
@@ -426,7 +430,7 @@ watch(
   [
     () => route.params.mediaType,
     () => authStore.user?.guid,
-    () => authStore.isAdmin,
+    () => authStore.isSuperuser,
     () => authStore.uiLanguage,
   ],
   () => {

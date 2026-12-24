@@ -454,7 +454,7 @@ const groups = computed(() =>
               },
             ]
           : []),
-        ...(authStore.isAdmin
+        ...(authStore.isSuperuser
           ? [
               {
                 key: 'administration',

@@ -64,7 +64,7 @@ async function render(component, props = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   route.query = {}
-  svc.isAdmin = true
+  svc.isSuperuser = true
   svc.availableLibrariesLoaded = true
   svc.availableLibraries = [
     { guid: 'local', type: 'MOVIES', enabled: true, path: '/library/movies' },
@@ -265,13 +265,13 @@ describe('first run', () => {
       { guid: 'books', type: 'BOOKS', path: '/library/books', enabled: true },
       { guid: 'shows', type: 'SHOWS', path: '/library/shows', enabled: false },
     )
-    svc.isAdmin = false
+    svc.isSuperuser = false
     await render(LibraryEmptyState)
     expect(wrapper.text()).toContain('setupGuide.emptyCatalogUser')
     expect(wrapper.text()).not.toContain('/library')
     expect(wrapper.find('button').exists()).toBe(false)
     wrapper.unmount()
-    svc.isAdmin = true
+    svc.isSuperuser = true
     await render(LibraryEmptyState, { mediaType: 'BOOKS' })
     expect(wrapper.text()).toContain('/library/books')
     expect(wrapper.text()).not.toContain('/library/movies')

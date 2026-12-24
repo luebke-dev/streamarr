@@ -41,7 +41,6 @@ export const useAuthStore = defineStore('auth', () => {
   // Getters
   const isLoggedIn = computed(() => isAuthenticated.value && !!user.value)
   const isSuperuser = computed(() => user.value?.is_superuser || false)
-  const isAdmin = computed(() => user.value?.is_superuser || false)
   const userDisplayName = computed(() => {
     if (!user.value) return ''
     return (
@@ -494,7 +493,6 @@ export const useAuthStore = defineStore('auth', () => {
     // Getters
     isLoggedIn,
     isSuperuser,
-    isAdmin,
     userDisplayName,
     uiLanguage,
     audioLanguages,

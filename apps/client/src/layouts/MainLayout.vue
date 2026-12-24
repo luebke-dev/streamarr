@@ -26,7 +26,9 @@
             </router-link>
           </nav>
           <q-btn
-            v-if="authStore.isAdmin && layoutEditor?.layoutExists.value && !route.meta.localOnly"
+            v-if="
+              authStore.isSuperuser && layoutEditor?.layoutExists.value && !route.meta.localOnly
+            "
             flat
             dense
             round

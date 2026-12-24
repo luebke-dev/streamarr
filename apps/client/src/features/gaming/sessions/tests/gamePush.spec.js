@@ -73,7 +73,7 @@ it('opens review channels only on the correct account and with the current role'
     initialized: true,
     isLoggedIn: true,
     user: { guid: 'one' },
-    isAdmin: false,
+    isSuperuser: false,
   })
   const stop = watchAndroidGames(router, auth)
   try {
@@ -86,7 +86,7 @@ it('opens review channels only on the correct account and with the current role'
     expect(router.push).not.toHaveBeenCalled()
     await open('requests')
     await open('issues')
-    auth.isAdmin = true
+    auth.isSuperuser = true
     await open('admin_requests')
     await open('admin_issues')
     await open('admin_users')

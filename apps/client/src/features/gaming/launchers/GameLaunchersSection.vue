@@ -160,7 +160,9 @@ const { resume, reset } = useGameResume(null, router, (key) =>
   $q.notify({ type: 'warning', message: t(key) }),
 )
 const heading = computed(() => props.section.title || t('launchers.title'))
-const { canAdminister } = useLinkAdministration(() => auth.isAdmin && props.mediaType === 'GAMES')
+const { canAdminister } = useLinkAdministration(
+  () => auth.isSuperuser && props.mediaType === 'GAMES',
+)
 const items = ref([])
 const managing = ref(false)
 const showInstallations = ref(false)

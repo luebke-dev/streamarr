@@ -4,7 +4,7 @@
       <q-icon name="mdi-folder-open-outline" size="28px" color="primary" />
       <h2 class="text-h5">{{ t('setupGuide.emptyCatalog') }}</h2>
     </div>
-    <p v-if="!auth.isAdmin" class="text-grey-5">{{ t('setupGuide.emptyCatalogUser') }}</p>
+    <p v-if="!auth.isSuperuser" class="text-grey-5">{{ t('setupGuide.emptyCatalogUser') }}</p>
     <template v-else>
       <p v-if="settings.availableLibrariesError" role="alert">
         {{ t('setupGuide.loadTypesFailed') }}
@@ -72,7 +72,7 @@ const auth = useAuthStore()
 const settings = useSettingsStore()
 const { scanning, scanFailed, startScan } = useLibraryScan()
 const libraries = computed(() =>
-  auth.isAdmin && settings.availableLibrariesLoaded && !settings.availableLibrariesError
+  auth.isSuperuser && settings.availableLibrariesLoaded && !settings.availableLibrariesError
     ? settings.availableLibraries.filter(
         (row) => row.enabled && (!props.mediaType || row.type === props.mediaType),
       )
@@ -83,7 +83,7 @@ const hasDefaultPath = computed(() =>
 )
 // The admin shell does not fetch the main navigation's library list.
 onMounted(() => {
-  if (auth.isAdmin && props.afterScan) void settings.fetchAvailableLibraries()
+  if (auth.isSuperuser && props.afterScan) void settings.fetchAvailableLibraries()
 })
 </script>
 

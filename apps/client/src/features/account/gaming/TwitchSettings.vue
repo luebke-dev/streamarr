@@ -25,7 +25,7 @@
       <template v-else>
         <p>{{ t('twitch.info') }}</p>
         <q-expansion-item
-          v-if="auth.isAdmin"
+          v-if="auth.isSuperuser"
           icon="mdi-cog-outline"
           :label="t('twitch.app')"
           class="q-mb-sm"
@@ -93,7 +93,7 @@
           :label="t('twitch.connect')"
           @click="begin"
         />
-        <p v-else-if="!auth.isAdmin">{{ t('twitch.needsAdmin') }}</p>
+        <p v-else-if="!auth.isSuperuser">{{ t('twitch.needsAdmin') }}</p>
         <q-form v-if="!account.configured && !pending" class="q-mt-md" @submit="saveKey">
           <p>{{ t('twitch.manual') }}</p>
           <q-input

@@ -24,7 +24,12 @@ const user = {
   picture: null,
   created_at: '2025-01-01',
 }
-const auth = reactive({ isAuthenticated: true, isAdmin: false, user: { ...user }, logout: vi.fn() })
+const auth = reactive({
+  isAuthenticated: true,
+  isSuperuser: false,
+  user: { ...user },
+  logout: vi.fn(),
+})
 const settings = reactive({
   isFriendsEnabled: false,
   isInvitesEnabled: false,
@@ -91,7 +96,7 @@ async function render(component, props = {}) {
 }
 beforeEach(() => {
   auth.qrLoginEnabled = false
-  Object.assign(auth, { user: { ...user }, isAuthenticated: true, isAdmin: false })
+  Object.assign(auth, { user: { ...user }, isAuthenticated: true, isSuperuser: false })
   Object.assign(settings, {
     isFriendsEnabled: false,
     isInvitesEnabled: false,
@@ -193,7 +198,7 @@ describe('Account overview', () => {
       isSubscriptionsEnabled: true,
       isFriendsEnabled: true,
     })
-    auth.isAdmin = true
+    auth.isSuperuser = true
     await nextTick()
     expect(paths().sort()).toEqual([
       '/admin',
@@ -208,7 +213,7 @@ describe('Account overview', () => {
     route.query = { section: 'administration' }
     await nextTick()
     expect(page.find('.has-selection').exists()).toBe(false)
-    auth.isAdmin = false
+    auth.isSuperuser = false
     settings.isInvitesEnabled = false
     await nextTick()
     expect(paths().sort()).toEqual(['/friends', '/history', '/issues', '/membership', '/requests'])

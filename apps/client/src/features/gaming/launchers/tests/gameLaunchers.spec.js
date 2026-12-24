@@ -11,7 +11,7 @@ import {
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 const notify = vi.hoisted(() => vi.fn())
-const auth = vi.hoisted(() => ({ isAdmin: false, user: { guid: 'account' } }))
+const auth = vi.hoisted(() => ({ isSuperuser: false, user: { guid: 'account' } }))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('quasar', async (original) => ({ ...(await original()), useQuasar: () => ({ notify }) }))
@@ -193,7 +193,7 @@ function view(mediaType = 'GAMES') {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  auth.isAdmin = false
+  auth.isSuperuser = false
 })
 
 it('allows a deliberate launcher grant and lets an admin revoke it even after setting an age limit', async () => {
@@ -260,7 +260,7 @@ it('offers a single launcher row in both Games editors including when the row is
 })
 
 it('shows every launcher immediately and reuses the same cards to manage profiles', async () => {
-  auth.isAdmin = true
+  auth.isSuperuser = true
   api.get.mockResolvedValueOnce({ data: [steam, { ...battle, available: false }] })
   const row = view()
   await flushPromises()

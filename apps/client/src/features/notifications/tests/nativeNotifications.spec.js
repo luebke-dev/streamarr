@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: { notifyInbox } } })
   auth.isLoggedIn = true
-  auth.isAdmin = false
+  auth.isSuperuser = false
   localStorage.clear()
 })
 afterEach(() => {
@@ -71,7 +71,7 @@ it('delivers new messages once on Android, excluding old, read and native game a
 it.each([true, false])(
   'keeps review channels separate and rechecks the admin role (%s)',
   async (admin) => {
-    auth.isAdmin = admin
+    auth.isSuperuser = admin
     isAndroidApp.mockReturnValue(true)
     const rows = []
     api.get.mockImplementation(async (path) => {

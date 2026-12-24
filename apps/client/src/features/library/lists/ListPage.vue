@@ -338,7 +338,7 @@ const liked = computed(
 
 const canEditList = computed(() => {
   if (!list.value || !authStore.user || !authStore.isAuthenticated) return false
-  return list.value.owner_guid === authStore.user.guid || authStore.user.is_superuser
+  return list.value.owner_guid === authStore.user.guid || authStore.isSuperuser
 })
 
 const covers = computed(() => {

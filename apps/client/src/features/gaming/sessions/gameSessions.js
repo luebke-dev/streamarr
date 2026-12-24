@@ -98,7 +98,7 @@ export function watchAndroidGames(router, auth) {
               games,
               gamePush: games,
               mediaPush: true,
-              admin: Boolean(auth.isAdmin),
+              admin: Boolean(auth.isSuperuser),
               push: true,
             }
           : {},
@@ -112,7 +112,7 @@ export function watchAndroidGames(router, auth) {
       if (owner() !== user) return
       if (mode === 'inbox') {
         if (topic === 'requests' || topic === 'issues') await router.push('/' + topic)
-        if (auth.isAdmin && (topic === 'admin_requests' || topic === 'admin_issues'))
+        if (auth.isSuperuser && (topic === 'admin_requests' || topic === 'admin_issues'))
           await router.push('/admin/' + topic.slice(6))
         return
       }
@@ -148,7 +148,7 @@ export function watchAndroidGames(router, auth) {
       owner,
       () => auth.accessToken,
       () => auth.gamingEnabled,
-      () => auth.isAdmin,
+      () => auth.isSuperuser,
       localGameSession,
       () => auth.deviceId,
       () => getServerUrl(),

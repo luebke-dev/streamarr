@@ -97,7 +97,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
       // send it to the login page. Skip this gate for authenticated users so a
       // stale/false negative can never lock out a working install.
       if (authStore.isLoggedIn && to.path === '/install') {
-        return next({ path: authStore.isAdmin ? '/admin/settings' : '/', replace: true })
+        return next({ path: authStore.isSuperuser ? '/admin/settings' : '/', replace: true })
       }
       if (!authStore.isLoggedIn) {
         const installed = await ensureInstalled()
@@ -143,7 +143,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
         }
 
         // Check admin access for admin routes
-        if (requiresAdmin && !authStore.isAdmin) {
+        if (requiresAdmin && !authStore.isSuperuser) {
           logger.warn('Access denied: Admin privileges required')
           next('/')
           return

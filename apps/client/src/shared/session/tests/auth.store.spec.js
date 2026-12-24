@@ -67,27 +67,24 @@ describe('isLoggedIn', () => {
   })
 })
 
-// ─── isSuperuser / isAdmin ────────────────────────────────────────────────────
+// ─── isSuperuser ────────────────────────────────────────────────────
 
-describe('isSuperuser / isAdmin', () => {
+describe('isSuperuser', () => {
   it('returns false when user is null', () => {
     const store = useAuthStore()
     expect(store.isSuperuser).toBe(false)
-    expect(store.isAdmin).toBe(false)
   })
 
   it('returns false when is_superuser is false', () => {
     const store = useAuthStore()
     store.user = { is_superuser: false }
     expect(store.isSuperuser).toBe(false)
-    expect(store.isAdmin).toBe(false)
   })
 
   it('returns true when user.is_superuser is true', () => {
     const store = useAuthStore()
     store.user = { is_superuser: true }
     expect(store.isSuperuser).toBe(true)
-    expect(store.isAdmin).toBe(true)
   })
 })
 
