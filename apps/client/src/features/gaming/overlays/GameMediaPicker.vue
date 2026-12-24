@@ -132,7 +132,7 @@
 </template>
 <script setup>
 import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
-import { getMyDevices } from 'src/services/mediaComponentsService'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listMediaItems, getShowHierarchy } from 'src/composables/useUnifiedMedia'
@@ -232,9 +232,9 @@ async function browse(number, series = null) {
   loading.value = true
   try {
     if (category.value === 'devices') {
-      const data = await getMyDevices({ page_size: 50 })
+      const data = await getMyDevices()
       if (version !== id) return
-      const devices = otherOnlineDevices(data.items || [], props.currentDeviceId)
+      const devices = otherOnlineDevices(data, props.currentDeviceId)
       results.value = [
         { device: null, media_item: { guid: 'local', title: t('remoteControl.localPlayback') } },
         ...devices.map((device) => ({

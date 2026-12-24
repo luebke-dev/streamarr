@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
-import { useRemoteControlStore } from 'src/stores/remoteControl'
+import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { isMediaGuid } from 'src/utils/posters'
 import { playerTrack } from 'src/utils/musicTracks'
 import { useDevicePlayback } from './useDevicePlayback'

@@ -285,7 +285,7 @@ const routes = [
       },
       {
         path: 'devices',
-        component: () => import('src/pages/admin/DevicesPage.vue'),
+        component: () => import('src/features/admin/devices/DevicesPage.vue'),
       },
       {
         path: 'banners',

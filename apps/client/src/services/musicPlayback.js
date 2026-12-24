@@ -2,7 +2,7 @@ import { loadMediaChildren, loadMediaItem } from 'src/services/mediaService'
 import { groupAlbumTracks, listeningQueue, localSong, playerTrack } from 'src/utils/musicTracks'
 import { playRemoteMusicQueue } from 'src/composables/useMediaCastPlayback'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
-import { useRemoteControlStore } from 'src/stores/remoteControl'
+import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { Dialog } from 'quasar'
 
 export function musicDeviceName(target) {

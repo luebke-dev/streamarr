@@ -1,6 +1,6 @@
 import { computed, watch } from 'vue'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
-import { confirmPlayback } from 'src/services/mediaHandoff'
+import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import { MAX_REMOTE_TRACKS, playerTrack, remoteMusicQueue } from 'src/utils/musicTracks'
 
 // The session and playlist APIs describe an ordered queue in different shapes.

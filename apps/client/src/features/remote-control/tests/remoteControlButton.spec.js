@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, nextTick } from 'vue'
-import RemoteControlButton from 'src/components/RemoteControlButton.vue'
-import { getMyDevices, discoverCastTargets } from 'src/services/mediaComponentsService'
+import RemoteControlButton from 'src/features/remote-control/RemoteControlButton.vue'
+import { getMyDevices, discoverCastTargets } from 'src/shared/devices/deviceApi'
 
 const auth = reactive({ user: { guid: 'user' }, deviceId: 'phone' })
 const remote = { targetDevice: null, setTargetDevice: vi.fn(), clearTargetDevice: vi.fn() }
@@ -17,12 +17,14 @@ vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 vi.mock('src/platform/authStorage', () => ({
   getConfiguredServerUrl: () => 'https://example.test',
 }))
-vi.mock('src/services/mediaComponentsService', () => ({
+vi.mock('src/shared/devices/deviceApi', () => ({
   getMyDevices: vi.fn(),
   discoverCastTargets: vi.fn(),
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('stores/remoteControl', () => ({ useRemoteControlStore: () => remote }))
+vi.mock('src/features/remote-control/remoteControl', () => ({
+  useRemoteControlStore: () => remote,
+}))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 const desktop = { name: 'PC', guid: 'pc', device_id: 'pc', user_id: 'user', is_ws_connected: true }
 const cast = { name: 'TV', id: 'tv', protocol: 'chromecast', enabled: true }
@@ -43,13 +45,11 @@ async function open() {
 beforeEach(() => {
   vi.resetAllMocks()
   auth.user = { guid: 'user' }
-  getMyDevices.mockResolvedValue({
-    items: [
-      desktop,
-      { ...desktop, device_id: 'phone', name: 'self' },
-      { ...desktop, user_id: 'other', name: 'other' },
-    ],
-  })
+  getMyDevices.mockResolvedValue([
+    desktop,
+    { ...desktop, device_id: 'phone', name: 'self' },
+    { ...desktop, user_id: 'other', name: 'other' },
+  ])
 })
 afterEach(() => button?.unmount())
 

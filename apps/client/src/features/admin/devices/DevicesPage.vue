@@ -228,11 +228,11 @@ import {
   listDevices,
   deleteDevice as deleteDeviceRequest,
   updateDevice,
-} from 'src/services/deviceService'
+} from 'src/features/admin/devices/deviceAdmin'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
 import { logger } from 'src/shared/utils/logger'
-import { useDeviceFormatters } from 'src/composables/useDeviceFormatters'
-import DeviceSessionDialog from 'src/components/admin/DeviceSessionDialog.vue'
+import { useDeviceFormatters } from 'src/shared/devices/useDeviceFormatters'
+import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
 
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 

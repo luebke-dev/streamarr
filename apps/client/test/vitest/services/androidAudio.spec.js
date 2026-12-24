@@ -9,7 +9,7 @@ vi.mock('src/composables/usePosterSource', () => ({
   notificationArtwork: vi.fn(async () => 'JPEG'),
 }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: vi.fn() }))
-vi.mock('src/services/mediaHandoff', () => ({ confirmPlayback: vi.fn() }))
+vi.mock('src/features/remote-control/mediaHandoff', () => ({ confirmPlayback: vi.fn() }))
 
 let dispose
 afterEach(() => {

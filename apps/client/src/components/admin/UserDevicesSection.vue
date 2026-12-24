@@ -50,7 +50,7 @@
 import UserRecordPanel from './UserRecordPanel.vue'
 import { getUserDevices } from 'src/services/accessAdminService'
 import { computed, ref } from 'vue'
-import DeviceSessionDialog from './DeviceSessionDialog.vue'
+import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
 import { useI18n } from 'vue-i18n'
 import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
 

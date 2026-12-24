@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { effectScope, ref, nextTick } from 'vue'
 import { preloadWindow, useDesktopContinuity } from 'src/composables/useDesktopContinuity'
-import { receivePlayback, confirmPlayback, sendPlayback } from 'src/services/mediaHandoff'
+import {
+  receivePlayback,
+  confirmPlayback,
+  sendPlayback,
+} from 'src/features/remote-control/mediaHandoff'
 const mocks = vi.hoisted(() => ({
   preload: vi.fn(),
   cancelPreload: vi.fn(),

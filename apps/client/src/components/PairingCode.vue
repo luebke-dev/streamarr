@@ -26,7 +26,7 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { renderQr } from 'src/shared/utils/qrCanvas'
-import { createPairing, pollLocalPairing, pollPairing } from 'src/services/qrPairing'
+import { createPairing, pollLocalPairing, pollPairing } from 'src/shared/devices/qrPairing'
 import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import { getConfiguredServerUrl } from 'src/platform/authStorage'
 const props = defineProps({ login: { type: Function, required: true } })

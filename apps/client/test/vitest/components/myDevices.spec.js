@@ -3,7 +3,7 @@ import { it, expect, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import de from 'src/i18n/de-DE'
 import Devices from 'src/components/user-settings/DevicesSection.vue'
-import { getMyDevices } from 'src/services/deviceService'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 
 const events = vi.hoisted(() => new Map())
 vi.mock('src/shared/api/useWebSocket', async () => {
@@ -22,7 +22,7 @@ const offline = vi.hoisted(() => ({
   statusOrder: [],
 }))
 vi.mock('src/stores/offline', () => ({ useOfflineStore: () => offline }))
-vi.mock('src/services/deviceService', () => ({ getMyDevices: vi.fn() }))
+vi.mock('src/shared/devices/deviceApi', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/shared/session/deviceIdentity', () => ({ getStoredDeviceId: () => 'phone' }))
 function show() {
   return mount(Devices, {

@@ -7,7 +7,7 @@
  */
 
 import { useAudioPlayerStore } from 'stores/audioPlayer'
-import { receivePlayback } from 'src/services/mediaHandoff'
+import { receivePlayback } from 'src/features/remote-control/mediaHandoff'
 import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
 import { Notify } from 'quasar'
 import { watch } from 'vue'
@@ -15,7 +15,7 @@ import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { useAuthStore } from 'src/shared/session/auth'
 import { usePartyStore } from 'src/features/parties/party'
-import { useRemoteControlStore } from 'stores/remoteControl'
+import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { logger } from 'src/shared/utils/logger'
 import { nativeNotice } from 'src/platform/notifications'
 import { watchNativeInbox } from 'src/services/nativeNotifications'
@@ -26,7 +26,7 @@ import { watchControllerLinks } from 'src/features/gaming/couch-play/couchContro
 import { isNativePlatform } from 'src/platform/authStorage'
 import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
-import { registerDeviceCapabilities, resetDeviceCapabilityRegistration } from 'src/composables/useDeviceCapabilities'
+import { registerDeviceCapabilities, resetDeviceCapabilityRegistration } from 'src/shared/devices/registerDevice'
 
 import { revealDesktop as showDesktop } from 'src/platform/desktop/shell'
 

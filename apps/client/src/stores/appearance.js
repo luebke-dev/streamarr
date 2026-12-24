@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watchEffect } from 'vue'
-import { displayPreferences } from 'src/services/displayPreferences'
+import { displayPreferences } from 'src/shared/api/displayPreferences'
 import {
   accountColors,
   applyAccountColors,

@@ -481,7 +481,9 @@ import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
  * variant carries a `kind`, which is its translation key, plus whatever data the message
  * needs.
  */
-const DesktopHandoff = defineAsyncComponent(() => import('./DesktopHandoff.vue'))
+const DesktopHandoff = defineAsyncComponent(
+  () => import('src/features/remote-control/DesktopHandoff.vue'),
+)
 const props = defineProps({
   markers: Array,
   bufferedSeconds: { type: Number, default: 0 },

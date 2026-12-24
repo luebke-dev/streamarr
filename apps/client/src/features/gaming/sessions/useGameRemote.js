@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue'
 import { useDevicePlayback } from 'src/composables/useDevicePlayback'
-import { createRemoteControl } from 'src/stores/remoteControl'
+import { createRemoteControl } from 'src/features/remote-control/remoteControl'
 
 export function useGameRemote(toolbarVisible, changed) {
   const remote = reactive(createRemoteControl())

@@ -44,6 +44,7 @@ vi.mock('src/composables/useNativePlayback', () => ({
 }))
 vi.mock('src/composables/usePlay', () => mocks)
 vi.mock('src/services/mediaComponentsService', () => mocks)
+vi.mock('src/shared/devices/deviceApi', () => mocks)
 
 it('resumes an episode and releases only the video session on close', async () => {
   mocks.getContinueWatching.mockResolvedValue([
@@ -741,7 +742,7 @@ it.each(['available', 'last', 'closed'])(
 it('attaches to an own player through the game picker without starting another PiP', async () => {
   const device = { device_id: 'pc', name: 'Desktop', is_ws_connected: true }
   mocks.getContinueWatching.mockResolvedValue([])
-  mocks.getMyDevices.mockResolvedValue({ items: [device] })
+  mocks.getMyDevices.mockResolvedValue([device])
   const get = vi.spyOn(api, 'get').mockResolvedValueOnce({
     data: {
       device,

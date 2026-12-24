@@ -17,7 +17,9 @@ const { play, cast, target, load, children, dialog } = vi.hoisted(() => ({
 vi.mock('quasar', () => ({ Dialog: { create: dialog } }))
 vi.mock('src/components/MusicTargetDialog.vue', () => ({ default: {} }))
 vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => ({ play }) }))
-vi.mock('src/stores/remoteControl', () => ({ useRemoteControlStore: () => target }))
+vi.mock('src/features/remote-control/remoteControl', () => ({
+  useRemoteControlStore: () => target,
+}))
 vi.mock('src/services/mediaService', () => ({ loadMediaItem: load, loadMediaChildren: children }))
 vi.mock('src/composables/useMediaCastPlayback', () => ({ playRemoteMusicQueue: cast }))
 vi.mock('src/composables/useMediaFormatters', () => ({ getMediaImageUrl: () => null }))

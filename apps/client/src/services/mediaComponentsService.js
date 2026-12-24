@@ -107,16 +107,6 @@ export async function saveViewingHistory(payload) {
   return response.data
 }
 
-export async function getMyDevices(params = {}) {
-  const response = await api.get('/api/devices/me', { params })
-  return response.data
-}
-
-export async function discoverCastTargets(params = {}, signal) {
-  const response = await api.get('/api/cast/discover', { params, signal, timeout: 8000 })
-  return response.data
-}
-
 export async function playerMarkers(id, signal, analyze = false) {
   const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/markers', {
     signal,

@@ -1,14 +1,19 @@
 import { api } from 'src/shared/api/client'
 
-import { getMyDevices as getPage } from './mediaComponentsService'
-
+// All consumers need the same list, including devices beyond the first page.
 export async function getMyDevices() {
   const devices = []
   for (let page = 1; ; page++) {
-    const { items = [], total } = await getPage({ page, page_size: 100 })
+    const { data } = await api.get('/api/devices/me', { params: { page, page_size: 100 } })
+    const { items = [], total } = data
     devices.push(...items)
     if (!items.length || !total || devices.length >= total) return devices
   }
+}
+
+export async function discoverCastTargets(params = {}, signal) {
+  const response = await api.get('/api/cast/discover', { params, signal, timeout: 8000 })
+  return response.data
 }
 
 export async function updateMyDevice(guid, payload) {
@@ -30,30 +35,6 @@ export async function updateMyDeviceCapabilities(guid, capabilities) {
 
 export async function removeMyDevice(guid) {
   const response = await api.delete(`/api/devices/me/${guid}`)
-  return response.data
-}
-
-// ── Admin device management (all devices) ────────────────────────────────
-
-export async function listDevices(params) {
-  const response = await api.get('/api/devices', { params })
-  return response.data
-}
-
-export async function deleteDevice(guid, permanent) {
-  const response = await api.delete(`/api/devices/${guid}`, {
-    params: { permanent },
-  })
-  return response.data
-}
-
-export async function updateDevice(guid, payload) {
-  const response = await api.put(`/api/devices/${guid}`, payload)
-  return response.data
-}
-
-export async function getDeviceSession(guid) {
-  const response = await api.get(`/api/devices/${guid}/session`)
   return response.data
 }
 

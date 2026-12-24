@@ -16,7 +16,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import DesktopHandoff from 'src/components/DesktopHandoff.vue'
+import DesktopHandoff from 'src/features/remote-control/DesktopHandoff.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { remoteMusicQueue } from 'src/utils/musicTracks'
 

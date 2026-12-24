@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import PairingCode from 'src/components/PairingCode.vue'
 
-vi.mock('src/services/qrPairing', () => ({
+vi.mock('src/shared/devices/qrPairing', () => ({
   createPairing: async () => ({ qr: 'test', code: '123456', expires: Date.now() + 120000 }),
   pollLocalPairing: async () => null,
   pollPairing: async () => null,

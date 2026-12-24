@@ -26,7 +26,7 @@ vi.mock('src/platform/capabilities', () => ({
 
 const getMyDevices = vi.fn()
 const updateMyDeviceCapabilities = vi.fn()
-vi.mock('src/services/deviceService', () => ({
+vi.mock('src/shared/devices/deviceApi', () => ({
   getMyDevices: (...args) => getMyDevices(...args),
   updateMyDeviceCapabilities: (...args) => updateMyDeviceCapabilities(...args),
 }))
@@ -39,7 +39,7 @@ import {
   toDeviceCapabilitiesPayload,
   registerDeviceCapabilities,
   resetDeviceCapabilityRegistration,
-} from 'src/composables/useDeviceCapabilities'
+} from 'src/shared/devices/registerDevice'
 
 const ANDROID_CAPS = {
   video_codecs: ['h264', 'h265', 'av1'],

@@ -18,9 +18,10 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
-import { useRemoteControlStore } from 'stores/remoteControl'
-import { getMyDevices } from 'src/services/mediaComponentsService'
-import { sendPlayback } from 'src/services/mediaHandoff'
+import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
+import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
+import { sendPlayback } from 'src/features/remote-control/mediaHandoff'
 const props = defineProps({ guid: String, position: Number, queue: Object })
 const emit = defineEmits(['sent'])
 const { t } = useI18n()
@@ -33,9 +34,7 @@ const controller = new AbortController()
 onBeforeUnmount(() => controller.abort())
 onMounted(async () => {
   try {
-    devices.value = (await getMyDevices({ page_size: 100 })).items.filter(
-      (d) => d.device_id && d.device_id !== auth.deviceId && d.is_ws_connected,
-    )
+    devices.value = otherOnlineDevices(await getMyDevices(), auth.deviceId)
   } catch {
     failed.value = true
   } finally {

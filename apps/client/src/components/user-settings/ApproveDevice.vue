@@ -50,9 +50,9 @@
 </template>
 <script setup>
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
-import { approveDevicePairing } from 'src/services/deviceService'
+import { approveDevicePairing } from 'src/shared/devices/deviceApi'
 import { getServerUrl } from 'src/platform/authStorage'
-import { parsePairing, deliverPairing, pairingServer } from 'src/services/qrPairing'
+import { parsePairing, deliverPairing, pairingServer } from 'src/shared/devices/qrPairing'
 import { readControllerLink } from 'src/features/gaming/couch-play/couchController'
 const props = defineProps({ controller: Boolean })
 const emit = defineEmits(['approved', 'controller'])

@@ -1,7 +1,10 @@
 import { nativePlugin } from 'src/platform/android/plugin'
 import { shallowRef, watch } from 'vue'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
-import { applyPlaybackEvent, watchPlaybackDevices } from './playbackDevices'
+import {
+  applyPlaybackEvent,
+  watchPlaybackDevices,
+} from 'src/features/remote-control/playbackDevices'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { notificationArtwork } from 'src/composables/usePosterSource'
 import {

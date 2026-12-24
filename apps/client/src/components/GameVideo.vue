@@ -452,8 +452,8 @@ import { getPlaybackResume } from 'src/services/userMediaService'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { playerTrack } from 'src/utils/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 import {
-  getMyDevices,
   getContinueWatching,
   getShowResume,
   saveViewingHistory,
@@ -735,8 +735,8 @@ watch(
     if (!visible || !auth.deviceId || remote.targetDevice || Date.now() - refreshed < 10000) return
     refreshed = Date.now()
     try {
-      const data = await getMyDevices({ page_size: 50 })
-      devices = otherOnlineDevices(data.items || [], auth.deviceId)
+      const data = await getMyDevices()
+      devices = otherOnlineDevices(data, auth.deviceId)
       suggestions.value = devices.filter((d) => d.is_playing && d.current_media_title)
     } catch {
       suggestions.value = []

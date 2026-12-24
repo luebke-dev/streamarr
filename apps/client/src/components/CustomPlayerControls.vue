@@ -288,7 +288,7 @@ import { useProgressBar } from 'src/composables/useProgressBar'
 import { useMediaTracks } from 'src/composables/useMediaTracks'
 import StreamInfoDialog from './StreamInfoDialog.vue'
 import EpisodeNavTooltip from './EpisodeNavTooltip.vue'
-import PlayerPickerMenu from './PlayerPickerMenu.vue'
+import PlayerPickerMenu from 'src/features/remote-control/PlayerPickerMenu.vue'
 import PlayerSecondaryActions from './PlayerSecondaryActions.vue'
 import { logger } from 'src/shared/utils/logger'
 

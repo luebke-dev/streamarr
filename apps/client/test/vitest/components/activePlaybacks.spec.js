@@ -14,8 +14,8 @@ import {
   QCardActions,
 } from 'quasar'
 import de from 'src/i18n/de-DE'
-import DeviceSessionDialog from 'src/components/admin/DeviceSessionDialog.vue'
-import { getDeviceSession } from 'src/services/deviceService'
+import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
+import { getDeviceSession } from 'src/features/admin/devices/deviceAdmin'
 import PlaybackPreview from 'src/pages/admin/PlaybackPreview.vue'
 import PlaybackHistory from 'src/pages/admin/PlaybackHistory.vue'
 import { playbackScene, getActivityLogs } from 'src/services/systemAdminService'
@@ -125,7 +125,7 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
   }
 })
 
-vi.mock('src/services/deviceService', () => ({ getDeviceSession: vi.fn() }))
+vi.mock('src/features/admin/devices/deviceAdmin', () => ({ getDeviceSession: vi.fn() }))
 
 it('loads device sessions only on demand and ignores late replies from another device', async () => {
   let finish

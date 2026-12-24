@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import axios from 'axios'
-import { hasLocalServer } from 'src/services/serverDiscovery'
+import { hasLocalServer } from 'src/shared/api/serverDiscovery'
 
 afterEach(() => vi.restoreAllMocks())
 

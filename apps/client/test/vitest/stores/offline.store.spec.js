@@ -42,7 +42,7 @@ describe('useOfflineStore', () => {
     const device = await store.loadCurrentDevice()
 
     expect(device.guid).toBe('device-guid')
-    expect(api.get).toHaveBeenCalledWith('/api/devices/me', { params: { page_size: 100 } })
+    expect(api.get).toHaveBeenCalledWith('/api/devices/me', { params: { page: 1, page_size: 100 } })
   })
 
   it('fetches a manifest for the current device', async () => {

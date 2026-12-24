@@ -2,13 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { reactive, ref, nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { notificationArtwork } from 'src/composables/usePosterSource'
-import { getMyDevices } from 'src/services/mediaComponentsService'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 import { watchAndroidRemote, selectAndroidRemote } from 'src/services/androidRemoteMedia'
 
 vi.mock('src/composables/usePosterSource', () => ({
   notificationArtwork: vi.fn(async () => 'JPEG'),
 }))
-vi.mock('src/services/mediaComponentsService', () => ({ getMyDevices: vi.fn() }))
+vi.mock('src/shared/devices/deviceApi', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/composables/useUnifiedMedia', () => ({
   getMediaItem: async () => ({
     show_title: 'Series',
@@ -58,7 +58,7 @@ function run(items) {
     onGlobalEvent: vi.fn(),
     offGlobalEvent: vi.fn(),
   }
-  getMyDevices.mockResolvedValue({ items })
+  getMyDevices.mockResolvedValue(items)
   const audio = ref(false)
   stop = watchAndroidRemote(auth, ws, audio)
   return { auth, ws, audio, publish, event: ws.onGlobalEvent.mock.calls[0][1] }
@@ -220,10 +220,10 @@ it('keeps the active media card on a socket interruption and follows HTTP until 
   ws.isConnected.value = false
   await nextTick()
   expect(publish).not.toHaveBeenCalled()
-  getMyDevices.mockResolvedValueOnce({ items: [{ ...device, current_playback_position: 33 }] })
+  getMyDevices.mockResolvedValueOnce([{ ...device, current_playback_position: 33 }])
   await vi.advanceTimersByTimeAsync(10000)
   expect(publish.mock.lastCall[0].sessions[0].position).toBe(33)
-  getMyDevices.mockResolvedValueOnce({ items: [] })
+  getMyDevices.mockResolvedValueOnce([])
   ws.isConnected.value = true
   ws.onReconnected.mock.lastCall[0]()
   await flushPromises()

@@ -4,7 +4,7 @@ import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
 import { remoteCapabilities } from 'src/shared/devices/onlineDevices'
 import { getNativePlayer } from 'src/platform/nativePlayer'
 import { getCodecCapabilities } from 'src/platform/capabilities'
-import { getMyDevices, updateMyDeviceCapabilities } from 'src/services/deviceService'
+import { getMyDevices, updateMyDeviceCapabilities } from 'src/shared/devices/deviceApi'
 
 // A login and the first playback can race. Only publish once per session.
 // Invalidate any measurements in flight on logout or an account switch.

@@ -35,7 +35,7 @@
 import { ref, watch } from 'vue'
 import { useDialogPluginComponent } from 'quasar'
 import { targetKey } from 'src/shared/devices/onlineDevices'
-import { useRemoteControlStore } from 'stores/remoteControl'
+import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 
 defineEmits([...useDialogPluginComponent.emits])
 const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } = useDialogPluginComponent()

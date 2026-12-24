@@ -1,5 +1,5 @@
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
-import { displayPreferences } from 'src/services/displayPreferences'
+import { displayPreferences } from 'src/shared/api/displayPreferences'
 
 const { path, read: readHomePreferences, save: saveHomePreferences } = displayPreferences('home')
 export { readHomePreferences, saveHomePreferences }

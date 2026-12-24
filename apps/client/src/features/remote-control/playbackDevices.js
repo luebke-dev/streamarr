@@ -1,4 +1,4 @@
-import { getMyDevices } from './mediaComponentsService'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 import { otherOnlineDevices, watchDeviceRecovery } from 'src/shared/devices/onlineDevices'
 import { getConfiguredServerUrl } from 'src/platform/authStorage'
 
@@ -63,8 +63,8 @@ function deviceFeed(ws, owner, local) {
       // Let the page start its initial history request before device discovery.
       await Promise.resolve()
       if (!listeners.size) return
-      const { items } = await getMyDevices({ page_size: 100 })
-      const rows = otherOnlineDevices(items || [], local).filter((d) => d.user_id === owner)
+      const items = await getMyDevices()
+      const rows = otherOnlineDevices(items, local).filter((d) => d.user_id === owner)
       retry = false
       feed.lastRead = Date.now()
       for (const listener of listeners) listener.snapshot(rows)

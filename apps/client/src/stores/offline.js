@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
 import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'src/shared/session/auth'
 import { logger } from 'src/shared/utils/logger'
@@ -49,10 +50,9 @@ export const useOfflineStore = defineStore('offline', () => {
     }
     if (currentDevice.value && !force) return currentDevice.value
     try {
-      const response = await api.get('/api/devices/me', {
-        params: { page_size: 100 },
-      })
-      const devices = response.data?.items || []
+      const devices = await getMyDevices()
+      if (deviceOwner !== owner || owner !== [authStore.user?.guid, authStore.deviceId].join('/'))
+        return null
       currentDevice.value =
         devices.find((device) => device.device_id === authStore.deviceId) || null
       return currentDevice.value

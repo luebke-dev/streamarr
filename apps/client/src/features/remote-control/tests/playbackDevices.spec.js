@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { getMyDevices } from 'src/services/mediaComponentsService'
-import { watchPlaybackDevices } from 'src/services/playbackDevices'
+import { getMyDevices } from 'src/shared/devices/deviceApi'
+import { watchPlaybackDevices } from 'src/features/remote-control/playbackDevices'
 
-vi.mock('src/services/mediaComponentsService', () => ({ getMyDevices: vi.fn() }))
+vi.mock('src/shared/devices/deviceApi', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/platform/authStorage', () => ({ getConfiguredServerUrl: () => 'https://test.local' }))
 
 const active = { user_id: 'owner', device_id: 'desk', is_ws_connected: true }
@@ -34,14 +34,12 @@ function follow(ws, user = 'owner') {
 it('shares a single private device feed between home and Android controls until both close', async () => {
   vi.useFakeTimers()
   const ws = socket()
-  getMyDevices.mockResolvedValue({
-    items: [
-      active,
-      { ...active, user_id: 'other' },
-      { ...active, device_id: 'phone' },
-      { ...active, is_ws_connected: false },
-    ],
-  })
+  getMyDevices.mockResolvedValue([
+    active,
+    { ...active, user_id: 'other' },
+    { ...active, device_id: 'phone' },
+    { ...active, is_ws_connected: false },
+  ])
   const home = follow(ws)
   const android = follow(ws)
   await flushPromises()
@@ -70,12 +68,12 @@ it('drops late snapshots at account change and only resumes the new owner', asyn
         resolve = done
       }),
     )
-    .mockResolvedValue({ items: [active] })
+    .mockResolvedValue([active])
   const old = follow(ws)
   await flushPromises()
   old.unsubscribe()
   const next = follow(ws, 'other')
-  resolve({ items: [active] })
+  resolve([active])
   await flushPromises()
   expect(old.snapshot).not.toHaveBeenCalled()
   expect(next.snapshot).toHaveBeenCalledWith([])

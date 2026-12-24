@@ -123,8 +123,8 @@
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getDeviceSession } from 'src/services/deviceService'
-import { useDeviceFormatters } from 'src/composables/useDeviceFormatters'
+import { getDeviceSession } from 'src/features/admin/devices/deviceAdmin'
+import { useDeviceFormatters } from 'src/shared/devices/useDeviceFormatters'
 import { logger } from 'src/shared/utils/logger'
 
 const { t } = useI18n()

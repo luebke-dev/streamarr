@@ -61,7 +61,7 @@ export async function receivePlayback(device, router, expectedGuid = null) {
   try {
     let ok
     if (['audio', 'music'].includes(playing.media_type)) {
-      const { playMusicQueue } = await import('./musicConnect')
+      const { playMusicQueue } = await import('src/services/musicConnect')
       const { useAudioPlayerStore } = await import('src/stores/audioPlayer')
       if (transfer !== pending) return false
       const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
