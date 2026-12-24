@@ -1,76 +1,98 @@
 # syntax=docker/dockerfile:1
-#
-# streamarr game-container library — image #2: RetroArch (libretro) kiosk
-# ===================================================================
-# One container for MANY retro systems. RetroArch is run headless as a
-# KIOSK: a core + ROM are passed on the command line so it boots straight
-# into the game, and `menu_driver = "null"` (see retroarch-kiosk.cfg)
-# removes the menu entirely — no RGUI/XMB, no launcher UI. RetroArch quits
-# when the content closes, which fits the one-game-per-container model.
-#
-# Per game, coordinator injects RETRO_CORE (which core to load) and RETRO_ROM
-# (the ROM path, from the game's app_ref); everything else is the same
-# gamescope + nested-Wayland contract the streamarr-wine image already uses.
-#
-# Base: Arch Linux — retroarch, gamescope, Xwayland and the Intel Vulkan/GL
-# userspace are all packaged. The libretro CORES are fetched from the
-# canonical libretro nightly buildbot (they aren't reliably packaged), which
-# keeps the curated core set explicit and reproducible.
-FROM docker.io/library/archlinux:latest@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+# Shared graphics runtime for the RetroArch kiosk and opt-in standalone
+# targets. Only the last (retro) stage is published by the images workflow.
+FROM docker.io/library/archlinux:latest@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334 AS graphics
+RUN pacman -Syu --noconfirm --needed gamescope xorg-xwayland mesa vulkan-intel vulkan-radeon vulkan-icd-loader vulkan-tools libpulse unzip wget ca-certificates && pacman -Scc --noconfirm && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /var/log/* /tmp/*
+RUN pacman -S --noconfirm --needed sdl3 libxcomposite libxcursor libxdamage \
+      libxrandr libxi libxinerama libxkbcommon-x11 libxtst alsa-lib openal ttf-dejavu && \
+    pacman -Scc --noconfirm && install -d -m 0777 /home/retro
+ENV HOME=/home/retro XDG_CONFIG_HOME=/home/retro/.config
 
-# Curated libretro core set (buildbot basenames, without the _libretro.so
-# suffix). Add a system here + a row in the backend SYSTEMS registry to
-# support it — nothing else changes. beetle_psx_hw is the HW/GL PSX core;
-# the rest are software-rendered and run on any GPU.
-ARG CORES="nestopia snes9x mupen64plus_next gambatte mgba genesis_plus_gx mednafen_pce_fast pcsx_rearmed mednafen_psx_hw fbneo stella opera atari800 prosystem gearcoleco virtualjaguar handy mednafen_vb picodrive"
+FROM graphics AS standalone
+COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
+
+FROM scratch AS ryubing
+ADD --checksum=sha256:a1fba9f2036af5bb8550b92b8aeaf3e5aba3ff5cdab9438bc64236a19307eeb9 \
+    https://git.ryujinx.app/projects/Ryubing/releases/download/1.4.0/ryujinx-1.4.0-linux_x64.tar.gz /archive
+
+FROM standalone AS switch
+RUN --mount=from=ryubing,target=/dl --network=none mkdir /opt/ryujinx && \
+    tar -xf /dl/archive --no-same-owner --strip-components=1 -C /opt/ryujinx && \
+    chmod -R a+rX /opt/ryujinx && test -x /opt/ryujinx/Ryujinx
+ENTRYPOINT ["/opt/streamarr/standalone.sh", "switch"]
+
+FROM scratch AS kyty
+ADD --checksum=sha256:7587680a2eb97ab91e5a6fb66173252ff26b38dc78bc993a9787356ab92dfd25 \
+    https://github.com/KytyPS5/KytyPS5/releases/download/KytyPS5-2026-12-04-d3e3251/KytyPS5-2026-12-04-d3e3251-Linux-x86_64.tar.gz /archive
+
+FROM standalone AS ps5
+RUN --mount=from=kyty,target=/dl --network=none mkdir /opt/kyty && \
+    tar -xf /dl/archive --no-same-owner -C /opt/kyty && \
+    chmod -R a+rX /opt/kyty && test -x /opt/kyty/kyty_emulator
+ENTRYPOINT ["/opt/streamarr/standalone.sh", "ps5"]
+
+# The upstream Linux tools only inspect metadata. Build the Windows runtime
+# locally with Wine. Retain the accompanying notices and third-party licences.
+FROM scratch AS xv
+ADD --checksum=sha256:ca819a7ae293a23e95059b5323a4cf3c88c2fde2b2c951a192eaf9b9f89864c6 \
+    https://github.com/sammwyy/xvalkyrie/releases/download/0.1.0/XValkyrie-Win-x86_64-Portable.zip /archive
+
+FROM standalone AS xvalkyrie
+RUN pacman -S --noconfirm --needed wine && pacman -Scc --noconfirm
+RUN --mount=from=xv,target=/dl --network=none unzip -q /dl/archive -d /opt/xv && \
+    chmod -R a+rX /opt/xv && test -f /opt/xv/xvboot.exe
+
+FROM xvalkyrie AS xboxone
+ENTRYPOINT ["/opt/streamarr/standalone.sh", "xboxone"]
+
+FROM xvalkyrie AS xboxseries
+ENTRYPOINT ["/opt/streamarr/standalone.sh", "xboxseries"]
+
+# Early Switch 2 homebrew support. Build just the Linux SDL frontend.
+FROM scratch AS nexo-sources
+ADD --checksum=sha256:c11d4ae4d67236af655e777c1fc06dc491634940c8863d9dfd8e319ad7049d90 \
+    https://codeload.github.com/NeXoNetwork/NeXo2-emu/tar.gz/d329d28bfeb3bfab175c4c380aa926679446c1c9 /nexo.tar.gz
+ADD --checksum=sha256:90cb6daff85acc631cc1dda92c3f4b251ca94e84c8b420cd43763910b824b87b \
+    https://codeload.github.com/ocornut/imgui/tar.gz/8314fc3e5a10f7c6b670225065fce1dc8cfd396b /imgui.tar.gz
+ADD --checksum=sha256:539ff8eaa4abf22fddbd98225c68a0c5ddb940075a4048c8b7f5d04449070a4e \
+    https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/c46850864f4661461b0f6cb9922c058ffea4915e /Vulkan-Headers.tar.gz
+ADD --checksum=sha256:9008c56f8d3e1227916660c53a885ba628c063bfb86c64ea116772416e6444c1 \
+    https://codeload.github.com/zeux/volk/tar.gz/0dc3ce00bf98b9f0b6fe708ca0f7eb74e2830173 /volk.tar.gz
+
+FROM graphics AS nexo-build
+RUN pacman -S --noconfirm --needed gcc cmake ninja
+WORKDIR /src
+RUN --mount=from=nexo-sources,target=/dl --network=none set -eu; \
+    tar -xf /dl/nexo.tar.gz --strip-components=1 --no-same-owner; \
+    mkdir licences && cp LICENSE licences/NeXo2; \
+    for dep in imgui Vulkan-Headers volk; do \
+        mkdir -p "externals/$dep"; \
+        tar -xf "/dl/$dep.tar.gz" --strip-components=1 --no-same-owner -C "externals/$dep"; \
+        cp "externals/$dep"/LICENSE.* "licences/$dep"; \
+    done; \
+    sed -i '/^add_subdirectory(".*\/SDL" /cfind_package(SDL3 CONFIG REQUIRED)\nadd_library(SDL3-shared ALIAS SDL3::SDL3-shared)' CMakeLists.txt
+RUN --network=none cmake -B out -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DNEXO2_ENABLE_JIT=OFF -DNEXO2_ENABLE_TLS=OFF -DNEXO2_BUILD_TESTS=OFF \
+        -DNEXO2_BUILD_QT=OFF -DNEXO2_ENABLE_VULKAN=ON && cmake --build out -j 4
+
+FROM standalone AS switch2
+COPY --from=nexo-build /src/out/NeXo2 /opt/NeXo2
+COPY --from=nexo-build /src/licences /usr/share/licenses/NeXo2
+ENTRYPOINT ["/opt/streamarr/standalone.sh", "switch2"]
+
+FROM graphics AS retro
+RUN pacman -S --noconfirm --needed retroarch && pacman -Scc --noconfirm
+ARG CORES="nestopia snes9x mupen64plus_next gambatte mgba genesis_plus_gx mednafen_pce_fast pcsx_rearmed mednafen_psx_hw fbneo stella opera atari800 prosystem gearcoleco virtualjaguar handy mednafen_vb picodrive azahar cemu dolphin flycast gearsystem gw mednafen_ngp mednafen_pcfx mednafen_saturn mednafen_wswan melondsds neocd pcsx2 pokemini ppsspp rpcs3 shadps4 vita3k xemu xenia_edge mednafen_supergrafx vecx freechaf freeintv o2em potator ardens"
 ARG LIBRETRO_BUILDBOT=https://buildbot.libretro.com/nightly/linux/x86_64/latest
-
-# ---------------------------------------------------------------------------
-# System packages (single layer, cache-mounted pacman, then trimmed lean)
-# ---------------------------------------------------------------------------
-RUN --mount=type=cache,target=/var/cache/pacman/pkg,sharing=locked \
-    pacman -Syu --noconfirm --needed \
-      retroarch \
-      gamescope xorg-xwayland \
-      mesa vulkan-intel vulkan-icd-loader vulkan-tools \
-      libpulse \
-      unzip wget ca-certificates && \
-    pacman -Scc --noconfirm && \
-    rm -rf /var/cache/pacman/pkg/* \
-           /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
-           /var/log/* /tmp/*
-
-# ---------------------------------------------------------------------------
-# libretro cores (fetched from the nightly buildbot into /cores)
-# ---------------------------------------------------------------------------
-# Each core ships as <name>_libretro.so.zip (a single .so, no .info inside).
-# We drop the .so into /cores and its .info metadata
-# into RetroArch's libretro_directory so core-matched features (savestates) work
-# even when loaded by absolute path.
-#
-# The .info files come from the libretro-super repository, not from the
-# buildbot: the previously used buildbot path
-# (/assets/frontend/info/<core>_libretro.info) returns 404 for every core, so
-# `wget -q ... || true` quietly produced a directory of 0-byte .info files.
-# RetroArch tolerates that, which is why it went unnoticed, but the metadata it
-# reads from there (savestate support, display names, firmware paths) was
-# silently absent.
 ARG LIBRETRO_INFO=https://raw.githubusercontent.com/libretro/libretro-super/master/dist/info
-RUN mkdir -p /cores /usr/lib/libretro && \
-    for c in ${CORES}; do \
-      echo "fetching core: ${c}" && \
-      wget -q "${LIBRETRO_BUILDBOT}/${c}_libretro.so.zip" -O "/tmp/${c}.zip" && \
-      unzip -o -q "/tmp/${c}.zip" -d /cores && \
-      rm -f "/tmp/${c}.zip" && \
-      wget -q "${LIBRETRO_INFO}/${c}_libretro.info" \
-           -O "/usr/lib/libretro/${c}_libretro.info" || true ; \
-    done && \
-    ln -sf /cores/*.so /usr/lib/libretro/ 2>/dev/null || true && \
-    ls -la /cores && \
-    for c in ${CORES}; do \
-      test -f "/cores/${c}_libretro.so" || { echo "MISSING CORE: ${c}_libretro.so (bad buildbot name?)" >&2; exit 1; } ; \
-      test -s "/usr/lib/libretro/${c}_libretro.info" || { echo "MISSING INFO: ${c}_libretro.info (bad core name for the info source?)" >&2; exit 1; } ; \
-    done
+RUN set -eu; mkdir -p /cores /usr/lib/libretro; \
+    for c in $CORES; do \
+      echo "fetching core: $c"; \
+      wget -t 4 -T 45 -q "$LIBRETRO_BUILDBOT/${c}_libretro.so.zip" -O /tmp/core.zip; \
+      unzip -p /tmp/core.zip "${c}_libretro.so" > "/cores/${c}_libretro.so"; \
+      wget -t 4 -T 45 -q "$LIBRETRO_INFO/${c}_libretro.info" -O "/usr/lib/libretro/${c}_libretro.info"; \
+      test -s "/cores/${c}_libretro.so"; test -s "/usr/lib/libretro/${c}_libretro.info"; \
+    done; rm /tmp/core.zip; ln -s /cores/*.so /usr/lib/libretro/
 
 # ---------------------------------------------------------------------------
 # Gamepad autoconfig profiles (RetroPad autodetection across all cores)
@@ -92,14 +114,7 @@ COPY retroarch-kiosk.cfg /opt/streamarr/retroarch-kiosk.cfg
 COPY run.sh /opt/streamarr/run.sh
 RUN chmod +x /opt/streamarr/run.sh
 
-# Persistent per-game state (saves + savestates + config) lives under
-# /home/retro; coordinator bind-mounts the app-state dir over it at launch.
-# World-writable so it works as root or an unprivileged uid.
-RUN install -d -m 0777 /home/retro
-
-ENV HOME=/home/retro \
-    XDG_CONFIG_HOME=/home/retro/.config \
-    CORES_DIR=/cores \
+ENV CORES_DIR=/cores \
     STREAMARR_IMAGE=streamarr-retro
 
 ENTRYPOINT ["/opt/streamarr/run.sh"]

@@ -1036,6 +1036,11 @@ export default {
     retro: 'Emulators',
   },
   adminRuntimes: {
+    experimental: 'Experimental',
+    emulator: 'Console profile',
+    emulatorHint:
+      'For locally supplied games only. Build the image on each gaming host before saving. Supply any required system files separately.',
+    homebrewOnly: 'NRO homebrew only.',
     inactivity: 'Notify on Android after inactivity',
     inactivityHint:
       'Each player receives one alert per idle period. Input from any connected device counts. The game keeps running.',

@@ -7,36 +7,43 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from streamarr.modules.gaming.services.game_platforms import ROM_EXTENSIONS
+from streamarr.modules.gaming.services.game_platforms import (
+    ROM_EXTENSIONS,
+    emulator_file,
+    is_xbox_manifest,
+    platform_from_path,
+    platform_from_release_title,
+    platform_label,
+    profile_for_platform,
+)
 from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
 
 logger = logging.getLogger(__name__)
 
-_GAME_EXTENSIONS = {
-    ".iso", ".bin", ".cue", ".nsp", ".xci", ".cia",
-    ".3ds", ".nds", ".gba", ".gb", ".gbc",
-    ".z64", ".n64", ".v64", ".sfc", ".smc",
-    ".zip", ".7z", ".exe", ".msi",
-}
+_GAME_EXTENSIONS = {*ROM_EXTENSIONS, ".exe", ".msi"}
 
 
 def _rom_targets(files: list[Any], root: Path) -> dict[Path, Path]:
-    from streamarr.modules.gaming.services.game_platforms import (
-        PC_SUPPORT_FILE,
-        is_non_game_path,
-    )
-
     targets = {}
     resolved = root.resolve()
-    extensions = ROM_EXTENSIONS
     for source in map(Path, files):
-        if source.suffix.lower() not in extensions or source.is_symlink() or not source.is_file():
+        if (
+            source.suffix.lower() not in ROM_EXTENSIONS
+            or source.is_symlink()
+            or not source.is_file()
+        ):
             continue
-        if is_non_game_path(str(source)) or PC_SUPPORT_FILE.search(source.as_posix().lower()):
+        if not emulator_file(source.as_posix()):
             continue
         path = source.resolve()
-        dest = path if path.is_relative_to(resolved) else root / "imported" / source.name
+        dest = (
+            path if path.is_relative_to(resolved) else root / "imported" / source.name
+        )
+        # Keep the system directory when flattening would lose the platform.
+        slug = platform_from_path(str(source))
+        if slug and platform_from_path(str(dest)) != slug:
+            dest = dest.parent / slug / dest.name
         targets.setdefault(dest, path)
     return targets
 
@@ -77,23 +84,37 @@ def _clean_rom_title(filename: str) -> str:
     stem = stem.replace("_", " ").strip()
     return re.sub(r"\s{2,}", " ", stem) or Path(filename).stem
 
+
 # Common PC game release groups
 TRUSTED_GAME_GROUPS = [
-    "CODEX", "PLAZA", "SKIDROW", "GOG", "RELOADED", "HOODLUM",
-    "DODI", "FITGIRL", "KAOS", "RUNE", "TENOKE", "RAZOR1911",
-    "PROPHET", "CPY", "EMPRESS", "GOLDBERG", "TINYISO",
+    "CODEX",
+    "PLAZA",
+    "SKIDROW",
+    "GOG",
+    "RELOADED",
+    "HOODLUM",
+    "DODI",
+    "FITGIRL",
+    "KAOS",
+    "RUNE",
+    "TENOKE",
+    "RAZOR1911",
+    "PROPHET",
+    "CPY",
+    "EMPRESS",
+    "GOLDBERG",
+    "TINYISO",
 ]
 
 _FORMAT_POINTS = {
-    "GOG": 15, "REPACK": 13, "ISO": 12,
-    "NSP": 8, "XCI": 8, "CIA": 8, "PKG": 8,
+    "GOG": 15,
+    "REPACK": 13,
+    "ISO": 12,
+    "NSP": 8,
+    "XCI": 8,
+    "CIA": 8,
+    "PKG": 8,
 }
-
-# Platform patterns
-_PLATFORM_RE = re.compile(
-    r"\b(PC|Windows|Linux|Mac(?:OS)?|PS[2-5]|PS4|PS3|Xbox|XB1|XSX|Switch|NSW|3DS|NDS|GBA|Wii|WiiU|N64|SNES|Genesis|Dreamcast)\b",
-    re.IGNORECASE,
-)
 
 # Game format patterns
 _FORMAT_RE = re.compile(
@@ -128,19 +149,8 @@ class GameLibraryPlugin(LibraryBase):
 
         title_upper = release_title.upper()
 
-        # Platform
-        platform_match = _PLATFORM_RE.search(release_title)
-        if platform_match:
-            plat = platform_match.group(1).upper()
-            # Normalize
-            if plat in ("NSW", "SWITCH"):
-                metadata["platform"] = "Switch"
-            elif plat in ("XB1", "XSX", "XBOX"):
-                metadata["platform"] = "Xbox"
-            elif plat in ("MACOS", "MAC"):
-                metadata["platform"] = "Mac"
-            else:
-                metadata["platform"] = plat
+        if platform := platform_from_release_title(release_title):
+            metadata["platform"] = platform_label(platform)
 
         # Format
         fmt_match = _FORMAT_RE.search(release_title)
@@ -172,7 +182,6 @@ class GameLibraryPlugin(LibraryBase):
         """
         from streamarr.modules.gaming.services.game_platforms import (
             is_retro_platform,
-            platform_from_release_title,
         )
 
         score = 0.0
@@ -227,10 +236,10 @@ class GameLibraryPlugin(LibraryBase):
 
     async def extract_metadata_from_filename(self, filename: str) -> dict[str, Any]:
         """Parse a clean title (+ platform hint) from a ROM filename."""
-        platform_match = _PLATFORM_RE.search(filename)
         return {
             "title": _clean_rom_title(filename),
-            "platform": platform_match.group(1) if platform_match else None,
+            "platform": platform_from_path(filename)
+            or platform_from_release_title(filename),
         }
 
     async def extract_metadata_from_path(self, path: str) -> dict[str, Any]:
@@ -241,10 +250,10 @@ class GameLibraryPlugin(LibraryBase):
         to tell the systems that share an extension apart (an ``.bin`` under
         ``atari2600/`` is not a Mega Drive ROM).
         """
-        from streamarr.modules.gaming.services.game_platforms import platform_from_path
-
+        game = Path(path)
+        title = game.parent.name if is_xbox_manifest(game.name) else game.name
         return {
-            "title": _clean_rom_title(Path(path).name),
+            "title": _clean_rom_title(title),
             "platform": platform_from_path(path),
         }
 
@@ -269,11 +278,6 @@ class GameLibraryPlugin(LibraryBase):
 
     @staticmethod
     def _scan_rom_files(path: str) -> list[dict[str, Any]]:
-        from streamarr.modules.gaming.services.game_platforms import (
-            PC_SUPPORT_FILE,
-            is_non_game_path,
-        )
-
         discovered: list[dict[str, Any]] = []
         skipped_support_files = 0
         try:
@@ -283,13 +287,9 @@ class GameLibraryPlugin(LibraryBase):
                 return discovered
 
             for file_path in path_obj.rglob("*"):
-                if not file_path.is_file():
+                if file_path.is_symlink() or not file_path.is_file():
                     continue
-                if file_path.suffix.lower() not in ROM_EXTENSIONS:
-                    continue
-                if is_non_game_path(str(file_path)) or PC_SUPPORT_FILE.search(
-                    file_path.as_posix().lower()
-                ):
+                if not emulator_file(file_path.as_posix()):
                     skipped_support_files += 1
                     continue
                 file_info: dict[str, Any] = {
@@ -326,7 +326,7 @@ class GameLibraryPlugin(LibraryBase):
         data = dict(raw) if isinstance(raw, dict) else {}
         raw_config = data.get("coordinator")
         coordinator = dict(raw_config) if isinstance(raw_config, dict) else {}
-        coordinator["profile"] = "retro"
+        coordinator.setdefault("profile", profile_for_platform(platform) or "retro")
         data["coordinator"] = coordinator
         if platform:
             data.setdefault("platform", platform)
@@ -361,6 +361,7 @@ class GameLibraryPlugin(LibraryBase):
         await lock_game_files(db)
         candidates = await asyncio.to_thread(_rom_targets, files, root)
         registered = await registered_files(db, candidates)
+        platform = None
         files_imported = 0
         for dest, source in candidates.items():
             owners = registered.get(dest, ())
@@ -372,14 +373,17 @@ class GameLibraryPlugin(LibraryBase):
                 logger.warning("Skipping conflicting ROM filename")
                 continue
             if not owners:
-                db.add(MediaFile(
-                    guid=uuid.uuid4(),
-                    media_item_guid=media_item.guid,
-                    file_path=str(dest),
-                    file_name=dest.name,
-                    file_size=size,
-                    format=dest.suffix.lstrip("."),
-                ))
+                db.add(
+                    MediaFile(
+                        guid=uuid.uuid4(),
+                        media_item_guid=media_item.guid,
+                        file_path=str(dest),
+                        file_name=dest.name,
+                        file_size=size,
+                        format=dest.suffix.lstrip("."),
+                    )
+                )
+            platform = platform or platform_from_path(str(dest))
             files_imported += 1
 
         if files_imported == 0:
@@ -388,7 +392,7 @@ class GameLibraryPlugin(LibraryBase):
             )
             return {"success": False, "error": "No ROM files in completed download"}
 
-        self.stamp_retro_profile(media_item)
+        self.stamp_retro_profile(media_item, platform)
         media_item.availability_status = AvailabilityStatus.AVAILABLE
         await db.commit()
 

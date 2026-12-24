@@ -171,6 +171,25 @@ These are the default platform mappings. The first column describes the system, 
 | Sega 32X | `sega32x` | picodrive |
 | Virtual Boy | `virtualboy` | mednafen_vb |
 
+The same image also contains the following cores. Keep shared formats such as ISO, CHD, PKG, RVZ and ZAR in the correct system folder. When the file is ambiguous and has no platform hint the scanner skips it.
+
+| System | Folder | Core |
+| --- | --- | --- |
+| PlayStation 2 | `ps2` | pcsx2 |
+| PlayStation 3 / 4 (experimental) | `ps3`, `ps4` | rpcs3, shadps4 |
+| PSP / PlayStation Vita (Vita experimental) | `psp`, `vita` | ppsspp, vita3k |
+| Xbox / Xbox 360 (360 experimental) | `xbox`, `xbox360` | xemu, xenia_edge |
+| GameCube / Wii | `gamecube`, `wii` | dolphin |
+| Wii U | `wiiu` | cemu |
+| Nintendo DS / DSi / 3DS | `ds`, `dsi`, `3ds` | melondsds, azahar |
+| Game & Watch / Pokémon Mini | `gamewatch`, `pokemini` | gw, pokemini |
+| Saturn / Dreamcast / SG-1000 | `saturn`, `dreamcast`, `sg1000` | mednafen_saturn, flycast, gearsystem |
+| PC Engine CD / SuperGrafx / PC-FX | `pcenginecd`, `supergrafx`, `pcfx` | mednafen_pce_fast, mednafen_supergrafx, mednafen_pcfx |
+| Neo Geo CD / Pocket / Pocket Color | `neocd`, `ngp`, `ngpc` | neocd, mednafen_ngp |
+| WonderSwan / Color | `wonderswan`, `wonderswancolor` | mednafen_wswan |
+| Channel F / Intellivision / Odyssey² | `channel_f`, `intellivision`, `odyssey2` | freechaf, freeintv, o2em |
+| Vectrex / Supervision / Arduboy | `vectrex`, `supervision`, `arduboy` | vecx, potator, ardens |
+
 Use a recognized folder name from the table. For example, use `sms`, `pce` or `megacd` for the corresponding platforms.
 
 ## BIOS files
@@ -183,7 +202,19 @@ Put them here, one folder per system, using the **exact filenames** in the table
 games/roms/bios/<system>/
 ```
 
-The backend detects the folder for the platform it is launching and mounts it read-only at `/system` inside the session container. When the folder is absent, the session still starts and the core reports the missing BIOS rather than failing on a bad mount.
+The backend mounts just the selected system directory read-only at `/system`. Keep the core’s expected subdirectories inside it. Streamarr checks required assets for the newer cores before starting the game. Existing profiles such as PlayStation may let the core handle missing firmware. A successful check confirms that files exist and says nothing about the compatibility of a particular title.
+
+| Folder under `games/roms/bios/` | Required files or directories relative to that folder |
+| --- | --- |
+| `ps2/` | `pcsx2/bios/` with your own BIOS |
+| `ps3/` | `PS3UPDAT.PUP` |
+| `vita/` | `vita3k/firmware.pup` and `vita3k/preinst.pup` |
+| `psp/` | PPSSPP assets including `PPSSPP/ppge_atlas.zim` |
+| `xbox/` | `xemu/mcpx_1.0.bin` and `xemu/Complex_4627v1.03.bin` |
+| `gamecube/` or `wii/` | Dolphin Sys files including `dolphin-emu/Sys/codehandler.bin` |
+| `dsi/` | `dsi_firmware.bin`, `dsi_bios7.bin`, `dsi_bios9.bin`, `dsi_nand.bin` |
+
+For other systems consult the [core metadata](https://github.com/libretro/libretro-super/tree/master/dist/info) and the [system file checks](https://github.com/luebke-dev/streamarr/blob/main/apps/server/src/streamarr/modules/gaming/services/game_platforms.py).
 
 ### PlayStation (`psx`)
 
@@ -275,11 +306,23 @@ Mega-CD, PlayStation, and 3DO titles are disc images. Multi-track games should u
 
     Extract 3DO and arcade ROMs to `.iso`, `.cue`, or `.bin` and keep `.zip` only where the core supports it (FBNeo reads zipped arcade sets directly).
 
-## Unsupported systems
+## Experimental standalone emulators
 
-A catalog match or recognized platform does not guarantee a playable core. The bundled mapping has no retro core for Saturn, Dreamcast, DS, 3DS, GameCube, Wii, Wii U, modern PlayStation or Xbox systems, or Switch. A separate PC runtime can still run a supported PC edition.
+These are local build targets for Linux x86-64. Streamarr supplies no console firmware, games or keys. Use only software and files you have permission to run. The profiles are opt-in. The catalog can list a platform even if no host has a suitable image.
 
-To check a platform, compare [the platform registry](https://github.com/luebke-dev/streamarr/blob/main/apps/server/src/streamarr/modules/gaming/services/game_platforms.py) with the cores in the deployed image.
+1. In **Administration → Game profiles**, create a profile and choose a **Console profile**. Keep the preset name and the per-game storage scope.
+2. Run the displayed build command from the matching source checkout on every gaming host that may receive this game. The targets share the graphics layer. Only the standard RetroArch image is published automatically.
+3. Save the profile and scan your games library. Add one game per directory. The platform picker requires a local file matching the profile. A configured profile still requires an installed image, compatible graphics and working upstream support.
+
+| Platform | Target | Emulator | Example local file under `games/roms/` |
+| --- | --- | --- | --- |
+| Switch | `switch` | [Ryubing](https://ryujinx.app/) | `switch/Example/Example.nro` |
+| Switch 2 | `switch2` | [NeXo2](https://github.com/NeXoNetwork/NeXo2-emu), early NRO homebrew only | `switch2/Example/Example.nro` |
+| PlayStation 5 | `ps5` | [KytyPS5](https://github.com/KytyPS5/KytyPS5), early ELF and ZAR support | `ps5/Example/Example.elf` |
+| Xbox One | `xboxone` | [XValkyrie](https://github.com/sammwyy/xvalkyrie) on Wine | `xboxone/Example/AppxManifest.xml` |
+| Xbox Series X and S | `xboxseries` | XValkyrie on Wine | `xboxseries/Example/AppxManifest.xml` |
+
+Xbox profiles require a trusted unpacked title in its own directory. The runtime executes native code. Review the upstream licences before building or distributing any third-party components. Do not mount an account directory, store installation or a shared firmware tree as a title.
 
 ## Troubleshooting
 

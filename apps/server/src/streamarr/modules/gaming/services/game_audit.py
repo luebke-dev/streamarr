@@ -16,11 +16,14 @@ from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.gaming.services import container_profiles as profiles
 from streamarr.modules.gaming.services.game_platforms import (
     PC_SUPPORT_FILE,
-    ROM_EXTENSIONS,
+    STANDALONE_PROFILES,
+    SYSTEM_FILES,
     bios_dir_for,
     is_non_game_path,
     platform_from_path,
     platform_label,
+    profile_for_platform,
+    requires_bios,
     retro_core_for,
 )
 from streamarr.modules.media.models.media import (
@@ -184,13 +187,18 @@ def _runtime(row, path, runtimes, report):
     if not ref and not path and row.status != AvailabilityStatus.AVAILABLE:
         return None  # Metadata-only wish list entry.
     if not ref:
+        slug = platform_from_path(str(path)) if path else None
         ref = (
-            "retro"
-            if path and path.suffix.lower() in ROM_EXTENSIONS
+            profile_for_platform(slug)
+            if slug and slug != "pc"
             else profiles.DEFAULT_PROFILE_NAME
         )
     profile = runtimes.get(ref)
-    retro = ref == "retro" or (profile is not None and profile.kind == "libretro")
+    retro = (
+        ref in STANDALONE_PROFILES
+        or ref == "retro"
+        or (profile is not None and profile.kind in {"libretro", "emulator"})
+    )
     if not profile:
         report("profile", row)
     elif not profile.docker_image.strip():
@@ -235,21 +243,21 @@ def _bios_file(slug, path):
 
 
 def _platform(row, path, retro, root, bios, report):
-    slug = (
-        platform_from_path(str(path))
-        if retro or path.suffix.lower() in ROM_EXTENSIONS
-        else "pc"
-    )
+    slug = platform_from_path(str(path)) if retro else "pc"
     slug = slug or "unknown"
-    if retro and not retro_core_for(slug):
+    if retro and not retro_core_for(slug) and slug not in STANDALONE_PROFILES:
         report("core", row)
-    if bios_dir_for(slug) and slug not in bios:
+    if requires_bios(slug) and slug not in bios:
         folder = root / profiles.GAMES_BIOS_SUBDIR / bios_dir_for(slug)
         try:
             bios[slug] = (
                 folder.resolve().is_relative_to(root)
                 and bool(profiles._bios_mount(slug))
-                and any(_bios_file(slug, f) for f in folder.iterdir())
+                and (
+                    not profiles.missing_system_files(slug, folder)
+                    if slug in SYSTEM_FILES
+                    else any(_bios_file(slug, f) for f in folder.iterdir())
+                )
             )
         except (RuntimeError, OSError):
             bios[slug] = False

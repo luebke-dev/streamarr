@@ -28,6 +28,7 @@ class PlatformRead(BaseSchema):
     id: int
     name: str
     logo_url: str | None = None
+    experimental: bool = False
 
 
 # ==================== External ID Schemas ====================

@@ -26,6 +26,7 @@ from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
 from streamarr.modules.gaming.services import launchers, session_control
 from streamarr.modules.gaming.services.container_profiles import (
+    EmulatorSetupError,
     available_platforms,
     compute_app_id,
     resolve_launch_config,
@@ -90,6 +91,7 @@ class GamePlatform(BaseModel):
     runtime: str
     downloaded: bool
     release_available: bool
+    experimental: bool = False
 
 
 class LaunchResponse(BaseModel):
@@ -384,9 +386,12 @@ async def coordinator_launch(
     # game references no profile this falls back to the builtin "steam" profile,
     # preserving today's image/runtime_profile behaviour. The resulting Docker
     # image still goes through the same admin-gated validation as before.
-    launch_config = await resolve_launch_config(
-        db, media_item, body.platform, launcher_profile=launcher_profile
-    )
+    try:
+        launch_config = await resolve_launch_config(
+            db, media_item, body.platform, launcher_profile=launcher_profile
+        )
+    except EmulatorSetupError as exc:
+        raise HTTPException(409, str(exc)) from exc
     docker_image = _validate_coordinator_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
     app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)

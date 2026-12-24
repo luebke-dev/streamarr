@@ -1053,6 +1053,11 @@ export default {
     retro: 'Emulatoren',
   },
   adminRuntimes: {
+    experimental: 'Experimentell',
+    emulator: 'Konsolenprofil',
+    emulatorHint:
+      'Nur für lokal bereitgestellte Spiele. Baue das Image vor dem Speichern auf jedem Spielehost. Benötigte Systemdateien stellst du selbst bereit.',
+    homebrewOnly: 'Nur Homebrew im NRO-Format.',
     inactivity: 'Android bei Inaktivität benachrichtigen',
     inactivityHint:
       'Eine Meldung pro Spielpause für den jeweiligen Nutzer. Eingaben auf allen verbundenen Geräten zählen. Das Spiel läuft weiter.',

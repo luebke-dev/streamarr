@@ -293,6 +293,30 @@ async def configure_runner(
     raise HTTPException(503, "Runner settings unavailable")
 
 
+@router.get("/emulator-presets")
+async def emulator_presets(_admin: CurrentSuperuser):
+    """Offer local builds without publishing them as account launchers."""
+    from streamarr.modules.gaming.services.game_platforms import (
+        STANDALONE_PROFILES,
+        platform_label,
+        platform_spec,
+    )
+
+    return [
+        {
+            "name": slug,
+            "title": platform_label(slug),
+            "emulator": spec.standalone,
+            "kind": "emulator",
+            "docker_image": f"ghcr.io/luebke-dev/streamarr-{slug}:local",
+            "runtime_profile": "gow-app",
+            "state_scope": "game",
+        }
+        for slug in sorted(STANDALONE_PROFILES)
+        if (spec := platform_spec(slug)) is not None
+    ]
+
+
 @router.get("/launcher-presets")
 async def launcher_presets(_admin: CurrentSuperuser):
     """Only administrators can see or choose recommended image references."""
@@ -305,7 +329,7 @@ async def _publishing(db, launcher, kind, runtime):
         if launcher not in launchers.BY_KEY:
             raise HTTPException(422, "Unknown launcher")
         if (
-            kind.casefold() == "libretro"
+            kind.casefold() in {"libretro", "emulator"}
             or runtime == "none"
             or (runtime == "gow-steam" and launcher != "steam")
         ):

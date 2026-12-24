@@ -36,6 +36,14 @@
                 color="grey-6"
                 class="q-mb-sm"
               />
+              <q-badge
+                v-if="platform.experimental"
+                class="absolute-top-right q-ma-xs"
+                outline
+                color="amber-5"
+              >
+                {{ t('adminRuntimes.experimental') }}
+              </q-badge>
               <div class="text-caption text-white text-center text-weight-medium">
                 {{ platform.name }}
               </div>

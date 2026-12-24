@@ -737,8 +737,14 @@ class LibraryScanner:
         if info.get("year"):
             kwargs["release_date"] = datetime(int(info["year"]), 1, 1, tzinfo=UTC)
         if kind == "GAMES":
+            from streamarr.modules.gaming.services.game_platforms import (
+                profile_for_platform,
+            )
+
             kwargs["extra_data"] = {
-                "coordinator": {"profile": "retro"},
+                "coordinator": {
+                    "profile": profile_for_platform(info.get("platform")) or "retro"
+                },
                 **({"platform": info["platform"]} if info.get("platform") else {}),
             }
         item = None

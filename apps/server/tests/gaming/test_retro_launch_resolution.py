@@ -21,14 +21,14 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.gaming.models.container_profile import ContainerProfile  # noqa: F401
+from streamarr.modules.gaming.routes import game_runtimes as runtime_api
+from streamarr.modules.gaming.services import container_profiles as cp
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
     MediaItem,
     MediaType,
 )
-from streamarr.modules.gaming.services import container_profiles as cp
-from streamarr.modules.gaming.routes import game_runtimes as runtime_api
 
 RETRO_IMAGE = "ghcr.io/luebke-dev/streamarr-retro:latest"
 
@@ -260,3 +260,73 @@ class TestNonRetroUnaffected:
 
         assert cfg["app_mounts"] == []
         assert "RETRO_CORE" not in cfg["app_env"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("slug", "file"),
+    [
+        ("switch", "File.nro"),
+        ("switch2", "Homebrew.nro"),
+        ("xboxone", "Title/AppxManifest.xml"),
+        ("xboxseries", "Title/AppxManifest.xml"),
+        ("ps5", "Example.elf"),
+    ],
+)
+async def test_standalone_is_an_explicit_local_profile(db_session, slug, file):
+    game = await _game_with_rom(db_session, f"/library/games/roms/{slug}/{file}")
+    game.extra_data = {"coordinator": {"profile": slug}}
+    assert not await cp.available_platforms(db_session, game)
+    with pytest.raises(cp.EmulatorSetupError, match="Configure"):
+        await cp.resolve_launch_config(db_session, game)
+    preset = next(
+        r for r in await runtime_api.emulator_presets(None) if r["name"] == slug
+    )
+    await cp.create(
+        db_session, **{k: preset[k] for k in ("name", "kind", "docker_image")}
+    )
+    [option] = await cp.available_platforms(db_session, game)
+    assert (
+        option["experimental"] and option["downloaded"] and option["platform"] == slug
+    )
+    cfg = await cp.resolve_launch_config(db_session, game, slug)
+    assert cfg["docker_image"] == f"ghcr.io/luebke-dev/streamarr-{slug}:local"
+    assert cfg["app_env"] == {"RETRO_ROM": "/rom/" + file.split("/")[-1]}
+    assert cfg["state_scope"] == "game"
+    assert len(cfg["app_mounts"]) == 1
+    assert _mount_for(cfg, "/rom")["ro"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("retro_profile")
+async def test_no_implicit_cross_platform_fallback(db_session):
+    game = await _game_with_rom(db_session, "/library/games/roms/nes/test.nes")
+    cfg = await cp.resolve_launch_config(db_session, game, "snes")
+    assert not cfg["app_env"].get("RETRO_ROM")
+    assert not cfg["app_mounts"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("retro_profile")
+async def test_system_mount_rejects_missing_or_linked_files(
+    db_session, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(cp, "GAMES_LIBRARY_CONTAINER", str(tmp_path))
+    monkeypatch.setenv("COORDINATOR_GAMES_LIBRARY_HOST", str(tmp_path))
+    game = await _game_with_rom(db_session, f"{tmp_path}/roms/ps2/Example.iso")
+    folder = tmp_path / cp.GAMES_BIOS_SUBDIR / "ps2" / "pcsx2" / "bios"
+    folder.mkdir(parents=True)
+    with pytest.raises(cp.EmulatorSetupError, match="PlayStation 2"):
+        await cp.resolve_launch_config(db_session, game)
+    (tmp_path / "sample").write_text("only test data")
+    (folder / "test.bin").symlink_to(tmp_path / "sample")
+    with pytest.raises(cp.EmulatorSetupError, match="PlayStation 2"):
+        await cp.resolve_launch_config(db_session, game)
+    (folder / "regular.bin").write_text("only test data")
+    cfg = await cp.resolve_launch_config(db_session, game)
+    assert cfg["app_env"]["RETRO_CORE"] == "pcsx2"
+    assert _mount_for(cfg, "/system") == {
+        "host": str(folder.parent.parent),
+        "container": "/system",
+        "ro": True,
+    }

@@ -64,7 +64,8 @@
           icon="mdi-play"
           no-caps
           :label="
-            (gamePlatforms.length > 1 ? p.label + ' · ' : '') +
+            (gamePlatforms.length > 1 || p.experimental ? p.label + ' · ' : '') +
+            (p.experimental ? t('adminRuntimes.experimental') + ' · ' : '') +
             t(p.downloaded === false ? 'playPage.downloadAndPlay' : 'playPage.play')
           "
           @click="onSelectPlatform(p.platform)"

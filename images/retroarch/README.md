@@ -45,6 +45,14 @@ The [supported systems table](../../docs/docs/administration/game-streaming.md#s
 
 Save files and save states live under `/home/retro/saves` and `/home/retro/states`. Preserve the corresponding per-game state mount. Back up your game data and user-supplied firmware separately from the Streamarr database.
 
+## Local standalone targets
+
+The same Containerfile provides separate targets for `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries`. See [experimental standalone emulators](../../docs/docs/administration/game-streaming.md#experimental-standalone-emulators) for prerequisites and formats. These are local builds. They require a matching admin-created console profile. The default build omits these targets and their dependencies.
+
+```sh
+docker build --target switch2 -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-switch2:local images/retroarch
+```
+
 ## Build
 
 From the repository root, run the following command.

@@ -16,6 +16,10 @@ export async function launcherPresets() {
   return (await api.get('/api/game-runtimes/launcher-presets')).data
 }
 
+export async function emulatorPresets() {
+  return (await api.get('/api/game-runtimes/emulator-presets')).data
+}
+
 /** Create a new runtime. */
 export async function createRuntime(payload) {
   const response = await api.post('/api/game-runtimes', payload)

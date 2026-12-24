@@ -137,7 +137,7 @@
         <q-form @submit.prevent="save">
           <q-card-section class="profile-fields">
             <q-select
-              v-if="presets.length"
+              v-if="presets.length && !emulator"
               :model-value="form.launcher"
               :options="launcherOptions"
               emit-value
@@ -170,6 +170,29 @@
                 </q-item>
               </template>
             </q-select>
+            <q-select
+              v-if="!editing && !form.launcher && emulators.length"
+              :model-value="emulator"
+              :options="emulators"
+              :option-label="emulatorLabel"
+              option-value="name"
+              outlined
+              dense
+              dark
+              clearable
+              :label="t('adminRuntimes.emulator')"
+              :disable="
+                !emulator && !!(form.name || form.kind || form.docker_image || envRows.length)
+              "
+              @update:model-value="selectEmulator"
+            />
+            <q-banner v-if="emulator" dense rounded class="bg-grey-10 text-grey-4">
+              <template #avatar><q-icon name="mdi-controller-classic-outline" /></template>
+              <strong>{{ emulatorLabel(emulator) }} · {{ t('adminRuntimes.experimental') }}</strong>
+              <div v-if="emulator.name === 'switch2'">{{ t('adminRuntimes.homebrewOnly') }}</div>
+              <div>{{ t('adminRuntimes.emulatorHint') }}</div>
+              <code v-if="emulatorCommand" class="launcher-build">{{ emulatorCommand }}</code>
+            </q-banner>
             <q-banner v-if="existingProfile" rounded dense class="bg-grey-10 text-grey-4">
               {{ t('launchers.existing', { name: existingProfile.name }) }}
               <template #action>
@@ -195,6 +218,7 @@
             </q-banner>
             <q-input
               v-model.trim="form.name"
+              :readonly="!!emulator"
               maxlength="64"
               dense
               outlined
@@ -206,6 +230,7 @@
             />
             <q-input
               v-model.trim="form.kind"
+              :readonly="!!emulator"
               maxlength="32"
               dense
               outlined
@@ -396,6 +421,7 @@ import { logger } from 'src/utils/logger'
 import {
   listRuntimes,
   launcherPresets,
+  emulatorPresets,
   createRuntime,
   updateRuntime,
   removeRuntime,
@@ -413,6 +439,7 @@ const saving = ref(false)
 const deleting = ref(false)
 const runtimes = ref([])
 const presets = ref([])
+const emulators = ref([])
 
 const showFormDialog = ref(false)
 const editing = ref(false)
@@ -470,6 +497,27 @@ function emptyForm() {
     state_scope: 'game',
     is_builtin: false,
   }
+}
+
+const emulator = computed(() =>
+  form.value.kind === 'emulator'
+    ? emulators.value.find((row) => row.name === form.value.name)
+    : null,
+)
+function emulatorLabel(preset) {
+  return preset ? preset.title + ' · ' + preset.emulator : ''
+}
+const emulatorCommand = computed(() => {
+  const name = emulator.value?.name
+  if (!name || !/^[a-z0-9]+$/.test(name)) return ''
+  return `docker build --target ${name} -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-${name}:local images/retroarch`
+})
+function selectEmulator(preset) {
+  if (!preset) {
+    form.value = emptyForm()
+    return
+  }
+  for (const field of presetFields) form.value[field] = preset[field]
 }
 
 const selectedPreset = computed(() =>
@@ -628,7 +676,12 @@ const load = async () => {
   loading.value = true
   failed.value = false
   try {
-    const [rows, options] = await Promise.all([listRuntimes(), launcherPresets()])
+    const [rows, options, consoles] = await Promise.all([
+      listRuntimes(),
+      launcherPresets(),
+      emulatorPresets(),
+    ])
+    emulators.value = consoles
     runtimes.value = rows
     presets.value = options
     // Consume this once, even when reloading or revisiting the history entry.
