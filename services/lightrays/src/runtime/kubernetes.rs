@@ -320,7 +320,12 @@ impl Runtime for KubernetesRunner {
         Ok(())
     }
 
-    async fn start(&self, config: &ContainerConfig, session: &ContainerSession) -> Result<String> {
+    async fn start(
+        &self,
+        config: &ContainerConfig,
+        session: &ContainerSession,
+        _request: &super::launch::LaunchRequest,
+    ) -> Result<String> {
         let inventory = super::inventory::prepare(config, &self.host_state_dir, true).await?;
         let pod = self.build_pod(config, session, inventory);
         let name = pod
@@ -466,7 +471,6 @@ mod tests {
             title: "Test".into(),
             image: "local/test".into(),
             env: vec![],
-            devices: vec![],
             mounts: vec![],
             app_id: None,
             owner_sub: "tester".into(),
@@ -478,7 +482,6 @@ mod tests {
             height: 720,
             fps: 60,
             wayland_display: None,
-            xdg_runtime_dir: "/tmp/xdg".into(),
             audio_sink: None,
         };
         let spec = runner.build_pod(&app, &session, None).spec.unwrap();

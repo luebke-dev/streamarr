@@ -17,19 +17,33 @@ if bundled:
     raise SystemExit(f"Unexpected infrastructure services: {sorted(bundled)}")
 if any(svc.get("env_file") for svc in services.values()):
     raise SystemExit("Pass only named variables to individual services")
-uses_socket = False
-for name, svc in services.items():
-    socket = any("docker.sock" in v["target"] or "docker.sock" in v.get("source", "")
-                 for v in svc.get("volumes", []))
-    if name == "lightrays":
-        uses_socket = socket
-    elif socket or svc.get("privileged") or svc.get("devices") or svc.get("gpus"):
-        raise SystemExit(f"Unexpected container privileges on {name}")
+engine = services["lightrays-runtime"]
 runner = services["lightrays"]
+assert engine["image"] == runner["image"]
+assert engine["network_mode"] == "none" and engine["read_only"]
+assert not engine.get("ports") and not engine.get("secrets")
+assert "LIGHTRAYS_JWT_SECRET" not in engine["environment"]
+control = {}
+for name, svc in services.items():
+    volumes = svc.get("volumes", [])
+    socket = any("docker.sock" in v["target"] or "docker.sock" in v.get("source", "") for v in volumes)
+    if socket != (name == "lightrays-runtime") or svc.get("privileged") or svc.get("devices") or svc.get("gpus"):
+        raise SystemExit(f"Unexpected container privileges on {name}")
+    for v in volumes:
+        if v.get("source") == "runtime-control" or v["target"] == "/run/streamarr-runtime":
+            assert v.get("source") == "runtime-control" and v["target"] == "/run/streamarr-runtime"
+            assert name not in control and v["type"] == "volume"
+            control[name] = v.get("read_only", False)
+assert control == {"lightrays": True, "lightrays-runtime": False}
+assert runner["cap_drop"] == engine["cap_drop"] == ["ALL"]
+assert not {"/keys", "/run/secrets", "/state/lightrays"}.intersection(v["target"] for v in engine["volumes"])
 env = runner["environment"]
 assert not runner.get("profiles") and env["LIGHTRAYS_MEDIA_ENABLED"] == "1"
 assert {"/cache", "/temp"} <= {v["target"] for v in runner["volumes"] if not v.get("read_only")}
-assert uses_socket, "Only Lightrays must be able to start media workers"
+assert engine["environment"]["LIGHTRAYS_GAME_CONTAINERS"] == env["LIGHTRAYS_GAME_CONTAINERS"]
+assert {"CHOWN", "DAC_OVERRIDE"} <= set(runner["cap_add"])
+if mode == "standard":
+    assert not engine.get("cap_add")
 assert env.get("LIGHTRAYS_RUNTIME", "docker") == "docker"
 assert (env["LIGHTRAYS_GAME_CONTAINERS"] == "1") == (mode in ("dev", "gaming"))
 if mode != "dev":
@@ -38,7 +52,7 @@ if mode != "dev":
     assert not runner.get("devices") and not runner.get("gpus"), "GPU grant must be optional"
     if mode == "gaming":
         assert runner.get("network_mode") == "host" and not runner.get("ports")
-    if len(services) > 1:
+    if "backend" in services:
         for name in ("link-gateway", "torrent-downloader", "usenet-downloader"):
             assert not services[name].get("profiles"), f"{name} must be part of the default stack"
 blocked = ("LIGHTRAYS_TURN_", "LIGHTRAYS_STUN_", "LIGHTRAYS_GOW_IMAGE", "LIGHTRAYS_MAX_SESSIONS",

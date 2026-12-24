@@ -53,13 +53,48 @@ pub struct ServerConfig {
     pub allowed_registries: Vec<String>,
     /// Absolute host-path prefixes under which an admin-gated `app_mounts`
     /// bind may expose a host directory (e.g. a Wine game folder) inside the
-    /// privileged `gow-app` container. An **empty** list disables the feature
+    /// `gow-app` container. An **empty** list disables the feature
     /// entirely (fail-closed): no `app_mounts` are accepted. Set via
     /// `LIGHTRAYS_ALLOWED_MOUNT_PREFIXES` (comma-separated). (S-C1)
     pub allowed_mount_prefixes: Vec<String>,
     /// Expected JWT audience (`aud`). When non-empty, tokens must carry a
     /// matching `aud` claim. Empty disables audience validation. (S-M3)
     pub jwt_audience: String,
+}
+
+/// Independent of the public API configuration. The Docker broker must
+/// never load session signing keys or mutable account settings.
+pub(crate) fn runtime_policy(defaults: &RunnerSettings) -> (Vec<String>, Vec<String>) {
+    // Registry allowlist for client image overrides. Default: the
+    // registry host of the configured GOW image, so overrides can only
+    // pull from the same trusted registry unless an operator widens it.
+    let allowed_registries: Vec<String> = std::env::var("LIGHTRAYS_ALLOWED_REGISTRIES")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            vec![crate::runtime::launch::image_registry_host(
+                &defaults.gow_image,
+            )]
+        });
+
+    // Host-path prefixes that admin-gated app_mounts may bind from. Empty
+    // (the default) keeps the feature off — fail-closed.
+    let allowed_mount_prefixes: Vec<String> = std::env::var("LIGHTRAYS_ALLOWED_MOUNT_PREFIXES")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    (allowed_registries, allowed_mount_prefixes)
 }
 
 impl ServerConfig {
@@ -101,34 +136,7 @@ impl ServerConfig {
         }
 
         let defaults = RunnerSettings::from_env();
-        // Registry allowlist for client image overrides. Default: the
-        // registry host of the configured GOW image, so overrides can only
-        // pull from the same trusted registry unless an operator widens it.
-        let allowed_registries: Vec<String> = std::env::var("LIGHTRAYS_ALLOWED_REGISTRIES")
-            .ok()
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                vec![crate::runtime::launch::image_registry_host(
-                    &defaults.gow_image,
-                )]
-            });
-
-        // Host-path prefixes that admin-gated app_mounts may bind from. Empty
-        // (the default) keeps the feature off — fail-closed.
-        let allowed_mount_prefixes: Vec<String> = std::env::var("LIGHTRAYS_ALLOWED_MOUNT_PREFIXES")
-            .ok()
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (allowed_registries, allowed_mount_prefixes) = runtime_policy(&defaults);
 
         let config = Self {
             runtime_backend,

@@ -147,12 +147,7 @@ async fn handle_websocket(
 
     // Start WebRTC pipeline (blocking GStreamer operation)
     let stream = peer.clone();
-    let audio_device = session
-        .audio_sink
-        .as_ref()
-        .map(|s| format!("{s}.monitor"))
-        .unwrap_or_default();
-    let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
+    let audio = session.audio.as_ref().map(|a| a.endpoint.clone());
     let bitrate = query
         .start_kbps
         .filter(|v| (1000..=150000).contains(v))
@@ -181,14 +176,7 @@ async fn handle_websocket(
             motion,
             query.prefer_lan == Some(true),
         );
-        stream.start_webrtc(
-            bitrate,
-            &audio_device,
-            &pulse_server,
-            &stun_server,
-            &turn_server,
-            sig_tx,
-        )
+        stream.start_webrtc(bitrate, audio, &stun_server, &turn_server, sig_tx)
     })
     .await;
 
@@ -522,29 +510,7 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer:
                         (state.runtime.clone(), session.container_name.clone())
                     {
                         tokio::spawn(async move {
-                            let res = format!("{width}x{height}");
-                            // sway listens at $XDG_RUNTIME_DIR/sway-ipc.<uid>.<pid>.sock
-                            // (it ignores a pre-set SWAYSOCK), and /tmp/sockets is a
-                            // shared mount so stale sockets from past sessions linger —
-                            // probe each candidate and use the one that answers.
-                            // With a per-session runtime dir sway binds the
-                            // deterministic $SWAYSOCK (/tmp/sockets/sway.socket);
-                            // fall back to the pid-named default if it ever
-                            // couldn't. Probe each and use the one that answers.
-                            let script = format!(
-                                "for s in /tmp/sockets/sway.socket /tmp/sockets/sway-ipc.*.sock; do \
-                                   SWAYSOCK=\"$s\" swaymsg -t get_version >/dev/null 2>&1 && \
-                                   exec env SWAYSOCK=\"$s\" swaymsg output '*' resolution {res}; \
-                                 done; exit 1"
-                            );
-                            if let Err(e) = runtime
-                                .exec(
-                                    &container,
-                                    vec!["sh".into(), "-c".into(), script],
-                                    Vec::new(),
-                                )
-                                .await
-                            {
+                            if let Err(e) = runtime.resize(&container, width, height).await {
                                 log::warn!("sway output resize failed: {e}");
                             }
                         });

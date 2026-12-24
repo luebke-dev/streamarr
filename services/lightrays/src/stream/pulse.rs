@@ -1,155 +1,258 @@
-//! PulseAudio sink lifecycle for per-session audio.
-//!
-//! Each Lightrays session gets a dedicated `module-null-sink` so the
-//! app's audio output can be captured into the WebRTC pipeline without
-//! cross-talking with other sessions. The module is created on launch,
-//! tracked on the [`crate::server::state::Session`], and unloaded on
-//! stop / shutdown / launch failure.
-//!
-//! This module is independent of the container runtime — every backend
-//! (Docker, Kubernetes, …) uses the same PulseAudio surface.
+//! A game can control every device on a PulseAudio server it can reach.
+//! Run one foreground daemon per session, with just a null sink and a Unix
+//! listener. Only a second link to that listener enters the game mount.
 
-use anyhow::{Context, Result};
-use std::collections::HashSet;
+use anyhow::{ensure, Context, Result};
+use std::fs;
+use std::os::unix::fs::{chown, DirBuilderExt, FileTypeExt};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+use tokio::time::{sleep, timeout, Duration};
 
-/// Reserved name prefix for every null-sink Lightrays loads
-/// (`lightrays_sink_<session_id>`). The reconciliation sweep only ever
-/// unloads modules whose sink name starts with this prefix.
-pub const SINK_PREFIX: &str = "lightrays_sink_";
+#[derive(Clone)]
+pub(crate) struct Endpoint {
+    server: String,
+    monitor: String,
+}
 
-/// Create a `module-null-sink` and return its module ID.
-pub async fn create_sink(sink_name: &str, channels: u32) -> Result<u32> {
-    let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-
-    let mut cmd = tokio::process::Command::new("pactl");
-    if !pulse_server.is_empty() {
-        cmd.env("PULSE_SERVER", &pulse_server);
+impl Endpoint {
+    // Bind both properties before starting either WebRTC or a broadcast.
+    // Never let Pulse pick a default device on another server.
+    pub(crate) fn bind(&self, pipeline: &gstreamer::Pipeline) -> Result<()> {
+        use gstreamer::prelude::*;
+        let audio = pipeline
+            .by_name("audio")
+            .context("Missing session audio source")?;
+        audio.set_property("server", &self.server);
+        audio.set_property("device", &self.monitor);
+        Ok(())
     }
-    cmd.args([
-        "load-module",
-        "module-null-sink",
-        &format!("sink_name={sink_name}"),
-        "rate=48000",
-        &format!("channels={channels}"),
-        match channels {
-            6=>"channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right",
-            8=>"channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right,side-left,side-right",
-            _=>"channel_map=front-left,front-right",
-        },
-        &format!("sink_properties=device.description=LightraysWeb-{sink_name}"),
-    ]);
-    let output = cmd
-        .output()
-        .await
-        .context("pactl load-module failed to execute")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!(
-            "pactl load-module failed (exit {}): {}",
-            output.status,
-            stderr.trim()
+}
+
+struct PrivateDir(PathBuf);
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) struct Audio {
+    child: Mutex<Child>,
+    dir: PrivateDir,
+    pub sink: String,
+    pub endpoint: Endpoint,
+}
+
+// The packaged image has an unprivileged pulse account. A non-root runner
+// already has an identity and must not need SETUID, SETGID or CHOWN.
+fn pulse_account() -> Result<(u32, u32)> {
+    let accounts = fs::read_to_string("/etc/passwd")?;
+    let mut fields = accounts
+        .lines()
+        .find(|line| line.starts_with("pulse:"))
+        .context("Missing pulse account")?
+        .split(':')
+        .skip(2);
+    let uid = fields.next().context("Missing pulse uid")?.parse()?;
+    let gid = fields.next().context("Missing pulse gid")?.parse()?;
+    ensure!(uid != 0 && gid != 0, "Invalid pulse account");
+    Ok((uid, gid))
+}
+
+fn channel_map(channels: u32) -> Result<&'static str> {
+    match channels {
+        2 => Ok("front-left,front-right"),
+        6 => Ok("front-left,front-right,front-center,lfe,rear-left,rear-right"),
+        8 => {
+            Ok("front-left,front-right,front-center,lfe,rear-left,rear-right,side-left,side-right")
+        }
+        _ => anyhow::bail!("Unsupported channel layout"),
+    }
+}
+
+pub(crate) fn sink_name(id: &str) -> String {
+    format!("lightrays_sink_{id}")
+}
+
+impl Audio {
+    pub async fn start(base: &str, id: &str, channels: u32) -> Result<Self> {
+        let map = channel_map(channels)?;
+        crate::runtime::sockets::check_session_id(id)?;
+        let path = Path::new(base).join(format!(".audio-{id}"));
+        let socket = path.join("native");
+        let address = socket.to_str().context("Invalid socket path")?;
+        // Pulse parses the socket path as part of its module arguments.
+        ensure!(
+            path.is_absolute()
+                && address.len() < 108
+                && address
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b)),
+            "Invalid audio socket path"
         );
-    }
-    let module_id = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u32>()
-        .context("pactl load-module did not return a module id")?;
-
-    log::info!(
-        "Created PulseAudio sink: {} (module {})",
-        sink_name,
-        module_id
-    );
-    Ok(module_id)
-}
-
-/// Unload a previously-created PulseAudio module. Errors are logged but
-/// not returned — cleanup runs on stop/shutdown paths where bubbling up
-/// failures would be more disruptive than the leak it leaves behind.
-pub async fn unload_module(module_id: u32) {
-    let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-    let mut cmd = tokio::process::Command::new("pactl");
-    if !pulse_server.is_empty() {
-        cmd.env("PULSE_SERVER", &pulse_server);
-    }
-    let output = cmd
-        .args(["unload-module", &module_id.to_string()])
-        .output()
-        .await;
-    match output {
-        Ok(output) if output.status.success() => {
-            log::info!("Unloaded PulseAudio module: {}", module_id);
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let dir = PrivateDir(path);
+        let mut cmd = Command::new("pulseaudio");
+        // SAFETY: geteuid has no preconditions or arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            let (uid, gid) = pulse_account()?;
+            chown(&dir.0, Some(uid), Some(gid))?;
+            cmd.uid(uid).gid(gid);
         }
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            log::warn!(
-                "pactl unload-module {} failed (exit {}): {}",
-                module_id,
-                output.status,
-                stderr.trim()
-            );
-        }
-        Err(e) => {
-            log::warn!("pactl unload-module {} failed to execute: {}", module_id, e);
-        }
-    }
-}
-
-/// Unload orphaned Lightrays null-sink modules.
-///
-/// Enumerates loaded `module-null-sink` modules and unloads the ones whose
-/// `sink_name` starts with [`SINK_PREFIX`] and is *not* in `active`. On a
-/// fresh start `active` is empty, so every sink left behind by a crashed
-/// previous process is reaped. Best-effort: pactl failures (no PulseAudio,
-/// audio disabled) are logged and swallowed. Returns the number unloaded.
-pub async fn reconcile_orphans(active: &HashSet<String>) -> usize {
-    let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-    let mut cmd = tokio::process::Command::new("pactl");
-    if !pulse_server.is_empty() {
-        cmd.env("PULSE_SERVER", &pulse_server);
-    }
-    let output = match cmd.args(["list", "short", "modules"]).output().await {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            log::warn!(
-                "Orphan sweep: pactl list short modules failed (exit {}): {}",
-                o.status,
-                String::from_utf8_lossy(&o.stderr).trim()
-            );
-            return 0;
-        }
-        Err(e) => {
-            log::warn!("Orphan sweep: pactl list short modules failed to execute: {e}");
-            return 0;
-        }
-    };
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut unloaded = 0;
-    for line in text.lines() {
-        // Format: "<module_id>\tmodule-null-sink\t<args>\t..."
-        let mut fields = line.split('\t');
-        let module_id = fields.next().unwrap_or("").trim();
-        let module_name = fields.next().unwrap_or("").trim();
-        let args = fields.next().unwrap_or("");
-        if module_name != "module-null-sink" {
-            continue;
-        }
-        let sink_name = match args
-            .split_whitespace()
-            .find_map(|tok| tok.strip_prefix("sink_name="))
-        {
-            Some(name) => name,
-            None => continue,
+        let sink = sink_name(id);
+        let output = format!("--load=module-null-sink sink_name={sink} rate=48000 channels={channels} channel_map={map}");
+        let listener = format!("--load=module-native-protocol-unix auth-anonymous=1 auth-cookie-enabled=0 socket={address}");
+        // No system bus is mounted. Pulse logs D-Bus errors on every
+        // launch even with just the null sink; keep these for diagnostics.
+        let diagnostics = if log::log_enabled!(log::Level::Debug) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
         };
-        if !sink_name.starts_with(SINK_PREFIX) || active.contains(sink_name) {
-            continue;
-        }
-        if let Ok(id) = module_id.parse::<u32>() {
-            log::warn!("Orphan sweep: unloading orphaned lightrays sink {sink_name} (module {id})");
-            unload_module(id).await;
-            unloaded += 1;
+        let mut child = cmd
+            .env_clear()
+            .env("HOME", &dir.0)
+            .env("PULSE_RUNTIME_PATH", &dir.0)
+            .env("PULSE_STATE_PATH", &dir.0)
+            .env("XDG_RUNTIME_DIR", &dir.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(diagnostics)
+            .args([
+                "-n",
+                "--daemonize=no",
+                "--use-pid-file=no",
+                "--exit-idle-time=-1",
+                "--disable-shm=yes",
+                "--disallow-module-loading=yes",
+                "--disallow-exit=yes",
+                "--fail=yes",
+                "--log-level=error",
+            ])
+            .arg(output)
+            .arg(listener)
+            .kill_on_drop(true)
+            .spawn()
+            .context("Cannot start private audio process")?;
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    anyhow::bail!("Session audio server exited: {status}");
+                }
+                if fs::symlink_metadata(&socket).is_ok_and(|s| s.file_type().is_socket()) {
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .context("Timed out waiting for the session audio server")??;
+        Ok(Self {
+            endpoint: Endpoint {
+                server: format!("unix:{address}"),
+                monitor: format!("{sink}.monitor"),
+            },
+            child: Mutex::new(child),
+            dir,
+            sink,
+        })
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.dir.0.join("native")
+    }
+
+    pub async fn stop(&self) {
+        // kill_on_drop also covers cancelled launches and early returns.
+        if let Err(e) = self.child.lock().await.kill().await {
+            log::warn!("Failed to reap private audio process: {e}");
         }
     }
-    unloaded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::sockets::{provision_session_socket_dir, session_socket_dir};
+
+    #[test]
+    fn supported_layouts_only() {
+        for n in [2, 6, 8] {
+            assert_eq!(channel_map(n).unwrap().split(',').count(), n as usize);
+        }
+        assert!(channel_map(1).is_err());
+    }
+
+    async fn pactl(server: &str, args: &[&str]) -> std::process::Output {
+        timeout(
+            Duration::from_secs(3),
+            Command::new("pactl")
+                .args(["--server", server])
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
+    async fn check_server(server: &str, expected: &Audio, other: &Audio) {
+        for (resource, name) in [
+            ("sinks", &expected.sink),
+            ("sources", &expected.endpoint.monitor),
+        ] {
+            let result = pactl(server, &["list", "short", resource]).await;
+            assert!(result.status.success());
+            let names = String::from_utf8(result.stdout).unwrap();
+            assert_eq!(names.lines().count(), 1);
+            assert!(names.contains(name));
+            assert!(!names.contains(&other.sink));
+        }
+        let modules = pactl(server, &["list", "short", "modules"]).await;
+        assert!(modules.status.success());
+        let modules = String::from_utf8(modules.stdout).unwrap();
+        assert!(!modules.contains("protocol-tcp"));
+        assert!(!pactl(server, &["set-sink-mute", &other.sink, "1"])
+            .await
+            .status
+            .success());
+        assert!(!pactl(server, &["load-module", "module-null-sink"])
+            .await
+            .status
+            .success());
+        assert!(!pactl(server, &["exit"]).await.status.success());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires pulseaudio and pactl in the isolated runner image"]
+    async fn simultaneous_session_audio() {
+        let first = "111122223333abcd";
+        let second = "444455556666abcd";
+        let root = Path::new("/tmp").join(format!("pa-{}", uuid::Uuid::new_v4().simple()));
+        fs::DirBuilder::new().mode(0o755).create(&root).unwrap();
+        let root = PrivateDir(root);
+        let base = root.0.to_str().unwrap();
+        let (a, b) =
+            tokio::try_join!(Audio::start(base, first, 2), Audio::start(base, second, 6)).unwrap();
+        let mount = |id, audio: &Audio| {
+            provision_session_socket_dir(base, id, None, Some(&audio.socket())).unwrap()
+        };
+        let guest = |id| format!("unix:{}/pulse/native", session_socket_dir(base, id));
+        let d1 = mount(first, &a);
+        let _d2 = mount(second, &b);
+        check_server(&guest(first), &a, &b).await;
+        check_server(&guest(second), &b, &a).await;
+        // A game replacing the link in its own directory cannot change
+        // the capture address used by the stream or by the broadcast.
+        drop(d1);
+        check_server(&a.endpoint.server, &a, &b).await;
+        a.stop().await;
+        assert!(!pactl(&a.endpoint.server, &["info"]).await.status.success());
+        check_server(&guest(second), &b, &a).await;
+        b.stop().await;
+    }
 }

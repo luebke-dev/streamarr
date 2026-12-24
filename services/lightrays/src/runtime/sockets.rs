@@ -1,57 +1,113 @@
-//! Isolate a session’s Wayland and audio sockets from other games.
+//! A game sees only its own Wayland and PulseAudio sockets.
 
-/// Subdirectory (under the base runtime dir) that holds each session's
-/// isolated socket directory. Kept in sync between the mount path in
-/// `start_container` and [`provision_session_socket_dir`].
+use std::fs;
+use std::io;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub(crate) fn check_session_id(id: &str) -> io::Result<()> {
+    if id.len() == 16
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other("Invalid game session ID"))
+    }
+}
+
 pub(crate) fn session_socket_dir(base: &str, session_id: &str) -> String {
     format!("{}/sessions/{session_id}", base.trim_end_matches('/'))
 }
 
-/// Provision an isolated socket directory for a session under the base
-/// runtime dir. The container mounts only this directory as its
-/// `XDG_RUNTIME_DIR`, so its own sockets stay private; the compositor's
-/// Wayland socket and the shared PulseAudio socket are hard-linked in — they
-/// live in the base because `waylanddisplaysrc`/PulseAudio write there and
-/// can't be redirected per session, and a hard link lets the isolated
-/// container still reach them (verified: connecting through a hard link to a
-/// unix socket works). `base` is Lightrays' own view of the runtime dir,
-/// which maps to the same host directory the mount uses, so links created
-/// here are visible to the mounted container.
-pub fn provision_session_socket_dir(
-    base: &str,
-    session_id: &str,
-    wayland_display: Option<&str>,
-) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let base = base.trim_end_matches('/');
-    let dir = session_socket_dir(base, session_id);
-    std::fs::create_dir_all(&dir)?;
-    // Lightrays runs as root but the session container writes its own sockets
-    // here as an unprivileged user, so the dir must be world-writable (it is
-    // per-session and isolated, so this exposes nothing to other sessions).
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777))?;
-    if let Some(wl) = wayland_display {
-        hard_link_socket(&format!("{base}/{wl}"), &format!("{dir}/{wl}"))?;
+pub(crate) struct SessionSockets(PathBuf);
+
+impl Drop for SessionSockets {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
-    let pulse_src = format!("{base}/pulse/native");
-    if std::path::Path::new(&pulse_src).exists() {
-        let pulse_dir = format!("{dir}/pulse");
-        std::fs::create_dir_all(&pulse_dir)?;
-        std::fs::set_permissions(&pulse_dir, std::fs::Permissions::from_mode(0o777))?;
-        hard_link_socket(&pulse_src, &format!("{dir}/pulse/native"))?;
+}
+
+pub(crate) fn check_display(name: &str) -> io::Result<()> {
+    if name.is_empty()
+        || name.len() > 96
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+    {
+        return Err(io::Error::other("Invalid compositor socket name"));
     }
     Ok(())
 }
 
-fn hard_link_socket(src: &str, dst: &str) -> std::io::Result<()> {
-    let _ = std::fs::remove_file(dst);
-    std::fs::hard_link(src, dst)
+pub fn provision_session_socket_dir(
+    base: &str,
+    session_id: &str,
+    wayland_display: Option<&str>,
+    audio: Option<&Path>,
+) -> io::Result<SessionSockets> {
+    check_session_id(session_id)?;
+    let parent = Path::new(base).join("sessions");
+    fs::create_dir_all(&parent)?;
+    if !parent.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("Invalid sessions directory"));
+    }
+    let dir = parent.join(session_id);
+    // Never re-use a directory or link left behind by a previous game.
+    fs::create_dir(&dir)?;
+    let guard = SessionSockets(dir);
+    if let Some(wl) = wayland_display {
+        check_display(wl)?;
+        hard_link_socket(&Path::new(base).join(wl), &guard.0.join(wl))?;
+    }
+    if let Some(socket) = audio {
+        let pulse_dir = guard.0.join("pulse");
+        fs::create_dir(&pulse_dir)?;
+        fs::set_permissions(&pulse_dir, fs::Permissions::from_mode(0o755))?;
+        hard_link_socket(socket, &pulse_dir.join("native"))?;
+    }
+    // Only this per-session directory is mounted writable. Its parent and
+    // both original listeners stay outside the game mount.
+    fs::set_permissions(&guard.0, fs::Permissions::from_mode(0o1777))?;
+    Ok(guard)
 }
 
-/// Remove a session's isolated socket directory (best-effort). The hard
-/// links are just extra names for the base sockets, so unlinking them never
-/// touches the live originals.
-pub fn cleanup_session_socket_dir(base: &str, session_id: &str) {
-    let dir = session_socket_dir(base, session_id);
-    let _ = std::fs::remove_dir_all(&dir);
+fn hard_link_socket(src: &Path, dst: &Path) -> io::Result<()> {
+    if !src.symlink_metadata()?.file_type().is_socket() {
+        return Err(io::Error::other("Expected a Unix socket"));
+    }
+    fs::hard_link(src, dst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    #[test]
+    fn only_the_requested_listeners_are_exposed() {
+        let base = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&base).unwrap();
+        let base = SessionSockets(base);
+        let path = base.0.to_str().unwrap();
+        let a = UnixListener::bind(base.0.join("private")).unwrap();
+        let _b = UnixListener::bind(base.0.join("wayland-7")).unwrap();
+        let id = "111122223333abcd";
+        let dir = provision_session_socket_dir(
+            path,
+            id,
+            Some("wayland-7"),
+            Some(&base.0.join("private")),
+        )
+        .unwrap();
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+        let _client = UnixStream::connect(dir.0.join("pulse/native")).unwrap();
+        let _server = a.accept().unwrap();
+        assert!(provision_session_socket_dir(path, id, None, None).is_err());
+        assert!(provision_session_socket_dir(path, "..", None, None).is_err());
+        drop(dir);
+        assert!(base.0.join("private").exists());
+        assert!(provision_session_socket_dir(path, id, Some("../private"), None).is_err());
+        assert!(!base.0.join("sessions").join(id).exists());
+    }
 }

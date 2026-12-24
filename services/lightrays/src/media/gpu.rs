@@ -289,7 +289,12 @@ impl Encoding {
 impl Gpu {
     // All probes use the ordinary recipes, serialized as length-prefixed
     // arguments. Codecs that cannot be encoded still get a CPU test frame.
-    fn probe(&self, compiled: &HashSet<String>) -> Work {
+    pub(super) fn select_engine(&mut self, engine: &str) -> bool {
+        self.use_vaapi = self.vendor == "Intel" && engine == "vaapi";
+        self.engine() == engine
+    }
+
+    pub(super) fn probe_arguments(&self, compiled: &HashSet<String>) -> Vec<String> {
         let mut args = vec![];
         let mut add =
             |step: &str, codec: &str, engine: &str, recipe: Result<Vec<String>, &'static str>| {
@@ -335,7 +340,7 @@ impl Gpu {
                 super::recipe::decoder_probe(self, codec),
             );
         }
-        Work::codecs(self, args)
+        args
     }
 
     async fn test_encoding(&self, work: Work, executor: &Arc<Executor>) -> Encoding {
@@ -375,12 +380,22 @@ impl Probes {
     }
 
     pub(super) fn start(card: Gpu, compiled: &HashSet<String>, executor: Arc<Executor>) -> Pending {
-        let work = card.probe(compiled);
+        let work = Work::new(
+            super::executor::Plan::Codecs {
+                compiled: compiled.clone(),
+            },
+            None,
+            Some(card.clone()),
+            None,
+        );
         // A slow driver must not make the entire host unavailable. Spawn once
         // per grant and finish checking even when the caller has disconnected.
         static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
         let task = tokio::spawn(async move {
             let Ok(_slot) = SLOTS.acquire().await else {
+                return Encoding::default();
+            };
+            let Ok(work) = work else {
                 return Encoding::default();
             };
             card.test_encoding(work, &executor).await

@@ -1,7 +1,6 @@
 //! Run one unprivileged sibling container per media workload.
-use super::{Backend, Work};
+use super::Work;
 use anyhow::{Context, Result};
-use async_trait::async_trait;
 use bollard::{
     container::{Config, CreateContainerOptions, ListContainersOptions, RemoveContainerOptions},
     errors::Error,
@@ -22,11 +21,14 @@ pub(super) struct DockerJobs {
 }
 
 impl DockerJobs {
-    pub async fn discover(docker: Docker) -> Result<(Self, String)> {
-        let info = crate::runtime::docker::inspect_self(&docker).await?;
-        let image = info.image.context("No runner image ID")?;
+    pub async fn discover(
+        docker: Docker,
+        info: &bollard::models::ContainerInspectResponse,
+        owner: String,
+    ) -> Result<Self> {
         let roots: Vec<_> = info
             .mounts
+            .clone()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|m| {
@@ -59,27 +61,6 @@ impl DockerJobs {
             roots.iter().any(|m| m.target.as_deref() == Some("/temp")),
             "Media workers require a shared /temp mount"
         );
-        let labels = info
-            .config
-            .and_then(|config| config.labels)
-            .unwrap_or_default();
-        let owner = format!(
-            "{}:{}:{}",
-            labels
-                .get("com.docker.compose.project")
-                .map(String::as_str)
-                .unwrap_or("standalone"),
-            labels
-                .get("com.docker.compose.service")
-                .map(String::as_str)
-                .unwrap_or("lightrays"),
-            std::env::var("LIGHTRAYS_INSTANCE")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .or(info.name)
-                .or(info.id)
-                .context("No runner identity")?
-        );
         let filter = ListContainersOptions::<String> {
             all: true,
             filters: HashMap::from([("label".into(), vec![format!("{OWNER}={owner}")])]),
@@ -98,9 +79,9 @@ impl DockerJobs {
             .into_iter()
             .filter_map(|item| item.id)
         {
-            jobs.remove(&id).await?;
+            jobs.remove_id(&id).await?;
         }
-        Ok((jobs, image))
+        Ok(jobs)
     }
 
     async fn ensure_image(&self, image: &str) -> Result<()> {
@@ -168,13 +149,17 @@ impl DockerJobs {
             ..Default::default()
         })
     }
-}
-
-#[async_trait]
-impl Backend for DockerJobs {
-    async fn run(&self, work: &Work, ready: Option<oneshot::Sender<()>>) -> Result<bool> {
+    pub(super) async fn run(
+        &self,
+        work: &Work,
+        ready: oneshot::Sender<()>,
+        mut cancel: oneshot::Receiver<()>,
+    ) -> Result<bool> {
         let config = self.config(work)?;
-        self.ensure_image(&work.image).await?;
+        tokio::select! {
+            result=self.ensure_image(&work.image)=>result?,
+            _=&mut cancel=>return Ok(false),
+        }
         let options = CreateContainerOptions {
             name: work.name(),
             platform: None,
@@ -184,11 +169,24 @@ impl Backend for DockerJobs {
             .create_container(Some(options), config)
             .await?
             .id;
-        self.docker.start_container::<String>(&id, None).await?;
-        if let Some(tx) = ready {
-            let _ = tx.send(());
+        // Once create has been submitted, always collect the immutable ID
+        // and clean it up, even if the caller disconnects during startup.
+        let result = async {
+            self.docker.start_container::<String>(&id, None).await?;
+            let _ = ready.send(());
+            tokio::select! {
+                result=self.wait(&id)=>result,
+                _=cancel=>Ok(false),
+                _=tokio::time::sleep(work.timeout)=>Ok(false),
+            }
         }
-        let mut wait = self.docker.wait_container::<String>(&id, None);
+        .await;
+        self.remove_id(&id).await?;
+        result
+    }
+
+    async fn wait(&self, id: &str) -> Result<bool> {
+        let mut wait = self.docker.wait_container::<String>(id, None);
         match wait.next().await.context("Missing media exit status")? {
             Ok(code) => Ok(code.status_code == 0),
             Err(Error::DockerContainerWaitError { .. }) => Ok(false),
@@ -196,7 +194,21 @@ impl Backend for DockerJobs {
         }
     }
 
-    async fn remove(&self, name: &str) -> Result<()> {
+    pub(super) async fn remove(&self, name: &str) -> Result<()> {
+        anyhow::ensure!(
+            name.strip_prefix("streamarr-media-")
+                .is_some_and(super::files::cache_id),
+            "Invalid media job name"
+        );
+        if let Some(id) =
+            crate::runtime::docker::owned_id(&self.docker, name, OWNER, &self.owner).await?
+        {
+            self.remove_id(&id).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_id(&self, name: &str) -> Result<()> {
         let options = RemoveContainerOptions {
             force: true,
             v: true,

@@ -90,7 +90,7 @@ pub(super) async fn handle_launch(
         return forbidden("Runner limits require a trusted launch").into_response();
     }
 
-    // S-C1: a `docker_image` runs inside a privileged container, so it is a
+    // S-C1: a `docker_image` runs inside a game container, so it is a
     // trusted capability and must additionally pass the registry allowlist.
     // The `lightrays:image` scope marks a caller that has already vetted the
     // image server-side — the streamarr backend mints it for every launch because
@@ -110,7 +110,7 @@ pub(super) async fn handle_launch(
         }
     }
 
-    // S-C1: app_mounts bind a host directory into the same privileged
+    // S-C1: app_mounts bind a host directory into the same managed
     // container, so — exactly like docker_image — they are a trusted,
     // admin-gated capability. A caller holding only a session's `lightrays:ws`
     // ticket (e.g. a compromised session container) must never be able to
@@ -232,8 +232,7 @@ pub(super) async fn handle_launch(
 
     let mut wayland_display = None;
     let mut container_name = None;
-    let mut audio_sink = None;
-    let mut pulse_module_id = None;
+    let mut sockets = None;
 
     stream.configure_media(launch.packet_size, launch.audio_channels);
     // Start compositor if needed
@@ -278,24 +277,30 @@ pub(super) async fn handle_launch(
         }
     }
 
-    // Create PulseAudio sink if needed
-    if launch.start_audio {
-        let sink_name = format!("{}{}", pulse::SINK_PREFIX, session_id);
-        let timer = metrics::LAUNCH_STAGE_DURATION_SECONDS
+    // A missing private server must never fall back to another session
+    // or to the host's default PulseAudio server.
+    let audio = if launch.start_audio {
+        let _timer = metrics::LAUNCH_STAGE_DURATION_SECONDS
             .with_label_values(&["pulse"])
             .start_timer();
-        match pulse::create_sink(&sink_name, launch.audio_channels).await {
-            Ok(module_id) => {
-                timer.observe_duration();
-                pulse_module_id = Some(module_id);
-                audio_sink = Some(sink_name);
-            }
-            Err(e) => {
-                timer.observe_duration();
-                log::warn!("Failed to create PulseAudio sink: {}", e);
+        match pulse::Audio::start(&xdg_runtime, &session_id, launch.audio_channels).await {
+            Ok(audio) => Some(audio),
+            Err(error) => {
+                log::error!("Private session audio failed: {error:#}");
+                metrics::LAUNCH_ERRORS_TOTAL
+                    .with_label_values(&["pulse"])
+                    .inc();
+                stream.stop();
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"Session audio unavailable"})),
+                )
+                    .into_response();
             }
         }
-    }
+    } else {
+        None
+    };
 
     // Start the session workload if the runtime profile requires one.
     if let Some(container_config) = container_config {
@@ -303,9 +308,6 @@ pub(super) async fn handle_launch(
             Some(r) => r.clone(),
             None => {
                 stream.stop();
-                if let Some(module_id) = pulse_module_id {
-                    pulse::unload_module(module_id).await;
-                }
                 return (
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({"error": "Container runtime not available"})),
@@ -314,18 +316,23 @@ pub(super) async fn handle_launch(
             }
         };
 
-        // Isolate this session's socket directory before the container mounts
-        // it, hard-linking the shared compositor/pulse sockets in. Best-effort:
-        // on failure the container still starts (Docker creates the mount
-        // source), the game just won't find the Wayland/pulse sockets — logged
-        // so it isn't silent.
-        if let Err(e) = crate::runtime::sockets::provision_session_socket_dir(
+        sockets = match crate::runtime::sockets::provision_session_socket_dir(
             &xdg_runtime,
             &session_id,
             wayland_display.as_deref(),
+            audio.as_ref().map(pulse::Audio::socket).as_deref(),
         ) {
-            log::warn!("Failed to provision session socket dir for {session_id}: {e}");
-        }
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                log::error!("Session socket setup failed: {error}");
+                stream.stop();
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"error":"Session sockets unavailable"})),
+                )
+                    .into_response();
+            }
+        };
 
         let mut pad_devices = Vec::new();
         if std::env::var("LIGHTRAYS_VIRTUAL_PAD").as_deref() == Ok("1")
@@ -358,14 +365,16 @@ pub(super) async fn handle_launch(
             height: launch.height,
             fps: launch.fps,
             wayland_display: wayland_display.clone(),
-            xdg_runtime_dir: xdg_runtime.clone(),
-            audio_sink: audio_sink.clone(),
+            audio_sink: audio.as_ref().map(|a| a.sink.clone()),
         };
 
         let timer = metrics::LAUNCH_STAGE_DURATION_SECONDS
             .with_label_values(&["container"])
             .start_timer();
-        match runtime.start(&container_config, &container_session).await {
+        match runtime
+            .start(&container_config, &container_session, &req)
+            .await
+        {
             Ok(name) => {
                 timer.observe_duration();
                 metrics::CONTAINERS_STARTED_TOTAL.inc();
@@ -400,9 +409,6 @@ pub(super) async fn handle_launch(
                     .with_label_values(&["container"])
                     .inc();
                 stream.stop();
-                if let Some(module_id) = pulse_module_id {
-                    pulse::unload_module(module_id).await;
-                }
                 if e.is::<crate::runtime::local_apps::ProfileBusy>() {
                     return profile_busy().into_response();
                 }
@@ -434,8 +440,8 @@ pub(super) async fn handle_launch(
         app_id: launch.app_id.clone(),
         container_name: container_name.clone(),
         bitrate_kbps: launch.bitrate_kbps,
-        audio_sink,
-        pulse_module_id,
+        audio,
+        sockets: Mutex::new(sockets),
         container_dead_rx,
         last_activity_at: Mutex::new(Instant::now()),
         peers: Default::default(),

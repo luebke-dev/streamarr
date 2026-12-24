@@ -8,10 +8,8 @@ use super::workload::{
     build_container_env, sanitize_title, session_limits, ContainerConfig, ContainerSession,
     ContainerStats,
 };
-use super::Runtime;
 
 use anyhow::{Context, Result};
-use async_trait::async_trait;
 use bollard::container::{
     Config, CreateContainerOptions, ListContainersOptions, LogsOptions, RemoveContainerOptions,
     StatsOptions, StopContainerOptions,
@@ -76,10 +74,10 @@ pub(crate) async fn ensure_image(docker: &Docker, image: &str, allow_pull: bool)
     Ok(())
 }
 
-/// Reserved name prefix for every container Lightrays spawns
-/// (`lightrays-<session_id>`). The reconciliation sweep only ever touches
-/// containers whose name starts with this prefix, so co-located foreign
-/// containers are never affected.
+/// Names help administrators identify jobs. Ownership is verified by
+/// instance label and immutable container ID, never by prefix alone.
+const GAME_OWNER: &str = "io.streamarr.lightrays.game-owner";
+
 fn instance_prefix(instance: &str) -> anyhow::Result<String> {
     if instance.is_empty() {
         return Ok("lightrays-".into());
@@ -123,6 +121,7 @@ fn separate_instance_namespaces() {
 #[derive(Clone)]
 pub struct DockerRunner {
     docker: Docker,
+    owner: String,
 }
 
 /// In host network mode Docker may set HOSTNAME to the physical host.
@@ -156,9 +155,87 @@ pub(crate) async fn inspect_self(
     Ok(docker.inspect_container(id, None).await?)
 }
 
+pub(crate) fn owner(info: &bollard::models::ContainerInspectResponse) -> Result<String> {
+    let label = |key: &str| {
+        info.config
+            .as_ref()?
+            .labels
+            .as_ref()?
+            .get(key)
+            .map(String::as_str)
+    };
+    let instance = std::env::var("LIGHTRAYS_INSTANCE")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let identity = instance
+        .as_deref()
+        .or(info.name.as_deref())
+        .or(info.id.as_deref())
+        .context("No runner identity")?;
+    Ok(format!(
+        "{}:{}:{identity}",
+        label("com.docker.compose.project").unwrap_or("standalone"),
+        label("com.docker.compose.service").unwrap_or("lightrays-runtime")
+    ))
+}
+
+/// Never target an unowned container, even after a name has been reused.
+/// Resolve once, then use the immutable ID for every operation.
+pub(crate) async fn owned_id(
+    docker: &Docker,
+    name: &str,
+    label: &str,
+    owner: &str,
+) -> Result<Option<String>> {
+    let info = match docker.inspect_container(name, None).await {
+        Ok(info) => info,
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!(
+        belongs(&info, name, label, owner),
+        "Workload is not owned by this runtime"
+    );
+    Ok(Some(info.id.context("Missing workload ID")?))
+}
+
+fn belongs(
+    info: &bollard::models::ContainerInspectResponse,
+    name: &str,
+    label: &str,
+    owner: &str,
+) -> bool {
+    info.name.as_deref().and_then(|n| n.strip_prefix('/')) == Some(name)
+        && info
+            .config
+            .as_ref()
+            .and_then(|c| c.labels.as_ref())
+            .and_then(|labels| labels.get(label))
+            .is_some_and(|value| value == owner)
+}
+
+pub(super) fn validate_directory(path: &str) -> Result<()> {
+    let path = std::path::Path::new(path);
+    anyhow::ensure!(
+        path.is_absolute() && path.canonicalize()? == path && path.is_dir(),
+        "Untrusted workload directory"
+    );
+    Ok(())
+}
+
 impl DockerRunner {
-    pub(super) fn new(docker: Docker) -> Self {
-        Self { docker }
+    pub(super) fn new(docker: Docker, owner: String) -> Self {
+        Self { docker, owner }
+    }
+
+    pub(super) async fn owned(&self, name: &str) -> Result<Option<String>> {
+        let session = name
+            .strip_prefix(container_prefix())
+            .context("Invalid game name")?;
+        super::sockets::check_session_id(session)?;
+        owned_id(&self.docker, name, GAME_OWNER, &self.owner).await
     }
 
     pub(crate) fn connect() -> Result<Docker> {
@@ -175,10 +252,11 @@ impl DockerRunner {
     }
 
     /// Start an application container with Wayland, PulseAudio, and GPU passthrough.
-    pub async fn start_container(
+    pub(super) async fn start_container(
         &self,
         app: &ContainerConfig,
         session: &ContainerSession,
+        policy: &super::control::game::Policy,
     ) -> Result<String> {
         let container_name = format!("{}{}", container_prefix(), session.session_id);
 
@@ -188,17 +266,10 @@ impl DockerRunner {
             app.image
         );
 
-        // Resolve host/container paths. Each session gets its own
-        // subdirectory under the base runtime dir so the container's own
-        // sockets (sway-ipc, gamescope-*) stay private and can't be reaped by
-        // or collide with other sessions. `provision_session_socket_dir`
-        // hard-links the shared compositor/pulse sockets into it beforehand.
-        let host_xdg_base = std::env::var("LIGHTRAYS_HOST_XDG_RUNTIME_DIR")
-            .unwrap_or_else(|_| session.xdg_runtime_dir.clone());
-        let host_xdg = session_socket_dir(&host_xdg_base, &session.session_id);
-        let host_state_dir = std::env::var("LIGHTRAYS_HOST_STATE_DIR").unwrap_or_else(|_| {
-            std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/etc/lightrays".to_string())
-        });
+        ensure_image(&self.docker, &app.image, true).await?;
+        // Both socket links were created by the coordinator before this call.
+        let host_xdg = session_socket_dir(&policy.sockets, &session.session_id);
+        let host_state_dir = policy.state.as_str();
         let container_xdg = "/tmp/sockets";
 
         // Per-app state key — caller-supplied `app_id` takes precedence so
@@ -224,22 +295,18 @@ impl DockerRunner {
         let mut host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
 
         let local_state_dir =
-            std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/etc/lightrays".to_string());
+            std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/state/lightrays".to_string());
         let local_app_state = format!("{}/apps_state/{}/{}", local_state_dir, owner_key, app_key);
-        tokio::fs::create_dir_all(&local_app_state).await?;
-        tokio::fs::create_dir_all(&session.xdg_runtime_dir).await?;
-
-        // Clean stale X11 sockets from previous sessions to prevent
-        // "X server already running on display :0" errors
-        let x11_dir = format!("{}/.X11-unix", session.xdg_runtime_dir);
-        if tokio::fs::metadata(&x11_dir).await.is_ok() {
-            let _ = tokio::fs::remove_dir_all(&x11_dir).await;
-            log::info!("Cleaned stale X11 socket directory: {}", x11_dir);
+        let mut current = std::path::PathBuf::from(&local_state_dir);
+        for part in ["apps_state", &owner_key, &app_key] {
+            current.push(part);
+            match tokio::fs::create_dir(&current).await {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+            anyhow::ensure!(current.symlink_metadata()?.is_dir(), "Unsafe game home");
         }
-        for i in 0..10 {
-            let lock = format!("{}/.X{}-lock", session.xdg_runtime_dir, i);
-            let _ = tokio::fs::remove_file(&lock).await;
-        }
+        validate_directory(&local_app_state)?;
 
         let local = crate::runtime::local_apps::resolve(app)?;
         if let Some(profile) = &local {
@@ -248,26 +315,24 @@ impl DockerRunner {
         let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
         let env = build_container_env(app, session, container_xdg);
         let mut binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, extra);
-        if let Some(source) = super::inventory::prepare(app, &host_state_dir, false).await? {
+        if let Some(source) = super::inventory::prepare(app, host_state_dir, false).await? {
             binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
         }
-        let mut mappings = app.devices.clone();
+
         if !session.pad_devices.is_empty() {
             binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
-            mappings.extend(session.pad_devices.iter().map(|p| format!("{p}:{p}:rw")));
         }
-        let devices = build_device_mappings(&mappings, app.gpu.as_ref());
+        let devices = build_device_mappings(&session.pad_devices, app.gpu.as_ref());
         log::debug!("Container '{}' binds: {:?}", container_name, binds);
         log::debug!(
             "Container '{}' devices: {} entries",
             container_name,
             devices.len()
         );
-        ensure_image(&self.docker, &app.image, true).await?;
 
         // Serialize the check and start for private writable profiles.
         static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let mut labels = HashMap::new();
+        let mut labels = HashMap::from([(GAME_OWNER.into(), self.owner.clone())]);
         let _guard = if let Some(profile) = &local {
             let guard = START.lock().await;
             let key = "streamarr.private-group";
@@ -290,23 +355,8 @@ impl DockerRunner {
             None
         };
 
-        // Remove stale container in the reserved lightrays namespace only.
-        if let Err(e) = self
-            .docker
-            .remove_container(
-                &container_name,
-                Some(RemoveContainerOptions {
-                    force: true,
-                    ..Default::default()
-                }),
-            )
-            .await
-        {
-            log::debug!(
-                "Stale reserved container removal (expected if not present): {}",
-                e
-            );
-        }
+        // Docker rejects duplicate names. A conflicting workload must never
+        // be removed or replaced just because it has the proposed name.
 
         // Per-session resource limits (S-H4). All opt-in via env; unset
         // leaves the field at Docker's default (unlimited).
@@ -352,7 +402,10 @@ impl DockerRunner {
             ..Default::default()
         };
 
-        self.docker
+        policy.check_resources(app, session)?;
+        validate_directory(&local_app_state)?;
+        let created = self
+            .docker
             .create_container(
                 Some(CreateContainerOptions {
                     name: container_name.as_str(),
@@ -367,10 +420,14 @@ impl DockerRunner {
             })
             .context("Failed to create container")?;
 
-        self.docker
-            .start_container::<String>(&container_name, None)
+        if let Err(e) = self
+            .docker
+            .start_container::<String>(&created.id, None)
             .await
-            .context("Failed to start container")?;
+        {
+            let _ = self.stop_container(&created.id).await;
+            return Err(e).context("Failed to start container");
+        }
 
         log::info!("Container started: {}", container_name);
 
@@ -460,7 +517,15 @@ impl DockerRunner {
             )
             .await
         {
-            log::warn!("Failed to remove container {}: {}", container_name, e);
+            if !matches!(
+                e,
+                bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404,
+                    ..
+                }
+            ) {
+                return Err(e).context("Failed to remove game container");
+            }
         }
         log::info!("Container stopped: {}", container_name);
         Ok(())
@@ -523,22 +588,8 @@ impl DockerRunner {
 
     /// Stop and remove orphaned Lightrays containers.
     ///
-    /// Lists every container (running or stopped) whose name matches the
-    /// reserved [`CONTAINER_PREFIX`] and removes the ones that are *not* in
-    /// `active`. `active` is the set of container names owned by live
-    /// in-memory sessions. On a fresh start this set is empty, so every
-    /// `lightrays-*` container left behind by a crashed previous process is
-    /// reaped.
-    ///
-    /// `min_age_secs` protects against racing a concurrent launch: when
-    /// greater than zero, containers created more recently than that are
-    /// left alone (a container is created a fraction of a second before it
-    /// is registered in the session map). Pass `0` at startup, where no
-    /// launches can be in flight yet.
-    ///
-    /// Best-effort: a failure to list or remove is logged and swallowed so
-    /// the caller (startup path or reaper) never aborts. Returns the number
-    /// of orphaned containers removed.
+    /// Only labelled games of this broker can be reclaimed, including
+    /// after a simultaneous stop or a name conflict on a shared daemon.
     pub async fn sweep_orphan_containers(
         &self,
         active: &HashSet<String>,
@@ -546,6 +597,10 @@ impl DockerRunner {
     ) -> usize {
         let options = ListContainersOptions::<String> {
             all: true,
+            filters: HashMap::from([(
+                "label".into(),
+                vec![format!("{GAME_OWNER}={}", self.owner)],
+            )]),
             ..Default::default()
         };
         let containers = match self.docker.list_containers(Some(options)).await {
@@ -579,7 +634,10 @@ impl DockerRunner {
                 None => continue,
             };
 
-            if active.contains(&name) {
+            let Some(id) = c.id else { continue };
+            if c.labels.as_ref().and_then(|l| l.get(GAME_OWNER)) != Some(&self.owner)
+                || active.contains(&name)
+            {
                 continue;
             }
 
@@ -596,25 +654,21 @@ impl DockerRunner {
             }
 
             log::warn!("Orphan sweep: removing orphaned lightrays container {name}");
-            let _ = self.stop_container(&name).await;
-            removed += 1;
+            if self.stop_container(&id).await.is_ok() {
+                removed += 1;
+            }
         }
         removed
     }
 }
 
-#[async_trait]
-impl Runtime for DockerRunner {
-    async fn ping(&self) -> Result<()> {
+impl DockerRunner {
+    pub(super) async fn ping(&self) -> Result<()> {
         self.docker.ping().await.context("Docker ping failed")?;
         Ok(())
     }
 
-    async fn start(&self, config: &ContainerConfig, session: &ContainerSession) -> Result<String> {
-        self.start_container(config, session).await
-    }
-
-    async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
+    pub(super) async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
         let session = self.docker.inspect_container(name, None).await?;
         let endpoints = session
             .network_settings
@@ -623,60 +677,24 @@ impl Runtime for DockerRunner {
         super::game_network::address(endpoints.values().filter_map(|e| e.ip_address.as_deref()))
     }
 
-    async fn wait_for_exit(&self, name: &str) -> i64 {
-        DockerRunner::wait_for_exit(self, name).await
-    }
-
-    async fn dump_logs(&self, name: &str, tail_lines: usize) {
-        self.dump_container_logs(name, tail_lines).await;
-    }
-
-    async fn stop(&self, name: &str) -> Result<()> {
-        self.stop_container(name).await
-    }
-
-    async fn stop_game(&self, name: &str, owner: &str, app: Option<&str>) -> Result<()> {
-        self.stop(name).await?;
-        let (Some(config), Some(app)) = (std::env::var_os("LIGHTRAYS_SAVE_CONFIG"), app) else {
-            return Ok(());
-        };
-        if config.is_empty() || owner.is_empty() || app.is_empty() {
-            return Ok(());
-        }
-        // stop_container is best effort. Never snapshot a still-running container.
-        match self.docker.inspect_container(name, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError {
-                status_code: 404, ..
-            }) => {}
-            Ok(_) => anyhow::bail!("workload still present, save backup skipped"),
-            Err(e) => return Err(e.into()),
-        }
-        let mut command = tokio::process::Command::new("/usr/bin/python3");
-        command
-            .args(["-I", "/usr/local/lib/lightrays_saves.py", "backup"])
-            .arg(config)
-            .args(["--", owner, app])
-            .kill_on_drop(true);
-        match tokio::time::timeout(std::time::Duration::from_secs(60), command.status()).await {
-            Ok(Ok(status)) if status.success() => {}
-            result => log::error!("Game save backup failed for {}: {:?}", name, result),
-        }
-        Ok(())
-    }
-
-    async fn stats(&self, name: &str) -> Result<ContainerStats> {
-        self.get_container_stats(name).await
-    }
-
-    async fn exec(&self, name: &str, cmd: Vec<String>, env: Vec<String>) -> Result<()> {
+    /// The client specifies dimensions only. No shell text, environment
+    /// or command vector crosses the control socket.
+    pub(super) async fn resize(&self, name: &str, width: u32, height: u32) -> Result<()> {
+        super::launch::check_size(width, height)
+            .map_err(|_| anyhow::anyhow!("Invalid output size"))?;
+        let script = format!(
+            "for s in /tmp/sockets/sway.socket /tmp/sockets/sway-ipc.*.sock; do \
+               SWAYSOCK=\"$s\" swaymsg -t get_version >/dev/null 2>&1 && \
+               exec env SWAYSOCK=\"$s\" swaymsg output '*' resolution {width}x{height}; \
+             done; exit 1"
+        );
         use bollard::exec::{CreateExecOptions, StartExecResults};
         let exec = self
             .docker
             .create_exec(
                 name,
                 CreateExecOptions {
-                    cmd: Some(cmd),
-                    env: if env.is_empty() { None } else { Some(env) },
+                    cmd: Some(vec!["sh".to_owned(), "-c".to_owned(), script]),
                     attach_stdout: Some(true),
                     attach_stderr: Some(true),
                     ..Default::default()
@@ -695,10 +713,6 @@ impl Runtime for DockerRunner {
             while output.next().await.is_some() {}
         }
         Ok(())
-    }
-
-    async fn reconcile_orphans(&self, active: &HashSet<String>, min_age_secs: i64) -> usize {
-        self.sweep_orphan_containers(active, min_age_secs).await
     }
 }
 
@@ -745,10 +759,7 @@ fn build_device_mappings(
     user_devices: &[String],
     gpu: Option<&crate::media::gpu::Gpu>,
 ) -> Vec<DeviceMapping> {
-    let mut devices: Vec<_> = user_devices
-        .iter()
-        .filter_map(|s| parse_device_mapping(s))
-        .collect();
+    let mut devices: Vec<_> = user_devices.iter().cloned().map(device_mapping).collect();
     let Some(node) = gpu.and_then(|g| g.render.as_deref()) else {
         return devices;
     };
@@ -778,18 +789,20 @@ fn build_device_mappings(
             }
         }
     }
-    for path in paths {
-        devices.push(DeviceMapping {
-            path_on_host: Some(path.clone()),
-            path_in_container: Some(path),
-            cgroup_permissions: Some("rw".into()),
-        });
-    }
+    devices.extend(paths.into_iter().map(device_mapping));
     devices
 }
 
+fn device_mapping(path: String) -> DeviceMapping {
+    DeviceMapping {
+        path_on_host: Some(path.clone()),
+        path_in_container: Some(path),
+        cgroup_permissions: Some("rw".into()),
+    }
+}
+
 /// The image may set up its own user and persistent home. Session input
-/// devices are mapped individually by the coordinator. Keep the engine's
+/// devices are mapped individually by the runtime. Keep the engine's
 /// default seccomp and AppArmor profiles and a private shared-memory area.
 fn game_sandbox(request: Option<DeviceRequest>, engine: Option<&SystemInfo>) -> HostConfig {
     let nvidia = request.as_ref().and_then(|gpu| gpu.driver.as_deref()) == Some("nvidia");
@@ -808,22 +821,37 @@ fn game_sandbox(request: Option<DeviceRequest>, engine: Option<&SystemInfo>) -> 
     }
 }
 
-fn parse_device_mapping(s: &str) -> Option<DeviceMapping> {
-    let parts: Vec<&str> = s.split(':').collect();
-    if parts.len() >= 2 {
-        Some(DeviceMapping {
-            path_on_host: Some(parts[0].to_string()),
-            path_in_container: Some(parts[1].to_string()),
-            cgroup_permissions: Some(parts.get(2).unwrap_or(&"rwm").to_string()),
-        })
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_identity_and_workload_type_must_match() {
+        let mut info = bollard::models::ContainerInspectResponse {
+            name: Some("/fixture".into()),
+            ..Default::default()
+        };
+        info.config.get_or_insert_default().labels = Some(HashMap::from([(
+            GAME_OWNER.into(),
+            "project:runtime:a".into(),
+        )]));
+        assert!(belongs(&info, "fixture", GAME_OWNER, "project:runtime:a"));
+        assert!(!belongs(&info, "fixture", GAME_OWNER, "project:runtime:b"));
+        assert!(!belongs(
+            &info,
+            "fixture",
+            "io.streamarr.lightrays.media-owner",
+            "project:runtime:a"
+        ));
+        assert!(!belongs(
+            &info,
+            "different",
+            GAME_OWNER,
+            "project:runtime:a"
+        ));
+        info.config = None;
+        assert!(!belongs(&info, "fixture", GAME_OWNER, "project:runtime:a"));
+    }
 
     #[test]
     fn pull_one_tag_or_the_pinned_digest_including_registry_ports() {

@@ -9,7 +9,6 @@ pub struct ContainerConfig {
     pub title: String,
     pub image: String,
     pub env: Vec<String>,
-    pub devices: Vec<String>,
     pub mounts: Vec<String>,
     /// Optional stable identifier used to derive per-app persistent state
     /// (`apps_state/<owner>/<app_id>`). Falls back to `sanitize_title(title)`
@@ -37,12 +36,11 @@ pub struct ContainerSession {
     pub height: u32,
     pub fps: u32,
     pub wayland_display: Option<String>,
-    pub xdg_runtime_dir: String,
     pub audio_sink: Option<String>,
 }
 
 /// Snapshot of container resource usage.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ContainerStats {
     /// CPU usage as a percentage (e.g. 25.3 means 25.3% of all cores).
     pub cpu_percent: f64,
@@ -85,15 +83,18 @@ pub(crate) fn build_container_env(
     } else {
         environment.insert("NVIDIA_VISIBLE_DEVICES".into(), "void".into());
     }
+    let mut devices = Vec::new();
     if let Some(render) = app.gpu.as_ref().and_then(|g| g.render.as_deref()) {
-        environment.insert(
-            "GOW_REQUIRED_DEVICES".into(),
-            format!("{render} /dev/nvidia*"),
-        );
+        devices.push(render);
     } else {
-        environment.insert("GOW_REQUIRED_DEVICES".into(), String::new());
         environment.insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
     }
+    if app.gpu.as_ref().is_some_and(|g| g.nvidia_id().is_some()) {
+        // Only nodes for the UUID granted above exist inside the game.
+        devices.push("/dev/nvidia*");
+    }
+    devices.extend(session.pad_devices.iter().map(String::as_str));
+    environment.insert("GOW_REQUIRED_DEVICES".into(), devices.join(" "));
     environment.insert("XDG_RUNTIME_DIR".into(), container_xdg.into());
     environment.insert("PUID".into(), "1000".into());
     environment.insert("PGID".into(), "1000".into());
@@ -118,16 +119,13 @@ pub(crate) fn build_container_env(
         .entry("VNC_PORT".into())
         .or_insert_with(|| "5900".into());
 
-    if let Some(ref audio_sink) = session.audio_sink {
-        environment.insert("PULSE_SINK".into(), audio_sink.clone());
-        environment.insert("PULSE_SOURCE".into(), format!("{}.monitor", audio_sink));
-        let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-        if !pulse_server.is_empty() {
-            environment.insert(
-                "PULSE_SERVER".into(),
-                format!("unix:{}/pulse/native", container_xdg),
-            );
-        }
+    environment.insert(
+        "PULSE_SERVER".into(),
+        format!("unix:{container_xdg}/pulse/native"),
+    );
+    if let Some(ref sink) = session.audio_sink {
+        environment.insert("PULSE_SINK".into(), sink.clone());
+        environment.insert("PULSE_SOURCE".into(), format!("{sink}.monitor"));
     }
 
     environment

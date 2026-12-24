@@ -26,6 +26,15 @@ pub struct Pad {
     effects: [Option<(u16, u16, u16)>; 16],
     active: Option<usize>,
 }
+
+// Linux exposes this name in sysfs. Keep the Xbox USB ids for SDL mappings,
+// but let the runtime distinguish sessions without sharing a raw session id.
+pub(crate) fn pad_name(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let tag = format!("{:x}", Sha256::digest(format!("pad/{id}")));
+    format!("Microsoft X-Box 360 pad [Streamarr {}]", &tag[..16])
+}
+
 impl Pad {
     pub fn create(dir: &Path) -> anyhow::Result<(Self, Vec<String>)> {
         let mut keys = AttributeSet::<K>::new();
@@ -33,8 +42,14 @@ impl Pad {
             keys.insert(k);
         }
         keys.insert(K::BTN_MODE);
+        let id = dir
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(|| anyhow::anyhow!("Missing input session"))?;
+        crate::runtime::sockets::check_session_id(id)?;
+        let marker = pad_name(id);
         let mut builder = VirtualDevice::builder()?
-            .name("Microsoft X-Box 360 pad")
+            .name(&marker)
             .input_id(InputId::new(BusType::BUS_USB, 0x045e, 0x028e, 0x0114))
             .with_keys(&keys)?
             .with_ff(&AttributeSet::from_iter([evdev::FFEffectCode::FF_RUMBLE]))?
@@ -65,13 +80,10 @@ impl Pad {
                 }
                 let path = format!("/dev/input/{name}");
                 let key = format!("c{}", fs::read_to_string(entry.path().join("dev"))?.trim());
-                if Path::new(&path).exists()
-                    && fs::copy(format!("/run/udev/data/{key}"), data.join(&key)).is_ok()
-                {
-                    // Docker copies node ownership. Match the GOW runtime group (PGID).
-                    std::os::unix::fs::chown(&path, None, Some(1000))?;
-                    nodes.push(path);
-                }
+                // Only describe the virtual pad we just created. No physical
+                // input nodes or host udev database are mounted here.
+                fs::write(data.join(&key), b"E:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nE:ID_BUS=usb\nE:ID_VENDOR_ID=045e\nE:ID_MODEL_ID=028e\n")?;
+                nodes.push(path);
             }
             if nodes.iter().any(|n| n.contains("/event")) {
                 return Ok((
@@ -85,7 +97,7 @@ impl Pad {
                 ));
             }
         }
-        anyhow::bail!("uinput device did not appear in /dev/input or udev")
+        anyhow::bail!("No event node for the new virtual gamepad")
     }
     // Only this task reads uinput. Poll before fetch_events to avoid blocking on idle pads.
     pub fn feedback(&mut self, player: usize) -> Option<String> {

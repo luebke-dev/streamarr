@@ -94,7 +94,6 @@ mod tests {
             title: "Test".into(),
             image: "local/test".into(),
             env: vec![],
-            devices: vec![],
             mounts: vec![],
             app_id: None,
             owner_sub: owner.to_string(),

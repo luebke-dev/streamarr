@@ -2,6 +2,8 @@
 services:
   lightrays:
     environment:
+      LIGHTRAYS_API_BIND_ADDR: "127.0.0.1"
+      LIGHTRAYS_STREAMING_BIND_ADDR: "127.0.0.1"
       LIGHTRAYS_AUTH_DISABLED: "true"
       LIGHTRAYS_JWT_SECRET: ""
       LIGHTRAYS_CORS_ORIGINS: "*"

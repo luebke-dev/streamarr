@@ -14,7 +14,6 @@ pub(crate) mod state;
 use crate::config::ServerConfig;
 use crate::runtime::Connection;
 use crate::server::state::AppState;
-use crate::stream::pulse;
 
 use anyhow::Result;
 use axum::{
@@ -60,26 +59,13 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .map(|c| c.games(&config));
 
     // ── Startup reconciliation ────────────────────────────────────────
-    // Session state lives only in-memory, so after a hard crash / restart
-    // the map starts empty and every `lightrays-*` container, PulseAudio
-    // sink, and per-session resource left on the host is orphaned — the
-    // idle reaper would never see them. Sweep them before we start
-    // accepting launches. This runs while nothing can be in flight yet, so
-    // an empty active set with a zero min-age is safe. All errors are
-    // logged and swallowed so a sweep failure never blocks startup.
+    // Session state lives in memory. Audio children die with the runner;
+    // only this runtime's labelled containers can outlive it.
     let empty_active: HashSet<String> = HashSet::new();
     if let Some(runtime) = runtime.as_ref() {
         let removed = runtime.reconcile_orphans(&empty_active, 0).await;
         if removed > 0 {
             log::warn!("Startup reconciliation removed {removed} orphaned lightrays container(s)");
-        }
-    }
-    if gaming {
-        let orphan_sinks = pulse::reconcile_orphans(&empty_active).await;
-        if orphan_sinks > 0 {
-            log::warn!(
-                "Startup reconciliation unloaded {orphan_sinks} orphaned PulseAudio sink(s)"
-            );
         }
     }
 

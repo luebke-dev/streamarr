@@ -108,9 +108,9 @@ probe_gpus() {
 preflight_gpus() {
     ((${#gpu_devices[@]})) || return 0
     local image
-    # Compose may include images of dependencies such as init.
+    # Resolve one distinct image. Both Lightrays roles use the same build.
     image=$(asset docker-compose.yml | docker compose -p streamarr-preflight --env-file /dev/null \
-        -f - config --images lightrays | grep -E '/streamarr-lightrays[:@]') ||
+        -f - config --images lightrays | grep -E '/streamarr-lightrays[:@]' | sort -u) ||
         fatal "Could not resolve the Lightrays image from the installation bundle."
     [[ $image != *$'\n'* ]] || fatal "Expected one Lightrays image."
     if [[ $image != *@sha256:* ]] || ! docker image inspect "$image" >/dev/null 2>&1; then

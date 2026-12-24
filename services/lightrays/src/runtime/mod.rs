@@ -1,6 +1,7 @@
 //! One runtime connection per host. Game sessions and media jobs share
 //! the connection, but have separate lifecycle and permission requirements.
 
+pub(crate) mod control;
 pub(crate) mod docker;
 mod inventory;
 pub(crate) mod kubernetes;
@@ -19,21 +20,21 @@ use std::sync::Arc;
 mod game_network;
 
 pub(crate) enum Connection {
-    Docker(bollard::Docker),
+    Docker(control::Client),
     Kubernetes(kube::Client),
 }
 
 impl Connection {
     pub async fn open(backend: RuntimeBackend) -> Result<Self> {
         match backend {
-            RuntimeBackend::Docker => Ok(Self::Docker(docker::DockerRunner::connect()?)),
+            RuntimeBackend::Docker => Ok(Self::Docker(control::Client::connect().await?)),
             RuntimeBackend::Kubernetes => Ok(Self::Kubernetes(kube::Client::try_default().await?)),
         }
     }
 
     pub fn games(&self, config: &ServerConfig) -> Arc<dyn Runtime> {
         match self {
-            Self::Docker(client) => Arc::new(docker::DockerRunner::new(client.clone())),
+            Self::Docker(client) => Arc::new(client.clone()),
             Self::Kubernetes(client) => {
                 Arc::new(kubernetes::KubernetesRunner::new(client.clone(), config))
             }
@@ -48,7 +49,12 @@ pub trait Runtime: Send + Sync {
 
     /// Spawn a workload with the given configuration. Returns a name
     /// that subsequent calls can use to refer to it.
-    async fn start(&self, config: &ContainerConfig, session: &ContainerSession) -> Result<String>;
+    async fn start(
+        &self,
+        config: &ContainerConfig,
+        session: &ContainerSession,
+        request: &launch::LaunchRequest,
+    ) -> Result<String>;
 
     /// Block until the workload exits and return its exit code. Returns
     /// `137` (SIGKILL) when the runtime can't determine an exit code.
@@ -72,12 +78,9 @@ pub trait Runtime: Send + Sync {
     /// One-shot resource usage snapshot.
     async fn stats(&self, name: &str) -> Result<ContainerStats>;
 
-    /// Run a one-shot command inside a running workload and wait for it to
-    /// finish. Used to drive the in-container compositor at runtime (e.g.
-    /// `swaymsg output * resolution WxH` so the sway session re-lays-out
-    /// live). Defaults to unsupported for backends without an exec path.
-    async fn exec(&self, _name: &str, _cmd: Vec<String>, _env: Vec<String>) -> Result<()> {
-        anyhow::bail!("exec is not supported by this runtime backend")
+    /// Only a fixed output resize is permitted across the runtime boundary.
+    async fn resize(&self, _name: &str, _width: u32, _height: u32) -> Result<()> {
+        anyhow::bail!("resize is not supported by this runtime backend")
     }
 
     /// Remove workloads that belong to Lightrays' reserved namespace but

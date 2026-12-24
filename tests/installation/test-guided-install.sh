@@ -188,26 +188,33 @@ for mode in ('local', 'external', 'auto', 'own'):
     check('redis','/data','redis')
     check('usenet-downloader','/downloads','nzb')
     check('torrent-downloader','/downloads','bt')
-    for service in ('backend','worker','lightrays'):
-        reader = service=='lightrays'
+    for service in ('backend','worker','lightrays','lightrays-runtime'):
+        reader = service.startswith('lightrays')
+        broker = service=='lightrays-runtime'
         for target,folder in [('cache','art cache'),('temp','tmp')]:
-            check(service,'/'+target,folder)
+            check(service,'/'+target,folder,broker)
         check(service,'/library/movies','media/movies',True)
         check(service,'/library/music','My music',reader)
         check(service,'/library/shows','media/shows',reader)
         check(service,'/torrent-downloads','bt',reader)
         check(service,'/usenet-downloads','nzb',reader)
-        check(service,'/state/lightrays','lightrays',not reader)
+        if broker:
+            check(service,'/state/lightrays/apps_state','lightrays/apps_state')
+        else:
+            check(service,'/state/lightrays','lightrays',not reader)
         env = services[service]['environment']
         if reader:
-            assert env['LIGHTRAYS_HOST_STATE_DIR']==str(base/'lightrays')
+            assert 'LIGHTRAYS_HOST_STATE_DIR' not in env
             assert env['LIGHTRAYS_ALLOWED_MOUNT_PREFIXES']==str(base/'media/games')
         else:
             check(service,'/backups','backups')
             assert env['LIGHTRAYS_GAMES_LIBRARY_HOST']==str(base/'media/games')
             assert env['APP_URL']==('http://localhost:3010' if mode=='local' else 'https://media.example.org')
-    assert all(not svc.get('devices') for k,svc in services.items() if k!='lightrays')
+    assert all(not svc.get('devices') for k,svc in services.items() if not k.startswith('lightrays'))
     lr=services['lightrays']
+    engine=services['lightrays-runtime']
+    assert engine['devices']==lr['devices'] and engine['deploy']==lr['deploy']
+    assert engine['environment']['NVIDIA_DRIVER_CAPABILITIES']=='utility'
     assert lr['runtime']=='nvidia'
     assert lr['environment']['NVIDIA_DRIVER_CAPABILITIES']=='compute,video,utility,graphics'
     assert {d['source'] for d in lr['devices']}=={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}

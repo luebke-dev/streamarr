@@ -10,7 +10,10 @@ primary=$(docker compose ps -q lightrays)
 test -n "$primary"
 # Transcodes and probes must work using isolated workers even though the runner
 # itself no longer contains either media executable.
-docker exec "$primary" sh -ec 'test -S /var/run/docker.sock && ! command -v ffmpeg && ! command -v ffprobe'
+docker exec "$primary" sh -ec 'test ! -e /var/run/docker.sock && test -S /run/streamarr-runtime/control.sock && ! command -v ffmpeg && ! command -v ffprobe'
+broker=$(docker compose ps -q lightrays-runtime)
+docker exec "$broker" sh -ec 'test -S /var/run/docker.sock && test ! -e /keys && test ! -e /run/secrets/runner'
+test "$(docker inspect "$broker" --format '{{.HostConfig.NetworkMode}}')" = none
 network=$(docker inspect "$primary" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
 [[ $network =~ ^[a-zA-Z0-9._-]+$ && $network != host && $network != bridge ]]
 library=$(docker inspect "$primary" --format '{{range .Mounts}}{{if eq .Destination "/library"}}{{.Source}}{{end}}{{end}}')
@@ -29,25 +32,31 @@ services:
   lightrays:
     ports: !reset []
     restart: "no"
-    environment:
-      LIGHTRAYS_INSTANCE: interrupted
 YAML
 
 # Optional on an isolated machine. Expose one render device to the second
 # runner only, without giving either Python service access to hardware.
 if [[ -n ${TEST_RUNNER_DRM:-} ]]; then
   [[ $TEST_RUNNER_DRM =~ ^/dev/dri/renderD[0-9]+$ && -c $TEST_RUNNER_DRM ]]
-  printf '    devices:\n      - "%s:%s:rw"\n' "$TEST_RUNNER_DRM" "$TEST_RUNNER_DRM" >> "$scratch/net.yaml"
+  printf '    devices: &test-device\n      - "%s:%s:rw"\n' "$TEST_RUNNER_DRM" "$TEST_RUNNER_DRM" >> "$scratch/net.yaml"
 fi
+
+cat >>"$scratch/net.yaml" <<'YAML'
+  lightrays-runtime:
+    restart: "no"
+    environment:
+      LIGHTRAYS_INSTANCE: interrupted
+YAML
+if [[ -n ${TEST_RUNNER_DRM:-} ]]; then printf '    devices: *test-device\n' >> "$scratch/net.yaml"; fi
 
 secondary() {
   DATA_DIR="${library%/library}" docker compose --project-name "$project" \
     -f "$scratch/runner.yaml" -f "$scratch/net.yaml" "$@"
 }
-owner="label=io.streamarr.lightrays.media-owner=$project:lightrays:interrupted"
+owner="label=io.streamarr.lightrays.media-owner=$project:lightrays-runtime:interrupted"
 cleanup() {
-  secondary down >/dev/null 2>&1 || true
-  # A killed coordinator cannot remove its stopped sibling.
+  secondary down --volumes >/dev/null 2>&1 || true
+  # A failed test may have interrupted cleanup of a labelled fixture job.
   docker ps -aq --filter "$owner" | xargs -r docker rm -fv >/dev/null || true
   rm -r -- "$scratch"
 }
@@ -71,5 +80,5 @@ for _ in {1..50}; do
   sleep 0.1
 done
 test -z "$(docker ps -q --filter "$owner")" || { echo "Encoder survived its coordinator"; exit 1; }
-secondary down
+secondary down --volumes
 check 1

@@ -1,6 +1,10 @@
 //! Server-defined jobs run under the configured container engine. The
 //! coordinator never executes a media tool, including for capability checks.
+mod bridge;
 mod docker;
+mod plan;
+pub(crate) use bridge::{JobRequest, MediaHost};
+pub(super) use plan::Plan;
 mod kubernetes;
 mod result;
 
@@ -55,67 +59,39 @@ pub(super) struct Work {
     id: String,
     witness: String,
     image: String,
+    plan: Plan,
     command: Vec<String>,
     source: Option<Source>,
     gpu: Option<Gpu>,
-    sprites: bool,
     capture: Capture,
     timeout: Duration,
 }
 
 impl Work {
-    fn new(tool: &str, args: Vec<String>, capture: Capture, limit: u64) -> Self {
-        let mut command = vec![tool.into()];
-        command.extend(args);
-        Self {
-            witness: String::new(),
-            id: Uuid::new_v4().simple().to_string(),
-            image: DEFAULT_IMAGE.into(),
-            command,
-            source: None,
-            gpu: None,
-            sprites: false,
-            capture,
-            timeout: Duration::from_secs(limit),
-        }
-    }
-
-    pub fn analysis(
-        tool: &'static str,
-        args: Vec<String>,
-        source: Source,
-        capture: Capture,
-        limit: u64,
-    ) -> Self {
-        let mut work = Self::new(tool, args, capture, limit);
-        work.source = Some(source);
-        work
-    }
-
-    pub fn codecs(gpu: &Gpu, args: Vec<String>) -> Self {
-        let mut work = Self::new("codecs", args, Capture::Stdout, 75);
-        work.gpu = Some(gpu.clone());
-        work
-    }
-
-    pub fn video(
-        source: Source,
-        args: Vec<String>,
+    pub fn new(
+        plan: Plan,
+        source: Option<Source>,
         gpu: Option<Gpu>,
         image: Option<&str>,
-        sprites: bool,
     ) -> Result<Self, StatusCode> {
-        let mut work = Self::new("ffmpeg", args, Capture::Log, TIME_LIMIT);
-        if let Some(value) = image.filter(|s| !s.is_empty()) {
-            if !image_allowed(value) {
-                return Err(StatusCode::UNPROCESSABLE_ENTITY);
-            }
-            work.image = value.into();
+        let image = image.filter(|s| !s.is_empty()).unwrap_or(DEFAULT_IMAGE);
+        if !image_allowed(image) || plan.input_required() != source.is_some() {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
-        work.source = Some(source);
-        work.gpu = gpu;
-        work.sprites = sprites;
-        Ok(work)
+        let (command, capture, limit) = plan
+            .command(gpu.as_ref())
+            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        Ok(Self {
+            plan,
+            source,
+            gpu,
+            image: image.into(),
+            command,
+            capture,
+            timeout: Duration::from_secs(limit),
+            id: Uuid::new_v4().simple().to_string(),
+            witness: String::new(),
+        })
     }
 
     pub fn id(&self) -> &str {
@@ -182,7 +158,7 @@ impl Work {
     fn needs(&self, mount: &str) -> bool {
         match mount {
             "/temp" => true,
-            "/cache" => self.sprites,
+            "/cache" => matches!(self.plan, Plan::Sprites { .. }),
             _ => {
                 read_only(mount)
                     && self
@@ -232,10 +208,7 @@ fn image_allowed(image: &str) -> bool {
 impl Executor {
     pub async fn connect(connection: Connection) -> Result<Arc<Self>> {
         let (backend, runner_image): (Box<dyn Backend>, String) = match connection {
-            Connection::Docker(client) => {
-                let (backend, image) = docker::DockerJobs::discover(client).await?;
-                (Box::new(backend), image)
-            }
+            Connection::Docker(client) => (Box::new(client), String::new()),
             Connection::Kubernetes(client) => {
                 let (backend, image) = kubernetes::KubernetesJobs::discover(client).await?;
                 (Box::new(backend), image)
@@ -248,13 +221,8 @@ impl Executor {
     }
 
     pub async fn encoders(self: &Arc<Self>) -> Result<Vec<u8>, StatusCode> {
-        self.capture(Work::new(
-            "ffmpeg",
-            vec!["-hide_banner".into(), "-encoders".into()],
-            Capture::Stdout,
-            180,
-        ))
-        .await
+        self.capture(Work::new(Plan::Encoders, None, None, None)?)
+            .await
     }
 
     pub async fn capture(self: &Arc<Self>, work: Work) -> Result<Vec<u8>, StatusCode> {
@@ -290,7 +258,7 @@ impl Executor {
         cancel: oneshot::Receiver<()>,
         ready: Option<oneshot::Sender<()>>,
     ) -> Result<(bool, Vec<u8>), StatusCode> {
-        if work.command[0] == "fpcalc" {
+        if work.command[0] == "fpcalc" && !self.runner_image.is_empty() {
             // The generic FFmpeg image lacks fpcalc. Reuse the trusted service
             // image with only its fingerprint tool and the same job sandbox.
             work.image.clone_from(&self.runner_image);
@@ -346,7 +314,7 @@ mod tests {
 
     #[test]
     fn workers_use_only_the_deepest_configured_media_volume() {
-        let mut work = Work::new("ffprobe", vec![], Capture::Stdout, 10);
+        let mut work = Work::new(Plan::Encoders, None, None, None).unwrap();
         work.source = Some(Source {
             path: "/library/shows/series/episode.mkv".into(),
             file: File::open("/dev/null").unwrap(),
@@ -373,7 +341,7 @@ mod tests {
 
     #[test]
     fn media_mounts_never_include_credentials_or_game_state() {
-        let mut work = Work::new("ffprobe", vec![], Capture::Stdout, 10);
+        let mut work = Work::new(Plan::Encoders, None, None, None).unwrap();
         assert!(work.needs("/temp"));
         assert!(!work.needs("/library"));
         work.source = Some(Source {

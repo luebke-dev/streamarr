@@ -1,6 +1,6 @@
 //! Internal media operations. The Python API owns authorization and playback
 //! tokens. Only this process resolves devices, opens files and starts encoders.
-mod executor;
+pub(crate) mod executor;
 mod files;
 pub(crate) mod gpu;
 mod jobs;
@@ -15,7 +15,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use executor::{Capture, Executor, Source, Work};
+use executor::{Executor, Plan, Source, Work};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use std::{
@@ -208,17 +208,8 @@ async fn analyze(
     let source = tokio::task::spawn_blocking(move || Source::open(spec.input_path))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
-    let (tool, args, limit) = spec
-        .operation
-        .command()
-        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     let cover = matches!(spec.operation, recipe::Analyze::Cover { .. });
-    let capture = if matches!(spec.operation, recipe::Analyze::Blackdetect { .. }) {
-        Capture::Stderr
-    } else {
-        Capture::Stdout
-    };
-    let work = Work::analysis(tool, args, source, capture, limit);
+    let work = Work::new(Plan::Analysis(spec.operation), Some(source), None, None)?;
     let bytes = runner.executor()?.capture(work).await?;
     Ok((
         [

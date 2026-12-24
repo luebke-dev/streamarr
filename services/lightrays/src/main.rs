@@ -21,6 +21,14 @@ async fn main() -> Result<()> {
     log::info!("=== Lightrays v{} ===", env!("CARGO_PKG_VERSION"));
 
     crate::runtime::docker::configure_instance()?;
+    match std::env::args().nth(1).as_deref() {
+        Some("runtime") => return runtime::control::serve().await,
+        Some("runtime-check") => return runtime::control::Client::connect().await.map(|_| ()),
+        _ => {}
+    }
+    if std::path::Path::new("/var/run/docker.sock").exists() {
+        bail!("Only lightrays-runtime may mount docker.sock. Update both Compose services.");
+    }
     if games_enabled() {
         crate::stream::webrtc::configure_lan_ports()?;
 

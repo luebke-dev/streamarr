@@ -4,10 +4,10 @@ use super::{
     files::{cache_id, safe_id},
     gpu::Gpu,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Hls {
     pub video_codec: Option<String>,
@@ -413,7 +413,7 @@ impl Hls {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Analyze {
     Probe,

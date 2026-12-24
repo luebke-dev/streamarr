@@ -132,8 +132,8 @@ pub struct Session {
     pub app_id: Option<String>,
     pub container_name: Option<String>,
     pub bitrate_kbps: u32,
-    pub audio_sink: Option<String>,
-    pub pulse_module_id: Option<u32>,
+    pub audio: Option<pulse::Audio>,
+    pub sockets: Mutex<Option<crate::runtime::sockets::SessionSockets>>,
     /// Receives `Some(exit_code)` when the container exits.
     pub container_dead_rx: tokio::sync::watch::Receiver<Option<i64>>,
     pub last_activity_at: Mutex<Instant>,
@@ -245,12 +245,12 @@ impl Peers {
 }
 
 /// Tear down every active session. Used during graceful shutdown so we
-/// don't leak containers, PulseAudio modules, or GStreamer pipelines.
+/// don't leak containers, audio processes, or GStreamer pipelines.
 pub async fn stop_all_sessions(state: &AppState) {
     let sessions: HashMap<String, Arc<Session>> =
         { std::mem::take(&mut *state.sessions.lock().await) };
     for (session_id, session) in sessions {
-        cleanup_session(&session_id, &session, state.runtime.as_deref()).await;
+        cleanup_session(&session, state.runtime.as_deref()).await;
         log::info!("Session {} stopped", session_id);
     }
 }
@@ -259,12 +259,12 @@ pub async fn stop_all_sessions(state: &AppState) {
 pub async fn stop_session(state: &AppState, session_id: &str) {
     let session = { state.sessions.lock().await.remove(session_id) };
     if let Some(session) = session {
-        cleanup_session(session_id, &session, state.runtime.as_deref()).await;
+        cleanup_session(&session, state.runtime.as_deref()).await;
         log::info!("Session {} stopped", session_id);
     }
 }
 
-async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&dyn Runtime>) {
+async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
     session.twitch.lock().await.take();
     session.peers.lock().await.close();
     // R-M5: StreamSession::stop blocks (pipeline NULL + thread join, up to
@@ -286,15 +286,12 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
             }
         }
     }
-    if let Some(module_id) = session.pulse_module_id {
-        pulse::unload_module(module_id).await;
+    if let Some(audio) = &session.audio {
+        audio.stop().await;
     }
-    // Remove this session's isolated socket directory (the hard links in it
-    // are extra names, so this never touches the live base sockets).
-    crate::runtime::sockets::cleanup_session_socket_dir(
-        &std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp/lightrays-runtime".into()),
-        session_id,
-    );
+    if let Some(dir) = session.sockets.lock().await.take() {
+        let _ = tokio::task::spawn_blocking(move || drop(dir)).await;
+    }
     metrics::SESSIONS_ACTIVE.dec();
     metrics::SESSIONS_STOPPED_TOTAL.inc();
 }

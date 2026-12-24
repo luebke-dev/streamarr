@@ -101,6 +101,17 @@ jobs:
             sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/first-media.sh"
             sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/test-media-runners.sh" "$STREAMARR_TEST_CREDENTIAL_FILE"
           fi
+      - name: Check two concurrent games and isolated media jobs
+        if: matrix.mode == 'standalone'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          cd /opt/streamarr
+          runner=$(sudo env IMAGE_TAG="$IMAGE_TAG" docker compose ps -q lightrays)
+          image=$(sudo docker inspect --format '{{.Config.Image}}' "$runner")
+          sudo python3 "$GITHUB_WORKSPACE/tests/installation/test-runtime-isolation.py" "$image"
       - name: Verify that setup survives a restart and restore
         run: |
           cd /opt/streamarr
@@ -127,5 +138,5 @@ jobs:
           cd /opt/streamarr
           sudo docker compose ps -a
           if [[ "${{ job.status }}" == failure ]]; then
-            sudo docker compose logs --tail=40 init migrate backend frontend lightrays
+            sudo docker compose logs --tail=40 init migrate backend frontend lightrays lightrays-runtime
           fi

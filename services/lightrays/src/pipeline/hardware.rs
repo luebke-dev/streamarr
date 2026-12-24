@@ -195,14 +195,25 @@ fn number(key: &str, default: u32) -> u32 {
 
 // Exercise the real relay graph locally. No credentials, capture device,
 // microphone or connection to a streaming service are involved.
-fn check_broadcast(session: &StreamSession) {
+fn check_broadcast(session: &StreamSession, xdg: &str) {
+    // The local broadcast uses the production Pulse binding. The fixture
+    // has no playback clients, so the null sink supplies only silence.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let audio = rt
+        .block_on(crate::stream::pulse::Audio::start(
+            xdg,
+            "000000000000feed",
+            2,
+        ))
+        .unwrap();
     let sink = "flvdemux name=demux \
                 demux.video ! queue ! h264parse ! appsink name=picture max-buffers=2 drop=true sync=false \
                 demux.audio ! queue ! aacparse ! appsink name=sound max-buffers=2 drop=true sync=false";
-    let graph = crate::stream::broadcast::graph(&session.frames, sink)
-        .replace("pulsesrc name=audio", "audiotestsrc is-live=true");
-    assert!(!graph.contains("pulsesrc"));
-    let pipe = Playing::new(&graph);
+    let pipe = Playing::new(&crate::stream::broadcast::graph(&session.frames, sink));
+    audio.endpoint.bind(&pipe.0).unwrap();
     let frames = pipe
         .0
         .by_name("frames")
@@ -241,7 +252,9 @@ fn check_broadcast(session: &StreamSession) {
             assert_eq!(caps.get::<i32>("mpegversion").unwrap(), 4);
         }
     }
-    println!("Verified local H.264 and AAC broadcast");
+    drop(pipe);
+    rt.block_on(audio.stop());
+    println!("Verified local H.264 and AAC broadcast using private session audio");
 }
 
 #[test]
@@ -346,7 +359,7 @@ fn check_session(xdg: &str, request: bool, overlap: bool) {
             second.pull();
         }
         if number("TEST_BROADCAST", 0) == 1 {
-            check_broadcast(&session);
+            check_broadcast(&session, xdg);
         }
         assert_bars(&primary.pull(), size);
         drop(second);
@@ -367,4 +380,15 @@ fn check_session(xdg: &str, request: bool, overlap: bool) {
     drop(primary);
     assert_eq!(plan().direct.is_some(), direct);
     drop(game);
+    drop(_stop);
+    drop(session);
+
+    // The Wayland event loop exits asynchronously. Verify that even the
+    // last session releases its private display before the test exits.
+    let socket = std::path::Path::new(xdg).join(display);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while socket.try_exists().unwrap() {
+        assert!(Instant::now() < deadline, "Wayland display still present");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }

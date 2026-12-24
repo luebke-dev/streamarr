@@ -111,7 +111,7 @@ show_plan() {
     fi
     connection_info
     info "Web setup    $(setup_url)"
-    info "Docker game containers: $GAMING. Only the trusted Lightrays runner gets the Docker socket."
+    info "Docker game containers: $GAMING. Only the networkless lightrays-runtime service gets the Docker socket."
     info "Socket access gives Lightrays control of Docker on this host."
     if $INSTALL_DOCKER; then info "Docker Engine and Compose will be installed and enabled."; fi
 }

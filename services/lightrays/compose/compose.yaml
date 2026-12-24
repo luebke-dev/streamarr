@@ -5,7 +5,13 @@ services:
     build:
       context: ..
       dockerfile: Containerfile
-    container_name: lightrays
+    image: &runner-image streamarr-lightrays-standalone:local
+    depends_on:
+      lightrays-runtime:
+        condition: service_healthy
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     network_mode: host
     environment:
@@ -18,14 +24,38 @@ services:
       XDG_RUNTIME_DIR: /tmp/lightrays-runtime
       RUST_LOG: info
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - runtime-control:/run/streamarr-runtime:ro
       - /tmp/lightrays-runtime:/tmp/lightrays-runtime
       - /etc/lightrays:/etc/lightrays
-      - /dev/input:/dev/input
-      - /run/user/1000/pulse:/run/user/1000/pulse
-    devices:
-      - /dev/dri:/dev/dri
     ulimits:
       nofile:
         soft: 65536
         hard: 65536
+
+  lightrays-runtime:
+    image: *runner-image
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/lightrays", "runtime"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    environment:
+      LIGHTRAYS_ALLOW_CARD_NODES: "1"
+      LIGHTRAYS_STATE_DIR: /etc/lightrays
+      XDG_RUNTIME_DIR: /tmp/lightrays-runtime
+    volumes:
+      - runtime-control:/run/streamarr-runtime:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - /tmp/lightrays-runtime:/tmp/lightrays-runtime:ro
+      - /etc/lightrays/apps_state:/etc/lightrays/apps_state:rw
+    healthcheck:
+      test: ["CMD", "lightrays", "runtime-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  runtime-control:

@@ -14,7 +14,7 @@ use crate::runtime::workload::ContainerConfig;
 use std::collections::HashMap;
 
 use axum::{http::StatusCode, Json};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub type JsonError = (StatusCode, Json<serde_json::Value>);
 
@@ -26,7 +26,7 @@ pub type JsonError = (StatusCode, Json<serde_json::Value>);
 /// re-validated server-side against the deployment mount allowlist
 /// and a fixed deny-list of critical container paths before it can ever reach
 /// the Docker bind list. (S-C1)
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppMount {
     /// Absolute host path. Must sit under an allowed prefix.
     pub host: String,
@@ -37,14 +37,14 @@ pub struct AppMount {
     pub ro: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerLimits {
     pub cpu_millis: Option<u32>,
     pub memory_mb: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct LaunchRequest {
     pub runner_limits: Option<RunnerLimits>,
     // Stream settings
@@ -135,8 +135,9 @@ const MAX_BITRATE_KBPS: u32 = 150_000;
 pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, JsonError> {
     reject_raw_docker_fields(req)?;
 
-    let width = validate_range("width", req.width.unwrap_or(1920), MIN_WIDTH, MAX_WIDTH)?;
-    let height = validate_range("height", req.height.unwrap_or(1080), MIN_HEIGHT, MAX_HEIGHT)?;
+    let width = req.width.unwrap_or(1920);
+    let height = req.height.unwrap_or(1080);
+    check_size(width, height)?;
     let fps = validate_range("fps", req.fps.unwrap_or(60), MIN_FPS, MAX_FPS)?;
     let bitrate_kbps = validate_range(
         "bitrate_kbps",
@@ -159,6 +160,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
         Some(value) => {
             let value = value.trim();
             if value.is_empty()
+                || matches!(value, "." | "..")
                 || value.len() > 160
                 || !value
                     .chars()
@@ -204,6 +206,16 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
                 .collect()
         })
         .unwrap_or_default();
+
+    if app_env.iter().any(|(key, value)| {
+        key.len() > 128
+            || !key.bytes().all(|c| c == b'_' || c.is_ascii_alphanumeric())
+            || value.contains('\0')
+            || key.starts_with("NVIDIA_")
+            || key.starts_with("PULSE_")
+    }) {
+        return Err(bad_request("Invalid or reserved game environment variable"));
+    }
 
     let keyboard_layout = req
         .keyboard_layout
@@ -288,6 +300,12 @@ fn reject_raw_docker_fields(req: &LaunchRequest) -> Result<(), JsonError> {
             "raw Docker launch fields are disabled; use runtime_profile",
         ));
     }
+    Ok(())
+}
+
+pub(super) fn check_size(width: u32, height: u32) -> Result<(), JsonError> {
+    validate_range("width", width, MIN_WIDTH, MAX_WIDTH)?;
+    validate_range("height", height, MIN_HEIGHT, MAX_HEIGHT)?;
     Ok(())
 }
 
@@ -425,6 +443,16 @@ fn validate_app_mount(mount: &AppMount, allowed_prefixes: &[String]) -> Result<S
     let host = mount.host.trim();
     let container = mount.container.trim();
 
+    // Docker bind syntax and path normalization must not change the
+    // meaning of a path after it has passed the allowlist.
+    if [host, container].iter().any(|p| {
+        p.contains(':')
+            || p.contains("//")
+            || p.split('/').any(|part| part == ".")
+            || p.chars().any(char::is_control)
+    }) {
+        return Err(bad_request("app_mounts require clean absolute paths"));
+    }
     // Host: absolute, no traversal, and under an allowed prefix.
     if !host.starts_with('/') {
         return Err(bad_request("app_mounts host must be an absolute path"));
@@ -564,7 +592,8 @@ fn build_gow_container_config(
     }
 
     // 2. lightrays-managed streaming contract overrides anything above.
-    env_set(&mut env, "GOW_REQUIRED_DEVICES", "/dev/dri/* /dev/nvidia*");
+    // Only the runtime knows which render and input nodes this game gets.
+    env_remove(&mut env, "GOW_REQUIRED_DEVICES");
     env_set(&mut env, "XKB_DEFAULT_LAYOUT", &launch.keyboard_layout);
     // In-container compositor. gamescope (default) pins the resolution at
     // launch, so the whole session is fixed-size; sway is a real WM, so the
@@ -588,7 +617,6 @@ fn build_gow_container_config(
             .clone()
             .unwrap_or_else(|| config.gow_image.clone()),
         env: env.into_iter().map(|(k, v)| format!("{k}={v}")).collect(),
-        devices: Vec::new(),
         // Standard binds are added by `build_volume_binds`; the sanctioned
         // app_mounts (empty for gow-steam) are appended after them there.
         mounts: app_mount_binds.to_vec(),
@@ -749,10 +777,7 @@ mod tests {
         assert_eq!(env_value(&cfg.env, "STEAM_APP_ID"), Some("570"));
         // Contract vars win over app_env attempts.
         assert_eq!(env_value(&cfg.env, "XKB_DEFAULT_LAYOUT"), Some("de"));
-        assert_eq!(
-            env_value(&cfg.env, "GOW_REQUIRED_DEVICES"),
-            Some("/dev/dri/* /dev/nvidia*")
-        );
+        assert_eq!(env_value(&cfg.env, "GOW_REQUIRED_DEVICES"), None);
         assert_eq!(env_value(&cfg.env, "RUN_GAMESCOPE"), Some("1"));
         // The contradictory compositor var was removed by the contract.
         assert_eq!(env_value(&cfg.env, "RUN_SWAY"), None);
@@ -790,7 +815,6 @@ mod tests {
         assert_eq!(
             cfg.env,
             vec![
-                "GOW_REQUIRED_DEVICES=/dev/dri/* /dev/nvidia*".to_string(),
                 "XKB_DEFAULT_LAYOUT=de".to_string(),
                 "RUN_GAMESCOPE=1".to_string(),
             ]
@@ -822,6 +846,22 @@ mod tests {
         let ro = validate_app_mounts(&[mount("/srv/games/witcher", "/mnt/game", true)], &prefixes)
             .expect("valid ro mount");
         assert_eq!(ro, vec!["/srv/games/witcher:/mnt/game:ro".to_string()]);
+    }
+
+    #[test]
+    fn mounts_reject_ambiguous_path_and_bind_syntax() {
+        let prefixes = vec!["/srv/games".to_string()];
+        for bad in [
+            "/srv/games/a:b",
+            "/srv/games//a",
+            "/srv/games/./a",
+            "/srv/games/a\nb",
+        ] {
+            assert!(validate_app_mount(&mount(bad, "/games", true), &prefixes).is_err());
+        }
+        for bad in ["/games:rw", "/dev/../games", "//etc", "/./tmp/sockets"] {
+            assert!(validate_app_mount(&mount("/srv/games/a", bad, true), &prefixes).is_err());
+        }
     }
 
     #[test]
@@ -954,11 +994,10 @@ mod tests {
             .expect("some container");
         // No app_mounts leak into the steam profile.
         assert!(cfg.mounts.is_empty());
-        // Env is byte-for-byte the historical vector.
+        // Device grants are resolved later by the runtime.
         assert_eq!(
             cfg.env,
             vec![
-                "GOW_REQUIRED_DEVICES=/dev/dri/* /dev/nvidia*".to_string(),
                 "XKB_DEFAULT_LAYOUT=de".to_string(),
                 "RUN_GAMESCOPE=1".to_string(),
             ]

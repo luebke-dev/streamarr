@@ -33,6 +33,7 @@ storage_overrides() {
                     if [[ $key == backups && $service == lightrays ]]; then continue; fi
                     mount_at "$service" "$value" "/$key" false state
                 done
+                if [[ $key != backups ]]; then mount_at lightrays-runtime "$value" "/$key" true state; fi
                 ;;
         esac
     done
@@ -41,7 +42,9 @@ storage_overrides() {
         mount_at init "$value" /state/lightrays/state false state
         mount_at lightrays "$value" /state/lightrays false state
         for service in backend worker; do mount_at "$service" "$value" /state/lightrays true state; done
-        if $GAMING; then setting lightrays LIGHTRAYS_HOST_STATE_DIR "$value"; fi
+        if $GAMING; then
+            mount_at lightrays-runtime "$value/apps_state" /state/lightrays/apps_state false state
+        fi
     fi
     for role in usenet torrent; do
         src=${paths[$role]}
@@ -49,7 +52,7 @@ storage_overrides() {
             mount_at init "$src" "/state/$role/downloads" false state
             mount_at "$role-downloader" "$src" /downloads false state
             for service in backend worker; do mount_at "$service" "$src" "/$role-downloads" false state; done
-            mount_at lightrays "$src" "/$role-downloads" true state
+            for service in lightrays lightrays-runtime; do mount_at "$service" "$src" "/$role-downloads" true state; done
         fi
     done
     for key in "${LIBRARIES[@]}"; do
@@ -61,10 +64,15 @@ storage_overrides() {
             mount_at "$service" "$value" "/library/$key" "$ro" library
             if [[ $key == games ]]; then setting "$service" LIGHTRAYS_GAMES_LIBRARY_HOST "$value"; fi
         done
-        mount_at lightrays "$value" "/library/$key" true library
-        if $GAMING && [[ $key == games ]]; then setting lightrays LIGHTRAYS_ALLOWED_MOUNT_PREFIXES "$value"; fi
+        for service in lightrays lightrays-runtime; do
+            mount_at "$service" "$value" "/library/$key" true library
+            if $GAMING && [[ $key == games ]]; then setting "$service" LIGHTRAYS_ALLOWED_MOUNT_PREFIXES "$value"; fi
+        done
     done
-    if ((${#nvidia[@]})); then setting lightrays NVIDIA_DRIVER_CAPABILITIES "$NVIDIA_CAPS"; fi
+    if ((${#nvidia[@]})); then
+        setting lightrays NVIDIA_DRIVER_CAPABILITIES "$NVIDIA_CAPS"
+        setting lightrays-runtime NVIDIA_DRIVER_CAPABILITIES "utility"
+    fi
 }
 
 has_override() {
@@ -74,15 +82,21 @@ has_override() {
 write_override() {
     local service
     printf '%s\n' '# Host-specific paths and GPUs. Keep this file when updating the base Compose file.' 'services:'
-    for service in init db redis backend worker usenet-downloader torrent-downloader lightrays; do
+    for service in init db redis backend worker usenet-downloader torrent-downloader lightrays lightrays-runtime; do
         if [[ -z ${volumes[$service]:-} && -z ${envs[$service]:-} ]]; then
-            [[ $service == lightrays && ${#nodes[@]} -gt 0 ]] || continue
+            [[ $service == lightrays* && ${#nodes[@]} -gt 0 ]] || continue
         fi
         printf '  %s:\n' "$service"
         if [[ -n ${volumes[$service]:-} ]]; then printf '    volumes:\n%s' "${volumes[$service]}"; fi
         if [[ -n ${envs[$service]:-} ]]; then printf '    environment:\n%s' "${envs[$service]}"; fi
+        if [[ $service == lightrays* ]]; then write_gpu_grants "$service"; fi
     done
-    # lightrays is always emitted last.
+    if managed_proxy; then write_proxy; fi
+}
+
+# Both sides resolve the same selected GPUs. Only the coordinator needs
+# graphics libraries. The broker reads device metadata.
+write_gpu_grants() {
     if ((${#nodes[@]})); then
         printf '    devices:\n'
         local node
@@ -91,7 +105,7 @@ write_override() {
     if ((${#groups[@]})); then printf "    group_add:\n"; printf "      - '%s'\n" "${groups[@]}"; fi
     if ((${#nvidia[@]})); then
         # A plain GPU request can provide NVENC without the Vulkan driver manifest.
-        if $GAMING; then printf '    runtime: nvidia\n'; fi
+        if $GAMING && [[ $1 == lightrays ]]; then printf '    runtime: nvidia\n'; fi
         cat <<'YAML'
     deploy:
       resources:
@@ -103,7 +117,6 @@ write_override() {
 YAML
         printf "                - '%s'\n" "${nvidia[@]}"
     fi
-    if managed_proxy; then write_proxy; fi
 }
 
 write_env_file() (
@@ -146,6 +159,10 @@ prepare_storage() {
     if managed_proxy; then
         mkdir -m 700 -- "$STATE_ROOT/proxy-runtime"
         chown -h 1001:1001 -- "$STATE_ROOT/proxy-runtime"
+    fi
+    if $GAMING && [[ ${paths[runner]} != "$STATE_ROOT/lightrays/state" ]]; then
+        [[ ! -L ${paths[runner]}/apps_state ]] || fatal "The application state directory cannot be a symbolic link."
+        mkdir -p -- "${paths[runner]}/apps_state"
     fi
     for key in "${STORES[@]}"; do
         dir=${paths[$key]}

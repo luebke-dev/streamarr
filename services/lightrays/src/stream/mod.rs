@@ -116,8 +116,7 @@ pub(crate) struct SessionInner {
 
     // WebRTC config (stored for pipeline restart on resize)
     pub(crate) webrtc_bitrate_kbps: u32,
-    pub(crate) webrtc_audio_device: String,
-    pub(crate) webrtc_pulse_server: String,
+    webrtc_audio: Option<pulse::Endpoint>,
     pub(crate) webrtc_stun_server: String,
     pub(crate) webrtc_turn_server: String,
 
@@ -337,8 +336,7 @@ impl StreamSession {
                 compositor_height: height,
                 fps,
                 webrtc_bitrate_kbps: 0,
-                webrtc_audio_device: String::new(),
-                webrtc_pulse_server: String::new(),
+                webrtc_audio: None,
                 webrtc_stun_server: String::new(),
                 webrtc_turn_server: String::new(),
                 compositor: None,
@@ -470,8 +468,7 @@ impl StreamSession {
     pub fn start_webrtc(
         &self,
         bitrate_kbps: u32,
-        audio_device: &str,
-        pulse_server: &str,
+        audio: Option<pulse::Endpoint>,
         stun_server: &str,
         turn_server: &str,
         signaling_tx: mpsc::UnboundedSender<SignalingMessage>,
@@ -487,8 +484,7 @@ impl StreamSession {
 
         // Store config for pipeline restart on resize
         inner.webrtc_bitrate_kbps = bitrate_kbps;
-        inner.webrtc_audio_device = audio_device.to_string();
-        inner.webrtc_pulse_server = pulse_server.to_string();
+        inner.webrtc_audio = audio;
         inner.webrtc_stun_server = stun_server.to_string();
         inner.webrtc_turn_server = turn_server.to_string();
 
@@ -520,16 +516,10 @@ impl StreamSession {
             rtp_caps.to_string()
         };
 
-        // Audio source
-        let audio_source = if !audio_device.is_empty() {
-            let ps = if !pulse_server.is_empty() {
-                format!(" server={pulse_server}")
-            } else {
-                String::new()
-            };
-            format!("pulsesrc{ps} device={audio_device}")
+        let audio_source = if inner.webrtc_audio.is_some() {
+            "pulsesrc name=audio"
         } else {
-            "audiotestsrc wave=ticks is-live=true".to_string()
+            "audiotestsrc wave=silence is-live=true"
         };
 
         let mtu = inner.packet_size;
@@ -562,6 +552,10 @@ impl StreamSession {
         let pipeline = pipeline
             .downcast::<gst::Pipeline>()
             .map_err(|_| anyhow::anyhow!("Not a Pipeline"))?;
+
+        if let Some(endpoint) = &inner.webrtc_audio {
+            endpoint.bind(&pipeline)?;
+        }
 
         let webrtcbin = pipeline
             .by_name("webrtc")
@@ -1079,16 +1073,7 @@ impl StreamSession {
 
         loop {
             // Pick up the latest target the user has asked for.
-            let (
-                target_w,
-                target_h,
-                old_w,
-                old_h,
-                bitrate,
-                audio_device,
-                pulse_server,
-                signaling_tx,
-            ) = {
+            let (target_w, target_h, old_w, old_h, bitrate, audio, signaling_tx) = {
                 let inner = self.inner.lock();
                 let (tw, th) = match inner.pending_target {
                     Some(t) => t,
@@ -1122,8 +1107,7 @@ impl StreamSession {
                     inner.width,
                     inner.height,
                     inner.webrtc_bitrate_kbps,
-                    inner.webrtc_audio_device.clone(),
-                    inner.webrtc_pulse_server.clone(),
+                    inner.webrtc_audio.clone(),
                     signaling_tx,
                 )
             };
@@ -1158,14 +1142,9 @@ impl StreamSession {
                     inner.webrtc_turn_server.clone(),
                 )
             };
-            if let Err(e) = self.start_webrtc(
-                bitrate,
-                &audio_device,
-                &pulse_server,
-                &stun_server,
-                &turn_server,
-                signaling_tx,
-            ) {
+            if let Err(e) =
+                self.start_webrtc(bitrate, audio, &stun_server, &turn_server, signaling_tx)
+            {
                 // Rebuilding at the new size failed — rather than leave the
                 // client staring at a frozen/black frame with no encoder,
                 // signal the async handler to tear the session down (R-M6).
@@ -1306,7 +1285,7 @@ mod tests {
         let session = new_session();
         let (tx, _rx) = mpsc::unbounded_channel();
         let err = session
-            .start_webrtc(5000, "", "", "", "", tx)
+            .start_webrtc(5000, None, "", "", tx)
             .expect_err("phase guard rejects");
         assert!(
             err.to_string().contains("expected CompositorRunning"),

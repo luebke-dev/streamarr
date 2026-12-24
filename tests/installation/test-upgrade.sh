@@ -43,7 +43,7 @@ cleanup() {
         docker compose ps -a || true
         docker compose logs --tail=40 lightrays || true
     fi
-    docker compose down --remove-orphans --timeout 15 || return 1
+    docker compose down --volumes --remove-orphans --timeout 15 || return 1
     cd "$here"
     # Postgres and init create files owned by container users. Only mount
     # this test's private directory, after all writers have stopped.
@@ -145,7 +145,7 @@ test "$(sql <<<"SELECT count(*) FROM container_profile WHERE name = 'upgrade-fix
 docker compose exec -T backend sh -ec 'test "$(cat /user-data/upgrade-test.save)" = saved'
 echo "Verified libraries, progress, paused download, game save, launcher isolation and MCP permissions"
 echo "Upgrade verified: $before -> $after"
-docker compose down --timeout 30
+docker compose down --volumes --timeout 30
 
 # Roll back with the original release and a fresh destination. Never run
 # the old application against a database upgraded by a newer release.

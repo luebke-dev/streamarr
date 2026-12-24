@@ -238,8 +238,9 @@ impl Backend for KubernetesJobs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Capture, Source};
+    use super::super::{Plan, Source};
     use super::*;
+    use crate::media::recipe::Analyze;
     fn runner() -> Pod {
         serde_json::from_value(json!({
             "metadata":{"name":"runner-a","uid":"uid-1"},
@@ -262,7 +263,7 @@ mod tests {
             path: "/library/a $(HOME).mkv".into(),
             file: std::fs::File::open("/dev/null").unwrap(),
         };
-        let work = Work::analysis("ffprobe", vec![], source, Capture::Stdout, 30);
+        let work = Work::new(Plan::Analysis(Analyze::Probe), Some(source), None, None).unwrap();
         let job = template.build(&work).unwrap();
         let text = serde_json::to_string(&job).unwrap();
         for secret in [
@@ -301,7 +302,7 @@ mod tests {
         };
         use std::sync::atomic::{AtomicU8, Ordering};
         use std::sync::Arc;
-        let work = Work::new("ffmpeg", vec!["-encoders".into()], Capture::Stdout, 20);
+        let work = Work::new(Plan::Encoders, None, None, None).unwrap();
         let collection = "/apis/batch/v1/namespaces/streamarr-test/jobs";
         let url = format!("{collection}/{}", work.name());
         let created = Arc::new(std::sync::OnceLock::<Job>::new());

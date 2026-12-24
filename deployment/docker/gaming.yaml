@@ -1,4 +1,4 @@
-# Trusted gaming hosts only. Docker socket access grants control of the host.
+# On trusted gaming hosts, the networkless runtime owns Docker access.
 # Keep the same absolute DATA_DIR when upgrading an existing deployment.
 x-runner: &runner
   extra_hosts:
@@ -10,15 +10,26 @@ services:
   worker: *runner
   lightrays:
     network_mode: host
+    cap_add: [FOWNER, KILL, SETGID, SETUID]
     extra_hosts:
       - host.docker.internal:host-gateway
     environment:
       LIGHTRAYS_API_BIND_ADDR: host.docker.internal
       LIGHTRAYS_STREAMING_BIND_ADDR: "127.0.0.1"
       LIGHTRAYS_GAME_CONTAINERS: "1"
-      LIGHTRAYS_ALLOW_CARD_NODES: "1"
-      LIGHTRAYS_HOST_XDG_RUNTIME_DIR: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime
-      LIGHTRAYS_HOST_STATE_DIR: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/state
-      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/library/games
+      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: &games-dir ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/library/games
     volumes:
       - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime:/run/lightrays:rw,z
+
+  lightrays-runtime:
+    # Only the launcher inventory needs ownership changes.
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    environment:
+      LIGHTRAYS_GAME_CONTAINERS: "1"
+      LIGHTRAYS_ALLOW_CARD_NODES: "1"
+      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: *games-dir
+      XDG_RUNTIME_DIR: /run/lightrays
+      LIGHTRAYS_STATE_DIR: /state/lightrays
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime:/run/lightrays:ro,z
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/state/apps_state:/state/lightrays/apps_state:rw,z

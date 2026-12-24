@@ -139,7 +139,12 @@ pub async fn control(
                 .as_ref()
                 .is_none_or(|b| matches!(*b.status.borrow(), "failed" | "off"))
             {
-                let sink = session.audio_sink.clone().ok_or(StatusCode::CONFLICT)?;
+                let endpoint = session
+                    .audio
+                    .as_ref()
+                    .ok_or(StatusCode::CONFLICT)?
+                    .endpoint
+                    .clone();
                 let frames = session.stream.frames.clone();
                 let (stop, rx) = watch::channel(false);
                 let (status, result) = watch::channel("starting");
@@ -156,7 +161,7 @@ pub async fn control(
                 tokio::task::spawn_blocking(move || {
                     let result = publish(
                         frames,
-                        sink,
+                        endpoint,
                         ingest.unwrap_or_else(|| {
                             ("rtmps://live.twitch.tv:443/app/placeholder".to_owned(), key)
                         }),
@@ -225,7 +230,7 @@ pub(crate) fn graph(frames: &Frames, sink: &str) -> String {
 
 fn publish(
     frames: Frames,
-    sink: String,
+    endpoint: super::pulse::Endpoint,
     destination: (String, String),
     rx: watch::Receiver<bool>,
     status: &watch::Sender<&'static str>,
@@ -246,13 +251,7 @@ fn publish(
     let src = get("frames")?
         .downcast::<gstreamer_app::AppSrc>()
         .map_err(|_| anyhow::anyhow!("appsrc"))?;
-    let audio = get("audio")?;
-    audio.set_property("device", format!("{sink}.monitor"));
-    if let Ok(server) = std::env::var("LIGHTRAYS_PULSE_SERVER") {
-        if !server.is_empty() {
-            audio.set_property("server", server);
-        }
-    }
+    endpoint.bind(&pipeline)?;
     let out = get("out")?;
     // Never interpolate a credential into a pipeline, log message or process argument.
     out.set_property("location", destination.0);

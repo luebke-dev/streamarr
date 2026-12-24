@@ -1,7 +1,7 @@
 //! Bound jobs to an individual runner. Shared storage leases prevent a new
 //! dispatch from overwriting an HLS playlist or a sprite set still being built.
 use super::{
-    executor::{Source, Work, LOG_BYTES},
+    executor::{Plan, Source, Work, LOG_BYTES},
     files, gpu, recipe, Media, Runner,
 };
 use axum::{
@@ -306,7 +306,7 @@ pub(super) async fn start(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     let mut labels = HashMap::new();
     let mut gpu = None;
-    let args;
+    let plan;
     if let Some(hls) = spec.hls {
         labels.insert("transcode.session_id", spec.session_id.clone());
         labels.insert("transcode.type", "hls".into());
@@ -333,18 +333,20 @@ pub(super) async fn start(
         } else {
             false
         };
-        args = hls
-            .command(&spec.session_id, gpu.as_ref(), fast, Path::new("/temp"))
-            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        plan = Plan::Hls {
+            session: spec.session_id,
+            settings: hls,
+            fast,
+        };
     } else {
         labels.insert("trickplay.session_id", spec.session_id);
         labels.insert("trickplay.type", "sprite".into());
-        labels.insert("trickplay.cache_key", spec.cache_key.unwrap());
-        let target = folder.clone().unwrap();
-        args = recipe::sprites(&target);
+        let key = spec.cache_key.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        labels.insert("trickplay.cache_key", key.clone());
+        plan = Plan::Sprites { key };
     }
     let device = gpu.as_ref().map(|g| g.id.clone());
-    let work = Work::video(source, args, gpu, spec.image.as_deref(), folder.is_some())?;
+    let work = Work::new(plan, Some(source), gpu, spec.image.as_deref())?;
     let id = work.id().to_owned();
     let (tx, rx) = oneshot::channel();
     let job = Job {

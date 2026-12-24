@@ -240,25 +240,23 @@ services:
       <<: *check
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9080/health"]
 
-  # Management and configuration always run on the private network.
-  # The trusted runner alone can create sibling FFmpeg and game containers.
+  # The private API has no engine socket. Only the local runtime starts jobs.
   lightrays:
     depends_on:
       init: *ready
+      lightrays-runtime:
+        condition: service_healthy
     entrypoint:
       - /bin/sh
       - -ec
       - |
-        if [ -n "$${LIGHTRAYS_HOST_STATE_DIR:-}" ]; then
-          case "$$LIGHTRAYS_HOST_STATE_DIR:$$LIGHTRAYS_HOST_XDG_RUNTIME_DIR" in
-            /*:/*) ;;
-            *) echo "Use an absolute DATA_DIR for Docker game sessions."; exit 1 ;;
-          esac
-        fi
         export LIGHTRAYS_JWT_SECRET="$$(cat /keys/LIGHTRAYS_JWT_SECRET)"
         exec /entrypoint.sh
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:e7f0bb42c9f376441b2c88568bbef2ce5a2e21c49f6441ade778037473293b33}
+    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:e7f0bb42c9f376441b2c88568bbef2ce5a2e21c49f6441ade778037473293b33}
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
     environment:
       # The pinned image also needs the matching patched GStreamer Vulkan library.
       LD_LIBRARY_PATH: /usr/local/lib
@@ -270,7 +268,7 @@ services:
       XDG_RUNTIME_DIR: /run/lightrays
       LIGHTRAYS_STATE_DIR: /state/lightrays
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - runtime-control:/run/streamarr-runtime:ro
       - ${DATA_DIR:-./data}/secrets/gaming:/keys:ro,z
       - ${DATA_DIR:-./data}/library:/library:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
@@ -283,6 +281,37 @@ services:
       # On a cold host the first FFmpeg pull and encoder probe can take 180s.
       start_period: 190s
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
+
+  # No ports, signing keys, application settings or shared host network.
+  lightrays-runtime:
+    depends_on:
+      init: *ready
+    image: *runner-image
+    entrypoint: ["/usr/local/bin/lightrays", "runtime"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    group_add: ["1001"]
+    environment:
+      LD_LIBRARY_PATH: /usr/local/lib
+      LIGHTRAYS_MEDIA_ENABLED: "1"
+      LIGHTRAYS_GAME_CONTAINERS: "0"
+    volumes:
+      - runtime-control:/run/streamarr-runtime:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - ${DATA_DIR:-./data}/library:/library:ro,z
+      - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
+      - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:-./data}/cache:/cache:ro,z
+      - ${DATA_DIR:-./data}/temp:/temp:ro,z
+    healthcheck:
+      test: ["CMD", "lightrays", "runtime-check"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
 
   torrent-downloader:
     depends_on:
@@ -503,3 +532,6 @@ configs:
               try_files $$uri $$uri/ /index.html;
           }
       }
+
+volumes:
+  runtime-control:
