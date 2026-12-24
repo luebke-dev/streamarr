@@ -3751,15 +3751,14 @@ export default {
       ipService: 'One request to ipify.org through the VPN',
       hint: 'Use a separate device key for each downloader. Include a numeric endpoint IP, DNS, and a default route for each IP version in use.',
       file: 'WireGuard profile (.conf)',
-      import: 'Import and enable',
-      enable: 'Enable VPN',
-      disable: 'Disable VPN',
-      replace: 'Replace profile',
+      keep: 'Leave this field empty to keep the saved profile.',
+      replace: 'New profile (.conf, optional)',
+      recordSaved: 'Downloader saved. Check the VPN status before retrying the change.',
+      vpnSaved: 'VPN saved. The other downloader settings could not be saved.',
       remove: 'Remove profile',
-      confirmDisable:
-        'This downloader will use your direct internet connection again. That may expose your public IP. The saved profile will be kept.',
+      confirmDisable: 'I allow direct downloads using my public IP. Keep the saved profile.',
       confirmRemove:
-        'The saved profile will be deleted. This downloader will then connect directly, including for queued jobs.',
+        'I confirm profile removal and allow direct downloads, including for queued jobs.',
       busy: 'A transfer is in progress. Wait for it to finish or stop it before switching.',
       duplicate_device:
         'The other downloader is using this device key. Create a separate key with your VPN provider.',

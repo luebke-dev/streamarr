@@ -1,163 +1,148 @@
 <template>
-  <section class="vpn" :aria-label="'WireGuard · ' + service.label">
-    <button class="summary" type="button" :aria-expanded="expanded" @click="toggle">
-      <q-icon :name="connected ? 'mdi-shield-check-outline' : 'mdi-shield-outline'" size="18px" />
+  <section class="vpn" aria-label="WireGuard">
+    <header>
+      <q-icon name="mdi-shield-outline" size="19px" />
       <span>WireGuard</span>
-      <span class="state" :class="{ connected, waiting: status?.enabled && !connected }">
-        {{ label(status?.state || (reading ? 'checking' : 'unavailable')) }}
-      </span>
-      <q-icon :name="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="19px" />
-    </button>
-    <div v-if="expanded" class="details">
-      <div v-if="!status" class="actions">
-        <span>{{ label(reading ? 'checking' : 'loadFailed') }}</span>
+      <q-toggle
+        v-if="status"
+        v-model="enabled"
+        aria-label="WireGuard"
+        :disable="busy"
+        class="q-ml-auto"
+      />
+    </header>
+    <div v-if="!status" class="actions">
+      <span role="status">{{ label(tunnel.reading ? 'checking' : 'loadFailed') }}</span>
+      <q-btn
+        flat
+        dense
+        no-caps
+        icon="mdi-refresh"
+        :label="t('setupGuide.recheck')"
+        :loading="tunnel.reading"
+        :disable="busy"
+        @click="tunnel.refresh"
+      />
+    </div>
+    <template v-else>
+      <p v-if="!changed" :class="{ warning: status.enabled && !connected }" role="status">
+        {{ label(!status.enabled ? 'scope' : connected ? 'protected' : 'waiting') }}
+      </p>
+      <dl v-if="status.endpoint" class="stats">
+        <div>
+          <dt>{{ label('endpoint') }}</dt>
+          <dd>{{ status.endpoint }}</dd>
+        </div>
+        <div v-if="status.enabled">
+          <dt>{{ label('handshake') }}</dt>
+          <dd>{{ handshake }}</dd>
+        </div>
+        <div v-if="status.enabled">
+          <dt>{{ label('traffic') }}</dt>
+          <dd>
+            {{ formatFileSize(status.received_bytes) }} / {{ formatFileSize(status.sent_bytes) }}
+          </dd>
+        </div>
+      </dl>
+      <div v-if="connected && !changed" class="actions exit">
         <q-btn
           flat
           no-caps
-          icon="mdi-refresh"
-          :label="t('setupGuide.recheck')"
-          :loading="reading"
-          @click="refresh"
+          dense
+          icon="mdi-earth"
+          :label="label('checkIp')"
+          :disable="busy"
+          :loading="checking"
+          @click="check"
         />
+        <span>{{ exit || label('ipService') }}</span>
       </div>
-      <template v-else>
-        <p v-if="status.enabled" :class="{ warning: !connected }" role="status">
-          {{ label(connected ? 'protected' : 'waiting') }}
-        </p>
-        <p v-else>{{ label('scope') }}</p>
-        <dl v-if="status.endpoint" class="stats">
-          <div>
-            <dt>{{ label('endpoint') }}</dt>
-            <dd>{{ status.endpoint }}</dd>
-          </div>
-          <div v-if="status.enabled">
-            <dt>{{ label('handshake') }}</dt>
-            <dd>{{ handshake }}</dd>
-          </div>
-          <div v-if="status.enabled">
-            <dt>{{ label('traffic') }}</dt>
-            <dd>
-              {{ formatFileSize(status.received_bytes) }} / {{ formatFileSize(status.sent_bytes) }}
-            </dd>
-          </div>
-        </dl>
-        <div v-if="connected" class="actions exit">
-          <q-btn
-            flat
-            no-caps
-            dense
-            icon="mdi-earth"
-            :label="label('checkIp')"
-            :disable="busy"
-            :loading="action === 'check'"
-            @click="check"
-          />
-          <span>{{ exit || label('ipService') }}</span>
-        </div>
-        <div v-if="confirm" class="confirm" role="alert">
-          <p>{{ label(confirm === 'remove' ? 'confirmRemove' : 'confirmDisable') }}</p>
-          <div class="actions">
-            <q-btn no-caps flat :label="t('common.cancel')" :disable="busy" @click="confirm = ''" />
-            <q-btn
-              no-caps
-              unelevated
-              color="negative"
-              :label="label(confirm)"
-              :loading="busy"
-              @click="save(false)"
-            />
-          </div>
-        </div>
-        <template v-else>
-          <div v-if="importing" class="import">
-            <p>{{ label('hint') }}</p>
-            <q-file
-              dark
-              outlined
-              dense
-              clearable
-              :model-value="file"
-              :label="label('file')"
-              accept=".conf,text/plain,application/octet-stream"
-              :max-file-size="maxSize"
-              :disable="busy"
-              @update:model-value="select"
-              @rejected="reject"
-            >
-              <template #prepend><q-icon name="mdi-file-key-outline" /></template>
-            </q-file>
-          </div>
-          <div class="actions">
-            <q-btn
-              v-if="importing || !status.enabled"
-              color="primary"
-              no-caps
-              unelevated
-              :disable="busy || (importing && !file)"
-              :loading="action === 'save'"
-              :label="label(importing ? 'import' : 'enable')"
-              @click="save(true)"
-            />
-            <q-btn
-              v-if="status.configured || status.enabled"
-              flat
-              no-caps
-              :disable="busy"
-              :label="replace ? t('common.cancel') : label('replace')"
-              @click="edit"
-            />
-            <q-btn
-              v-if="status.enabled && !replace"
-              flat
-              no-caps
-              :disable="busy"
-              :label="label('disable')"
-              @click="confirm = 'disable'"
-            />
-            <q-btn
-              v-if="status.configured && !replace"
-              flat
-              no-caps
-              color="red-4"
-              :disable="busy"
-              :label="label('remove')"
-              @click="confirm = 'remove'"
-            />
-          </div>
-        </template>
+      <template v-if="enabled">
+        <q-file
+          dark
+          outlined
+          dense
+          clearable
+          :model-value="file"
+          :label="label(status.configured ? 'replace' : 'file')"
+          accept=".conf,text/plain,application/octet-stream"
+          :max-file-size="maxSize"
+          :disable="busy"
+          @update:model-value="select"
+          @rejected="reject"
+        >
+          <template #prepend><q-icon name="mdi-file-key-outline" /></template>
+        </q-file>
+        <p>{{ label(status.configured && !file ? 'keep' : 'hint') }}</p>
       </template>
-      <p v-if="error" class="warning" role="alert">{{ label(error) }}</p>
-    </div>
+      <template v-else>
+        <q-checkbox
+          v-if="status.configured"
+          v-model="remove"
+          dense
+          :disable="busy"
+          :label="label('remove')"
+          @update:model-value="confirmed = false"
+        />
+        <q-checkbox
+          v-if="needsConfirmation"
+          v-model="confirmed"
+          dense
+          class="warning"
+          :disable="busy"
+          :label="label(remove ? 'confirmRemove' : 'confirmDisable')"
+        />
+      </template>
+    </template>
+    <p v-if="error" class="warning" role="alert">{{ label(error) }}</p>
   </section>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useInterval } from 'src/composables/useInterval'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
-import {
-  getDownloaderWireGuard,
-  saveDownloaderWireGuard,
-  checkDownloaderExit,
-} from 'src/services/acquisitionAdminService'
+import { checkDownloaderExit } from 'src/services/acquisitionAdminService'
 
-const props = defineProps({ service: { type: Object, required: true } })
+const props = defineProps({
+  tunnel: { type: Object, required: true },
+  disabled: Boolean,
+})
 const { t, locale } = useI18n()
 const label = (name) => t('adminDownloaders.wireguard.' + name)
 const maxSize = 16 * 1024
-const status = ref(null)
-const expanded = ref(false)
-const reading = ref(false)
-const file = ref(null)
-const replace = ref(false)
-const confirm = ref('')
-const error = ref('')
-const action = ref('')
-const exit = ref('')
-const busy = computed(() => !!action.value)
-const importing = computed(() => replace.value || !status.value?.configured)
+const status = computed(() => props.tunnel.status)
 const connected = computed(() => status.value?.state === 'connected')
+const checking = ref(false)
+const busy = computed(() => props.disabled || checking.value)
+const file = ref(null)
+const choice = ref(null)
+const remove = ref(false)
+const confirmed = ref(false)
+const error = ref('')
+const exit = ref('')
+const enabled = computed({
+  get: () => choice.value ?? status.value?.enabled ?? false,
+  set(value) {
+    reset()
+    choice.value = value
+  },
+})
+const needsConfirmation = computed(() => !enabled.value && (status.value?.enabled || remove.value))
+const changed = computed(
+  () =>
+    !!file.value ||
+    remove.value ||
+    (choice.value !== null && choice.value !== status.value?.enabled),
+)
+const ready = computed(
+  () =>
+    !!status.value &&
+    !checking.value &&
+    (!needsConfirmation.value || confirmed.value) &&
+    (!enabled.value || !!file.value || status.value.configured) &&
+    error.value !== 'invalid_profile',
+)
 const handshake = computed(() => {
   const value = status.value?.last_handshake_at
   return value
@@ -170,54 +155,23 @@ const handshake = computed(() => {
       })
     : '–'
 })
-let revision = 0
-
-async function refresh() {
-  if (reading.value || busy.value) return
-  const id = ++revision
-  reading.value = true
-  try {
-    const current = await getDownloaderWireGuard(props.service.profile)
-    if (revision !== id) return
-    if (current.endpoint !== status.value?.endpoint || current.state !== 'connected')
-      exit.value = ''
-    status.value = current
-  } catch {
-    if (revision === id) {
-      status.value = null
-      exit.value = ''
-      confirm.value = ''
-    }
-  } finally {
-    reading.value = false
-  }
-}
-watch(() => props.service, refresh, { immediate: true })
-useInterval(
+watch([connected, () => status.value?.endpoint], () => {
+  exit.value = ''
+})
+watch(
+  () => status.value?.enabled,
   () => {
-    if (!document.hidden && (expanded.value || status.value?.enabled)) refresh()
+    confirmed.value = false
   },
-  5000,
-  { immediate: true },
 )
 
 function reset() {
   file.value = null
-  replace.value = false
-  confirm.value = ''
+  choice.value = null
+  remove.value = false
+  confirmed.value = false
   error.value = ''
   exit.value = ''
-}
-function toggle() {
-  if (busy.value) return
-  expanded.value = !expanded.value
-  reset()
-  if (expanded.value) refresh()
-}
-function edit() {
-  const next = !replace.value
-  reset()
-  replace.value = next
 }
 function reject() {
   file.value = null
@@ -225,40 +179,45 @@ function reject() {
 }
 function select(value) {
   file.value = value
+  if (value) choice.value = true
   error.value = ''
 }
 async function check() {
-  if (busy.value || !connected.value) return
-  revision++
-  action.value = 'check'
+  if (busy.value || !connected.value || changed.value) return
+  const endpoint = status.value.endpoint
+  checking.value = true
   error.value = ''
   exit.value = ''
   try {
-    exit.value = await checkDownloaderExit(props.service.profile)
+    const ip = await checkDownloaderExit(props.tunnel.profile)
+    if (connected.value && status.value.endpoint === endpoint) exit.value = ip
   } catch {
     error.value = 'checkFailed'
   } finally {
-    action.value = ''
+    checking.value = false
   }
 }
-async function save(enabled) {
-  if (busy.value || (!enabled && !confirm.value)) return
-  const payload = { enabled }
-  if (!enabled) {
-    payload.confirm_direct = true
-    payload.remove = confirm.value === 'remove'
-  }
-  revision++
+
+// Called only by the downloader form. The key never enters the client record.
+async function apply() {
+  if (!ready.value || !changed.value) return false
   error.value = ''
-  action.value = 'save'
+  const payload = { enabled: enabled.value }
+  if (needsConfirmation.value) {
+    payload.confirm_direct = true
+    payload.remove = remove.value
+  }
   try {
-    if (enabled && importing.value) {
-      const picked = file.value
-      if (!picked || !picked.size || picked.size > maxSize) return reject()
-      payload.profile = await picked.text()
+    if (file.value) {
+      if (!file.value.size || file.value.size > maxSize) {
+        reject()
+        return false
+      }
+      payload.profile = await file.value.text()
     }
-    status.value = await saveDownloaderWireGuard(props.service.profile, payload)
+    await props.tunnel.apply(payload)
     reset()
+    return true
   } catch (reason) {
     const code = reason.response?.data?.detail
     const known = [
@@ -278,75 +237,42 @@ async function save(enabled) {
       'confirm_direct',
     ]
     error.value = known.includes(code) ? code : 'saveFailed'
-  } finally {
-    action.value = ''
-    if (error.value === 'saveFailed') refresh()
+    if (error.value === 'saveFailed') {
+      confirmed.value = false
+      await props.tunnel.refresh()
+    }
+    return false
   }
 }
+defineExpose({ ready, changed, needsConfirmation, apply })
 </script>
 <style scoped lang="scss">
 .vpn {
-  margin: 0 var(--inset) 14px;
-  color: #b8bdc6;
-  background: #ffffff06;
-  border: 1px solid var(--admin-line, #ffffff15);
-  border-radius: 10px;
-  overflow-wrap: anywhere;
-}
-.summary {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 500;
-  color: #edf0f5;
-  text-align: left;
-  min-height: 44px;
-  &:hover {
-    background: #ffffff07;
-  }
-  &:focus-visible {
-    outline: 2px solid #82bfff;
-  }
-  .state {
-    margin-left: auto;
-    font-size: 13px;
-    font-weight: 400;
-    color: #b8bdc6;
-    text-align: right;
-  }
-  .connected {
-    color: #59ddb2;
-  }
-  .waiting {
-    color: #ffcb75;
-  }
-}
-.details {
   display: grid;
-  padding: 4px 12px 14px;
-  gap: 14px;
   grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid #ffffff20;
+  padding-top: 10px;
+  color: #b8bdc6;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.5;
   p {
     margin: 0;
-    font-size: 13px;
-    line-height: 1.55;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 550;
+    color: #f3f5f7;
   }
   .warning {
     color: #ffcb75;
   }
-}
-.import,
-.confirm {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  :deep(.q-checkbox) {
+    align-items: flex-start;
+  }
 }
 .stats {
   display: grid;
@@ -366,13 +292,9 @@ async function save(enabled) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  :deep(.q-btn) {
-    max-width: 100%;
-  }
+  gap: 5px 12px;
 }
 .exit {
-  gap: 5px 12px;
   color: #a9cfff;
   span {
     font-size: 12px;

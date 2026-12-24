@@ -93,14 +93,36 @@
             <q-item-section>
               <q-item-label class="name" :title="row.label">{{ row.label }}</q-item-label>
               <q-item-label v-if="row.service" caption class="status">
+                <span class="service-state">
+                  <span
+                    class="status-dot"
+                    :class="{
+                      ready: row.service.detected && row.service.ready && row.entry,
+                      warning: !row.service.detected || !row.service.ready,
+                    }"
+                  />
+                  {{ status(row.service, row.entry) }}
+                </span>
                 <span
-                  class="status-dot"
+                  v-if="row.tunnel"
+                  class="vpn-status"
                   :class="{
-                    ready: row.service.detected && row.service.ready && row.entry,
-                    warning: !row.service.detected || !row.service.ready,
+                    connected: row.tunnel.status?.state === 'connected',
+                    waiting:
+                      !row.tunnel.status ||
+                      (row.tunnel.status.enabled && row.tunnel.status.state !== 'connected'),
                   }"
-                />
-                {{ status(row.service, row.entry) }}
+                >
+                  <q-icon name="mdi-shield-outline" size="14px" />
+                  VPN ·
+                  {{
+                    t(
+                      'adminDownloaders.wireguard.' +
+                        (row.tunnel.status?.state ||
+                          (row.tunnel.reading ? 'checking' : 'unavailable')),
+                    )
+                  }}
+                </span>
               </q-item-label>
               <q-item-label v-else caption class="endpoint" :title="row.host">{{
                 row.host?.replace(/^https?:\/\//i, '')
@@ -126,7 +148,7 @@
                 flat
                 icon="mdi-pencil-outline"
                 :aria-label="t('common.edit') + ' ' + row.entry.label"
-                @click="editor.open(row.entry)"
+                @click="edit(row)"
               />
               <q-btn
                 v-else
@@ -145,7 +167,7 @@
                       </q-item-section>
                     </q-item>
                     <q-separator dark />
-                    <q-item clickable @click="editor.open(row.entry)">
+                    <q-item clickable @click="edit(row)">
                       <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
                       <q-item-section>{{ t('common.edit') }}</q-item-section>
                     </q-item>
@@ -160,25 +182,28 @@
               </q-btn>
             </q-item-section>
             <q-item-section
-              v-else-if="
-                row.service?.detected && row.service.ready && !configError && !discoveryError
-              "
+              v-else-if="row.service?.detected && !configError && !discoveryError"
               side
             >
               <q-btn
+                v-if="row.service.ready"
                 flat
                 no-caps
                 class="adopt"
                 :disable="loading"
                 :label="t('setupGuide.adopt')"
-                @click="editor.open(row.service)"
+                @click="edit(row)"
+              />
+              <q-btn
+                v-else-if="row.tunnel"
+                round
+                flat
+                icon="mdi-pencil-outline"
+                :aria-label="t('common.edit') + ' ' + row.label"
+                @click="edit(row)"
               />
             </q-item-section>
           </q-item>
-          <DownloaderWireGuard
-            v-if="row.service?.profile && row.service.detected"
-            :service="row.service"
-          />
           <UsenetProvider
             v-if="row.provider && providerOpen"
             id="nntp-provider"
@@ -207,7 +232,7 @@ import {
   discoverInternalDownloaders,
   deleteDownloader,
 } from 'src/services/acquisitionAdminService'
-import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
+import { useDownloaderTunnels } from 'src/composables/useDownloaderTunnels'
 import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
@@ -220,6 +245,7 @@ const q = useQuasar()
 const editor = ref(null)
 const providerOpen = ref(false)
 const services = ref([])
+const tunnels = useDownloaderTunnels(services)
 const configured = ref([])
 const loading = ref(false)
 const configError = ref(false)
@@ -253,6 +279,7 @@ function clientRow(service, entry) {
     verify_ssl: client.verify_ssl,
     created_at: client.created_at || '',
     provider: service?.type === 'usenet_downloader',
+    tunnel: service && tunnels.value.get(service.profile),
     service,
     entry,
   }
@@ -279,6 +306,9 @@ const { showDeleteDialog, deleting, confirmDelete, performDelete } = useAdminDel
   onError: () => q.notify({ type: 'negative', message: t('adminDownloaders.deleteError') }),
 })
 
+function edit(row) {
+  editor.value.open(row.entry ?? row.service, row.tunnel)
+}
 function sort(key) {
   descending.value = key === sortBy.value ? !descending.value : key === 'created_at'
   sortBy.value = key
@@ -434,8 +464,14 @@ onMounted(refreshServices)
 }
 .status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
+  .service-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
   .status-dot {
     flex: none;
     width: 7px;
@@ -448,6 +484,27 @@ onMounted(refreshServices)
     &.warning {
       background: #efb35c;
     }
+  }
+}
+@container services (max-width: 430px) {
+  .status {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.vpn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #ffffff0d;
+  font-size: 12px;
+  &.connected {
+    color: #59ddb2;
+  }
+  &.waiting {
+    color: #ffcb75;
   }
 }
 .adopt {

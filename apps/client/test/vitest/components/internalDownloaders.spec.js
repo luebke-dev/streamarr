@@ -54,18 +54,20 @@ beforeEach(() => {
     state: 'direct',
   })
   svc.listDownloaders.mockResolvedValue([client])
+  svc.createDownloader.mockResolvedValue({ guid: 'new-client' })
   svc.getDownloaderTypes.mockResolvedValue(
     [usenet, torrent].map((row) => ({ domain: row.type, name: row.label })),
   )
 })
 
-async function list(embedded = true) {
+async function list(embedded = true, withEditor = false) {
   const page = mount(DownloadersPage, {
     props: { embedded },
     global: {
       stubs: {
         QPage: { template: '<main><slot /></main>' },
-        DownloaderDialog: true,
+        DownloaderDialog: !withEditor,
+        QDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
         ConfirmDeleteDialog: true,
       },
     },
@@ -292,82 +294,252 @@ const connected = {
   last_handshake_at: 1700000000,
 }
 
-it('keeps WireGuard controls local to each bundled row, including setup', async () => {
-  svc.listDownloaders.mockResolvedValue([client, remote])
-  const page = await list()
-  const panels = page.findAllComponents(DownloaderWireGuard)
-  expect(panels).toHaveLength(2)
-  expect(panels.map((panel) => panel.props('service').profile)).toEqual(['usenet', 'torrent'])
-  expect(svc.checkDownloaderExit).not.toHaveBeenCalled()
-  const panel = panels[1]
-  await panel.get('button.summary').trigger('click')
+const direct = { enabled: false, configured: false, state: 'direct' }
+const profile = '[Interface]\nPrivateKey = not-for-rendering'
+const file = () => ({ size: profile.length, text: vi.fn().mockResolvedValue(profile) })
+
+async function open(page, row = 0) {
+  page.vm.edit(page.vm.rows[row])
   await flushPromises()
-  const text = '[Interface]\nPrivateKey = not-for-rendering'
-  panel.vm.select({ size: text.length, text: async () => text })
+  return page.getComponent(DownloaderDialog)
+}
+async function setField(panel, component, value, index = 0) {
+  panel.findAllComponents({ name: component })[index].vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+async function submit(panel) {
+  await panel.get('form').trigger('submit')
+  await flushPromises()
+}
+
+it.each([true, false])(
+  'shows only VPN status for built-in downloaders (setup %s)',
+  async (embedded) => {
+    svc.listDownloaders.mockResolvedValue([client, remote])
+    svc.getDownloaderWireGuard.mockImplementation(async (name) =>
+      name === 'torrent' ? direct : connected,
+    )
+    const page = await list(embedded, true)
+    expect(page.findAll('.vpn-status').map((chip) => chip.text())).toEqual([
+      'VPN · adminDownloaders.wireguard.connected',
+      'VPN · adminDownloaders.wireguard.direct',
+    ])
+    expect(page.findComponent(DownloaderWireGuard).exists()).toBe(false)
+    expect(page.text()).not.toContain(connected.endpoint)
+    expect(svc.checkDownloaderExit).not.toHaveBeenCalled()
+    const panel = await open(page, 2)
+    expect(panel.findComponent(DownloaderWireGuard).exists()).toBe(false)
+    expect(svc.getDownloaderWireGuard).toHaveBeenCalledTimes(2)
+    page.unmount()
+  },
+)
+
+it('only enables WireGuard on save and protects the service before registering it', async () => {
+  const page = await list(true, true)
+  await page.get('.adopt').trigger('click')
+  await flushPromises()
+  const panel = page.getComponent(DownloaderDialog)
+  expect(panel.findAll('button[type="submit"]')).toHaveLength(1)
+  await setField(panel, 'QToggle', true)
+  await submit(panel)
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  const picked = file()
+  await setField(panel, 'QFile', picked)
+  expect(picked.text).not.toHaveBeenCalled()
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
   svc.saveDownloaderWireGuard.mockResolvedValue(connected)
-  await panel.vm.save(true)
-  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('torrent', {
-    enabled: true,
-    profile: text,
+  await submit(panel)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('torrent', { enabled: true, profile })
+  expect(svc.saveDownloaderWireGuard.mock.invocationCallOrder[0]).toBeLessThan(
+    svc.createDownloader.mock.invocationCallOrder[0],
+  )
+  expect(svc.createDownloader).toHaveBeenCalledWith({
+    host: torrent.host,
+    type: torrent.type,
+    label: torrent.label,
+    ssl: false,
+    verify_ssl: true,
   })
-  expect(panel.vm.file).toBeNull()
-  expect(panel.text()).toContain(connected.endpoint)
   expect(page.html()).not.toContain('not-for-rendering')
-  expect(panels[0].vm.status.enabled).toBe(false)
-  svc.checkDownloaderExit.mockResolvedValue('203.0.113.72')
-  await panel.vm.check()
-  expect(svc.checkDownloaderExit).toHaveBeenCalledWith('torrent')
-  expect(panel.text()).toContain('203.0.113.72')
   page.unmount()
 })
 
-it('requires explicit confirmation to switch back to direct, even when offline', async () => {
-  svc.getDownloaderWireGuard.mockResolvedValue({ ...connected, state: 'offline' })
-  const page = await list(false)
-  const panel = page.getComponent(DownloaderWireGuard)
-  await panel.get('button.summary').trigger('click')
-  await flushPromises()
-  expect(panel.text()).toContain('wireguard.waiting')
-  await panel.vm.save(false)
-  await panel.vm.check()
-  expect(svc.checkDownloaderExit).not.toHaveBeenCalled()
+it('does not register an unprotected service after an import conflict, and discards the file on cancel', async () => {
+  const page = await list(true, true)
+  let panel = await open(page, 1)
+  await setField(panel, 'QToggle', true)
+  await setField(panel, 'QFile', { size: 20000 })
+  await submit(panel)
   expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
-  panel.vm.confirm = 'disable'
-  svc.saveDownloaderWireGuard.mockResolvedValue({ ...connected, state: 'direct', enabled: false })
-  await panel.vm.save(false)
-  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('usenet', {
-    enabled: false,
-    confirm_direct: true,
-    remove: false,
-  })
-  panel.vm.confirm = 'remove'
-  await panel.vm.save(false)
-  expect(svc.saveDownloaderWireGuard).toHaveBeenLastCalledWith('usenet', {
-    enabled: false,
-    confirm_direct: true,
-    remove: true,
-  })
-  page.unmount()
-})
-
-it('keeps the active profile and discards local secrets on cancel after an import conflict', async () => {
-  svc.getDownloaderWireGuard.mockResolvedValue(connected)
-  const page = await list()
-  const panel = page.getComponent(DownloaderWireGuard)
-  await panel.get('button.summary').trigger('click')
-  await flushPromises()
-  panel.vm.edit()
-  panel.vm.select({ size: 20000 })
-  await panel.vm.save(true)
-  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
-  panel.vm.select({ size: 3, text: async () => 'abc' })
+  await setField(panel, 'QFile', file())
   svc.saveDownloaderWireGuard.mockRejectedValue({
     response: { data: { detail: 'duplicate_device' } },
   })
-  await panel.vm.save(true)
-  expect(panel.vm.error).toBe('duplicate_device')
-  expect(panel.vm.status).toEqual(connected)
-  panel.vm.toggle()
-  expect(panel.vm.file).toBeNull()
+  await submit(panel)
+  expect(panel.text()).toContain('wireguard.duplicate_device')
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  expect(panel.html()).not.toContain('not-for-rendering')
+  await panel.get('.q-card__actions button').trigger('click')
+  await flushPromises()
+  expect(page.findComponent(DownloaderWireGuard).exists()).toBe(false)
+  panel = await open(page, 1)
+  await setField(panel, 'QToggle', true)
+  expect(panel.getComponent({ name: 'QFile' }).props('modelValue')).toBeNull()
+  page.unmount()
+})
+
+it('leaves the live tunnel untouched when editing a name and only checks the exit IP on request', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue(connected)
+  const page = await list(true, true)
+  const panel = await open(page)
+  expect(panel.text()).toContain(connected.endpoint)
+  svc.checkDownloaderExit.mockResolvedValue('203.0.113.72')
+  await panel.get('.exit button').trigger('click')
+  await flushPromises()
+  expect(svc.checkDownloaderExit).toHaveBeenCalledWith('usenet')
+  expect(panel.text()).toContain('203.0.113.72')
+  await setField(panel, 'QInput', 'News')
+  await submit(panel)
+  expect(svc.updateDownloader).toHaveBeenCalledWith(client.guid, {
+    label: 'News',
+    host: usenet.host,
+    type: usenet.type,
+    ssl: false,
+    verify_ssl: true,
+  })
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  page.unmount()
+})
+
+it('replaces a profile without rewriting the client record, and keeps the editor open while busy', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue(connected)
+  const page = await list(true, true)
+  const panel = await open(page)
+  await setField(panel, 'QFile', file())
+  svc.saveDownloaderWireGuard
+    .mockRejectedValueOnce({ response: { data: { detail: 'busy' } } })
+    .mockResolvedValue(connected)
+  await submit(panel)
+  expect(panel.text()).toContain('wireguard.busy')
+  await submit(panel)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('usenet', { enabled: true, profile })
+  expect(svc.updateDownloader).not.toHaveBeenCalled()
+  expect(panel.emitted('saved')).toHaveLength(1)
+  page.unmount()
+})
+
+it.each([false, true])(
+  'requires explicit consent before direct traffic even offline (remove %s)',
+  async (remove) => {
+    svc.getDownloaderWireGuard.mockResolvedValue({ ...connected, state: 'offline' })
+    const page = await list(true, true)
+    const panel = await open(page)
+    expect(panel.text()).toContain('wireguard.waiting')
+    await setField(panel, 'QToggle', false)
+    if (remove) await setField(panel, 'QCheckbox', true)
+    await submit(panel)
+    expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+    await setField(panel, 'QCheckbox', true, 1)
+    expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+    svc.saveDownloaderWireGuard.mockResolvedValue({ ...direct, configured: !remove })
+    await submit(panel)
+    expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('usenet', {
+      enabled: false,
+      confirm_direct: true,
+      remove,
+    })
+    page.unmount()
+  },
+)
+
+it('keeps VPN protection active when saving the downloader fails', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue(connected)
+  const page = await list(true, true)
+  const panel = await open(page)
+  await setField(panel, 'QInput', 'News')
+  await setField(panel, 'QToggle', false)
+  await setField(panel, 'QCheckbox', true, 1)
+  svc.updateDownloader.mockRejectedValueOnce(new Error('offline'))
+  await submit(panel)
+  expect(svc.updateDownloader).toHaveBeenCalledOnce()
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  expect(panel.emitted('saved')).toBeUndefined()
+  page.unmount()
+})
+
+it('allows preparing a VPN before NNTP is ready without adopting the downloader', async () => {
+  svc.discoverInternalDownloaders.mockResolvedValue([{ ...usenet, ready: false }])
+  svc.listDownloaders.mockResolvedValue([])
+  const page = await list(true, true)
+  const panel = await open(page)
+  await setField(panel, 'QToggle', true)
+  await setField(panel, 'QFile', file())
+  svc.saveDownloaderWireGuard.mockResolvedValue(connected)
+  await submit(panel)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('usenet', { enabled: true, profile })
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  page.unmount()
+})
+
+it('retries only the client record when VPN activation worked, ignoring a stale status response', async () => {
+  const page = await list(true, true)
+  const pending = Promise.withResolvers()
+  svc.getDownloaderWireGuard.mockReturnValueOnce(pending.promise)
+  const panel = await open(page)
+  await setField(panel, 'QInput', 'News')
+  await setField(panel, 'QToggle', true)
+  await setField(panel, 'QFile', file())
+  svc.saveDownloaderWireGuard.mockResolvedValue(connected)
+  svc.updateDownloader.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(client)
+  await submit(panel)
+  expect(panel.emitted('saved')).toBeUndefined()
+  pending.resolve(direct)
+  await flushPromises()
+  expect(panel.text()).toContain(connected.endpoint)
+  expect(panel.getComponent({ name: 'QFile' }).props('modelValue')).toBeNull()
+  await submit(panel)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledOnce()
+  expect(svc.updateDownloader).toHaveBeenCalledTimes(2)
+  expect(panel.emitted('saved')).toHaveLength(1)
+  page.unmount()
+})
+
+it('never registers an unverified service if reading its tunnel state fails', async () => {
+  svc.getDownloaderWireGuard.mockRejectedValue(new Error('offline'))
+  const page = await list(true, true)
+  const panel = await open(page, 1)
+  expect(panel.text()).toContain('wireguard.loadFailed')
+  expect(panel.get('button[type="submit"]').element.disabled).toBe(true)
+  await submit(panel)
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  page.unmount()
+})
+
+it('can rename a registered service when VPN status is unavailable without changing its policy', async () => {
+  svc.getDownloaderWireGuard.mockRejectedValue(new Error('offline'))
+  const page = await list(true, true)
+  const panel = await open(page)
+  await setField(panel, 'QInput', 'News')
+  await submit(panel)
+  expect(svc.updateDownloader).toHaveBeenCalledWith(
+    client.guid,
+    expect.objectContaining({ label: 'News' }),
+  )
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  page.unmount()
+})
+
+it('requires fresh confirmation after changing the decision to remove the saved profile', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue(connected)
+  const page = await list(true, true)
+  const panel = await open(page)
+  await setField(panel, 'QToggle', false)
+  await setField(panel, 'QCheckbox', true, 1)
+  expect(panel.get('button[type="submit"]').element.disabled).toBe(false)
+  await setField(panel, 'QCheckbox', true)
+  await submit(panel)
+  expect(panel.get('button[type="submit"]').element.disabled).toBe(true)
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
   page.unmount()
 })

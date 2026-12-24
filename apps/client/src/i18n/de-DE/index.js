@@ -3780,15 +3780,16 @@ export default {
       ipService: 'Einmalige Anfrage über das VPN an ipify.org',
       hint: 'Verwende pro Downloader einen eigenen Geräteschlüssel. Das Profil braucht eine feste Server-IP, DNS und eine Standardroute für jede verwendete IP-Version.',
       file: 'WireGuard-Profil (.conf)',
-      import: 'Importieren und aktivieren',
-      enable: 'VPN aktivieren',
-      disable: 'VPN deaktivieren',
-      replace: 'Profil wechseln',
+      keep: 'Lass das Feld leer, um das gespeicherte Profil zu behalten.',
+      replace: 'Neues Profil (.conf, optional)',
+      recordSaved:
+        'Downloader gespeichert. Prüfe den VPN-Status, bevor du den Wechsel erneut versuchst.',
+      vpnSaved: 'VPN gespeichert. Die übrigen Einstellungen konnten nicht gespeichert werden.',
       remove: 'Profil entfernen',
       confirmDisable:
-        'Dieser Downloader wird wieder direkt über deinen Internetanschluss laden. Seine öffentliche IP kann dabei sichtbar werden. Das Profil bleibt gespeichert.',
+        'Ich erlaube direkte Downloads mit meiner öffentlichen IP. Das Profil bleibt gespeichert.',
       confirmRemove:
-        'Das gespeicherte Profil wird gelöscht. Dieser Downloader verwendet danach die direkte Verbindung, auch für wartende Aufträge.',
+        'Ich bestätige das Löschen des Profils und erlaube direkte Downloads, auch für wartende Aufträge.',
       busy: 'Ein Download läuft noch. Warte, bis er abgeschlossen ist, oder stoppe ihn vor dem Wechsel.',
       duplicate_device:
         'Der andere Downloader nutzt diesen Geräteschlüssel bereits. Erstelle beim VPN-Anbieter einen eigenen Schlüssel für diesen Dienst.',
