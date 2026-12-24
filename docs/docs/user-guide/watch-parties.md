@@ -65,9 +65,11 @@ Split screen uses two to four simultaneous WebRTC streams. A guest uses one of y
 ### Use a phone as a controller
 
 1. Start a Couch Play game. The host opens **Connect a phone** in the game toolbar. The same QR code works for everyone, even when each player runs a different game on a split screen.
-2. Scan with your phone camera. Enter your name and select **Join**. You can play in a browser without a Streamarr account. Your phone needs HTTPS access to the server.
-3. To use your saved layout, choose **Open in Streamarr** before you join. The app must use the same server. You can also scan directly in the app under **Parties → Couch Play → Use phone as controller**.
+2. Open **Use phone as controller** on the mobile sign-in screen, even on a fresh install. If you are signed in, tap the QR icon next to your name in **Settings** or open **Parties → Couch Play → Use phone as controller**. You can also scan with the phone's camera and choose the browser or **Open in Streamarr**.
+3. Check the server address, enter a name and choose **Join**. You need HTTPS access to the host. A guest can join without a Streamarr account, a configured server or Streamarr Link.
 4. Show the host the four-digit number on your phone. The host checks the name and number and selects a free player slot, for example **P2**, or declines the request. Each phone needs its own approval.
+
+When you are signed in to the host's server, the app can use your saved layout. For another server the name starts blank and layout edits last for this connection. The app keeps your existing server and account settings.
 
 Keep the code open while people join. It expires after five minutes. Requests expire after 90 seconds or when the code closes, whichever comes first. Closing the code leaves approved controllers connected.
 

@@ -18,26 +18,19 @@ export function controllerLink({ session_id: id, ticket }, server = getServerUrl
   return url.href
 }
 
-export function readControllerLink(
-  value,
-  servers = [getServerUrl(), getConfiguredServerUrl(), location.origin],
-) {
-  if (typeof value !== 'string' || value.length > 4096) return null
+// An invitation only opens the local join form. Contact its HTTPS origin
+// after the guest explicitly submits a name, without changing server profiles.
+export function readControllerLink(value) {
+  if (typeof value !== 'string' || value.length > 4096 || /[\\\s]/.test(value)) return null
   let url
   try {
     url = new URL(value)
   } catch {
     return null
   }
-  if (
-    url.protocol !== 'https:' ||
-    url.pathname !== path ||
-    url.username ||
-    url.password ||
-    url.search ||
-    !servers.some((server) => isServerAddress(server) && new URL(server).origin === url.origin)
-  )
-    return null
+  // The host creates canonical links. Reject credentials, alternate paths,
+  // query strings and URL parser repairs before accepting an invitation.
+  if (url.protocol !== 'https:' || value !== url.origin + path + url.hash) return null
   const id = url.hash.slice(1, 17),
     ticket = url.hash.slice(18)
   if (url.hash[17] !== '.' || !sessionId.test(id) || !ticketShape.test(ticket)) return null
@@ -48,12 +41,25 @@ export function readControllerLink(
 // history, storage, analytics or a query string.
 export function takeBrowserController() {
   if (typeof window === 'undefined' || location.pathname !== path) return
-  pending = readControllerLink(location.href, [location.origin])
+  pending = readControllerLink(location.href)
   if (location.hash || location.search) history.replaceState(history.state, '', path)
 }
 
-export function pairFromApp(link) {
-  pending = { ...link, app: true }
+// Only the signed-in server may use the account's stored controller layout.
+export function isOwnControllerServer(origin) {
+  return [getServerUrl(), getConfiguredServerUrl(), location.origin].some(
+    (server) => isServerAddress(server) && new URL(server).origin === origin,
+  )
+}
+
+export async function openController(router, link) {
+  const grant = { ...link, app: true }
+  pending = grant
+  try {
+    await router.push({ name: 'couch-controller' })
+  } finally {
+    if (pending === grant) pending = null
+  }
 }
 
 export function takeController() {
@@ -80,12 +86,12 @@ export function controllerAppLink(
   )
 }
 
-export function readControllerAppLink(value, servers) {
+export function readControllerAppLink(value) {
   if (typeof value !== 'string' || value.length > 5500) return null
   const encoded = /^streamarr:\/\/controller\/([a-zA-Z0-9_-]+)$/.exec(value)?.[1]
   if (!encoded) return null
   try {
-    return readControllerLink(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')), servers)
+    return readControllerLink(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')))
   } catch {
     return null
   }
@@ -102,8 +108,8 @@ export function watchControllerLinks(router, warn) {
     try {
       await router.isReady()
       if (stopped) return
-      const link = readControllerAppLink(event.url, [getServerUrl(), getConfiguredServerUrl()])
-      if (!link) return warn('phoneWrongServer')
+      const link = readControllerAppLink(event.url)
+      if (!link) return warn('phoneInvalidInvite')
       const route = router.currentRoute.value
       if (
         route?.name === 'couch-controller' ||
@@ -111,12 +117,7 @@ export function watchControllerLinks(router, warn) {
         /^\/(offline\/)?play\//.test(route?.path || '')
       )
         return warn('phoneBusy')
-      pairFromApp(link)
-      try {
-        await router.push({ name: 'couch-controller' })
-      } finally {
-        pending = null
-      }
+      await openController(router, link)
     } finally {
       opening = false
     }

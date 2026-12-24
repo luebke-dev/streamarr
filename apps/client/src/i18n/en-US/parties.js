@@ -47,8 +47,9 @@ export default {
       phoneJoin: 'Join',
       phoneApp: 'Open in Streamarr',
       phoneBrowser: 'No app? Select Join to use your browser.',
-      phoneWrongServer:
-        'This invitation is for another server. Open it in your browser or select the matching server in Streamarr.',
+      phoneGuest:
+        'Join as a guest. Enter a name and wait for the host to approve you. Your account and server settings stay unchanged.',
+      phoneInvalidInvite: 'This controller invitation is invalid. Scan the code again.',
       phoneBusy: 'End your current playback or controller connection before joining.',
       phoneWait: 'Waiting for approval. Show the host this number.',
       phoneDenied: 'Your request was declined.',

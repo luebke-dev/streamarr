@@ -87,7 +87,7 @@
       :label="t('party.couch.useCode')"
       @click="joining = true"
     />
-    <ApproveDevice controller @controller="openPhone" />
+    <QrScanner @controller="$emit('paired')" />
   </section>
 </template>
 
@@ -97,17 +97,9 @@ import { accountPermissions } from 'src/shared/session/accountPermissions'
 import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'src/features/parties/party'
 import CouchPair from './CouchPair.vue'
-import { useRouter } from 'vue-router'
-import ApproveDevice from 'src/features/account/devices/ApproveDevice.vue'
-import { pairFromApp } from 'src/features/gaming/couch-play/couchController'
+import QrScanner from 'src/features/devices/QrScanner.vue'
 
 const emit = defineEmits(['browse', 'paired'])
-const router = useRouter()
-function openPhone(link) {
-  pairFromApp(link)
-  emit('paired')
-  router.push({ name: 'couch-controller' })
-}
 const { t } = useI18n()
 const party = usePartyStore()
 const count = ref(2)

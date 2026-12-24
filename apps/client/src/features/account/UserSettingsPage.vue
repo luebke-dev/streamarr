@@ -8,10 +8,7 @@
             <strong class="ellipsis" :title="displayName">{{ displayName }}</strong>
             <span class="ellipsis" :title="account.email">{{ account.email }}</span>
           </div>
-          <ApproveDevice
-            v-if="authStore.qrLoginEnabled"
-            @approved="devicesSection?.scheduleReload()"
-          />
+          <QrScanner device-login @approved="devicesSection?.scheduleReload()" />
         </div>
         <nav :aria-label="t('settings.title')">
           <div v-for="group in groups" :key="group.label" class="nav-group">
@@ -399,7 +396,7 @@ import { isDesktopApp, reloadDesktopWindow } from 'src/platform/runtime'
 import { logger } from 'src/shared/utils/logger'
 import AvatarField from 'src/features/account/AvatarField.vue'
 import AppearanceSection from 'src/features/account/appearance/AppearanceSection.vue'
-import ApproveDevice from 'src/features/account/devices/ApproveDevice.vue'
+import QrScanner from 'src/features/devices/QrScanner.vue'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import SecuritySection from './SecuritySection.vue'
 import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'

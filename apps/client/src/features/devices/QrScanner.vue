@@ -1,22 +1,22 @@
 <template>
   <q-btn
-    :round="!controller"
+    :round="deviceLogin"
     flat
     no-caps
     align="left"
     icon="mdi-qrcode-scan"
-    :class="controller ? 'full-width' : 'scan-button'"
-    :label="controller ? $t('party.couch.usePhone') : undefined"
-    :aria-label="$t(controller ? 'party.couch.usePhone' : 'auth.qrScan')"
+    :class="!deviceLogin ? 'full-width' : 'scan-button'"
+    :label="!deviceLogin ? $t('party.couch.usePhone') : undefined"
+    :aria-label="$t(!deviceLogin ? 'party.couch.usePhone' : 'auth.qrScan')"
     @click="open = true"
   >
-    <q-tooltip v-if="!controller">{{ $t('auth.qrScan') }}</q-tooltip>
+    <q-tooltip v-if="deviceLogin">{{ $t('auth.qrScan') }}</q-tooltip>
   </q-btn>
   <q-dialog v-model="open" @show="scan" @before-hide="stop">
     <q-card dark style="width: 390px; max-width: 94vw">
       <q-card-section>
-        <div class="text-h6">{{ $t(controller ? 'party.couch.scanPhone' : 'auth.qrScan') }}</div>
-        <div v-if="message" role="status" class="q-mt-sm">{{ $t('auth.' + message) }}</div>
+        <div class="text-h6">{{ $t(!deviceLogin ? 'party.couch.scanPhone' : 'auth.qrScan') }}</div>
+        <div v-if="message" role="status" class="q-mt-sm">{{ $t(message) }}</div>
         <template v-else-if="pair">
           <div class="text-center q-my-md text-h4" style="letter-spacing: 0.15em">
             {{ pair.code }}
@@ -53,8 +53,10 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { approveDevicePairing } from 'src/shared/devices/deviceApi'
 import { getServerUrl } from 'src/platform/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/shared/devices/qrPairing'
-import { readControllerLink } from 'src/features/gaming/couch-play/couchController'
-const props = defineProps({ controller: Boolean })
+import { useRouter } from 'vue-router'
+import { openController, readControllerLink } from 'src/features/gaming/couch-play/couchController'
+const props = defineProps({ deviceLogin: Boolean })
+const router = useRouter()
 const emit = defineEmits(['approved', 'controller'])
 const open = ref(false),
   busy = ref(false),
@@ -137,20 +139,23 @@ async function scan() {
           })
           if (qr) {
             release()
-            const parsed = props.controller
-              ? readControllerLink(qr.data)
-              : await parsePairing(qr.data).catch(() => null)
+            // Controller invitations stay local. Only the signed-in profile
+            // scanner accepts a device sign-in challenge, and approval is explicit.
+            const lobby = readControllerLink(qr.data)
+            const login =
+              !lobby && props.deviceLogin ? await parsePairing(qr.data).catch(() => null) : null
             if (signal.aborted) return
-            outline(ctx, qr.location, !!parsed)
+            outline(ctx, qr.location, !!(lobby || login))
             detected.value = true
             timer = setTimeout(() => {
               if (signal.aborted) return
               detected.value = false
-              if (parsed && props.controller) {
+              if (lobby) {
                 open.value = false
-                emit('controller', parsed)
-              } else if (parsed) pair.value = parsed
-              else message.value = 'qrInvalid'
+                emit('controller')
+                void openController(router, lobby)
+              } else if (login) pair.value = login
+              else message.value = 'auth.qrInvalid'
             }, 800)
             return
           }
@@ -159,7 +164,7 @@ async function scan() {
       } catch {
         if (!signal.aborted) {
           release()
-          message.value = 'qrInvalid'
+          message.value = 'auth.qrInvalid'
         }
       }
     }
@@ -167,18 +172,18 @@ async function scan() {
   } catch {
     if (!signal.aborted) {
       release()
-      message.value = 'qrCamera'
+      message.value = 'auth.qrCamera'
     }
   }
 }
 async function approve() {
   const signal = ctrl.signal
   const pending = pair.value
-  if (!pending || busy.value) return
+  if (!props.deviceLogin || !pending || busy.value) return
   busy.value = true
   try {
     if (Date.now() >= pending.expires) {
-      message.value = 'qrExpired'
+      message.value = 'auth.qrExpired'
       return
     }
     const server = pairingServer(getServerUrl(window.location.origin))
@@ -186,12 +191,12 @@ async function approve() {
     if (signal.aborted) return
     await deliverPairing(pending, server, grant, signal)
     if (!signal.aborted) {
-      message.value = 'qrApproved'
+      message.value = 'auth.qrApproved'
       emit('approved')
     }
   } catch (error) {
     if (!signal.aborted) {
-      message.value = error.response?.status === 403 ? 'qrLinkRequired' : 'qrError'
+      message.value = error.response?.status === 403 ? 'auth.qrLinkRequired' : 'auth.qrError'
     }
   } finally {
     if (!signal.aborted) {

@@ -46,8 +46,9 @@ export default {
       phoneJoin: 'Beitreten',
       phoneApp: 'In Streamarr öffnen',
       phoneBrowser: 'Keine App? Mit „Beitreten“ kannst du direkt im Browser spielen.',
-      phoneWrongServer:
-        'Die Einladung gehört zu einem anderen Server. Öffne sie im Browser oder wähle in Streamarr den passenden Server.',
+      phoneGuest:
+        'Gib einen Gastnamen ein. Der Gastgeber bestätigt deinen Beitritt. Dein Konto und die Servereinstellungen bleiben unverändert.',
+      phoneInvalidInvite: 'Diese Controller-Einladung ist ungültig. Scanne den Code erneut.',
       phoneBusy: 'Beende die aktuelle Wiedergabe oder Controller-Verbindung, bevor du beitrittst.',
       phoneWait: 'Warte auf die Freigabe. Zeige dem Gastgeber diese Nummer.',
       phoneDenied: 'Deine Anfrage wurde abgelehnt.',

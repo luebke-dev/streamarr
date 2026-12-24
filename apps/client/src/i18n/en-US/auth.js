@@ -7,7 +7,7 @@ export default {
     hideQr: 'Hide QR code',
     deviceQrSubtitle:
       'On your signed-in device, scan this code in Settings → Devices and compare the numbers.',
-    qrScan: 'Sign in a device with QR',
+    qrScan: 'Scan QR code',
     qrApprove: 'Allow sign-in',
     qrWarning:
       'Do the numbers match? Only approve a device you have in front of you. It will have access to your account.',

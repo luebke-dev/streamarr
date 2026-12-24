@@ -28,6 +28,8 @@ In a browser, open the address your administrator gave you. In the [Android](and
 !!! tip "The login screen is still open"
     Check that both devices use the same server and can reach it. Check HTTPS and connectivity to the Streamarr Link service. If the code expires, choose **Create a new code** on the new device and scan it again.
 
+The same scanner also accepts [Couch Play invitations](watch-parties.md#use-a-phone-as-a-controller). Joining as a guest is independent of device sign-in. From the mobile sign-in page, **Use phone as controller** accepts only invitations to play.
+
 To end access later, open [My Devices](devices.md) and sign out that device.
 
 ## Create an account with an invitation

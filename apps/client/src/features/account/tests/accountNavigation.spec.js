@@ -10,7 +10,7 @@ import PageToolbarTitle from 'src/shared/navigation/PageToolbarTitle.vue'
 import { providePageTitle } from 'src/shared/navigation/usePageTitle'
 import Settings from 'src/features/account/UserSettingsPage.vue'
 import AvatarField from 'src/features/account/AvatarField.vue'
-import ApproveDevice from 'src/features/account/devices/ApproveDevice.vue'
+import QrScanner from 'src/features/devices/QrScanner.vue'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import { getInitials } from 'src/shared/utils/userDisplay'
 import de from 'src/i18n/de-DE'
@@ -129,20 +129,20 @@ describe('Account toolbar', () => {
   })
 })
 describe('Account overview', () => {
-  it('only offers the QR icon in the identity card when Link is enabled', async () => {
+  it('offers the shared scanner in the identity card even when QR sign-in is unavailable', async () => {
     const page = await render(Settings)
-    expect(page.find('.scan-button').exists()).toBe(false)
-    auth.qrLoginEnabled = true
-    await nextTick()
     const button = page.get('.identity .scan-button')
-    expect(button.attributes('aria-label')).toBe('Gerät per QR-Code anmelden')
+    expect(button.attributes('aria-label')).toBe('QR-Code scannen')
     expect(button.text()).toBe('')
     expect(button.find('.mdi-qrcode-scan').exists()).toBe(true)
     expect(page.find('video').exists()).toBe(false)
+    auth.qrLoginEnabled = true
+    await nextTick()
+    expect(page.getComponent(QrScanner).props('deviceLogin')).toBe(true)
     route.query = { section: 'devices' }
     await flushPromises()
     expect(page.findAll('.scan-button')).toHaveLength(1)
-    page.getComponent(ApproveDevice).vm.$emit('approved')
+    page.getComponent(QrScanner).vm.$emit('approved')
     expect(scheduleReload).toHaveBeenCalledOnce()
   })
   it('titles the current section once and ignores unavailable sections', async () => {

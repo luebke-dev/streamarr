@@ -5,6 +5,7 @@ import {
   connectController,
   controllerAppLink,
   controllerLink,
+  isOwnControllerServer,
   readControllerAppLink,
   readControllerLink,
   requestController,
@@ -51,16 +52,19 @@ afterEach(() => {
 })
 
 describe('one lobby per couch', () => {
-  it('accepts only configured HTTPS addresses and moves the code out of the browser URL once', () => {
+  it('accepts valid HTTPS invitations and moves the code out of the browser URL once', () => {
     expect(readControllerLink(ask)).toEqual(lobby)
     for (const url of [
       ask.replace('https', 'http'),
-      ask.replace(origin, origin + '.invalid'),
+      ask.replace('https://', 'https:'),
+      ask + '\n',
       ask.replace('https://', 'https://user@'),
       ask.replace('#', '?code='),
       ask + '?track=1',
       ask.replace(id, '4/' + id),
-      ask.replace('/controller', '/auth'),
+      ask.replace('/controller#', '/auth#'),
+      ask.replace('/controller#', '/x/../controller#'),
+      ask.replace('/controller#', '/controller?#'),
       ask + '#invalid',
     ])
       expect(readControllerLink(url)).toBeNull()
@@ -72,10 +76,14 @@ describe('one lobby per couch', () => {
     expect(takeController()).toEqual(lobby)
     expect(takeController()).toBeNull()
   })
-  it('hands only the request code to the installed app and refuses foreign servers', () => {
+  it('passes only the invitation to the app and distinguishes guest and account servers', () => {
     const url = controllerAppLink({ ...lobby, name: 'Private Name' }, false)
     expect(readControllerAppLink(url)).toEqual(lobby)
-    expect(readControllerAppLink(url, ['https://different.example.test'])).toBeNull()
+    const other = { ...lobby, origin: 'https://other.example.test:8443' }
+    expect(readControllerAppLink(controllerAppLink(other, false))).toEqual(other)
+    expect(isOwnControllerServer(other.origin)).toBe(false)
+    expect(isOwnControllerServer(origin)).toBe(true)
+    expect(isOwnControllerServer('https://link.example.test')).toBe(true)
     expect(readControllerAppLink(url + '?debug')).toBeNull()
     const android = controllerAppLink(lobby, true)
     expect(android).toContain(';package=dev.luebke.streamarr;')
@@ -115,11 +123,15 @@ describe('one lobby per couch', () => {
     route.path = '/play/game'
     await open(link)
     expect(warn).toHaveBeenCalledWith('phoneBusy')
-    await open({
-      url: controllerAppLink({ ...lobby, origin: 'https://other.example.test' }, false),
-    })
-    expect(warn).toHaveBeenCalledWith('phoneWrongServer')
     expect(push).toHaveBeenCalledTimes(1)
+    route.path = '/auth/login'
+    const other = { ...lobby, origin: 'https://other.example.test' }
+    push.mockImplementationOnce(() => expect(takeController()).toEqual({ ...other, app: true }))
+    await open({ url: controllerAppLink(other, false) })
+    expect(push).toHaveBeenCalledTimes(2)
+    await open({ url: 'streamarr://controller/invalid' })
+    expect(warn).toHaveBeenCalledWith('phoneInvalidInvite')
+    expect(push).toHaveBeenCalledTimes(2)
     stop()
     await flushPromises()
     expect(remove).toHaveBeenCalledOnce()

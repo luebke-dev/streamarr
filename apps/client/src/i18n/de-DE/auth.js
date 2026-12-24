@@ -7,7 +7,7 @@ export default {
     hideQr: 'QR-Code ausblenden',
     deviceQrSubtitle:
       'Auf dem angemeldeten Gerät unter Einstellungen → Geräte den Code scannen und die Zahlen vergleichen.',
-    qrScan: 'Gerät per QR-Code anmelden',
+    qrScan: 'QR-Code scannen',
     qrApprove: 'Anmeldung erlauben',
     qrWarning:
       'Stimmen die Zahlen auf beiden Geräten überein? Bestätige nur, wenn du das andere Gerät selbst vor dir hast. Es erhält Zugriff auf dein Konto.',

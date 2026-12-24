@@ -5,7 +5,7 @@
       :player="seat.screen"
       :android="android"
       :game-id="seat.media_id"
-      :temporary="!lobby.app || !auth.isAuthenticated"
+      :temporary="!personal"
       @contextmenu.prevent
       @input="send"
       @exit="leave"
@@ -15,7 +15,10 @@
         <div class="brand"><q-icon name="mdi-controller" size="24px" />Streamarr</div>
         <h1>{{ label('usePhone') }}</h1>
         <form v-if="lobby && mode === 'form'" @submit.prevent="join">
-          <p>{{ label('phoneInfo') }}</p>
+          <div class="server" dir="ltr">
+            <q-icon name="mdi-server" size="18px" /><bdi>{{ lobby.origin }}</bdi>
+          </div>
+          <p>{{ label(personal ? 'phoneInfo' : 'phoneGuest') }}</p>
           <q-input
             v-model="name"
             outlined
@@ -84,7 +87,7 @@
   </main>
 </template>
 <script setup>
-import { shallowRef, ref, onBeforeUnmount, onMounted } from 'vue'
+import { computed, shallowRef, ref, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
@@ -92,6 +95,7 @@ import {
   connectController,
   requestController,
   takeController,
+  isOwnControllerServer,
   controllerAppLink,
 } from 'src/features/gaming/couch-play/couchController'
 import { isAndroidApp } from 'src/platform/runtime'
@@ -103,7 +107,10 @@ const label = (key) => t('party.couch.' + key)
 const auth = useAuthStore()
 const lobby = takeController()
 const android = Boolean(lobby?.app && isAndroidApp())
-const name = ref(lobby?.app ? (auth.user?.first_name || '').slice(0, 32) : '')
+const personal = computed(() =>
+  Boolean(lobby?.app && auth.isAuthenticated && isOwnControllerServer(lobby.origin)),
+)
+const name = ref(personal.value ? (auth.user?.first_name || '').slice(0, 32) : '')
 const mode = ref(lobby ? 'form' : 'ended')
 const seat = shallowRef(null),
   problem = ref(''),
@@ -245,6 +252,17 @@ onBeforeUnmount(() => {
   font-weight: 650;
   margin: 12px 0;
 }
+.server {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #080d14;
+  border-radius: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .state p {
   color: #c6d3e2;
   margin: 12px 0 20px;
@@ -280,6 +298,17 @@ onBeforeUnmount(() => {
   .state h1 {
     font-size: 21px;
     margin: 0 0 8px;
+  }
+  .server {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #080d14;
+    border-radius: 12px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
   }
   .state p {
     margin: 8px 0 12px;

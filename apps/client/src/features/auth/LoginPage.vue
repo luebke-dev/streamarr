@@ -118,6 +118,9 @@
                   </p>
                 </div>
               </div>
+              <div v-if="$q.platform.is.mobile || $q.platform.is.capacitor" class="q-mt-md">
+                <QrScanner />
+              </div>
               <q-btn
                 v-if="qrAvailable"
                 flat
@@ -174,6 +177,7 @@ import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/plat
 import { isServerAddress } from 'src/shared/utils/serverAddress'
 import { isDesktopApp } from 'src/platform/runtime'
 import { selectPairingProfile } from 'src/platform/desktop/desktopConnection'
+import QrScanner from 'src/features/devices/QrScanner.vue'
 import PairingCode from 'src/features/auth/PairingCode.vue'
 import { sanitizeRedirect } from 'src/shared/navigation/redirect'
 import FormBanner from 'src/shared/components/FormBanner.vue'
@@ -190,7 +194,7 @@ const loginErrors = {
 
 export default defineComponent({
   name: 'LoginPage',
-  components: { FormBanner, PairingCode, StreamarrBrand },
+  components: { FormBanner, PairingCode, QrScanner, StreamarrBrand },
   setup() {
     const router = useRouter()
     const route = useRoute()
