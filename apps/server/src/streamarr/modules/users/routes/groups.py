@@ -1,7 +1,7 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Body, HTTPException, status
+from fastapi import APIRouter, Body, HTTPException, Query, status
 
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
 from streamarr.modules.users.schemas.group import (
@@ -15,7 +15,7 @@ from streamarr.modules.users.schemas.group import (
     UserPermissions,
     UserWithGroups,
 )
-from streamarr.modules.users.services.group import GroupService
+from streamarr.modules.users.services.group import GroupService, GroupSort
 from streamarr.modules.users.services.permission import PermissionService
 
 logger = logging.getLogger(__name__)
@@ -53,14 +53,21 @@ async def list_groups(
     *,
     db: DatabaseSession,
     current_user: CurrentSuperuser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     include_inactive: bool = False,
+    search: str = Query("", max_length=256),
+    order_by: GroupSort = "name",
+    order_desc: bool = False,
 ):
-    """List all groups (admin only)"""
-    service = GroupService(db)
-    return await service.list_groups_with_count(
-        skip=skip, limit=limit, include_inactive=include_inactive
+    """List groups and member counts for administrators."""
+    return await GroupService(db).list_groups_with_count(
+        skip=skip,
+        limit=limit,
+        include_inactive=include_inactive,
+        search=search,
+        order_by=order_by,
+        order_desc=order_desc,
     )
 
 

@@ -6,7 +6,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.users.models.group import Group
+from streamarr.modules.users.models.group import Group, UserGroupLink
 from streamarr.modules.users.models.user import User
 
 
@@ -59,6 +59,44 @@ class TestCreateGroup:
 # GET /api/groups
 # ---------------------------------------------------------------------------
 class TestListGroups:
+    async def test_directory_includes_inactive_only_on_request_and_sorts_before_paging(
+        self, client: AsyncClient, db_session, admin_headers, test_user: User
+    ):
+        first = Group(guid=uuid.uuid4(), name="A", description="Watch all")
+        last = Group(
+            guid=uuid.uuid4(), name="Z", description="Watch 100%", is_active=False
+        )
+        db_session.add_all([first, last])
+        await db_session.flush()
+        db_session.add(
+            UserGroupLink(guid=uuid.uuid4(), user_id=test_user.guid, group_id=last.guid)
+        )
+        await db_session.commit()
+
+        query = {"order_by": "member_count", "order_desc": True, "limit": 1}
+        active = await client.get("/api/groups", headers=admin_headers, params=query)
+        assert [row["name"] for row in active.json()] == ["A"]
+        query["include_inactive"] = True
+        all_groups = await client.get(
+            "/api/groups", headers=admin_headers, params=query
+        )
+        assert [(row["name"], row["member_count"]) for row in all_groups.json()] == [
+            ("Z", 1)
+        ]
+        for term in ("WATCH", "%"):
+            match = await client.get(
+                "/api/groups",
+                headers=admin_headers,
+                params={**query, "limit": 20, "search": term},
+            )
+            assert [row["name"] for row in match.json()] == (
+                ["Z", "A"] if term == "WATCH" else ["Z"]
+            )
+        invalid = await client.get(
+            "/api/groups?order_by=unknown", headers=admin_headers
+        )
+        assert invalid.status_code == 422
+
     async def test_list_groups_empty(self, client: AsyncClient, admin_headers):
         resp = await client.get("/api/groups", headers=admin_headers)
         assert resp.status_code == 200

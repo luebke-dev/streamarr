@@ -40,6 +40,39 @@ async def _create_library(db_session: AsyncSession, **overrides) -> Library:
 # GET /api/users
 # ---------------------------------------------------------------------------
 class TestListUsers:
+    async def test_directory_filters_and_sorts_before_paging(
+        self, client: AsyncClient, db_session, admin_headers
+    ):
+        db_session.add_all(
+            [
+                User(
+                    guid=uuid.uuid4(),
+                    email=f"person-{i}@example.org",
+                    first_name=f"Person{i:02}",
+                    last_name="Example",
+                    preferred_username="key_%" if i == 54 else "key99",
+                )
+                for i in range(55)
+            ]
+        )
+        await db_session.commit()
+        query = {"search": " person ", "order_by": "first_name", "order_desc": False}
+        page = await client.get(
+            "/api/users", headers=admin_headers, params={**query, "page": 2}
+        )
+        assert page.status_code == 200
+        assert [row["first_name"] for row in page.json()] == [
+            f"Person{i}" for i in range(50, 55)
+        ]
+        for term in ("PERSON54 ex", "person-54@", "_%"):
+            match = await client.get(
+                "/api/users", headers=admin_headers, params={**query, "search": term}
+            )
+            assert [row["first_name"] for row in match.json()] == ["Person54"]
+
+        invalid = await client.get("/api/users?order_by=unknown", headers=admin_headers)
+        assert invalid.status_code == 422
+
     async def test_list_users(self, client: AsyncClient, test_superuser: User, admin_headers):
         resp = await client.get("/api/users", headers=admin_headers)
         assert resp.status_code == 200

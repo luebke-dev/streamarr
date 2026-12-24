@@ -46,7 +46,7 @@ from streamarr.modules.users.schemas.user import (
 from streamarr.modules.users.services.friendship import FriendshipService
 from streamarr.modules.users.services.invite import InviteService
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
-from streamarr.modules.users.services.user import UserService
+from streamarr.modules.users.services.user import UserService, UserSort
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +64,17 @@ async def list_users(
     _: CurrentSuperuser,
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=100),
+    search: str = Query("", max_length=256),
+    order_by: UserSort = "created_at",
+    order_desc: bool = True,
 ):
-    skip = (page - 1) * per_page
-    service = UserService(db)
-    return await service.list_users(skip=skip, limit=per_page)
+    return await UserService(db).list_users(
+        skip=(page - 1) * per_page,
+        limit=per_page,
+        search=search,
+        order_by=order_by,
+        order_desc=order_desc,
+    )
 
 
 @router.get("/online")

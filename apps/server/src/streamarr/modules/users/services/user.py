@@ -8,6 +8,7 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -24,19 +25,47 @@ from streamarr.modules.users.services.avatar import encode_avatar
 
 logger = logging.getLogger(__name__)
 
+UserSort = Literal[
+    "created_at", "first_name", "last_name", "email", "is_active", "is_superuser"
+]
+
 
 class UserService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
     async def list_users(
-        self, *, skip: int = 0, limit: int = 50
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 50,
+        search: str = "",
+        order_by: UserSort = "created_at",
+        order_desc: bool = True,
     ) -> list[User]:
-        """Return a paginated list of users ordered by creation date."""
-        result = await self.db.execute(
-            select(User).order_by(User.created_at.desc()).offset(skip).limit(limit)
+        """Filter before paging, with a stable tie breaker for equal names and dates."""
+        statement = select(User)
+        if term := search.strip():
+            statement = statement.where(
+                (User.first_name + " " + User.last_name).icontains(
+                    term, autoescape=True
+                )
+                | User.email.icontains(term, autoescape=True)
+                | User.preferred_username.icontains(term, autoescape=True)
+            )
+        field = {
+            "created_at": User.created_at,
+            "first_name": func.lower(User.first_name),
+            "last_name": func.lower(User.last_name),
+            "email": func.lower(User.email),
+            "is_active": User.is_active,
+            "is_superuser": User.is_superuser,
+        }[order_by]
+        order = field.desc() if order_desc else field.asc()
+        result = await self.db.scalars(
+            statement.order_by(order, User.guid).offset(skip).limit(limit)
         )
-        return list(result.scalars().all())
+        return list(result)
 
     async def get_by_guid(self, user_guid: uuid.UUID, *, for_update: bool = False) -> User | None:
         """Fetch a single user by GUID, or None if not found."""

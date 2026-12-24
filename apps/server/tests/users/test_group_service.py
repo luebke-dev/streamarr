@@ -523,7 +523,7 @@ async def test_group_counts_and_permissions(db_session, test_user, monkeypatch):
     monkeypatch.setattr(db_session, "execute", execute)
     groups = await service.list_groups_with_count()
     assert [(g.name, g.member_count) for g in groups] == [("A", 1), ("B", 1), ("C", 0)]
-    assert execute.await_count == 2
+    assert execute.await_count == 1
     perms = await service.compute_user_permissions(test_user.guid)
     assert (perms.playback_limit, perms.playback_period_minutes) == (12, 1440)
     assert not await service.check_video_quality_access(test_user.guid, "unknown")

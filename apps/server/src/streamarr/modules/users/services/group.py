@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import Literal
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from streamarr.modules.users.schemas.group import (
 )
 
 logger = logging.getLogger(__name__)
+
+GroupSort = Literal["name", "member_count", "is_active"]
 
 
 VIDEO_QUALITY_RANKS = {"sd": 1, "hd": 2, "fhd": 3, "uhd": 4}
@@ -85,19 +88,17 @@ class GroupService:
         result = await self.db.execute(select(Group).where(Group.name == name))
         return result.scalar_one_or_none()
 
+    @staticmethod
+    def _group_query(include_inactive: bool):
+        query = select(Group)
+        return query if include_inactive else query.where(Group.is_active)
+
     async def list_groups(
         self, skip: int = 0, limit: int = 100, include_inactive: bool = False
     ) -> list[Group]:
-        """List all groups"""
-        query = select(Group)
-
-        if not include_inactive:
-            query = query.where(Group.is_active)
-
-        query = query.offset(skip).limit(limit).order_by(Group.name)
-
-        result = await self.db.execute(query)
-        return list(result.scalars().all())
+        """List groups for consumers that don't need member counts."""
+        query = self._group_query(include_inactive).order_by(Group.name, Group.guid)
+        return list(await self.db.scalars(query.offset(skip).limit(limit)))
 
     async def update_group(
         self, group_id: uuid.UUID, group_data: GroupUpdate
@@ -251,26 +252,41 @@ class GroupService:
             **_group_rates(groups),
         )
 
-
     async def list_groups_with_count(
-        self, skip: int = 0, limit: int = 100, include_inactive: bool = False
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        include_inactive: bool = False,
+        *,
+        search: str = "",
+        order_by: GroupSort = "name",
+        order_desc: bool = False,
     ) -> list[GroupRead]:
-        """List groups with member counts."""
-        groups = await self.list_groups(
-            skip=skip, limit=limit, include_inactive=include_inactive
+        """Sort by the actual member count across pages without loading the members."""
+        count = (
+            select(func.count())
+            .select_from(UserGroupLink)
+            .where(UserGroupLink.group_id == Group.guid)
+            .correlate(Group)
+            .scalar_subquery()
+            .label("member_count")
         )
-        if not groups:
-            return []
+        query = self._group_query(include_inactive).add_columns(count)
+        if term := search.strip():
+            query = query.where(
+                Group.name.icontains(term, autoescape=True)
+                | Group.description.icontains(term, autoescape=True)
+            )
+        field = {
+            "name": func.lower(Group.name),
+            "member_count": count,
+            "is_active": Group.is_active,
+        }[order_by]
+        order = field.desc() if order_desc else field.asc()
         rows = await self.db.execute(
-            select(UserGroupLink.group_id, func.count(UserGroupLink.guid))
-            .where(UserGroupLink.group_id.in_([group.guid for group in groups]))
-            .group_by(UserGroupLink.group_id)
+            query.order_by(order, Group.name, Group.guid).offset(skip).limit(limit)
         )
-        counts = dict(rows.all())
-        return [
-            GroupRead(**group.__dict__, member_count=counts.get(group.guid, 0))
-            for group in groups
-        ]
+        return [GroupRead(**group.__dict__, member_count=n) for group, n in rows]
 
     async def get_group_read_with_count(self, group_id: uuid.UUID) -> GroupRead | None:
         """Get a group as GroupRead with member count, or None if not found."""
