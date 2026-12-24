@@ -21,7 +21,7 @@ Each game with audio has a separate PulseAudio server. The game receives its own
 
 The [Docker launch service](coordinator.md#docker-permissions) controls the daemon. A game shares the host kernel and GPU drivers. Use a separate machine or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
 
-On Kubernetes the chart adds a policy for the session namespace. It allows input from the runner on UDP 55400, cluster DNS and public IPv4 destinations. Use a network plugin that enforces policies. Review your DNS pod labels and address ranges if they differ from the chart defaults.
+On Kubernetes the chart adds a policy for the session namespace. It allows input from the runner on UDP 55400–55403, cluster DNS and public IPv4 destinations. Use a network plugin that enforces policies. Review your DNS pod labels and address ranges if they differ from the chart defaults.
 
 ## PC games and launch profiles
 
@@ -289,7 +289,11 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 ## Controllers
 
-Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Coordinator sends RetroPad packets to the session IP assigned by the container runtime. Keep port 55400 private. The development stack has a separate internal bridge for RetroArch.
+Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Coordinator sends RetroPad packets to the session IP assigned by the container runtime. Keep UDP ports 55400–55403 private to the session network. Each port corresponds to one player, starting at 55400 for player 1. The development stack has a separate internal bridge for RetroArch.
+
+For [group play](../user-guide/watch-parties.md#play-a-game-together), check that the emulator core or game supports local multiplayer. RetroArch uses its built-in network gamepads. PC games and standalone emulators require [virtual pads](../developer-guide/coordinator.md) on the runner. Sharing needs at least two pads. If the host cannot supply them, the game starts privately and the host sees a warning.
+
+Each connected device uses its own WebRTC stream. Budget for encoder capacity, upload bandwidth and any relay traffic per player. Each participant needs a separate account, permission to stream games and access to the game under the library and age rules.
 
 Check the client settings under **Settings → Cloud Gaming → Controls → Controller**. Test the D-pad and analog sticks separately. See [desktop gamepads](../user-guide/desktop.md#gamepads) and [touch controls](../user-guide/games.md#controller-and-touch-input).
 

@@ -144,7 +144,7 @@ nav:
     - Account and sharing:
       - Personal settings: user-guide/settings.md
       - Friends and invites: user-guide/friends.md
-      - Watch parties: user-guide/watch-parties.md
+      - Watch and play together: user-guide/watch-parties.md
       - Membership: user-guide/membership.md
   - Development:
     - Development environment: developer-guide/overview.md

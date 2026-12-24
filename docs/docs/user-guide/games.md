@@ -41,6 +41,10 @@ You can still start a configured game directly from its poster. Your personal in
 
 **Download & play** depends on the platform, permissions and configured sources. For PC games, the server needs a working launcher or direct game entry. You may still need to sign in to a game store inside the session.
 
+## Play with friends
+
+Turn on **Play with a group** when choosing the resolution to share a local multiplayer session across devices. The host keeps controller 1. Up to three other eligible members can join using [Watch and play together](watch-parties.md#play-a-game-together).
+
 ## Choosing a client
 
 Choose a client for the available controls and codecs. All three can join a running game, play music or a video alongside it, adjust the two volumes separately and display connection diagnostics. Some options below require a recent client and server.

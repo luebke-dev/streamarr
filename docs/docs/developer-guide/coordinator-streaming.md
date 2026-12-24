@@ -85,6 +85,14 @@ to the next launch. Run `game-live-check` with `GAME_CODEC` set to `auto`,
   device nodes and their udev metadata. Each PC session can request one to
   four Xbox-compatible pads. Only its virtual devices go to the game container.
 
+## Group controller checks
+
+The host opts in at launch. Streamarr binds one Watch Party to the new session and asks Coordinator to reserve the first pad for the host. A guest uses the existing join path. The API checks the current account, library, rating, game permission and connected membership. It locks both the party and the member row before asking Coordinator for a seat. The single-use signaling ticket contains an opaque reservation ID and only works for that session.
+
+Coordinator maps guest input to the assigned pad before processing it. It rejects keyboard, mouse, clipboard and host controls on guest connections. Leaving the game releases the pad. Removing a member or closing the group invalidates the corresponding reservations and peers. A 10-second membership heartbeat renews connected seats. If the API becomes unreachable, a seat expires after 35 seconds without renewal.
+
+To check a build, start a local multiplayer title and join from a second account. Verify independent controller input and matching player numbers on both devices. Hold a direction on the second pad, then remove that member. The direction should return to neutral, the guest should disconnect and the host should keep playing. The API scenarios are in `apps/server/tests/api/test_party_games.py`. The Coordinator tests also check separate remote gamepad ports with loopback receivers.
+
 ## Desktop clipboard
 
 With the Linux desktop client capturing input, focus a text field in the
