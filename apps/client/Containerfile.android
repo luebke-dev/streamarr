@@ -7,19 +7,14 @@ FROM docker.io/library/node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca0726
 
 WORKDIR /app
 
-# Install Quasar CLI
-RUN npm install -g @quasar/cli
-
 # Copy frontend source
-COPY package.json yarn.lock ./
 COPY . .
 
-# Install dependencies. Clean the yarn 1.x global cache (it lives outside
-# /app) so the tarballs are not baked into the image layer.
+# Install the locked Quasar and Capacitor tools used for local builds.
 RUN yarn install --frozen-lockfile && cd src-capacitor && yarn install --frozen-lockfile
 
-# Build for Capacitor (produces dist/capacitor)
-RUN quasar build -m capacitor -T android --skip-pkg
+# Create the Android project with the installed platform before Quasar syncs it.
+RUN yarn build:android
 
 # Stage 2: Android SDK + Gradle build
 FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS android-build

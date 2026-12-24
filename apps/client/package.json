@@ -20,6 +20,7 @@
     "dev:tauri": "tauri dev",
     "build": "quasar build",
     "prepare:apple": "python3 native/apple/prepare-native.py && (cd native/apple && xcodegen generate)",
+    "build:android": "yarn --cwd src-capacitor prepare:android && quasar build -m capacitor -T android --skip-pkg",
     "build:ios": "python3 native/apple/prepare-ios.py && quasar build -m capacitor -T ios --skip-pkg",
     "build:tauri": "tauri build",
     "postinstall": "quasar prepare"

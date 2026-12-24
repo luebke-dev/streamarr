@@ -9,10 +9,12 @@ From `apps/client`, use JDK 21, the Android SDK for API 35, build tools 34 and 3
 ```sh
 yarn install --frozen-lockfile
 (cd src-capacitor && yarn install --frozen-lockfile)
-./node_modules/.bin/quasar build -m capacitor -T android --skip-pkg
+yarn build:android
 cd src-capacitor/android
 ./gradlew -PstreamarrPush=direct :streamarr-capacitor-player:testDebugUnitTest :app:assembleDebug
 ```
+
+The first `yarn build:android` generates the native project with the locked Capacitor version. Later builds sync the existing project. Neither step changes the dependency manifests or lockfiles.
 
 For Firebase and both container builds, see [Android push](../../../../docs/docs/developer-guide/android-push.md). The Capacitor sync hook runs `native/android/shell/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
 

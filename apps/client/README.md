@@ -65,6 +65,7 @@ yarn dev            # development server with hot reload
 yarn dev:tauri      # Tauri desktop development
 yarn build          # production build
 yarn build:tauri    # production desktop bundles
+yarn build:android  # prepare the Android Gradle project
 yarn build:ios      # prepare the iPhone and iPad Xcode project
 yarn prepare:apple  # generate Mac and Apple TV targets with XcodeGen
 yarn test:unit      # run tests (Vitest + happy-dom)

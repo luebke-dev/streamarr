@@ -5,6 +5,7 @@
   "author": "Sebastian Lübke <streamarr@luebke.dev>",
   "private": true,
   "scripts": {
+    "prepare:android": "test -d android || cap add android",
     "capacitor:sync:after": "if [ \"$CAPACITOR_PLATFORM_NAME\" = android ]; then sh ../native/android/shell/prepare.sh android ../public/icons/favicon-512x512.png; fi"
   },
   "dependencies": {

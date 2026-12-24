@@ -32,7 +32,7 @@ mkdir -p dist/apks
 podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-firebase
 ```
 
-For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/android), run the Capacitor build from `apps/client`. In `apps/client/src-capacitor/android` use `./gradlew -PstreamarrPush=direct :app:assembleDebug` or `./gradlew -PstreamarrPush=firebase :app:assembleDebug`. The latter needs the matching client configuration in the generated Android app directory for delivery. Without it, the debug build can exercise the fallback only.
+For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/android), run `yarn build:android` from `apps/client` after installing the locked dependencies in that directory and in `src-capacitor`. In `apps/client/src-capacitor/android` use `./gradlew -PstreamarrPush=direct :app:assembleDebug` or `./gradlew -PstreamarrPush=firebase :app:assembleDebug`. The latter needs the matching client configuration in the generated Android app directory for delivery. Without it, the debug build can exercise the fallback only.
 
 ## Verify delivery
 
