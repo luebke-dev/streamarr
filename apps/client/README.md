@@ -37,10 +37,10 @@ platform folders. Capacitor generates the Xcode and Gradle projects under
 - **Media browsing** — hero carousel, genre sections, trending lists, search
 - **Playback** — HLS streaming with codec negotiation, quality selection, trickplay scrubbing
 - **Music** — album and artist playback, a persistent mini player, lyrics, queues and playback handoff
-- **Watch parties** — synchronized playback with WebSocket sync
+- **Parties** synchronize video playback and shared game sessions
 - **Library management** — per-library settings, scoring config, naming rules
 - **Admin panel** — indexers, downloaders, transcoding, users, groups, downloads, tasks
-- **Games** with WebRTC, controller input, touch layouts and companion media
+- **Games** with WebRTC, physical controllers, touch layouts and Couch Play guest controls
 - **Books** with an EPUB reader and audiobooks
 - **Release management** — search, score, download, blacklist, delete
 - **Lists** — user lists, favorites, trending, likes, follows
@@ -70,38 +70,43 @@ yarn prepare:apple  # generate Mac and Apple TV targets with XcodeGen
 yarn test:unit      # run tests (Vitest + happy-dom)
 yarn test           # tests in watch mode
 yarn lint           # ESLint
+yarn check:architecture  # module boundaries, cycles, dead modules and duplicate functions
 yarn format         # Prettier
 ```
 
-## Project Structure
+## Project structure
+
+Start in `src/features/<area>/` for a screen or flow. The [developer guide](../../docs/docs/developer-guide/overview.md#client-modules) describes the dependency rules.
 
 ```
 src/
-  boot/           axios, websocket, remoteControl, i18n, desktop
-  components/     reusable UI — HeroCarousel, MediaReleasesTable, ScoringConfigPanel, ...
-  composables/    usePlay, useWebSocket, usePartyWebSocket, useMediaHelpers, ...
-  i18n/           en-US, de-DE locale files
-  layouts/        MainLayout, EmptyLayout, AdminLayout
-  pages/          PlayPage, MediaDetailPage, SearchResultsPage, admin/*, ...
-  stores/         auth, party, remoteControl, videoPlayer, audioPlayer (Pinia)
-  utils/          shared helpers
+  features/       pages, components, stores, services and tests by feature
+  shared/         API transport, session, devices, navigation and reusable UI
+  platform/       browser, Android and desktop adapters
+  boot/           Quasar startup and event wiring
+  layouts/        MainLayout, EmptyLayout and AdminLayout
+  router/         route definitions and guards
+  stores/         Pinia initialization
+  i18n/           parallel en-US and de-DE message modules
+  css/            theme and global styles
+test/vitest/      shared Vitest setup and cross-feature checks
 src-capacitor/    bridge configuration, dependencies and generated mobile projects
 native/
-  android/        Kotlin player and input plugin
+  android/        shell, Kotlin player and controller plugin
   apple/          iOS bridge, reusable Swift package, Mac and Apple TV app
 src-tauri/
   capabilities/   Tauri window permissions
-  src/            Rust desktop entrypoint
+  player/         Rust media and game player
+  src/            Rust desktop entrypoint and native commands
   tauri.conf.json desktop build and bundle config
 ```
 
-## Key Patterns
+## Where to start
 
-- **Axios** auto-injects auth headers and refreshes tokens on 401 (`boot/axios.js`)
-- **WebSocket** connection with automatic reconnect and channel subscriptions (`boot/websocket.js`)
-- **Playback** detects client codecs, negotiates with backend, falls back to transcoding (`composables/usePlay.js`)
-- **Real-time updates** — releases, downloads, files update via WebSocket events on MediaDetailPage
-- **Scoring config** — admin sliders for resolution, source, codec, audio, language weights per library type
+- HTTP requests use `src/shared/api/client.js`. The [Axios boot module](src/boot/axios.js) attaches credentials and handles token refresh.
+- [Playback](src/features/playback/usePlay.js) negotiates the stream using [device capabilities](src/platform/capabilities.js).
+- [Couch Play](src/features/gaming/couch-play/) manages local seats. The [controller modules](src/features/gaming/controllers/) read input and forward it to the assigned player. [Parties](src/features/parties/) manage membership and shared playback.
+- Add a feature test under its own `tests/` directory. Run a focused set with `yarn test:unit couch-play`.
 
 ## License
 

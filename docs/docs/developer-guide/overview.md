@@ -47,6 +47,18 @@ Place backend tests in `apps/server/tests/<domain>/`, HTTP tests in `apps/server
 and import checks in `apps/server/tests/architecture/`. Run Alembic from
 `apps/server/`. Its revision history is in `migrations/versions/`.
 
+## Client modules
+
+Start in [apps/client/src/features](https://github.com/luebke-dev/streamarr/tree/main/apps/client/src/features). Keep a feature's pages, components, Pinia stores, API calls and tests together. For example, `gaming/couch-play` owns player seats, while `gaming/controllers` handles input across game modes.
+
+- Put reusable controls, HTTP transport, session state and device queries in `src/shared/`. Common modules must stay independent of features and page routing.
+- Keep Tauri and Capacitor calls in `src/platform/`. Browser, Android and desktop players report the same decoder fields through `src/platform/capabilities.js`. A native probe failure leaves support unknown so the next call can retry.
+- Connect the modules in `src/boot/`, `src/router/` and `src/layouts/`. Keep feature code independent of these entry points.
+- Add matching English and German keys to the feature's files in `src/i18n/`. Keep interpolation parameters identical.
+- Place feature tests in a nearby `tests/` directory. Use `test/vitest/` for shared setup and cross-feature checks.
+
+Run `yarn check:architecture` in `apps/client` to check imports, static cycles, unreachable modules, duplicate functions and unused exports. The check follows lazy route imports and workers when determining which modules the app uses.
+
 ## Running the full stack
 
 `compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Only the networkless `coordinator-runtime` service has Docker socket access. The Python API and worker send media tasks to Coordinator over the internal network. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
@@ -155,6 +167,7 @@ After installing dependencies, run the required checks from the repository root.
 (cd apps/server && : "${PYTEST_REDIS_URL:?Set a disposable test Redis URL}" && uv run --locked pytest -q --cov=streamarr --cov-precision=2 --cov-report=xml --cov-fail-under=80)
 yarn --cwd apps/client test:unit
 yarn --cwd apps/client lint
+yarn --cwd apps/client check:architecture
 bash tests/installation/test-installer.sh
 ```
 

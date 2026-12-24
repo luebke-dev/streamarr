@@ -2,6 +2,7 @@
 // Use tokens so comments and formatting do not matter, but string contents do.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { clientArchitecture } from './client-architecture.mjs'
 import { AST, parse } from 'vue-eslint-parser'
 
 const files = execFileSync(
@@ -10,24 +11,23 @@ const files = execFileSync(
   { encoding: 'utf8' },
 )
   .split('\0')
-  .filter((file) => /\.(js|vue|ts)$/.test(file))
+  .filter((file) => /\.(js|vue|ts)$/.test(file) && existsSync(file))
+const modules = new Set(
+  files.filter(
+    (file) => file.startsWith('src/') && !file.endsWith('.ts') && !file.includes('/tests/'),
+  ),
+)
+const architecture = clientArchitecture(modules)
 const names = new Map()
 const exports = new Map()
 const bodies = new Map()
 const issues = []
 
 for (const file of files) {
-  if (!existsSync(file)) continue
   const source = readFileSync(file, 'utf8')
   // Include tests, template bindings, namespace access and string-based lookups.
   for (const name of source.match(/[\w$]+/g) || []) names.set(name, (names.get(name) || 0) + 1)
-  if (
-    !file.startsWith('src/') ||
-    file.endsWith('.ts') ||
-    file.startsWith('src/i18n/') ||
-    file.includes('/tests/')
-  )
-    continue
+  if (!modules.has(file)) continue
   const tree = parse(source, {
     filePath: file,
     ecmaVersion: 'latest',
@@ -49,6 +49,7 @@ for (const file of files) {
   }
   AST.traverseNodes(tree, {
     enterNode(node) {
+      architecture.inspect(file, node)
       if (
         !['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(
           node.type,
@@ -72,6 +73,7 @@ for (const file of files) {
 for (const [name, where] of exports) {
   if (names.get(name) === 1) issues.push(where + ' unreferenced export ' + name)
 }
+issues.push(...architecture.problems())
 if (issues.length) {
   console.error(issues.join('\n'))
   process.exitCode = 1
