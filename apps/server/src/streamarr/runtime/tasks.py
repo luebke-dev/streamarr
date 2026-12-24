@@ -24,5 +24,6 @@ from streamarr.modules.search.jobs import (
 )
 from streamarr.modules.storage import tasks as storage_tasks  # noqa: F401
 from streamarr.modules.transcoding import tasks as transcoding_tasks  # noqa: F401
+from streamarr.modules.users import tasks as users_tasks  # noqa: F401
 
 scheduler = create_scheduler()

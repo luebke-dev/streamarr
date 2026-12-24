@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.api.rate_limit import rate_limit
@@ -18,7 +18,7 @@ from streamarr.modules.users.schemas.invite import (
     InviteValidation,
     PaginatedInviteListResponse,
 )
-from streamarr.modules.users.services.invite import InviteService
+from streamarr.modules.users.services.invite import InviteService, InviteSort
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +63,15 @@ async def create_invite(
 @router.get("", response_model=PaginatedInviteListResponse)
 async def list_invites(
     db: DatabaseSession,
-    page: int = 1,
-    size: int = 100,
+    page: int = Query(1, ge=1),
+    size: int = Query(100, ge=1, le=100),
     include_expired: bool = False,
+    search: str = Query("", max_length=256),
+    order_by: InviteSort = "created_at",
+    order_desc: bool = True,
     current_user: User = Depends(get_current_user),
 ):
-    """List invites created by current user"""
+    """List own invitations or the searchable directory for administrators."""
 
     if not settings.invites.enabled:
         raise HTTPException(
@@ -80,7 +83,12 @@ async def list_invites(
     # Superusers can see all invites, regular users only their own
     if current_user.is_superuser:
         invites, total = await InviteService(db).get_all_paginated(
-            skip=skip, limit=size, include_expired=include_expired
+            skip=skip,
+            limit=size,
+            include_expired=include_expired,
+            search=search,
+            order_by=order_by,
+            order_desc=order_desc,
         )
     else:
         invites, total = await InviteService(db).get_by_user_paginated(

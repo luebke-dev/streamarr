@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.auth.security.password import validate_password_strength
@@ -28,6 +29,15 @@ logger = logging.getLogger(__name__)
 UserSort = Literal[
     "created_at", "first_name", "last_name", "email", "is_active", "is_superuser"
 ]
+
+
+def user_matches(term: str) -> ColumnElement[bool]:
+    """Match names and email addresses literally in account directories."""
+    return (
+        (User.first_name + " " + User.last_name).icontains(term, autoescape=True)
+        | User.email.icontains(term, autoescape=True)
+        | User.preferred_username.icontains(term, autoescape=True)
+    )
 
 
 class UserService:
@@ -46,13 +56,7 @@ class UserService:
         """Filter before paging, with a stable tie breaker for equal names and dates."""
         statement = select(User)
         if term := search.strip():
-            statement = statement.where(
-                (User.first_name + " " + User.last_name).icontains(
-                    term, autoescape=True
-                )
-                | User.email.icontains(term, autoescape=True)
-                | User.preferred_username.icontains(term, autoescape=True)
-            )
+            statement = statement.where(user_matches(term))
         field = {
             "created_at": User.created_at,
             "first_name": func.lower(User.first_name),

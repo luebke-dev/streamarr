@@ -10,8 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.runtime.models import Invite, User
 
-from .conftest import auth_headers
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -131,6 +129,34 @@ class TestCreateInvite:
 # GET /api/invites
 # ---------------------------------------------------------------------------
 class TestListInvites:
+    async def test_directory_filters_before_paging_without_searching_tokens(
+        self, client: AsyncClient, db_session, test_superuser, test_user, admin_headers, user_headers
+    ):
+        for desc, hours in [("X100%", 48), ("X100_", -1), ("X100% expired", -2)]:
+            row = await _create_invite(db_session, test_superuser, hours_until_expiry=hours)
+            row.description = desc
+        await db_session.commit()
+        params = {
+            "search": "x100%",
+            "size": 1,
+            "include_expired": True,
+            "order_by": "expires_at",
+            "order_desc": False,
+        }
+        first = await client.get("/api/invites", headers=admin_headers, params=params)
+        assert first.status_code == 200
+        assert first.json()["total"] == 2
+        assert first.json()["items"][0]["description"] == "X100% expired"
+        second = await client.get("/api/invites", headers=admin_headers, params={**params, "page": 2})
+        assert second.json()["items"][0]["description"] == "X100%"
+        own = await client.get("/api/invites", headers=user_headers, params=params)
+        assert own.json()["items"] == []
+        for term, total in ((test_superuser.email, 1), (row.token[:32], 0)):
+            found = await client.get("/api/invites", headers=admin_headers, params={"search": term})
+            assert found.json()["total"] == total
+        invalid = await client.get("/api/invites?order_by=token", headers=admin_headers)
+        assert invalid.status_code == 422
+
     async def test_list_invites_empty(self, client: AsyncClient, admin_headers):
         resp = await client.get("/api/invites", headers=admin_headers)
         assert resp.status_code == 200

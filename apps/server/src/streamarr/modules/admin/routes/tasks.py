@@ -127,6 +127,12 @@ AVAILABLE_TASKS: list[TaskInfo] = [
         category="metadata",
     ),
     TaskInfo(
+        id="cleanup_expired_invites",
+        name="Delete expired invitations",
+        description="Delete expired invitations across all accounts. Valid links remain available.",
+        category="cleanup",
+    ),
+    TaskInfo(
         id="cleanup_orphaned_temp_files",
         name="Clean Orphaned Temp Files",
         description="Remove orphaned transcoding temp files (.ts, .m3u8) older than 2 hours.",
@@ -418,6 +424,7 @@ async def run_task(
         from streamarr.modules.search import tasks as search_tasks
         from streamarr.modules.storage import tasks as storage_tasks
         from streamarr.modules.transcoding import tasks as transcoding_tasks
+        from streamarr.modules.users import tasks as users_tasks
 
         worker_tasks = {
             "scan_media_libraries": libraries_tasks.scan_media_libraries,
@@ -427,6 +434,7 @@ async def run_task(
             "import_trending_games": metadata_tasks.import_trending_games,
             "import_trending_music": metadata_tasks.import_trending_music,
             "cleanup_orphaned_temp_files": storage_tasks.cleanup_orphaned_temp_files,
+            "cleanup_expired_invites": users_tasks.cleanup_expired_invites,
             "retry_stuck_downloads": downloads_tasks.retry_stuck_downloads,
             "cleanup_trickplay_cache": playback_tasks.cleanup_trickplay_cache,
             "cleanup_stale_transcoding_sessions": transcoding_tasks.cleanup_stale_transcoding_sessions,

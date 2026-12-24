@@ -6,6 +6,7 @@ This service handles all invite-related operations for user invitations.
 
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import and_, delete, func, select, update
@@ -16,8 +17,11 @@ from streamarr.core.config import settings
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.users.models.invite import Invite
 from streamarr.modules.users.schemas.invite import InviteCreate, InviteUpdate
+from streamarr.modules.users.services.user import user_matches
 
 logger = logging.getLogger(__name__)
+
+InviteSort = Literal["created_at", "expires_at", "current_uses", "description"]
 
 
 def _expiry_window(expires_at: datetime, now: datetime) -> timedelta:
@@ -193,33 +197,41 @@ class InviteService:
         return list(result.scalars().all())
 
     async def get_all_paginated(
-        self, skip: int = 0, limit: int = 100, include_expired: bool = False
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        include_expired: bool = False,
+        *,
+        search: str = "",
+        order_by: InviteSort = "created_at",
+        order_desc: bool = True,
     ) -> tuple[list[Invite], int]:
-        """Get all invites with total count"""
-        # Build base query for count
-        count_query = select(func.count(Invite.guid))
+        """Filter the administrator directory before counting and paging."""
+        query = select(Invite)
         if not include_expired:
-            now = datetime.now(UTC)
-            count_query = count_query.where(Invite.expires_at > now)
-
-        count_result = await self.db.execute(count_query)
-        total = count_result.scalar() or 0
-
-        # Get paginated results
-        query = select(Invite).options(
-            selectinload(Invite.created_by), selectinload(Invite.used_by)
+            query = query.where(Invite.expires_at > datetime.now(UTC))
+        if term := search.strip():
+            account = user_matches(term)
+            query = query.where(
+                Invite.description.icontains(term, autoescape=True)
+                | Invite.created_by.has(account)
+                | Invite.used_by.has(account)
+            )
+        total = await self.db.scalar(query.with_only_columns(func.count(Invite.guid)))
+        field = {
+            "created_at": Invite.created_at,
+            "expires_at": Invite.expires_at,
+            "current_uses": Invite.current_uses,
+            "description": func.lower(Invite.description),
+        }[order_by]
+        order = field.desc() if order_desc else field.asc()
+        invites = await self.db.scalars(
+            query.options(selectinload(Invite.created_by), selectinload(Invite.used_by))
+            .order_by(order, Invite.guid)
+            .offset(skip)
+            .limit(limit)
         )
-
-        if not include_expired:
-            now = datetime.now(UTC)
-            query = query.where(Invite.expires_at > now)
-
-        query = query.order_by(Invite.created_at.desc()).offset(skip).limit(limit)
-
-        result = await self.db.execute(query)
-        invites = list(result.scalars().all())
-
-        return invites, total
+        return list(invites), total or 0
 
     async def update(
         self, invite_id: UUID, invite_update: InviteUpdate

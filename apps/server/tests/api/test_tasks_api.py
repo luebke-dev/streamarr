@@ -21,6 +21,7 @@ class TestListTasks:
         assert "refresh_downloads" in task_ids
         assert "reindex_all" in task_ids
         assert "cleanup_storage" in task_ids
+        assert "cleanup_expired_invites" in task_ids
         assert "scan_media_libraries" in task_ids
 
     async def test_list_tasks_unauthorized(self, client: AsyncClient):
@@ -158,6 +159,34 @@ class TestTaskHistory:
 
 
 class TestRunTask:
+    async def test_invite_cleanup_requires_admin_and_uses_manual_task_history(
+        self, client: AsyncClient, admin_headers, user_headers
+    ):
+        from taskiq import InMemoryBroker
+
+        from streamarr.modules.users import tasks
+
+        route = "/api/tasks/cleanup_expired_invites/run"
+        # conftest uses a passthrough broker. Exercise the real Taskiq
+        # labelling path without dispatching a destructive task.
+        task = InMemoryBroker().task(tasks.cleanup_expired_invites)
+        with (
+            patch.object(tasks, "cleanup_expired_invites", task),
+            patch.object(
+                type(task.kicker()), "kiq", autospec=True, return_value=MagicMock(task_id="cleanup-run")
+            ) as run,
+        ):
+            denied = await client.post(route, headers=user_headers)
+            assert denied.status_code == 403
+            run.assert_not_called()
+            result = await client.post(route, headers=admin_headers)
+            assert result.status_code == 200
+            assert result.json()["run_id"] == "cleanup-run"
+            run.assert_awaited_once()
+            labels = run.call_args.args[0].labels
+            assert labels["streamarr_task_id"] == "cleanup_expired_invites"
+            assert labels["streamarr_category"] == "cleanup"
+
     async def test_task_not_found(
         self, client: AsyncClient, test_superuser: User, admin_headers
     ):
