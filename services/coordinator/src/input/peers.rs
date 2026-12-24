@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub struct Inputs {
     devices: HashMap<u64, Device>,
     in_party: bool,
+    lent_to: Option<u64>,
 }
 
 #[derive(Default)]
@@ -14,7 +15,7 @@ struct Device {
     // from an input packet, whether delivered by SCTP or WebSocket.
     guest_pad: Option<usize>,
     pending: bool,
-    axis_sequence: [u64; 4],
+    axis_sequence: [[u64; 4]; 16],
     held: HashMap<Control, Value>,
 }
 
@@ -81,11 +82,14 @@ impl Inputs {
     }
 
     pub fn active(&self, id: u64) -> bool {
-        self.devices.get(&id).is_some_and(|device| !device.pending)
+        self.lent_to.is_none() && self.devices.get(&id).is_some_and(|device| !device.pending)
     }
 
     // The physical Ctrl release may already have arrived during clipboard I/O.
     pub fn chord(&self, code: &str, mut send: impl FnMut(&Value)) {
+        if self.lent_to.is_some() {
+            return;
+        }
         let held = |key: &str| {
             let key = Control::Key(input::js_code_to_linux(key).unwrap());
             self.devices
@@ -129,7 +133,32 @@ impl Inputs {
         self.in_party = enabled;
     }
 
-    pub fn enter_guest(&mut self, id: u64, player: usize) {
+    pub fn guest_pad(&self, id: u64) -> Option<usize> {
+        self.devices.get(&id)?.guest_pad
+    }
+
+    pub fn lent(&self) -> bool {
+        self.lent_to.is_some()
+    }
+
+    pub fn enter_guest(&mut self, id: u64, player: usize, mut send: impl FnMut(&Value)) {
+        if player == 0 {
+            // Drop old holds before handing P1 to another peer, including
+            // pending transports. Owner devices stay attached as spectators.
+            if let Some(previous) = self.lent_to {
+                self.leave(previous, &mut send);
+            }
+            let owners: Vec<_> = self
+                .devices
+                .iter()
+                .filter_map(|(id, d)| d.guest_pad.is_none().then_some((*id, d.pending)))
+                .collect();
+            for (owner, pending) in owners {
+                self.leave(owner, &mut send);
+                self.enter(owner, pending);
+            }
+            self.lent_to = Some(id);
+        }
         self.devices.insert(
             id,
             Device {
@@ -147,7 +176,7 @@ impl Inputs {
         let mut mapped;
         let v = if let Some(player) = device.guest_pad {
             if !self.in_party
-                || !(1..=3).contains(&player)
+                || player > 3
                 || !v["type"].as_str().is_some_and(input::is_gamepad_message)
                 || (v["type"] == "gamepadbutton" && v["index"].as_u64().is_none_or(|i| i > 15))
                 || (v["type"] == "gamepadaxis"
@@ -166,7 +195,9 @@ impl Inputs {
             }
             &mapped
         } else {
-            if self.in_party && v["player"].as_u64().unwrap_or_default() != 0 {
+            if self.lent_to.is_some()
+                || self.in_party && v["player"].as_u64().unwrap_or_default() != 0
+            {
                 return;
             }
             v
@@ -180,13 +211,9 @@ impl Inputs {
         };
         if let Some((key, held)) = control(v) {
             // Motion and reliable state updates can arrive out of order.
-            if let (Control::Axis(_, stick, axis), Some(seq)) = (
-                &key,
-                v["seq"].as_u64().filter(|_| {
-                    device.guest_pad.is_some() || v["player"].as_u64().unwrap_or_default() == 0
-                }),
-            ) {
-                let latest = &mut device.axis_sequence[(stick * 2 + axis) as usize];
+            if let (Control::Axis(player, stick, axis), Some(seq)) = (&key, v["seq"].as_u64()) {
+                let latest =
+                    &mut device.axis_sequence[*player as usize][(stick * 2 + axis) as usize];
                 if seq <= *latest {
                     return;
                 }
@@ -219,6 +246,9 @@ impl Inputs {
     }
 
     pub fn leave(&mut self, id: u64, mut send: impl FnMut(&Value)) {
+        if self.lent_to == Some(id) {
+            self.lent_to = None;
+        }
         let Some(device) = self.devices.remove(&id) else {
             return;
         };
@@ -267,13 +297,78 @@ impl Inputs {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn local_sticks_are_ordered_per_player() {
+        let mut routes = Inputs::default();
+        routes.enter(1, false);
+        let mut seen = Vec::new();
+        for (player, seq) in [(0, 3), (1, 2), (1, 1), (2, 1), (0, 2), (1, 3)] {
+            let axis = json!({"type":"gamepadaxis","player":player,"seq":seq,"stick":0,"axis":1,"value":0.4});
+            routes.route(1, &axis, |_| seen.push((player, seq)));
+        }
+        assert_eq!(seen, vec![(0, 3), (1, 2), (2, 1), (1, 3)]);
+    }
+
+    #[test]
+    fn handing_over_player_one_releases_holds_and_mutes_owner_until_return() {
+        let mut routes = Inputs::default();
+        routes.set_party(true);
+        routes.enter(100, false);
+        let button = json!({"type":"gamepadbutton","index":0,"pressed":true});
+        routes.route(100, &button, |_| {});
+        let mut releases = Vec::new();
+        routes.enter_guest(2, 0, |v| releases.push(v.clone()));
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0]["pressed"], false);
+        for id in [100, 101] {
+            if id == 101 {
+                routes.enter(id, false);
+            }
+            routes.route(id, &button, |_| panic!("owner still active"));
+            routes.route(
+                id,
+                &json!({"type":"key","code":"KeyW","pressed":true}),
+                |_| panic!("keyboard still active"),
+            );
+        }
+        let mut sent = 0;
+        routes.route(2, &button, |_| sent += 1);
+        assert_eq!(sent, 1);
+        routes.leave(2, |_| sent += 1);
+        routes.route(100, &button, |_| sent += 1);
+        assert_eq!(sent, 3);
+    }
+
+    #[test]
+    fn a_lent_pad_cannot_inject_keyboard_or_change_players() {
+        let mut inputs = Inputs::default();
+        inputs.set_party(true);
+        inputs.enter_guest(11, 0, |_| {});
+        inputs.route(
+            11,
+            &json!({"type":"key","key":"Enter","pressed":true}),
+            |_| panic!("keyboard"),
+        );
+        let mut sent = vec![];
+        inputs.route(
+            11,
+            &json!({"type":"gamepadbutton","player":2,"index":1,"pressed":true}),
+            |msg| sent.push(msg.clone()),
+        );
+        inputs.leave(11, |msg| sent.push(msg.clone()));
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|msg| msg["player"] == 0));
+        assert_eq!(sent[1]["pressed"], false);
+    }
+
     #[test]
     fn party_routes_only_valid_gamepad_controls_and_preserves_peers_on_takeover() {
         let mut inputs = Inputs::default();
         inputs.set_party(true);
         inputs.enter(1, false);
-        inputs.enter_guest(2, 1);
-        inputs.enter_guest(3, 2);
+        inputs.enter_guest(2, 1, |_| {});
+        inputs.enter_guest(3, 2, |_| {});
         let mut sent = vec![];
         for packet in [
             json!({"type":"key","code":"KeyX","pressed":true}),

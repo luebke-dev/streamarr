@@ -3,7 +3,11 @@ pub(super) async fn after_stop(name: &str, owner: &str, app: Option<&str>) -> an
     let (Some(config), Some(app)) = (std::env::var_os("COORDINATOR_SAVE_CONFIG"), app) else {
         return Ok(());
     };
-    if config.is_empty() || owner.is_empty() || app.is_empty() {
+    if config.is_empty()
+        || owner.is_empty()
+        || app.is_empty()
+        || crate::runtime::workload::guest_home(app)
+    {
         return Ok(());
     }
     let mut command = tokio::process::Command::new("/usr/bin/python3");

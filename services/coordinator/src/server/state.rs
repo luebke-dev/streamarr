@@ -183,7 +183,7 @@ impl Peers {
         &mut self,
         ticket: uuid::Uuid,
         stream: &StreamSession,
-    ) -> Option<(u64, tokio::sync::watch::Receiver<bool>, usize)> {
+    ) -> Option<(u64, tokio::sync::watch::Receiver<bool>, Option<usize>)> {
         if self.closed {
             return None;
         }

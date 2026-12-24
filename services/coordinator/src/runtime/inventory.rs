@@ -15,6 +15,9 @@ pub(super) const REPORT_GROUP: u32 = 61004;
 const REPORTS: &str = "apps_state/.launcher_inventory";
 
 fn keys(app: &ContainerConfig) -> Result<Option<(Uuid, Uuid)>> {
+    if app.temporary() {
+        return Ok(None);
+    }
     let Some(binding) = app
         .env
         .iter()

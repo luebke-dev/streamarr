@@ -10,7 +10,7 @@
 
 use crate::config::ServerConfig;
 use crate::runtime::workload::{
-    build_container_env, sanitize_title, ContainerConfig, ContainerSession, ContainerStats,
+    build_container_env, ContainerConfig, ContainerSession, ContainerStats,
 };
 use crate::runtime::Runtime;
 
@@ -87,28 +87,10 @@ impl KubernetesRunner {
         inventory: Option<String>,
     ) -> Pod {
         let name = format!("coordinator-{}", session.session_id);
-        let app_key = app
-            .app_id
-            .as_ref()
-            .map(|s| sanitize_title(s))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| sanitize_title(&app.title));
-
-        // Namespace the persistent state under the sanitized owner subject
-        // so a user cannot mount another user's home by guessing the
-        // app_id/title (S-M1).
-        let owner_key = {
-            let k = sanitize_title(&app.owner_sub);
-            if k.is_empty() {
-                "anonymous".to_string()
-            } else {
-                k
-            }
-        };
-        let host_app_state = format!(
-            "{}/apps_state/{}/{}",
-            self.host_state_dir, owner_key, app_key
-        );
+        let home = app.home().map(|(owner, key)| HostPathVolumeSource {
+            path: format!("{}/apps_state/{owner}/{key}", self.host_state_dir),
+            type_: Some("DirectoryOrCreate".into()),
+        });
         let container_xdg = "/tmp/sockets";
         let session_dir = super::sockets::session_socket_dir(&self.host_xdg, &session.session_id);
 
@@ -137,9 +119,12 @@ impl KubernetesRunner {
             },
             Volume {
                 name: "app-state".into(),
-                host_path: Some(HostPathVolumeSource {
-                    path: host_app_state.clone(),
-                    type_: Some("DirectoryOrCreate".into()),
+                host_path: home,
+                empty_dir: app.temporary().then(|| {
+                    k8s_openapi::api::core::v1::EmptyDirVolumeSource {
+                        size_limit: Some(Quantity("2Gi".into())),
+                        ..Default::default()
+                    }
                 }),
                 ..Default::default()
             },
@@ -468,7 +453,7 @@ mod tests {
             host_xdg: "/state/runtime".into(),
             host_state_dir: "/state/data".into(),
         };
-        let app = ContainerConfig {
+        let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
             title: "Test".into(),
@@ -487,6 +472,25 @@ mod tests {
             wayland_display: None,
             audio_sink: None,
         };
+        app.app_id = Some(format!("guest:{}", uuid::Uuid::new_v4().simple()));
+        let temporary = runner.build_pod(&app, &session, None).spec.unwrap();
+        app.app_id = None;
+        let volumes = temporary.volumes.unwrap();
+        let home = volumes
+            .iter()
+            .find(|volume| volume.name == "app-state")
+            .unwrap();
+        assert!(home.host_path.is_none());
+        assert_eq!(
+            home.empty_dir
+                .as_ref()
+                .unwrap()
+                .size_limit
+                .as_ref()
+                .unwrap()
+                .0,
+            "2Gi"
+        );
         let spec = runner.build_pod(&app, &session, None).spec.unwrap();
         assert_eq!(spec.automount_service_account_token, Some(false));
         assert!(spec

@@ -5,8 +5,7 @@
 
 use super::sockets::session_socket_dir;
 use super::workload::{
-    build_container_env, sanitize_title, session_limits, ContainerConfig, ContainerSession,
-    ContainerStats,
+    build_container_env, session_limits, ContainerConfig, ContainerSession, ContainerStats,
 };
 
 use anyhow::{Context, Result};
@@ -271,49 +270,24 @@ impl DockerRunner {
         let host_state_dir = policy.state.as_str();
         let container_xdg = "/tmp/sockets";
 
-        // Per-app state key — caller-supplied `app_id` takes precedence so
-        // different users can run the same title without sharing
-        // `/home/retro`. Falls back to the sanitized title for backwards
-        // compatibility with clients that don't set app_id. The key is
-        // additionally namespaced under the sanitized owner subject so a
-        // user cannot mount another user's home by guessing app_id/title.
-        let app_key = app
-            .app_id
-            .as_ref()
-            .map(|s| sanitize_title(s))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| sanitize_title(&app.title));
-        let owner_key = {
-            let k = sanitize_title(&app.owner_sub);
-            if k.is_empty() {
-                "anonymous".to_string()
-            } else {
-                k
+        let mut home = game_home(app, host_state_dir).await?;
+        let local = if let Some((source, _)) = home.as_mut() {
+            let profile = crate::runtime::local_apps::resolve(app)?;
+            if let Some(profile) = &profile {
+                source.clone_from(&profile.home);
             }
+            profile
+        } else {
+            None
         };
-        let mut host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
-
-        let local_state_dir = std::env::var("COORDINATOR_STATE_DIR")
-            .unwrap_or_else(|_| "/state/coordinator".to_string());
-        let local_app_state = format!("{}/apps_state/{}/{}", local_state_dir, owner_key, app_key);
-        let mut current = std::path::PathBuf::from(&local_state_dir);
-        for part in ["apps_state", &owner_key, &app_key] {
-            current.push(part);
-            match tokio::fs::create_dir(&current).await {
-                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
-                _ => {}
-            }
-            anyhow::ensure!(current.symlink_metadata()?.is_dir(), "Unsafe game home");
-        }
-        validate_directory(&local_app_state)?;
-
-        let local = crate::runtime::local_apps::resolve(app)?;
-        if let Some(profile) = &local {
-            host_app_state.clone_from(&profile.home);
-        }
         let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
         let env = build_container_env(app, session, container_xdg);
-        let mut binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, extra);
+        let mut binds = build_volume_binds(
+            &host_xdg,
+            container_xdg,
+            home.as_ref().map(|(host, _)| host.as_str()),
+            extra,
+        );
         if let Some(source) = super::inventory::prepare(app, host_state_dir, false).await? {
             binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
         }
@@ -382,6 +356,8 @@ impl DockerRunner {
         let host_config = HostConfig {
             network_mode: Some(network),
             binds: Some(binds),
+            // No host directory or anonymous volume for an unregistered visitor.
+            tmpfs: app.temporary().then(guest_tmpfs),
             devices: if devices.is_empty() {
                 None
             } else {
@@ -402,7 +378,9 @@ impl DockerRunner {
         };
 
         policy.check_resources(app, session)?;
-        validate_directory(&local_app_state)?;
+        if let Some((_, local)) = home {
+            validate_directory(&local)?;
+        }
         let created = self
             .docker
             .create_container(
@@ -737,16 +715,49 @@ fn redact_log_line(line: &str) -> String {
     redacted.join(" ")
 }
 
+fn guest_tmpfs() -> HashMap<String, String> {
+    HashMap::from([(
+        "/home/retro".into(),
+        "rw,nosuid,nodev,size=2g,mode=1777".into(),
+    )])
+}
+
+async fn game_home(
+    app: &ContainerConfig,
+    host_state_dir: &str,
+) -> Result<Option<(String, String)>> {
+    let Some((owner_key, app_key)) = app.home() else {
+        return Ok(None);
+    };
+    let host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
+
+    let local_state_dir =
+        std::env::var("COORDINATOR_STATE_DIR").unwrap_or_else(|_| "/state/coordinator".to_string());
+    let local_app_state = format!("{}/apps_state/{}/{}", local_state_dir, owner_key, app_key);
+    let mut current = std::path::PathBuf::from(&local_state_dir);
+    for part in ["apps_state", &owner_key, &app_key] {
+        current.push(part);
+        match tokio::fs::create_dir(&current).await {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
+        anyhow::ensure!(current.symlink_metadata()?.is_dir(), "Unsafe game home");
+    }
+    validate_directory(&local_app_state)?;
+
+    Ok(Some((host_app_state, local_app_state)))
+}
+
 fn build_volume_binds(
     host_xdg: &str,
     container_xdg: &str,
-    host_app_state: &str,
+    host_app_state: Option<&str>,
     extra_mounts: &[String],
 ) -> Vec<String> {
-    let mut binds = vec![
-        format!("{host_xdg}:{container_xdg}:rw"),
-        format!("{host_app_state}:/home/retro:rw"),
-    ];
+    let mut binds = vec![format!("{host_xdg}:{container_xdg}:rw")];
+    if let Some(home) = host_app_state {
+        binds.push(format!("{home}:/home/retro:rw"));
+    }
     for mount in extra_mounts {
         binds.push(mount.clone());
     }
@@ -882,8 +893,23 @@ mod tests {
     }
 
     #[test]
+    fn temporary_profiles_never_mount_a_private_game_home() {
+        let data = "/library:/rom:ro".to_string();
+        let binds = build_volume_binds("/s", "/tmp/sockets", None, std::slice::from_ref(&data));
+        assert_eq!(binds, ["/s:/tmp/sockets:rw", &data]);
+        assert!(guest_tmpfs()["/home/retro"].contains("size="));
+        assert!(
+            build_volume_binds("/s", "/tmp/sockets", Some("/private"), &[])
+                .contains(&"/private:/home/retro:rw".to_string())
+        );
+    }
+
+    #[test]
     fn sanitize_title_keeps_safe_chars() {
-        assert_eq!(sanitize_title("User-1_Game.2"), "User-1_Game_2");
+        assert_eq!(
+            crate::runtime::workload::sanitize_title("User-1_Game.2"),
+            "User-1_Game_2"
+        );
     }
 
     #[test]

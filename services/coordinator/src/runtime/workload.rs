@@ -22,7 +22,41 @@ pub struct ContainerConfig {
     pub owner_sub: String,
 }
 
+/// The colon is deliberate. Runners without temporary homes reject these IDs
+/// instead of silently writing a visitor's saves into persistent storage.
+pub(crate) fn guest_home(id: &str) -> bool {
+    id.strip_prefix("guest:")
+        .is_some_and(|nonce| nonce.len() == 32 && nonce.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
 impl ContainerConfig {
+    pub fn temporary(&self) -> bool {
+        self.app_id.as_deref().is_some_and(guest_home)
+    }
+
+    /// The same state layout applies on both runners. Temporary homes have no
+    /// path on the host and cannot resolve a private launcher profile.
+    pub fn home(&self) -> Option<(String, String)> {
+        if self.temporary() {
+            return None;
+        }
+        let app = self
+            .app_id
+            .as_deref()
+            .map(sanitize_title)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| sanitize_title(&self.title));
+        let owner = sanitize_title(&self.owner_sub);
+        Some((
+            if owner.is_empty() {
+                "anonymous".into()
+            } else {
+                owner
+            },
+            app,
+        ))
+    }
+
     pub fn needs_remote_gamepad(&self) -> bool {
         self.env.iter().any(|entry| entry.starts_with("RETRO_ROM="))
     }

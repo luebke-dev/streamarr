@@ -52,6 +52,9 @@ pub struct LaunchRequest {
     pub height: Option<u32>,
     pub fps: Option<u32>,
     pub controllers: Option<u32>,
+    /// A couch invitation must never replace a game that is already running.
+    #[serde(default)]
+    pub fresh: bool,
     pub audio_channels: Option<u32>,
     pub packet_size: Option<u32>,
     pub bitrate_kbps: Option<u32>,
@@ -157,6 +160,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     }
 
     let app_id = match req.app_id.as_ref() {
+        Some(value) if super::workload::guest_home(value.trim()) => Some(value.trim().to_owned()),
         Some(value) => {
             let value = value.trim();
             if value.is_empty()
@@ -252,6 +256,15 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     // allow-list. The server/launch.rs scope gate only needs to know whether any
     // mounts were requested at all.
     let app_mounts = req.app_mounts.clone().unwrap_or_default();
+    if app_id.as_deref().is_some_and(super::workload::guest_home)
+        && (runtime_profile == "none"
+            || app_mounts.iter().any(|m| !m.ro)
+            || app_env.contains_key("STREAMARR_LAUNCHER_BINDING"))
+    {
+        return Err(bad_request(
+            "Temporary players require a game with read-only mounts and no launcher binding",
+        ));
+    }
 
     let runner_limits = req.runner_limits.unwrap_or_default();
     if runner_limits
@@ -673,6 +686,7 @@ mod tests {
             height: Some(1080),
             fps: Some(60),
             controllers: None,
+            fresh: false,
             audio_channels: None,
             packet_size: None,
             bitrate_kbps: Some(10_000),
@@ -694,6 +708,32 @@ mod tests {
             start_audio_server: Some(true),
             render_node: Some("/dev/dri/renderD128".to_string()),
         }
+    }
+
+    #[test]
+    fn temporary_game_homes_are_isolated_and_accept_read_only_media() {
+        let mut req = base_launch();
+        req.runtime_profile = Some("gow-app".into());
+        for id in ["guest:x", "guest:../other", "guest:12345"] {
+            req.app_id = Some(id.into());
+            assert!(validate_launch_request(&req).is_err());
+        }
+        req.app_id = Some(format!("guest:{}", uuid::Uuid::new_v4().simple()));
+        req.app_mounts = Some(vec![mount("/srv/games", "/rom", true)]);
+        let launch = validate_launch_request(&req).unwrap();
+        let app = build_container_config(&test_config(), &["/srv/".into()], &launch, "owner")
+            .unwrap()
+            .unwrap();
+        assert!(app.temporary());
+        assert!(app.home().is_none());
+        req.app_mounts = Some(vec![mount("/srv/games", "/rom", false)]);
+        assert!(validate_launch_request(&req).is_err());
+        req.app_mounts = None;
+        req.app_env = Some(HashMap::from([(
+            "STREAMARR_LAUNCHER_BINDING".into(),
+            uuid::Uuid::new_v4().to_string(),
+        )]));
+        assert!(validate_launch_request(&req).is_err());
     }
 
     #[test]

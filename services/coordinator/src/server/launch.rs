@@ -167,12 +167,14 @@ pub(super) async fn handle_launch(
             if session.app_id == launch.app_id
                 && (launch.app_id.is_some() || session.title == launch.title)
             {
-                if !same_target(
-                    session.media_id.as_deref(),
-                    media_id.as_deref(),
-                    &session.title,
-                    &launch.title,
-                ) {
+                if req.fresh
+                    || !same_target(
+                        session.media_id.as_deref(),
+                        media_id.as_deref(),
+                        &session.title,
+                        &launch.title,
+                    )
+                {
                     return profile_busy().into_response();
                 }
                 to_stop.push(sid.clone());

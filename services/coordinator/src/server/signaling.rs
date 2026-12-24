@@ -132,13 +132,11 @@ async fn handle_websocket(
     };
     let mut peers = session.peers.lock().await;
     let handoff = guest.is_none() && query.handoff == Some(true) && instance.is_some();
-    let mut guest_pad = None;
     let admission = if let Some(ticket) = guest {
         peers
             .enter_guest(ticket, &session.stream)
             .map(|(id, rx, pad)| {
                 peer.register_guest(id, pad);
-                guest_pad = Some(pad);
                 (id, rx)
             })
     } else {
@@ -326,8 +324,11 @@ async fn handle_websocket(
                 if ws_tx.send(Message::Text(peer.timing_report())).await.is_err() { break; }
             }
             _ = feedback.tick() => {
-                let feedback_pad = if guest_pad.is_some() { guest_pad }
-                    else if session.stream.party_active() {Some(0)} else {None};
+                let feedback_pad = if guest.is_some() {
+                    let Some(pad) = session.stream.guest_pad(id) else { continue };
+                    Some(pad)
+                }
+                    else if session.stream.controller_lent() { continue } else if session.stream.party_active() {Some(0)} else {None};
                 for msg in session.stream.feedback(feedback_pad) {
                     if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
                 }
@@ -465,6 +466,9 @@ async fn finish_peer(
     // Only the owner can change idle limits or request immediate teardown.
     // A guest encoder failure on an otherwise parked game is a disconnect.
     let exit = if peers.is_guest(id) {
+        // A claim could have raced with stopping the encoder. Revoke
+        // once more while holding the same lock as the seat change.
+        session.stream.revoke_guest(id);
         PeerExit::Disconnected
     } else {
         exit

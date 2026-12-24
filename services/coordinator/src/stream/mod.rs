@@ -769,10 +769,27 @@ impl StreamSession {
         }
     }
 
-    pub fn register_guest(&mut self, id: u64, player: usize) {
+    pub fn register_guest(&mut self, id: u64, player: Option<usize>) {
         self.input_id = id;
         self.clipboard = None;
-        self.routes.lock().enter_guest(id, player);
+        if let Some(player) = player {
+            self.assign_guest(id, player);
+        }
+    }
+
+    pub fn assign_guest(&self, id: u64, player: usize) {
+        let root = self.inputs.as_ref().unwrap_or(&self.inner);
+        self.routes
+            .lock()
+            .enter_guest(id, player, |v| dispatch(root, v));
+    }
+
+    pub fn guest_pad(&self, id: u64) -> Option<usize> {
+        self.routes.lock().guest_pad(id)
+    }
+
+    pub fn controller_lent(&self) -> bool {
+        self.routes.lock().lent()
     }
 
     pub fn party_active(&self) -> bool {
@@ -1336,7 +1353,7 @@ mod tests {
             if player == 0 {
                 peer.register_inputs(1, false, "local-test");
             } else {
-                peer.register_guest(1 + player as u64, player);
+                peer.register_guest(1 + player as u64, Some(player));
                 assert!(peer.clipboard.is_none());
             }
             peers.push(peer);
