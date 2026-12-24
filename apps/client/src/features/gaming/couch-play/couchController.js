@@ -210,6 +210,9 @@ export function connectController(grant, ready, ended) {
     closed = true
     clearTimeout(deadline)
     clearInterval(heartbeat)
+    if (active && socket.readyState === WebSocket.OPEN && socket.bufferedAmount <= 8192) {
+      input(neutral)
+    }
     active = false
     socket.close()
     ended()

@@ -4321,8 +4321,9 @@ export default {
       addPhone: 'Handy verbinden',
       usePhone: 'Handy als Controller',
       scanPhone: 'Controller-Code scannen',
+      padConnected: 'Controller verbunden',
       phoneInfo:
-        'Gib deinen Namen ein. Der Gastgeber gibt deinen Controller am Spielbildschirm frei.',
+        'Gib deinen Namen ein und warte auf die Freigabe. Du kannst per Touch oder mit einem USB- oder Bluetooth-Controller spielen.',
       phoneHow:
         'Alle scannen denselben Code mit der Handy-Kamera oder in Streamarr und geben ihren Namen ein. Gäste brauchen kein Konto.',
       phoneCheck: 'Vergleiche die Nummer mit dem Handy und wähle zum Zulassen einen Spielerplatz.',

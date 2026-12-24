@@ -3,11 +3,11 @@
     <PhoneGamepad
       v-if="seat"
       :player="seat.screen"
+      :android="android"
       :game-id="seat.media_id"
       :temporary="!lobby.app || !auth.isAuthenticated"
       @contextmenu.prevent
       @input="send"
-      @release="release"
       @exit="leave"
     />
     <div v-else class="state">
@@ -95,7 +95,6 @@ import {
   controllerAppLink,
 } from 'src/features/gaming/couch-play/couchController'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
-import { setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
 import PhoneGamepad from 'src/features/gaming/couch-play/PhoneGamepad.vue'
 
 const router = useRouter()
@@ -103,7 +102,7 @@ const { t } = useI18n()
 const label = (key) => t('party.couch.' + key)
 const auth = useAuthStore()
 const lobby = takeController()
-const android = lobby?.app && isAndroidApp()
+const android = Boolean(lobby?.app && isAndroidApp())
 const name = ref(lobby?.app ? (auth.user?.first_name || '').slice(0, 32) : '')
 const mode = ref(lobby ? 'form' : 'ended')
 const seat = shallowRef(null),
@@ -145,10 +144,6 @@ function join() {
               mode.value = 'active'
               seat.value = { ...info, screen: grant.screen }
               void keepAwake()
-              if (android)
-                void setAndroidGameMode(true).then(() => {
-                  if (closed) void setAndroidGameMode(false)
-                })
             },
             finish,
           )
@@ -176,14 +171,11 @@ async function keepAwake() {
     if (wakeLock === lock) wakeLock = null
   })
 }
-function release() {
-  connection?.release()
-}
 function send(state) {
   if (!document.hidden && seat.value) connection?.input(state)
 }
 function visibility() {
-  if (document.hidden) release()
+  if (document.hidden) connection?.release()
   else void keepAwake()
 }
 function finish() {
@@ -192,7 +184,6 @@ function finish() {
   seat.value = null
   mode.value = 'ended'
   if (wakeLock) void wakeLock.release().catch(() => {})
-  if (android) void setAndroidGameMode(false)
   if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
 }
 function leave() {

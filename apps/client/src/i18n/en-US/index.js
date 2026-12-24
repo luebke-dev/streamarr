@@ -4287,7 +4287,9 @@ export default {
       addPhone: 'Connect a phone',
       usePhone: 'Use phone as controller',
       scanPhone: 'Scan controller code',
-      phoneInfo: 'Enter your name. The host approves your controller on the game screen.',
+      padConnected: 'Controller connected',
+      phoneInfo:
+        'Enter your name and wait for approval. Play with touch controls or a USB or Bluetooth controller.',
       phoneHow:
         'Everyone scans this code with their phone camera or in Streamarr and enters a name. Guests don’t need an account.',
       phoneCheck: 'Match the number on the phone and select a player slot to approve.',

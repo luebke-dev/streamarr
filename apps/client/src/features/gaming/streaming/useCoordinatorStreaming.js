@@ -13,6 +13,7 @@ import { gameStartRate, matchGameDisplay } from 'src/features/gaming/sessions/ga
 import { gameTransport, counterDelay } from 'src/features/gaming/streaming/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
 import {
+  padHeld,
   sendGamepadChanges,
   neutral,
   rawXboxMapping,
@@ -1055,13 +1056,6 @@ export function useCoordinatorStreaming({
     cancelView()
     releaseGamepad()
     waitForRelease = padHeld(androidPad || webPad)
-  }
-  function padHeld(state) {
-    return (
-      state.buttons.some(Boolean) ||
-      state.triggers.some(Boolean) ||
-      state.sticks.some((v) => Math.abs(v) > 0.35)
-    )
   }
   function syncAndroidPad() {
     if (androidPad && !menu && !waitForRelease && streaming.value && !suspended && !document.hidden)

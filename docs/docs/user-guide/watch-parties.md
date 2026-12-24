@@ -71,6 +71,8 @@ Split screen uses two to four simultaneous WebRTC streams. A guest uses one of y
 
 Keep the code open while people join. It expires after five minutes. Requests expire after 90 seconds or when the code closes, whichever comes first. Closing the code leaves approved controllers connected.
 
+You can also connect a USB or Bluetooth controller to the phone or browser device. After approval, press a button so the browser can detect it. The Android app also recognizes controllers connected before joining. The first controller and the touch layout share the approved player slot. Unplugging the controller leaves touch controls available. To play from another device, request a separate slot.
+
 Use **Customize controller** to move controls, adjust stick behavior or set gamepad shortcuts. Guest changes last for this connection. The phone sends gamepad input only. Video and sound stay on the main display. The code grants no access to the library, keyboard, mouse or clipboard.
 
 Choose **Disconnect** on the phone or beside its player number on the display to release the controls. Scan the current code and ask to join again to reconnect. If the last display disconnects, phone controllers disconnect too.

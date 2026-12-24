@@ -1,6 +1,7 @@
 <template>
   <section
     class="phone-surface"
+    data-tv-game
     :class="{
       editing: editing && !preview && !editorAction,
       'layout-grid': editing && grid && !preview,
@@ -16,7 +17,11 @@
       <div class="row no-wrap items-center q-gutter-x-sm">
         <span class="connected-dot" aria-hidden="true" />
         <strong>{{ t('party.couch.player', { n: player }) }}</strong>
-        <span class="phone-brand">Streamarr</span>
+        <span v-if="connected" class="phone-brand row items-center no-wrap" role="status">
+          <q-icon name="mdi-controller" size="18px" class="q-mr-xs" />
+          {{ t('party.couch.padConnected') }}
+        </span>
+        <span v-else class="phone-brand">Streamarr</span>
       </div>
       <div class="row no-wrap items-center">
         <q-btn
@@ -63,7 +68,7 @@
       v-bind="touchGamepadOptions(controls, editing, preview)"
       :actions-blocked="settings || !!editorAction"
       :positions="padPositions"
-      @input="send"
+      @input="onTouch"
     />
   </section>
   <q-dialog v-model="settings" position="right" @before-hide="profile.flush()">
@@ -90,6 +95,7 @@
 <script setup>
 import { computed, watch, ref, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useCompanionPad } from './useCompanionPad'
 import { useAuthStore } from 'src/stores/auth'
 import {
   touchGamepadOptions,
@@ -105,8 +111,9 @@ const props = defineProps({
   player: { type: Number, required: true },
   gameId: String,
   temporary: Boolean,
+  android: Boolean,
 })
-const emit = defineEmits(['input', 'release', 'exit'])
+const emit = defineEmits(['input', 'exit'])
 const { t } = useI18n()
 const profile = useGameControlProfile(props.gameId, props.temporary ? null : useAuthStore(), {
   temporary: props.temporary,
@@ -134,13 +141,15 @@ function surface(e) {
   }
   if (editing.value) intercept(e)
 }
-function send(state) {
-  if (!editing.value && !settings.value) emit('input', state)
-}
+const { onTouch, connected } = useCompanionPad({
+  android: props.android,
+  blocked: computed(() => editing.value || settings.value),
+  send: (state) => emit('input', state),
+})
+
 function openSettings() {
-  pad.value?.reset()
-  emit('release')
   settings.value = true
+  pad.value?.reset()
 }
 function edit() {
   settings.value = false

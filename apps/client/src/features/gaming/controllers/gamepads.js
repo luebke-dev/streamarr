@@ -1,6 +1,14 @@
 const xboxButtons = [0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10, 11, 12, 13, 14]
 export const neutral = { buttons: Array(16).fill(false), sticks: [0, 0, 0, 0], triggers: [0, 0] }
 
+export function padHeld(state) {
+  return (
+    state.buttons.some(Boolean) ||
+    state.triggers.some(Boolean) ||
+    state.sticks.some((v) => Math.abs(v) > 0.35)
+  )
+}
+
 export function readGamepad(pad) {
   const rawXbox = rawXboxMapping(pad)
   const axis = (i) => Math.max(-1, Math.min(1, pad.axes[i] || 0))
