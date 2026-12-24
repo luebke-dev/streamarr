@@ -1077,6 +1077,12 @@ fn run_inner(
                         surface.probe.borrow_mut().arm(std::time::Instant::now());
                     }
                 }
+                GameCommand::RequestExit => {
+                    if screen.app.is_none() {
+                        screen.app = access.as_ref().map(|a| a.app.clone());
+                    }
+                    screen.request_exit();
+                }
                 GameCommand::ResumeInput => screen.resume_game(),
                 GameCommand::Hud(hud) => {
                     screen.set_hud(hud);

@@ -216,6 +216,8 @@ pub enum GameCommand {
     Probe,
     Handoff,
     KeepActive,
+    /// Ask the player to choose between parking and ending. Never stop on window close alone.
+    RequestExit,
     ResumeInput,
     Hud(GameHud),
     Volume(f64),
@@ -314,6 +316,14 @@ impl GameService {
         guard
             .as_ref()
             .map(|running| running.state.lock().unwrap().clone())
+    }
+
+    pub(crate) fn request_window_close(&self) -> bool {
+        let guard = self.current.lock().unwrap();
+        guard.as_ref().is_some_and(|game| {
+            !game.state.lock().unwrap().is_terminal()
+                && game.commands.send(GameCommand::RequestExit).is_ok()
+        })
     }
 
     /// Sends a command, or reports that nothing is running.
@@ -733,6 +743,25 @@ mod tests {
             .send(GameCommand::Stop)
             .expect_err("muss einen Fehler melden");
         assert!(err.contains("kein Spielestream"), "{err}");
+    }
+
+    #[test]
+    fn closing_during_a_game_requests_a_choice_instead_of_stopping_or_hiding() {
+        let service = GameService::new();
+        assert!(!service.request_window_close());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = Arc::new(Mutex::new(SessionState::Streaming));
+        service
+            .start(tx, state.clone(), std::thread::spawn(|| {}))
+            .unwrap();
+        assert!(service.request_window_close());
+        assert!(matches!(rx.try_recv(), Ok(GameCommand::RequestExit)));
+        assert!(rx.try_recv().is_err());
+        assert!(service.is_running());
+        *state.lock().unwrap() = SessionState::Detached;
+        assert!(!service.request_window_close());
+        assert!(rx.try_recv().is_err());
+        service.forget_finished();
     }
 
     #[test]

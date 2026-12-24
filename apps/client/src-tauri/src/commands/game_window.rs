@@ -285,7 +285,7 @@ impl Window {
         }
     }
 
-    fn request_exit(&mut self) -> bool {
+    pub(super) fn request_exit(&mut self) -> bool {
         let Some(app) = self.app.clone() else {
             return false;
         };

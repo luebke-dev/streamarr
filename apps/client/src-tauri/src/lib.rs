@@ -278,7 +278,8 @@ pub fn run() {
                     state.playback().resize(size.width, size.height);
                 }
                 WindowEvent::CloseRequested { api, .. }
-                    if tray::can_hide(window.app_handle()) && window.hide().is_ok() =>
+                    if window.state::<AppState>().games().request_window_close()
+                        || (tray::can_hide(window.app_handle()) && window.hide().is_ok()) =>
                 {
                     api.prevent_close();
                 }
