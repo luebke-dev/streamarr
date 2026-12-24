@@ -1268,7 +1268,7 @@ async function openPicker() {
   try {
     const data = await getContinueWatching({ limit: 50 })
     if (generation !== id) return
-    const playable = await Promise.all((data.items || data).map(resumeItem))
+    const playable = await Promise.all(data.map(resumeItem))
     if (generation === id) items.value = playable.filter(Boolean)
   } catch {
     if (generation === id) failed.value = true

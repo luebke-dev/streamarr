@@ -3,17 +3,8 @@ import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
 
 export async function episodeNeighbours(id, signal) {
-  const base = `/api/media/${id}/`
-  try {
-    return (await api.get(base + 'episode-navigation', { signal })).data
-  } catch (error) {
-    // Clients can be upgraded before their self-hosted server.
-    if (signal?.aborted || error.response?.status !== 404) throw error
-    const responses = await Promise.all(
-      ['previous-episode', 'next-episode'].map((route) => api.get(base + route, { signal })),
-    )
-    return Object.assign({}, ...responses.map(({ data }) => data))
-  }
+  const { data } = await api.get(`/api/media/${id}/episode-navigation`, { signal })
+  return data
 }
 
 export function useEpisodeNavigation({ uuid, contentType, router }) {

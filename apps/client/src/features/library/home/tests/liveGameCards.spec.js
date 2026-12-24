@@ -288,7 +288,7 @@ it('marks a connected player on load and ignores an older event after pause', as
 it('discovers a remote episode even when the initial resume list is empty', async () => {
   let saved = []
   const episode = { guid: 'entry', content_type: 'episode', episode_guid: 'ep', show_guid: 'show' }
-  const history = vi.fn(() => ({ data: { items: saved } }))
+  const history = vi.fn(() => ({ data: saved }))
   const lookup = vi.fn(() => ({ data: { items: [episode] } }))
   mocks.get.mockImplementation(async (path, { params }) => {
     if (path.endsWith('continue-watching')) return history()
@@ -317,7 +317,7 @@ it('discovers a remote episode even when the initial resume list is empty', asyn
 
 it('reloads history on return and reconnect, keeping series out of movie rows', async () => {
   let saved = []
-  const history = vi.fn(() => ({ data: { items: saved } }))
+  const history = vi.fn(() => ({ data: saved }))
   mocks.get.mockImplementation(async (path) => {
     if (path.endsWith('continue-watching')) return history()
     return { data: path.endsWith('sessions') ? [] : { items: [] } }
@@ -448,18 +448,15 @@ it('fetches a missing PiP episode once on a live change, then expires it without
     if (path.endsWith('sessions')) return { data: [{ ...active, context }] }
     if (path.includes('devices')) return { data: { items: [] } }
     lookups++
-    return {
-      data: {
-        items: [
-          {
-            guid: 'card',
-            episode_guid: lookups === 1 ? 'old' : 'new',
-            content_type: 'episode',
-            media_item: { title: 'Series' },
-          },
-        ],
+    const items = [
+      {
+        guid: 'card',
+        episode_guid: lookups === 1 ? 'old' : 'new',
+        content_type: 'episode',
+        media_item: { title: 'Series' },
       },
-    }
+    ]
+    return { data: path.endsWith('continue-watching') ? items : { items } }
   })
   await show()
   expect(wrapper.findAll('.live-frame')).toHaveLength(1)
@@ -616,7 +613,7 @@ it.each(['music', 'song', 'songs'])(
       },
     }
     mocks.get.mockImplementation(async (path) => ({
-      data: path.endsWith('sessions') ? [] : { items: [song] },
+      data: path.includes('devices') ? { items: [] } : path.endsWith('sessions') ? [] : [song],
     }))
     await show({ contentType: 'music' })
     const card = wrapper.get('.music-card')

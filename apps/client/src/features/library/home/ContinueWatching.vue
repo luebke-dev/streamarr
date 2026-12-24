@@ -366,9 +366,8 @@ export default defineComponent({
         if (props.contentType) {
           params.content_type = props.contentType
         }
-        const data = await getContinueWatching(params)
-        // API returns paginated response with items array
-        if (version === generation) history.value = data.items || data
+        const items = await getContinueWatching(params)
+        if (version === generation) history.value = items
       } catch (error) {
         logger.error('Failed to load continue watching items:', error)
       } finally {

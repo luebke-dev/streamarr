@@ -3,6 +3,8 @@ import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 
 // Shared by card lists across the account and administration pages. Reload only the visible page range,
 // cancel obsolete searches and deduplicate rows across page boundaries.
+// fetchPage always resolves to { items, total? }. Endpoints without a count
+// may omit total, in which case a partial page marks the end.
 export function usePagedRows(
   fetchPage,
   { initialSort = 'created_at', pageSize = 24, interval = 60000, enabled } = {},
@@ -43,12 +45,10 @@ export function usePagedRows(
     const end = append ? pages + 1 : Math.max(1, pages)
     try {
       for (let page = append ? pages + 1 : 1; page <= end; page++) {
-        const response = await fetchPage(query, page, pageSize, request.signal)
+        const { items, total } = await fetchPage(query, page, pageSize, request.signal)
         if (request.signal.aborted) return
-        const result = Array.isArray(response) ? response : response.items
-        const hasMore =
-          response.total == null ? result.length === pageSize : page * pageSize < response.total
-        for (const row of result) data.set(row.guid, row)
+        const hasMore = total == null ? items.length === pageSize : page * pageSize < total
+        for (const row of items) data.set(row.guid, row)
         if (hasMore && page < end) continue
         rows.value = [...data.values()]
         pages = page

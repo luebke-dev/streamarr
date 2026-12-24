@@ -85,8 +85,11 @@ async function fetchPage(_, page, size, signal) {
   const offset = (page - 1) * size
   const params = props.personal ? { offset, mine: true } : { offset }
   const data = await acquisitionRequest(archived.value ? 'trash' : props.view, { params, signal })
-  if (archived.value || props.view === 'missing') return data
-  return data.map((row) => ({ ...row, guid: row.entry.guid }))
+  const items =
+    archived.value || props.view === 'missing'
+      ? data
+      : data.map((row) => ({ ...row, guid: row.entry.guid }))
+  return { items }
 }
 
 function restore(row) {

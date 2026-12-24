@@ -91,13 +91,15 @@ const editPath = (row) => path + '/' + row.guid + '/edit'
 const destination = props.groups ? editPath : (row) => path + '/' + row.guid
 
 const { rows, loading, more, error, search, load, refresh } = usePagedRows(
-  (query, page, pageSize, signal) =>
-    props.groups
-      ? getGroups(
+  async (query, page, pageSize, signal) => {
+    const items = props.groups
+      ? await getGroups(
           { ...query, include_inactive: true, skip: (page - 1) * pageSize, limit: pageSize },
           signal,
         )
-      : getUsers({ ...query, page, per_page: pageSize }, signal),
+      : await getUsers({ ...query, page, per_page: pageSize }, signal)
+    return { items }
+  },
   { initialSort: props.sortFields[0].key, enabled: () => !showDeleteDialog.value },
 )
 

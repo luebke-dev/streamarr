@@ -50,15 +50,19 @@ it('ignores a stale end signal even if the same episode was opened again', async
   expect(nav.nextEpisodeData.value).toBeNull()
 })
 
-it('supports older servers and never probes alternative routes after permission denial', async () => {
+it.each([403, 404])('does not request the two deprecated routes after HTTP %s', async (status) => {
   const nav = navigation()
-  api.get.mockRejectedValueOnce({ response: { status: 403 } })
+  api.get.mockRejectedValueOnce({ response: { status } })
   await nav.checkEpisodeNavigation()
-  expect(api.get).toHaveBeenCalledTimes(1)
-  api.get
-    .mockRejectedValueOnce({ response: { status: 404 } })
-    .mockResolvedValueOnce({ data: { previous_episode: null } })
-    .mockResolvedValueOnce({ data: { next_episode: { guid: 'legacy' } } })
+  expect(api.get).toHaveBeenCalledOnce()
+  expect(nav.nextEpisodeData.value).toBeNull()
+  expect(nav.previousEpisodeData.value).toBeNull()
+  api.get.mockResolvedValueOnce({
+    data: { previous_episode: null, next_episode: { guid: 'next' } },
+  })
   await nav.checkEpisodeNavigation()
-  expect(nav.nextEpisodeData.value.guid).toBe('legacy')
+  expect(nav.nextEpisodeData.value.guid).toBe('next')
+  expect(api.get.mock.calls.map(([url]) => url)).toEqual(
+    Array(2).fill('/api/media/first/episode-navigation'),
+  )
 })
