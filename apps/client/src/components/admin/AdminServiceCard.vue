@@ -2,11 +2,14 @@
   <div class="service-entry admin-card" role="listitem">
     <q-item class="service" tag="div" role="group" :aria-label="label">
       <q-item-section avatar>
-        <q-icon :name="icon" size="21px" class="admin-glyph" />
+        <slot name="avatar"><q-icon :name="icon" size="21px" class="admin-glyph" /></slot>
       </q-item-section>
       <q-item-section>
         <q-item-label class="service-name">
-          <span class="name" :title="label">{{ label }}</span>
+          <router-link v-if="to" class="name name-link" :to="to" :title="label">{{
+            label
+          }}</router-link>
+          <span v-else class="name" :title="label">{{ label }}</span>
           <slot name="badge" />
         </q-item-label>
         <slot name="caption" />
@@ -42,7 +45,7 @@
                   <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
                   <q-item-section>{{ t('common.edit') }}</q-item-section>
                 </q-item>
-                <q-item clickable class="text-red-4" @click="emit('remove')">
+                <q-item v-if="removable" clickable class="text-red-4" @click="emit('remove')">
                   <q-item-section avatar><q-icon name="mdi-trash-can-outline" /></q-item-section>
                   <q-item-section>{{ t('common.delete') }}</q-item-section>
                 </q-item>
@@ -61,7 +64,9 @@ defineProps({
   embedded: Boolean,
   editable: { type: Boolean, default: true },
   label: { type: String, required: true },
-  icon: { type: String, required: true },
+  icon: String,
+  to: String,
+  removable: { type: Boolean, default: true },
   host: String,
   info: String,
 })
@@ -90,7 +95,17 @@ const { t } = useI18n()
     align-items: center;
     gap: 7px;
   }
+  .name-link {
+    color: inherit;
+    text-decoration: none;
+    &:hover,
+    &:focus-visible {
+      text-decoration: underline;
+      color: #8bc6ff;
+    }
+  }
   .name {
+    min-width: 0;
     font-weight: 550;
     display: -webkit-box;
     -webkit-line-clamp: 2;

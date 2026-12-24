@@ -20,8 +20,17 @@
       error
     }}</q-banner>
     <section :aria-label="title" :aria-busy="loading">
-      <div v-if="rows.length > 3 || filter" class="tools">
-        <q-input v-model="filter" :label="t('common.search')" outlined dark dense clearable>
+      <div v-if="remote || rows.length > 3 || filter" class="tools">
+        <q-input
+          v-model="filter"
+          :debounce="remote ? 250 : 0"
+          :maxlength="remote ? 256 : undefined"
+          :label="t('common.search')"
+          outlined
+          dark
+          dense
+          clearable
+        >
           <template #prepend><q-icon name="mdi-magnify" size="20px" /></template>
         </q-input>
         <q-btn flat round icon="mdi-sort" :aria-label="sortLabel">
@@ -44,25 +53,30 @@
         </q-btn>
       </div>
       <q-skeleton v-if="loading && !rows.length" dark height="86px" class="rounded-borders" />
-      <p v-else-if="!rows.length && !error" role="status" class="text-grey-5 q-py-md q-ma-none">
+      <p
+        v-else-if="!rows.length && !error && !filter"
+        role="status"
+        class="text-grey-5 q-py-md q-ma-none"
+      >
         {{ emptyLabel }}
       </p>
       <p
-        v-else-if="filter && !filteredRows.length"
+        v-else-if="!error && filter && !filteredRows.length"
         role="status"
         class="text-grey-5 q-py-md q-ma-none"
       >
         {{ noResults }}
       </p>
       <q-list v-if="filteredRows.length" dark class="clients">
-        <slot v-for="row in filteredRows" :key="row.key" :row="row" />
+        <slot v-for="row in filteredRows" :key="row.key ?? row.guid" :row="row" />
       </q-list>
+      <slot name="more" />
     </section>
     <slot name="dialogs" />
   </component>
 </template>
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { QPage } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import AdminAddButton from './AdminAddButton.vue'
@@ -71,6 +85,7 @@ import { sortClientRows } from 'src/composables/useCachedClientPagination'
 
 const props = defineProps({
   embedded: Boolean,
+  remote: Boolean,
   title: { type: String, required: true },
   addLabel: { type: String, required: true },
   disableAdd: Boolean,
@@ -83,14 +98,18 @@ const props = defineProps({
   emptyLabel: { type: String, required: true },
   initialSort: String,
 })
-const emit = defineEmits(['add'])
+const emit = defineEmits(['add', 'query'])
 const { t } = useI18n()
 const sortBy = ref(props.initialSort)
-const descending = ref(false)
+const descending = ref(props.initialSort === 'created_at' && props.remote)
 const sorted = computed(() => sortClientRows(props.rows, sortBy.value, descending.value))
-const { filter, filteredRows } = useAdminNameFilter(sorted, (row) =>
+const { filter, filteredRows: matches } = useAdminNameFilter(sorted, (row) =>
   [row.label, row.type, row.host, row.searchTerms].join(' '),
 )
+const filteredRows = computed(() => (props.remote ? props.rows : matches.value))
+watch([filter, sortBy, descending], ([text, field, desc]) => {
+  if (props.remote) emit('query', { search: text?.trim() || '', order_by: field, order_desc: desc })
+})
 function sort(key) {
   descending.value = key === sortBy.value ? !descending.value : key === 'created_at'
   sortBy.value = key

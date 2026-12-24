@@ -4136,6 +4136,13 @@ export default {
 
   // Admin Groups Page
   adminGroups: {
+    libraries: 'Libraries',
+    streams: 'Streams',
+    games: 'Game streams',
+    transcodes: 'Transcodes',
+    sort: 'Sort groups',
+    empty: 'No groups yet.',
+    noResults: 'No groups match your search.',
     title: 'Groups',
     subtitle: 'Manage user groups with permissions',
     createGroup: 'Create Group',
@@ -4191,7 +4198,7 @@ export default {
     updateError: 'Failed to update group',
     deleteSuccess: 'Group deleted successfully',
     deleteError: 'Failed to delete group',
-    confirmDelete: 'Are you sure you want to delete this group?',
+    deleteConfirm: 'Delete group “{name}”?',
   },
 
   // Party
@@ -4607,6 +4614,9 @@ export default {
 
   // Admin Users Page
   adminUsers: {
+    sort: 'Sort users',
+    empty: 'No users yet.',
+    noResults: 'No users match your search.',
     title: 'Users',
     addUser: 'Add User',
     editList: 'Edit List',
@@ -4623,7 +4633,7 @@ export default {
     autoUpdate: 'Auto Update',
     updateSource: 'Update Source',
     updateSourceHint: 'Source for automatic updates',
-    deleteConfirm: 'Are you sure you want to delete this user?',
+    deleteConfirm: 'Delete user “{name}”?',
     deleteListConfirm: 'Are you sure you want to delete this list?',
     itemsTitle: '{name} - Items',
     itemType: 'Type',

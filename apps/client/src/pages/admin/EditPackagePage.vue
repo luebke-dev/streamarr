@@ -102,12 +102,12 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
 import {
-  getGroups,
   getStripeConfig,
   getPackage,
   createPackage,
   updatePackage,
 } from 'src/services/systemAdminService'
+import { getGroups } from 'src/services/accessAdminService'
 
 const route = useRoute()
 const router = useRouter()

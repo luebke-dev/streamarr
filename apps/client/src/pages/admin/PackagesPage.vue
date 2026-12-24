@@ -1,24 +1,20 @@
 <template>
   <q-page class="q-pa-md">
-    <AdminAddButton :label="$t('adminPackages.createPackage')" @click="$router.push('/admin/packages/create')" />
+    <AdminAddButton
+      :label="$t('adminPackages.createPackage')"
+      @click="$router.push('/admin/packages/create')"
+    />
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md items-center">
           <div class="col-12 col-md-6">
-            <q-input
-              v-model="search"
-              :label="$t('common.search')"
-              outlined
-              dark
-              dense
-              clearable
-            >
+            <q-input v-model="search" :label="$t('common.search')" outlined dark dense clearable>
               <template v-slot:prepend>
                 <q-icon name="mdi-magnify" />
               </template>
             </q-input>
           </div>
-          </div>
+        </div>
 
         <q-banner v-if="!stripeConfigured" class="bg-warning text-dark q-mb-md" rounded>
           <template v-slot:avatar><q-icon name="mdi-alert" /></template>
@@ -124,7 +120,6 @@
               {{ $t('adminPackages.pluginRuntimeSubtitle') }}
             </div>
           </div>
-
         </div>
 
         <q-banner
@@ -308,7 +303,6 @@ import { logger } from 'src/utils/logger'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
 import {
   getPackages,
-  getGroups,
   getStripeConfig,
   getPluginRuntimePolicy,
   getPluginRepositories,
@@ -317,6 +311,7 @@ import {
   syncPluginRepository,
   deletePackage as deletePackageApi,
 } from 'src/services/systemAdminService'
+import { getGroups } from 'src/services/accessAdminService'
 
 const { t } = useI18n()
 const $q = useQuasar()
@@ -338,11 +333,30 @@ const stripeConfigured = ref(true)
 const syncResults = ref({})
 
 const columns = computed(() => [
-  { name: 'name', required: true, label: t('adminPackages.name'), align: 'left', field: 'name', sortable: true },
-  { name: 'price', label: t('adminPackages.price'), align: 'left', field: 'price_cents', sortable: true },
+  {
+    name: 'name',
+    required: true,
+    label: t('adminPackages.name'),
+    align: 'left',
+    field: 'name',
+    sortable: true,
+  },
+  {
+    name: 'price',
+    label: t('adminPackages.price'),
+    align: 'left',
+    field: 'price_cents',
+    sortable: true,
+  },
   { name: 'group', label: t('adminPackages.group'), align: 'left', field: 'group_id' },
   { name: 'stripe', label: t('adminPackages.stripe'), align: 'center', field: 'stripe_price_id' },
-  { name: 'is_active', label: t('adminPackages.status'), align: 'left', field: 'is_active', sortable: true },
+  {
+    name: 'is_active',
+    label: t('adminPackages.status'),
+    align: 'left',
+    field: 'is_active',
+    sortable: true,
+  },
   { name: 'actions', label: t('common.actions'), align: 'center', field: 'actions' },
 ])
 
@@ -521,5 +535,5 @@ onMounted(() => {
   loadPackages()
   loadPluginMetadata()
 })
-useAdminRefresh(loadPluginMetadata, 60000, {enabled: () => !pluginLoading.value})
+useAdminRefresh(loadPluginMetadata, 60000, { enabled: () => !pluginLoading.value })
 </script>

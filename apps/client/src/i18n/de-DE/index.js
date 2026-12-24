@@ -4168,6 +4168,13 @@ export default {
 
   // Admin Groups Page
   adminGroups: {
+    libraries: 'Bibliotheken',
+    streams: 'Streams',
+    games: 'Game-Streams',
+    transcodes: 'Transcodes',
+    sort: 'Gruppen sortieren',
+    empty: 'Noch keine Gruppen vorhanden.',
+    noResults: 'Keine Gruppe passt zur Suche.',
     title: 'Gruppen',
     subtitle: 'Benutzergruppen mit Berechtigungen verwalten',
     createGroup: 'Gruppe erstellen',
@@ -4223,7 +4230,7 @@ export default {
     updateError: 'Fehler beim Aktualisieren der Gruppe',
     deleteSuccess: 'Gruppe erfolgreich gelöscht',
     deleteError: 'Fehler beim Löschen der Gruppe',
-    confirmDelete: 'Möchten Sie diese Gruppe wirklich löschen?',
+    deleteConfirm: 'Gruppe „{name}“ wirklich löschen?',
   },
 
   // Party
@@ -4645,6 +4652,9 @@ export default {
 
   // Admin Users Page
   adminUsers: {
+    sort: 'Benutzer sortieren',
+    empty: 'Noch keine Benutzer vorhanden.',
+    noResults: 'Kein Benutzer passt zur Suche.',
     title: 'Benutzer',
     addUser: 'Benutzer hinzufügen',
     editList: 'Liste bearbeiten',
@@ -4661,7 +4671,7 @@ export default {
     autoUpdate: 'Automatisch aktualisieren',
     updateSource: 'Aktualisierungsquelle',
     updateSourceHint: 'Quelle für automatische Aktualisierungen',
-    deleteConfirm: 'Bist du sicher, dass du diesen Benutzer löschen möchtest?',
+    deleteConfirm: 'Benutzer „{name}“ wirklich löschen?',
     deleteListConfirm: 'Bist du sicher, dass du diese Liste löschen möchtest?',
     itemsTitle: '{name} - Einträge',
     itemType: 'Typ',

@@ -2,8 +2,8 @@ import { api } from 'boot/axios'
 
 // --- Users ---
 
-export async function getUsers() {
-  const response = await api.get('/api/users')
+export async function getUsers(params, signal) {
+  const response = await api.get('/api/users', { params, signal })
   return response.data
 }
 
@@ -63,8 +63,8 @@ export async function updateUserPlaybackPreferences(guid, payload) {
 
 // --- Groups ---
 
-export async function getGroups() {
-  const response = await api.get('/api/groups')
+export async function getGroups(params, signal) {
+  const response = await api.get('/api/groups', { params, signal })
   return response.data
 }
 

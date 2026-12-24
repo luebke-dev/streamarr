@@ -32,13 +32,6 @@ export async function getStripeConfig() {
   return response.data
 }
 
-// --- Groups ---
-
-export async function getGroups() {
-  const response = await api.get('/api/groups')
-  return response.data
-}
-
 // --- Plugins ---
 
 export async function getPluginRuntimePolicy() {
