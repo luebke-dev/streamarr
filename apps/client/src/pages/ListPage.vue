@@ -599,7 +599,7 @@ watch(
 .list-detail-page {
   --muted: #a4a8b2;
   --line: #ffffff17;
-  --accent: #82bcff;
+  --accent: var(--streamarr-primary-ink, #82bcff);
   color: #f5f6f8;
   padding-top: clamp(16px, 2.5vw, 36px);
 }

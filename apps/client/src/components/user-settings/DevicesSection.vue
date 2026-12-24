@@ -1,8 +1,6 @@
 <template>
   <div class="my-devices">
-    <SettingsHeading :description="t('settings.devicesDescription')">
-      <ApproveDevice v-if="authStore.qrLoginEnabled" @approved="scheduleReload" />
-    </SettingsHeading>
+    <SettingsHeading :description="t('settings.devicesDescription')" />
     <q-linear-progress v-if="loading" indeterminate color="primary" class="q-mt-md" />
     <q-banner v-if="failed" rounded class="bg-grey-10 q-mt-md" role="alert">
       {{ t('settings.deviceLoadError') }}
@@ -213,7 +211,6 @@
 <script setup>
 import { getDeviceIcon } from 'src/utils/onlineDevices'
 import SettingsHeading from './SettingsHeading.vue'
-import ApproveDevice from './ApproveDevice.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useQuasar } from 'quasar'
@@ -223,7 +220,6 @@ import * as deviceService from 'src/services/deviceService'
 import { logger } from 'src/utils/logger'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
 import { useOfflineStore } from 'src/stores/offline'
-import { useAuthStore } from 'src/stores/auth'
 
 const props = defineProps({ review: { type: String, default: '' } })
 const ws = useWebSocket()
@@ -233,7 +229,6 @@ const $q = useQuasar()
 const { t, locale } = useI18n({ useScope: 'global' })
 const formatDeviceDate = settingsDateFormatter({ locale, t })
 const offlineStore = useOfflineStore()
-const authStore = useAuthStore()
 
 const devices = ref([])
 const loading = ref(false)
@@ -244,6 +239,7 @@ function scheduleReload() {
   clearTimeout(reloadTimer)
   reloadTimer = setTimeout(loadDevices, 350)
 }
+defineExpose({ scheduleReload })
 function playback(data) {
   const d = devices.value.find((row) => row.device_id === data.device_id)
   if (!d) return
@@ -532,8 +528,8 @@ h2 {
   background: #101113;
 }
 .current {
-  background: linear-gradient(115deg, #112339, #10161f 85%);
-  border-color: #82bcff40;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 15%, #050a11), #101113 85%);
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 article + article {
   border-top: 1px solid var(--line);
@@ -574,7 +570,7 @@ article + article {
 }
 .current .device-icon {
   color: var(--accent);
-  background: #82bcff1c;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
 .device-copy,
 .activity {

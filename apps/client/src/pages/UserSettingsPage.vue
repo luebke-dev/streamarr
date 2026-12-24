@@ -5,9 +5,13 @@
         <div class="identity">
           <UserAvatar :user="account" size="48px" />
           <div class="identity-copy">
-            <strong class="ellipsis">{{ displayName }}</strong>
-            <span class="ellipsis">{{ account.email }}</span>
+            <strong class="ellipsis" :title="displayName">{{ displayName }}</strong>
+            <span class="ellipsis" :title="account.email">{{ account.email }}</span>
           </div>
+          <ApproveDevice
+            v-if="authStore.qrLoginEnabled"
+            @approved="devicesSection?.scheduleReload()"
+          />
         </div>
         <nav :aria-label="t('settings.title')">
           <div v-for="group in groups" :key="group.label" class="nav-group">
@@ -468,9 +472,11 @@
               </p>
             </q-card-section>
           </q-card>
+          <AppearanceSection v-if="active === 'appearance'" />
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
             v-if="active === 'devices'"
+            ref="devicesSection"
             :review="typeof route.query.device === 'string' ? route.query.device : ''"
             @current-device-removed="onCurrentDeviceRemoved"
           />
@@ -499,6 +505,8 @@ import { selectPairingProfile } from 'src/utils/desktopConnection'
 import { isDesktopApp, reloadDesktopWindow } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 import AvatarField from 'src/components/user-settings/AvatarField.vue'
+import AppearanceSection from 'src/components/user-settings/AppearanceSection.vue'
+import ApproveDevice from 'src/components/user-settings/ApproveDevice.vue'
 import UserAvatar from 'src/components/UserAvatar.vue'
 import FormBanner from 'src/components/FormBanner.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
@@ -525,6 +533,7 @@ const desktopServerUrl = ref(isDesktop ? getServerUrl() : '')
 
 // State
 const userInfo = ref({})
+const devicesSection = ref(null)
 const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
@@ -590,6 +599,7 @@ const groups = computed(() =>
       label: 'preferences',
       items: [
         { key: 'home', icon: 'mdi-home-outline' },
+        { key: 'appearance', icon: 'mdi-palette-outline' },
         { key: 'language', icon: 'mdi-translate' },
         { key: 'playback', icon: 'mdi-play-circle-outline' },
         { key: 'gaming', icon: 'mdi-controller' },
@@ -606,6 +616,7 @@ const selected = computed(() =>
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
 usePageTitle(() => (selected.value ? 'settings.' + active.value : null))
 const sectionHints = {
+  appearance: 'settings.colors.hint',
   home: 'settings.homeHint',
   gaming: 'settings.gamingDescription',
   playback: 'settings.playbackDescription',
@@ -869,13 +880,13 @@ async function saveDesktopServerUrl() {
   background: #000;
   --line: #ffffff17;
   --muted: #a4a8b2;
-  --accent: #82bcff;
+  --accent: var(--streamarr-primary-ink, #82bcff);
 }
 .account-layout {
   margin: 0 auto;
   max-width: 1180px;
   display: grid;
-  grid-template-columns: minmax(236px, 25%) minmax(0, 1fr);
+  grid-template-columns: minmax(272px, 27%) minmax(0, 1fr);
   gap: clamp(28px, 4vw, 58px);
   align-items: start;
 }
@@ -892,7 +903,7 @@ async function saveDesktopServerUrl() {
 .identity {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -907,6 +918,7 @@ async function saveDesktopServerUrl() {
 }
 .identity-copy {
   min-width: 0;
+  flex: 1;
   strong,
   span {
     display: block;
@@ -949,7 +961,7 @@ async function saveDesktopServerUrl() {
       background: #ffffff0d;
     }
     &.chosen {
-      background: #14263c;
+      background: color-mix(in srgb, var(--accent) 15%, #000);
       color: var(--accent);
     }
     &:focus-visible {
@@ -1027,8 +1039,8 @@ async function saveDesktopServerUrl() {
     opacity: 0.42;
   }
   :deep(.q-btn.bg-primary:not(.q-btn--round)) {
-    background: var(--accent) !important;
-    color: #0c1522 !important;
+    background: var(--streamarr-primary-fill, var(--accent)) !important;
+    color: var(--streamarr-on-primary, #0c1522) !important;
     box-shadow: none;
   }
   :deep(.text-negative .q-icon) {

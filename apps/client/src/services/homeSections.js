@@ -1,15 +1,8 @@
-import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
-import { api } from 'boot/axios'
-const path = '/api/users/me/display-preferences/home'
-export async function readHomePreferences() {
-  const { data } = await api.get(path)
-  return data?.custom || {}
-}
-export async function saveHomePreferences(custom) {
-  const result = await api.put(path, { custom, preference_id: 'home' })
-  invalidateApiCache(path)
-  return result
-}
+import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { displayPreferences } from 'src/services/displayPreferences'
+
+const { path, read: readHomePreferences, save: saveHomePreferences } = displayPreferences('home')
+export { readHomePreferences, saveHomePreferences }
 
 // The editor needs disabled and empty sections. Keep that variant in its own cache entry.
 export async function loadPageSections(admin, applyLayout, applyPreferences, mediaType = null) {

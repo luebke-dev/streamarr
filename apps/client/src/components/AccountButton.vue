@@ -56,7 +56,7 @@ const label = computed(() => {
   min-height: 44px;
 }
 .account-button:focus-visible {
-  outline: 2px solid #82bcff;
+  outline: 2px solid var(--streamarr-primary-ink, #82bcff);
   outline-offset: 1px;
 }
 </style>

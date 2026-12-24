@@ -32,9 +32,10 @@ watch(source, () => {
 <style scoped>
 .user-avatar {
   flex-shrink: 0;
-  background: #182c45;
-  box-shadow: inset 0 0 0 1px #8ac4ff33;
-  color: #b6d9ff;
+  background: color-mix(in srgb, var(--streamarr-primary-ink, #599aea) 24%, #040913);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--streamarr-primary-ink, #8ac4ff) 20%, transparent);
+  color: var(--streamarr-primary-ink, #b6d9ff);
   font-weight: 650;
   letter-spacing: 0;
   user-select: none;

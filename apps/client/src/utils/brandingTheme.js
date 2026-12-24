@@ -1,7 +1,63 @@
-import { Dark, setCssVar } from 'quasar'
+import { colors, Dark, getCssVar, setCssVar } from 'quasar'
 
 const STYLE_ID = 'streamarr-branding-css'
 const THEME_CLASS_PREFIX = 'streamarr-theme-'
+
+export const colorRoles = ['primary', 'secondary', 'accent']
+
+export function isOpaqueHex(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+}
+
+export function accountColors(values) {
+  return Object.fromEntries(
+    colorRoles
+      .filter((role) => isOpaqueHex(values?.[role]))
+      .map((role) => [role, values[role].toUpperCase()]),
+  )
+}
+
+// Read the actual server theme, including custom CSS, before applying a personal palette.
+export function themeColors() {
+  return Object.fromEntries(
+    colorRoles.map((role) => {
+      const value = getCssVar(role) || getCssVar(role, document.documentElement)
+      if (isOpaqueHex(value)) return [role, value.toUpperCase()]
+      const swatch = document.createElement('span')
+      swatch.style.color = `var(--q-${role})`
+      document.body.appendChild(swatch)
+      const rgb = getComputedStyle(swatch).color
+      swatch.remove()
+      return [role, colors.rgbToHex(colors.textToRgb(rgb)).slice(0, 7).toUpperCase()]
+    }),
+  )
+}
+
+// Scope the override to body so Quasar portals inherit it too. Preserve inline server
+// values as well as the absence of an inline value (inherit from the stylesheet).
+export function applyAccountColors(values) {
+  const { style, classList } = document.body
+  const previous = new Map()
+  const set = (name, value) => {
+    previous.set(name, [style.getPropertyValue(name), style.getPropertyPriority(name)])
+    style.setProperty(name, value)
+  }
+  const palette = accountColors(values)
+  for (const [role, value] of Object.entries(palette)) {
+    const luminosity = colors.luminosity(value)
+    set(`--q-${role}`, value)
+    set(`--streamarr-on-${role}`, luminosity > 0.179 ? '#000' : '#fff')
+    set(`--streamarr-${role}-ink`, luminosity < 0.34 ? colors.lighten(value, 62) : value)
+    classList.add(`account-${role}`)
+  }
+  return () => {
+    for (const [name, [value, priority]] of previous) {
+      if (value) style.setProperty(name, value, priority)
+      else style.removeProperty(name)
+    }
+    for (const role of Object.keys(palette)) classList.remove(`account-${role}`)
+  }
+}
 
 function safeToken(value) {
   return String(value || '')
@@ -39,14 +95,18 @@ function applyThemeVariables(theme) {
 
   for (const [name, value] of Object.entries(theme?.variables || {})) {
     if (!name || value == null) continue
-    const cssVariable = String(name).startsWith('--') ? String(name) : `--streamarr-${safeToken(name)}`
+    const cssVariable = String(name).startsWith('--')
+      ? String(name)
+      : `--streamarr-${safeToken(name)}`
     rootStyle.setProperty(cssVariable, String(value))
   }
 }
 
 export function applyBranding(configuration, theme) {
   clearThemeClasses()
-  document.body.classList.add(theme?.id ? `${THEME_CLASS_PREFIX}${safeToken(theme.id)}` : 'streamarr-theme-default')
+  document.body.classList.add(
+    theme?.id ? `${THEME_CLASS_PREFIX}${safeToken(theme.id)}` : 'streamarr-theme-default',
+  )
 
   if (typeof theme?.dark === 'boolean') {
     Dark.set(theme.dark)

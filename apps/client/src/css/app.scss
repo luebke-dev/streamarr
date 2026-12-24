@@ -2,6 +2,23 @@
 @import './sections';
 @import './admin-cards';
 
+// Personal colors can be much lighter or darker than Quasar's defaults.
+@each $role in primary, secondary, accent {
+  body.account-#{$role} {
+    :is(.q-btn, .q-chip, .q-badge).bg-#{$role} {
+      color: var(--streamarr-on-#{$role}) !important;
+    }
+
+    &.body--dark :is(.q-btn, .q-tab, .q-icon, .q-item).text-#{$role}:not([class*='bg-']) {
+      color: var(--streamarr-#{$role}-ink) !important;
+    }
+  }
+}
+
+body.account-primary {
+  --streamarr-primary-fill: var(--q-primary);
+}
+
 // Safe area insets for native apps (status bar, navigation bar)
 body.capacitor,
 body.cordova {

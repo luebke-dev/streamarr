@@ -1,12 +1,14 @@
 <template>
   <q-btn
-    no-caps
-    unelevated
+    round
+    flat
     icon="mdi-qrcode-scan"
     class="scan-button"
-    :label="$t('auth.qrScan')"
+    :aria-label="$t('auth.qrScan')"
     @click="open = true"
-  />
+  >
+    <q-tooltip>{{ $t('auth.qrScan') }}</q-tooltip>
+  </q-btn>
   <q-dialog v-model="open" @show="scan" @before-hide="stop">
     <q-card dark style="width: 390px; max-width: 94vw">
       <q-card-section>
@@ -218,15 +220,8 @@ async function approve() {
   pointer-events: none;
 }
 .scan-button {
-  background: var(--accent, #82bcff);
-  color: #071628;
-  font-weight: 600;
+  flex: none;
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 16px;
-}
-@media (max-width: 600px) {
-  .scan-button {
-    width: 100%;
-  }
 }
 </style>

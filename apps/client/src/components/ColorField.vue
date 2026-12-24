@@ -1,40 +1,37 @@
 <template>
   <q-input
-    outlined dark dense
+    outlined
+    dark
+    dense
     :model-value="modelValue || ''"
     :label="label"
-    :hint="hint"
+    :hint="hint || undefined"
     :disable="disable"
     :clearable="clearable"
     @update:model-value="(v) => $emit('update:modelValue', v || null)"
   >
     <template v-slot:prepend>
-      <div
-        class="color-swatch"
-        :style="{ background: modelValue || 'transparent' }"
-      />
+      <div class="color-swatch" :style="{ backgroundColor: modelValue || 'transparent' }" />
     </template>
     <template v-slot:append>
-      <q-icon name="mdi-palette" class="cursor-pointer">
-        <q-popup-proxy
-          cover transition-show="scale" transition-hide="scale"
-          @before-show="onOpen"
-        >
+      <q-btn round flat dense icon="mdi-palette-outline" :aria-label="label" :disable="disable">
+        <q-popup-proxy cover transition-show="scale" transition-hide="scale" @before-show="onOpen">
           <q-color
             :model-value="pickerValue"
-            format-model="hexa"
+            :format-model="opaque ? 'hex' : 'hexa'"
             no-header-tabs
             class="bg-dark"
             @update:model-value="(v) => $emit('update:modelValue', v)"
           />
         </q-popup-proxy>
-      </q-icon>
+      </q-btn>
     </template>
   </q-input>
 </template>
 
 <script setup>
 import { ref } from 'vue'
+import { isOpaqueHex } from 'src/utils/brandingTheme'
 
 const props = defineProps({
   modelValue: { type: [String, null], default: null },
@@ -42,6 +39,7 @@ const props = defineProps({
   hint: { type: String, default: '' },
   disable: { type: Boolean, default: false },
   clearable: { type: Boolean, default: false },
+  opaque: { type: Boolean, default: false },
 })
 defineEmits(['update:modelValue'])
 
@@ -49,14 +47,19 @@ defineEmits(['update:modelValue'])
 // set yet, so the swatch grid isn't blank on first open.
 const pickerValue = ref('#ffffffff')
 function onOpen() {
-  pickerValue.value = props.modelValue || '#ffffffff'
+  pickerValue.value = props.opaque
+    ? isOpaqueHex(props.modelValue)
+      ? props.modelValue
+      : '#ffffff'
+    : props.modelValue || '#ffffffff'
 }
 </script>
 
 <style scoped>
 .color-swatch {
-  width: 20px; height: 20px;
+  width: 20px;
+  height: 20px;
   border-radius: 3px;
-  border: 1px solid rgba(255,255,255,0.3);
+  border: 1px solid rgba(255, 255, 255, 0.3);
 }
 </style>

@@ -767,7 +767,7 @@ onUnmounted(() => {
   transition: color 0.15s ease;
 
   &--active {
-    color: var(--q-primary);
+    color: var(--streamarr-primary-ink, var(--q-primary));
   }
 
   &:active {

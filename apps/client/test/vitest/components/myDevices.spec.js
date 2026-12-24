@@ -6,8 +6,6 @@ import Devices from 'src/components/user-settings/DevicesSection.vue'
 import { getMyDevices } from 'src/services/deviceService'
 
 const events = vi.hoisted(() => new Map())
-const auth = vi.hoisted(() => ({ qrLoginEnabled: true }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/composables/useWebSocket', async () => {
   const { ref } = await import('vue')
   return {
@@ -26,7 +24,6 @@ const offline = vi.hoisted(() => ({
 vi.mock('src/stores/offline', () => ({ useOfflineStore: () => offline }))
 vi.mock('src/services/deviceService', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/utils/deviceIdentity', () => ({ getStoredDeviceId: () => 'phone' }))
-vi.mock('src/services/qrPairing', () => ({}))
 function show() {
   return mount(Devices, {
     global: {
@@ -34,7 +31,7 @@ function show() {
     },
   })
 }
-it('pins this device, shows the QR scanner and loads only expanded offline details', async () => {
+it('pins this device and loads only expanded offline details', async () => {
   getMyDevices.mockResolvedValue([
     { guid: 'a', name: 'Old', last_activity: '2025-01-03' },
     { guid: 'b', name: 'Pixel', device_id: 'phone' },
@@ -43,7 +40,7 @@ it('pins this device, shows the QR scanner and loads only expanded offline detai
   ])
   const page = show()
   await flushPromises()
-  expect(page.text()).toContain('Gerät per QR-Code anmelden')
+  expect(page.find('.scan-button').exists()).toBe(false)
   expect(page.findAll('.device-copy strong').map((d) => d.text())).toEqual([
     'Pixel',
     'TV',
@@ -57,22 +54,12 @@ it('pins this device, shows the QR scanner and loads only expanded offline detai
   expect(page.text()).toContain('Keine Offline-Einträge')
   page.unmount()
 })
-it('does not open the scanner on an unregistered server', async () => {
-  getMyDevices.mockResolvedValue([])
-  auth.qrLoginEnabled = false
-  const page = show()
-  await flushPromises()
-  expect(page.text()).not.toContain('Gerät per QR-Code anmelden')
-  expect(page.find('.scan-button').exists()).toBe(false)
-  auth.qrLoginEnabled = true
-  page.unmount()
-})
-it('keeps pairing available when the device list fails', async () => {
+it('shows a loading error without rendering a second scanner', async () => {
   getMyDevices.mockRejectedValueOnce(new Error('unavailable'))
   const page = show()
   await flushPromises()
   expect(page.text()).toContain('Fehler beim Laden der Geräte')
-  expect(page.find('.scan-button').exists()).toBe(true)
+  expect(page.find('.scan-button').exists()).toBe(false)
   page.unmount()
 })
 

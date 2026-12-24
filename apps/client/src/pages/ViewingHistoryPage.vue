@@ -368,7 +368,7 @@ onBeforeUnmount(() => request?.abort())
   background: #000;
   --line: #ffffff19;
   --muted: #a4a8b2;
-  --accent: #82bcff;
+  --accent: var(--streamarr-primary-ink, #82bcff);
 }
 .history {
   max-width: 1020px;

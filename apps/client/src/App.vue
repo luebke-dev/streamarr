@@ -13,6 +13,7 @@ import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/composables/useCouchMode'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/stores/auth'
+import { useAppearanceStore } from 'src/stores/appearance'
 import { catalogScope } from 'src/composables/useApiResponseCache'
 import { startMetadataSync } from 'src/services/localMetadata'
 
@@ -31,9 +32,11 @@ watch(
 )
 
 const auth = useAuthStore()
+const appearance = useAppearanceStore()
 watch(
   () => auth.isLoggedIn && catalogScope(auth.user),
   (scope, _, cleanup) => {
+    if (scope) cleanup(appearance.connect())
     const stop = startMetadataSync(scope)
     if (stop) cleanup(stop)
   },

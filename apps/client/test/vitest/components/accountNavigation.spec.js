@@ -8,6 +8,7 @@ import PageToolbarTitle from 'src/components/PageToolbarTitle.vue'
 import { providePageTitle } from 'src/composables/usePageTitle'
 import Settings from 'src/pages/UserSettingsPage.vue'
 import AvatarField from 'src/components/user-settings/AvatarField.vue'
+import ApproveDevice from 'src/components/user-settings/ApproveDevice.vue'
 import UserAvatar from 'src/components/UserAvatar.vue'
 import { getInitials } from 'src/utils/userDisplay'
 import de from 'src/i18n/de-DE'
@@ -31,6 +32,7 @@ const route = reactive({ path: '/settings', query: {}, meta: { pageTitle: 'setti
 const replace = vi.fn()
 const write = vi.fn()
 const pick = vi.fn()
+const scheduleReload = vi.fn()
 vi.mock('quasar', async (real) => ({
   ...(await real()),
   Dialog: { create: vi.fn() },
@@ -52,7 +54,7 @@ vi.mock('vue-router', async (real) => ({
 }))
 vi.mock('src/i18n', () => ({ loadLocale: vi.fn() }))
 vi.mock('src/components/user-settings/DevicesSection.vue', () => ({
-  default: { template: '<span />' },
+  default: { template: '<span />', setup: () => ({ scheduleReload }) },
 }))
 vi.mock('src/components/user-settings/PlaybackSection.vue', () => ({
   default: { template: '<span />' },
@@ -61,6 +63,9 @@ vi.mock('src/components/user-settings/GamingSection.vue', () => ({
   default: { template: '<span />' },
 }))
 vi.mock('src/components/user-settings/HomeSection.vue', () => ({
+  default: { template: '<span />' },
+}))
+vi.mock('src/components/user-settings/AppearanceSection.vue', () => ({
   default: { template: '<span />' },
 }))
 
@@ -83,6 +88,7 @@ async function render(component, props = {}) {
   return wrapper
 }
 beforeEach(() => {
+  auth.qrLoginEnabled = false
   Object.assign(auth, { user: { ...user }, isAuthenticated: true, isAdmin: false })
   Object.assign(settings, {
     isFriendsEnabled: false,
@@ -121,6 +127,22 @@ describe('Account toolbar', () => {
   })
 })
 describe('Account overview', () => {
+  it('only offers the QR icon in the identity card when Link is enabled', async () => {
+    const page = await render(Settings)
+    expect(page.find('.scan-button').exists()).toBe(false)
+    auth.qrLoginEnabled = true
+    await nextTick()
+    const button = page.get('.identity .scan-button')
+    expect(button.attributes('aria-label')).toBe('Gerät per QR-Code anmelden')
+    expect(button.text()).toBe('')
+    expect(button.find('.mdi-qrcode-scan').exists()).toBe(true)
+    expect(page.find('video').exists()).toBe(false)
+    route.query = { section: 'devices' }
+    await flushPromises()
+    expect(page.findAll('.scan-button')).toHaveLength(1)
+    page.getComponent(ApproveDevice).vm.$emit('approved')
+    expect(scheduleReload).toHaveBeenCalledOnce()
+  })
   it('titles the current section once and ignores unavailable sections', async () => {
     const page = await render({
       setup() {
@@ -136,6 +158,7 @@ describe('Account overview', () => {
       [undefined, 'Einstellungen'],
       ['profile', 'Profil'],
       ['devices', 'Meine Geräte'],
+      ['appearance', 'Darstellung'],
       ['gaming', 'Cloud Gaming'],
       ['administration', 'Einstellungen'],
       ['updates', 'Einstellungen'],

@@ -13,11 +13,18 @@ Under **My account**, choose [Viewing History](history.md) to return to a previo
 - **Profile** shows your name, email, optional username, account status and user ID. Select **Update Profile** to save changes.
 - To set a **Profile picture**, select **Choose picture** and pick a JPG, PNG or WebP up to 10 MB. Check the square crop and select **Update Profile**. Only a thumbnail is sent to the server. Friends and administrators can see it next to your name. To return to your initials, choose **Remove** and save again.
 - **Security** includes password controls for local accounts. For single sign-on, manage the password with the identity provider.
-- **My Devices** lets you [approve a login](account.md#sign-in-with-a-qr-code), review active devices and remove access.
+- Use the QR scanner next to your name to [approve a login](account.md#sign-in-with-a-qr-code) on a server registered with Streamarr Link.
+- **My Devices** lets you review active devices and remove access.
 
 ## Home
 
 Choose which rows you want to see and use the arrows to change their order. Select **Save**. You can [reset Home](dashboard.md#change-your-home-rows) to the layout your administrator provides.
+
+## Appearance
+
+Open **Settings → Appearance** to change the colors for your account. Choose a color scheme or use the palette icons to adjust **Primary**, **Secondary** and **Accent**. You can also enter a hex color such as `#29D3BB`.
+
+The preview changes as you edit. Select **Save** to use your colors on the web, desktop and Android. Select **Cancel** or leave the page to discard the preview. To follow the server theme again, choose **Server default** and save.
 
 ## Languages
 
