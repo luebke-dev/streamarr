@@ -35,6 +35,10 @@ function mediaPreview(item) {
   return preview
 }
 
+export function invalidateChildren(guid) {
+  return invalidateApiCache((key) => key.split('|')[3] === `/api/media/${guid}/children`)
+}
+
 export function invalidateMediaCache(guid) {
   return invalidateApiCache([
     `/api/media/${guid}`,

@@ -4,7 +4,8 @@ import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/features/playback/usePlay', () => ({
+vi.mock('src/features/playback/usePlay', async (original) => ({
+  ...(await original()),
   getAudioFileUrl: () => 'file',
   getPlaylistUrl: vi.fn(),
 }))

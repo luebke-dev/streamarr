@@ -6,7 +6,7 @@ import {
   getPersonCredits,
   importPersonFilmography,
   invalidatePerson,
-} from 'src/services/userMediaService'
+} from 'src/features/library/people/personApi'
 
 function groupCredits(credits) {
   const unique = new Map()

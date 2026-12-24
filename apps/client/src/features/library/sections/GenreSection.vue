@@ -13,7 +13,8 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { cachedApiGet, cachedApiPost } from 'src/shared/api/cachedRequests'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
+import { searchMedia } from 'src/features/search/searchApi'
 import { useSectionData } from 'src/features/library/home/useSectionData'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
@@ -87,13 +88,8 @@ const { items, loading } = useSectionData({
       payload.has_description = f.has_description
     if (f.platform_id) payload.platform_id = f.platform_id
 
-    const response = await cachedApiPost(
-      '/api/search/',
-      payload,
-      {},
-      { ttlMs: 2 * 60_000, staleTtlMs: 20 * 60_000 },
-    )
-    return (response.data.hits || []).filter((item) => getPosterUrl(item))
+    const response = await searchMedia(payload, { staleMinutes: 20 })
+    return (response.hits || []).filter((item) => getPosterUrl(item))
   },
 })
 </script>

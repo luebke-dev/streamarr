@@ -3,7 +3,9 @@ import { markRaw } from 'vue'
 import { createPlaybackRetry, transportFailure } from 'src/features/playback/usePlaybackRetry'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
-import { getAudioFileUrl, getPlaylistUrl } from 'src/features/playback/usePlay'
+import { saveViewingHistory } from 'src/features/playback/progress/historyApi'
+import { getMediaAvailability } from 'src/features/library/mediaService'
+import { requestPlayback as requestMedia, getAudioFileUrl, getPlaylistUrl } from 'src/features/playback/usePlay'
 import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
 import { readDownloadPhase, readDownloadProgress } from 'src/features/downloads/downloadPhase'
@@ -296,9 +298,9 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     // expand the original queue, and only with files that are now available.
     async _refreshImportedAlbum(track, loadId) {
       try {
-        const { invalidateChildren, loadMediaChildren } = await import('src/features/library/mediaService')
+        const { invalidateChildren, getMediaItemChildren } = await import('src/features/library/mediaApi')
         await invalidateChildren(track.refreshAlbum)
-        const songs = await loadMediaChildren(track.refreshAlbum)
+        const songs = await getMediaItemChildren(track.refreshAlbum)
         if (loadId !== this._loadId || this.currentTrack?.guid !== track.guid ||
           this.queue.length !== 1 || this.queueIndex !== 0) return
         const local = groupAlbumTracks(songs).flatMap((disc) => disc.tracks)
@@ -318,12 +320,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       const maxAttempts = 120 // ~10 min at 5s intervals
       const pollInterval = 5000
 
-      const requestPlayback = async () => {
-        const response = await api.post(`/api/play/${mediaGuid}`, null, {
-          params: { ...(sourceId && {media_source_id:sourceId}), supported_audio_codecs: 'aac,mp3,opus,flac,vorbis' },
-        })
-        return response.data
-      }
+      const requestPlayback = () => requestMedia(mediaGuid, {
+        ...(sourceId && { media_source_id: sourceId }),
+        supported_audio_codecs: 'aac,mp3,opus,flac,vorbis',
+      })
 
       try {
         let playback = await requestPlayback()
@@ -354,15 +354,14 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           await new Promise((resolve) => setTimeout(resolve, pollInterval))
           if (loadId !== this._loadId) return null
 
-          let availabilityResp
+          let state
           try {
-            availabilityResp = await api.get(`/api/media/${mediaGuid}/availability`)
+            state = await getMediaAvailability(mediaGuid)
           } catch (error) {
             if (transportFailure(error)) continue
             throw error
           }
           if (loadId !== this._loadId) return null
-          const state = availabilityResp.data
           const readyToAcquire = awaitingRelease && (
             state?.status === 'downloadable' ||
             (state?.status === 'downloading' && readDownloadPhase(state) === 'preparing')
@@ -658,14 +657,14 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           const next = completed && index + 1 < this.queue.length
           const seconds = Math.floor(next ? 0 : this.currentTime)
           const track = next ? this.queue[index + 1] : this.currentTrack
-          await api.post('/api/viewing-history', {
+          await saveViewingHistory({
             content_type: 'book', content_guid: track.bookGuid,
             progress_percentage: 100 * (index + (completed ? 1 : this.currentTime / dur)) / this.queue.length,
             extra_data: JSON.stringify({ cfi: 'audio:' + track.guid + ':' + seconds }),
           })
           return
         }
-        await api.post('/api/viewing-history', {
+        await saveViewingHistory({
           content_type: 'music',
           song_guid: this.currentTrack.guid,
           progress_seconds: Math.floor(completed ? dur : this.currentTime),

@@ -376,14 +376,14 @@ import {
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { useFavorite } from 'src/features/library/useFavorite'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import { MediaTypes } from 'src/features/library/mediaApi'
+import { MediaTypes, getMediaItem, getMediaItemChildren, invalidateChildren } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import MediaLoadingState from 'src/shared/components/MediaLoadingState.vue'
 import MediaErrorState from 'src/shared/components/MediaErrorState.vue'
-import { getViewingHistory } from 'src/services/userMediaService'
+import { getViewingHistory } from 'src/features/playback/progress/historyApi'
 import MediaHeroSection from 'src/features/library/details/MediaHeroSection.vue'
 import PlaybackChoices from 'src/features/library/details/PlaybackChoices.vue'
 import MediaReview from 'src/features/acquisition/MediaReview.vue'
@@ -500,7 +500,7 @@ export default {
       const revision = ++musicRevision
       const current = () => currentLoadId === loadId && revision === musicRevision
       let updated = false
-      const cached = await mediaService.loadMediaChildren(guid, true, (items) => {
+      const cached = await getMediaItemChildren(guid, true, (items) => {
         if (!current()) return
         updated = true
         children.value = items || []
@@ -516,7 +516,7 @@ export default {
         if (loadId !== currentLoadId) return
         try {
           ++musicRevision
-          await mediaService.invalidateChildren(guid)
+          await invalidateChildren(guid)
           if (loadId === currentLoadId) await refreshMusicChildren(guid, loadId)
         } catch (err) {
           logger.debug('Music refresh failed', err)
@@ -863,7 +863,7 @@ export default {
         logger.debug('[MediaDetail] Subscribed to media_item:', guid)
 
         // Load media item with files and releases
-        const data = await mediaService.loadMediaItem(guid, {
+        const data = await getMediaItem(guid, {
           onPreview: (item) => {
             if (!isStale() && item?.guid === guid) preview.value = item
           },
@@ -895,7 +895,7 @@ export default {
         // Shows contain seasons; explicit SEASONS items contain episodes.
         // Older databases represented both levels as SHOWS, hence the fallback.
         if (data.media_type === 'SHOWS' || data.media_type === 'SEASONS') {
-          const childrenData = await mediaService.loadMediaChildren(guid, true)
+          const childrenData = await getMediaItemChildren(guid, true)
           if (isStale()) return
           children.value = childrenData || []
           logger.debug(
@@ -916,7 +916,7 @@ export default {
         // For episodes/seasons: load parent hierarchy
         if (data.parent_guid) {
           try {
-            const parent = await mediaService.loadMediaItem(data.parent_guid, {
+            const parent = await getMediaItem(data.parent_guid, {
               load_files: false,
               load_releases: false,
               load_external_ids: false,
@@ -925,7 +925,7 @@ export default {
             parentItem.value = parent
             // If parent itself has a parent (episode -> season -> show)
             if (parent.parent_guid) {
-              const show = await mediaService.loadMediaItem(parent.parent_guid, {
+              const show = await getMediaItem(parent.parent_guid, {
                 load_files: false,
                 load_releases: false,
                 load_external_ids: false,

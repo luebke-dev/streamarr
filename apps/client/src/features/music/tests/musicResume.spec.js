@@ -24,9 +24,9 @@ vi.mock('src/features/music/audioPlayer', () => ({ useAudioPlayerStore: () => ({
 vi.mock('src/features/remote-control/remoteControl', () => ({
   useRemoteControlStore: () => target,
 }))
-vi.mock('src/features/library/mediaService', () => ({
-  loadMediaItem: load,
-  loadMediaChildren: children,
+vi.mock('src/features/library/mediaApi', () => ({
+  getMediaItem: load,
+  getMediaItemChildren: children,
 }))
 vi.mock('src/features/remote-control/useMediaCastPlayback', () => ({ playRemoteMusicQueue: cast }))
 vi.mock('src/shared/composables/useMediaFormatters', () => ({ getMediaImageUrl: () => null }))

@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
+import { getMediaItem } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 import { musicTags } from 'src/features/music/musicTracks'
@@ -46,7 +47,7 @@ export function useMediaAdminActions({
     searchingReleases.value = false
     timers.clear(releaseTimer)
     return refreshList(releases, async (id) => {
-      const data = await mediaService.loadMediaItem(id, {
+      const data = await getMediaItem(id, {
         load_files: false,
         load_releases: true,
         load_external_ids: false,
@@ -61,7 +62,7 @@ export function useMediaAdminActions({
 
   function handleFilesUpdated() {
     return refreshList(files, async (id) => {
-      const data = await mediaService.loadMediaItem(id, {
+      const data = await getMediaItem(id, {
         load_files: true,
         load_releases: false,
         load_external_ids: false,

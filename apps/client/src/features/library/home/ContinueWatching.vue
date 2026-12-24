@@ -139,8 +139,7 @@ import {
   getMediaImageUrl,
   playbackTypeFor,
 } from 'src/shared/composables/useMediaFormatters'
-import { getViewingHistory } from 'src/services/userMediaService'
-import { getContinueWatching } from 'src/services/mediaComponentsService'
+import { getContinueWatching, getViewingHistory } from 'src/features/playback/progress/historyApi'
 import {
   activeGames,
   canJoinGame,

@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { loadMediaItem } from 'src/features/library/mediaService'
+import { getMediaItem } from 'src/features/library/mediaApi'
 
 export function useDetailPlayback({
   mediaItem,
@@ -26,7 +26,7 @@ export function useDetailPlayback({
         stale = true
       })
       try {
-        const item = await loadMediaItem(guid, {
+        const item = await getMediaItem(guid, {
           load_files: true,
           load_releases: false,
           load_external_ids: false,

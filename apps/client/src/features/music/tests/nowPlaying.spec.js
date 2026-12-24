@@ -17,7 +17,8 @@ vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
 vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: metadata }))
-vi.mock('src/features/playback/usePlay', () => ({
+vi.mock('src/features/playback/usePlay', async (original) => ({
+  ...(await original()),
   getAudioFileUrl: vi.fn(),
   getPlaylistUrl: vi.fn(),
 }))

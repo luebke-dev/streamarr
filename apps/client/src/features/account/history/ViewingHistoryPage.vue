@@ -177,7 +177,7 @@ import {
   formatEpisodeTitle,
   playbackTypeFor,
 } from 'src/shared/composables/useMediaFormatters'
-import { getViewingHistory } from 'src/services/userMediaService'
+import { getViewingHistory } from 'src/features/playback/progress/historyApi'
 
 const { t, locale } = useI18n()
 const $q = useQuasar()

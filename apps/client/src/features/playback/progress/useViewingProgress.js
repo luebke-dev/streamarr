@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { realPlayerTime } from 'src/features/playback/progress/playbackPosition'
 import { api } from 'src/shared/api/client'
-import { getPlaybackResume } from 'src/services/userMediaService'
+import { getPlaybackResume } from 'src/features/playback/progress/historyApi'
 import { offlineItem, rememberVideoProgress } from 'src/features/downloads/offlineLibrary'
 import { useInterval } from 'src/shared/composables/useInterval'
 import { getAccessToken, getServerUrl } from 'src/platform/authStorage'

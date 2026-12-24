@@ -25,7 +25,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { setMediaLike } from 'src/features/library/mediaService'
-import { setRecommendationPreference } from 'src/services/mediaComponentsService'
+import { setRecommendationPreference } from 'src/features/library/recommendations'
 import { invalidateMediaCache } from 'src/features/library/mediaApi'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 

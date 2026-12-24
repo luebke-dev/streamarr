@@ -6,10 +6,11 @@ import {
   getMediaItem,
   getMediaItemChildren,
   getShowHierarchy,
+  invalidateChildren,
 } from 'src/features/library/mediaApi'
-import { getPersonCredits } from 'src/services/userMediaService'
-import { getShowResume } from 'src/services/mediaComponentsService'
-import { invalidateChildren, refreshMetadata } from 'src/features/library/mediaService'
+import { getPersonCredits } from 'src/features/library/people/personApi'
+import { getShowResume } from 'src/features/playback/progress/historyApi'
+import { refreshMetadata } from 'src/features/library/mediaService'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
 vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get, post: mocks.post } }))

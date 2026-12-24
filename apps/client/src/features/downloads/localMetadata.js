@@ -1,4 +1,4 @@
-import { syncOfflinePositions } from 'src/services/mediaComponentsService'
+import { syncOfflinePositions } from 'src/features/playback/progress/historyApi'
 import { api } from 'src/shared/api/client'
 import { catalogEntry, saveCatalogPage } from 'src/shared/api/apiCacheStorage'
 import { offlineScope, pinOfflineArtwork } from './offlineLibrary'

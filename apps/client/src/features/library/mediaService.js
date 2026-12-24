@@ -1,11 +1,7 @@
 import { api } from 'src/shared/api/client'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
-import {
-  getMediaItem,
-  invalidateMediaCache,
-  getMediaItemChildren,
-} from 'src/features/library/mediaApi'
+import { getMediaItem, invalidateMediaCache } from 'src/features/library/mediaApi'
 
 /** Resolve an explicit selection from search or an artist's discography. */
 export async function resolveMediaSelection(item) {
@@ -23,18 +19,6 @@ export async function resolveMediaSelection(item) {
   }
   const { data } = await api.post('/api/search/get-or-import', payload)
   return data.guid
-}
-
-export function loadMediaItem(guid, options = {}) {
-  return getMediaItem(guid, options)
-}
-
-export function invalidateChildren(guid) {
-  return invalidateApiCache((key) => key.split('|')[3] === `/api/media/${guid}/children`)
-}
-
-export function loadMediaChildren(guid, orderBySequence = true, onRefresh, options) {
-  return getMediaItemChildren(guid, orderBySequence, onRefresh, options)
 }
 
 export async function searchMediaReleases(guid) {

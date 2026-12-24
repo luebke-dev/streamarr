@@ -1,5 +1,13 @@
+import { api } from 'src/shared/api/client'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { displayPreferences } from 'src/shared/api/displayPreferences'
+
+const homeLayout = '/api/page-layouts/slug/home/rendered'
+
+export async function getHomeLayout() {
+  const { data } = await api.get(homeLayout)
+  return data
+}
 
 const { path, read: readHomePreferences, save: saveHomePreferences } = displayPreferences('home')
 export { readHomePreferences, saveHomePreferences }
@@ -24,7 +32,7 @@ export async function loadPageSections(admin, applyLayout, applyPreferences, med
   await load(
     mediaType
       ? '/api/page-layouts/media-type/' + mediaType.toLowerCase() + '/rendered'
-      : '/api/page-layouts/slug/home/rendered',
+      : homeLayout,
     admin ? { params: { include_empty: true } } : {},
     applyLayout,
   )

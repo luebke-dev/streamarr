@@ -145,7 +145,7 @@
 
 <script setup>
 import { ref, watch, computed } from 'vue'
-import { loadMediaChildren } from 'src/features/library/mediaService'
+import { getMediaItemChildren } from 'src/features/library/mediaApi'
 import EpisodeListItem from 'src/features/library/details/EpisodeListItem.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
@@ -219,7 +219,7 @@ watch(
     pending.value = Boolean(guid)
     if (!guid) return
     try {
-      const data = await loadMediaChildren(guid, true)
+      const data = await getMediaItemChildren(guid, true)
       if (!stale) rows.value = data || []
     } catch {
       if (!stale) failed.value = true

@@ -1,6 +1,6 @@
 import { mergeSearchHits } from 'src/features/search/mergeSearchHits'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { api } from 'src/shared/api/client'
+import { getFilters, searchMedia } from './searchApi'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
@@ -122,22 +122,22 @@ export function useSearchAPI(router) {
         withFacets: true,
       })
 
-      const response = await api.post('/api/search/', payload, { signal })
-      const hits = response.data?.hits || []
+      const response = await searchMedia(payload, { signal })
+      const hits = response?.hits || []
       if (signal.aborted) return
       searchResults.value = mergeSearchHits(append ? searchResults.value : [], hits)
-      totalResults.value = response.data?.total ?? hits.length
-      currentPage.value = response.data?.page ?? page
-      totalPages.value = response.data?.total_pages ?? 0
-      searchSource.value = response.data?.source || null
+      totalResults.value = response?.total ?? hits.length
+      currentPage.value = response?.page ?? page
+      totalPages.value = response?.total_pages ?? 0
+      searchSource.value = response?.source || null
       incompleteMusic.value = !!(
-        response.data?.partial &&
-        response.data.errors?.some((source) => /^(musicbrainz|spotify)_/.test(source))
+        response?.partial &&
+        response.errors?.some((source) => /^(musicbrainz|spotify)_/.test(source))
       )
 
       // Facets come back only from paths that can count exactly. When they are
       // absent the tabs simply render without counts rather than guessing.
-      const typeFacets = response.data?.facets?.types
+      const typeFacets = response?.facets?.types
       if (!append) {
         typeCounts.value = Array.isArray(typeFacets)
           ? Object.fromEntries(typeFacets.map((f) => [f.key, f.doc_count]))
@@ -145,13 +145,13 @@ export function useSearchAPI(router) {
       }
 
       // List hits belong to the query, not to a page of media results.
-      if (!append) listResults.value = response.data?.list_hits || []
+      if (!append) listResults.value = response?.list_hits || []
 
       // Lazy-load genre names if we filter by an unknown genre id.
       if (filters.genre_id && !genreNames.value[filters.genre_id]) {
         try {
-          const filtersRes = await api.get('/api/filters', { signal })
-          for (const g of filtersRes.data?.genres || []) genreNames.value[g.id] = g.name
+          const filtersRes = await getFilters(signal)
+          for (const g of filtersRes.genres || []) genreNames.value[g.id] = g.name
         } catch (err) {
           if (err.code !== 'ERR_CANCELED' && err.name !== 'CanceledError') {
             logger.warn('[Search] Genre lookup failed:', err)
@@ -200,8 +200,7 @@ export function useSearchAPI(router) {
 
   async function loadFilterOptions() {
     try {
-      const res = await api.get('/api/filters')
-      const filters = res.data || {}
+      const filters = await getFilters()
       const opts = (filters.genres || []).map((g) => ({ label: g.name, value: g.id }))
       allGenreOptions.value = opts
       genreOptions.value = opts

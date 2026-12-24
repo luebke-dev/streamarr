@@ -1,5 +1,5 @@
 import { useRouter } from 'vue-router'
-import { deleteViewingHistoryItem } from 'src/services/userMediaService'
+import { deleteViewingHistoryItem } from 'src/features/playback/progress/historyApi'
 import {
   getMediaImageUrl,
   formatEpisodeTitle,

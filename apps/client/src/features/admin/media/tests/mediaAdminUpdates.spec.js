@@ -2,11 +2,12 @@ import { mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useMediaAdminActions } from 'src/features/admin/media/useMediaAdminActions'
+import { getMediaItem } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
 
+vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: vi.fn() }))
 vi.mock('src/features/library/mediaService', () => ({
   searchMediaReleases: vi.fn(),
-  loadMediaItem: vi.fn(),
   refreshMetadata: vi.fn(),
   reloadMediaItem: vi.fn(),
 }))
@@ -43,18 +44,18 @@ it('cancels the delayed release lookup when the socket already reported results'
   vi.useFakeTimers()
   const { actions, releases } = setup()
   const results = Array.from({ length: 25 }, (_, guid) => ({ guid }))
-  mediaService.loadMediaItem.mockResolvedValue({ releases: results })
+  getMediaItem.mockResolvedValue({ releases: results })
   await actions.searchReleases()
   await actions.loadReleasesData()
   await vi.advanceTimersByTimeAsync(3000)
-  expect(mediaService.loadMediaItem).toHaveBeenCalledTimes(1)
+  expect(getMediaItem).toHaveBeenCalledTimes(1)
   expect(releases.value).toHaveLength(25)
 })
 
 it('ignores a late file update after navigating to a different title', async () => {
   const { actions, mediaItem, files } = setup()
   const request = Promise.withResolvers()
-  mediaService.loadMediaItem.mockReturnValue(request.promise)
+  getMediaItem.mockReturnValue(request.promise)
   const pending = actions.handleFilesUpdated()
   mediaItem.value = { guid: 'other' }
   request.resolve({ files: [{ guid: 'old' }] })

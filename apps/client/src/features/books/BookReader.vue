@@ -164,7 +164,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { getBookViewingHistory, saveViewingHistory } from 'src/services/mediaComponentsService'
+import { getPositionHistory, saveViewingHistory } from 'src/features/playback/progress/historyApi'
 import { bookGestures } from 'src/features/books/bookGestures'
 import { registerEpubStyles } from 'src/features/books/epubStyles'
 import { openPages } from 'src/features/books/bookPages'
@@ -300,13 +300,12 @@ function collectChapters(entries) {
 async function loadSavedProgress() {
   if (!props.mediaGuid) return null
   try {
-    const data = await getBookViewingHistory(props.mediaGuid)
-    const items = data?.items || data || []
-    if (items.length > 0) {
-      marks.value = (items[0].reading_marks || []).filter((mark) =>
+    const position = await getPositionHistory(props.mediaGuid, 'book')
+    if (position) {
+      marks.value = (position.reading_marks || []).filter((mark) =>
         mark.position?.startsWith(fixed ? props.format + ':' : 'epubcfi('),
       )
-      return items[0]
+      return position
     }
   } catch (e) {
     // No saved progress, or progress endpoint unavailable; start fresh

@@ -12,7 +12,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { logger } from 'src/shared/utils/logger'
-import { getSimilarMedia } from 'src/services/mediaComponentsService'
+import { getSimilarMedia } from 'src/features/library/recommendations'
 import { useMediaRowActions } from 'src/features/library/home/useMediaSection'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
 

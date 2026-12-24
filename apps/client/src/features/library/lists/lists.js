@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { searchMedia } from 'src/features/search/searchApi'
 import { api } from 'src/shared/api/client'
 import { ref, computed } from 'vue'
 import { useAuthStore } from 'src/shared/session/auth'
@@ -296,13 +297,13 @@ export const useListsStore = defineStore('lists', () => {
     }
 
     try {
-      const response = await api.post('/api/search/', {
+      const response = await searchMedia({
         query: trimmedQuery,
         search_type: options.searchType || 'all',
         page: options.page ?? 1,
         per_page: options.perPage ?? 20,
       })
-      return (response.data?.hits || []).filter(isAddableSearchResult)
+      return (response?.hits || []).filter(isAddableSearchResult)
     } catch (error) {
       logger.error('[ListsStore] Failed to search addable list items:', error)
       throw error

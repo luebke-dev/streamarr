@@ -179,7 +179,7 @@ import {
   createMarker,
   deleteMarker as deleteMarkerRequest,
   detectMarkers,
-} from 'src/services/mediaComponentsService'
+} from 'src/features/playback/markers/markerApi'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/shared/utils/logger'

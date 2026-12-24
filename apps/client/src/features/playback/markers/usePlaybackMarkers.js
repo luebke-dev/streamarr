@@ -1,5 +1,5 @@
 import { watch } from 'vue'
-import { playerMarkers } from 'src/services/mediaComponentsService'
+import { playerMarkers } from 'src/features/playback/markers/markerApi'
 
 export function usePlaybackMarkers({
   markers,

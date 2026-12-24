@@ -60,7 +60,7 @@ import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getPlatforms, getGamesLibraryConfig } from 'src/services/mediaComponentsService'
+import { getPlatforms, getGamesLibraryConfig } from 'src/features/gaming/gameCatalog'
 import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({

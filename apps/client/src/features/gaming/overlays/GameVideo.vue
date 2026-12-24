@@ -448,16 +448,16 @@ import { useGameRemote } from 'src/features/gaming/sessions/useGameRemote'
 import GameMediaPicker from 'src/features/gaming/overlays/GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/shared/composables/useMediaFormatters'
 import { getMediaItem } from 'src/features/library/mediaApi'
-import { getPlaybackResume } from 'src/services/userMediaService'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { playerTrack } from 'src/features/music/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import { getMyDevices } from 'src/shared/devices/deviceApi'
 import {
+  getPlaybackResume,
   getContinueWatching,
   getShowResume,
   saveViewingHistory,
-} from 'src/services/mediaComponentsService'
+} from 'src/features/playback/progress/historyApi'
 import {
   startPlayback,
   stopStreaming,

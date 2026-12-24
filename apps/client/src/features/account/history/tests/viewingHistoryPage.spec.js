@@ -3,11 +3,14 @@ import { Intersection } from 'quasar'
 import { nextTick } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ViewingHistoryPage from 'src/features/account/history/ViewingHistoryPage.vue'
-import { getViewingHistory, deleteViewingHistoryItem } from 'src/services/userMediaService'
+import {
+  getViewingHistory,
+  deleteViewingHistoryItem,
+} from 'src/features/playback/progress/historyApi'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
-vi.mock('src/services/userMediaService', () => ({
+vi.mock('src/features/playback/progress/historyApi', () => ({
   getViewingHistory: vi.fn(),
   deleteViewingHistoryItem: vi.fn(),
 }))

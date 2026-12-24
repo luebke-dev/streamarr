@@ -1,9 +1,9 @@
 import { effectScope, ref, nextTick } from 'vue'
 import { it, expect, vi } from 'vitest'
 import { usePlaybackMarkers } from 'src/features/playback/markers/usePlaybackMarkers'
-import { playerMarkers } from 'src/services/mediaComponentsService'
+import { playerMarkers } from 'src/features/playback/markers/markerApi'
 
-vi.mock('src/services/mediaComponentsService', () => ({ playerMarkers: vi.fn() }))
+vi.mock('src/features/playback/markers/markerApi', () => ({ playerMarkers: vi.fn() }))
 
 it('resumes when online, aborts old episodes and stops polling after both markers arrive', async () => {
   vi.useFakeTimers()

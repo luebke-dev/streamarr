@@ -35,7 +35,7 @@ import { ref, computed } from 'vue'
 import { useQuasar } from 'quasar'
 import { issueReasons } from 'src/features/acquisition/useAcquisition'
 import { useI18n } from 'vue-i18n'
-import { reportPlaybackProblem } from 'src/services/mediaComponentsService'
+import { reportPlaybackProblem } from 'src/features/acquisition/problemApi'
 import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({

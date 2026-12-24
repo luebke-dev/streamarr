@@ -1,6 +1,6 @@
 import { useRouter } from 'vue-router'
 import { usePartyStore } from 'src/features/parties/party'
-import { getShowResume } from 'src/services/mediaComponentsService'
+import { getShowResume } from 'src/features/playback/progress/historyApi'
 import { getMediaItemChildren } from 'src/features/library/mediaApi'
 import { logger } from 'src/shared/utils/logger'
 import {

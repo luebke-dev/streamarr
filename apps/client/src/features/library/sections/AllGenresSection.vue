@@ -23,7 +23,7 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { searchMedia, getGenresWithItems, getGenres } from 'src/services/mediaComponentsService'
+import { searchMedia, getGenresWithItems, getGenres } from 'src/features/search/searchApi'
 import { getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
 import MediaRowSection from './MediaRowSection.vue'
 import { logger } from 'src/shared/utils/logger'

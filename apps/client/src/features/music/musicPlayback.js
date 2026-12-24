@@ -1,4 +1,4 @@
-import { loadMediaChildren, loadMediaItem } from 'src/features/library/mediaService'
+import { getMediaItemChildren, getMediaItem } from 'src/features/library/mediaApi'
 import {
   groupAlbumTracks,
   listeningQueue,
@@ -56,9 +56,10 @@ export async function resolveMusicSelection(
   const albums = artistPage ? children || [] : [item]
   let songs
   if (artistPage) {
-    songs = await loadMediaChildren(item.guid, true, undefined, { tracksOnly: true })
+    songs = await getMediaItemChildren(item.guid, true, undefined, { tracksOnly: true })
   } else {
-    const discs = albumDiscs || groupAlbumTracks(children || (await loadMediaChildren(item.guid)))
+    const discs =
+      albumDiscs || groupAlbumTracks(children || (await getMediaItemChildren(item.guid)))
     songs = discs.flatMap((disc) => disc.tracks)
   }
   const byId = new Map(albums.map((album) => [album.guid, album]))
@@ -101,12 +102,12 @@ export async function playLibraryMusic(summary, { resumeAt, current = () => true
   const request = ++selection
   const player = useAudioPlayerStore()
   const playback = player._loadId
-  const item = await loadMediaItem(summary.guid, { load_releases: false, load_external_ids: false })
+  const item = await getMediaItem(summary.guid, { load_releases: false, load_external_ids: false })
   let tracks = await resolveMusicSelection(item)
   let index = 0
   if (resumeAt != null && item.media_type === 'SONGS' && item.parent_guid) {
     // Restore the album queue if the selected song still belongs to it.
-    const songs = await loadMediaChildren(item.parent_guid)
+    const songs = await getMediaItemChildren(item.parent_guid)
     const ordered = groupAlbumTracks(songs).flatMap((disc) => disc.tracks)
     const queue = listeningQueue(ordered, item)
     const position = queue.findIndex((track) => track.guid === item.guid)

@@ -1,50 +1,21 @@
 import { api } from 'src/shared/api/client'
-import { cachedApiGet } from 'src/shared/api/cachedRequests'
-import { invalidateApiCache } from 'src/shared/api/responseCache'
-import { metadataPolicy } from 'src/features/library/mediaApi'
 import {
   downloadPosition,
   offlineItem,
+  offlineItems,
   rememberPosition,
 } from 'src/features/downloads/offlineLibrary'
 
-// --- Persons ---
-export async function getPerson(guid, { autoImport = true } = {}) {
-  const config = autoImport ? {} : { params: { auto_import: false } }
-  const response = await cachedApiGet(`/api/persons/${guid}`, config, metadataPolicy)
+export async function getContinueWatching(params = {}) {
+  const response = await api.get('/api/viewing-history/continue-watching', { params })
   return response.data
 }
 
-export async function getPersonCredits(guid) {
-  const response = await cachedApiGet(`/api/persons/${guid}/credits`, {}, metadataPolicy)
+export async function getShowResume(showGuid) {
+  const response = await api.get(`/api/media/shows/${showGuid}/resume`)
   return response.data
 }
 
-// The profile and its credits share one cache prefix. Refresh both on import.
-export function invalidatePerson(guid) {
-  return invalidateApiCache(`/api/persons/${guid}`)
-}
-
-export async function importPersonFilmography(guid) {
-  const response = await api.post(`/api/persons/${guid}/import-filmography?force=true`)
-  await invalidatePerson(guid)
-  return response.data
-}
-
-// --- Media list / page layouts ---
-// Returns the full axios response to mirror cachedApiGet's return shape, since
-// callers read `response.data`. Extra args (cache options) are ignored, matching
-// the previous `api.get` usage.
-export function fetchPageLayoutViaApi(url, config) {
-  return api.get(url, config)
-}
-
-export async function searchGamesIgdb(query) {
-  const response = await api.post('/api/games/search-igdb', { query })
-  return response.data
-}
-
-// --- Viewing history ---
 export async function getViewingHistory(params, signal) {
   const response = await api.get('/api/viewing-history', { params, signal })
   return response.data
@@ -120,5 +91,88 @@ export async function getPlaybackResume(guid, contentType, options) {
 
 export async function deleteViewingHistoryItem(guid) {
   const response = await api.delete(`/api/viewing-history/${guid}`)
+  return response.data
+}
+
+function positionPayload(item, position) {
+  const payload = {
+    content_type: item.type,
+    content_guid: item.guid,
+    progress_seconds: position.progress_seconds || 0,
+    duration_seconds: position.duration_seconds || 0,
+  }
+  if (item.type === 'book') {
+    payload.progress_percentage = position.progress_percentage
+    payload.extra_data = JSON.stringify({
+      cfi: position.reading_cfi,
+      marks: position.reading_marks || [],
+    })
+  }
+  return payload
+}
+
+async function uploadPosition(item, signal) {
+  const { guid, key } = item
+  const position = downloadPosition(item)
+  const current = () => {
+    const copy = offlineItem(guid)
+    return copy?.key === key && downloadPosition(copy)?.pending === position.pending
+  }
+  if (!position?.pending || !current() || signal?.aborted) return
+  const data = await writePosition(positionPayload(item, position), signal)
+  if (!signal?.aborted && current()) {
+    const saved = {
+      ...position,
+      last_watched_at: data?.last_watched_at || position.last_watched_at,
+    }
+    delete saved.pending
+    rememberPosition(guid, key, saved)
+  }
+  return data
+}
+
+export async function syncOfflinePositions(signal) {
+  let failure
+  for (const item of offlineItems()) {
+    if (signal.aborted) return
+    const position = downloadPosition(item)
+    if (!position?.pending) continue
+    try {
+      const latest = await getPositionHistory(item.guid, item.type, { signal, syncing: true })
+      if (latest?.pending === position.pending) await uploadPosition(item, signal)
+    } catch (error) {
+      if (!error.response) throw error
+      // A revoked title must not prevent syncing the rest of the library.
+      failure = error
+    }
+  }
+  if (failure) throw failure
+}
+
+export async function saveViewingHistory(payload) {
+  if (payload.content_type === 'book' && payload.extra_data) {
+    const guid = payload.content_guid
+    const item = offlineItem(guid)
+    if (item?.type === 'book') {
+      const { cfi, marks } = JSON.parse(payload.extra_data)
+      rememberPosition(guid, item.key, {
+        reading_cfi: cfi,
+        reading_marks: marks || [],
+        progress_percentage: payload.progress_percentage,
+        last_watched_at: new Date().toISOString(),
+        pending: crypto.randomUUID(),
+      })
+      if (!navigator.onLine) return
+      return uploadPosition(offlineItem(guid))
+    }
+  }
+  return writePosition(payload)
+}
+
+async function writePosition(payload, signal) {
+  const endpoint = '/api/viewing-history'
+  const response = signal
+    ? await api.post(endpoint, payload, { signal })
+    : await api.post(endpoint, payload)
   return response.data
 }

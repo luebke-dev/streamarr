@@ -16,7 +16,7 @@ const route = reactive({ params: { guid: 'person' } })
 const ws = { subscribe: vi.fn(), unsubscribe: vi.fn() }
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route }))
-vi.mock('src/services/userMediaService', () => service)
+vi.mock('src/features/library/people/personApi', () => service)
 vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 const profile = {
   name: 'Lee Example',

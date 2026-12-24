@@ -55,9 +55,9 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fetchPageLayoutViaApi } from 'src/services/userMediaService'
 import { getSectionLabel } from 'src/features/library/sections/sectionRegistry'
 import {
+  getHomeLayout,
   arrangeHome,
   readHomePreferences,
   saveHomePreferences,
@@ -74,11 +74,8 @@ let original = [],
   prefs = {}
 onMounted(async () => {
   try {
-    const [layout, custom] = await Promise.all([
-      fetchPageLayoutViaApi('/api/page-layouts/slug/home/rendered'),
-      readHomePreferences(),
-    ])
-    original = (layout.data.sections || [])
+    const [layout, custom] = await Promise.all([getHomeLayout(), readHomePreferences()])
+    original = (layout.sections || [])
       .filter((s) => s.is_enabled)
       .sort((a, b) => a.order_index - b.order_index)
     prefs = custom

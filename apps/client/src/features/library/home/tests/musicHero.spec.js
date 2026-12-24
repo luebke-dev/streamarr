@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from 'src/shared/api/client'
 import { useMediaRowActions } from 'src/features/library/home/useMediaSection'
 import { playLibraryMusic } from 'src/features/music/musicPlayback'
-import { getGenresWithItems } from 'src/services/mediaComponentsService'
+import { getGenresWithItems } from 'src/features/search/searchApi'
 import AllGenresSection from 'src/features/library/sections/AllGenresSection.vue'
 import HeroCarouselSection from 'src/features/library/sections/HeroCarouselSection.vue'
 import MusicLibraryLinks from 'src/features/library/sections/MusicLibraryLinks.vue'
@@ -15,7 +15,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn() } }))
 vi.mock('src/features/music/musicPlayback', () => ({ playLibraryMusic: vi.fn() }))
-vi.mock('src/services/mediaComponentsService', () => ({ getGenresWithItems: vi.fn() }))
+vi.mock('src/features/search/searchApi', () => ({ getGenresWithItems: vi.fn() }))
 
 const album = {
   id: 'album-1',

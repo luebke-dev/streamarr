@@ -35,8 +35,8 @@ import { ref, computed, watch } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
-import { cachedApiPost } from 'src/shared/api/cachedRequests'
-import { getShowResume } from 'src/services/mediaComponentsService'
+import { searchMedia } from 'src/features/search/searchApi'
+import { getShowResume } from 'src/features/playback/progress/historyApi'
 import { buildSearchPayload, useSectionData } from 'src/features/library/home/useSectionData'
 import {
   findSectionLists,
@@ -158,13 +158,8 @@ async function loadFromDynamicSearch(filters) {
     perPage: props.section.config?.max_items || 20,
   })
 
-  const response = await cachedApiPost(
-    '/api/search/',
-    searchPayload,
-    {},
-    { ttlMs: 2 * 60_000, staleTtlMs: 30 * 60_000 },
-  )
-  return response.data.hits
+  const response = await searchMedia(searchPayload, { staleMinutes: 30 })
+  return response.hits
 }
 
 const trendingTypes = {

@@ -2,7 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import { QBtn, QCard, QIcon, QSeparator, ClosePopup } from 'quasar'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
-import { setRecommendationPreference } from 'src/services/mediaComponentsService'
+import { setRecommendationPreference } from 'src/features/library/recommendations'
 
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/shared/api/responseCache', () => ({ invalidateApiCache: vi.fn() }))
 vi.mock('src/features/library/mediaApi', () => ({ invalidateMediaCache: vi.fn() }))
-vi.mock('src/services/mediaComponentsService', () => ({
+vi.mock('src/features/library/recommendations', () => ({
   setRecommendationPreference: vi.fn(async (_, hidden) => ({ hidden })),
 }))
 

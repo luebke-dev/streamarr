@@ -13,7 +13,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { cachedApiPost } from 'src/shared/api/cachedRequests'
+import { searchMedia } from 'src/features/search/searchApi'
 import {
   useSectionData,
   buildSearchPayload,
@@ -47,13 +47,8 @@ const { items, loading } = useSectionData({
       mediaType: props.mediaType,
       perPage: props.section.config?.max_items || 10,
     })
-    const response = await cachedApiPost(
-      '/api/search/',
-      searchPayload,
-      {},
-      { ttlMs: 2 * 60_000, staleTtlMs: 20 * 60_000 },
-    )
-    return response.data.hits || []
+    const response = await searchMedia(searchPayload, { staleMinutes: 20 })
+    return response.hits || []
   },
 })
 </script>

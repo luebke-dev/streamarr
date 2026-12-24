@@ -13,10 +13,11 @@ import {
 } from 'src/features/music/musicTracks'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-const library = vi.hoisted(() => ({ loadMediaChildren: vi.fn(), invalidateChildren: vi.fn() }))
-vi.mock('src/features/library/mediaService', () => library)
+const library = vi.hoisted(() => ({ getMediaItemChildren: vi.fn(), invalidateChildren: vi.fn() }))
+vi.mock('src/features/library/mediaApi', () => library)
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/features/playback/usePlay', () => ({
+vi.mock('src/features/playback/usePlay', async (original) => ({
+  ...(await original()),
   getAudioFileUrl: (token) => 'local/' + token,
   getPlaylistUrl: vi.fn(),
 }))
@@ -34,7 +35,7 @@ it('adds only local album songs after an on-demand import and respects edits to 
     sequence_number: index + 1,
     availability_status: index === 3 ? 'missing' : 'available',
   }))
-  library.loadMediaChildren.mockResolvedValue([
+  library.getMediaItemChildren.mockResolvedValue([
     ...songs.reverse(),
     { ...songs[0], parent_guid: 'other' },
   ])

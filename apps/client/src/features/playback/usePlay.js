@@ -81,6 +81,12 @@ export async function startPlayback(mediaId, options = {}) {
     params.subtitle_stream_index = options.subtitle_stream_index
   }
 
+  return requestPlayback(mediaId, params)
+}
+
+// Music plays in an audio element on every platform. Its decoder capabilities
+// differ from the native video player, but it uses the same server endpoint.
+export async function requestPlayback(mediaId, params) {
   const response = await api.post(`/api/play/${mediaId}`, null, { params })
   return response.data
 }

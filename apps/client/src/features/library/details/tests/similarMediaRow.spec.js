@@ -2,12 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import SimilarMediaRow from 'src/features/library/details/SimilarMediaRow.vue'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
-import { getSimilarMedia } from 'src/services/mediaComponentsService'
+import { getSimilarMedia } from 'src/features/library/recommendations'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
-vi.mock('src/services/mediaComponentsService', () => ({
+vi.mock('src/features/library/recommendations', () => ({
   getSimilarMedia: vi.fn(),
+}))
+vi.mock('src/features/playback/progress/historyApi', () => ({
   getShowResume: async () => ({ episode: { guid: 'next' } }),
 }))
 

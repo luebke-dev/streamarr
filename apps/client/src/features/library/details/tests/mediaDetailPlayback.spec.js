@@ -4,8 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { useDetailPlayback } from 'src/features/library/details/useDetailPlayback'
 import MediaChildrenSection from 'src/features/library/details/MediaChildrenSection.vue'
 
-const service = vi.hoisted(() => ({ loadMediaChildren: vi.fn(), loadMediaItem: vi.fn() }))
-vi.mock('src/features/library/mediaService', () => service)
+const service = vi.hoisted(() => ({ getMediaItemChildren: vi.fn(), getMediaItem: vi.fn() }))
+vi.mock('src/features/library/mediaApi', () => service)
 vi.mock('src/features/library/details/EpisodeListItem.vue', () => ({
   default: { props: ['episode'], template: '<span>{{ episode.title }}</span>' },
 }))
@@ -22,7 +22,7 @@ const setup = () => ({
 })
 it('uses the exact play target, rejecting a late response from another series', async () => {
   let finish
-  service.loadMediaItem
+  service.getMediaItem
     .mockReturnValueOnce(
       new Promise((resolve) => {
         finish = resolve
@@ -64,7 +64,7 @@ it('uses the selected film version and hides completed progress', () => {
 })
 it('opens the current season and ignores stale episode lists after switching tabs', async () => {
   let finish
-  service.loadMediaChildren
+  service.getMediaItemChildren
     .mockReturnValueOnce(
       new Promise((resolve) => {
         finish = resolve
@@ -85,8 +85,8 @@ it('opens the current season and ignores stale episode lists after switching tab
       stubs: { QTabs: tabs, QTab: true, QBtn: true, QTooltip: true, QLinearProgress: true },
     },
   })
-  expect(service.loadMediaChildren).toHaveBeenCalledTimes(1)
-  expect(service.loadMediaChildren).toHaveBeenCalledWith('s2', true)
+  expect(service.getMediaItemChildren).toHaveBeenCalledTimes(1)
+  expect(service.getMediaItemChildren).toHaveBeenCalledWith('s2', true)
   view.getComponent(tabs).vm.$emit('update:modelValue', 's1')
   await nextTick()
   finish([{ guid: 'old', title: 'Old season' }])

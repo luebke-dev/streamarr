@@ -349,7 +349,7 @@ import {
   offlineItem,
   describeDownload,
 } from 'src/features/downloads/offlineLibrary'
-import { getPlaybackResume } from 'src/services/userMediaService'
+import { getPlaybackResume, getPositionHistory } from 'src/features/playback/progress/historyApi'
 import { localPlaybackUrl, localBookUrl } from 'src/platform/nativeOffline'
 import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
@@ -1693,14 +1693,13 @@ const startPlayback = async (recoveryPosition = null) => {
     }
 
     if (playResponse.book_tracks?.length && playResponse.audio_only) {
-      const [{ useAudioPlayerStore }, { getBookViewingHistory }] = await Promise.all([
+      const [{ useAudioPlayerStore }, history] = await Promise.all([
         import('src/features/music/audioPlayer'),
-        import('src/services/mediaComponentsService'),
+        getPositionHistory(id, 'book').catch(() => null),
       ])
-      const history = await getBookViewingHistory(id).catch(() => null)
       if (id !== uuid.value || generation !== nativeGeneration) return
       const player = useAudioPlayerStore()
-      void player.playBook(id, playResponse, history?.items?.[0])
+      void player.playBook(id, playResponse, history)
       goBack()
       return
     }

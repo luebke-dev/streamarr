@@ -43,7 +43,10 @@ vi.mock('src/features/playback/native/useNativePlayback', () => ({
   useNativePlayback: (options) => Object.assign(player, options),
 }))
 vi.mock('src/features/playback/usePlay', () => mocks)
-vi.mock('src/services/mediaComponentsService', () => mocks)
+vi.mock('src/features/playback/progress/historyApi', async (original) => ({
+  ...(await original()),
+  ...mocks,
+}))
 vi.mock('src/shared/devices/deviceApi', () => mocks)
 
 it('resumes an episode and releases only the video session on close', async () => {

@@ -28,7 +28,7 @@ vi.mock('src/shared/session/auth', () => ({
     fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }),
   }),
 }))
-vi.mock('src/services/mediaComponentsService', () => ({
+vi.mock('src/features/playback/progress/historyApi', () => ({
   getContinueWatching: vi.fn(),
   saveViewingHistory: vi.fn(),
 }))

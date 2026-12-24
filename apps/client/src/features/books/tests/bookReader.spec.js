@@ -4,8 +4,8 @@ import BookReader from 'src/features/books/BookReader.vue'
 
 const epub = vi.hoisted(() => vi.fn())
 vi.mock('epubjs', () => ({ default: epub }))
-vi.mock('src/services/mediaComponentsService', () => ({
-  getBookViewingHistory: vi.fn(),
+vi.mock('src/features/playback/progress/historyApi', () => ({
+  getPositionHistory: vi.fn(),
   saveViewingHistory: vi.fn(),
 }))
 
@@ -34,10 +34,10 @@ it('opens the extensionless streaming endpoint as an EPUB archive', async () => 
 it.each(['move', 'restore', 'slow index', 'reflow', 'previous page'])(
   'restores a CFI and only writes on close after navigation (%s)',
   async (mode) => {
-    const { getBookViewingHistory, saveViewingHistory } =
-      await import('src/services/mediaComponentsService')
+    const { getPositionHistory, saveViewingHistory } =
+      await import('src/features/playback/progress/historyApi')
     saveViewingHistory.mockClear()
-    getBookViewingHistory.mockResolvedValue({ items: [{ reading_cfi: 'epubcfi(/6/2)' }] })
+    getPositionHistory.mockResolvedValue({ reading_cfi: 'epubcfi(/6/2)' })
     const display = vi.fn()
     const fontSize = vi.fn()
     const percentageFromCfi = vi.fn(() => 0.3421)

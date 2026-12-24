@@ -78,7 +78,7 @@ it('keeps book format and position with the authorized offline copy', async () =
 
 it.each([false, true])('syncs offline marks unless the server is newer (%s)', async (newer) => {
   const { saveViewingHistory, syncOfflinePositions } =
-    await import('src/services/mediaComponentsService')
+    await import('src/features/playback/progress/historyApi')
   await checkDownloads()
   rememberDownload('story', { media_type: 'BOOKS', file_name: 'story.epub' })
   const mark = { position: 'epubcfi(/6/2)', label: 'Start' }
@@ -114,7 +114,7 @@ it.each([false, true])('syncs offline marks unless the server is newer (%s)', as
 it.each(['MOVIES', 'EPISODES'])(
   'resumes a downloaded %s in airplane mode without a request',
   async (media_type) => {
-    const { getPlaybackResume } = await import('src/services/userMediaService')
+    const { getPlaybackResume } = await import('src/features/playback/progress/historyApi')
     await checkDownloads()
     rememberDownload('id', { media_type, file_guid: 'file', duration: 186 }, false, {
       media_item_guid: 'id',
@@ -138,8 +138,8 @@ it.each(['MOVIES', 'EPISODES'])(
 it.each([false, true])(
   'syncs offline video once unless another device was newer (%s)',
   async (newer) => {
-    const { getPlaybackResume } = await import('src/services/userMediaService')
-    const { syncOfflinePositions } = await import('src/services/mediaComponentsService')
+    const { getPlaybackResume } = await import('src/features/playback/progress/historyApi')
+    const { syncOfflinePositions } = await import('src/features/playback/progress/historyApi')
     const { rememberVideoProgress } = await import('src/features/downloads/offlineLibrary')
     await checkDownloads()
     const key = rememberDownload('id', { media_type: 'MOVIES', duration: 186 })
@@ -178,8 +178,8 @@ it.each([false, true])(
 )
 
 it('keeps unsynced video on a failed lookup and replays finished episodes from the start', async () => {
-  const { getPlaybackResume } = await import('src/services/userMediaService')
-  const { syncOfflinePositions } = await import('src/services/mediaComponentsService')
+  const { getPlaybackResume } = await import('src/features/playback/progress/historyApi')
+  const { syncOfflinePositions } = await import('src/features/playback/progress/historyApi')
   const { rememberVideoProgress } = await import('src/features/downloads/offlineLibrary')
   await checkDownloads()
   const key = rememberDownload('id', { media_type: 'EPISODES', duration: 186 })
@@ -224,7 +224,7 @@ it('retains the final native position when the route has changed and the server 
 })
 
 it('leaves a fresh offline seek intact when the previous sync returns late', async () => {
-  const { syncOfflinePositions } = await import('src/services/mediaComponentsService')
+  const { syncOfflinePositions } = await import('src/features/playback/progress/historyApi')
   const { rememberVideoProgress } = await import('src/features/downloads/offlineLibrary')
   await checkDownloads()
   const key = rememberDownload('id', { media_type: 'MOVIES', duration: 186 })
