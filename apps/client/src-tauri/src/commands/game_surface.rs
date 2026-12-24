@@ -1,5 +1,6 @@
 //! Present GStreamer frames on the same underlay as movie playback. GTK owns
 //! the parent and all input. Only this worker accesses the child's GL context.
+pub(crate) mod monitors;
 use super::game::PictureLayout;
 use crate::render::{VideoSurface, WindowHandles};
 use glow::{HasContext, PixelUnpackData};
@@ -37,6 +38,36 @@ pub(super) struct GameSurface {
     pub dma: Option<super::game_dma::Import>,
     pub pointer: Option<super::game_pointer::GamePointer>,
     canvas: VideoSurface,
+}
+
+fn fit([x, y, w, h]: [f32; 4], size: [u32; 2], video: [u32; 2]) -> [i32; 4] {
+    let [sw, sh] = size.map(|n| n as f32);
+    let [iw, ih] = video.map(|n| n as f32);
+    let scale = (sw * w / iw).min(sh * h / ih);
+    let (a, b) = (iw * scale, ih * scale);
+    [
+        (x + w * 0.5) * sw - a * 0.5,
+        (1. - y - h * 0.5) * sh - b * 0.5,
+        a,
+        b,
+    ]
+    .map(|n| n.round() as i32)
+}
+
+#[test]
+fn couch_fit_preserves_the_video_shape_and_converts_top_left_coordinates() {
+    assert_eq!(
+        fit([0., 0., 0.5, 1.], [5120, 1440], [1280, 720]),
+        [0, 0, 2560, 1440]
+    );
+    assert_eq!(
+        fit([0., 0., 1., 0.5], [1920, 1080], [1280, 720]),
+        [480, 540, 960, 540]
+    );
+    assert_eq!(
+        fit([0., 0., 1., 1.], [1440, 900], [1280, 720]),
+        [0, 45, 1440, 810]
+    );
 }
 
 impl GameSurface {
@@ -221,6 +252,73 @@ impl GameSurface {
             }
         }
         Ok(())
+    }
+
+    pub fn upload_frame(
+        &mut self,
+        frame: &gstreamer_video::VideoFrameRef<&gstreamer::BufferRef>,
+    ) -> Result<(), String> {
+        use gstreamer_video::prelude::*;
+        let (w, h) = (frame.width(), frame.height());
+        for i in 0..if self.packed { 1 } else { 3 } {
+            let (pw, ph) = if i == 0 {
+                (w, h)
+            } else {
+                (w.div_ceil(2), h.div_ceil(2))
+            };
+            self.upload(
+                i,
+                pw,
+                ph,
+                frame.plane_stride()[i],
+                frame.plane_data(i as u32).map_err(|e| e.to_string())?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The caller supplies normalized top-left rectangles. Draw in one pass
+    /// into the same opaque video layer used by the single game player.
+    pub fn draw_grid<'a>(
+        &mut self,
+        size: [u32; 2],
+        tiles: impl Iterator<Item = ([f32; 4], &'a gstreamer::Sample)>,
+    ) -> Result<(), String> {
+        self.canvas.activate()?;
+        if self.canvas.size() != (size[0] as i32, size[1] as i32) {
+            self.canvas.resize((size[0], size[1]))?;
+        }
+        let gl = &self.gl;
+        // SAFETY: this worker owns the active EGL context and shader.
+        unsafe {
+            gl.clear_color(0., 0., 0., 1.);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.uniform_1_i32(gl.get_uniform_location(self.program, "mode").as_ref(), 0);
+        }
+        for (rect, sample) in tiles {
+            let info =
+                gstreamer_video::VideoInfo::from_caps(sample.caps().ok_or("Videoformat fehlt")?)
+                    .map_err(|e| e.to_string())?;
+            if info.format() != gstreamer_video::VideoFormat::I420 {
+                return Err("Kein I420-Spielbild".into());
+            }
+            let frame = gstreamer_video::VideoFrameRef::from_buffer_ref_readable(
+                sample.buffer().ok_or("Bild fehlt")?,
+                &info,
+            )
+            .map_err(|e| e.to_string())?;
+            let [x, y, w, h] = fit(rect, size, [info.width(), info.height()]);
+            if w <= 0 || h <= 0 {
+                continue;
+            }
+            self.upload_frame(&frame)?;
+            // SAFETY: validated rectangle, same four vertices as paint().
+            unsafe {
+                self.gl.viewport(x, y, w, h);
+                self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+        }
+        self.canvas.present()
     }
 
     pub fn picture(&mut self, (w, h): (u32, u32), bytes: &[u8]) -> Result<(), String> {

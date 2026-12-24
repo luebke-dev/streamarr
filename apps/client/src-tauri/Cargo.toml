@@ -136,6 +136,7 @@ custom-protocol = ["tauri/custom-protocol"]
 # build without it links neither libmpv nor libEGL.
 libmpv = [
     "dep:glow",
+    "dep:gdkwayland-sys",
     "dep:gtk",
     "streamarr-desktop-player/libmpv",
     "dep:raw-window-handle",
@@ -183,6 +184,7 @@ notify-rust = "4.19.0"
 gstreamer-allocators = { version = "0.23", optional = true }
 # Query actual GTK mapping before borrowing a Wayland surface.
 gtk = { version = "0.18", optional = true }
+gdkwayland-sys = { version = "0.18", optional = true }
 webkit2gtk = { version = "2.0.2", features = ["v2_40"], optional = true }
 glow = { version = "0.16", optional = true }
 

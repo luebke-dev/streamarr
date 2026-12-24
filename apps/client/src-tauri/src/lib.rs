@@ -330,6 +330,7 @@ pub fn run() {
             commands::report::report_problem,
             commands::report::report_preview,
             commands::game::game_start,
+            commands::game::game_couch,
             commands::game::game_state,
             commands::game::game_input,
             commands::game::game_overlay,

@@ -211,6 +211,8 @@ pub fn game_handoff(state: State<'_, AppState>) -> Result<(), String> {
 /// A command for the game thread.
 #[derive(Debug)]
 pub enum GameCommand {
+    #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+    Couch(Box<couch::Message>),
     Probe,
     Handoff,
     KeepActive,
@@ -815,6 +817,26 @@ mod tests {
 #[cfg(feature = "gamestream")]
 pub mod live;
 
+#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+pub mod couch;
+
+#[tauri::command]
+pub async fn game_couch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+    {
+        couch::handle(app, &state, request).await
+    }
+    #[cfg(not(all(feature = "gamestream", feature = "libmpv", target_os = "linux")))]
+    {
+        let _ = (app, state, request);
+        Err("No native split-screen renderer".into())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
@@ -961,6 +983,7 @@ async fn start_stream(
         app,
         server: base.clone(),
         controller_only: launch.controller.is_some(),
+        screen_pair: None,
         session_id: session_id.clone(),
         joined_media: request
             .join_session

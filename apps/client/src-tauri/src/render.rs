@@ -113,6 +113,7 @@ pub(crate) mod wl {
     );
 
     pub struct Bound {
+        #[cfg(feature = "gamestream")]
         pub globals: wayland_client::globals::GlobalList,
         pub connection: Connection,
         pub queue: EventQueue<State>,
@@ -155,6 +156,7 @@ pub(crate) mod wl {
             .map_err(|e| format!("wl_subcompositor: {e}"))?;
 
         Ok(Bound {
+            #[cfg(feature = "gamestream")]
             globals,
             connection,
             queue,
@@ -330,6 +332,11 @@ impl VideoSurface {
             .initialize(display)
             .map_err(|e| format!("eglInitialize: {e:?}"))?;
 
+        // SDL can leave desktop GL selected on this thread. Config selection alone
+        // does not switch the client API for the Wayland surface's ES shaders.
+        instance
+            .bind_api(egl::OPENGL_ES_API)
+            .map_err(|e| format!("eglBindAPI: {e:?}"))?;
         let config = instance
             .choose_first_config(
                 display,
@@ -444,6 +451,7 @@ impl VideoSurface {
     ) {
         (self.egl.display, &self.egl.loader.egl)
     }
+    #[cfg(feature = "gamestream")]
     pub(crate) fn graphics(&self) -> glow::Context {
         // SAFETY: this worker owns the current GLES context for the entire draw loop.
         unsafe {
@@ -456,6 +464,21 @@ impl VideoSurface {
             })
         }
     }
+    /// A Couch Play renderer can own several display surfaces on one thread.
+    #[cfg(feature = "gamestream")]
+    pub(crate) fn activate(&self) -> Result<(), String> {
+        self.egl
+            .loader
+            .egl
+            .make_current(
+                self.egl.display,
+                Some(self.egl.surface),
+                Some(self.egl.surface),
+                Some(self.egl.context),
+            )
+            .map_err(|e| format!("make_current: {e:?}"))
+    }
+
     pub(crate) fn present(&mut self) -> Result<(), String> {
         self.egl
             .loader

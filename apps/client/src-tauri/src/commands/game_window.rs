@@ -211,10 +211,23 @@ impl Window {
     }
 
     #[cfg(all(feature = "libmpv", target_os = "linux"))]
-    pub fn embed(&mut self, app: tauri::AppHandle) {
+    pub fn embed(&mut self, menu: Option<tauri::AppHandle>) {
         self.embedded = true;
-        self.app = Some(app);
+        self.app = menu;
+        // The SDL window stays hidden behind the GTK host. Gate input on the
+        // actual player focus in poll(), including when the wall owns the menu.
         sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    }
+
+    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+    pub(super) fn couch_pads(&self) -> impl Iterator<Item = (bool, bool, bool)> + '_ {
+        self.pads.iter().map(|slot| {
+            let Some(pad) = slot.device.pad.as_ref().filter(|pad| pad.attached()) else {
+                return (false, false, false);
+            };
+            let pressed = super::controller::buttons(pad).into_iter().any(|b| b);
+            (true, pressed, pad.button(sdl2::controller::Button::Guide))
+        })
     }
 
     pub fn has_controller(&self) -> bool {

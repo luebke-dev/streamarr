@@ -167,11 +167,33 @@ pub(super) fn apply_message(
 }
 
 /// The websocket, and everything that crosses it.
+#[derive(Clone)]
 pub(super) struct SignalingSession {
     pub(super) endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
     pub(super) server_override: Option<String>,
     pub(super) codec: String,
     pub(super) access: Option<ReconnectAccess>,
+}
+
+impl SignalingSession {
+    pub(super) fn connect(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        outbound: tokio::sync::mpsc::UnboundedReceiver<String>,
+        inbound: std::sync::mpsc::Sender<ServerMessage>,
+        state: Arc<Mutex<SessionState>>,
+        restart: Arc<tokio::sync::Notify>,
+        warming: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> tokio::task::JoinHandle<()> {
+        let session = self.clone();
+        runtime.spawn(async move {
+            if let Err(err) =
+                signaling_loop(session, outbound, inbound, state, restart, warming).await
+            {
+                log::warn!("Signalisierung beendet: {err}");
+            }
+        })
+    }
 }
 
 /// Connects, and reconnects while that is the right thing to do.

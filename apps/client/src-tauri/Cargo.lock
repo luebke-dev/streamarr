@@ -4323,6 +4323,7 @@ version = "2026.12.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
+ "gdkwayland-sys",
  "glib 0.20.12",
  "glow",
  "gstreamer",

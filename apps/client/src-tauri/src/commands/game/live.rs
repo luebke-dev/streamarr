@@ -12,6 +12,8 @@ use streamarr_desktop_player::game_pipeline::{
     VideoCodec,
 };
 
+#[cfg(all(feature = "libmpv", target_os = "linux"))]
+pub(super) mod couch;
 mod handoff;
 mod metrics;
 mod receiver;
@@ -21,7 +23,7 @@ use handoff::Handoff;
 use metrics::{DisplayMeter, Network, ReceiverMetrics};
 #[cfg(test)]
 pub(crate) use signaling::offer_candidates;
-use signaling::{answer_offer, apply_message, default_route, signaling_loop};
+use signaling::{answer_offer, apply_message, default_route};
 
 /// Runs one game stream until it stops.
 ///
@@ -84,6 +86,7 @@ pub(super) struct ReconnectAccess {
     pub controller_only: bool,
     pub session_id: String,
     pub joined_media: Option<String>,
+    pub screen_pair: Option<serde_json::Value>,
 }
 fn party_input(message: &InputMessage) -> bool {
     matches!(
@@ -126,8 +129,15 @@ fn retries_do_not_replay_takeover() {
     );
 }
 impl ReconnectAccess {
-    async fn renew(&self) -> Result<String, bool> {
+    async fn request<T: serde::de::DeserializeOwned>(&self) -> Result<T, bool> {
         use tauri::Manager;
+        let (path, body) = match &self.screen_pair {
+            Some(data) => ("/api/coordinator/couch/display", data.to_string()),
+            None => (
+                "/api/coordinator/reconnect",
+                renewal_body(&self.session_id, self.joined_media.as_deref()),
+            ),
+        };
         let state = self.app.state::<crate::AppState>();
         if state.device_server().base_url() != self.server {
             return Err(false);
@@ -140,13 +150,13 @@ impl ReconnectAccess {
         let response = client
             .raw_request(&crate::api::RawRequest {
                 method: "POST".into(),
-                path: "/api/coordinator/reconnect".into(),
+                path: path.into(),
                 base_url: None,
                 headers: vec![
                     ("Content-Type".into(), "application/json".into()),
                     ("Authorization".into(), format!("Bearer {token}")),
                 ],
-                body: Some(renewal_body(&self.session_id, self.joined_media.as_deref())),
+                body: Some(body),
                 timeout_ms: Some(4000),
             })
             .await
@@ -157,13 +167,14 @@ impl ReconnectAccess {
         let crate::api::RawBody::Text(body) = response.body else {
             return Err(false);
         };
+        serde_json::from_str(&body).map_err(|_| false)
+    }
+    async fn renew(&self) -> Result<String, bool> {
         #[derive(serde::Deserialize)]
         struct Ticket {
             ws_ticket: String,
         }
-        serde_json::from_str::<Ticket>(&body)
-            .map(|t| t.ws_ticket)
-            .map_err(|_| false)
+        self.request::<Ticket>().await.map(|t| t.ws_ticket)
     }
 }
 
@@ -348,7 +359,7 @@ fn run_inner(
         }
         match parent(&a.app).and_then(|p| GameSurface::new(p, full_chroma, options.linear)) {
             Ok(surface) => {
-                screen.embed(a.app.clone());
+                screen.embed(Some(a.app.clone()));
                 log::info!("Spielvideo im Hauptfenster");
                 Some(surface)
             }
@@ -462,30 +473,14 @@ fn run_inner(
         url.query_pairs_mut().append_pair("gcc", "true");
     }
     endpoint.url = url.to_string();
-    let connect = |outbound_rx, inbound_tx, reconnect_state, restart_signal, warming| {
-        let endpoint = endpoint.clone();
-        let codec = options.codec.clone();
-        let access = access.clone();
-        let server_override = server_override.clone();
-        runtime.spawn(async move {
-            if let Err(err) = signaling_loop(
-                signaling::SignalingSession {
-                    endpoint,
-                    server_override,
-                    codec,
-                    access,
-                },
-                outbound_rx,
-                inbound_tx,
-                reconnect_state,
-                restart_signal,
-                warming,
-            )
-            .await
-            {
-                log::warn!("Signalisierung beendet: {err}");
-            }
-        })
+    let signal = signaling::SignalingSession {
+        endpoint,
+        server_override,
+        codec: options.codec.clone(),
+        access: access.clone(),
+    };
+    let connect = |outbound, inbound, state, restart, warming| {
+        signal.connect(&runtime, outbound, inbound, state, restart, warming)
     };
     let mut task = connect(
         outbound_rx,
@@ -1003,20 +998,7 @@ fn run_inner(
                 }
                 #[cfg(all(feature = "libmpv", target_os = "linux"))]
                 if let Some(surface) = &mut embedded {
-                    for i in 0..if full_chroma { 1 } else { 3 } {
-                        let (pw, ph) = if i == 0 {
-                            (w, h)
-                        } else {
-                            (w.div_ceil(2), h.div_ceil(2))
-                        };
-                        surface.upload(
-                            i,
-                            pw,
-                            ph,
-                            frame.plane_stride()[i],
-                            frame.plane_data(i as u32)?,
-                        )?;
-                    }
+                    surface.upload_frame(&frame)?;
                     redraw = true;
                 }
                 if let Some(tex) = texture.as_mut() {
@@ -1152,6 +1134,8 @@ fn run_inner(
                         ..rates
                     });
                 }
+                #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                GameCommand::Couch(_) => {}
                 GameCommand::Stop => {
                     let mut guard = published_state.lock().unwrap();
                     if !guard.is_terminal() {

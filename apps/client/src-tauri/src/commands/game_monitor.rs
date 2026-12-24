@@ -138,7 +138,10 @@ fn separates_controller_from_keyboard_and_estimates_runtime() {
 }
 
 // One explicit measurement, based on a 16×9 thumbnail of the game before PiP composition.
-#[cfg(any(test, all(feature = "libmpv", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "libmpv", feature = "gamestream", target_os = "linux")
+))]
 #[derive(Default)]
 pub(super) struct Probe {
     start: Option<Instant>,
@@ -150,7 +153,10 @@ pub(super) struct Probe {
     samples: u32,
     result: Option<u32>,
 }
-#[cfg(any(test, all(feature = "libmpv", target_os = "linux")))]
+#[cfg(any(
+    test,
+    all(feature = "libmpv", feature = "gamestream", target_os = "linux")
+))]
 impl Probe {
     pub fn arm(&mut self, now: Instant) {
         *self = Self {

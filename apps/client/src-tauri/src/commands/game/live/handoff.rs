@@ -72,11 +72,7 @@ impl Handoff {
         })
     }
 
-    pub(super) fn poll(
-        &mut self,
-        pacing: &str,
-        streaming: bool,
-    ) -> Result<Option<gst::Sample>, ()> {
+    pub(super) fn pump(&mut self, pacing: &str) {
         while let Ok(message) = self.events.try_recv() {
             if let ServerMessage::Offer { sdp } = &message {
                 answer_offer(&self.next.webrtc, sdp, &self.tx);
@@ -91,7 +87,14 @@ impl Handoff {
             pace(&s, pacing);
             self.video = Some(s);
         }
+    }
 
+    pub(super) fn poll(
+        &mut self,
+        pacing: &str,
+        streaming: bool,
+    ) -> Result<Option<gst::Sample>, ()> {
+        self.pump(pacing);
         if !can_continue(
             self.worker.is_finished(),
             self.since.elapsed(),
