@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
@@ -641,9 +641,12 @@ async def owned_sessions(
     key = _user_set_key(user_id)
     now = time.time()
     check_recent = bool(unavailable and require_complete)
-    for value, started in await redis.zrangebyscore(
+    # redis-py also types the unscored response. With scores every row is
+    # a (session ID, timestamp) pair.
+    scored = await redis.zrangebyscore(
         key, "-inf", now if check_recent else now - 60, withscores=True
-    ):
+    )
+    for value, started in cast(list[tuple[str | bytes, float]], scored):
         sid = value.decode() if isinstance(value, bytes) else value
         if sid.startswith("reserve:"):
             continue
@@ -874,7 +877,8 @@ async def release_session(session_id: str) -> dict | None:
 
     r = await get_redis()
     sess_key = _session_key(session_id)
-    data = await r.hgetall(sess_key)
+    # get_redis enables decode_responses for both hash keys and values.
+    data = cast(dict[str, str], await r.hgetall(sess_key))
     if not data:
         return None
 

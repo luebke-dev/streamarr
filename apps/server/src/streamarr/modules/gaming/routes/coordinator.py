@@ -642,7 +642,7 @@ async def reconnect(
         ticket = node.token(user_id, scope, session_id=body.session_id)
     except runners.Unavailable:
         raise HTTPException(503, "Game runner unavailable") from None
-    extra = {}
+    extra: dict[str, str | list[dict]] = {}
     if body.mode != "reconnect":
         url = session_websocket_url(body.session_id, node.id)
         if body.width and body.height:
