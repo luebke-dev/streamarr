@@ -3,7 +3,11 @@ description: Help us reproduce an installation, playback or game streaming issue
 body:
   - type: markdown
     attributes:
-      value: This report will be public. Remove passwords, tokens, private URLs and identifying data from logs and screenshots.
+      value: |
+        **This report will be public.** If the issue could affect security,
+        [report it privately on GitHub](https://github.com/luebke-dev/streamarr/security/advisories/new).
+
+        Remove passwords, tokens, private URLs and identifying data from logs and screenshots.
   - type: dropdown
     id: client
     attributes:

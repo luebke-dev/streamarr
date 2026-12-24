@@ -9,6 +9,10 @@ the matching Compose file, installation tools and signed clients.
 
 ### Upgrade notes
 
+- The `launchers001` migration adds launcher profiles and a Games library
+  section. Existing custom profiles keep their commands and storage. Review
+  [launcher access](docs/docs/administration/game-streaming.md#show-launchers-on-games)
+  before granting it to regular accounts. It starts disabled for them.
 - Streamarr now supports only Streamarr Usenet and Streamarr Torrent.
   Finish any outstanding SABnzbd or Deluge jobs before updating. If you enabled
   the `sabnzbd` Compose profile, stop that service using the previous Compose
@@ -18,6 +22,45 @@ the matching Compose file, installation tools and signed clients.
   first confirm the old job has stopped and remove its entry under
   **Administration → Downloads**. Configure the
   [built-in downloaders](docs/docs/administration/downloaders.md) for new jobs.
+
+### Added
+
+- Each downloader can use its own WireGuard profile. With VPN protection on,
+  transfers stop if the tunnel is unavailable. The downloader cards show
+  connections, job counts and the VPN address, with controls to pause and
+  resume the service. Edit credentials and VPN settings together.
+- The Games library can show 14 launcher profiles and the games installed
+  in your own launcher account. Launcher access is separate from direct
+  game access and is unavailable to regular accounts with an age limit.
+- MCP clients with game keyboard and mouse permission can type text into
+  the focused game without submitting it or reading the clipboard.
+- Personalize account colors in Settings. Scan a sign-in QR code from the
+  profile card and open playback history from the same overview.
+
+### Changed
+
+- Administration uses searchable lists for accounts and groups, with shared
+  cards for indexers, downloaders and host monitoring. Friends and invitations
+  use the same layout. Page titles now stay on one line in the toolbar.
+- The remote control shows online players while discovery continues. The
+  music library shares its header and media rows with the other libraries.
+
+### Fixed
+
+- Episode analysis fills in missing intro and credits markers without
+  reprocessing markers already found.
+- User and group filters and sorting apply before pagination.
+- Home stays visible on the start page. Couch mode stays in the main
+  toolbar. Game details show the cover on small screens.
+
+### Security
+
+- Android accepts HTTPS certificates issued by user-installed certificate
+  authorities. HTTPS is still required.
+- Local administrators can opt in to remote administration over Streamarr
+  Link per server. It stays off by default.
+- The [security policy](SECURITY.md) explains how to report a vulnerability
+  privately on GitHub.
 
 ## [2026.12.0-beta.3] - 2026-12-23
 
