@@ -476,12 +476,12 @@ const selectedPreset = computed(() =>
   presets.value.find((row) => row.launcher === form.value.launcher),
 )
 const hasScannerImage = computed(() => {
-  // The runner also accepts mirrors with a different tag or digest.
-  const expected = imageRepository(selectedPreset.value?.docker_image).split('/').pop()
-  return Boolean(
-    expected &&
-    form.value.runtime_profile === 'gow-app' &&
-    imageRepository(form.value.docker_image).split('/').pop() === expected,
+  const preset = selectedPreset.value
+  if (!preset || form.value.runtime_profile !== 'gow-app') return false
+  const image = imageRepository(form.value.docker_image).split('/').pop()
+  return (
+    preset.inventory_repositories?.includes(image) ??
+    image === imageRepository(preset.docker_image).split('/').pop()
   )
 })
 const launcherBuildCommand = computed(() => {

@@ -23,8 +23,14 @@ class Launcher:
         return {"guid": self.guid, "title": self.title, "launcher": self.key}
 
     @property
+    def inventory_repositories(self) -> tuple[str, str]:
+        # A shared runtime can serve multiple stores. Existing installations
+        # may still use the image that only accepts this specific launcher.
+        return f"streamarr-game-{self.image}", f"streamarr-launcher-{self.key}"
+
+    @property
     def agent_image(self) -> str:
-        return f"ghcr.io/luebke-dev/streamarr-launcher-{self.key}:v1"
+        return f"ghcr.io/luebke-dev/{self.inventory_repositories[0]}:v1"
 
     def preset(self) -> dict:
         env = {}
@@ -48,6 +54,7 @@ class Launcher:
             "runtime_profile": "gow-app",
             "state_scope": "user",
             "docker_image": self.agent_image,
+            "inventory_repositories": self.inventory_repositories,
             "base_image": f"ghcr.io/games-on-whales/{self.image}:edge",
             "env": env,
         }

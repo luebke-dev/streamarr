@@ -29,7 +29,7 @@ def write_report(folder: Path, data: bytes) -> None:
         Path(temp).unlink(missing_ok=True)
 
 
-def main() -> None:
+def main(runtime: str) -> None:
     if os.getuid() == 0:
         # Match the game's user, never parse a player-controlled file as root.
         os.setgroups([])
@@ -38,7 +38,7 @@ def main() -> None:
     if os.geteuid() != 1000:
         return
     launcher = BY_KEY.get(os.environ.get("STREAMARR_LAUNCHER", ""))
-    if not launcher or not OUTBOX.is_dir():
+    if not launcher or launcher.image != runtime or not OUTBOX.is_dir():
         return
     os.environ.clear()
     os.chdir("/")

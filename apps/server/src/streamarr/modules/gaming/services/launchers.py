@@ -67,12 +67,10 @@ def has_inventory(profile: ContainerProfile, launcher: Launcher) -> bool:
     A mirror may change the registry or tag while keeping the image name.
     """
 
-    def repository(image: str) -> str:
-        return image.rsplit("/", 1)[-1].split("@", 1)[0].split(":", 1)[0]
-
-    return profile.runtime_profile == "gow-app" and repository(
-        profile.docker_image
-    ) == repository(launcher.agent_image)
+    if profile.runtime_profile != "gow-app":
+        return False
+    name = profile.docker_image.rsplit("/", 1)[-1].split("@", 1)[0].split(":", 1)[0]
+    return name in launcher.inventory_repositories
 
 
 def launch_environment(

@@ -973,7 +973,8 @@ export default {
     inventory: 'Detect installed games',
     managedHint:
       'Make the Streamarr image available on the game host. It reports installations only to the respective user account.',
-    buildOnHost: 'Run this once on each game host from the root of the Streamarr source tree.',
+    buildOnHost:
+      'Build this image once per game host from the Streamarr source directory. Other launchers using the same image reuse that build.',
     stockHint:
       'Detection requires an image with the Streamarr helper. Switching keeps the profile data and storage locations. Check custom image bindings on the host.',
     enableScanner: 'Use Streamarr image',

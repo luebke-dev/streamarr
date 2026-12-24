@@ -25,7 +25,8 @@ const steamProfile = {
   kind: 'steam',
   state_scope: 'user',
   runtime_profile: 'gow-app',
-  docker_image: 'ghcr.io/luebke-dev/streamarr-launcher-steam:v1',
+  docker_image: 'ghcr.io/luebke-dev/streamarr-game-steam:v1',
+  inventory_repositories: ['streamarr-game-steam', 'streamarr-launcher-steam'],
   base_image: 'ghcr.io/games-on-whales/steam:edge',
   env: { STEAM_STARTUP_FLAGS: '-bigpicture steam://rungameid/{app_ref}' },
 }
@@ -35,7 +36,8 @@ const battleProfile = {
   kind: 'lutris',
   state_scope: 'user',
   runtime_profile: 'gow-app',
-  docker_image: 'ghcr.io/luebke-dev/streamarr-launcher-battlenet:v1',
+  docker_image: 'ghcr.io/luebke-dev/streamarr-game-lutris:v1',
+  inventory_repositories: ['streamarr-game-lutris', 'streamarr-launcher-battlenet'],
   base_image: 'ghcr.io/games-on-whales/lutris:edge',
   env: { LUTRIS_ARGS: 'lutris:battlenet', WOLF_LUTRIS_GAMEPAD_UI_ENABLE: '0' },
 }
@@ -148,6 +150,11 @@ it('explains the local build only for the matching preset and recognizes mirrore
   const form = page.vm
   form.selectLauncher('battlenet')
   expect(form.launcherBuildCommand).toBe('python3 images/launchers/build.py battlenet')
+  form.form.docker_image = 'mirror/streamarr-game-lutris:pilot'
+  expect(form.hasScannerImage).toBe(true)
+  expect(form.launcherBuildCommand).toBe('')
+  form.form.docker_image = 'mirror/streamarr-launcher-ubisoft-connect:v1'
+  expect(form.hasScannerImage).toBe(false)
   form.form.docker_image = 'registry.example.org:5000/games/streamarr-launcher-battlenet:pilot'
   expect(form.hasScannerImage).toBe(true)
   expect(form.launcherBuildCommand).toBe('')

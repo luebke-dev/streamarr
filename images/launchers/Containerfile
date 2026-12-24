@@ -1,18 +1,18 @@
-# Build with images/launchers/build.py. Share all layers up to the launcher id.
+# Build with images/launchers/build.py. The agent is identical for all runtimes.
 ARG BASE_IMAGE
-FROM $BASE_IMAGE
-RUN test -x /entrypoint.sh && ( \
-      /usr/bin/python3 -I -S -B -c 'import sqlite3, sys; assert sys.version_info >= (3, 10)' || \
-      (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 && \
-      rm -rf /var/lib/apt/lists/*) ) && \
-    /usr/bin/python3 -I -S -B -c 'import sqlite3, sys; assert sys.version_info >= (3, 10)'
+FROM scratch AS agent
 COPY agent.pyz start.sh /opt/streamarr/
 COPY prism.sh /opt/streamarr/bin/prismlauncher
-ARG LAUNCHER
-RUN printf '%s\n' "$LAUNCHER" > /opt/streamarr/launcher && \
-    if [ "$LAUNCHER" = "prismlauncher" ]; then \
+
+FROM $BASE_IMAGE
+RUN test -x /entrypoint.sh && \
+    /usr/bin/python3 -I -S -B -c 'import sqlite3, sys; assert sys.version_info >= (3, 10)'
+COPY --from=agent /opt/streamarr/ /opt/streamarr/
+ARG RUNTIME
+RUN test -n "$RUNTIME" && printf '%s\n' "$RUNTIME" > /opt/streamarr/runtime && \
+    if [ "$RUNTIME" = "prismlauncher" ]; then \
       ln -s "$(command -v prismlauncher)" /opt/streamarr/prism && mkdir -p /opt/gow/startup.d && \
       printf '%s\n' 'export PATH="/opt/streamarr/bin:$PATH"' >/opt/gow/startup.d/90-streamarr.sh; \
     fi
-LABEL dev.streamarr.launcher=$LAUNCHER dev.streamarr.inventory.version="1"
+LABEL dev.streamarr.runtime=$RUNTIME dev.streamarr.inventory.version="1"
 ENTRYPOINT ["/opt/streamarr/start.sh"]

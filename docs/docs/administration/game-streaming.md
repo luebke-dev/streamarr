@@ -53,12 +53,14 @@ A launcher and a game can share the same writable profile. If a game is already 
 
 #### Build the launcher images
 
-Run this from a matching Streamarr checkout on a Linux x86-64 Docker host. The [builder](https://github.com/luebke-dev/streamarr/tree/main/images/launchers) uses pinned [Games on Whales](https://games-on-whales.github.io/wildlife/) bases. Each launcher gets its own local image and shares layers with launchers using the same base. The example builds three images.
+Run these commands from a matching Streamarr checkout on a Linux x86-64 Docker host. The [builder](https://github.com/luebke-dev/streamarr/tree/main/images/launchers) uses pinned [Games on Whales](https://games-on-whales.github.io/wildlife/) bases. The 14 launcher profiles use seven local images. Each image includes the same installation reader.
 
 ```bash
 python3 images/launchers/build.py --list
 python3 images/launchers/build.py steam battlenet lutris
 ```
+
+This builds two images. Steam gets its own image. Battle.net and Lutris use the same one, along with six other store profiles. Their launch options, logins and installation lists stay separate. An existing profile keeps its selected image until you change it.
 
 Use the Docker daemon that Lightrays uses. On multiple hosts, provide the same images and share the `apps_state` directory. The launcher needs network access to its store. Some stores also need a first-run installation in the user's profile.
 

@@ -178,6 +178,39 @@ def test_regular_games_do_not_receive_inventory_mounts():
     ) == {"NORMAL": "value"}
 
 
+def test_shared_lutris_image_keeps_distinct_profiles_and_reports():
+    battle = launchers.BY_KEY["battlenet"]
+    ea = launchers.BY_KEY["ea-app"]
+    assert (
+        battle.agent_image == ea.agent_image == launchers.BY_KEY["lutris"].agent_image
+    )
+    assert battle.preset()["env"]["LUTRIS_ARGS"] == "lutris:battlenet"
+    assert ea.preset()["env"]["LUTRIS_ARGS"] == "lutris:ea-app"
+    profile = ContainerProfile(
+        guid=uuid4(),
+        launcher=battle.key,
+        name="store",
+        state_scope="user",
+        runtime_profile="gow-app",
+        docker_image=battle.agent_image,
+    )
+    battle_env = launchers.launch_environment({}, profile)
+    profile.launcher = ea.key
+    ea_env = launchers.launch_environment({}, profile)
+    assert battle_env["STREAMARR_LAUNCHER"] == battle.key
+    assert ea_env["STREAMARR_LAUNCHER"] == ea.key
+    assert (
+        battle_env["STREAMARR_LAUNCHER_BINDING"] != ea_env["STREAMARR_LAUNCHER_BINDING"]
+    )
+
+    profile.docker_image = "mirror/streamarr-launcher-battlenet:v1"
+    assert launchers.has_inventory(profile, battle)
+    assert not launchers.has_inventory(profile, ea)
+    profile.docker_image = "mirror/streamarr-game-lutris@sha256:" + "1" * 64
+    assert launchers.has_inventory(profile, ea)
+    assert not launchers.has_inventory(profile, launchers.BY_KEY["steam"])
+
+
 @pytest.mark.usefixtures("games")
 async def test_game_with_no_direct_start_cannot_override_the_launcher(
     client, admin_headers, test_superuser, db_session, tmp_path, monkeypatch

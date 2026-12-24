@@ -988,7 +988,8 @@ export default {
     inventory: 'Installierte Spiele erkennen',
     managedHint:
       'Das Streamarr-Image muss auf dem Spielhost bereitstehen. Es meldet installierte Spiele nur an das jeweilige Benutzerkonto.',
-    buildOnHost: 'Führe diesen Befehl einmal pro Spielhost im Streamarr-Quellverzeichnis aus.',
+    buildOnHost:
+      'Baue das Image einmal pro Spielhost im Streamarr-Quellverzeichnis. Alle Launcher mit diesem Image nutzen denselben Build.',
     stockHint:
       'Für die Erkennung brauchst du ein Image mit dem Streamarr-Werkzeug. Beim Wechsel bleiben Profildaten und Speicherorte erhalten. Prüfe eigene Image-Bindungen auf dem Host.',
     enableScanner: 'Streamarr-Image verwenden',
