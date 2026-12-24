@@ -4,13 +4,12 @@ import { api } from 'boot/axios'
 import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
 
-export const usePartyStore = defineStore('watchParty', () => {
+export const usePartyStore = defineStore('party', () => {
   // State
   const activeParty = ref(null)
   const members = ref([])
   const isHost = ref(false)
   const isConnected = ref(false)
-  const rosterVisible = ref(false)
   const syncState = ref({
     currentTime: 0,
     isPlaying: false,
@@ -24,6 +23,51 @@ export const usePartyStore = defineStore('watchParty', () => {
   const memberCount = computed(() => members.value.length)
   const connectedMembers = computed(() => members.value.filter((m) => m.is_connected))
 
+  const controlsParty = computed(() => isHost.value || Boolean(activeParty.value?.allow_control))
+  const controllerBusy = ref(false)
+
+  // A party-ID in a URL is never sufficient to select a game or claim a pad.
+  let launch
+  function planGame(mediaId, { pads = null } = {}) {
+    const room = activeParty.value?.guid
+    if (pads ? ![2, 3, 4].includes(pads) : !room || !controlsParty.value) return null
+    const id = crypto.randomUUID()
+    launch = { id, mediaId, pads, room: pads ? null : room, until: Date.now() + 300000 }
+    return { name: 'play', params: { id: mediaId }, query: { type: 'game', lobby: id } }
+  }
+  function takeGameLaunch(id, mediaId) {
+    if (!launch || launch.id !== id || launch.mediaId !== mediaId || launch.until < Date.now())
+      return null
+    const selection = launch
+    launch = null
+    return selection
+  }
+
+  // Split play is local and can launch several sessions. Only a fresh
+  // selection made in this tab is accepted, even when restoring history.
+  function planScreens(screens, layout = 'auto') {
+    if (
+      isInParty.value ||
+      !Array.isArray(screens) ||
+      screens.length < 2 ||
+      screens.length > 4 ||
+      screens.some(
+        (s, i) => !s.mediaId || !(i ? ['guest', 'account'].includes(s.kind) : s.kind === 'host'),
+      )
+    )
+      return null
+    const id = crypto.randomUUID()
+    launch = { id, screens, layout, until: Date.now() + 60000 }
+    return { name: 'couch-play', query: { lobby: id } }
+  }
+  function takeScreens(id) {
+    if (!launch?.screens || launch.id !== id || launch.until < Date.now() || isInParty.value)
+      return null
+    const { screens, layout } = launch
+    launch = null
+    return { screens, layout }
+  }
+
   // Actions
   function activate(party, host) {
     activeParty.value = party
@@ -36,6 +80,7 @@ export const usePartyStore = defineStore('watchParty', () => {
     const payload = {
       name: options.name || null,
       allow_control: options.allowControl || false,
+      ...(options.gameMode ? { game_mode: options.gameMode } : {}),
     }
     if (mediaId && mediaType) {
       payload.media_id = mediaId
@@ -85,6 +130,7 @@ export const usePartyStore = defineStore('watchParty', () => {
     }
   }
 
+  let refreshRevision = 0
   async function refreshMembership(heartbeat) {
     const id = activeParty.value?.guid
     if (!id) return
@@ -93,8 +139,10 @@ export const usePartyStore = defineStore('watchParty', () => {
         await api.post(`/api/parties/${id}/heartbeat`)
         return
       }
+      const revision = ++refreshRevision
       const { data } = await api.get(`/api/parties/${id}`)
-      if (activeParty.value?.guid !== id) return
+      if (activeParty.value?.guid !== id || data?.guid !== id) return
+      if (revision !== refreshRevision) return activeParty.value
       activeParty.value = data
       members.value = data.members || []
       return data
@@ -102,12 +150,47 @@ export const usePartyStore = defineStore('watchParty', () => {
       if (activeParty.value?.guid === id && [403, 404].includes(error.response?.status)) {
         resetState()
       }
-      logger.warn('Failed to refresh watch party membership', error.response?.status)
+      logger.warn('Failed to refresh party membership', error.response?.status)
     }
   }
 
   const sendHeartbeat = () => refreshMembership(true)
   const fetchPartyDetails = () => refreshMembership(false)
+
+  function gameTarget() {
+    const room = activeParty.value
+    if (room?.media_type !== 'game' || !room.media_id || !room.game_session_id) return null
+    return {
+      name: 'play',
+      params: { id: room.media_id },
+      query: { type: 'game', mode: 'join', session: room.game_session_id, party: room.guid },
+    }
+  }
+
+  async function setGameMode(mode) {
+    const room = activeParty.value
+    if (!room || !isHost.value || room.game_session_id || room.game_mode === mode) return
+    const { data } = await api.patch(`/api/parties/${room.guid}`, { game_mode: mode })
+    if (activeParty.value?.guid === room.guid && !activeParty.value.game_session_id) {
+      activeParty.value.game_mode = data.game_mode
+    }
+  }
+
+  async function changeController(action, target) {
+    const room = activeParty.value
+    if (!room?.game_session_id || controllerBusy.value) return
+    controllerBusy.value = true
+    try {
+      await api.post(`/api/parties/${room.guid}/controller`, {
+        game_session_id: room.game_session_id,
+        action,
+        ...(target ? { target } : {}),
+      })
+    } finally {
+      if (activeParty.value?.guid === room.guid) await fetchPartyDetails()
+      controllerBusy.value = false
+    }
+  }
 
   async function fetchDirectory() {
     const { data } = await api.get('/api/parties')
@@ -159,6 +242,8 @@ export const usePartyStore = defineStore('watchParty', () => {
 
   function resetState() {
     stopHeartbeat()
+    launch = null
+    refreshRevision++
     activeParty.value = null
     members.value = []
     isHost.value = false
@@ -180,15 +265,8 @@ export const usePartyStore = defineStore('watchParty', () => {
     const beat = async () => {
       if (!isInParty.value) return
       await sendHeartbeat()
-      // A room may be created while its host is still choosing a game.
-      if (
-        isInParty.value &&
-        (!activeParty.value.media_id ||
-          (activeParty.value.media_type === 'game' &&
-            (rosterVisible.value || !activeParty.value.game_session_id)))
-      ) {
-        await fetchPartyDetails()
-      }
+      // Repair a missed media change or handover after network loss.
+      if (isInParty.value) await fetchPartyDetails()
     }
     heartbeatInterval = setInterval(beat, activeParty.value?.media_type === 'game' ? 10000 : 30000)
   }
@@ -215,6 +293,15 @@ export const usePartyStore = defineStore('watchParty', () => {
     connectedMembers,
 
     // Actions
+    controlsParty,
+    controllerBusy,
+    changeController,
+    gameTarget,
+    setGameMode,
+    planGame,
+    takeGameLaunch,
+    planScreens,
+    takeScreens,
     createParty,
     joinParty,
     restoreParty,
@@ -229,7 +316,6 @@ export const usePartyStore = defineStore('watchParty', () => {
     removeMember,
     updateSyncState,
     resetState,
-    rosterVisible,
     startHeartbeat,
     stopHeartbeat,
   }

@@ -398,8 +398,8 @@
             flat
             round
             icon="mdi-account-group"
-            :aria-label="$t('watchParty.watchParty')"
-            :title="$t('watchParty.watchParty')"
+            :aria-label="$t('party.title')"
+            :title="$t('party.title')"
             :class="{ active: inParty }"
             @click="runAction('party')"
           />

@@ -4,40 +4,42 @@ import { Notify } from 'quasar'
 // A party is only a way to discover / authorize the shared session. Launch
 // and reconnect stay on the same transport as a player's private stream.
 export function useGameParty({ store, auth, uuid, contentInfo, route, t }) {
-  const shareGame = ref(false)
   const controller = ref(0)
+  const localPads = ref(null)
+  const guest = ref(false)
+  const connected = ref(null)
   const canShareGame = computed(() => {
     const room = store.activeParty
-    return (
+    return Boolean(
       !contentInfo.value?.extra_data?.launcher &&
-      (!room ||
-        (store.isHost &&
-          !room.game_session_id &&
-          (!room.media_id || (room.media_type === 'game' && room.media_id === uuid.value))))
+      (store.isHost || room?.allow_control) &&
+      room?.guid &&
+      !room.game_session_id,
     )
   })
-  // The ticket establishes the role. Only the player's number can change on a
-  // roster refresh, not whether they have the host's controls.
+  // Authority comes from the signed ticket. A spectator who takes P1 never
+  // gains access to the owner's account, keyboard or broadcast controls.
   watch(
     () => store.activeParty,
     (room) => {
       if (
-        controller.value < 2 ||
-        !room?.game_session_id ||
-        room.game_session_id !== route.query.session
+        !connected.value ||
+        room?.game_session_id !== connected.value ||
+        room.controllers_available == null
       )
         return
-      const slot = room.members?.find(
-        (m) => m.user_id === auth.user?.guid && m.is_connected,
-      )?.controller
-      if ([2, 3, 4].includes(slot)) controller.value = slot
+      const member = room.members?.find((m) => m.user_id === auth.user?.guid && m.is_connected)
+      if (member)
+        controller.value = [1, 2, 3, 4].includes(member.controller) ? member.controller : 0
     },
   )
-  let created
+  let intent
   watch(uuid, () => {
-    shareGame.value = false
+    intent = null
+    connected.value = null
+    guest.value = false
     controller.value = 0
-    created = null
+    localPads.value = null
   })
   async function prepare(target) {
     controller.value = 0
@@ -51,35 +53,40 @@ export function useGameParty({ store, auth, uuid, contentInfo, route, t }) {
           party.media_id !== uuid.value ||
           party.game_session_id !== target.session_id
         ) {
-          throw new Error(t('watchParty.unavailable'))
+          throw new Error(t('party.unavailable'))
         }
       }
       return null
     }
-    if (!shareGame.value) return null
-    if (!canShareGame.value) throw new Error(t('watchParty.unavailable'))
-    if (store.activeParty) return store.activeParty.guid
-    const party = await store.createParty(uuid.value, 'game')
-    created = party.guid
-    return created
-  }
-  async function discardEmptyRoom() {
-    if (!created || store.activeParty?.guid !== created) return
-    const id = created
-    created = null
-    // A start may have succeeded even if its HTTP response was lost.
-    const room = await store.fetchPartyDetails()
-    if (room?.guid === id && !room.game_session_id) await store.endParty()
+    if (!route.query.lobby) {
+      // Ordinary launches follow the party's playback control. Device commands
+      // and launchers never implicitly share an account or a login screen.
+      if (route.query.play_command || !canShareGame.value) return null
+      return store.activeParty.guid
+    }
+    intent ??= store.takeGameLaunch(route.query.lobby, uuid.value)
+    if (!intent || contentInfo.value?.extra_data?.launcher) throw new Error(t('party.noLaunch'))
+    if (intent.pads) {
+      localPads.value = intent.pads
+      return null
+    }
+    if (!canShareGame.value || store.activeParty.guid !== intent.room)
+      throw new Error(t('party.noLaunch'))
+    return intent.room
   }
   function started(result, roomId) {
-    if (result.controller) controller.value = result.controller
+    connected.value = result.session_id ?? result.sessionId ?? route.query.session
+    guest.value = result.controller != null
+    controller.value = result.controller ?? 0
     if (!roomId) {
       // Rejoining as host uses the owner's existing WebRTC ticket.
       const session = result.session_id ?? result.sessionId
       if (
         session &&
-        !result.controller &&
-        store.isHost &&
+        !guest.value &&
+        (store.activeParty?.game_host_id
+          ? store.activeParty.game_host_id === auth.user?.guid
+          : store.isHost) &&
         store.activeParty?.game_session_id === session
       ) {
         controller.value = 1
@@ -87,13 +94,12 @@ export function useGameParty({ store, auth, uuid, contentInfo, route, t }) {
       return
     }
     if (!(result.party_shared ?? result.partyShared)) {
-      Notify.create({ type: 'warning', message: t('watchParty.privateStart') })
-      void discardEmptyRoom()
+      Notify.create({ type: 'warning', message: t('party.privateStart') })
       return
     }
-    created = null
+    intent = null
     controller.value = 1
     if (store.activeParty?.guid === roomId) void store.fetchPartyDetails()
   }
-  return { shareGame, canShareGame, controller, prepare, started, discardEmptyRoom }
+  return { localPads, controller, guest, prepare, started }
 }

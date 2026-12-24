@@ -97,7 +97,7 @@ export function useGameDialogs({
     openGameDialog('exit')
   }
   function openGameDialog(kind) {
-    if (props.partyController > 1 && !['party', 'exit'].includes(kind)) return
+    if (props.partyGuest && !['party', 'exit'].includes(kind)) return
     if (stopRequested.value || gameDialog.value) return
     exitFailed.value = false
     deviceError.value = false
@@ -126,7 +126,7 @@ export function useGameDialogs({
     if (exiting.value || (!remote && gameDialog.value !== (broadcast ? 'leaveTwitch' : 'exit')))
       return
     // A guest may detach locally but never park, broadcast or end the host's session.
-    if (props.partyController > 1) return detached()
+    if (props.partyGuest) return detached()
     const sending = ['starting', 'live'].includes(twitchButton.value?.status)
     if (
       choice === 'keep' &&

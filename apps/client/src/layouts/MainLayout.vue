@@ -37,7 +37,7 @@
           >
             <q-tooltip>{{ layoutEditLabel }}</q-tooltip>
           </q-btn>
-          <PartyButton />
+          <PartyButton :games="linksList.some((item) => item.link === '/games')" />
           <CouchModeButton />
           <RemoteControlButton />
 

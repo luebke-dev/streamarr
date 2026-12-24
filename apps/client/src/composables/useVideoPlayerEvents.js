@@ -7,7 +7,7 @@ import { realPlayerTime, timelineOffset } from 'src/composables/playbackPosition
  * Bundles the @mounted / @ready / @timeupdate / @ended / @pause handlers
  * for the Video.js player. Encapsulates the wiring between vjsPlayer
  * events and the surrounding app state (websocket status broadcast,
- * watch-party sync, viewing-history updates, sprite-thumbnails setup,
+ * party sync, viewing-history updates, sprite-thumbnails setup,
  * resume-position restore, episode auto-advance).
  *
  * Consumes Pinia store refs and the viewing-progress composable directly.
@@ -122,7 +122,7 @@ export function useVideoPlayerEvents({
 
     setupTrickplaySprites()
 
-    // Wire Watch Party host poller + inbound sync watcher
+    // Wire Party host poller + inbound sync watcher
     partySync.attachToPlayer(vjsPlayer)
 
     // A ready player can sit at frame zero indefinitely when the browser

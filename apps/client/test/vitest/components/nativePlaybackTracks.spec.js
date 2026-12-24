@@ -215,7 +215,7 @@ describe('desktop player layout', () => {
     expect(view.emitted('close')).toHaveLength(1)
     await view.get('[aria-label="player.nextEpisode"]').trigger('click')
     expect(view.emitted('next')).toHaveLength(1)
-    await view.get('[aria-label="watchParty.watchParty"]').trigger('click')
+    await view.get('[aria-label="party.title"]').trigger('click')
     expect(view.emitted('party')).toHaveLength(1)
     view.unmount()
   })

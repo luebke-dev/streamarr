@@ -6,7 +6,7 @@
         <q-card flat bordered>
           <q-card-section class="text-center">
             <div class="text-h3 text-primary">{{ parties.length }}</div>
-            <div class="text-caption text-grey">{{ $t('adminWatchParties.totalParties') }}</div>
+            <div class="text-caption text-grey">{{ $t('adminParties.totalParties') }}</div>
           </q-card-section>
         </q-card>
       </div>
@@ -14,7 +14,7 @@
         <q-card flat bordered>
           <q-card-section class="text-center">
             <div class="text-h3 text-positive">{{ totalConnected }}</div>
-            <div class="text-caption text-grey">{{ $t('adminWatchParties.connectedUsers') }}</div>
+            <div class="text-caption text-grey">{{ $t('adminParties.connectedUsers') }}</div>
           </q-card-section>
         </q-card>
       </div>
@@ -22,7 +22,7 @@
         <q-card flat bordered>
           <q-card-section class="text-center">
             <div class="text-h3 text-info">{{ totalMembers }}</div>
-            <div class="text-caption text-grey">{{ $t('adminWatchParties.totalMembers') }}</div>
+            <div class="text-caption text-grey">{{ $t('adminParties.totalMembers') }}</div>
           </q-card-section>
         </q-card>
       </div>
@@ -40,13 +40,13 @@
         dark
         :rows-per-page-options="[10, 20, 50]"
         :pagination="{ rowsPerPage: 20 }"
-        :no-data-label="$t('adminWatchParties.noParties')"
+        :no-data-label="$t('adminParties.noParties')"
       >
         <!-- Name Column -->
         <template v-slot:body-cell-name="props">
           <q-td :props="props">
             <div class="text-weight-medium">
-              {{ props.row.name || $t('watchParty.unnamed') }}
+              {{ props.row.name || $t('party.unnamed') }}
             </div>
             <div class="text-caption text-grey">
               {{ props.row.party_code }}
@@ -110,7 +110,7 @@
               icon="mdi-stop"
               @click="confirmEnd(props.row)"
             >
-              <q-tooltip>{{ $t('adminWatchParties.endParty') }}</q-tooltip>
+              <q-tooltip>{{ $t('adminParties.endParty') }}</q-tooltip>
             </q-btn>
           </q-td>
         </template>
@@ -122,13 +122,13 @@
       <q-card dark>
         <q-card-section class="row items-center">
           <q-avatar icon="mdi-alert" color="negative" text-color="white" />
-          <span class="q-ml-sm">{{ $t('adminWatchParties.endConfirm') }}</span>
+          <span class="q-ml-sm">{{ $t('adminParties.endConfirm') }}</span>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat :label="$t('common.cancel')" @click="showEndDialog = false" />
           <q-btn
             flat
-            :label="$t('adminWatchParties.endParty')"
+            :label="$t('adminParties.endParty')"
             color="negative"
             @click="endParty"
             :loading="ending"
@@ -161,21 +161,21 @@ const totalMembers = computed(() => parties.value.reduce((sum, p) => sum + p.mem
 const columns = computed(() => [
   {
     name: 'name',
-    label: t('adminWatchParties.colName'),
+    label: t('adminParties.colName'),
     align: 'left',
     field: 'name',
     sortable: true,
   },
   {
     name: 'owner_name',
-    label: t('adminWatchParties.colOwner'),
+    label: t('adminParties.colOwner'),
     align: 'left',
     field: 'owner_name',
     sortable: true,
   },
   {
     name: 'media_title',
-    label: t('adminWatchParties.colMedia'),
+    label: t('adminParties.colMedia'),
     align: 'left',
     field: 'media_title',
     format: (val) => val || '-',
@@ -183,28 +183,28 @@ const columns = computed(() => [
   },
   {
     name: 'members',
-    label: t('adminWatchParties.colMembers'),
+    label: t('adminParties.colMembers'),
     align: 'center',
     field: 'member_count',
     sortable: true,
   },
   {
     name: 'allow_control',
-    label: t('adminWatchParties.colAllowControl'),
+    label: t('adminParties.colAllowControl'),
     align: 'center',
     field: 'allow_control',
     sortable: true,
   },
   {
     name: 'created_at',
-    label: t('adminWatchParties.colCreated'),
+    label: t('adminParties.colCreated'),
     align: 'left',
     field: 'created_at',
     sortable: true,
   },
   {
     name: 'expires_at',
-    label: t('adminWatchParties.colExpires'),
+    label: t('adminParties.colExpires'),
     align: 'left',
     field: 'expires_at',
     sortable: true,
@@ -223,7 +223,7 @@ async function loadParties() {
     const data = await getAdminParties()
     parties.value = data
   } catch (error) {
-    logger.error('Error loading watch parties:', error)
+    logger.error('Error loading parties:', error)
   } finally {
     loading.value = false
   }

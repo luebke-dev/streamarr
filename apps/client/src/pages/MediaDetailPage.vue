@@ -364,6 +364,7 @@ import { useMediaAdminActions } from 'src/composables/useMediaAdminActions'
 import { useMediaAvailability } from 'src/composables/useMediaAvailability'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import { usePageTitle } from 'src/composables/usePageTitle'
+import { usePartyGameHint } from 'src/composables/usePartyWebSocket'
 import { useMediaTypeFlags } from 'src/composables/useMediaTypeFlags'
 import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
 import {
@@ -540,6 +541,13 @@ export default {
       isBook,
       isContainerType,
     } = typeFlags
+
+    usePartyGameHint(() => {
+      const item = mediaItem.value
+      return isGame.value && item?.guid && !item.extra_data?.launcher
+        ? { guid: item.guid, title: item.title }
+        : null
+    })
 
     usePageTitle(() => {
       if (isSeason.value) return 'show.season'

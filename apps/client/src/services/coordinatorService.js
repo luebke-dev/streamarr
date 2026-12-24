@@ -10,7 +10,16 @@ import { api } from 'boot/axios'
  */
 export async function launchGameSession(
   mediaGuid,
-  { width, height, fps = 60, bitrateKbps = 10000, platform = null, partyId = null } = {},
+  {
+    width,
+    height,
+    fps = 60,
+    bitrateKbps = 10000,
+    platform = null,
+    partyId = null,
+    controllers = 1,
+    couch = null,
+  } = {},
 ) {
   const response = await api.post(`/api/coordinator/launch/${mediaGuid}`, {
     width,
@@ -19,6 +28,16 @@ export async function launchGameSession(
     bitrate_kbps: bitrateKbps,
     platform,
     ...(partyId ? { party_id: partyId } : {}),
+    ...(controllers > 1 ? { controllers } : {}),
+    ...(couch ? { couch } : {}),
+  })
+  return response.data
+}
+
+// Codes, guest tickets and invitation IDs never go in URLs or local storage.
+export async function couchScreen(operation, data) {
+  const response = await api.post('/api/coordinator/couch/' + operation, data, {
+    timeout: operation === 'approve' ? 60000 : 6000,
   })
   return response.data
 }

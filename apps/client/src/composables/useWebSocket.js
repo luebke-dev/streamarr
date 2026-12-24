@@ -475,6 +475,7 @@ const partyEvents = new Set([
   'party_access_lost',
   'party_sync_requested',
   'party_media_changed',
+  'party_roster_changed',
 ])
 
 function eventChannel(event, data) {
@@ -617,7 +618,7 @@ function offGlobalEvent(eventType, handler) {
 }
 
 /**
- * Send watch party playback sync event.
+ * Send party playback sync event.
  */
 function sendWatchPartySync(partyId, currentTime, isPlaying, playbackRate = 1.0) {
   return send({
@@ -630,7 +631,7 @@ function sendWatchPartySync(partyId, currentTime, isPlaying, playbackRate = 1.0)
 }
 
 /**
- * Send watch party member update event.
+ * Send party member update event.
  */
 function sendWatchPartyMemberUpdate(partyId, lastPosition, isConnected = true) {
   return send({

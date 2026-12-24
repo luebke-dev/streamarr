@@ -13,7 +13,7 @@
  * then pointed past the end, resume sought there, the file ended immediately and
  * the episode looked like it was playing again.
  *
- * Both the Watch Party sync path (usePartySync) and the remote-control receiver
+ * Both the Party sync path (usePartySync) and the remote-control receiver
  * (useRemoteControlReceiver) must compute this identically, so the logic lives
  * here to keep them from drifting.
  */

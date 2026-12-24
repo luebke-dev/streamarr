@@ -91,8 +91,8 @@ export function useGameLaunch({
   onScopeDispose(() => launchId++)
 
   function launchFailure(code, detail) {
-    if (code === 409 && attachment()) return t('watchParty.gameFull')
-    if ([403, 404].includes(code) && attachment()?.party) return t('watchParty.unavailable')
+    if (code === 409 && attachment()) return t('party.gameFull')
+    if ([403, 404].includes(code) && attachment()?.party) return t('party.unavailable')
     if (code === 423) return t('playPage.gameProfileBusy')
     return detail || t('playPage.failedToStartGame')
   }
@@ -110,7 +110,7 @@ export function useGameLaunch({
       } catch {
         if (id !== launchId || uuid.value !== game) return
         status.value = 'error'
-        errorMessage.value = t(target ? 'watchParty.unavailable' : 'watchParty.createError')
+        errorMessage.value = t(target ? 'party.unavailable' : 'party.noLaunch')
         loading.value = false
         return
       }
@@ -170,6 +170,7 @@ export function useGameLaunch({
           ...size,
           platform,
           ...(partyId ? { partyId } : {}),
+          ...(party?.localPads?.value ? { controllers: party.localPads.value } : {}),
           fps: isAndroidApp() ? gameSourceFps(saved) : prefs.fps,
           bitrateKbps: start && prefs.adaptive !== false ? Math.min(start * 1000, rate) : rate,
         })
@@ -204,7 +205,6 @@ export function useGameLaunch({
         loading.value = false
         return
       }
-      if (partyId) void party.discardEmptyRoom()
       logger.error('Failed to start game streaming session', error)
       status.value = 'error'
       errorMessage.value = isDnsFailure(error)
@@ -228,7 +228,7 @@ export function useGameLaunch({
       platform,
       target?.session_id,
       target?.mode,
-      ...(partyId ? [partyId] : []),
+      ...(party?.localPads?.value ? [null, party.localPads.value] : partyId ? [partyId] : []),
     )
     loading.value = false
     if (result?.running) {
@@ -247,7 +247,6 @@ export function useGameLaunch({
       errorMessage.value = ''
       return null
     }
-    if (partyId) void party.discardEmptyRoom()
     status.value = 'error'
     errorMessage.value = launchFailure(outcomeStatus, result?.error)
     return null

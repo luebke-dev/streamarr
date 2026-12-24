@@ -258,7 +258,7 @@ it.each([false, true])(
       else attachGameSession.mockRejectedValueOnce({ response: { status: 409 } })
       await run.launchGameStream()
       expect(state.status.value).toBe('error')
-      expect(state.errorMessage.value).toBe('watchParty.gameFull')
+      expect(state.errorMessage.value).toBe('party.gameFull')
       expect(launchGameSession).not.toHaveBeenCalled()
     } finally {
       native.enabled = false

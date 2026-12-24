@@ -6,7 +6,7 @@
       dark
     >
       <q-card-section class="row items-center no-wrap q-py-sm">
-        <div class="col text-h6">{{ $t('watchParty.title') }}</div>
+        <div class="col text-h6">{{ $t('party.title') }}</div>
         <q-btn
           flat
           round
@@ -19,6 +19,29 @@
 
       <q-list v-if="partyStore.isInParty" class="scroll">
         <PartyDetails @play="openGame" />
+        <section v-if="canHost" class="q-pa-md">
+          <PartyGamePicker v-model="game" />
+          <PartyGameMode
+            v-if="partyStore.isHost"
+            :model-value="room.game_mode || 'single'"
+            @update:model-value="setMode"
+          />
+          <p v-else class="text-caption text-grey-5">
+            {{ t(room.game_mode === 'multi' ? 'party.multiHint' : 'party.singleHint') }}
+          </p>
+          <p class="text-caption text-grey-5 q-my-sm">{{ t('party.shareHint') }}</p>
+          <div v-if="error" class="text-negative" role="alert">{{ error }}</div>
+          <q-btn
+            v-if="game"
+            unelevated
+            no-caps
+            color="primary"
+            icon="mdi-controller"
+            :disable="busy"
+            :label="t('party.hostGame')"
+            @click="hostGame(game.guid)"
+          />
+        </section>
       </q-list>
       <template v-else>
         <q-tabs
@@ -29,8 +52,9 @@
           active-color="white"
           indicator-color="primary"
         >
-          <q-tab name="join" :label="$t('watchParty.groups')" />
-          <q-tab name="create" :label="$t('watchParty.create')" />
+          <q-tab name="join" :label="$t('party.groups')" />
+          <q-tab name="create" :label="$t('party.create')" />
+          <q-tab v-if="allowGames" name="couch" :label="t('party.couch.title')" />
         </q-tabs>
         <q-separator dark />
         <q-card-section class="scroll">
@@ -43,7 +67,7 @@
                 dense
                 dark
                 mask="XXXXXXXX"
-                :label="$t('watchParty.partyCode')"
+                :label="$t('party.partyCode')"
                 autocomplete="off"
                 autocapitalize="characters"
                 :disable="busy"
@@ -56,7 +80,7 @@
                 unelevated
                 type="submit"
                 color="primary"
-                :label="$t('watchParty.join')"
+                :label="$t('party.join')"
                 :disable="busy || !validCode"
                 :loading="pending === 'code'"
               />
@@ -64,7 +88,7 @@
             <div v-if="error" class="text-negative q-mt-sm" role="alert">{{ error }}</div>
             <div class="row items-center no-wrap q-mt-md">
               <div class="col text-subtitle2">
-                {{ $t(friendsOnly ? 'watchParty.friendsParties' : 'watchParty.openParties') }}
+                {{ $t(friendsOnly ? 'party.friendsParties' : 'party.openParties') }}
               </div>
               <q-btn
                 flat
@@ -78,10 +102,10 @@
               />
             </div>
             <p v-if="directory" class="text-caption text-grey-5 q-mb-sm">
-              {{ $t(friendsOnly ? 'watchParty.friendsHint' : 'watchParty.openHint') }}
+              {{ $t(friendsOnly ? 'party.friendsHint' : 'party.openHint') }}
             </p>
             <p v-if="loadError" role="alert" class="text-negative q-mb-none">
-              {{ $t('watchParty.loadError') }}
+              {{ $t('party.loadError') }}
             </p>
             <q-list v-else-if="directory?.parties.length" separator dark>
               <q-item
@@ -96,19 +120,19 @@
                   <q-icon
                     name="mdi-controller"
                     color="primary"
-                    :aria-label="$t('watchParty.gameGroup')"
+                    :aria-label="$t('party.gameGroup')"
                   />
                 </q-item-section>
                 <q-item-section>
                   <q-item-label class="text-weight-medium ellipsis">
-                    {{ group.name || group.media_title || $t('watchParty.unnamed') }}
+                    {{ group.name || group.media_title || $t('party.unnamed') }}
                   </q-item-label>
                   <q-item-label v-if="group.name && group.media_title" class="ellipsis">
                     {{ group.media_title }}
                   </q-item-label>
                   <q-item-label caption class="ellipsis">
-                    {{ group.is_owner ? $t('watchParty.yourGroup') : group.owner_name }}
-                    · {{ group.member_count }} {{ $t('watchParty.members') }}
+                    {{ group.is_owner ? $t('party.yourGroup') : group.owner_name }}
+                    · {{ group.member_count }} {{ $t('party.members') }}
                   </q-item-label>
                 </q-item-section>
                 <q-item-section side>
@@ -117,10 +141,10 @@
                     {{
                       $t(
                         group.media_type === 'game'
-                          ? 'watchParty.playGame'
+                          ? 'party.playGame'
                           : group.is_member
-                            ? 'watchParty.resume'
-                            : 'watchParty.join',
+                            ? 'party.resume'
+                            : 'party.join',
                       )
                     }}
                   </span>
@@ -128,40 +152,49 @@
               </q-item>
             </q-list>
             <p v-else-if="!loading" class="q-my-lg text-grey-5 text-center" role="status">
-              {{ $t('watchParty.noParties') }}
+              {{ $t('party.noParties') }}
             </p>
           </template>
+          <PartyCouch
+            v-else-if="tab === 'couch'"
+            :suggestion="game"
+            @launch="launchCouch"
+            @paired="onDialogOK"
+          />
           <q-form v-else @submit="submit()">
+            <PartyGamePicker v-if="allowGames" class="q-mb-md" v-model="game" />
             <q-input
               v-model.trim="partyName"
               outlined
               dense
               dark
-              :label="$t('watchParty.partyName')"
-              :placeholder="$t('watchParty.partyNamePlaceholder')"
+              :label="$t('party.partyName')"
+              :placeholder="$t('party.partyNamePlaceholder')"
               maxlength="100"
             />
             <q-toggle
-              v-if="mediaType !== 'game'"
+              v-if="!forGame"
               v-model="allowControl"
               class="q-mt-sm"
-              :label="$t('watchParty.allowControl')"
+              :label="$t('party.allowControl')"
               color="primary"
             />
+            <PartyGameMode v-if="allowGames" v-model="gameMode" />
+            <p class="text-caption text-grey-5" v-if="allowGames && !forGame">
+              {{ $t('party.shareHint') }}
+            </p>
             <p class="text-caption text-grey-5">
-              {{
-                $t(mediaType === 'game' ? 'watchParty.shareHint' : 'watchParty.allowControlHint')
-              }}
+              {{ $t(forGame ? 'party.shareHint' : 'party.allowControlHint') }}
             </p>
             <p v-if="directory" class="text-caption text-grey-5">
-              {{ $t(friendsOnly ? 'watchParty.createFriends' : 'watchParty.createOpen') }}
+              {{ $t(friendsOnly ? 'party.createFriends' : 'party.createOpen') }}
             </p>
             <p v-if="error" class="text-negative" role="alert">{{ error }}</p>
             <div class="row justify-end">
               <q-btn
                 type="submit"
                 color="primary"
-                :label="$t('watchParty.createParty')"
+                :label="$t(game ? 'party.createAndPlay' : 'party.createParty')"
                 unelevated
                 no-caps
                 :disable="busy"
@@ -182,9 +215,14 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { usePartyStore } from 'stores/party'
 import PartyDetails from './PartyDetails.vue'
+import PartyCouch from './PartyCouch.vue'
+import PartyGameMode from './PartyGameMode.vue'
+import PartyGamePicker from './PartyGamePicker.vue'
 
 const props = defineProps({
   fromPlayer: Boolean,
+  games: Boolean,
+  suggestion: { type: Object, default: null },
   mediaId: { type: String, default: null },
   mediaType: { type: String, default: null },
 })
@@ -193,7 +231,33 @@ const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } = useDialogPluginC
 const { t } = useI18n()
 const router = useRouter()
 const partyStore = usePartyStore()
-const tab = ref('join')
+const allowGames = computed(() => props.games && !props.fromPlayer && !props.mediaId)
+const game = ref(allowGames.value ? props.suggestion : null)
+const tab = ref(game.value && !partyStore.isInParty ? 'create' : 'join')
+const room = computed(() => partyStore.activeParty)
+const gameMode = ref('single')
+const canHost = computed(
+  () => allowGames.value && partyStore.controlsParty && room.value && !room.value.game_session_id,
+)
+watch(
+  () => room.value?.game_session_id,
+  (session) => {
+    if (session && !busy.value) onDialogOK()
+  },
+)
+async function setMode(value) {
+  if (busy.value) return
+  pending.value = 'mode'
+  error.value = ''
+  try {
+    await partyStore.setGameMode(value)
+  } catch {
+    error.value = t('party.unavailable')
+  } finally {
+    pending.value = ''
+  }
+}
+const forGame = computed(() => Boolean(game.value) || props.mediaType === 'game')
 const partyName = ref('')
 const allowControl = ref(false)
 const joinCode = ref('')
@@ -224,7 +288,12 @@ async function loadDirectory() {
 }
 
 onMounted(async () => {
-  if (partyStore.isInParty) await partyStore.fetchPartyDetails()
+  if (partyStore.isInParty) {
+    await partyStore.fetchPartyDetails()
+    if (!game.value && room.value?.media_type === 'game' && room.value.media_id) {
+      game.value = { guid: room.value.media_id, title: room.value.media_title }
+    }
+  }
   if (!partyStore.isInParty) await loadDirectory()
 })
 
@@ -232,15 +301,24 @@ function joinWithCode() {
   if (validCode.value) submit({ party_code: joinCode.value.toUpperCase() })
 }
 
-function openGame() {
-  const party = partyStore.activeParty
-  if (party?.media_type !== 'game' || !party.media_id || !party.game_session_id) return
+function launchCouch(target) {
+  if (!target) return
   onDialogOK()
-  return router.push({
-    name: 'play',
-    params: { id: party.media_id },
-    query: { type: 'game', mode: 'join', session: party.game_session_id, party: party.guid },
-  })
+  return router.push(target)
+}
+
+function hostGame(mediaId) {
+  const target = partyStore.planGame(mediaId)
+  if (!target) return
+  onDialogOK()
+  return router.push(target)
+}
+
+function openGame() {
+  const target = partyStore.gameTarget()
+  if (!target) return
+  onDialogOK()
+  return router.push(target)
 }
 
 async function submit(invitation) {
@@ -249,10 +327,17 @@ async function submit(invitation) {
   error.value = ''
   try {
     if (!invitation) {
-      await partyStore.createParty(props.mediaId, props.mediaType, {
-        name: partyName.value || null,
-        allowControl: allowControl.value,
-      })
+      const chosen = game.value
+      await partyStore.createParty(
+        chosen?.guid ?? props.mediaId,
+        chosen ? 'game' : props.mediaType,
+        {
+          name: partyName.value || null,
+          allowControl: !chosen && allowControl.value,
+          gameMode: gameMode.value,
+        },
+      )
+      if (chosen) await hostGame(chosen.guid)
       return
     }
     const party = await partyStore.joinParty(invitation)
@@ -268,11 +353,7 @@ async function submit(invitation) {
   } catch (reason) {
     const unavailable = [403, 404].includes(reason.response?.status)
     error.value = t(
-      !invitation
-        ? 'watchParty.createError'
-        : unavailable
-          ? 'watchParty.unavailable'
-          : 'watchParty.joinError',
+      !invitation ? 'party.createError' : unavailable ? 'party.unavailable' : 'party.joinError',
     )
     if (invitation?.party_id && unavailable) await loadDirectory()
   } finally {

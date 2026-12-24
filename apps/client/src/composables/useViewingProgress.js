@@ -8,7 +8,7 @@ import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
 
 /**
  * Manages viewing-history progress for a media item:
- *   - loads the resume position from the backend (or watch-party state)
+ *   - loads the resume position from the backend (or party state)
  *   - posts periodic progress updates while the player is running
  *   - persists final progress on page unload (via fetch + keepalive)
  *
@@ -20,7 +20,7 @@ import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
  *   - uuid             current media item id
  *   - contentType      'movie' | 'episode' | ...
  *   - authStore        pinia auth store (read-only, for `.user`)
- *   - partySync        watch-party sync helper (for applyResumePosition)
+ *   - partySync        party sync helper (for applyResumePosition)
  *   - videoJsPlayer    ref<videojs.Player|null>
  *   - videoDuration    fallback duration when player.duration() is missing
  *   - duration         current player duration (used by saveProgressOnUnload)
@@ -113,7 +113,7 @@ export function useViewingProgress({
   }
 
   async function loadViewingHistory() {
-    // If in a watch party, use the party's current playback position
+    // If in a party, use the party's current playback position
     if (partySync.applyResumePosition(lastPosition)) {
       return
     }

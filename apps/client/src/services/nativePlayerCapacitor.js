@@ -45,11 +45,11 @@ export function androidGameLens(point) {
   nativePlugin()?.gameLens?.(point)?.catch(() => {})
 }
 
-export async function setAndroidGameMode(enabled) {
+export async function setAndroidGameMode(enabled, controllers = 1) {
   const plugin = nativePlugin()
   if (!plugin?.setGameMode) return false
   try {
-    await plugin.setGameMode({ enabled })
+    await plugin.setGameMode({ enabled, ...(controllers > 1 ? { controllers } : {}) })
     return true
   } catch (error) {
     logger.warn('Android-Spielmodus nicht verfügbar', error)

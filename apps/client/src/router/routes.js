@@ -64,6 +64,13 @@ const routes = [
     ],
   },
 
+  {
+    path: '/couch/play',
+    name: 'couch-play',
+    component: () => import('pages/CouchPlayPage.vue'),
+    meta: { requiresAuth: true, pageTitle: 'party.couch.title' },
+  },
+
   // Main application routes (auth required)
   {
     path: '/',

@@ -72,12 +72,44 @@ internal class PadState {
     }
 }
 
-internal class GamePad(private val activity: Activity, private val emit: (JSObject) -> Unit) : InputManager.InputDeviceListener {
-    private val manager = activity.getSystemService(InputManager::class.java)
-    private var device: InputDevice? = null
-    private var state = PadState()
-    private var rightStick: RightStick? = null
+/** Device removals free a slot without renumbering the other players. */
+internal class PadSlots(count: Int) {
+    internal class Slot(val index: Int, val id: Int) {
+        val state = PadState()
+        var rightStick: RightStick? = null
 
+        fun snapshot(name: String): JSObject = state.snapshot(name).apply {
+            put("player", index)
+        }
+    }
+
+    private val slots = arrayOfNulls<Slot>(count.coerceIn(1, 4))
+    val primary get() = slots[0]?.id
+    fun current(id: Int) = slots.firstOrNull { it?.id == id }
+    fun connect(id: Int): Slot? {
+        current(id)?.let { return it }
+        val index = slots.indexOf(null)
+        if (index < 0) return null
+        return Slot(index, id).also { slots[index] = it }
+    }
+
+    fun remove(id: Int): Int? {
+        val slot = current(id) ?: return null
+        slots[slot.index] = null
+        return slot.index
+    }
+
+    fun ids() = slots.mapNotNull { it?.id }
+}
+
+internal class GamePad(
+    private val activity: Activity,
+    count: Int,
+    private val emit: (JSObject) -> Unit
+) : InputManager.InputDeviceListener {
+    private val manager = activity.getSystemService(InputManager::class.java)
+    private val slots = PadSlots(count)
+    private val device get() = slots.primary?.let { manager.getInputDevice(it) }
     private var active = true
 
     init {
@@ -86,13 +118,15 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
     }
 
     private fun discover() {
-        if (!active || device != null) return
-        val pad = manager.inputDeviceIds.asSequence().mapNotNull { manager.getInputDevice(it) }
-            .firstOrNull { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_GAMEPAD) &&
-                (it.supportsSource(InputDevice.SOURCE_JOYSTICK) || it.hasKeys(KeyEvent.KEYCODE_BUTTON_A).first()) }
-            ?: return
-        device = pad
-        emit(state.snapshot(pad.name))
+        if (!active) return
+        for (id in manager.inputDeviceIds) {
+            if (slots.current(id) != null) continue
+            val pad = manager.getInputDevice(id) ?: continue
+            if (pad.isVirtual || !pad.supportsSource(InputDevice.SOURCE_GAMEPAD)) continue
+            if (!pad.supportsSource(InputDevice.SOURCE_JOYSTICK) && !pad.hasKeys(KeyEvent.KEYCODE_BUTTON_A).first()) continue
+            val slot = slots.connect(id) ?: break
+            emit(slot.snapshot(pad.name))
+        }
     }
 
     private val bluetooth = ControllerBattery(activity.applicationContext)
@@ -164,34 +198,34 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
     fun key(event: KeyEvent): Boolean {
         val pad = event.device ?: return false
         if (!pad.supportsSource(InputDevice.SOURCE_GAMEPAD) && !pad.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false
-        if (device != null && device?.id != pad.id) return false
+        if (!active) return false
+        val slot = slots.connect(pad.id) ?: return false
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
                 emit(JSObject().put("guide", true))
             return true
         }
-        if (!state.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return false
-        device = pad
-        if (event.repeatCount == 0) emit(state.snapshot(pad.name).put("eventTime", event.eventTime))
+        if (!slot.state.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return false
+        if (event.repeatCount == 0) emit(slot.snapshot(pad.name).put("eventTime", event.eventTime))
         return true
     }
 
     fun motion(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE) return false
         val pad = event.device ?: return false
-        if (device != null && device?.id != pad.id) return false
-        device = pad
+        if (!active) return false
+        val slot = slots.connect(pad.id) ?: return false
         fun range(axis: Int) = pad.getMotionRange(axis, event.source)
             ?: pad.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK)
-        val right = rightStick ?: RightStick.select { id ->
+        val right = slot.rightStick ?: RightStick.select { id ->
             range(id)?.let { it.min < 0f && it.max > 0f } == true
-        }.also { rightStick = it }
-        state.motion(right) { axis ->
+        }.also { slot.rightStick = it }
+        slot.state.motion(right) { axis ->
             val value = event.getAxisValue(axis)
             val flat = range(axis)?.flat ?: 0f
             if (abs(value) <= flat) 0f else value
         }
-        emit(state.snapshot(pad.name).put("eventTime", event.eventTime))
+        emit(slot.snapshot(pad.name).put("eventTime", event.eventTime))
         return true
     }
 
@@ -215,14 +249,19 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
         } else vibrator.vibrate(time)
     }
 
+    private fun disconnect(id: Int) {
+        val index = slots.remove(id) ?: return
+        emit(JSObject().put("disconnected", true).put("player", index))
+        if (index == 0) {
+            rumble(0, 0)
+            bluetooth.reset()
+            batteryAt = -60000L
+        }
+    }
+
     private fun reset() {
         rumble(0, 0)
-        state = PadState()
-        rightStick = null
-        if (device != null) emit(JSObject().put("disconnected", true))
-        device = null
-        bluetooth.reset()
-        batteryAt = -60000L
+        slots.ids().forEach { disconnect(it) }
     }
 
     fun close() {
@@ -231,13 +270,11 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
     }
 
     override fun onInputDeviceRemoved(id: Int) {
-        if (id == device?.id) {
-            reset()
-            discover()
-        }
+        disconnect(id)
+        discover()
     }
     override fun onInputDeviceChanged(id: Int) {
-        if (id == device?.id) rightStick = null
+        slots.current(id)?.rightStick = null
         discover()
     }
     override fun onInputDeviceAdded(id: Int) = discover()

@@ -12,6 +12,7 @@ import { isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
 import { gameStartRate, matchGameDisplay } from 'src/utils/gamePreferences'
 import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
+import { neutral, rawXboxMapping, readGamepad, localGamepads } from 'src/utils/gamepads'
 import { padReader } from 'src/utils/tvNavigation'
 import { useInterval } from 'src/composables/useInterval'
 
@@ -24,9 +25,11 @@ export function useCoordinatorStreaming({
   android = false,
   idleLimits,
   onDetached,
+  onAutoplayBlocked,
   onInputReset,
   inputBlocked = () => false,
   controllerOnly = false,
+  controllers = 1,
   onPadMenu,
   quality,
   rumbleEnabled = true,
@@ -65,7 +68,10 @@ export function useCoordinatorStreaming({
   let gameVolume = 1
   function setGameVolume(volume) {
     gameVolume = Math.min(1, Math.max(0, volume))
-    if (videoEl) videoEl.volume = gameVolume
+    if (videoEl) {
+      videoEl.volume = gameVolume
+      videoEl.muted = gameVolume === 0
+    }
     pc?.setVolume?.(gameVolume).catch((error) => logger.debug('Game audio', error))
   }
   let streamContainerEl = null
@@ -680,7 +686,7 @@ export function useCoordinatorStreaming({
         logger.debug('Receiver keeps its default playout delay', error)
       }
       if (event.streams?.[0]) {
-        videoEl.srcObject = event.streams[0]
+        if (videoEl.srcObject !== event.streams[0]) videoEl.srcObject = event.streams[0]
       } else {
         const tracks = videoEl.srcObject?.getTracks?.() || []
         videoEl.srcObject = new MediaStream([
@@ -704,8 +710,14 @@ export function useCoordinatorStreaming({
         else videoEl.addEventListener('playing', ready, { once: true })
       }
       videoEl.volume = gameVolume
-      videoEl.muted = false
-      videoEl.play().catch((e) => logger.debug('Autoplay prevented:', e.message))
+      videoEl.muted = gameVolume === 0
+      videoEl.play().catch((e) => {
+        // A second track can replace the source while the first play() is pending.
+        // AbortError in that case is not a request for user interaction.
+        if (connection === pc && e.name === 'NotAllowedError' && videoEl?.paused !== false)
+          onAutoplayBlocked?.()
+        logger.debug('Autoplay prevented:', e.message)
+      })
     }
 
     pc.ondatachannel = (event) => {
@@ -848,44 +860,24 @@ export function useCoordinatorStreaming({
   let gamepadRafId = null
   let gamepadIndex = null
   let gamepadTransport = null
-  let previous = null
   let suspended = false
   let rawXbox = false
-  const xboxButtons = [0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10, 11, 12, 13, 14]
-  const neutral = { buttons: Array(16).fill(false), sticks: [0, 0, 0, 0], triggers: [0, 0] }
-
-  function readGamepad(pad) {
-    const axis = (i) => Math.max(-1, Math.min(1, pad.axes[i] || 0))
-    const sticks = (rawXbox ? [0, 1, 3, 4] : [0, 1, 2, 3]).map(axis)
-    const buttons = neutral.buttons.map((_, i) => {
-      const button = pad.buttons[rawXbox ? xboxButtons[i] : i]
-      return Boolean(button?.pressed || button?.value > 0.5)
-    })
-    if (rawXbox && pad.axes.length >= 8) {
-      buttons.splice(12, 4, axis(7) < -0.5, axis(7) > 0.5, axis(6) < -0.5, axis(6) > 0.5)
-    }
-    const triggers = [0, 1].map((i) => {
-      const button = pad.buttons[6 + i]
-      const value = rawXbox ? (axis(i ? 5 : 2) + 1) / 2 : (button?.value ?? Number(buttons[6 + i]))
-      return Math.round(Math.max(0, Math.min(1, value)) * 255)
-    })
-    // The digital event also feeds RetroArch. Send analog pressure last
-    // because a digital edge writes 0/255 on the virtual Xbox device.
-    buttons[6] = triggers[0] > 64
-    buttons[7] = triggers[1] > 64
-    return { buttons, sticks, triggers }
-  }
-
-  function syncGamepad(state) {
+  const sentPads = new Map()
+  function syncGamepad(state, player = 0) {
     const transport = inputTransport()
     if (!transport) {
-      previous = null
+      sentPads.clear()
       return
     }
-    if (transport !== gamepadTransport) previous = null
+    if (transport !== gamepadTransport) sentPads.clear()
     gamepadTransport = transport
+    const previous = sentPads.get(player)
     const messages = transport.sendPad ? [] : null
-    const send = messages ? (msg) => messages.push(JSON.stringify(msg)) : sendInput
+    function send(message) {
+      if (player) message.player = player
+      if (messages) messages.push(JSON.stringify(message))
+      else sendInput(message)
+    }
     state.buttons.forEach((pressed, index) => {
       if (previous?.buttons[index] !== pressed) send({ type: 'gamepadbutton', index, pressed })
     })
@@ -900,7 +892,7 @@ export function useCoordinatorStreaming({
       return value
     })
     if (messages?.length) transport.sendPad(messages, state.eventTime)
-    previous = { ...state, sticks }
+    sentPads.set(player, { ...state, sticks })
   }
 
   let vibrating = null
@@ -1016,8 +1008,8 @@ export function useCoordinatorStreaming({
 
   function releaseGamepad() {
     stopRumble()
-    if (previous) syncGamepad(neutral)
-    previous = null
+    for (const index of [...sentPads.keys()]) syncGamepad(neutral, index)
+    sentPads.clear()
     gamepadTransport = null
   }
 
@@ -1141,11 +1133,7 @@ export function useCoordinatorStreaming({
     gamepadIndex = gamepad.index
     controllerConnected.value = true
     controllerName.value = gamepad.id || ''
-    rawXbox =
-      gamepad.mapping !== 'standard' &&
-      gamepad.axes.length >= 6 &&
-      /x-?box|045e/i.test(gamepad.id) &&
-      gamepad.buttons.length <= 15
+    rawXbox = rawXboxMapping(gamepad)
     startGamepadPolling()
   }
 
@@ -1362,8 +1350,12 @@ export function useCoordinatorStreaming({
     sendResize(size.width, size.height)
   }
 
-  function bindInput(video, container) {
+  function bindVideo(video) {
     videoEl = video
+  }
+
+  function bindInput(video, container) {
+    bindVideo(video)
     streamContainerEl = container
     const keyboardTarget = nativeInput ? window : document
     keyboardTarget.addEventListener('keydown', onKeydown, true)
@@ -1375,11 +1367,27 @@ export function useCoordinatorStreaming({
     videoEl?.addEventListener('contextmenu', onContextmenu)
     videoEl?.addEventListener('wheel', onWheel, { passive: false })
     resumeGamepad()
-    if (android) removePadListener = listenAndroidPad(onAndroidPad)
     window.addEventListener('blur', suspendGamepad)
     window.addEventListener('focus', resumeGamepad)
     document.addEventListener('visibilitychange', visibilityChanged)
     if (nativeInput) return // Physical controllers stay with SDL.
+    if (controllers > 1) {
+      removePadListener = localGamepads({
+        count: controllers,
+        listen: android ? listenAndroidPad : null,
+        onGuide: () => onPadMenu?.('guide'),
+        onPad: (index, state, name) => {
+          if (!index) {
+            controllerConnected.value = Boolean(state)
+            controllerName.value = name || ''
+            if (state && menu) return navigateMenu(state)
+          }
+          if (!suspended && streaming.value && !menu) syncGamepad(state || neutral, index)
+        },
+      })
+      return
+    }
+    if (android) removePadListener = listenAndroidPad(onAndroidPad)
     window.addEventListener('gamepadconnected', onGamepadConnected)
     window.addEventListener('gamepaddisconnected', onGamepadDisconnected)
     // A pad connected before the stream started fires no event, so pick it
@@ -1899,6 +1907,8 @@ export function useCoordinatorStreaming({
     releaseInputs,
     setGameVolume,
     touchGamepad,
+    syncGamepad,
+    bindVideo,
     key,
     mouseButton,
     moveMouse,

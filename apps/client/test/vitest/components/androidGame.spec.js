@@ -164,7 +164,7 @@ it('asks on Android Back and closes only the stream after a server acknowledgeme
     },
   })
   await flushPromises()
-  expect(mode).toHaveBeenCalledWith(true)
+  expect(mode).toHaveBeenCalledWith(true, 1)
   const container = view.get('.game-stream-wrapper.handheld .stream-container')
   expect(container.get('.stream-video').element.nextElementSibling).toBe(
     container.get('.touch-pad').element,
@@ -921,7 +921,13 @@ it('guests have a local controller and leave without ending or parking someone e
   keepGameActive.mockClear()
   endOwnGame.mockClear()
   const view = mount(GameStreamView, {
-    props: { sessionId: 'shared', partySession: 'shared', partyController: 3, attached: true },
+    props: {
+      sessionId: 'shared',
+      partySession: 'shared',
+      partyController: 3,
+      partyGuest: true,
+      attached: true,
+    },
     global: {
       mocks: { $t: (key) => key },
       stubs: { QBadge: true, QTooltip: true, QIcon: true, PartyDetails: true },
@@ -932,12 +938,13 @@ it('guests have a local controller and leave without ending or parking someone e
   expect(view.findComponent({ name: 'TwitchButton' }).exists()).toBe(false)
   expect(view.find('[aria-label="playPage.gameMatchResolution"]').exists()).toBe(false)
   expect(view.find('[aria-label="playPage.gameKeyboard"]').exists()).toBe(false)
-  expect(view.emitted('party-reconnected')).toBeUndefined()
+  // Initial attach also refreshes the roster now that a spectator is connected.
+  expect(view.emitted('party-reconnected')).toHaveLength(1)
   phase.value = 'reconnecting'
   await flushPromises()
   phase.value = 'streaming'
   await flushPromises()
-  expect(view.emitted('party-reconnected')).toHaveLength(1)
+  expect(view.emitted('party-reconnected')).toHaveLength(2)
   await view.get('.disconnect').trigger('click')
   expect(view.find('.end-game').exists()).toBe(false)
   await view.get('.keep-game').trigger('click')

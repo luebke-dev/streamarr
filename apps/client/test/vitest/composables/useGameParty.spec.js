@@ -9,6 +9,7 @@ function setup(room = null) {
   const store = shallowReactive({
     activeParty: room,
     isHost: true,
+    takeGameLaunch: vi.fn(),
     endParty: vi.fn(),
     createParty: vi.fn(
       async (media_id) => (store.activeParty = { guid: 'group', media_type: 'game', media_id }),
@@ -33,14 +34,28 @@ function setup(room = null) {
 }
 
 describe('game parties', () => {
-  it('does not share until explicitly enabled, never shares launchers or unrelated titles', async () => {
-    for (const room of [null, { guid: 'room' }, { media_id: 'other', media_type: 'game' }]) {
-      const { game, store, contentInfo, scope } = setup(room)
-      expect(await game.prepare()).toBeNull()
+  it('shares normal starts only with playback control and never shares launchers or remote commands', async () => {
+    for (const room of [
+      null,
+      { guid: 'room' },
+      { guid: 'room', media_id: 'other', media_type: 'movie' },
+    ]) {
+      const { game, store, contentInfo, route, scope } = setup(room)
+      expect(await game.prepare()).toBe(room?.guid ?? null)
       expect(store.createParty).not.toHaveBeenCalled()
-      expect(game.canShareGame.value).toBe(!room?.media_id)
+      store.isHost = false
+      expect(await game.prepare()).toBeNull()
+      if (room) {
+        store.activeParty = { ...room, allow_control: true }
+        expect(await game.prepare()).toBe('room')
+        route.query.play_command = 'remote'
+        expect(await game.prepare()).toBeNull()
+        delete route.query.play_command
+      }
       contentInfo.value.extra_data = { launcher: 'steam' }
-      expect(game.canShareGame.value).toBe(false)
+      expect(await game.prepare()).toBeNull()
+      route.query.lobby = 'forged'
+      await expect(game.prepare()).rejects.toThrow('party.noLaunch')
       scope.stop()
     }
   })
@@ -53,6 +68,7 @@ describe('game parties', () => {
       store.activeParty = {
         guid: 'room',
         game_session_id: id,
+        controllers_available: 0,
         members: [
           { user_id: 'someone', controller: 2, is_connected: true },
           { user_id: 'guest', controller: slot, is_connected: connected },
@@ -64,37 +80,62 @@ describe('game parties', () => {
     expect(game.controller.value).toBe(3)
     await refresh(4, 'different')
     await refresh(2, 'attached', false)
-    for (const invalid of [undefined, 0, 1, 5]) await refresh(invalid)
     expect(game.controller.value).toBe(3)
+    await refresh(null)
+    expect(game.controller.value).toBe(0)
+    await refresh(1)
+    expect(game.controller.value).toBe(1)
+    expect(game.guest.value).toBe(true)
     await refresh(4)
     expect(game.controller.value).toBe(4)
     scope.stop()
   })
-  it('reuses the same group after waiting for a download', async () => {
-    const { game, store, scope } = setup()
-    game.shareGame.value = true
+  it('consumes an explicit host choice once, including retries, without creating an extra party', async () => {
+    const { game, store, route, scope } = setup({
+      guid: 'room',
+      media_type: 'game',
+      media_id: 'title',
+    })
+    route.query.lobby = 'one'
+    store.takeGameLaunch.mockReturnValueOnce({ room: 'room' })
     const id = await game.prepare()
-    expect(store.createParty).toHaveBeenCalledWith('title', 'game')
+    expect(id).toBe('room')
     expect(await game.prepare()).toBe(id)
-    expect(store.createParty).toHaveBeenCalledTimes(1)
+    expect(store.takeGameLaunch).toHaveBeenCalledTimes(1)
+    expect(store.createParty).not.toHaveBeenCalled()
     game.started({ partyShared: true }, id)
     expect(game.controller.value).toBe(1)
     expect(store.fetchPartyDetails).toHaveBeenCalled()
     scope.stop()
   })
-  it('only closes a newly created, still empty group on failed sharing', async () => {
-    for (const existing of [null, { guid: 'existing' }]) {
-      const { game, store, scope } = setup(existing)
-      game.shareGame.value = true
-      game.started({ party_shared: false }, await game.prepare())
-      await Promise.resolve()
-      expect(game.controller.value).toBe(0)
-      expect(store.endParty).toHaveBeenCalledTimes(existing ? 0 : 1)
-      expect(notice).toHaveBeenCalledWith(
-        expect.objectContaining({ message: 'watchParty.privateStart' }),
-      )
+  it('cannot share on a forged link, changed room or changed role', async () => {
+    for (const offer of [null, { room: 'other' }, { room: 'room' }]) {
+      const { game, store, route, scope } = setup({ guid: 'room' })
+      route.query.lobby = 'one'
+      store.takeGameLaunch.mockReturnValueOnce(offer)
+      store.isHost = offer?.room !== 'room'
+      await expect(game.prepare()).rejects.toThrow('party.noLaunch')
       scope.stop()
     }
+  })
+  it('keeps an existing party if sharing fails', async () => {
+    const { game, store, route, scope } = setup({ guid: 'room' })
+    store.takeGameLaunch.mockReturnValueOnce({ room: 'room' })
+    route.query.lobby = 'one'
+    game.started({ party_shared: false }, await game.prepare())
+    expect(game.controller.value).toBe(0)
+    expect(store.endParty).not.toHaveBeenCalled()
+    expect(notice).toHaveBeenCalledWith(expect.objectContaining({ message: 'party.privateStart' }))
+    scope.stop()
+  })
+  it('keeps couch controllers local', async () => {
+    const { game, store, route, scope } = setup()
+    route.query.lobby = 'one'
+    store.takeGameLaunch.mockReturnValueOnce({ pads: 3 })
+    expect(await game.prepare()).toBeNull()
+    expect(game.localPads.value).toBe(3)
+    expect(store.createParty).not.toHaveBeenCalled()
+    scope.stop()
   })
   it('requires a matching group and game before taking a controller on reload', async () => {
     const { game, store, route, scope } = setup({
@@ -103,9 +144,7 @@ describe('game parties', () => {
       game_session_id: 'shared',
     })
     route.query.party = 'room'
-    await expect(game.prepare({ session_id: 'different' })).rejects.toThrow(
-      'watchParty.unavailable',
-    )
+    await expect(game.prepare({ session_id: 'different' })).rejects.toThrow('party.unavailable')
     expect(await game.prepare({ session_id: 'shared' })).toBeNull()
     game.started({ controller: 4 })
     expect(game.controller.value).toBe(4)

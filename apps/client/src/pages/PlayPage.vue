@@ -54,12 +54,6 @@
           :label="t('playPage.gameResolution')"
           :options="launchResolutions"
         />
-        <div v-if="canShareGame" class="game-party-option">
-          <q-toggle v-model="shareGame" dark color="primary" :label="t('watchParty.shareGame')" />
-          <p v-if="shareGame" class="text-caption text-grey-4 q-mb-none">
-            {{ t('watchParty.shareHint') }}
-          </p>
-        </div>
         <div v-if="gamePlatforms.length > 1" class="text-subtitle2">
           {{ t('playPage.choosePlatform') }}
         </div>
@@ -88,6 +82,8 @@
       :remote-launch="!!remoteGame"
       :attached="Boolean(route.query.session)"
       :party-controller="partyController"
+      :party-guest="partyGuest"
+      :local-pads="localPads || 1"
       @party-reconnected="partyStore.fetchPartyDetails()"
       :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
@@ -110,6 +106,8 @@
       :game-size="gameSize"
       :attached="Boolean(route.query.session)"
       :party-controller="partyController"
+      :party-guest="partyGuest"
+      :local-pads="localPads || 1"
       @party-reconnected="partyStore.fetchPartyDetails()"
       :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
@@ -564,7 +562,7 @@ const playlistIndex = computed(() => {
 })
 
 const gameParty = useGameParty({ store: partyStore, auth: authStore, uuid, contentInfo, route, t })
-const { shareGame, canShareGame, controller: partyController } = gameParty
+const { controller: partyController, guest: partyGuest, localPads } = gameParty
 
 const {
   gameSessionId,
@@ -2193,7 +2191,7 @@ onMounted(() => {
   checkContent()
   if (localOnly()) return
 
-  // Initialize Watch Party (WS connection, host media patch, host sync responder)
+  // Initialize Party (WS connection, host media patch, host sync responder)
   if (contentType.value !== 'game' && partyStore.activeParty?.media_type !== 'game')
     partySync.initialize()
 
@@ -2240,7 +2238,7 @@ const {
   isPositionBuffered,
 })
 
-// Expose the 3-tier seek as a store action; remote-control, watch-party sync
+// Expose the 3-tier seek as a store action; remote-control, party sync
 // and skip-markers call videoPlayerStore.seek() instead of a forward-reference
 // closure over handleSeek.
 videoPlayerStore.registerSeekHandler((seconds) =>
@@ -2323,14 +2321,6 @@ onUnmounted(() => {
   border: 1px solid #ffffff20;
   border-radius: 20px;
   color: white;
-}
-.game-party-option {
-  padding: 5px 12px;
-  background: #ffffff08;
-  border-radius: 12px;
-  p {
-    padding: 0 4px 8px;
-  }
 }
 .play-page.mini-video {
   position: fixed;

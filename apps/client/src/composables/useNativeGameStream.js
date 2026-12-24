@@ -117,6 +117,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     joinSession = null,
     mode = 'join',
     partyId = null,
+    localPads = null,
   ) {
     if (!usesNativeGameStream()) {
       state.value = {
@@ -126,6 +127,8 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
       return null
     }
     const prefs = readPreferences(qualityScope?.(itemGuid))
+    if (partyId) prefs.controllers = 1
+    else if (localPads) prefs.controllers = localPads
     if (!joinSession && selectedResolution?.value) prefs.resolution = selectedResolution.value
     prefs.shortcuts = shortcutMap(prefs.shortcuts)
     const profile = prefs.touchProfiles?.[itemGuid]
@@ -260,7 +263,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
 
   async function releaseServer() {
     const id = state.value.sessionId
-    if (!id || state.value.controller) return
+    if (!id || state.value.controller != null) return
     state.value = { ...state.value, sessionId: null }
     try {
       const { stopGameSession } = await import('src/services/coordinatorService')

@@ -6,6 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GamePadTest {
+    @Test fun splitScreenDoesNotStealAConnectedPlayersSlotOrHeldKeys() {
+        val slots = PadSlots(2)
+        val first = slots.connect(11)!!
+        val second = slots.connect(23)!!
+        assertSame(first, slots.connect(11))
+        assertEquals(1, second.snapshot("Xbox").getInt("player"))
+        assertNull(slots.connect(42))
+        first.state.key(KeyEvent.KEYCODE_BUTTON_A, true)
+        assertFalse(second.snapshot("Xbox").getJSONArray("buttons").getBoolean(0))
+        assertEquals(0, slots.remove(11))
+        assertEquals(1, slots.current(23)?.index)
+        val third = slots.connect(42)!!
+        assertEquals(0, third.index)
+        assertFalse(third.snapshot("Xbox").getJSONArray("buttons").getBoolean(0))
+        assertEquals(42, slots.primary)
+        assertEquals(listOf(42, 23), slots.ids())
+    }
+
     @Test fun alternateRightStickDoesNotLeakIntoTriggersOrShoulders() {
         val right = RightStick.select { it == MotionEvent.AXIS_RX || it == MotionEvent.AXIS_RY }
         assertEquals(RightStick.RX, right)

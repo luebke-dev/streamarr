@@ -8,12 +8,14 @@ import { mount } from '@vue/test-utils'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
 const ws = vi.hoisted(() => ({
   sendWatchPartySync: vi.fn(),
+  onReconnected: vi.fn(),
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
 }))
 vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
 vi.mock('stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
+const push = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
 import { usePartyStore } from 'src/stores/party'
 
@@ -327,6 +329,54 @@ describe('usePartyStore', () => {
   })
 
   describe('syncPlayback over WebSocket', () => {
+    it('follows exactly one server-confirmed game as a viewer, ignoring stale pushes and host echoes', async () => {
+      const store = usePartyStore()
+      store.activeParty = { guid: 'party', media_type: 'movie', media_id: 'old' }
+      const view = mount({
+        setup() {
+          usePartyWebSocket().initialize()
+          return {}
+        },
+        render: () => null,
+      })
+      const receive = ws.subscribe.mock.calls[0][2]
+      const room = {
+        guid: 'party',
+        media_type: 'game',
+        media_id: 'game',
+        game_session_id: 'live',
+        game_host_id: 'other',
+      }
+      mockApi.get.mockResolvedValue({ data: room })
+      receive('party_media_changed', { party_id: 'other', media_type: 'game', media_id: 'ignore' })
+      expect(mockApi.get).not.toHaveBeenCalled()
+      receive('party_media_changed', { party_id: 'party', media_type: 'game', media_id: 'stale' })
+      await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1))
+      expect(push).toHaveBeenCalledWith({
+        name: 'play',
+        params: { id: 'game' },
+        query: { type: 'game', party: 'party', session: 'live', mode: 'join' },
+      })
+      expect(mockApi.post).not.toHaveBeenCalled()
+      await store.fetchPartyDetails()
+      mockApi.get.mockResolvedValue({
+        data: { ...room, game_host_id: 'self', game_session_id: 'next' },
+      })
+      await store.fetchPartyDetails()
+      expect(push).toHaveBeenCalledTimes(1)
+      view.unmount()
+    })
+
+    it('claims a controller only for the current game without sending another player ID', async () => {
+      const store = usePartyStore()
+      store.activeParty = { guid: 'party', game_session_id: 'sid' }
+      await store.changeController('claim')
+      expect(mockApi.post).toHaveBeenCalledWith('/api/parties/party/controller', {
+        action: 'claim',
+        game_session_id: 'sid',
+      })
+    })
+
     function mountSync() {
       return mount({ setup: usePartyWebSocket, render: () => null })
     }
@@ -393,7 +443,7 @@ describe('usePartyStore', () => {
     expect(store.activeParty).toBeNull()
   })
 
-  it('only reloads live player assignments while the roster is open', async () => {
+  it('repairs missed controller changes in the background', async () => {
     vi.useFakeTimers()
     const store = usePartyStore()
     try {
@@ -404,15 +454,10 @@ describe('usePartyStore', () => {
         game_session_id: 'session',
       }
       store.activeParty = room
-      mockApi.get.mockResolvedValueOnce({ data: { ...room, members: [{ controller: 2 }] } })
+      mockApi.get.mockResolvedValue({ data: { ...room, members: [{ controller: 2 }] } })
       store.startHeartbeat()
       await vi.advanceTimersByTimeAsync(10000)
-      expect(mockApi.get).not.toHaveBeenCalled()
-      store.rosterVisible = true
-      await vi.advanceTimersByTimeAsync(10000)
       expect(store.members[0].controller).toBe(2)
-      store.rosterVisible = false
-      await vi.advanceTimersByTimeAsync(10000)
       expect(mockApi.get).toHaveBeenCalledTimes(1)
     } finally {
       store.resetState()

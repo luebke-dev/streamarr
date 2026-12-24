@@ -502,7 +502,9 @@ class StreamarrPlayerPlugin : Plugin() {
                 val current = gameWindow ?: PlaybackWindow(target, bridge).also { gameWindow = it }
                 current.enter()
                 watchGameNetwork(target)
-                if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
+                if (pad == null) pad = GamePad(target, call.getInt("controllers") ?: 1) {
+                    notifyListeners("game:pad", it)
+                }
             } else {
                 systemPipChanged(false)
                 webGameReady = false

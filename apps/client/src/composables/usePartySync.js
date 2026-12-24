@@ -1,8 +1,8 @@
 /**
- * Watch Party synchronisation composable for the play page.
+ * Party synchronisation composable for the play page.
  *
  * Encapsulates the logic that keeps a Video.js player in sync with the
- * Watch Party state pushed via WebSocket:
+ * Party state pushed via WebSocket:
  *   - Late-joiner: request current state from host on player ready
  *   - Resume: apply party position instead of viewing history
  *   - Push play / pause / seek state to the party (called from
@@ -133,7 +133,7 @@ export function usePartySync({
       stopSyncWatcher()
     }
 
-    // Watch Party: sync state is replaced on each update, so a shallow watch
+    // Party: sync state is replaced on each update, so a shallow watch
     // fires once per update without paying the deep-compare cost.
     stopSyncWatcher = watch(
       () => partyStore.syncState,

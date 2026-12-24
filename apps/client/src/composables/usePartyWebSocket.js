@@ -1,11 +1,11 @@
 /**
- * Watch Party WebSocket composable.
+ * Party WebSocket composable.
  *
- * Handles real-time synchronization for watch parties including
+ * Handles real-time synchronization for parties including
  * playback state, member updates, and automatic subscription management.
  */
 
-import { inject, onUnmounted, provide, watch } from 'vue'
+import { inject, onUnmounted, provide, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWebSocket } from './useWebSocket'
 import { usePartyStore } from 'stores/party'
@@ -13,12 +13,26 @@ import { useAuthStore } from 'stores/auth'
 import { logger } from 'src/utils/logger'
 
 const partyConnection = Symbol('partyConnection')
+const gameHint = Symbol('partyGameHint')
+
+// Use the detail page's already authorized data as the picker suggestion.
+export function usePartyGameHint(current) {
+  const hint = inject(gameHint, null)
+  if (hint && current) {
+    hint.value = current
+    onUnmounted(() => {
+      if (hint.value === current) hint.value = null
+    })
+  }
+  return () => hint?.value?.() ?? null
+}
 
 // A group can start without a title. Keep its one subscription across the library and player.
 export function providePartyConnection() {
   const party = usePartyWebSocket()
   party.initialize()
   provide(partyConnection, party)
+  provide(gameHint, shallowRef(null))
 }
 
 export function usePartyConnection() {
@@ -34,10 +48,10 @@ export function usePartyWebSocket() {
   let onSyncRequestedCallback = null
 
   /**
-   * Handle watch party sync events from other members.
+   * Handle party sync events from other members.
    */
   function handlePartySync(event, data) {
-    logger.debug('[WatchParty] Received sync:', data)
+    logger.debug('[Party] Received sync:', data)
 
     // Don't apply sync from ourselves
     const currentUserId = authStore.user?.guid
@@ -54,10 +68,10 @@ export function usePartyWebSocket() {
   }
 
   /**
-   * Handle watch party member update events.
+   * Handle party member update events.
    */
   function handlePartyMemberUpdate(event, data) {
-    logger.debug('[WatchParty] Member update:', data)
+    logger.debug('[Party] Member update:', data)
 
     if (data.user_id) {
       partyStore.updateMemberStatus(data.user_id, {
@@ -72,7 +86,7 @@ export function usePartyWebSocket() {
    * Handle sync request from a late joiner — only the host responds.
    */
   function handlePartySyncRequested(event, data) {
-    logger.debug('[WatchParty] Sync requested:', data)
+    logger.debug('[Party] Sync requested:', data)
 
     // Only the host responds to avoid duplicate syncs
     if (!partyStore.isHost) return
@@ -89,10 +103,15 @@ export function usePartyWebSocket() {
    * Handle media change events — navigate participants to the new content.
    */
   function handlePartyMediaChanged(event, data) {
-    logger.debug('[WatchParty] Media changed:', data)
+    logger.debug('[Party] Media changed:', data)
 
     const currentUserId = authStore.user?.guid
     if (!partyStore.activeParty || !data.media_id || !data.media_type) return
+    if (data.media_type === 'game') {
+      // Only a fresh, authorized response can identify the game to watch.
+      void partyStore.fetchPartyDetails()
+      return
+    }
     Object.assign(partyStore.activeParty, {
       media_id: data.media_id,
       media_type: data.media_type,
@@ -101,22 +120,17 @@ export function usePartyWebSocket() {
       adjusted_current_time: 0,
       is_playing: false,
     })
-    if (data.media_type === 'game') {
-      // A member chooses whether to occupy a controller. Never auto-launch a second game.
-      void partyStore.fetchPartyDetails()
-      return
-    }
     if (data.from_user_id !== currentUserId) {
-      logger.info('[WatchParty] Navigating to new media:', data.media_id)
+      logger.info('[Party] Navigating to new media:', data.media_id)
       router.push(`/play/${data.media_id}?type=${data.media_type}`)
     }
   }
 
   /**
-   * Handle watch party member kicked events.
+   * Handle party member kicked events.
    */
   function handlePartyMemberKicked(event, data) {
-    logger.debug('[WatchParty] Member kicked:', data)
+    logger.debug('[Party] Member kicked:', data)
 
     const currentUserId = authStore.user?.guid
 
@@ -134,17 +148,19 @@ export function usePartyWebSocket() {
   let partyEventHandler = null
 
   /**
-   * Subscribe to watch party events.
+   * Subscribe to party events.
    */
   function subscribe(partyId) {
     if (!partyId || isSubscribed) return
 
-    logger.debug('[WatchParty] Subscribing to party:', partyId)
+    logger.debug('[Party] Subscribing to party:', partyId)
 
     partyEventHandler = (event, data) => {
       if (data?.party_id !== partyStore.activeParty?.guid) return
       if (event === 'party_access_lost') {
         partyStore.resetState()
+      } else if (event === 'party_roster_changed') {
+        void partyStore.fetchPartyDetails()
       } else if (event === 'party_sync') {
         handlePartySync(event, data)
       } else if (event === 'party_member_update') {
@@ -165,12 +181,12 @@ export function usePartyWebSocket() {
   }
 
   /**
-   * Unsubscribe from watch party events.
+   * Unsubscribe from party events.
    */
   function unsubscribe(partyId) {
     if (!partyId || !isSubscribed) return
 
-    logger.debug('[WatchParty] Unsubscribing from party:', partyId)
+    logger.debug('[Party] Unsubscribing from party:', partyId)
 
     if (partyEventHandler) {
       ws.unsubscribe('party', partyId, partyEventHandler)
@@ -186,7 +202,7 @@ export function usePartyWebSocket() {
    */
   function syncPlayback(currentTime, isPlaying, playbackRate = 1.0) {
     if (!partyStore.activeParty?.guid) {
-      logger.warn('[WatchParty] Cannot sync: no active party')
+      logger.warn('[Party] Cannot sync: no active party')
       return false
     }
 
@@ -198,7 +214,7 @@ export function usePartyWebSocket() {
    */
   function requestSync() {
     if (!partyStore.activeParty?.guid) {
-      logger.warn('[WatchParty] Cannot request sync: no active party')
+      logger.warn('[Party] Cannot request sync: no active party')
       return false
     }
 
@@ -233,8 +249,9 @@ export function usePartyWebSocket() {
    */
   function handleReconnect() {
     if (partyStore.activeParty?.guid && isSubscribed) {
-      logger.debug('[WatchParty] Reconnected — re-requesting host sync')
-      requestSync()
+      logger.debug('[Party] Reconnected — re-requesting host sync')
+      void partyStore.fetchPartyDetails()
+      if (partyStore.activeParty.media_type !== 'game') requestSync()
       updateMemberStatus(partyStore.syncState?.currentTime ?? 0, true)
     }
   }
@@ -242,7 +259,7 @@ export function usePartyWebSocket() {
   let stopReconnectListener = null
 
   /**
-   * Initialize watch party WebSocket integration.
+   * Initialize party WebSocket integration.
    * Automatically subscribes/unsubscribes based on active party.
    */
   function initialize() {
@@ -250,6 +267,19 @@ export function usePartyWebSocket() {
       () => authStore.user?.guid,
       (id, previous) => {
         if (previous && previous !== id) partyStore.resetState()
+      },
+    )
+    // The Join action handles entering an already running game. Follow only
+    // transitions in the room we were in, including ones missed while offline.
+    watch(
+      [() => partyStore.activeParty?.guid, () => partyStore.activeParty?.game_session_id],
+      ([room, session], [previousRoom, previousSession]) => {
+        if (!room || previousRoom !== room || !session || session === previousSession) return
+        const current = partyStore.activeParty
+        if (!current.game_host_id || current.game_host_id === authStore.user?.guid) return
+        const target = partyStore.gameTarget()
+        if (!target || router.currentRoute?.value?.query?.session === session) return
+        void router.push(target)
       },
     )
     // Auto-subscribe when party becomes active

@@ -498,11 +498,13 @@
           </q-btn>
           <q-btn v-if="partyHere && !editing" flat dense no-caps
             icon="mdi-account-multiple" :size="touchDevice ? '15px' : 'sm'"
-            :aria-label="t('watchParty.controller', { n:partyController })"
+            :aria-label="roleDescription"
             @click="openGameDialog('party')">
-            <q-badge color="primary" floating>P{{ partyController }}</q-badge>
-            <q-tooltip>{{ t('watchParty.controller', { n:partyController }) }}</q-tooltip>
+            <q-badge v-if="partyController" color="primary" floating>P{{ partyController }}</q-badge>
+            <q-badge v-else color="grey-8" floating><q-icon name="mdi-eye" /></q-badge>
+            <q-tooltip>{{ roleDescription }}</q-tooltip>
           </q-btn>
+          <PartyControllerButton v-if="!editing && spectating" :compact="touchDevice" />
           <TwitchButton
             ref="twitchButton"
             v-if="!editing && !guest"
@@ -1013,11 +1015,11 @@
       <section v-if="gameDialog === 'party'" class="exit-card" role="dialog"
         aria-modal="true" aria-labelledby="party-title">
         <div class="row no-wrap items-center justify-between">
-          <h2 id="party-title">{{ t('watchParty.gameGroup') }}</h2>
+          <h2 id="party-title">{{ t('party.gameGroup') }}</h2>
           <q-btn flat round dense class="cancel-exit" icon="mdi-close" :aria-label="t('common.close')" @click="dismissDialog" />
         </div>
         <q-list dark>
-          <PartyDetails :controller="partyController" @left="guest ? detached() : dismissDialog()" />
+          <PartyDetails in-game :controller="partyController" @left="guest ? detached() : dismissDialog()" />
         </q-list>
       </section>
       <section v-else-if="gameDialog === 'devices'" class="exit-card" role="dialog"
@@ -1143,7 +1145,7 @@
         class="exit-card"
       >
         <h2 id="exit-title">{{ $t('playPage.exitGame') }}</h2>
-        <p>{{ $t(guest ? 'watchParty.leaveGameHint' : interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
+        <p>{{ $t(guest ? 'party.leaveGameHint' : interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
         <p v-if="exitFailed" class="text-red-3" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
         <div class="row justify-end q-gutter-sm">
           <q-btn
@@ -1169,7 +1171,7 @@
             no-caps
             color="primary"
             class="keep-game"
-            :label="$t(guest ? 'watchParty.leaveGame' : interrupted ? 'playPage.leaveOffline' : 'playPage.keepGame')"
+            :label="$t(guest ? 'party.leaveGame' : interrupted ? 'playPage.leaveOffline' : 'playPage.keepGame')"
             :loading="exiting === 'keep'"
             :disable="!!exiting"
             @click="confirmExit('keep')"
@@ -1260,12 +1262,15 @@ import { useGameWarnings } from 'src/composables/useGameWarnings'
 import { useGameLayout, gamePosition, useGameControlProfile } from 'src/composables/useGameLayout'
 import GameVideo from './GameVideo.vue'
 import PartyDetails from './PartyDetails.vue'
+import PartyControllerButton from './PartyControllerButton.vue'
 const props = defineProps({
   desktopState: Object,
   gameSize: Object,
   launchResolution: String,
   attached: Boolean,
   partyController: { type: Number, default: 0 },
+  partyGuest: Boolean,
+  localPads: { type: Number, default: 1 },
   partySession: { type: String, default: null },
   remoteLaunch: Boolean,
   takeover: Boolean,
@@ -1278,8 +1283,10 @@ const props = defineProps({
   gameTitle: { type: String, default: '' },
 })
 
-const guest = computed(() => props.partyController > 1)
-const partyHere = computed(() => props.partyController > 0 && props.partySession === props.sessionId)
+const guest = computed(() => props.partyGuest)
+const partyHere = computed(() => !!props.partySession && props.partySession === props.sessionId)
+const spectating = computed(() => partyHere.value && !props.partyController)
+const roleDescription = computed(() => spectating.value ? t('party.spectator') : t('party.controller', { n:props.partyController }))
 const desktop = Boolean(props.desktopState)
 // The native renderer is selected once. A missed stats sample must not
 // tear down input or paint the control panel over a running game.
@@ -1395,7 +1402,7 @@ function beginEdit() {
 }
 const fields = [...touchFields, { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 }]
 const guestPad = ref(true)
-const touchMode = computed(() => guest.value ? (guestPad.value ? 'pad' : 'off') : controls.value.touchMode)
+const touchMode = computed(() => spectating.value ? 'off' : guest.value ? (guestPad.value ? 'pad' : 'off') : controls.value.touchMode)
 function chooseMode(mode) {
   if (guest.value) {
     if (mode === 'pad') guestPad.value = !guestPad.value
@@ -1442,7 +1449,7 @@ const tools = computed(() => [
     },
   },
 ])
-const touchTools = computed(() => guest.value
+const touchTools = computed(() => spectating.value ? [] : guest.value
   ? tools.value.filter(tool => !['gameTrackpad', 'gameKeyboard'].includes(tool.label))
   : tools.value)
 const showDebug = ref(false)
@@ -1479,10 +1486,11 @@ const idleLimits = twitchOptions(auth.user?.guid)
 const stream = useCoordinatorStreaming({
   idleLimits,
   controllerOnly: guest.value,
+  controllers: props.localPads,
   phoneRumble,
   android,
   onDetached: () => detached(),
-  inputBlocked: () => !!gameDialog.value,
+  inputBlocked: () => !!gameDialog.value || spectating.value,
   onInputReset: () => {
     lensArmed.value = false
     lens.reset()
@@ -1515,6 +1523,14 @@ const stream = useCoordinatorStreaming({
     : null,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
+watch(spectating, (watching) => {
+  if (watching) {
+    keyboard.value = false
+    stream.suspendGamepad()
+  } else if (partyHere.value) {
+    stream.resumeGamepad()
+  }
+})
 const localPlayer = { id: generateDeviceId(), kind: desktop ? 'desktop' : android ? 'android' : 'browser' }
 const deviceNames = { desktop: 'Desktop', android: 'Android', browser: 'Browser' }
 const deviceIcons = { desktop: 'mdi-monitor', android: 'mdi-cellphone', browser: 'mdi-web' }
@@ -1692,7 +1708,7 @@ watch(
   (phase) => {
     if (phase !== 'streaming') return
     // A guest may have been assigned a different slot while disconnected.
-    if (hadFrame.value && guest.value && partyHere.value) emit('party-reconnected')
+    if (partyHere.value) emit('party-reconnected')
     hadFrame.value = true
     if (desktop) stream.applyQuality()
   },
@@ -1997,7 +2013,7 @@ onMounted(async () => {
   // Listen before enabling Android game mode, which reports already connected pads.
   stream.bindInput(videoRef.value, streamContainerRef.value)
   if (android) {
-    immersive.value = await setAndroidGameMode(true)
+    immersive.value = await setAndroidGameMode(true, props.localPads)
     if (disposed || stopRequested.value) return
     const [available] = await Promise.all([
       androidGameCodecs(sourceSize.value, sourceFps),

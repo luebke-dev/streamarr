@@ -67,7 +67,7 @@ export const useVideoPlayerStore = defineStore('videoPlayer', {
     /**
      * Register the seek handler (3-tier seek). PlayPage calls this once
      * usePlayerControls has produced `handleSeek`; composables that need to
-     * seek (remote control, watch-party sync, skip markers) call `seek()`.
+     * seek (remote control, party sync, skip markers) call `seek()`.
      */
     registerSeekHandler(fn) {
       this._seekHandler = fn

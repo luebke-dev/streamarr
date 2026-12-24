@@ -2,6 +2,7 @@ import { overlayServeUrl } from 'src/utils/posters'
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
+import { accountPermissions } from './accountPermissions'
 import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
 import { desktopOfflineOwner } from 'src/utils/desktopConnection'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
@@ -81,8 +82,7 @@ export async function checkDownloads() {
   if (navigator.onLine === false) return !!read(scope).allowed
   let allowed = false
   try {
-    const { data } = await api.get('/api/users/me/permissions')
-    const limit = data.offline_download_limit
+    const { offline_download_limit: limit } = await accountPermissions()
     allowed = limit === null || (Number.isInteger(limit) && limit > 0)
   } catch (error) {
     if (!error.response || error.response.status >= 500)

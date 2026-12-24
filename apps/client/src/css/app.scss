@@ -56,7 +56,7 @@ body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
 // the page in several containers, and missing one leaves a grey band wherever the picture
 // should be.
 body:has(.pip-target:not(.desktop)),
-body.streamarr-native-video:has(.native-playback, .game-stream-wrapper) {
+body.streamarr-native-video:has(.native-playback, .game-stream-wrapper, .native-wall) {
   &, #q-app, .q-layout, .q-page-container, .play-page, .game-stream-wrapper, .stream-container {
     background: transparent !important;
   }
