@@ -184,7 +184,7 @@ async def get_session_status(
     """
     Get detailed status of a transcoding session.
 
-    Report the owning Lightrays host, job status and GPU when available.
+    Report the owning Coordinator host, job status and GPU when available.
     """
     service = get_transcoding_session_service()
     session = await service.get_session(session_id)

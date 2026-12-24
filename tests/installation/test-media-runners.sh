@@ -6,12 +6,12 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 credential=${1:?Provide the credential file created by the disposable browser test}
 test -s "$credential"
-primary=$(docker compose ps -q lightrays)
+primary=$(docker compose ps -q coordinator)
 test -n "$primary"
 # Transcodes and probes must work using isolated workers even though the runner
 # itself no longer contains either media executable.
 docker exec "$primary" sh -ec 'test ! -e /var/run/docker.sock && test -S /run/streamarr-runtime/control.sock && ! command -v ffmpeg && ! command -v ffprobe'
-broker=$(docker compose ps -q lightrays-runtime)
+broker=$(docker compose ps -q coordinator-runtime)
 docker exec "$broker" sh -ec 'test -S /var/run/docker.sock && test ! -e /keys && test ! -e /run/secrets/runner'
 test "$(docker inspect "$broker" --format '{{.HostConfig.NetworkMode}}')" = none
 network=$(docker inspect "$primary" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
@@ -29,7 +29,7 @@ openssl rand -hex 32 >"$scratch/runner.key"
 install -m 644 "$scratch/runner.key" "$scratch/input/secondary"
 cat >"$scratch/net.yaml" <<'YAML'
 services:
-  lightrays:
+  coordinator:
     ports: !reset []
     restart: "no"
 YAML
@@ -42,10 +42,10 @@ if [[ -n ${TEST_RUNNER_DRM:-} ]]; then
 fi
 
 cat >>"$scratch/net.yaml" <<'YAML'
-  lightrays-runtime:
+  coordinator-runtime:
     restart: "no"
     environment:
-      LIGHTRAYS_INSTANCE: interrupted
+      COORDINATOR_INSTANCE: interrupted
 YAML
 if [[ -n ${TEST_RUNNER_DRM:-} ]]; then printf '    devices: *test-device\n' >> "$scratch/net.yaml"; fi
 
@@ -53,7 +53,7 @@ secondary() {
   DATA_DIR="${library%/library}" docker compose --project-name "$project" \
     -f "$scratch/runner.yaml" -f "$scratch/net.yaml" "$@"
 }
-owner="label=io.streamarr.lightrays.media-owner=$project:lightrays-runtime:interrupted"
+owner="label=io.streamarr.coordinator.media-owner=$project:coordinator-runtime:interrupted"
 cleanup() {
   secondary down --volumes >/dev/null 2>&1 || true
   # A failed test may have interrupted cleanup of a labelled fixture job.
@@ -67,14 +67,14 @@ check() {
 }
 
 secondary up -d --wait --wait-timeout 120 --pull never
-# Compose assigns the service name "lightrays" as a DNS alias. Attach
+# Compose assigns the service name "coordinator" as a DNS alias. Attach
 # manually so the two hosts never share the primary runner's DNS name.
-docker network connect --alias media-secondary "$network" "$(secondary ps -q lightrays)"
+docker network connect --alias media-secondary "$network" "$(secondary ps -q coordinator)"
 check 0
 # Interrupt only the extra fixture. The primary service and shared storage
 # stay online and the existing play token must remain valid.
 test -n "$(docker ps -q --filter "$owner")"
-secondary kill -s KILL lightrays
+secondary kill -s KILL coordinator
 for _ in {1..50}; do
   [[ -n $(docker ps -q --filter "$owner") ]] || break
   sleep 0.1

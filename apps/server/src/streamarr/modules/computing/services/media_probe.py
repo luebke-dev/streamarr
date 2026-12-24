@@ -1,4 +1,4 @@
-"""Shared Lightrays inspection of a single media file."""
+"""Shared Coordinator inspection of a single media file."""
 
 import json
 import logging
@@ -62,7 +62,7 @@ async def _inspect_file(
         return result.content
     except (httpx.HTTPError, runners.Unavailable, ValueError) as exc:
         logger.warning(
-            "Lightrays media inspection unavailable (%s)", type(exc).__name__
+            "Coordinator media inspection unavailable (%s)", type(exc).__name__
         )
         return None
 

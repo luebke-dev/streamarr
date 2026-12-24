@@ -1,11 +1,11 @@
-"""Send one bounded input to the existing owner-bound Lightrays session."""
+"""Send one bounded input to the existing owner-bound Coordinator session."""
 
 from typing import Annotated, ClassVar, Literal, get_args
 
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from streamarr.modules.gaming.services import lightrays
+from streamarr.modules.gaming.services import coordinator
 
 # The order matches the W3C standard controller layout, including Guide at 16.
 GameButtonName = Literal[
@@ -56,7 +56,7 @@ class SessionGesture(BaseModel, extra="forbid"):
         )
 
     async def send(self, owner: str, session_id: str) -> bool:
-        endpoint = await lightrays.session_endpoint(owner, session_id, self.action)
+        endpoint = await coordinator.session_endpoint(owner, session_id, self.action)
         if endpoint is None:
             return False
         url, headers = endpoint

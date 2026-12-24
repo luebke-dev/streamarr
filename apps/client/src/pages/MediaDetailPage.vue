@@ -717,7 +717,7 @@ export default {
     const hasPlayableContent = computed(() => {
       if (downloadStatus.value === 'ready') return true
       if (availability.value?.status === 'request') return false
-      // Games always playable via Lightrays cloud streaming
+      // Games always playable via Coordinator cloud streaming
       if (isGame.value) return true
       // Use availability endpoint result when available
       if (availability.value) {

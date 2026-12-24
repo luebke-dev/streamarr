@@ -16,7 +16,7 @@ function nodes(point) {
   const hosts =
     point.hosts ??
     (point.gpus?.length
-      ? [{ id: 'legacy', name: 'Lightrays', status: 'gpu_only', gpus: point.gpus }]
+      ? [{ id: 'legacy', name: 'Coordinator', status: 'gpu_only', gpus: point.gpus }]
       : [])
   const api = { ...point, id: 'api', name: 'Streamarr API', status: 'ok', gpus: [] }
   return new Map([api, ...hosts].map((host) => [host.id, host]))

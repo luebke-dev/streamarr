@@ -1043,7 +1043,7 @@ impl SessionPad {
                 && send(json!({"type":"gamepadbutton","index":index,"pressed":pressed}))
             {
                 self.buttons[index] = pressed;
-                // LightRays maps the digital edge to full pressure or zero.
+                // Coordinator maps the digital edge to full pressure or zero.
                 if (6..=7).contains(&index) {
                     self.triggers[index - 6] = None;
                 }

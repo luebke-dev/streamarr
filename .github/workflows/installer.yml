@@ -109,7 +109,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           cd /opt/streamarr
-          runner=$(sudo env IMAGE_TAG="$IMAGE_TAG" docker compose ps -q lightrays)
+          runner=$(sudo env IMAGE_TAG="$IMAGE_TAG" docker compose ps -q coordinator)
           image=$(sudo docker inspect --format '{{.Config.Image}}' "$runner")
           sudo python3 "$GITHUB_WORKSPACE/tests/installation/test-runtime-isolation.py" "$image"
       - name: Verify that setup survives a restart and restore
@@ -127,7 +127,7 @@ jobs:
             sudo env IMAGE_TAG="$IMAGE_TAG" DATA_DIR=/opt/streamarr/restored bash streamarr.sh restore "$snapshot"
             sudo cmp data/secrets/app/SECRET_KEY restored/secrets/app/SECRET_KEY
             sudo cmp data/usenet/provider/provider.json restored/usenet/provider/provider.json
-            sudo cmp data/lightrays/state/runner-settings.json restored/lightrays/state/runner-settings.json
+            sudo cmp data/coordinator/state/runner-settings.json restored/coordinator/state/runner-settings.json
           fi
           curl --max-time 10 --retry 30 --retry-delay 3 --retry-all-errors --fail --silent --show-error \
             http://127.0.0.1:3000/api/install/status |
@@ -138,5 +138,5 @@ jobs:
           cd /opt/streamarr
           sudo docker compose ps -a
           if [[ "${{ job.status }}" == failure ]]; then
-            sudo docker compose logs --tail=40 init migrate backend frontend lightrays lightrays-runtime
+            sudo docker compose logs --tail=40 init migrate backend frontend coordinator coordinator-runtime
           fi

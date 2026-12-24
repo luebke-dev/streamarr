@@ -1,0 +1,149 @@
+{{- $name := printf "%s-coordinator" (include "streamarr.fullname" .) -}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+---
+# Discover the runner's storage mounts and supervise short-lived media Jobs.
+# Keep this Role in the release namespace. Game pods use a separate Role below.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-media
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-media
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coordinator-media
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+{{- if include "streamarr.games" . }}
+{{- if .Values.coordinator.k8s.createSessionNamespace }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.coordinator.k8s.sessionNamespace | quote }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-session-runner
+  namespace: {{ .Values.coordinator.k8s.sessionNamespace | quote }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+rules:
+  # Pod lifecycle — create on launch, watch/get for state polling,
+  # delete on stop. List is needed for the readiness check
+  # (``KubernetesRunner::ping`` does a list with limit=1).
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  # Pod logs — used by ``runtime.dump_logs`` when a session pod exits
+  # unexpectedly and ``COORDINATOR_DUMP_CONTAINER_LOGS=true``.
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  # Pod status — KubernetesRunner polls phase to detect Running/Failed.
+  - apiGroups: [""]
+    resources: ["pods/status"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-session-runner
+  namespace: {{ .Values.coordinator.k8s.sessionNamespace | quote }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-session-runner
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-sessions
+  namespace: {{ .Values.coordinator.k8s.sessionNamespace | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: coordinator-session
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- include "streamarr.selectorLabels" (dict "ctx" . "component" "coordinator") | nindent 14 }}
+      ports:
+        - { protocol: UDP, port: 55400 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+{{- end -}}

@@ -273,9 +273,9 @@ class TestSessionListing:
 
 def _runner_session():
     info = _create_session_data()
-    info.runtime_type = "lightrays"
+    info.runtime_type = "coordinator"
     info.runner_id = "default"
-    info.container_id = "lr:default:" + "1" * 32
+    info.container_id = "coordinator:default:" + "1" * 32
     return info
 
 
@@ -297,7 +297,7 @@ async def test_logs_status_and_termination_are_addressed_to_job_owner(
         assert await service.get_session_logs(session, 2) == "two\nthree"
         request.assert_awaited_once_with(session.container_id)
         assert await service.get_session_runtime_status(session) == {
-            "lightrays": {"host": "default", "status": "running", "gpu": "2" * 16}
+            "coordinator": {"host": "default", "status": "running", "gpu": "2" * 16}
         }
         stop = await service.terminate_session(session.session_id)
         assert stop["success"] and stop["container_stopped"]
@@ -317,7 +317,7 @@ async def test_disconnected_runner_never_causes_deletion_of_a_writable_playlist(
         ) as cleanup,
     ):
         assert "unavailable" in await service.get_session_logs(session)
-        assert "lightrays_error" in await service.get_session_runtime_status(session)
+        assert "coordinator_error" in await service.get_session_runtime_status(session)
         assert not (await service.terminate_session(session.session_id))["success"]
         assert await service.get_session(session.session_id)
         cleanup.assert_not_called()
@@ -331,7 +331,7 @@ async def test_read_only_live_inventory_uses_one_snapshot_for_all_jobs(service):
         update={
             "session_id": "other",
             "runner_id": "b" * 32,
-            "container_id": "lr:" + "b" * 32 + ":" + "3" * 32,
+            "container_id": "coordinator:" + "b" * 32 + ":" + "3" * 32,
         }
     )
     await service.create_session(other)
@@ -412,7 +412,7 @@ async def test_runner_move_keeps_start_and_retry_count(service):
         replacement = _runner_session()
         replacement.runner_id = "a" * 32
         replacement.content_id = uuid.UUID(str(current.content_id))
-        replacement.container_id = "lr:" + "a" * 32 + ":" + "3" * 32
+        replacement.container_id = "coordinator:" + "a" * 32 + ":" + "3" * 32
         await service.create_session(replacement, replacing=current.container_id)
 
     assert (
@@ -443,7 +443,7 @@ async def test_stop_received_by_old_runner_cannot_forget_a_new_owner(service):
     first = await service.create_session(_runner_session())
     second = _runner_session()
     second.runner_id = "e" * 32
-    second.container_id = f"lr:{second.runner_id}:" + "f" * 32
+    second.container_id = f"coordinator:{second.runner_id}:" + "f" * 32
 
     async def replaced(*_args):
         await service.create_session(second)

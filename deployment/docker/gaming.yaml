@@ -4,32 +4,32 @@ x-runner: &runner
   extra_hosts:
     - host.docker.internal:host-gateway
   environment:
-    LIGHTRAYS_URL: http://host.docker.internal:8009
+    COORDINATOR_URL: http://host.docker.internal:8009
 services:
   backend: *runner
   worker: *runner
-  lightrays:
+  coordinator:
     network_mode: host
     cap_add: [FOWNER, KILL, SETGID, SETUID]
     extra_hosts:
       - host.docker.internal:host-gateway
     environment:
-      LIGHTRAYS_API_BIND_ADDR: host.docker.internal
-      LIGHTRAYS_STREAMING_BIND_ADDR: "127.0.0.1"
-      LIGHTRAYS_GAME_CONTAINERS: "1"
-      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: &games-dir ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/library/games
+      COORDINATOR_API_BIND_ADDR: host.docker.internal
+      COORDINATOR_STREAMING_BIND_ADDR: "127.0.0.1"
+      COORDINATOR_GAME_CONTAINERS: "1"
+      COORDINATOR_ALLOWED_MOUNT_PREFIXES: &games-dir ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/library/games
     volumes:
-      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime:/run/lightrays:rw,z
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/coordinator/runtime:/run/coordinator:rw,z
 
-  lightrays-runtime:
+  coordinator-runtime:
     # Only the launcher inventory needs ownership changes.
     cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     environment:
-      LIGHTRAYS_GAME_CONTAINERS: "1"
-      LIGHTRAYS_ALLOW_CARD_NODES: "1"
-      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: *games-dir
-      XDG_RUNTIME_DIR: /run/lightrays
-      LIGHTRAYS_STATE_DIR: /state/lightrays
+      COORDINATOR_GAME_CONTAINERS: "1"
+      COORDINATOR_ALLOW_CARD_NODES: "1"
+      COORDINATOR_ALLOWED_MOUNT_PREFIXES: *games-dir
+      XDG_RUNTIME_DIR: /run/coordinator
+      COORDINATOR_STATE_DIR: /state/coordinator
     volumes:
-      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/runtime:/run/lightrays:ro,z
-      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/lightrays/state/apps_state:/state/lightrays/apps_state:rw,z
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/coordinator/runtime:/run/coordinator:ro,z
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/coordinator/state/apps_state:/state/coordinator/apps_state:rw,z

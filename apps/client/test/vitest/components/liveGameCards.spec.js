@@ -146,7 +146,7 @@ it('explains why a full session cannot be joined without adding a play prompt', 
 
 it('never loads previews in movie rows', async () => {
   await show({ contentType: 'movie' })
-  expect(mocks.get).toHaveBeenCalledWith('/api/lightrays/sessions', {
+  expect(mocks.get).toHaveBeenCalledWith('/api/coordinator/sessions', {
     params: { previews: false },
   })
   expect(wrapper.find('[data-couch-item="live-running"]').exists()).toBe(false)
@@ -319,7 +319,7 @@ it('requests a preview ticket and keeps the snapshot under the live canvas', asy
     data: path.endsWith('sessions') ? [{ ...active, preview_ticket: 'card-only' }] : [],
   }))
   await show()
-  expect(mocks.get).toHaveBeenCalledWith('/api/lightrays/sessions', {
+  expect(mocks.get).toHaveBeenCalledWith('/api/coordinator/sessions', {
     params: { previews: true, live_preview: true },
   })
   const picture = wrapper.get('.picture')

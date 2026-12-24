@@ -101,7 +101,7 @@ class UserParentalControl(BaseSchema):
 
 
 class UserGamingPreferences(BaseSchema):
-    """Schema for per-user Lightrays/GOW streaming settings.
+    """Schema for per-user Coordinator/GOW streaming settings.
 
     `keyboard_layout` is an XKB layout string (e.g. "de", "us", "gb") passed
     into the container as `XKB_DEFAULT_LAYOUT`. `mouse_speed` is a float

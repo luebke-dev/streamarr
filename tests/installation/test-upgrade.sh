@@ -41,7 +41,7 @@ db_image=$(docker compose config --format json | python3 -c 'import json,sys; pr
 cleanup() {
     if (( $? != 0 )); then
         docker compose ps -a || true
-        docker compose logs --tail=40 lightrays || true
+        docker compose logs --tail=40 coordinator || true
     fi
     docker compose down --volumes --remove-orphans --timeout 15 || return 1
     cd "$here"
@@ -76,6 +76,16 @@ SQL
 }
 key_hash() {
     docker compose exec -T backend sha256sum /keys/SECRET_KEY
+}
+runner_key_hash() {
+    docker compose exec -T backend sha256sum "/keys/${1^^}_JWT_SECRET" | cut -d' ' -f1
+}
+verify_runner() {
+    local namespace=$1
+    test "$(runner_key_hash "$namespace")" = "$runner_key"
+    test "$(sql <<<"SELECT extra_data = '{\"$namespace\":{\"profile\":\"upgrade-fixture\",\"app_ref\":\"123\"},\"other\":true}'::jsonb FROM media_item WHERE title = 'Game upgrade fixture'")" = t
+    test "$(sql <<<"SELECT value::jsonb->0->>'id' FROM settings WHERE key='computing.${namespace}_hosts'")" = default
+    test "$(sql <<<"SELECT value::jsonb FROM settings WHERE key='$namespace.inactivity_notification'")" = 30
 }
 verify() {
     python3 "$here/test-first-run.py" --verify
@@ -116,6 +126,13 @@ INSERT INTO api_key (guid, user_guid, name, key_prefix, key_hash, created_at)
 SELECT gen_random_uuid(), guid, 'Fixture', 'unused', 'disabled', now() FROM "user";
 INSERT INTO container_profile (name, kind, docker_image, env, state_scope)
 VALUES ('upgrade-fixture', 'steam', 'example.invalid/custom:1', '{"FLAG":"test"}', 'user');
+INSERT INTO media_item (guid, title, media_type, availability_status, monitored, created_at, updated_at, extra_data)
+VALUES (gen_random_uuid(), 'Game upgrade fixture', 'GAMES', 'AVAILABLE', false, now(), now(),
+        '{"lightrays":{"profile":"upgrade-fixture","app_ref":"123"},"other":true}');
+INSERT INTO settings (id, key, value, created_at, updated_at)
+VALUES (gen_random_uuid(), 'computing.lightrays_hosts', '[{"id":"default"}]', now(), now()),
+       (gen_random_uuid(), 'lightrays.inactivity_notification', '30', now(), now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 SQL
 if [[ $expected_grants != '[]' ]]; then
     sql <<<"UPDATE api_key SET mcp_permissions = '$expected_grants' WHERE name = 'Fixture'"
@@ -127,6 +144,13 @@ grep -Fq '|Paused|35' <<<"$original"
 docker compose exec -T backend sh -ec 'printf "saved" > /user-data/upgrade-test.save'
 key=$(key_hash)
 test -n "$key"
+runner_key=$(runner_key_hash lightrays)
+test -n "$runner_key"
+# The older baseline has its game service behind an optional profile.
+docker compose run --rm --no-deps -T --entrypoint sh init -ec '
+    mkdir -p /state/lightrays/state/apps_state
+    printf "game profile" > /state/lightrays/state/apps_state/upgrade-test
+'
 bash streamarr.sh backup
 snapshots=(snapshots/*)
 test "${#snapshots[@]}" = 1
@@ -140,6 +164,9 @@ docker compose up -d --wait --wait-timeout 300
 after=$(schema)
 test -n "$after" && test "$before" != "$after" || exit 1
 verify
+verify_runner coordinator
+docker compose exec -T backend sh -ec 'test "$(cat /state/coordinator/apps_state/upgrade-test)" = "game profile"'
+echo "Verified Coordinator key, host and game settings and persistent game profiles"
 test "$(sql <<<'SELECT count(*) FROM "user" WHERE game_launchers_enabled')" = 0
 test "$(sql <<<"SELECT count(*) FROM container_profile WHERE name = 'upgrade-fixture' AND launcher IS NULL")" = 1
 docker compose exec -T backend sh -ec 'test "$(cat /user-data/upgrade-test.save)" = saved'
@@ -155,4 +182,5 @@ export DATA_DIR="$root/restored"
 bash streamarr.sh restore "$snapshot"
 test "$(schema)" = "$before"
 verify
+verify_runner lightrays
 echo "Rollback verified: $before"

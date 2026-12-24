@@ -35,7 +35,7 @@ Start with Docker Compose and your own media. Already have a server? The user gu
   [Playback](user-guide/streaming.md) · [Music](user-guide/music.md) · [Games](user-guide/games.md)
 - [:material-code-tags: **Development**](developer-guide/overview.md)
   Run the code locally, test a change or build a release.<br>
-  [Testing](developer-guide/overview.md#testing-and-linting) · [Lightrays](developer-guide/lightrays.md) · [Releases](developer-guide/releases.md)
+  [Testing](developer-guide/overview.md#testing-and-linting) · [Coordinator](developer-guide/coordinator.md) · [Releases](developer-guide/releases.md)
 
 </div>
 

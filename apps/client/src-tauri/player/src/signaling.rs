@@ -23,8 +23,8 @@ use crate::protocol::{ServerMessage, WS_SUBPROTOCOL};
 
 /// The `Sec-WebSocket-Protocol` header value: the protocol name, then the ticket.
 ///
-/// `services/lightrays/src/server/auth.rs` reads the ticket out of this header, and the browser
-/// sends it the same way — `new WebSocket(url, ['lightrays', ticket])`. The
+/// `services/coordinator/src/server/auth.rs` reads the ticket out of this header, and the browser
+/// sends it the same way — `new WebSocket(url, ['coordinator', ticket])`. The
 /// order matters, and so does the separator: the header is a comma-separated
 /// list, and sending the ticket alone makes the server reject the handshake
 /// because it never sees the protocol name it expects.
@@ -34,7 +34,7 @@ pub fn subprotocol_header(ticket: &str) -> String {
 
 /// The `Authorization` header, sent alongside the subprotocol.
 ///
-/// `services/lightrays/src/server/auth.rs` accepts the ticket as *either* the second subprotocol
+/// `services/coordinator/src/server/auth.rs` accepts the ticket as *either* the second subprotocol
 /// value or a bearer token. Both are sent because the two are not equivalent on
 /// the wire: some proxies rewrite `Sec-WebSocket-Protocol`, and the header is
 /// the one a plain HTTP client can always set. The spike used both and connected;
@@ -214,7 +214,7 @@ mod tests {
     fn launch() -> LaunchResponse {
         LaunchResponse {
             session_id: "sess-1".to_string(),
-            websocket_url: "/api/lightrays-ws/sess-1".to_string(),
+            websocket_url: "/api/coordinator-ws/sess-1".to_string(),
             ws_ticket: "ticket-abc".to_string(),
             ice_servers: vec![],
         }
@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn the_subprotocol_header_carries_the_name_and_the_ticket() {
         let header = subprotocol_header("ticket-abc");
-        assert_eq!(header, "lightrays, ticket-abc");
+        assert_eq!(header, "coordinator, ticket-abc");
         // The protocol name comes first: the server looks for it to recognise
         // its own protocol at all.
         assert!(header.starts_with(WS_SUBPROTOCOL));
@@ -236,10 +236,10 @@ mod tests {
 
     #[test]
     fn the_subprotocol_header_matches_the_browsers() {
-        // `new WebSocket(url, ['lightrays', ticket])` in
-        // useLightraysStreaming.js produces exactly this header.
+        // `new WebSocket(url, ['coordinator', ticket])` in
+        // useCoordinatorStreaming.js produces exactly this header.
         let ticket = "abc123";
-        let expected = format!("lightrays, {ticket}");
+        let expected = format!("coordinator, {ticket}");
         assert_eq!(subprotocol_header(ticket), expected);
     }
 
@@ -538,7 +538,7 @@ mod dial_tests {
     #[test]
     fn a_plain_url_uses_dns_and_the_scheme_default_port() {
         let target =
-            dial_target("wss://streamarr.example/api/lightrays-ws/s1", None).expect("Ziel");
+            dial_target("wss://streamarr.example/api/coordinator-ws/s1", None).expect("Ziel");
         assert_eq!(target.connect_to, "streamarr.example:443");
         assert_eq!(target.host_header, "streamarr.example");
         assert_eq!(target.port, 443);

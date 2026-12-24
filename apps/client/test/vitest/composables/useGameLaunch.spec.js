@@ -1,9 +1,9 @@
 import { effectScope, ref } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
-import { attachGameSession, launchGameSession } from 'src/services/lightraysService'
+import { attachGameSession, launchGameSession } from 'src/services/coordinatorService'
 
-vi.mock('src/services/lightraysService', () => ({
+vi.mock('src/services/coordinatorService', () => ({
   attachGameSession: vi.fn(),
   launchGameSession: vi.fn(),
   gamePreflight: vi.fn(),
@@ -174,7 +174,7 @@ it.each(['join', 'takeover'])('keeps desktop %s in the native window', async (mo
 
 it('checks Link before allocating a game and starts below the saved bitrate', async () => {
   const { setServerUrl } = await import('src/utils/authStorage')
-  const { gamePreflight } = await import('src/services/lightraysService')
+  const { gamePreflight } = await import('src/services/coordinatorService')
   setServerUrl('https://' + 'b'.repeat(32) + '.link.streamarr.luebke.dev')
   localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ bitrate: 58, adaptive: true }))
   gamePreflight.mockResolvedValue([{ urls: 'turn:relay.example:3478' }])

@@ -1,0 +1,136 @@
+# Coordinator. Use --target gst-wl-builder for the compositor plugins alone.
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS gst-wl-deps
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl gcc g++ make pkg-config git ca-certificates xz-utils \
+        libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+        libinput-dev libgbm-dev libdrm-dev libnice-dev \
+        libudev-dev libseat-dev libssl-dev libegl-dev libgl-dev \
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+        libgstreamer-plugins-bad1.0-dev \
+        libclang-dev libvulkan-dev meson ninja-build glslang-tools libshaderc-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_BUILD_JOBS=4 \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:$PATH"
+
+RUN curl --proto '=https' --tlsv1.2 --retry 4 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain 1.94.0 \
+    && cargo --version
+
+FROM gst-wl-deps AS gst-wl-builder
+# Pin upstream so the local patches keep applying cleanly. Bump the SHA
+# when you pull in new upstream fixes and re-verify the patches.
+ARG GST_WAYLAND_DISPLAY_REV=a4148c13a450388e5185fdbd3cb63275c85c1282
+RUN git clone https://github.com/games-on-whales/gst-wayland-display.git \
+        /build/gst-wayland-display \
+    && git -C /build/gst-wayland-display checkout "$GST_WAYLAND_DISPLAY_REV"
+WORKDIR /build/gst-wayland-display
+# Build the Vulkan subset with the encoder patches from this exact revision.
+COPY wayland/build-vulkan.sh /tmp/
+RUN curl -fsSL --retry 4 https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.4.tar.xz -o /tmp/bad.tar.xz \
+    && echo "332b7320f30c60f2d5941446d03b9d05e3781f2c2561befbe88718bd777f0e47  /tmp/bad.tar.xz" | sha256sum -c - \
+    && sh /tmp/build-vulkan.sh /tmp/bad.tar.xz "$PWD/patches" /output \
+    && rm /tmp/bad.tar.xz
+COPY wayland/patches/gst-wayland-display-*.patch wayland/build-wayland.sh wayland/nv12.rs wayland/nv12.cu /tmp/
+ARG GST_WAYLAND_CUDA=auto
+RUN sh /tmp/build-wayland.sh
+
+FROM gst-wl-deps AS builder
+# Build the RTP congestion controller against the same GStreamer ABI as
+# webrtcbin. The upstream crate ships a lockfile and supports GStreamer 1.20+.
+WORKDIR /build/rsrtp
+RUN curl -fsSL https://static.crates.io/crates/gst-plugin-rtp/gst-plugin-rtp-0.14.4.crate -o /tmp/rsrtp.crate \
+    && echo "f9ebe0f18d57c0e0e9f2c6173ca0cc5eb70a6e4cefa5ed46d05a75e085b65917  /tmp/rsrtp.crate" | sha256sum -c - \
+    && tar -xzf /tmp/rsrtp.crate --strip-components=1 \
+    && cargo build --locked --release --lib \
+    && strip target/release/libgstrsrtp.so
+
+# Keep local desktop assets out of the exported builder cache.
+WORKDIR /build/coordinator-stream
+COPY Cargo.toml Cargo.lock ./
+COPY src/ ./src/
+
+RUN cargo build --locked --release \
+    && strip target/release/coordinator
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 2: Runtime image
+# ─────────────────────────────────────────────────────────────────────────────
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        # GStreamer runtime + plugins (including webrtcbin in plugins-bad)
+        python3 wl-clipboard libchromaprint-tools pci.ids \
+        gstreamer1.0-tools \
+        gstreamer1.0-plugins-base \
+        gstreamer1.0-plugins-good \
+        gstreamer1.0-plugins-bad \
+        gstreamer1.0-plugins-ugly \
+        gstreamer1.0-gl \
+        gstreamer1.0-libav \
+        gstreamer1.0-x \
+        gstreamer1.0-pulseaudio \
+        gstreamer1.0-vaapi \
+        gstreamer1.0-nice \
+        # VA-API drivers for HW encoding (Intel iHD for Gen8+, mesa for AMD)
+        intel-media-va-driver mesa-va-drivers vainfo \
+        # GPU info for Smithay compositor
+        hwdata \
+        # Runtime deps for gst-wayland-display (Smithay compositor)
+        libwayland-server0 libxkbcommon0 xkb-data libinput10 libgbm1 \
+        libegl1 libdrm2 libseat1 libudev1 libvulkan1 mesa-vulkan-drivers \
+        # PulseAudio
+        pulseaudio pulseaudio-utils \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── gst-wayland-display GStreamer plugin ─────────────────────────────────────
+COPY --from=gst-wl-builder /output/libgstvulkan-1.0.so.0 /usr/local/lib/
+COPY --from=gst-wl-builder /output/*.so /usr/local/lib/gstreamer-1.0/
+COPY --from=builder /build/rsrtp/target/release/libgstrsrtp.so /usr/local/lib/gstreamer-1.0/
+COPY --from=builder /build/rsrtp/LICENSE-MPL-2.0 /usr/share/doc/gst-plugin-rtp/
+# NVIDIA's runtime can reorder the loader cache when it injects the driver.
+# Keep the patched Vulkan plugin paired with its matching GStreamer library.
+ENV GST_PLUGIN_PATH="/usr/local/lib/gstreamer-1.0" \
+    LD_LIBRARY_PATH="/usr/local/lib"
+# Do not cache a GPU-less registry in the runtime image.
+RUN ldconfig \
+    && ldd /usr/local/lib/gstreamer-1.0/libgstvulkan.so | grep -Fq '=> /usr/local/lib/libgstvulkan-1.0.so.0 ' \
+    && export GST_REGISTRY=/tmp/coordinator-build-registry.bin \
+    && gst-inspect-1.0 waylanddisplaysrc | grep -q 'memory:VulkanImage' \
+    && gst-inspect-1.0 vulkandownload | grep -q '/usr/local/lib/gstreamer-1.0/libgstvulkan.so' \
+    && gst-inspect-1.0 rtpav1pay >/dev/null \
+    && gst-inspect-1.0 rtpgccbwe >/dev/null \
+    && gst-inspect-1.0 rtphdrexttwcc >/dev/null \
+    && rm -f "$GST_REGISTRY"
+
+WORKDIR /app
+
+# ── coordinator binary ─────────────────────────────────────────────────────────
+COPY --from=builder /build/coordinator-stream/target/release/coordinator /usr/local/bin/coordinator
+
+# ── Environment defaults ────────────────────────────────────────────────────
+ENV COORDINATOR_HOSTNAME=Coordinator \
+    COORDINATOR_API_PORT=8080 \
+    COORDINATOR_STREAMING_PORT=8081 \
+    COORDINATOR_METRICS_PORT=9090 \
+    COORDINATOR_METRICS_BIND_ADDR=127.0.0.1 \
+    COORDINATOR_STATE_DIR=/etc/coordinator \
+    XDG_RUNTIME_DIR=/tmp/coordinator-runtime \
+    RUST_LOG=info
+
+EXPOSE 8080 8081 9090
+
+# ── Entrypoint ──────────────────────────────────────────────────────────────
+COPY container/coordinator_saves.py /usr/local/lib/coordinator_saves.py
+COPY container/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+LABEL org.opencontainers.image.description="Coordinator: WebRTC desktop streaming to browsers"
+
+ENTRYPOINT ["/entrypoint.sh"]

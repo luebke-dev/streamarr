@@ -241,8 +241,8 @@ def _fallback_ice(ice, via_link):
 async def game_ice(
     user_id: str, sid: str | None, ice: list[dict] | None, *, via_link: bool = False
 ) -> list[dict] | None:
-    """Resolve the actual Lightrays configuration before requesting any cloud relay."""
-    from streamarr.modules.gaming.services import lightrays
+    """Resolve the actual Coordinator configuration before requesting any cloud relay."""
+    from streamarr.modules.gaming.services import coordinator
 
     if sid is None:
         # A preflight has no game or relay slot to mutate. Only return
@@ -250,7 +250,7 @@ async def game_ice(
         public = [
             item for item in _fallback_ice(ice or [], True) if has_turn([item], True)
         ]
-        if public or not lightrays.LIGHTRAYS_JWT_SECRET:
+        if public or not coordinator.COORDINATOR_JWT_SECRET:
             return public
         private = key()
         if private is None or not relay_enabled(private):
@@ -258,15 +258,15 @@ async def game_ice(
         lease = await _turn_lease(private)
         return [{k: lease[k] for k in ("urls", "username", "credential")}]
 
-    if not lightrays.LIGHTRAYS_JWT_SECRET or has_turn(ice or [], via_link):
+    if not coordinator.COORDINATOR_JWT_SECRET or has_turn(ice or [], via_link):
         return _fallback_ice(ice, via_link)
     try:
         private = key()
         enabled = private is not None and relay_enabled(private)
         if not enabled and ice is not None:
             return _fallback_ice(ice, via_link)
-        node = await lightrays.session_host(sid)
-        headers = node.headers(user_id, scope=f"lightrays:relay:{sid}")
+        node = await coordinator.session_host(sid)
+        headers = node.headers(user_id, scope=f"coordinator:relay:{sid}")
         async with asyncio.timeout(2.5), httpx.AsyncClient(trust_env=False) as client:
 
             async def install(payload):
@@ -294,7 +294,7 @@ async def game_ice(
         KeyError,
         TypeError,
         HTTPException,
-        lightrays.runners.Unavailable,
+        coordinator.runners.Unavailable,
     ) as exc:
         logger.warning("Link relay unavailable (%s)", type(exc).__name__)
         return _fallback_ice(ice, via_link)

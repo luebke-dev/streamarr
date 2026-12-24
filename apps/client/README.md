@@ -49,7 +49,7 @@ platform folders. Capacitor generates the Xcode and Gradle projects under
 
 ## Quick start
 
-From `apps/client` use Node 22 and Yarn Classic. Quasar listens on port 9000. It forwards API requests to port 8000 and the Lightrays WebSocket to port 8009. Start a [development backend](../../docs/docs/developer-guide/overview.md#running-the-full-stack) first.
+From `apps/client` use Node 22 and Yarn Classic. Quasar listens on port 9000. It forwards API requests to port 8000 and the Coordinator WebSocket to port 8009. Start a [development backend](../../docs/docs/developer-guide/overview.md#running-the-full-stack) first.
 
 ```bash
 yarn install --frozen-lockfile

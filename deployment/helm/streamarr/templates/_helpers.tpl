@@ -113,13 +113,13 @@ reference the user's existing secret (e.g. CloudNativePG's `<cluster>-app`).
 {{- printf "%s-backend" (include "streamarr.fullname" .) -}}
 {{- end -}}
 
-{{- define "streamarr.lightraysHost" -}}
-{{- printf "%s-lightrays" (include "streamarr.fullname" .) -}}
+{{- define "streamarr.coordinatorHost" -}}
+{{- printf "%s-coordinator" (include "streamarr.fullname" .) -}}
 {{- end -}}
 
 {{/* Preserve the original game permissions on upgrades. */}}
 {{- define "streamarr.games" -}}
-{{- if or .Values.lightrays.gaming .Values.lightrays.enabled -}}true{{- end -}}
+{{- if or .Values.coordinator.gaming .Values.coordinator.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{- define "streamarr.secretName" -}}
@@ -182,11 +182,11 @@ Pulls passwords from the Secret produced by secrets.yaml.
     secretKeyRef:
       name: {{ include "streamarr.secretName" . }}
       key: secret-key
-- name: LIGHTRAYS_JWT_SECRET
+- name: COORDINATOR_JWT_SECRET
   valueFrom:
     secretKeyRef:
       name: {{ include "streamarr.secretName" . }}
-      key: lightrays-jwt-secret
+      key: coordinator-jwt-secret
 - name: DOWNLOADER_WEBHOOK_SECRET
   valueFrom:
     secretKeyRef:
@@ -200,14 +200,14 @@ Pulls passwords from the Secret produced by secrets.yaml.
   value: {{ include "streamarr.elasticsearchHost" . | quote }}
 - name: ELASTICSEARCH_PORT
   value: {{ .Values.elasticsearch.service.port | quote }}
-- name: LIGHTRAYS_URL
-  value: "http://{{ include "streamarr.lightraysHost" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:{{ .Values.lightrays.service.apiPort }}"
+- name: COORDINATOR_URL
+  value: "http://{{ include "streamarr.coordinatorHost" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:{{ .Values.coordinator.service.apiPort }}"
 - name: STREAMARR_RETRO_IMAGE
-  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.lightrays.retroImage) | quote }}
-- name: LIGHTRAYS_PUBLIC_URL
-  value: {{ .Values.lightrays.publicUrl | quote }}
-- name: LIGHTRAYS_DEFAULT_RUNTIME_PROFILE
-  value: {{ .Values.lightrays.defaultRuntimeProfile | quote }}
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.retroImage) | quote }}
+- name: COORDINATOR_PUBLIC_URL
+  value: {{ .Values.coordinator.publicUrl | quote }}
+- name: COORDINATOR_DEFAULT_RUNTIME_PROFILE
+  value: {{ .Values.coordinator.defaultRuntimeProfile | quote }}
 {{- end -}}
 
 {{- define "streamarr.databaseUrlAsync" -}}

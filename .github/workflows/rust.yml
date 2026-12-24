@@ -1,30 +1,30 @@
 name: Rust CI
 
-# Lightrays, the shared downloader library and both downloaders each have a
+# Coordinator, the shared downloader library and both downloaders each have a
 # Cargo.toml and a committed Cargo.lock. Test them independently in the matrix.
 #
 # System dependencies were derived from each crate's own build recipe and the
 # `*-sys` crates in its Cargo.lock:
 #
-#   lightrays   gstreamer-{,app,sdp,video,webrtc}-sys, glib/gobject/gio-sys
+#   coordinator   gstreamer-{,app,sdp,video,webrtc}-sys, glib/gobject/gio-sys
 #               -> distro headers and runtime plugins for CPU-only tests.
 #                  The image build verifies the pinned Wayland and Vulkan plugins.
 #   torrent     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
 #   usenet      aws-lc-sys, libsqlite3-sys (bundled)  -> cc/cmake, preinstalled
 #
-# Lightrays gates formatting and lints. The downloader crates still report
+# Coordinator gates formatting and lints. The downloader crates still report
 # their existing warnings while cargo test remains required for every crate.
 
 on:
   push:
     branches: [main]
     paths:
-      - "services/lightrays/**"
+      - "services/coordinator/**"
       - "services/downloaders/**"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
-      - "services/lightrays/**"
+      - "services/coordinator/**"
       - "services/downloaders/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
@@ -45,8 +45,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: lightrays
-            path: services/lightrays
+          - name: coordinator
+            path: services/coordinator
             apt: >-
               pkg-config
               libssl-dev
@@ -87,10 +87,10 @@ jobs:
           # Clippy applies the warning policy separately from the tests.
           rustflags: ""
       - name: cargo fmt
-        continue-on-error: ${{ matrix.name != 'lightrays' }}
+        continue-on-error: ${{ matrix.name != 'coordinator' }}
         run: cargo fmt --all --check
       - name: cargo clippy
-        continue-on-error: ${{ matrix.name != 'lightrays' }}
+        continue-on-error: ${{ matrix.name != 'coordinator' }}
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: cargo test
         # `cargo test` compiles the lib, the bin and the test targets, so this

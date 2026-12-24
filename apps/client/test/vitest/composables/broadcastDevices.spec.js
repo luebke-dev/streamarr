@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { useBroadcastDevices } from 'src/composables/useBroadcastDevices'
-import { twitchCommand } from 'src/services/lightraysService'
+import { twitchCommand } from 'src/services/coordinatorService'
 
-vi.mock('src/services/lightraysService', () => ({ twitchCommand: vi.fn() }))
+vi.mock('src/services/coordinatorService', () => ({ twitchCommand: vi.fn() }))
 
 let wrapper
 afterEach(() => {

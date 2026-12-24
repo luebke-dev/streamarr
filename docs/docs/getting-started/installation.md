@@ -22,10 +22,10 @@ Choose your storage, GPUs and web access. Review the plan before confirming. Ope
 ## Before you confirm
 
 - To preview the prompts, download the file and run `bash streamarr.sh --dry-run` without sudo. You can [review the source](https://github.com/luebke-dev/streamarr/tree/main/deployment) first. The script embeds the preview's digest-pinned Compose files.
-- If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only the networkless [launch service](../administration/lightrays.md#docker-permissions) gets the Docker socket.
+- If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only the networkless [launch service](../administration/coordinator.md#docker-permissions) gets the Docker socket.
 - Choose empty folders for the installation and private state. Defaults are `/opt/streamarr` for the program and `/var/lib/streamarr` for settings and data. Most settings live in PostgreSQL. [Storage advice](hardware.md#storage) covers database, cache, game saves, downloads and backups.
 - Pick a media root or one folder per library. Existing folders default to read-only. The server sees `/library/movies`, `/library/shows`, `/library/music`, `/library/books` and `/library/games` regardless of the host paths. Make sure UID 1001 can read the files, including on mounted shares. For imports, grant write access as well. On SELinux systems, make sure your existing media and certificate mounts are readable by the containers. The installer leaves their labels alone.
-- CPU playback is the default. After you confirm, the installer [tests each selected GPU](hardware.md#check-gpu-drivers) in an isolated Lightrays container. A dry run only inspects the host. Enable [game containers](#game-containers) only on a trusted host.
+- CPU playback is the default. After you confirm, the installer [tests each selected GPU](hardware.md#check-gpu-drivers) in an isolated Coordinator container. A dry run only inspects the host. Enable [game containers](#game-containers) only on a trusted host.
 - On systemd hosts the script enables `streamarr.service` at boot. It leaves existing projects in place. Keep your `.env` and generated overrides with the base file.
 
 ## Access and ports
@@ -37,23 +37,23 @@ Choose your storage, GPUs and web access. Review the plan before confirming. Ope
 | Caddy with Let's Encrypt | Public TCP 80 and 443 | Point public DNS at your server. Forward both ports through your router if necessary. Keep 80 reachable for [HTTP-01 validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge) and renewal. |
 | Caddy with your certificate | TCP 443 from your clients | Supply readable absolute paths to a matching PEM chain and unencrypted private key. Use a certificate trusted by your devices. Renew it yourself and recreate the gateway after replacing the files. |
 
-If you change port 3000, use your chosen port throughout. The two Caddy options use the included gateway and publish the selected ports on all interfaces. Check your firewall and [Docker's port publishing rules](https://docs.docker.com/engine/network/port-publishing/) before confirming. The script leaves router and firewall configuration to you. Keep PostgreSQL, Redis and the Lightrays API private.
+If you change port 3000, use your chosen port throughout. The two Caddy options use the included gateway and publish the selected ports on all interfaces. Check your firewall and [Docker's port publishing rules](https://docs.docker.com/engine/network/port-publishing/) before confirming. The script leaves router and firewall configuration to you. Keep PostgreSQL, Redis and the Coordinator API private.
 
 Allow outbound DNS and HTTPS for image downloads and certificate requests. The optional [Streamarr Link tunnel](../administration/link.md) works without a public web port on your router.
 
 ### UDP ports for gaming
 
-The web interface, movies, music and books need no extra inbound UDP port. Game streaming uses WebRTC. The HTTPS connection starts the session, while the player and Lightrays negotiate a separate path for the game stream.
+The web interface, movies, music and books need no extra inbound UDP port. Game streaming uses WebRTC. The HTTPS connection starts the session, while the player and Coordinator negotiate a separate path for the game stream.
 
 | Connection | Where traffic must be allowed |
 | --- | --- |
-| Direct game on the LAN, guided setup or `gaming.yaml` | Lightrays uses the [host network](https://docs.docker.com/engine/network/drivers/host/) and picks UDP ports dynamically. Allow direct traffic between trusted game clients and the gaming host. No Docker port mapping or Internet forwarding is needed for LAN play. |
-| Direct game, custom Docker bridge with `LIGHTRAYS_LAN_IP` | Allow **UDP 48100–48115** from trusted client networks to the gaming host and publish the same 16 ports one-to-one. [Configure the range and LAN address](../developer-guide/lightrays-streaming.md#connectivity-and-reconnects) on each gaming host. |
+| Direct game on the LAN, guided setup or `gaming.yaml` | Coordinator uses the [host network](https://docs.docker.com/engine/network/drivers/host/) and picks UDP ports dynamically. Allow direct traffic between trusted game clients and the gaming host. No Docker port mapping or Internet forwarding is needed for LAN play. |
+| Direct game, custom Docker bridge with `COORDINATOR_LAN_IP` | Allow **UDP 48100–48115** from trusted client networks to the gaming host and publish the same 16 ports one-to-one. [Configure the range and LAN address](../developer-guide/coordinator-streaming.md#connectivity-and-reconnects) on each gaming host. |
 | STUN discovery | The default STUN destination uses outbound **UDP 19302**. If you changed the server, use its configured port. |
-| [Link game relay](../administration/link.md#relay-for-games) | The player and Lightrays must be able to reach the relay. You do not need to publish a TURN listener at home. |
+| [Link game relay](../administration/link.md#relay-for-games) | The player and Coordinator must be able to reach the relay. You do not need to publish a TURN listener at home. |
 | [Your own TURN server](#your-own-turn-server) | Open the configured listener and relay range on the **TURN host**. For coturn the usual listener is **3478** over UDP or TCP. |
 
-Keep the Lightrays management API (TCP 8009) and RetroArch controller ports (UDP starting at 55400) private. Clients reach them through Streamarr. If a restrictive firewall prevents direct play, [test the selected WebRTC connection](../administration/game-streaming.md#check-the-game-connection) or use a relay.
+Keep the Coordinator management API (TCP 8009) and RetroArch controller ports (UDP starting at 55400) private. Clients reach them through Streamarr. If a restrictive firewall prevents direct play, [test the selected WebRTC connection](../administration/game-streaming.md#check-the-game-connection) or use a relay.
 
 ## Docker Compose
 
@@ -116,13 +116,13 @@ Manual Compose defaults are listed below. The guided tool writes your selections
 
 ### Included services
 
-Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
+Coordinator, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
 
 !!! warning "Trusted runner required"
-    Compose starts `lightrays` and `lightrays-runtime` from the same image. Only `lightrays-runtime` controls the Docker daemon. Treat it as a host administrator. Keep the Lightrays API private and use reviewed images.
+    Compose starts `coordinator` and `coordinator-runtime` from the same image. Only `coordinator-runtime` controls the Docker daemon. Treat it as a host administrator. Keep the Coordinator API private and use reviewed images.
 
-- **Playback**. One [Lightrays host](../administration/lightrays.md) handles file delivery, media analysis and FFmpeg. It works on the CPU by default. Give Docker access to the GPUs you want to use. Check the detected codecs and choose a GPU for each task in **Administration → Lightrays**.
-- **Games**. Open **Administration → Lightrays** to set a server name, session limits, STUN and TURN. Follow [Game containers](#game-containers) before launching containerized games.
+- **Playback**. One [Coordinator host](../administration/coordinator.md) handles file delivery, media analysis and FFmpeg. It works on the CPU by default. Give Docker access to the GPUs you want to use. Check the detected codecs and choose a GPU for each task in **Administration → Coordinator**.
+- **Games**. Open **Administration → Coordinator** to set a server name, session limits, STUN and TURN. Follow [Game containers](#game-containers) before launching containerized games.
 - **Downloads**. Open **Administration → Downloaders** or **Extensions** in setup to select a [built-in service](../administration/downloaders.md). Enter the NNTP credentials there. Supply your own indexers and media.
 - **Link**. Pair the server when you want to use the remote services.
 
@@ -134,12 +134,12 @@ PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILE
 
 If you enabled gaming in the guided tool, the override is already active. The following steps cover manual installations.
 
-The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking for `lightrays` and shares the session directories with `lightrays-runtime`. The latter stays offline. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
+The Coordinator management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking for `coordinator` and shares the session directories with `coordinator-runtime`. The latter stays offline. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
 
 1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
 2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.
-3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use your actual base filename and retain existing overrides. For hardware rendering, [grant GPU access](../administration/lightrays.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
-4. Run `docker compose config -q`, then `docker compose up -d --wait`. Open **Administration → Lightrays** to check the host. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
+3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use your actual base filename and retain existing overrides. For hardware rendering, [grant GPU access](../administration/coordinator.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
+4. Run `docker compose config -q`, then `docker compose up -d --wait`. Open **Administration → Coordinator** to check the host. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
 
 ### Streamarr Link
 
@@ -151,9 +151,9 @@ Run `bash streamarr.sh fetch-link /path/to/snapshot` and enter the recovery key 
 
 ### Your own TURN server
 
-Lightrays can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
+Coordinator can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
 
-1. In **Administration → Lightrays**, select your host and open **Host settings → Network**.
+1. In **Administration → Coordinator**, select your host and open **Host settings → Network**.
 2. Enable **Use my own TURN server** and enter its endpoint, for example `turn:relay.example.org:3478`. Use a dedicated TURN username and password. WebRTC clients receive these credentials. Never enter an administrator password or a TURN signing secret.
 3. Save and connect from a second network. A reachable private relay takes priority. If you have enabled the Link relay it can supply short-lived credentials. For direct connections only, leave both relays off.
 
@@ -161,12 +161,12 @@ Keep the password field empty to retain the saved password for the same endpoint
 
 **Network** also controls STUN. Use **Sessions and disconnections** for session limits, grace periods, idle timeout and WebSocket ticket lifetime. Use **Game launch defaults** for the default game image and compositor. New connections pick up saved ICE settings and new launches use the updated image and compositor. The operator controls the set of permitted registries and host mounts.
 
-Lightrays stores the configuration in `runner-settings.json` in its persistent state directory. Treat this file as a secret. Keep this directory in your deployment backup. Link database backups exclude it.
+Coordinator stores the configuration in `runner-settings.json` in its persistent state directory. Treat this file as a secret. Keep this directory in your deployment backup. Link database backups exclude it.
 
 !!! note "Upgrading from environment settings"
-    Update the API and Lightrays with the previous Compose configuration first. Review the inherited values in Lightrays and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
+    Update the API and Coordinator with the previous Compose configuration first. Review the inherited values in Coordinator and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
 
-Both Lightrays and the player must be able to reach the listener and the advertised relay address. For [coturn](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf), check the following settings on the **TURN server**.
+Both Coordinator and the player must be able to reach the listener and the advertised relay address. For [coturn](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf), check the following settings on the **TURN server**.
 
 - Allow the listener transports you enabled, typically UDP or TCP 3478, or TCP 5349 for TURN over TLS.
 - Allow the UDP allocation range between `min-port` and `max-port`. The coturn defaults are 49152–65535. If you configured a smaller range, use that exact range. Keep it separate from direct game ports on the same host.
@@ -174,9 +174,9 @@ Both Lightrays and the player must be able to reach the listener and the adverti
 
 ### Transcoding
 
-Lightrays starts a separate worker for each FFmpeg, FFprobe or audio fingerprint task. Compose uses Docker. Helm uses Kubernetes Jobs. If that runtime is unavailable, the task fails. Direct play serves the original file without starting FFmpeg.
+Coordinator starts a separate worker for each FFmpeg, FFprobe or audio fingerprint task. Compose uses Docker. Helm uses Kubernetes Jobs. If that runtime is unavailable, the task fails. Direct play serves the original file without starting FFmpeg.
 
-The first start may take longer while the runtime downloads the worker image and verifies the encoders. Check the [GPU configuration](../administration/lightrays.md#give-docker-access-to-a-gpu) and choose codecs and playback limits in [Administration → Lightrays → Transcoding defaults](../administration/transcoding.md#transcoding-defaults).
+The first start may take longer while the runtime downloads the worker image and verifies the encoders. Check the [GPU configuration](../administration/coordinator.md#give-docker-access-to-a-gpu) and choose codecs and playback limits in [Administration → Coordinator → Transcoding defaults](../administration/transcoding.md#transcoding-defaults).
 
 ## Updates and recovery
 

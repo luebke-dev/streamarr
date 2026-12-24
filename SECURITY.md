@@ -14,7 +14,7 @@ guarantee backports. You don't need to upgrade a running server to file a report
 
 ## What to include
 
-- The affected component, such as the server, a client, Lightrays, a downloader,
+- The affected component, such as the server, a client, Coordinator, a downloader,
   the installer or Streamarr Link.
 - The version, commit or image digest, plus the platform and installation method.
   If a client and server are involved, include both versions.

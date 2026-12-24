@@ -295,7 +295,7 @@ def _runner_storage(rows, storage):
     Paths never cross the boundary. A shared install is listed once with all
     of its game IDs. A null size means the folder is already in the library.
     """
-    state = Path(os.environ.get("LIGHTRAYS_STATE_DIR", "/state/lightrays"))
+    state = Path(os.environ.get("COORDINATOR_STATE_DIR", "/state/coordinator"))
     file = state / "game-installations.json"
     try:
         info = file.lstat()
@@ -486,15 +486,15 @@ async def run_inspection(db, verify=False, *, scheduled=False):
 
 
 async def inspect_library(db, verify=False, *, budget=75):
-    lr = MediaItem.extra_data["lightrays"]
+    game_config = MediaItem.extra_data["coordinator"]
     rows = (
         await db.execute(
             select(
                 MediaItem.guid,
                 MediaItem.title,
                 MediaItem.availability_status.label("status"),
-                lr["profile"].as_string().label("profile"),
-                lr["app_ref"].as_string().label("app_ref"),
+                game_config["profile"].as_string().label("profile"),
+                game_config["app_ref"].as_string().label("app_ref"),
                 MediaFile.file_path,
                 MediaFile.filesystem_device.label("device"),
             )

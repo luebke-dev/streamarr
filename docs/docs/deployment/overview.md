@@ -15,7 +15,7 @@ The [guided setup on Linux](../getting-started/installation.md) configures Docke
 
 The production Compose frontend publishes `127.0.0.1:3000` and proxies API and WebSocket traffic. The backend, PostgreSQL, Redis, worker and scheduler stay on the internal network. Set `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. For a remote reverse proxy, forward WebSocket upgrades as well as HTTP requests.
 
-[Included services](../getting-started/installation.md#included-services) run on the private Compose network. Lightrays, the Link gateway, Usenet and Torrent start by default. Only the local [launch service](../administration/lightrays.md#docker-permissions) has Docker access. The [gaming override](../getting-started/installation.md#game-containers) gives the streaming service host networking. Review the [runner's network requirements](../administration/game-streaming.md) before launching games.
+[Included services](../getting-started/installation.md#included-services) run on the private Compose network. Coordinator, the Link gateway, Usenet and Torrent start by default. Only the local [launch service](../administration/coordinator.md#docker-permissions) has Docker access. The [gaming override](../getting-started/installation.md#game-containers) gives the streaming service host networking. Review the [runner's network requirements](../administration/game-streaming.md) before launching games.
 
 Upgrading an older stack? Remove `monitoring` from the profile list. Compose no longer manages coturn, Prometheus or Grafana. Confirm external relay connectivity and preserve monitoring data before retiring any older services.
 

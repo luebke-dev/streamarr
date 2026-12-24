@@ -103,7 +103,7 @@ internal class GameDisplay {
     }
 }
 
-/** Receive-only Lightrays peer. WebSocket, session ownership and controls stay in Vue. */
+/** Receive-only Coordinator peer. WebSocket, session ownership and controls stay in Vue. */
 internal class GamePeer(
     val id: String,
     private val web: WebView,

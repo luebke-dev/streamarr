@@ -1043,7 +1043,7 @@ class TestTranscodingSessionRedis:
         }
         session = TranscodingSession.from_redis_dict(data)
         assert session.session_id == "test-min"
-        assert session.runtime_type == "lightrays"  # Default
+        assert session.runtime_type == "coordinator"  # Default
         assert session.video_codec == "h264"  # Default
         assert session.audio_bitrate == "128k"  # Default
         assert session.is_active is True  # Default

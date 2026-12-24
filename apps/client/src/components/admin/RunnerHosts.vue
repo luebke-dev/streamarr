@@ -437,7 +437,7 @@ function status(row) {
   return row.roles.length ? 'online' : 'drain'
 }
 function label(row) {
-  return row.name || row.capabilities?.hostname || (row.builtin ? 'Lightrays' : row.url)
+  return row.name || row.capabilities?.hostname || (row.builtin ? 'Coordinator' : row.url)
 }
 // Factory hostnames are often identical on freshly installed machines.
 const duplicateNames = computed(() => {

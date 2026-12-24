@@ -1,5 +1,5 @@
 import { computed, ref, watch, onScopeDispose } from 'vue'
-import { gameGpuPercent } from 'src/services/lightraysService'
+import { gameGpuPercent } from 'src/services/coordinatorService'
 import { createGameWarning, gameNotices } from 'src/utils/gamePreferences'
 
 export function useGameWarnings({

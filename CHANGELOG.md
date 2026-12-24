@@ -9,6 +9,11 @@ the matching Compose file, installation tools and signed clients.
 
 ### Upgrade notes
 
+- Lightrays is now **Streamarr Coordinator**. Update the server, clients,
+  runner hosts and custom proxy routes together. Older clients cannot open
+  game sessions through the new API. The migration keeps game launch settings,
+  host assignments and existing keys. Follow the [runner upgrade steps](docs/docs/administration/updates.md#upgrading-the-docker-runner)
+  before replacing any files.
 - Update [Compose and runner overrides](docs/docs/administration/updates.md#upgrading-the-docker-runner)
   together. The streaming API no longer mounts the Docker socket. A networkless
   service in the same image starts games and media jobs. Each game now has
@@ -92,7 +97,7 @@ the matching Compose file, installation tools and signed clients.
 - Lightrays handles file delivery, analysis and FFmpeg. The Python API and
   worker no longer need the Docker socket or Kubernetes Job permissions.
   Drain active conversions, update the proxy and runner with the server and
-  check [task assignments](docs/docs/administration/lightrays.md) after upgrading.
+  check [task assignments](docs/docs/administration/coordinator.md) after upgrading.
   Hosts can share storage and select different GPUs for gaming and transcoding.
 - Manage the Usenet provider and limits under **Administration → Downloaders**.
   The same form is available during setup. **Administration → Lightrays** controls the

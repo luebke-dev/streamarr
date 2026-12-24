@@ -1,0 +1,11 @@
+# Unauthenticated. Use only on an isolated development machine.
+services:
+  coordinator:
+    environment:
+      COORDINATOR_API_BIND_ADDR: "127.0.0.1"
+      COORDINATOR_STREAMING_BIND_ADDR: "127.0.0.1"
+      COORDINATOR_AUTH_DISABLED: "true"
+      COORDINATOR_JWT_SECRET: ""
+      COORDINATOR_CORS_ORIGINS: "*"
+      RUST_LOG: "info,coordinator::runtime::docker=debug,coordinator::server=debug"
+      COORDINATOR_DUMP_CONTAINER_LOGS: "true"

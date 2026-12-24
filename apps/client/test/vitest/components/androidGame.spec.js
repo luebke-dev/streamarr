@@ -43,7 +43,7 @@ vi.mock('src/services/nativePlayerCapacitor', () => ({
   androidMediaVolume: () => null,
   createCapacitorAdapter: () => ({ platform: 'android' }),
 }))
-vi.mock('src/services/lightraysService', () => ({
+vi.mock('src/services/coordinatorService', () => ({
   twitchAccount: vi.fn(async () => ({ configured: false })),
   twitchChannel: vi.fn(),
   twitchCommand: vi.fn(),
@@ -60,8 +60,8 @@ vi.mock('src/services/gameSessions', () => ({
   publishGameContext: async () => 3599,
 }))
 let onDetached, onPadMenu, connected, live, phase, sampleStats, quality
-vi.mock('src/composables/useLightraysStreaming', () => ({
-  useLightraysStreaming: (options) => {
+vi.mock('src/composables/useCoordinatorStreaming', () => ({
+  useCoordinatorStreaming: (options) => {
     quality = options.quality
     onDetached = options.onDetached
     onPadMenu = options.onPadMenu
@@ -681,7 +681,7 @@ it('shows estimated play time by the phone and forces saving independently of th
 })
 
 it('shows Twitch viewers including zero only in the main status area while live', async () => {
-  const { twitchAccount, twitchChannel, twitchCommand } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel, twitchCommand } = await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
   twitchCommand.mockResolvedValueOnce('live').mockResolvedValueOnce('off')
   twitchChannel.mockResolvedValueOnce({ viewers: 0 }).mockResolvedValueOnce({ viewers: 12 })
@@ -712,7 +712,7 @@ it('shows Twitch viewers including zero only in the main status area while live'
 })
 
 it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover', 'launcher', 'missing'])('handles Twitch launch prompt %s', async (choice) => {
-  const { twitchAccount, twitchCommand } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchCommand } = await import('src/services/coordinatorService')
   const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
   account.user = { guid: 'tester' }
   const auto = ['yes', 'attached', 'live', 'takeover', 'launcher', 'missing'].includes(choice)
@@ -759,7 +759,7 @@ it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover', 
 })
 
 it('saves Twitch chat and launch mode independently for the current player', async () => {
-  const { twitchAccount } = await import('src/services/lightraysService')
+  const { twitchAccount } = await import('src/services/coordinatorService')
   const { twitchOptions } = await import('src/utils/gamePreferences')
   const { default: TwitchSettings } = await import('src/components/user-settings/TwitchSettings.vue')
   account.user = { guid: 'tester' }
@@ -783,7 +783,7 @@ it('saves Twitch chat and launch mode independently for the current player', asy
 })
 
 it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])('handles active Twitch on parking: %s', async mode => {
-  const { twitchAccount, twitchCommand } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchCommand } = await import('src/services/coordinatorService')
   const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
   account.user = { guid: 'tester' }
   saveTwitchOptions('tester', { leaveMode: mode, gameMinutes: 12, twitchMinutes: 45 })

@@ -87,7 +87,7 @@ async def _save(db, rows):
 async def get_computing_status(current_user: CurrentSuperuser, db: DatabaseSession):
     """Report the actual execution provider, not the environment of the API."""
     return ComputingStatus(
-        provider="lightrays", detected=bool(await runners.candidates("video", db))
+        provider="coordinator", detected=bool(await runners.candidates("video", db))
     )
 
 
@@ -122,7 +122,7 @@ async def register_host(
     caps = await runners.host(row).sample(fresh=True)
     if caps is None:
         raise HTTPException(
-            422, "Could not verify Lightrays. Check the URL, version and signing key."
+            422, "Could not verify Coordinator. Check the URL, version and signing key."
         )
     rows = await _for_update(db)
     if len(rows) >= 16:

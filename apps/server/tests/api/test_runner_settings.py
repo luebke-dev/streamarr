@@ -1,11 +1,11 @@
-"""Admin boundary and request contract for the live Lightrays configuration."""
+"""Admin boundary and request contract for the live Coordinator configuration."""
 
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
-from streamarr.modules.gaming.services import lightrays
+from streamarr.modules.gaming.services import coordinator
 
 PAYLOAD = {
     "revision": 0,
@@ -110,20 +110,20 @@ async def test_runner_errors_never_leak_credentials(
 
 
 async def test_only_signed_runner_requests_and_distinct_scopes(monkeypatch):
-    monkeypatch.setattr(lightrays, "LIGHTRAYS_JWT_SECRET", "")
+    monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", "")
     with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as send:
         with pytest.raises(RuntimeError):
-            await lightrays.save_runner_settings("admin", PAYLOAD)
+            await coordinator.save_runner_settings("admin", PAYLOAD)
         send.assert_not_awaited()
-        monkeypatch.setattr(lightrays, "LIGHTRAYS_JWT_SECRET", "test")
+        monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", "test")
         send.return_value = httpx.Response(
             200, request=httpx.Request("GET", "https://runner.example.org"), json={}
         )
-        with patch.object(lightrays.runners.Host, "headers", return_value={}) as auth:
-            await lightrays.runner_inventory("admin")
-            auth.assert_called_once_with("admin", scope="lightrays:inventory")
-            await lightrays.save_runner_settings("admin", PAYLOAD)
-            auth.assert_called_with("admin", scope="lightrays:configure")
+        with patch.object(coordinator.runners.Host, "headers", return_value={}) as auth:
+            await coordinator.runner_inventory("admin")
+            auth.assert_called_once_with("admin", scope="coordinator:inventory")
+            await coordinator.save_runner_settings("admin", PAYLOAD)
+            auth.assert_called_with("admin", scope="coordinator:configure")
             assert send.await_args.args[0] == "PUT"
             assert send.await_args.args[1].endswith("/api/runner-settings")
             assert send.await_args.kwargs["json"] == PAYLOAD

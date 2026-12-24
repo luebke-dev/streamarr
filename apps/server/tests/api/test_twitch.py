@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from streamarr.modules.broadcast.routes import twitch
 from streamarr.modules.users.models.user import TwitchCredential
 
-URL = "/api/lightrays/twitch"
+URL = "/api/coordinator/twitch"
 KEY = "live_12345678_exampleOnly"
 SID = "abcde0123456789f"
 
@@ -24,7 +24,7 @@ async def test_key_is_private(client, test_user, user_headers, db_session):
     assert KEY.encode() not in row.sealed and twitch._open(row) == KEY
     with pytest.raises(HTTPException):
         twitch._open(TwitchCredential(user_id=uuid4(), sealed=row.sealed))
-    with patch.object(twitch.lr, "owned_sessions", AsyncMock(return_value=([], None))):
+    with patch.object(twitch.coordinator, "owned_sessions", AsyncMock(return_value=([], None))):
         assert (await client.delete(URL, headers=user_headers)).json() == {
             "configured": False
         }
@@ -34,7 +34,7 @@ async def test_only_owner_can_start(client, test_user, user_headers):
     endpoint = f"{URL}/{SID}/start"
     with (
         patch.object(
-            twitch.lr,
+            twitch.coordinator,
             "get_session_record",
             AsyncMock(return_value={"user_id": str(uuid4())}),
         ),
@@ -44,7 +44,7 @@ async def test_only_owner_can_start(client, test_user, user_headers):
         ctrl.assert_not_called()
     with (
         patch.object(
-            twitch.lr,
+            twitch.coordinator,
             "get_session_record",
             AsyncMock(return_value={"user_id": str(test_user.guid)}),
         ),
@@ -241,7 +241,7 @@ async def test_studio_routes_only_owner_without_platform_key(
     assert account["relay"] and account["configured"] and not account["linked"]
     with (
         patch.object(
-            twitch.lr,
+            twitch.coordinator,
             "get_session_record",
             AsyncMock(return_value={"user_id": str(uid)}),
         ),

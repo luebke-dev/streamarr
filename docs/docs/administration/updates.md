@@ -21,7 +21,7 @@ For direct commands, run `sudo bash streamarr.sh COMMAND` from the installation 
 | Command | Effect |
 | --- | --- |
 | `status` | Show all Compose services, including completed setup jobs. |
-| `check-gpu` | [Test GPU drivers](../getting-started/hardware.md#check-gpu-drivers) in the installed Lightrays image. Choose which cards to test. Existing permissions stay unchanged. |
+| `check-gpu` | [Test GPU drivers](../getting-started/hardware.md#check-gpu-drivers) in the installed Coordinator image. Choose which cards to test. Existing permissions stay unchanged. |
 | `start`, `stop`, `restart` | Apply the current configuration, stop services or restart them. Stopping interrupts active sessions. |
 | `backup` | Write a private snapshot under `snapshots/` in this project. |
 | `update` | Back up first, then pull the configured images and start with readiness checks. A failed backup cancels the update. |
@@ -49,9 +49,13 @@ Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you ke
 
 ### Upgrading the Docker runner
 
-Finish active games and conversions first. Replace the base Compose file, `gaming.yaml` if enabled and any additional runner files together. Keep the same data and game directories. The two Lightrays services use one matching image. Remove Docker socket mounts from custom `lightrays` overrides. Only `lightrays-runtime` should have one.
+Lightrays is now **Streamarr Coordinator**. Schedule a single maintenance window for the server, all runner hosts and apps. Old clients cannot start games with the new API.
 
-Check [device grants and mounts](lightrays.md#docker-permissions) on both services. The installer writes matching grants on new installations. Existing overrides need the same changes when you upgrade manually. Check `docker compose ps` and test one conversion and a game before reopening access.
+1. Finish active games and conversions. Back up the database, settings, signing keys and game directories. Stop the old project with `docker compose down` using its original files. Keep the volumes.
+2. Replace the base Compose file, installer, `gaming.yaml` if enabled and additional runner files together. Both `coordinator` and `coordinator-runtime` use the same `streamarr-coordinator` image. Only the runtime needs the Docker socket. Check [device grants and mounts](coordinator.md#docker-permissions) on both services.
+3. Update custom overrides from `LIGHTRAYS_*` to `COORDINATOR_*`. Keep each host's URL, token and data directory. In custom proxies update the route prefixes to `/api/coordinator` and `/api/coordinator-ws/`. Refresh any tokens issued specifically for runner access.
+4. On first startup, Compose reuses the saved signing key and moves the default `lightrays/state` directory to `coordinator/state`. If both paths contain data, stop and check the mounts before continuing. For custom paths keep the existing host storage and use the new container paths. Standalone hosts keep `runner-state` and `runner.key`.
+5. Start the new stack. Check `docker compose ps -a` for successful `init` and `migrate` jobs. The database migration preserves game profiles, GPU assignments and encrypted host credentials. Install matching client builds and test one conversion and a game before reopening access.
 
 ### Upgrading from Beta 2
 
@@ -59,8 +63,8 @@ Check [device grants and mounts](lightrays.md#docker-permissions) on both servic
 2. Check for duplicate file records using the read-only query below. Resolve any conflicts before updating. A single video shared by two different episodes is valid.
 3. Finish active playback and imports. If the optional Spotify downloader is running, stop `spotdl` with the old Compose file. Existing music stays in your library.
 4. [Verify the release files](../getting-started/installation.md#verify-a-release). Replace the Compose file and management script together. Update any additional runners. Remove the Beta 2 `IMAGE_TAG` override and the `spotify`, `gaming`, `link`, `usenet` and `torrent` profile names. Keep any unrelated profiles.
-5. Review the Docker socket grant on the trusted Lightrays host. Move GPU access to [the two Lightrays services](lightrays.md#give-docker-access-to-a-gpu) and use the matching `gaming.yaml` for Docker games. Check any custom library, cache, download and provider mounts with `docker compose config -q`.
-6. Start the new stack together. Verify `init` and `migrate` exited successfully with `docker compose ps -a`. Check sign-in, a local title, **Administration → Downloaders** and the tasks assigned to each Lightrays host. Use HTTPS for native clients and install the new desktop package once by hand.
+5. Review the Docker socket grant on the trusted Coordinator host. Move GPU access to [the two Coordinator services](coordinator.md#give-docker-access-to-a-gpu) and use the matching `gaming.yaml` for Docker games. Check any custom library, cache, download and provider mounts with `docker compose config -q`.
+6. Start the new stack together. Verify `init` and `migrate` exited successfully with `docker compose ps -a`. Check sign-in, a local title, **Administration → Downloaders** and the tasks assigned to each Coordinator host. Use HTTPS for native clients and install the new desktop package once by hand.
 
 The new unique index checks the library, item and file path together. From the existing Compose directory, run the following check while the database is running.
 

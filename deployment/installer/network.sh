@@ -92,7 +92,7 @@ connection_info() {
         info "Direct games use dynamic WebRTC UDP ports on this host. Allow trusted LAN clients or use a TURN relay."
         info "Default STUN needs outbound UDP 19302. A custom TURN server needs its own listener and relay range."
         info "See https://streamarr.luebke.dev/getting-started/installation/#udp-ports-for-gaming"
-        info "Do not forward the Lightrays management port (TCP 8009) to the Internet."
+        info "Do not forward the Coordinator management port (TCP 8009) to the Internet."
     fi
 }
 

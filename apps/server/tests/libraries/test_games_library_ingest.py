@@ -181,7 +181,7 @@ class TestIngestPersistsPlatforms:
                 select(MediaItem).where(MediaItem.title == "Super Mario 64")
             )
         ).scalars().first()
-        assert item.extra_data["lightrays"]["profile"] == "retro"
+        assert item.extra_data["coordinator"]["profile"] == "retro"
         assert item.extra_data["platform"] == "n64"
 
 

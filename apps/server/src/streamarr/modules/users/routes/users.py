@@ -480,7 +480,7 @@ def _display_prefs_from(
 async def get_my_gaming_preferences(
     current_user: CurrentUser,
 ) -> UserGamingPreferences:
-    """Get the current user's Lightrays/GOW streaming preferences."""
+    """Get the current user's Coordinator/GOW streaming preferences."""
     return _gaming_prefs_from(current_user)
 
 
@@ -490,9 +490,9 @@ async def update_my_gaming_preferences(
     db: DatabaseSession,
     current_user: CurrentUser,
 ) -> UserGamingPreferences:
-    """Update the current user's Lightrays/GOW streaming preferences.
+    """Update the current user's Coordinator/GOW streaming preferences.
 
-    Applied on the next `/lightrays/launch` call — the keyboard layout is
+    Applied on the next `/coordinator/launch` call — the keyboard layout is
     injected as `XKB_DEFAULT_LAYOUT` into the container env and the mouse
     speed is forwarded to Wolf via the payload.
     """

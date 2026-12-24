@@ -1,6 +1,6 @@
 //! Game-session lifecycle: from a game id to a live stream, and back.
 //!
-//! This is the state machine around a Lightrays session. The wire frames themselves live in
+//! This is the state machine around a Coordinator session. The wire frames themselves live in
 //! [`crate::protocol`]; what is here is the *sequence*, and the rules about what may happen
 //! when.
 //!
@@ -27,8 +27,8 @@
 //!
 //! # A resolved URL, not the raw one
 //!
-//! The server may return a *relative* websocket path (`/api/lightrays-ws/<id>`), which is
-//! fine for a browser and useless for a native client (measured: `lightrays.py:501`,
+//! The server may return a *relative* websocket path (`/api/coordinator-ws/<id>`), which is
+//! fine for a browser and useless for a native client (measured: `coordinator.py:501`,
 //! `_browser_websocket_url`). Resolving it against the profile's server is
 //! [`ResolvedEndpoint::from_launch`], and getting it wrong is invisible until a connection
 //! fails against a host that means nothing — so it is done here, once, with tests, rather
@@ -42,7 +42,7 @@ use crate::protocol::{ServerMessage, MIN_DIMENSION};
 
 /// The launch response's payload, as the server sends it.
 ///
-/// Field names checked against `LaunchResponse` in `apps/server/src/streamarr/modules/gaming/routes/lightrays.py`.
+/// Field names checked against `LaunchResponse` in `apps/server/src/streamarr/modules/gaming/routes/coordinator.py`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchResponse {
     pub session_id: String,
@@ -410,7 +410,7 @@ mod tests {
     fn session() -> GameSession {
         GameSession::from_launch(
             "https://streamarr.example",
-            &launch("/api/lightrays-ws/sess-1"),
+            &launch("/api/coordinator-ws/sess-1"),
         )
         .expect("a relative path must resolve")
     }
@@ -420,17 +420,17 @@ mod tests {
     #[test]
     fn a_relative_websocket_path_is_resolved_against_the_server() {
         // Measured: the server returns a bare path when it has no public URL configured
-        // (`lightrays.py:501`). A browser resolves it against the page's origin; a native
+        // (`coordinator.py:501`). A browser resolves it against the page's origin; a native
         // client that passes it to a websocket library unchanged fails with "relative URL
         // without a base", which is at least loud — worse is a wrong host that connects.
         let resolved = ResolvedEndpoint::from_launch(
             "https://streamarr.example",
-            &launch("/api/lightrays-ws/sess-1"),
+            &launch("/api/coordinator-ws/sess-1"),
         )
         .unwrap();
         assert_eq!(
             resolved.url,
-            "wss://streamarr.example/api/lightrays-ws/sess-1"
+            "wss://streamarr.example/api/coordinator-ws/sess-1"
         );
     }
 
@@ -444,9 +444,9 @@ mod tests {
     #[test]
     fn a_trailing_slash_on_the_base_does_not_double_up() {
         let resolved =
-            ResolvedEndpoint::from_launch("https://host.test/", &launch("/api/lightrays-ws/x"))
+            ResolvedEndpoint::from_launch("https://host.test/", &launch("/api/coordinator-ws/x"))
                 .unwrap();
-        assert_eq!(resolved.url, "wss://host.test/api/lightrays-ws/x");
+        assert_eq!(resolved.url, "wss://host.test/api/coordinator-ws/x");
     }
 
     #[test]
@@ -834,10 +834,10 @@ mod tests {
 
     #[test]
     fn a_launch_response_is_read_from_the_servers_json() {
-        // Field names checked against `LaunchResponse` in lightrays.py.
+        // Field names checked against `LaunchResponse` in coordinator.py.
         let json = r#"{
             "session_id": "abc",
-            "websocket_url": "/api/lightrays-ws/abc",
+            "websocket_url": "/api/coordinator-ws/abc",
             "ws_ticket": "t",
             "ice_servers": [{"urls": "stun:stun.example:3478"}]
         }"#;
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(parsed.ice_servers.len(), 1);
 
         let session = GameSession::from_launch("https://h.test", &parsed).unwrap();
-        assert_eq!(session.endpoint.url, "wss://h.test/api/lightrays-ws/abc");
+        assert_eq!(session.endpoint.url, "wss://h.test/api/coordinator-ws/abc");
     }
 
     #[test]

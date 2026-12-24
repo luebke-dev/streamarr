@@ -143,7 +143,7 @@ async def monitor_active_transcodes() -> dict:
     Monitor active transcoding sessions and recover from FFmpeg crashes.
 
     For each active session:
-    - Check the owning Lightrays host for a running job
+    - Check the owning Coordinator host for a running job
     - If crashed: attempt restart (up to MAX_TRANSCODE_RETRIES)
     - If retries exhausted: mark session as failed and notify user via WebSocket
     """

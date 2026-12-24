@@ -1,4 +1,4 @@
-"""Paths shared by the API, worker and Lightrays containers."""
+"""Paths shared by the API, worker and Coordinator containers."""
 
 import re
 from pathlib import Path

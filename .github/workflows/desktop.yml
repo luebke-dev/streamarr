@@ -14,7 +14,7 @@ name: Desktop app CI
 # What it gates and what it only reports:
 #
 #   cargo test        gate — this is the real contract check, including the golden
-#                     tests that read services/lightrays/src and apps/server/src and fail if a
+#                     tests that read services/coordinator/src and apps/server/src and fail if a
 #                     field name the client sends stops matching the server.
 #   cargo fmt         gate — both crates were formatted before their first commit,
 #                     so unlike the other crates in this repo there is no
@@ -118,7 +118,7 @@ jobs:
             echo "--- clippy --features $feature ---"
             cargo clippy --locked --features "$feature" --all-targets -- -D warnings
           done
-      # The wire-contract tests read ../services/lightrays/src and ../apps/server/src. They skip
+      # The wire-contract tests read ../services/coordinator/src and ../apps/server/src. They skip
       # when those are absent, so this asserts the paths really resolved — otherwise
       # the suite could degrade into no-ops that report success.
       - name: Golden tests reached the server sources

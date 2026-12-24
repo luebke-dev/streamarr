@@ -62,7 +62,7 @@ def media_runner(monkeypatch, tmp_path):
     """Stand in for the separate runner on the test-only temporary volume.
 
     The real transport, ranges, job execution and grants also run against
-    Lightrays in the isolated Compose test.
+    Coordinator in the isolated Compose test.
     """
     import asyncio
     import subprocess

@@ -3,7 +3,7 @@ import { it, expect, vi } from 'vitest'
 import TwitchButton from 'src/components/TwitchButton.vue'
 import { chatLines, normalizeChannel } from 'src/services/twitchChat'
 const command = vi.hoisted(() => vi.fn(async (_, action) => (action === 'start' ? 'live' : 'off')))
-vi.mock('src/services/lightraysService', () => ({
+vi.mock('src/services/coordinatorService', () => ({
   twitchAccount: vi.fn(async () => ({ configured: true })),
   twitchChannel: vi.fn(),
   twitchCommand: command,
@@ -79,7 +79,7 @@ it('bounds chat, isolates channels and removes moderated messages', () => {
 })
 
 it('uses the linked channel and distinguishes a zero viewer live stream from an unconfirmed upload', async () => {
-  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel } = await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'channel' })
   twitchChannel.mockResolvedValue({ title: 'Game title', category: 'Category', viewers: 0 })
   command.mockResolvedValueOnce('live')
@@ -168,7 +168,7 @@ it.each([8, 3, 30])(
 
 it('joins the linked chat once per broadcast and respects manual hiding', async () => {
   const { saveTwitchOptions } = await import('src/utils/gamePreferences')
-  const { twitchAccount } = await import('src/services/lightraysService')
+  const { twitchAccount } = await import('src/services/coordinatorService')
   saveTwitchOptions('auto', { autoChat: true })
   twitchAccount.mockResolvedValueOnce({ configured: true, login: 'example' })
   const dock = document.createElement('div')
@@ -199,7 +199,7 @@ it('joins the linked chat once per broadcast and respects manual hiding', async 
 })
 
 it('uses the Twitch start time after rejoining and clears the duration when stopped', async () => {
-  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel } = await import('src/services/coordinatorService')
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-12-13T14:59:59Z'))
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
@@ -222,7 +222,7 @@ it('uses the Twitch start time after rejoining and clears the duration when stop
 })
 
 it('shows server upload time while Twitch has no channel timing', async () => {
-  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel } = await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
   twitchChannel.mockResolvedValueOnce({ viewers: null, started_at: null })
   command.mockResolvedValueOnce({ status: 'live', elapsed_seconds: 3672 })
@@ -237,7 +237,7 @@ it('shows server upload time while Twitch has no channel timing', async () => {
 })
 
 it('uses ContentCreatorr for the combined private overlay without connecting to Twitch IRC', async () => {
-  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel } = await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, relay: true, login: 'ContentCreatorr' })
   twitchChannel
     .mockResolvedValueOnce({ viewers: 17, viewers_partial: true })
@@ -267,7 +267,7 @@ it('uses ContentCreatorr for the combined private overlay without connecting to 
 })
 
 it('edits the current studio event while keeping titles out of the bar', async () => {
-  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  const { twitchAccount, twitchChannel } = await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, relay: true, login: 'ContentCreatorr' })
   const game_metadata = { title: 'Private draft', category: 'Game', tags: ['Gaming'] }
   twitchChannel.mockResolvedValueOnce({ game_metadata, meters: { master: 0.4 } })

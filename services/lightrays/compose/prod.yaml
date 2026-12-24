@@ -1,7 +1,0 @@
-services:
-  lightrays:
-    environment:
-      LIGHTRAYS_JWT_SECRET: "${LIGHTRAYS_JWT_SECRET:?LIGHTRAYS_JWT_SECRET is required for production}"
-      LIGHTRAYS_CORS_ORIGINS: "${LIGHTRAYS_CORS_ORIGINS:?LIGHTRAYS_CORS_ORIGINS is required for production}"
-      LIGHTRAYS_DUMP_CONTAINER_LOGS: "false"
-      LIGHTRAYS_WS_TICKET_TTL_SECS: "60"

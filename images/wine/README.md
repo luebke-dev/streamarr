@@ -1,6 +1,6 @@
 # streamarr-wine
 
-This image runs a Windows game through Wine, DXVK and gamescope on a Wayland display provided by [Lightrays](../../services/lightrays). It includes Intel Vulkan and OpenGL libraries. See [game profiles](../../docs/docs/administration/game-streaming.md#pc-games-and-launch-profiles) to configure individual launchers.
+This image runs a Windows game through Wine, DXVK and gamescope on a Wayland display provided by [Coordinator](../../services/coordinator). It includes Intel Vulkan and OpenGL libraries. See [game profiles](../../docs/docs/administration/game-streaming.md#pc-games-and-launch-profiles) to configure individual launchers.
 
 Build `ghcr.io/luebke-dev/streamarr-wine:latest` locally on the game host. The tag matches the runner's registry allowlist. The release workflow excludes this image from publication.
 
@@ -13,11 +13,11 @@ base. Only DXVK isn't packaged — it's baked from the upstream release.
 
 ## The streamarr game-container contract
 
-lightrays runs a headless Wayland compositor (`gst-wayland-display`)
+coordinator runs a headless Wayland compositor (`gst-wayland-display`)
 **outside** the container and captures/encodes/streams its output over
 WebRTC. This image is a Wayland **client** of that compositor.
 
-### What lightrays provides (this image only READS these)
+### What coordinator provides (this image only READS these)
 
 | Injected | Value / meaning |
 | --- | --- |
@@ -42,7 +42,7 @@ WebRTC. This image is a Wayland **client** of that compositor.
    ```
    Audio routes to `PULSE_SERVER`; input comes from `/dev/uinput`.
 
-### Launch env (set by lightrays `app_env` / admin profile)
+### Launch env (set by coordinator `app_env` / admin profile)
 
 | Var | Req | Default | Meaning |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ WebRTC. This image is a Wayland **client** of that compositor.
 | `STREAMARR_SKIP_DXVK` | no | `0` | `1` = keep built-in wined3d instead of DXVK |
 | `STREAMARR_INIT_ONLY` | no | `0` | `1` = build prefix + install DXVK, then exit (warmup) |
 
-The game directory itself is **not** baked into the image — lightrays
+The game directory itself is **not** baked into the image — coordinator
 bind-mounts it read-write at launch and points `GAME_EXE` at it.
 
 ## Files

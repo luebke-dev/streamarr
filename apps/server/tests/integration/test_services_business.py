@@ -1,7 +1,7 @@
 """Comprehensive tests for business/config services covering missing lines.
 
 Targets coverage gaps identified in:
-- system_settings.py (naming, metadata, email, transcoding, storage, invite, lightrays, system)
+- system_settings.py (naming, metadata, email, transcoding, storage, invite, coordinator, system)
 - trending.py (_get_tmdb/_get_igdb init, error handling, no-API-key paths)
 - library.py (rescore_releases, initialize_default_libraries edge cases)
 - settings.py (convenience helpers: get_spotify_credentials, get_oidc_settings, get_tvdb_api_key)
@@ -37,8 +37,8 @@ from streamarr.modules.users.models.user import User
 # ===========================================================================
 
 
-class TestSystemSettingsStorageAndLightrays:
-    """Cover get/update for storage, lightrays, system, subscription, invite-enable."""
+class TestSystemSettingsStorageAndCoordinator:
+    """Cover get/update for storage, coordinator, system, subscription, invite-enable."""
 
     @pytest_asyncio.fixture
     async def svc(self, db_session: AsyncSession):
@@ -74,16 +74,16 @@ class TestSystemSettingsStorageAndLightrays:
         assert result["cleanup_interval_hours"] == 12
 
     @pytest.mark.asyncio
-    async def test_get_lightrays_settings_defaults(self, svc):
-        result = await svc.get_lightrays_settings()
-        assert result["url"] == "http://lightrays:8080"
+    async def test_get_coordinator_settings_defaults(self, svc):
+        result = await svc.get_coordinator_settings()
+        assert result["url"] == "http://coordinator:8080"
         assert result["default_runtime_profile"] == "gow-steam"
         assert result["default_fps"] == 60
         assert result["default_bitrate_kbps"] == 10000
 
     @pytest.mark.asyncio
-    async def test_update_lightrays_settings(self, svc):
-        result = await svc.update_lightrays_settings(
+    async def test_update_coordinator_settings(self, svc):
+        result = await svc.update_coordinator_settings(
             url="http://custom:9090",
             default_runtime_profile="gow-steam",
             default_fps=30,
@@ -1481,9 +1481,9 @@ class TestSystemSettingsUpdateNoneValues:
         assert result["enabled"] is True
 
     @pytest.mark.asyncio
-    async def test_update_lightrays_settings_none_values(self, svc):
-        result = await svc.update_lightrays_settings()
-        assert result["url"] == "http://lightrays:8080"
+    async def test_update_coordinator_settings_none_values(self, svc):
+        result = await svc.update_coordinator_settings()
+        assert result["url"] == "http://coordinator:8080"
 
     @pytest.mark.asyncio
     async def test_update_system_settings_none_values(self, svc):

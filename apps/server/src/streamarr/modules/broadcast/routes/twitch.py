@@ -1,4 +1,4 @@
-"""Private account configuration and owner-only Lightrays publishing."""
+"""Private account configuration and owner-only Coordinator publishing."""
 
 import asyncio
 import json
@@ -26,7 +26,7 @@ from streamarr.core.credentials import credential_cipher
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.broadcast.services import twitch as tw
-from streamarr.modules.gaming.services import lightrays as lr
+from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import TwitchCredential
@@ -92,10 +92,10 @@ async def _control(uid: UUID, sid: str, action: str, key: str = ""):
     if not re.fullmatch("[0-9a-f]{16}", sid):
         raise HTTPException(404, "Unknown game session")
     try:
-        node = await lr.session_host(sid)
-        token = node.token(str(uid), f"lightrays:twitch:{sid}", minutes=1)
-    except lr.runners.Unavailable:
-        raise HTTPException(503, "Lightrays authentication unavailable") from None
+        node = await coordinator.session_host(sid)
+        token = node.token(str(uid), f"coordinator:twitch:{sid}", minutes=1)
+    except coordinator.runners.Unavailable:
+        raise HTTPException(503, "Coordinator authentication unavailable") from None
     try:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
             response = await client.post(
@@ -125,7 +125,7 @@ async def disconnect(db: DatabaseSession, current_user: CurrentUser):
     row = await db.get(TwitchCredential, current_user.guid)
     if row:
         try:
-            sessions, _ = await lr.owned_sessions(str(current_user.guid))
+            sessions, _ = await coordinator.owned_sessions(str(current_user.guid))
         except Exception:
             raise HTTPException(503, "Cannot check active broadcasts") from None
         for session in sessions:
@@ -434,7 +434,7 @@ async def control(
     if action in ("start", "clip", "mic", "facecam", "pause", "resume", "metadata"):
         if not permissions or permissions.max_game_streams <= 0:
             raise HTTPException(403, "Game streaming disabled")
-        record = await lr.get_session_record(sid)
+        record = await coordinator.get_session_record(sid)
         if not record or record.get("user_id") != str(uid):
             raise HTTPException(404, "Unknown game session")
         if action != "start":

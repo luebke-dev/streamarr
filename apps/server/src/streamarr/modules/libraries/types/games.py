@@ -316,18 +316,18 @@ class GameLibraryPlugin(LibraryBase):
     def stamp_retro_profile(media_item: Any, platform: str | None = None) -> None:
         """Ensure the item launches via the retro container profile.
 
-        Merges ``extra_data.lightrays.profile = "retro"`` (and an optional
+        Merges ``extra_data.coordinator.profile = "retro"`` (and an optional
         ``platform`` hint) WITHOUT clobbering any other ``extra_data`` /
-        ``lightrays`` keys. The launch resolver keys off this to pick the retro
+        ``coordinator`` keys. The launch resolver keys off this to pick the retro
         profile and auto-derive the ROM bind mount from the game's MediaFile.
         A fresh dict is assigned so SQLAlchemy tracks the JSON change.
         """
         raw = media_item.extra_data
         data = dict(raw) if isinstance(raw, dict) else {}
-        lr_raw = data.get("lightrays")
-        lightrays = dict(lr_raw) if isinstance(lr_raw, dict) else {}
-        lightrays["profile"] = "retro"
-        data["lightrays"] = lightrays
+        raw_config = data.get("coordinator")
+        coordinator = dict(raw_config) if isinstance(raw_config, dict) else {}
+        coordinator["profile"] = "retro"
+        data["coordinator"] = coordinator
         if platform:
             data.setdefault("platform", platform)
         media_item.extra_data = data

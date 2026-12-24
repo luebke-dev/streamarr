@@ -454,17 +454,17 @@ async def get_companion_video_scene(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Use the game owner's latest PiP heartbeat, independently of primary playback."""
-    from streamarr.modules.gaming.services import lightrays
+    from streamarr.modules.gaming.services import coordinator
 
-    record = await lightrays.get_session_record(session_id)
+    record = await coordinator.get_session_record(session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Playback not found")
-    context = await lightrays.get_session_context(session_id)
+    context = await coordinator.get_session_context(session_id)
     media = context.get("media") or {}
     if (
         media.get("guid") != str(media_guid)
         or media.get("kind") not in ("movie", "episode")
-        or not lightrays.active_companion(media, context.get("media_age_seconds", -1))
+        or not coordinator.active_companion(media, context.get("media_age_seconds", -1))
     ):
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(

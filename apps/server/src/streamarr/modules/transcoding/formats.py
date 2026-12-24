@@ -1,4 +1,4 @@
-"""Output formats shared by playback negotiation and Lightrays scheduling."""
+"""Output formats shared by playback negotiation and Coordinator scheduling."""
 
 import re
 

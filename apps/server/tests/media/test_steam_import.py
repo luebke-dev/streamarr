@@ -29,8 +29,8 @@ async def test_import_creates_items(db_session: AsyncSession):
     ).scalar_one()
     assert str(item.guid) in result["items"]
     assert item.title == "Team Fortress 2"
-    assert item.extra_data["lightrays"]["profile"] == "steam"
-    assert item.extra_data["lightrays"]["app_ref"] == "440"
+    assert item.extra_data["coordinator"]["profile"] == "steam"
+    assert item.extra_data["coordinator"]["app_ref"] == "440"
 
     ext = (
         await db_session.execute(
@@ -52,7 +52,7 @@ async def test_name_none_falls_back_without_network(db_session: AsyncSession):
     assert result["created"] == 1
     item = (await db_session.execute(select(MediaItem))).scalar_one()
     assert item.title == "Steam App 999"
-    assert item.extra_data["lightrays"]["app_ref"] == "999"
+    assert item.extra_data["coordinator"]["app_ref"] == "999"
 
 
 @pytest.mark.asyncio
@@ -97,7 +97,7 @@ async def test_existing_item_updated_and_unrelated_extra_preserved(
         title="Old Title",
         extra_data={
             "igdb": {"rating": 92, "cover": "abc"},
-            "lightrays": {"docker_image": "custom/steam:latest"},
+            "coordinator": {"docker_image": "custom/steam:latest"},
         },
     )
     await media_service.add_external_id(
@@ -120,10 +120,10 @@ async def test_existing_item_updated_and_unrelated_extra_preserved(
     assert item.title == "Portal 2"
     # Unrelated top-level key preserved.
     assert item.extra_data["igdb"] == {"rating": 92, "cover": "abc"}
-    # Unrelated lightrays key preserved, launch keys set.
-    assert item.extra_data["lightrays"]["docker_image"] == "custom/steam:latest"
-    assert item.extra_data["lightrays"]["profile"] == "steam"
-    assert item.extra_data["lightrays"]["app_ref"] == "620"
+    # Unrelated coordinator key preserved, launch keys set.
+    assert item.extra_data["coordinator"]["docker_image"] == "custom/steam:latest"
+    assert item.extra_data["coordinator"]["profile"] == "steam"
+    assert item.extra_data["coordinator"]["app_ref"] == "620"
 
     # No duplicate item / external id created.
     item_count = (
@@ -157,7 +157,7 @@ async def test_import_preserves_explicit_launch_target(db_session: AsyncSession)
     service = MediaService(db_session)
     target = {"profile": "manual", "app_ref": "existing"}
     item = await service.create_media_item(
-        media_type=MediaType.GAMES, title="Game", extra_data={"lightrays": target}
+        media_type=MediaType.GAMES, title="Game", extra_data={"coordinator": target}
     )
     await service.add_external_id(media_item_guid=item.guid, provider="steam", external_id="640")
     result = await import_steam_games(
@@ -165,4 +165,4 @@ async def test_import_preserves_explicit_launch_target(db_session: AsyncSession)
     )
     assert result["skipped"] == 1
     await db_session.refresh(item)
-    assert item.extra_data["lightrays"] == target
+    assert item.extra_data["coordinator"] == target

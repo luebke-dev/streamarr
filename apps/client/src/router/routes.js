@@ -344,9 +344,9 @@ const routes = [
         component: () => import('src/pages/admin/MassOperationsPage.vue'),
       },
       {
-        path: 'lightrays',
-        name: 'admin-lightrays',
-        component: () => import('src/pages/admin/LightraysPage.vue'),
+        path: 'coordinator',
+        name: 'admin-coordinator',
+        component: () => import('src/pages/admin/CoordinatorPage.vue'),
       },
       {
         path: 'game-profiles',

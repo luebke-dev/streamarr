@@ -2,10 +2,10 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import { QExpansionItem, QItemSection, QItemLabel, QIcon, QSpinner } from 'quasar'
 import GameSessionRow from 'src/pages/admin/GameSessionRow.vue'
-import { gameContainerStats } from 'src/services/lightraysService'
+import { gameContainerStats } from 'src/services/coordinatorService'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
-vi.mock('src/services/lightraysService', () => ({ gameContainerStats: vi.fn() }))
+vi.mock('src/services/coordinatorService', () => ({ gameContainerStats: vi.fn() }))
 it('loads runtime stats only on expansion and hides telemetry after disconnect', async () => {
   const game = {
     session_id: 'abc',

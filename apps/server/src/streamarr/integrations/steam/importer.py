@@ -2,7 +2,7 @@
 
 Turns a list of ``{"app_id", "name", "installed"}`` dicts into GAMES media
 items, deduplicated by a ``steam`` :class:`MediaExternalId`. Each item is
-stamped with ``extra_data.lightrays = {"profile": "steam", "app_ref": app_id}``
+stamped with ``extra_data.coordinator = {"profile": "steam", "app_ref": app_id}``
 so the launch resolver (``services/container_profiles.resolve_launch_config``)
 auto-launches that exact Steam app.
 """
@@ -44,10 +44,10 @@ async def import_steam_games(
     deduplicated by a ``steam`` :class:`MediaExternalId` on ``app_id``:
 
     - existing item with that steam id -> update (title if a name is known,
-      and merge the lightrays launch block);
+      and merge the coordinator launch block);
     - otherwise -> create the item and its steam external id.
 
-    ``extra_data.lightrays`` is merged (never clobbered) so an existing IGDB
+    ``extra_data.coordinator`` is merged (never clobbered) so an existing IGDB
     blob or per-game overrides survive; only ``profile``/``app_ref`` are set.
 
     When a name is missing and ``enrich`` is true, the name is best-effort
@@ -89,7 +89,7 @@ async def import_steam_games(
         if existing is not None:
             if resolved_name:
                 existing.title = resolved_name
-            _merge_lightrays(existing, app_id)
+            _merge_coordinator(existing, app_id)
             updated += 1
             items.append(str(existing.guid))
             continue
@@ -100,7 +100,7 @@ async def import_steam_games(
             title=title,
             commit=False,
         )
-        _merge_lightrays(item, app_id)
+        _merge_coordinator(item, app_id)
         await media_service.add_external_id(
             media_item_guid=item.guid,
             provider=STEAM_PROVIDER,
@@ -135,11 +135,11 @@ async def _find_by_steam_id(db: AsyncSession, app_id: str) -> MediaItem | None:
     return result.scalar_one_or_none()
 
 
-def _merge_lightrays(item: MediaItem, app_id: str) -> None:
-    """Merge the lightrays launch block into ``item.extra_data`` in place.
+def _merge_coordinator(item: MediaItem, app_id: str) -> None:
+    """Merge the coordinator launch block into ``item.extra_data`` in place.
 
     Preserves every other ``extra_data`` key (e.g. an IGDB blob) and every
-    other ``lightrays`` key (e.g. a per-game ``docker_image``); only fills
+    other ``coordinator`` key (e.g. a per-game ``docker_image``); only fills
     an empty launch target. A fresh dict is assigned so SQLAlchemy tracks the
     change without needing a mutable-JSON wrapper.
     """
@@ -151,13 +151,13 @@ def _merge_lightrays(item: MediaItem, app_id: str) -> None:
             raw = None
     existing = dict(raw) if isinstance(raw, dict) else {}
 
-    lr_raw = existing.get("lightrays")
-    lightrays = dict(lr_raw) if isinstance(lr_raw, dict) else {}
-    if lightrays.get("profile") or lightrays.get("app_ref"):
+    raw_config = existing.get("coordinator")
+    coordinator = dict(raw_config) if isinstance(raw_config, dict) else {}
+    if coordinator.get("profile") or coordinator.get("app_ref"):
         return
-    lightrays["profile"] = STEAM_PROVIDER
-    lightrays["app_ref"] = app_id
-    existing["lightrays"] = lightrays
+    coordinator["profile"] = STEAM_PROVIDER
+    coordinator["app_ref"] = app_id
+    existing["coordinator"] = coordinator
 
     item.extra_data = existing
 

@@ -12,7 +12,7 @@ printf 'keep' > "$base/media/movies/file"
 INSTALL_DIR="$base/install"
 STATE_ROOT="$base/state"
 printf '%s\n' '' '' y "$base/Postgres" "$base/redis" "$base/art cache" "$base/tmp" \
-    "$base/nzb" "$base/bt" "$base/lightrays" "$base/backups" n "$base/media" y \
+    "$base/nzb" "$base/bt" "$base/coordinator" "$base/backups" n "$base/media" y \
     '' '' "$base/My music" '' '' n >"$base/answers"
 configure_storage <"$base/answers" >"$base/plan" 2>&1
 validate_configuration
@@ -91,7 +91,7 @@ grep -q 'Unavailable' "$base/gpus"
 )
 unset -f docker lspci nvidia-smi
 
-# Resolve the Lightrays image with real Compose. Only simulate the GPU hardware
+# Resolve the Coordinator image with real Compose. Only simulate the GPU hardware
 # and container process. CI must never expose an actual device to a test.
 (
     stat() {
@@ -111,7 +111,7 @@ unset -f docker lspci nvidia-smi
         esac
     }
     preflight_gpus >"$base/results"
-    grep -Eq '/streamarr-lightrays:.*@sha256:' "$base/pull"
+    grep -Eq '/streamarr-coordinator:.*@sha256:' "$base/pull"
     [[ $(wc -l <"$base/runs") == 3 ]]
     for arg in --network=none --pull=never --read-only --user=1001:1001 --cap-drop=ALL \
         --security-opt=no-new-privileges LD_LIBRARY_PATH=/usr/local/lib "$(cat "$base/pull")"; do
@@ -181,16 +181,16 @@ for mode in ('local', 'external', 'auto', 'own'):
         assert bool(v.get('read_only'))==ro
         assert not v.get('bind',{}).get('create_host_path')
     for key,folder in [('postgres','Postgres'),('redis','redis'),('cache','art cache'),('temp','tmp'),
-                       ('backups','backups'),('lightrays/state','lightrays'),
+                       ('backups','backups'),('coordinator/state','coordinator'),
                        ('usenet/downloads','nzb'),('torrent/downloads','bt')]:
         check('init','/state/'+key,folder)
     check('db','/var/lib/postgresql/data','Postgres')
     check('redis','/data','redis')
     check('usenet-downloader','/downloads','nzb')
     check('torrent-downloader','/downloads','bt')
-    for service in ('backend','worker','lightrays','lightrays-runtime'):
-        reader = service.startswith('lightrays')
-        broker = service=='lightrays-runtime'
+    for service in ('backend','worker','coordinator','coordinator-runtime'):
+        reader = service.startswith('coordinator')
+        broker = service=='coordinator-runtime'
         for target,folder in [('cache','art cache'),('temp','tmp')]:
             check(service,'/'+target,folder,broker)
         check(service,'/library/movies','media/movies',True)
@@ -199,26 +199,26 @@ for mode in ('local', 'external', 'auto', 'own'):
         check(service,'/torrent-downloads','bt',reader)
         check(service,'/usenet-downloads','nzb',reader)
         if broker:
-            check(service,'/state/lightrays/apps_state','lightrays/apps_state')
+            check(service,'/state/coordinator/apps_state','coordinator/apps_state')
         else:
-            check(service,'/state/lightrays','lightrays',not reader)
+            check(service,'/state/coordinator','coordinator',not reader)
         env = services[service]['environment']
         if reader:
-            assert 'LIGHTRAYS_HOST_STATE_DIR' not in env
-            assert env['LIGHTRAYS_ALLOWED_MOUNT_PREFIXES']==str(base/'media/games')
+            assert 'COORDINATOR_HOST_STATE_DIR' not in env
+            assert env['COORDINATOR_ALLOWED_MOUNT_PREFIXES']==str(base/'media/games')
         else:
             check(service,'/backups','backups')
-            assert env['LIGHTRAYS_GAMES_LIBRARY_HOST']==str(base/'media/games')
+            assert env['COORDINATOR_GAMES_LIBRARY_HOST']==str(base/'media/games')
             assert env['APP_URL']==('http://localhost:3010' if mode=='local' else 'https://media.example.org')
-    assert all(not svc.get('devices') for k,svc in services.items() if not k.startswith('lightrays'))
-    lr=services['lightrays']
-    engine=services['lightrays-runtime']
-    assert engine['devices']==lr['devices'] and engine['deploy']==lr['deploy']
+    assert all(not svc.get('devices') for k,svc in services.items() if not k.startswith('coordinator'))
+    coordinator=services['coordinator']
+    engine=services['coordinator-runtime']
+    assert engine['devices']==coordinator['devices'] and engine['deploy']==coordinator['deploy']
     assert engine['environment']['NVIDIA_DRIVER_CAPABILITIES']=='utility'
-    assert lr['runtime']=='nvidia'
-    assert lr['environment']['NVIDIA_DRIVER_CAPABILITIES']=='compute,video,utility,graphics'
-    assert {d['source'] for d in lr['devices']}=={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}
-    assert lr['deploy']['resources']['reservations']['devices'][0]['device_ids']==['GPU-def2']
+    assert coordinator['runtime']=='nvidia'
+    assert coordinator['environment']['NVIDIA_DRIVER_CAPABILITIES']=='compute,video,utility,graphics'
+    assert {d['source'] for d in coordinator['devices']}=={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}
+    assert coordinator['deploy']['resources']['reservations']['devices'][0]['device_ids']==['GPU-def2']
     assert services['frontend']['ports'][0]['host_ip']=='127.0.0.1'
     gw=services['link-gateway']
     expected={'80','443'} if mode=='auto' else {'443'} if mode=='own' else set()

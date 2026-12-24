@@ -25,7 +25,7 @@ secrets:
   existingSecret: ""
   postgresPassword: ""
   secretKey: ""
-  lightraysJwtSecret: ""
+  coordinatorJwtSecret: ""
   downloaderWebhookSecret: ""
 
 ## ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ elasticsearch:
 ## ---------------------------------------------------------------------------
 ## Shared persistent volumes
 ##
-## Use shared ReadWriteMany volumes for the API, worker and Lightrays.
+## Use shared ReadWriteMany volumes for the API, worker and Coordinator.
 ## In hostPath mode mount the same storage at <base>/data on eligible nodes.
 ## Render devices and the state directory are local to the selected runner.
 ## ---------------------------------------------------------------------------
@@ -226,17 +226,17 @@ frontend:
   resources: {}
 
 ## ---------------------------------------------------------------------------
-## One bundled Lightrays host for files, analysis and transcoding.
+## One bundled Coordinator host for files, analysis and transcoding.
 ## Only game sessions require permission to create pods or containers.
 ## ---------------------------------------------------------------------------
-lightrays:
+coordinator:
   gaming: false
   retroImage:
     repository: streamarr-retro
     tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5ca8746be1d3c2c1df2b7a8cdf86a35286aa856241c514eb7e38fc9fde2140fc"
   extraEnv: []
   image:
-    repository: streamarr-lightrays
+    repository: streamarr-coordinator
     tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0"
   replicas: 1
   service:
@@ -249,7 +249,7 @@ lightrays:
   securityContext:
     additionalCapabilities: []
     # Tighten further on container runtimes that allow it. Forces
-    # /tmp and /var/log onto emptyDir, which is what Lightrays expects
+    # /tmp and /var/log onto emptyDir, which is what Coordinator expects
     # (compositor wayland sockets live under XDG_RUNTIME_DIR=/tmp/...
     # via the hostPath mount, not the rootfs tmpfs).
     readOnlyRootFilesystem: false
@@ -260,26 +260,26 @@ lightrays:
   # Docker is available through the separate Compose deployment.
   runtime: kubernetes
   k8s:
-    sessionNamespace: lightrays-sessions
+    sessionNamespace: coordinator-sessions
     # When true the chart also creates the Namespace itself. Set to
     # false if your platform manages namespaces centrally; the
     # ServiceAccount and RoleBinding still get applied.
     createSessionNamespace: true
     # Node selector applied to spawned session pods. Accepts either
-    # ``key=value,key=value`` pairs or a JSON object — Lightrays parses
+    # ``key=value,key=value`` pairs or a JSON object — Coordinator parses
     # both. Leave empty to let the scheduler pick any node (rarely what
     # you want; the wayland hostPath requires co-location with the
-    # lightrays pod).
+    # coordinator pod).
     sessionNodeSelector: ""
   # Pin the pod to a node that has the GPU device + state dir.
   nodeSelector: {}
   tolerations: []
-  hostStateDir: /var/lib/streamarr/lightrays/state
-  hostXdgRuntimeDir: /var/lib/streamarr/lightrays/runtime
+  hostStateDir: /var/lib/streamarr/coordinator/state
+  hostXdgRuntimeDir: /var/lib/streamarr/coordinator/runtime
   # Optional public origin for the signaling proxy. Empty uses same origin.
   publicUrl: ""
   defaultRuntimeProfile: gow-steam
-  # Configure the default image, relay and session limits in Administration > Lightrays.
+  # Configure the default image, relay and session limits in Administration > Coordinator.
   corsOrigins: "*"
   gpu:
     enabled: false
@@ -333,7 +333,7 @@ downloaders:
     url: ""
 
 ## ---------------------------------------------------------------------------
-## Ingress (frontend + backend API + lightrays signalling)
+## Ingress (frontend + backend API + coordinator signalling)
 ## ---------------------------------------------------------------------------
 ingress:
   enabled: false

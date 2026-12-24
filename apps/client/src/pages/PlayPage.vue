@@ -91,7 +91,7 @@
       @fullscreen="toggleGameFullscreen"
       @disconnected="disconnectNativeGame"
     />
-    <!-- Game Streaming via Lightrays (web path) -->
+    <!-- Game Streaming via Coordinator (web path) -->
     <GameStreamView
       @summary="gameSummary"
       v-else-if="status === 'game-streaming'"

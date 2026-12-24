@@ -78,7 +78,7 @@ def active_encoder(row) -> bool:
         row.is_active
         and row.status in (None, "active", "running")
         and (
-            row.runtime_type not in ("docker", "lightrays")
+            row.runtime_type not in ("docker", "coordinator")
             or row.container_status in (None, "unknown", "running")
         )
     )

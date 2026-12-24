@@ -111,10 +111,10 @@ nav:
       - Downloaders: administration/downloaders.md
       - Requests and reports: administration/acquisition.md
     - Playback and gaming:
-      - Lightrays hosts: administration/lightrays.md
+      - Coordinator hosts: administration/coordinator.md
       - Transcoding: administration/transcoding.md
       - Game streaming: administration/game-streaming.md
-      - Game save snapshots: administration/lightrays-saves.md
+      - Game save snapshots: administration/coordinator-saves.md
     - Server operations:
       - Deployment options: deployment/overview.md
       - Updates and recovery: administration/updates.md
@@ -153,11 +153,11 @@ nav:
       - Android push: developer-guide/android-push.md
       - Desktop playback: developer-guide/desktop-playback.md
       - Desktop releases: developer-guide/desktop-release.md
-    - Lightrays:
-      - Standalone runner: developer-guide/lightrays.md
-      - API and metrics: developer-guide/lightrays-api.md
-      - Streaming clients: developer-guide/lightrays-streaming.md
-      - GPU encoding: developer-guide/lightrays-encoding.md
+    - Coordinator:
+      - Standalone runner: developer-guide/coordinator.md
+      - API and metrics: developer-guide/coordinator-api.md
+      - Streaming clients: developer-guide/coordinator-streaming.md
+      - GPU encoding: developer-guide/coordinator-encoding.md
 
 extra:
   homepage: /docs/

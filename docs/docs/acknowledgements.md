@@ -19,7 +19,7 @@ To everyone who wrote code, documented a protocol, reported a bug or shared a fi
 
 ## Tools we use
 
-When you start a game, Lightrays uses [GStreamer](https://gstreamer.freedesktop.org/) and the Games on Whales [gst-wayland-display](https://github.com/games-on-whales/gst-wayland-display) compositor to capture the game. [FFmpeg](https://ffmpeg.org/) handles video conversion. [mpv](https://mpv.io/) powers desktop video playback and [Media3 ExoPlayer](https://developer.android.com/media/media3/exoplayer) powers playback on Android.
+When you start a game, Coordinator uses [GStreamer](https://gstreamer.freedesktop.org/) and the Games on Whales [gst-wayland-display](https://github.com/games-on-whales/gst-wayland-display) compositor to capture the game. [FFmpeg](https://ffmpeg.org/) handles video conversion. [mpv](https://mpv.io/) powers desktop video playback and [Media3 ExoPlayer](https://developer.android.com/media/media3/exoplayer) powers playback on Android.
 
 The built-in torrent downloader uses [librqbit](https://github.com/ikatson/rqbit). The [MusicBrainz](https://musicbrainz.org/) community helps us connect artists, albums and recordings.
 

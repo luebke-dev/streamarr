@@ -31,7 +31,7 @@ dist/
 .output/
 *.log
 
-# --- Rust (downloaders, lightrays) ---
+# --- Rust (downloaders, coordinator) ---
 target/
 
 # --- Python (backend) ---
@@ -75,7 +75,7 @@ compose.override.yml
 /apps/server/SEARCH_BACKEND_EVALUATION.md
 
 
-# Standalone Lightrays host credentials and mutable state
+# Standalone Coordinator host credentials and mutable state
 runner.key
 runner-state/
 runner-runtime/

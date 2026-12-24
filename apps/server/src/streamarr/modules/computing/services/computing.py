@@ -1,4 +1,4 @@
-"""Schedule typed Lightrays jobs. No host paths, Docker or Kubernetes clients."""
+"""Schedule typed Coordinator jobs. No host paths, Docker or Kubernetes clients."""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ from streamarr.modules.settings.services.sections import SettingsSections
 from streamarr.modules.transcoding.formats import ffmpeg_size, validate_codecs
 
 logger = logging.getLogger(__name__)
-_JOB = re.compile(r"lr:(default|[a-f0-9]{32}):([a-f0-9]{32})")
+_JOB = re.compile(r"coordinator:(default|[a-f0-9]{32}):([a-f0-9]{32})")
 
 
 def remote_id(host: runners.Host, job: dict) -> str:
-    value = f"lr:{host.id}:{job['task_id']}"
+    value = f"coordinator:{host.id}:{job['task_id']}"
     if not _JOB.fullmatch(value):
-        raise ValueError("Invalid Lightrays job ID")
+        raise ValueError("Invalid Coordinator job ID")
     return value
 
 
@@ -185,7 +185,7 @@ class ComputingService:
             content_type=content_type,
             content_id=uuid.UUID(str(content_id)) if content_id else uuid.uuid4(),
             content_title=content_title,
-            runtime_type="lightrays",
+            runtime_type="coordinator",
             video_codec=codec,
             audio_codec=audio_codec,
             video_bitrate=video_bitrate,
@@ -228,7 +228,7 @@ class ComputingService:
                 await self.terminate_task(task_id)
             except Exception:
                 logger.warning(
-                    "Failed to roll back unrecorded Lightrays job %s", task_id
+                    "Failed to roll back unrecorded Coordinator job %s", task_id
                 )
             raise
         return task_id

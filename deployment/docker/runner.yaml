@@ -1,40 +1,40 @@
-# Standalone second Lightrays host. Do not layer this onto the main stack.
+# Standalone second Coordinator host. Do not layer this onto the main stack.
 # Mount the same storage and put a unique signing key in ./runner.key.
 name: streamarr-runner
 services:
-  lightrays:
+  coordinator:
     depends_on:
-      lightrays-runtime:
+      coordinator-runtime:
         condition: service_healthy
-    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
+    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-coordinator:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE]
     environment:
       LD_LIBRARY_PATH: /usr/local/lib
-      LIGHTRAYS_API_PORT: "8009"
-      LIGHTRAYS_JWT_SECRET_FILE: /run/secrets/runner
-      LIGHTRAYS_RUNTIME: docker
-      LIGHTRAYS_MEDIA_ENABLED: "1"
-      LIGHTRAYS_GAME_CONTAINERS: "0"
-      LIGHTRAYS_CORS_ORIGINS: ""
-      LIGHTRAYS_STATE_DIR: /state/lightrays
-      XDG_RUNTIME_DIR: /run/lightrays
+      COORDINATOR_API_PORT: "8009"
+      COORDINATOR_JWT_SECRET_FILE: /run/secrets/runner
+      COORDINATOR_RUNTIME: docker
+      COORDINATOR_MEDIA_ENABLED: "1"
+      COORDINATOR_GAME_CONTAINERS: "0"
+      COORDINATOR_CORS_ORIGINS: ""
+      COORDINATOR_STATE_DIR: /state/coordinator
+      XDG_RUNTIME_DIR: /run/coordinator
     secrets:
       - runner
     ports:
       - "${RUNNER_BIND:-127.0.0.1}:8009:8009"
     volumes:
       - runtime-control:/run/streamarr-runtime:ro
-      - ./runner-state:/state/lightrays:rw,z
+      - ./runner-state:/state/coordinator:rw,z
       - ${DATA_DIR:?Mount the shared data directory}/library:/library:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/torrent/downloads:/torrent-downloads:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/cache:/cache:rw,z
       - ${DATA_DIR:?Mount the shared data directory}/temp:/temp:rw,z
     healthcheck:
-      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${COORDINATOR_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -42,9 +42,9 @@ services:
       start_period: 190s
 
   # No ports, signing keys, application settings or shared host network.
-  lightrays-runtime:
+  coordinator-runtime:
     image: *runner-image
-    entrypoint: ["/usr/local/bin/lightrays", "runtime"]
+    entrypoint: ["/usr/local/bin/coordinator", "runtime"]
     restart: unless-stopped
     network_mode: none
     read_only: true
@@ -53,8 +53,8 @@ services:
     group_add: ["1001"]
     environment:
       LD_LIBRARY_PATH: /usr/local/lib
-      LIGHTRAYS_MEDIA_ENABLED: "1"
-      LIGHTRAYS_GAME_CONTAINERS: "0"
+      COORDINATOR_MEDIA_ENABLED: "1"
+      COORDINATOR_GAME_CONTAINERS: "0"
     volumes:
       - runtime-control:/run/streamarr-runtime:rw
       - /var/run/docker.sock:/var/run/docker.sock:rw
@@ -64,7 +64,7 @@ services:
       - ${DATA_DIR:?Mount the shared data directory}/cache:/cache:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/temp:/temp:ro,z
     healthcheck:
-      test: ["CMD", "lightrays", "runtime-check"]
+      test: ["CMD", "coordinator", "runtime-check"]
       interval: 10s
       timeout: 5s
       start_period: 15s

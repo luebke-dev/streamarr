@@ -82,7 +82,7 @@ class User(Base):
         types.JSON().with_variant(JSONB, "postgresql"), nullable=True
     )
 
-    # Gaming preferences for Lightrays/GOW streaming sessions
+    # Gaming preferences for Coordinator/GOW streaming sessions
     # Example: {"keyboard_layout": "de", "mouse_speed": 1.0}
     gaming_preferences: Mapped[dict | None] = mapped_column(
         types.JSON().with_variant(JSONB, "postgresql"), nullable=True

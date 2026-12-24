@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-IMAGES = ("backend", "frontend", "lightrays", "torrent", "usenet", "retro")
+IMAGES = ("backend", "frontend", "coordinator", "torrent", "usenet", "retro")
 ISSUER = "https://token.actions.githubusercontent.com"
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "deployment/docker"

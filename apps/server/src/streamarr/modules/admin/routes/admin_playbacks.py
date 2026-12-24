@@ -22,7 +22,7 @@ from streamarr.modules.admin.services.system_monitor import label_playback_hosts
 from streamarr.modules.devices.schemas.device import DeviceCommandCreate
 from streamarr.modules.devices.services import commands
 from streamarr.modules.gaming.services import session_control
-from streamarr.modules.gaming.services.lightrays import (
+from streamarr.modules.gaming.services.coordinator import (
     preview_ticket,
     request_companion_stop,
 )

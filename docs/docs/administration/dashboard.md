@@ -22,7 +22,7 @@ This panel contains active transfers ordered by progress. Open [Downloads](downl
 
 ## System usage
 
-The dashboard shows the latest sample even when nobody is playing anything. Each [Lightrays host](lightrays.md) has its own CPU, memory, network and GPU readings. Each GPU shows its load and video memory separately. Streamarr also reports the API host and its network traffic.
+The dashboard shows the latest sample even when nobody is playing anything. Each [Coordinator host](coordinator.md) has its own CPU, memory, network and GPU readings. Each GPU shows its load and video memory separately. Streamarr also reports the API host and its network traffic.
 
 Choose **History** to [compare hosts](monitoring.md#system-health). When a game or transcode has a known host, its name appears in **Active playbacks**. The CPU and RAM in the expanded game details belong to the game container.
 
@@ -34,4 +34,4 @@ Expand **Analyze disk usage** for the storage breakdown. Library, download and t
 
 ## Configuration
 
-Use the links to inspect indexers, downloaders and [Lightrays hosts](lightrays.md). Open a library from the media catalog to change its settings. The dashboard updates automatically. If data remains stale, check **Tasks** for a failed or delayed scan.
+Use the links to inspect indexers, downloaders and [Coordinator hosts](coordinator.md). Open a library from the media catalog to change its settings. The dashboard updates automatically. If data remains stale, check **Tasks** for a failed or delayed scan.

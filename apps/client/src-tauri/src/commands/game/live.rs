@@ -118,7 +118,7 @@ impl ReconnectAccess {
         let response = client
             .raw_request(&crate::api::RawRequest {
                 method: "POST".into(),
-                path: "/api/lightrays/reconnect".into(),
+                path: "/api/coordinator/reconnect".into(),
                 base_url: None,
                 headers: vec![
                     ("Content-Type".into(), "application/json".into()),

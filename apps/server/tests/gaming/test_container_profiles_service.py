@@ -14,9 +14,9 @@ from streamarr.modules.gaming.services import container_profiles as cp
 STEAM_IMAGE = "ghcr.io/games-on-whales/steam:edge"
 
 
-def _media(lightrays: dict | None):
-    """Build a stub media item with an ``extra_data.lightrays`` block."""
-    extra = {"lightrays": lightrays} if lightrays is not None else None
+def _media(coordinator: dict | None):
+    """Build a stub media item with an ``extra_data.coordinator`` block."""
+    extra = {"coordinator": coordinator} if coordinator is not None else None
     return SimpleNamespace(extra_data=extra)
 
 

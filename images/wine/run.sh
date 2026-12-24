@@ -3,17 +3,17 @@
 # streamarr-wine ENTRYPOINT
 # ======================
 # Runs a Windows/Wine game inside a nested gamescope that connects to the
-# parent Wayland compositor lightrays runs OUTSIDE the container. See README
+# parent Wayland compositor coordinator runs OUTSIDE the container. See README
 # for the full streamarr game-container contract.
 #
-# What lightrays injects (we only READ these — never set them):
+# What coordinator injects (we only READ these — never set them):
 #   WAYLAND_DISPLAY        parent compositor socket name (e.g. wayland-1)
 #   XDG_RUNTIME_DIR        /tmp/sockets (holds the wayland + pulse sockets)
 #   PULSE_SERVER           unix:/tmp/sockets/pulse/native
 #   GAMESCOPE_WIDTH/HEIGHT/REFRESH   requested session geometry
 #   /dev/dri (Intel render node), /dev/uinput   passed through as devices
 #
-# Our launch env (set by lightrays app_env / admin profile):
+# Our launch env (set by coordinator app_env / admin profile):
 #   GAME_EXE    (required) absolute path to the .exe to run under Wine
 #   GAME_ARGS   (optional) extra args passed to the game (word-split)
 #   WINEPREFIX  (optional) default /home/retro/.wine (persisted via mount)

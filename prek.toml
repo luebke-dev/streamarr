@@ -65,7 +65,7 @@ id = "format"
 name = "Ruff format, Prettier and rustfmt"
 entry = "python3 tools/quality/check_format.py"
 language = "system"
-files = '^((apps/server/(src|tests)|tools|deployment/docker)/.*\.py|apps/client/(src|test)/.*\.(vue|[cm]?js)|((apps/client/src-tauri|services/lightrays|services/downloaders/[^/]+)/(src|tests|player)/.*\.rs))$'
+files = '^((apps/server/(src|tests)|tools|deployment/docker)/.*\.py|apps/client/(src|test)/.*\.(vue|[cm]?js)|((apps/client/src-tauri|services/coordinator|services/downloaders/[^/]+)/(src|tests|player)/.*\.rs))$'
 exclude = '/(target|vendor|node_modules)/'
 require_serial = true
 

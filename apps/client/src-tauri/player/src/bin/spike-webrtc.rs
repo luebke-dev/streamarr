@@ -1,7 +1,7 @@
-//! Spike 0.1: minimal native WebRTC client for Lightrays.
+//! Spike 0.1: minimal native WebRTC client for Coordinator.
 //!
 //! Purpose is to prove the *client* half of the game-streaming path before any
-//! of it is wired into the app: connect to a running Lightrays session, answer
+//! of it is wired into the app: connect to a running Coordinator session, answer
 //! the server's SDP offer, trickle ICE, and decode the incoming H.264.
 //!
 //! Deliberately throwaway in structure but not in care: every message it sends
@@ -11,10 +11,10 @@
 //!
 //! ## Direction of negotiation
 //!
-//! The server is **always the offerer**. `services/lightrays/src/server/signaling.rs` dispatches
+//! The server is **always the offerer**. `services/coordinator/src/server/signaling.rs` dispatches
 //! only `answer`, `ice`, `keyframe` and `resize` from a client — there is no
 //! handler for a client offer. This mirrors the browser client, where
-//! `useLightraysStreaming.js` waits for `{"type":"offer"}` and replies with an
+//! `useCoordinatorStreaming.js` waits for `{"type":"offer"}` and replies with an
 //! answer. A native client must do the same.
 //!
 //! ## GStreamer API notes
@@ -22,7 +22,7 @@
 //! `webrtcbin` is driven through **signals**, not typed methods: `create-answer`
 //! and `set-remote-description` are emitted with `emit_by_name` and a
 //! `gst::Promise` carries the asynchronous reply. The pattern follows
-//! `services/lightrays/src/stream/webrtc.rs`, which is the one implementation in this repository
+//! `services/coordinator/src/stream/webrtc.rs`, which is the one implementation in this repository
 //! known to work against the same GStreamer version.
 //!
 //! Usage:
@@ -67,7 +67,7 @@ thread_local! {
 /// extracted in [`Shared::input_sender`], which is `Send`.
 struct Shared {
     /// `webrtcbin` is held as a plain `gst::Element`: the `WebRTCBin` wrapper
-    /// type does not exist in gstreamer-webrtc 0.23, and `lightrays` uses the
+    /// type does not exist in gstreamer-webrtc 0.23, and `coordinator` uses the
     /// element directly for the same reason.
     webrtc: Mutex<Option<gst::Element>>,
     /// Set once the answer has been sent, so ICE is not trickled before the
@@ -167,8 +167,8 @@ fn run() -> Result<(), BoxError> {
     // ── Input data channel ──
     //
     // The client does NOT create this channel: the *server* creates it
-    // (`services/lightrays/src/stream/mod.rs` calls `setup_data_channel`), exactly as the
-    // browser client expects — `useLightraysStreaming.js` only listens on
+    // (`services/coordinator/src/stream/mod.rs` calls `setup_data_channel`), exactly as the
+    // browser client expects — `useCoordinatorStreaming.js` only listens on
     // `pc.ondatachannel` and never calls `createDataChannel`.
     //
     // Creating one here as well produced a second, conflicting channel
@@ -287,7 +287,7 @@ fn attach_video_branch(
 
     // Selected from the negotiated encoding, so the same branch serves H.265
     // once the server starts sending it. Today it always sends H.264 — see
-    // services/lightrays/src/pipeline/encoder.rs::select_encoder.
+    // services/coordinator/src/pipeline/encoder.rs::select_encoder.
     let (depay_name, parse_name, hw_decoder, sw_decoder) = match encoding.as_str() {
         "H264" => ("rtph264depay", "h264parse", "vah264dec", "avdec_h264"),
         "H265" => ("rtph265depay", "h265parse", "vah265dec", "avdec_h265"),
@@ -364,12 +364,12 @@ async fn signalling_loop(
     let mut request = url.clone().into_client_request()?;
     {
         let headers = request.headers_mut();
-        // services/lightrays/src/server/auth.rs accepts the ticket either as the second
+        // services/coordinator/src/server/auth.rs accepts the ticket either as the second
         // Sec-WebSocket-Protocol value or as a Bearer token; send both so the
         // spike survives either server configuration.
         headers.insert(
             "sec-websocket-protocol",
-            HeaderValue::from_str(&format!("lightrays, {ticket}"))?,
+            HeaderValue::from_str(&format!("coordinator, {ticket}"))?,
         );
         headers.insert(
             "authorization",
@@ -472,7 +472,7 @@ fn handle_server_message(
 ///
 /// `create-answer` is a `webrtcbin` signal, not a method: it is emitted with a
 /// `gst::Promise` and the reply arrives as a `gst::Structure` carrying an
-/// `answer` field. This mirrors how `services/lightrays/src/stream/webrtc.rs` obtains the offer
+/// `answer` field. This mirrors how `services/coordinator/src/stream/webrtc.rs` obtains the offer
 /// on the server side.
 fn answer_offer(shared: &Arc<Shared>, offer_sdp: &str) -> Result<String, BoxError> {
     let webrtc = shared
@@ -487,7 +487,7 @@ fn answer_offer(shared: &Arc<Shared>, offer_sdp: &str) -> Result<String, BoxErro
     let offer = gst_webrtc::WebRTCSessionDescription::new(gst_webrtc::WebRTCSDPType::Offer, sdp);
 
     // set-remote-description is synchronous enough for our purpose; the promise
-    // is interrupted immediately, as lightrays does for the answer direction.
+    // is interrupted immediately, as coordinator does for the answer direction.
     let promise = gst::Promise::new();
     webrtc.emit_by_name::<()>("set-remote-description", &[&offer, &promise]);
     promise.interrupt();

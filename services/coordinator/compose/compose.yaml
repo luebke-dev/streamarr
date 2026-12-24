@@ -1,0 +1,61 @@
+# Standalone game runner. Add one of the dev or prod overrides in this directory.
+# For the full media and game stack use the repository's top-level Compose file.
+services:
+  coordinator:
+    build:
+      context: ..
+      dockerfile: Containerfile
+    image: &runner-image streamarr-coordinator-standalone:local
+    depends_on:
+      coordinator-runtime:
+        condition: service_healthy
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      COORDINATOR_HOSTNAME: Coordinator
+      COORDINATOR_API_PORT: "8080"
+      COORDINATOR_STREAMING_PORT: "8081"
+      COORDINATOR_METRICS_PORT: "9090"
+      COORDINATOR_METRICS_BIND_ADDR: "127.0.0.1"
+      COORDINATOR_STATE_DIR: /etc/coordinator
+      XDG_RUNTIME_DIR: /tmp/coordinator-runtime
+      RUST_LOG: info
+    volumes:
+      - runtime-control:/run/streamarr-runtime:ro
+      - /tmp/coordinator-runtime:/tmp/coordinator-runtime
+      - /etc/coordinator:/etc/coordinator
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  coordinator-runtime:
+    image: *runner-image
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/coordinator", "runtime"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    environment:
+      COORDINATOR_ALLOW_CARD_NODES: "1"
+      COORDINATOR_STATE_DIR: /etc/coordinator
+      XDG_RUNTIME_DIR: /tmp/coordinator-runtime
+    volumes:
+      - runtime-control:/run/streamarr-runtime:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - /tmp/coordinator-runtime:/tmp/coordinator-runtime:ro
+      - /etc/coordinator/apps_state:/etc/coordinator/apps_state:rw
+    healthcheck:
+      test: ["CMD", "coordinator", "runtime-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  runtime-control:

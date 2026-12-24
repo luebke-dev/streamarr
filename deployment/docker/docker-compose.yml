@@ -23,13 +23,13 @@ x-app: &app
     STREAMARR_RETRO_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-retro:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5ca8746be1d3c2c1df2b7a8cdf86a35286aa856241c514eb7e38fc9fde2140fc}
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
     STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
-    LIGHTRAYS_URL: http://lightrays:8009
+    COORDINATOR_URL: http://coordinator:8009
     STREAMARR_CLOUD_URL: ${STREAMARR_CLOUD_URL:-}
     STREAMARR_LINK_GATEWAY: ${STREAMARR_LINK_GATEWAY:-}
     TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
     STREAMARR_PROXY_SERVICE: frontend
     TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
-    LIGHTRAYS_STATE_DIR: /state/lightrays
+    COORDINATOR_STATE_DIR: /state/coordinator
     STREAMARR_ARTWORK_CACHE_ENABLED: ${STREAMARR_ARTWORK_CACHE_ENABLED:-true}
     STREAMARR_ARTWORK_CACHE_DIR: /cache/artwork
   entrypoint: &run
@@ -42,15 +42,15 @@ x-app: &app
       env = os.environ
       required = ['POSTGRES_PASSWORD', 'SECRET_KEY']
       if sys.argv[1] not in ('taskiq', 'alembic'):
-          required.extend(['LIGHTRAYS_JWT_SECRET', 'DOWNLOADER_WEBHOOK_SECRET', 'METRICS_TOKEN'])
+          required.extend(['COORDINATOR_JWT_SECRET', 'DOWNLOADER_WEBHOOK_SECRET', 'METRICS_TOKEN'])
       for key in required:
           env[key] = Path('/keys',key).read_text()
       user,password,db = (quote(env[k],safe='') for k in ('POSTGRES_USER','POSTGRES_PASSWORD','POSTGRES_DB'))
       env['DATABASE_URL'] = f'postgresql+asyncpg://{user}:{password}@db:5432/{db}'
       root = Path(env['STREAMARR_DATA_HOST'])
       if root.is_absolute():
-          env.setdefault('LIGHTRAYS_GAMES_LIBRARY_HOST',str(root/'library/games'))
-          env.setdefault('LIGHTRAYS_GAMING_STORAGE_HOST',str(root/'users'))
+          env.setdefault('COORDINATOR_GAMES_LIBRARY_HOST',str(root/'library/games'))
+          env.setdefault('COORDINATOR_GAMING_STORAGE_HOST',str(root/'users'))
       executable = '/app/.venv/bin/' + sys.argv[1]
       os.execv(executable, [executable, *sys.argv[2:]])
   depends_on:
@@ -68,7 +68,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       SECRET_KEY: ${SECRET_KEY:-}
-      LIGHTRAYS_JWT_SECRET: ${LIGHTRAYS_JWT_SECRET:-}
+      COORDINATOR_JWT_SECRET: ${COORDINATOR_JWT_SECRET:-}
       DOWNLOADER_WEBHOOK_SECRET: ${DOWNLOADER_WEBHOOK_SECRET:-}
     volumes:
       - ${DATA_DIR:-./data}:/state:rw,z
@@ -89,7 +89,20 @@ services:
         keys.chmod(0o700)
         for group in ('app','core','db','gaming','downloads','metrics'):
             directory('secrets/'+group)
-        for name,group in [('POSTGRES_PASSWORD','db'),('SECRET_KEY','app'),('LIGHTRAYS_JWT_SECRET','gaming'),('DOWNLOADER_WEBHOOK_SECRET','downloads'),('METRICS_TOKEN','metrics')]:
+        # Import the previous signing key once. Never rotate existing hosts
+        # on upgrade, even if only one of the original key files remains.
+        def previous_signing_key():
+            values = set()
+            for group in ('app','gaming'):
+                old = keys/group/'LIGHTRAYS_JWT_SECRET'
+                if old.is_symlink() or (old.exists() and not old.is_file()):
+                    raise SystemExit('Invalid previous signing key path')
+                if old.exists():
+                    values.add(old.read_text())
+            if len(values) > 1:
+                raise SystemExit('Conflicting previous signing keys. Restore the original key before upgrading.')
+            return next(iter(values), None)
+        for name,group in [('POSTGRES_PASSWORD','db'),('SECRET_KEY','app'),('COORDINATOR_JWT_SECRET','gaming'),('DOWNLOADER_WEBHOOK_SECRET','downloads'),('METRICS_TOKEN','metrics')]:
             path = keys/'app'/name
             supplied = os.getenv(name)
             if path.is_symlink() or (keys/group/name).is_symlink():
@@ -99,6 +112,12 @@ services:
                 if supplied and supplied != value:
                     raise SystemExit(f'{name} differs from stored key. Restore the original or rotate explicitly.')
             else:
+                if name == 'COORDINATOR_JWT_SECRET':
+                    previous = previous_signing_key()
+                    if previous is not None:
+                        if not previous.strip() or (supplied and supplied != previous):
+                            raise SystemExit('COORDINATOR_JWT_SECRET differs from the original signing key.')
+                        supplied = previous
                 if not supplied and name in ('POSTGRES_PASSWORD','SECRET_KEY') and (root/'postgres/PG_VERSION').exists():
                     raise SystemExit(f'Restore {name} for the existing database before starting.')
                 value = supplied or secrets.token_hex(32)
@@ -116,6 +135,16 @@ services:
                         out.write(value)
                     tmp.chmod(0o444)
                     tmp.replace(dest)
+        # Move only persistent runner state on the same filesystem. A second
+        # populated tree must be resolved by the operator, never merged.
+        old = root/'lightrays/state'
+        if old.resolve() != old:
+            raise SystemExit('Invalid previous game state path')
+        if old.is_dir() and any(old.iterdir()):
+            target = directory('coordinator')/'state'
+            if target.is_symlink() or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
+                raise SystemExit('Both game state paths are in use. Keep the original game profiles before upgrading.')
+            old.rename(target)
         for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','elastic'):
             path = directory(name)
             uid = 1000 if name.startswith(('elastic','torrent')) else 1001
@@ -174,7 +203,7 @@ services:
       - &cache ${DATA_DIR:-./data}/cache:/cache:rw,z
       - &temp ${DATA_DIR:-./data}/temp:/temp:rw,z
       - &backups ${DATA_DIR:-./data}/backups:/backups:rw,z
-      - &runner-state ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:ro,z
+      - &runner-state ${DATA_DIR:-./data}/coordinator/state:/state/coordinator:ro,z
     command: ["uvicorn","streamarr.runtime.api:app","--no-proxy-headers","--no-access-log","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
     healthcheck:
       <<: *check
@@ -241,18 +270,18 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9080/health"]
 
   # The private API has no engine socket. Only the local runtime starts jobs.
-  lightrays:
+  coordinator:
     depends_on:
       init: *ready
-      lightrays-runtime:
+      coordinator-runtime:
         condition: service_healthy
     entrypoint:
       - /bin/sh
       - -ec
       - |
-        export LIGHTRAYS_JWT_SECRET="$$(cat /keys/LIGHTRAYS_JWT_SECRET)"
+        export COORDINATOR_JWT_SECRET="$$(cat /keys/COORDINATOR_JWT_SECRET)"
         exec /entrypoint.sh
-    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
+    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-coordinator:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
@@ -260,13 +289,13 @@ services:
     environment:
       # The pinned image also needs the matching patched GStreamer Vulkan library.
       LD_LIBRARY_PATH: /usr/local/lib
-      LIGHTRAYS_API_PORT: "8009"
-      LIGHTRAYS_RUNTIME: docker
-      LIGHTRAYS_MEDIA_ENABLED: "1"
-      LIGHTRAYS_GAME_CONTAINERS: "0"
-      LIGHTRAYS_CORS_ORIGINS: ""
-      XDG_RUNTIME_DIR: /run/lightrays
-      LIGHTRAYS_STATE_DIR: /state/lightrays
+      COORDINATOR_API_PORT: "8009"
+      COORDINATOR_RUNTIME: docker
+      COORDINATOR_MEDIA_ENABLED: "1"
+      COORDINATOR_GAME_CONTAINERS: "0"
+      COORDINATOR_CORS_ORIGINS: ""
+      XDG_RUNTIME_DIR: /run/coordinator
+      COORDINATOR_STATE_DIR: /state/coordinator
     volumes:
       - runtime-control:/run/streamarr-runtime:ro
       - ${DATA_DIR:-./data}/secrets/gaming:/keys:ro,z
@@ -275,19 +304,19 @@ services:
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
       - *cache
       - *temp
-      - ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:rw,z
+      - ${DATA_DIR:-./data}/coordinator/state:/state/coordinator:rw,z
     healthcheck:
       <<: *check
       # On a cold host the first FFmpeg pull and encoder probe can take 180s.
       start_period: 190s
-      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${COORDINATOR_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
 
   # No ports, signing keys, application settings or shared host network.
-  lightrays-runtime:
+  coordinator-runtime:
     depends_on:
       init: *ready
     image: *runner-image
-    entrypoint: ["/usr/local/bin/lightrays", "runtime"]
+    entrypoint: ["/usr/local/bin/coordinator", "runtime"]
     restart: unless-stopped
     network_mode: none
     read_only: true
@@ -296,8 +325,8 @@ services:
     group_add: ["1001"]
     environment:
       LD_LIBRARY_PATH: /usr/local/lib
-      LIGHTRAYS_MEDIA_ENABLED: "1"
-      LIGHTRAYS_GAME_CONTAINERS: "0"
+      COORDINATOR_MEDIA_ENABLED: "1"
+      COORDINATOR_GAME_CONTAINERS: "0"
     volumes:
       - runtime-control:/run/streamarr-runtime:rw
       - /var/run/docker.sock:/var/run/docker.sock:rw
@@ -307,7 +336,7 @@ services:
       - ${DATA_DIR:-./data}/cache:/cache:ro,z
       - ${DATA_DIR:-./data}/temp:/temp:ro,z
     healthcheck:
-      test: ["CMD", "lightrays", "runtime-check"]
+      test: ["CMD", "coordinator", "runtime-check"]
       interval: 10s
       timeout: 5s
       start_period: 15s
@@ -338,7 +367,7 @@ services:
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec usenet-downloader']
     image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:067fa7cab17906d2b69294087bea56e77055f187c43de96b33b5d180fc1ea7a0}
     restart: unless-stopped
-    # Keep downloaded files accessible to both the importer and Lightrays.
+    # Keep downloaded files accessible to both the importer and Coordinator.
     user: "${MEDIA_UID:-1001}:${MEDIA_GID:-1001}"
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/usenet
@@ -488,8 +517,8 @@ configs:
               proxy_pass $$media_origin/api/media/read;
           }
           # Resolve the session owner on every handshake. Never forward cookies or
-          # other Streamarr credentials to an additional Lightrays host.
-          location = /api/lightrays/signal-target {
+          # other Streamarr credentials to an additional Coordinator host.
+          location = /api/coordinator/signal-target {
               internal;
               proxy_pass_request_headers off;
               proxy_pass_request_body off;
@@ -498,10 +527,10 @@ configs:
               proxy_set_header Sec-WebSocket-Protocol $$http_sec_websocket_protocol;
               proxy_set_header X-Streamarr-Signal-Path $$request_uri;
               set $$signaling http://backend:8000;
-              proxy_pass $$signaling/api/lightrays/signal-target;
+              proxy_pass $$signaling/api/coordinator/signal-target;
           }
-          location /api/lightrays-ws/ {
-              auth_request /api/lightrays/signal-target;
+          location /api/coordinator-ws/ {
+              auth_request /api/coordinator/signal-target;
               auth_request_set $$runner $$upstream_http_x_streamarr_runner;
               proxy_pass_request_headers off;
               proxy_http_version 1.1;

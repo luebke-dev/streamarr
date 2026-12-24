@@ -64,20 +64,20 @@ services:
       - APP_URL=${APP_URL:-http://localhost:${FRONTEND_PORT:-3001}}
       - STREAMARR_CLOUD_URL=${STREAMARR_CLOUD_URL:-}
       - STREAMARR_LINK_GATEWAY=${STREAMARR_LINK_GATEWAY:-}
-      - LIGHTRAYS_URL=http://lightrays:8080
-      - LIGHTRAYS_PUBLIC_URL=${LIGHTRAYS_PUBLIC_URL:-}
+      - COORDINATOR_URL=http://coordinator:8080
+      - COORDINATOR_PUBLIC_URL=${COORDINATOR_PUBLIC_URL:-}
       - STREAMARR_MEDIA_PROXY=nginx
       - DOWNLOADER_WEBHOOK_SECRET=${DOWNLOADER_WEBHOOK_SECRET}
-      - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
-      - LIGHTRAYS_DEFAULT_RUNTIME_PROFILE=${LIGHTRAYS_DEFAULT_RUNTIME_PROFILE:-gow-steam}
+      - COORDINATOR_JWT_SECRET=${COORDINATOR_JWT_SECRET}
+      - COORDINATOR_DEFAULT_RUNTIME_PROFILE=${COORDINATOR_DEFAULT_RUNTIME_PROFILE:-gow-steam}
       # Lets the Steam library import read a user's persistent Steam state
-      # (apps_state/<user>-steam) written by the Lightrays session container.
-      - LIGHTRAYS_STATE_DIR=/state/lightrays
+      # (apps_state/<user>-steam) written by the Coordinator session container.
+      - COORDINATOR_STATE_DIR=/state/coordinator
       # Host path of the games library (container /library/games), so the retro
       # launch can bind-mount a game's ROM into the sibling game container.
-      - LIGHTRAYS_GAMES_LIBRARY_HOST=${GAMES_DIR:-${DATA_DIR:-./data}/library/games}
-      - LIGHTRAYS_GAMING_STORAGE_CONTAINER=/user-data
-      - LIGHTRAYS_GAMING_STORAGE_HOST=${DATA_DIR:-${PROJECT_ROOT:-${PWD}}/data}/users
+      - COORDINATOR_GAMES_LIBRARY_HOST=${GAMES_DIR:-${DATA_DIR:-./data}/library/games}
+      - COORDINATOR_GAMING_STORAGE_CONTAINER=/user-data
+      - COORDINATOR_GAMING_STORAGE_HOST=${DATA_DIR:-${PROJECT_ROOT:-${PWD}}/data}/users
       - PROJECT_ROOT=${PROJECT_ROOT:-${PWD}}
       - STREAMARR_ARTWORK_CACHE_ENABLED=${STREAMARR_ARTWORK_CACHE_ENABLED:-true}
       - STREAMARR_ARTWORK_CACHE_DIR=/cache/artwork
@@ -98,9 +98,9 @@ services:
       # pg_dump archives for disaster recovery (STREAMARR_BACKUP_DIR).
       - ${DATA_DIR:-./data}/backups:/backups:rw,z
       - ${DATA_DIR:-./data}/users:/user-data:rw,z
-      # Read-only view of the Lightrays state dir so the backend can read a
+      # Read-only view of the Coordinator state dir so the backend can read a
       # user's persistent Steam library (apps_state/<user>-steam) for import.
-      - ${LIGHTRAYS_HOST_STATE_DIR}:/state/lightrays:ro,z
+      - ${COORDINATOR_HOST_STATE_DIR}:/state/coordinator:ro,z
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -135,8 +135,8 @@ services:
       - APP_URL=${APP_URL:-http://localhost:${FRONTEND_PORT:-3001}}
       - STREAMARR_CLOUD_URL=${STREAMARR_CLOUD_URL:-}
       - STREAMARR_LINK_GATEWAY=${STREAMARR_LINK_GATEWAY:-}
-      - LIGHTRAYS_URL=http://lightrays:8080
-      - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
+      - COORDINATOR_URL=http://coordinator:8080
+      - COORDINATOR_JWT_SECRET=${COORDINATOR_JWT_SECRET}
       - STREAMARR_PUSH_BRIDGE_URL=${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
       - SECRET_KEY=${SECRET_KEY}
       - PROJECT_ROOT=${PROJECT_ROOT:-${PWD}}
@@ -147,7 +147,7 @@ services:
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:rw,z
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
-      - ${LIGHTRAYS_HOST_STATE_DIR}:/state/lightrays:ro,z
+      - ${COORDINATOR_HOST_STATE_DIR}:/state/coordinator:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
@@ -213,34 +213,34 @@ services:
       - "${FRONTEND_PORT:-3001}:3000"
 
   # ---------------------------------------------------------------------------
-  # Lightrays (WebRTC / streaming relay)
+  # Coordinator (WebRTC / streaming relay)
   # ---------------------------------------------------------------------------
-  lightrays:
+  coordinator:
     build:
-      context: ./services/lightrays
+      context: ./services/coordinator
       dockerfile: Containerfile
-    image: &runner-image streamarr-lightrays-dev:local
+    image: &runner-image streamarr-coordinator-dev:local
     depends_on:
-      lightrays-runtime:
+      coordinator-runtime:
         condition: service_healthy
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
     environment:
-      - LIGHTRAYS_HOSTNAME=${LIGHTRAYS_HOSTNAME:-lightrays}
-      - LIGHTRAYS_API_PORT=8080
-      - LIGHTRAYS_STREAMING_PORT=8081
-      - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
-      - LIGHTRAYS_CORS_ORIGINS=${LIGHTRAYS_CORS_ORIGINS:-*}
+      - COORDINATOR_HOSTNAME=${COORDINATOR_HOSTNAME:-coordinator}
+      - COORDINATOR_API_PORT=8080
+      - COORDINATOR_STREAMING_PORT=8081
+      - COORDINATOR_JWT_SECRET=${COORDINATOR_JWT_SECRET}
+      - COORDINATOR_CORS_ORIGINS=${COORDINATOR_CORS_ORIGINS:-*}
       # Host-path prefixes an admin-gated app_mounts bind may expose inside a
       # game container (e.g. a downloaded Wine game dir). Empty = feature off
       # (fail-closed). Comma-separated absolute host paths.
-      - LIGHTRAYS_ALLOWED_MOUNT_PREFIXES=${LIGHTRAYS_ALLOWED_MOUNT_PREFIXES:-}
-      - LIGHTRAYS_MEDIA_ENABLED=1
-      - LIGHTRAYS_GAME_CONTAINERS=1
-      - XDG_RUNTIME_DIR=/tmp/lightrays-runtime
-      - LIGHTRAYS_STATE_DIR=/state/lightrays
+      - COORDINATOR_ALLOWED_MOUNT_PREFIXES=${COORDINATOR_ALLOWED_MOUNT_PREFIXES:-}
+      - COORDINATOR_MEDIA_ENABLED=1
+      - COORDINATOR_GAME_CONTAINERS=1
+      - XDG_RUNTIME_DIR=/tmp/coordinator-runtime
+      - COORDINATOR_STATE_DIR=/state/coordinator
       - RUST_LOG=info
     volumes:
       - runtime-control:/run/streamarr-runtime:ro
@@ -253,17 +253,17 @@ services:
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
       - ${DATA_DIR:-./data}/temp:/temp:rw,z
-      - ${LIGHTRAYS_HOST_XDG_RUNTIME_DIR}:/tmp/lightrays-runtime:rw,z
-      - ${LIGHTRAYS_HOST_STATE_DIR}:/state/lightrays:rw,z
+      - ${COORDINATOR_HOST_XDG_RUNTIME_DIR}:/tmp/coordinator-runtime:rw,z
+      - ${COORDINATOR_HOST_STATE_DIR}:/state/coordinator:rw,z
     ports:
-      - "${LIGHTRAYS_PORT:-8009}:8080"
+      - "${COORDINATOR_PORT:-8009}:8080"
       - "8099:8081"
     networks: [default, retro]
 
-  lightrays-runtime:
+  coordinator-runtime:
     image: *runner-image
     pull_policy: never
-    entrypoint: ["/usr/local/bin/lightrays", "runtime"]
+    entrypoint: ["/usr/local/bin/coordinator", "runtime"]
     restart: unless-stopped
     network_mode: none
     read_only: true
@@ -271,18 +271,18 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     environment:
-      LIGHTRAYS_MEDIA_ENABLED: "1"
-      LIGHTRAYS_GAME_CONTAINERS: "1"
-      LIGHTRAYS_ALLOWED_MOUNT_PREFIXES: ${LIGHTRAYS_ALLOWED_MOUNT_PREFIXES:-}
-      LIGHTRAYS_RETRO_NETWORK: ${COMPOSE_PROJECT_NAME:-streamarr}-retro
-      LIGHTRAYS_ALLOW_CARD_NODES: ${LIGHTRAYS_ALLOW_CARD_NODES:-true}
-      LIGHTRAYS_STATE_DIR: /state/lightrays
-      XDG_RUNTIME_DIR: /tmp/lightrays-runtime
+      COORDINATOR_MEDIA_ENABLED: "1"
+      COORDINATOR_GAME_CONTAINERS: "1"
+      COORDINATOR_ALLOWED_MOUNT_PREFIXES: ${COORDINATOR_ALLOWED_MOUNT_PREFIXES:-}
+      COORDINATOR_RETRO_NETWORK: ${COMPOSE_PROJECT_NAME:-streamarr}-retro
+      COORDINATOR_ALLOW_CARD_NODES: ${COORDINATOR_ALLOW_CARD_NODES:-true}
+      COORDINATOR_STATE_DIR: /state/coordinator
+      XDG_RUNTIME_DIR: /tmp/coordinator-runtime
     volumes:
       - runtime-control:/run/streamarr-runtime:rw
       - /var/run/docker.sock:/var/run/docker.sock:rw
-      - ${LIGHTRAYS_HOST_XDG_RUNTIME_DIR}:/tmp/lightrays-runtime:ro,z
-      - ${LIGHTRAYS_HOST_STATE_DIR}/apps_state:/state/lightrays/apps_state:rw,z
+      - ${COORDINATOR_HOST_XDG_RUNTIME_DIR}:/tmp/coordinator-runtime:ro,z
+      - ${COORDINATOR_HOST_STATE_DIR}/apps_state:/state/coordinator/apps_state:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:ro,z
       - ${MOVIES_DIR:-${DATA_DIR:-./data}/library/movies}:/library/movies:ro,z
       - ${SHOWS_DIR:-${DATA_DIR:-./data}/library/shows}:/library/shows:ro,z
@@ -294,7 +294,7 @@ services:
       - ${DATA_DIR:-./data}/cache:/cache:ro,z
       - ${DATA_DIR:-./data}/temp:/temp:ro,z
     healthcheck:
-      test: ["CMD", "lightrays", "runtime-check"]
+      test: ["CMD", "coordinator", "runtime-check"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -446,7 +446,7 @@ networks:
     name: ${COMPOSE_PROJECT_NAME:-streamarr}-retro
     internal: true
     labels:
-      io.streamarr.lightrays.retro: "true"
+      io.streamarr.coordinator.retro: "true"
 
 volumes:
   runtime-control:

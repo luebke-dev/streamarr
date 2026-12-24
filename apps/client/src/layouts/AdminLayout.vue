@@ -218,7 +218,7 @@ const groups = [
   {
     key: 'adminMenu.playbackStreaming',
     items: [
-      { to: '/admin/lightrays', label: 'adminMenu.lightrays', icon: 'mdi-server-network' },
+      { to: '/admin/coordinator', label: 'adminMenu.coordinator', icon: 'mdi-server-network' },
       {
         to: '/admin/game-profiles',
         label: 'adminRuntimes.title',

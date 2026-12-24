@@ -1,9 +1,9 @@
 """Flag long exact copies across maintained production sources."""
 
 import hashlib
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 ROOTS = (
     "apps/server/src",
@@ -12,7 +12,7 @@ ROOTS = (
     "apps/client/src-tauri/player/src",
     "apps/client/native/android",
     "apps/client/android-resources",
-    "services/lightrays/src",
+    "services/coordinator/src",
     "services/downloaders",
 )
 SUFFIXES = {".py", ".vue", ".js", ".ts", ".kt", ".java", ".rs"}

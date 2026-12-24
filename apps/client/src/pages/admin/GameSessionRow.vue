@@ -56,7 +56,7 @@ import { gameHealth } from 'src/utils/gamePreferences'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize, formatTime } from 'src/composables/useMediaFormatters'
-import { gameContainerStats } from 'src/services/lightraysService'
+import { gameContainerStats } from 'src/services/coordinatorService'
 
 const props = defineProps({ game: { type: Object, required: true } })
 const { t } = useI18n()

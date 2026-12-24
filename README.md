@@ -52,7 +52,7 @@ The native apps support media playback and native game streaming. On Windows, in
 
 - **One library.** Search across movies, TV series, music, games, books and audiobooks. Save favourites and build lists across libraries.
 - **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
-- **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Lightrays. Play with a controller, mouse and keyboard or touch controls.
+- **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
 - **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
@@ -102,7 +102,7 @@ Organize books into reading lists, open an EPUB from its cover and resume on ano
 
 ### Games
 
-Pick a title and press **Play** to stream it from your server. Streamarr uses Lightrays for game streaming and supports Steam, Wine and RetroArch.
+Pick a title and press **Play** to stream it from your server. Streamarr uses Coordinator for game streaming and supports Steam, Wine and RetroArch.
 
 ![Red Dead Redemption 2 above the Continue Playing row in the games library](docs/docs/assets/screenshots/games.jpg)
 

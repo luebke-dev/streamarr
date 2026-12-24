@@ -579,45 +579,45 @@ class SettingsSections:
             )
         return await self.get_invite_settings()
 
-    # Lightrays (cloud gaming) settings helpers
-    async def get_lightrays_settings(self) -> dict[str, Any]:
-        """Get Lightrays cloud gaming settings."""
+    # Coordinator (cloud gaming) settings helpers
+    async def get_coordinator_settings(self) -> dict[str, Any]:
+        """Get Coordinator cloud gaming settings."""
         return {
             "url": await self._settings_service.get(
-                "lightrays.url", "http://lightrays:8080"
+                "coordinator.url", "http://coordinator:8080"
             ),
             "default_runtime_profile": await self._settings_service.get(
-                "lightrays.default_runtime_profile", "gow-steam"
+                "coordinator.default_runtime_profile", "gow-steam"
             ),
             "default_fps": await self._settings_service.get(
-                "lightrays.default_fps", 60
+                "coordinator.default_fps", 60
             ),
             "default_bitrate_kbps": await self._settings_service.get(
-                "lightrays.default_bitrate_kbps", 10000
+                "coordinator.default_bitrate_kbps", 10000
             ),
         }
 
-    async def update_lightrays_settings(
+    async def update_coordinator_settings(
         self,
         url: str | None = None,
         default_runtime_profile: str | None = None,
         default_fps: int | None = None,
         default_bitrate_kbps: int | None = None,
     ) -> dict[str, Any]:
-        """Update Lightrays cloud gaming settings."""
+        """Update Coordinator cloud gaming settings."""
         if url is not None:
-            await self._settings_service.set("lightrays.url", url)
+            await self._settings_service.set("coordinator.url", url)
         if default_runtime_profile is not None:
             await self._settings_service.set(
-                "lightrays.default_runtime_profile", default_runtime_profile
+                "coordinator.default_runtime_profile", default_runtime_profile
             )
         if default_fps is not None:
-            await self._settings_service.set("lightrays.default_fps", default_fps)
+            await self._settings_service.set("coordinator.default_fps", default_fps)
         if default_bitrate_kbps is not None:
             await self._settings_service.set(
-                "lightrays.default_bitrate_kbps", default_bitrate_kbps
+                "coordinator.default_bitrate_kbps", default_bitrate_kbps
             )
-        return await self.get_lightrays_settings()
+        return await self.get_coordinator_settings()
 
     # System settings helpers
     async def get_system_settings(self) -> dict[str, Any]:

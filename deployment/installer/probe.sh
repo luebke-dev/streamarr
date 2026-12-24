@@ -32,7 +32,7 @@ def run(*args, optional=False):
     try:
         result = subprocess.run(args, capture_output=True, text=True, errors="replace")
     except OSError as exc:
-        raise SystemExit(f"  Cannot run {args[0]} in the Lightrays image: {exc}") from exc
+        raise SystemExit(f"  Cannot run {args[0]} in the Coordinator image: {exc}") from exc
     if result.returncode:
         error = f"  {args[0]} failed: {result.stderr.strip()[-400:]}"
         if optional:
@@ -62,7 +62,7 @@ if device.startswith("GPU-"):
     print(f"  NVIDIA driver {driver.strip()}, CUDA and video libraries available.")
     if gaming == "true":
         library("libEGL_nvidia.so.0")
-    # One short end-to-end video sample. Lightrays checks individual codecs
+    # One short end-to-end video sample. Coordinator checks individual codecs
     # with the configured FFmpeg worker after installation.
     sample = ("videotestsrc num-buffers=3 ! video/x-raw,format=NV12,width=320,height=240,"
               "framerate=30/1 ! nvh264enc ! h264parse ! nvh264dec ! fakesink")
@@ -80,7 +80,7 @@ if gaming == "true":
     library("libvulkan.so.1")
     run("gst-inspect-1.0", "waylanddisplaysrc")
     if "/usr/local/lib/gstreamer-1.0/libgstvulkan.so" not in run("gst-inspect-1.0", "vulkandownload"):
-        raise SystemExit("  The bundled GStreamer Vulkan plugin did not load. Check the Lightrays image.")
+        raise SystemExit("  The bundled GStreamer Vulkan plugin did not load. Check the Coordinator image.")
     run("gst-launch-1.0", "-q", "videotestsrc", "num-buffers=3", "!",
         "video/x-raw,format=RGBA,width=320,height=240", "!", "vulkanupload", "!",
         "video/x-raw(memory:VulkanImage)", "!", "vulkandownload", "!", "fakesink")
@@ -91,7 +91,7 @@ PROBE
 probe_gpus() {
     local image=$1 i failed=false
     for i in "${!gpu_devices[@]}"; do
-        info "Checking ${gpu_names[$i]} in an isolated Lightrays container."
+        info "Checking ${gpu_names[$i]} in an isolated Coordinator container."
         if ! probe_device "$image" "${gpu_devices[$i]}"; then
             failed=true
             if [[ ${gpu_devices[$i]} == GPU-* ]]; then
@@ -108,14 +108,14 @@ probe_gpus() {
 preflight_gpus() {
     ((${#gpu_devices[@]})) || return 0
     local image
-    # Resolve one distinct image. Both Lightrays roles use the same build.
+    # Resolve one distinct image. Both Coordinator roles use the same build.
     image=$(asset docker-compose.yml | docker compose -p streamarr-preflight --env-file /dev/null \
-        -f - config --images lightrays | grep -E '/streamarr-lightrays[:@]' | sort -u) ||
-        fatal "Could not resolve the Lightrays image from the installation bundle."
-    [[ $image != *$'\n'* ]] || fatal "Expected one Lightrays image."
+        -f - config --images coordinator | grep -E '/streamarr-coordinator[:@]' | sort -u) ||
+        fatal "Could not resolve the Coordinator image from the installation bundle."
+    [[ $image != *$'\n'* ]] || fatal "Expected one Coordinator image."
     if [[ $image != *@sha256:* ]] || ! docker image inspect "$image" >/dev/null 2>&1; then
-        info "Downloading the selected Lightrays image for the GPU check."
-        docker pull "$image" || fatal "Could not download Lightrays for the GPU check."
+        info "Downloading the selected Coordinator image for the GPU check."
+        docker pull "$image" || fatal "Could not download Coordinator for the GPU check."
     fi
     while ! probe_gpus "$image"; do
         info "GPU check failed. No project files have been written."
@@ -131,8 +131,8 @@ preflight_gpus() {
 
 check_installed_gpus() (
     local image
-    image=$(docker compose images -q lightrays)
-    [[ -n $image && $image != *$'\n'* ]] || fatal "Expected one installed Lightrays image."
+    image=$(docker compose images -q coordinator)
+    [[ -n $image && $image != *$'\n'* ]] || fatal "Expected one installed Coordinator image."
     info "Test host GPUs independently of current grants. This does not change the service."
     if yes_no "Include game streaming graphics checks?"; then GAMING=true; fi
     select_gpus "" "Test this GPU?"

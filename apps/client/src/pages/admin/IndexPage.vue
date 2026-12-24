@@ -235,7 +235,7 @@ const system = computed(() => [
   {
     count: data.resources?.history?.at(-1)?.hosts?.length,
     label: 'runnerCount',
-    path: 'lightrays',
+    path: 'coordinator',
   },
 ])
 const storage = ref(null)

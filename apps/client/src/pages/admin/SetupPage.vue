@@ -156,7 +156,7 @@
           no-caps
           icon="mdi-video"
           :label="t('setupGuide.playback')"
-          to="/admin/lightrays?setup=playback"
+          to="/admin/coordinator?setup=playback"
         />
       </template>
       <template v-if="step === 'extensions'">
@@ -166,8 +166,8 @@
             outline
             no-caps
             icon="mdi-gamepad-variant"
-            label="Lightrays"
-            to="/admin/lightrays?setup=extensions"
+            label="Coordinator"
+            to="/admin/coordinator?setup=extensions"
           />
         </div>
       </template>

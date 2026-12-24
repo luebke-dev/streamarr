@@ -160,7 +160,7 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
             detail="Playlist not found. Transcoding may not have started yet.",
         )
 
-    # Lightrays builds an EVENT playlist from the requested playback position.
+    # Coordinator builds an EVENT playlist from the requested playback position.
     # Until FFmpeg writes ENDLIST, players can otherwise jump to the live edge.
     event = "#EXT-X-PLAYLIST-TYPE:EVENT\n"
     if event in content and "#EXT-X-START:" not in content:
@@ -185,7 +185,7 @@ async def _is_transcoding(session_id: str, db: DatabaseSession) -> bool:
         session = await sessions.get_session(session_id)
         if session:
             status = await sessions.get_session_runtime_status(session)
-            return status.get("lightrays", {}).get("status") in {"running", "pending"}
+            return status.get("coordinator", {}).get("status") in {"running", "pending"}
         if db:
             async with ComputingService(db) as service:
                 tasks = await service.get_tasks_by_label(
@@ -380,7 +380,7 @@ async def stream_audio_file(request: Request, token: str | None = None):
 
     Used for audio-only content (music) where HLS transcoding is unnecessary.
     The browser's native <audio> element can play common formats (OGG, MP3, FLAC)
-    directly. Lightrays supports HTTP Range requests for seeking.
+    directly. Coordinator supports HTTP Range requests for seeking.
     """
     return await _direct_file_response(request, token, audio=True)
 

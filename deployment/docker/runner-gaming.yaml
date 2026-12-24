@@ -2,20 +2,20 @@
 # Keep the runtime sockets and connector settings local. Only the game profiles
 # live on the shared storage, at the same path as on the primary server.
 services:
-  lightrays:
+  coordinator:
     extends:
       file: gaming.yaml
-      service: lightrays
+      service: coordinator
     ports: !reset []
     environment:
-      LIGHTRAYS_API_BIND_ADDR: ${RUNNER_BIND:-127.0.0.1}
+      COORDINATOR_API_BIND_ADDR: ${RUNNER_BIND:-127.0.0.1}
     volumes:
-      - ${PWD:?Run Compose from the runner directory}/runner-runtime:/run/lightrays:rw,z
-      - ${DATA_DIR:?Mount the shared data directory}/lightrays/state/apps_state:/state/lightrays/apps_state:rw,z
+      - ${PWD:?Run Compose from the runner directory}/runner-runtime:/run/coordinator:rw,z
+      - ${DATA_DIR:?Mount the shared data directory}/coordinator/state/apps_state:/state/coordinator/apps_state:rw,z
 
-  lightrays-runtime:
+  coordinator-runtime:
     extends:
       file: gaming.yaml
-      service: lightrays-runtime
+      service: coordinator-runtime
     volumes:
-      - ${PWD:?Run Compose from the runner directory}/runner-runtime:/run/lightrays:ro,z
+      - ${PWD:?Run Compose from the runner directory}/runner-runtime:/run/coordinator:ro,z

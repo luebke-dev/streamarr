@@ -52,7 +52,11 @@ def test_control_endpoints_accept_no_paths_credentials_or_public_plaintext(value
 
 @pytest.mark.parametrize(
     "name",
-    ["http://lightrays:8009", "http://worker.internal:8009", "https://vpn.example.org"],
+    [
+        "http://coordinator:8009",
+        "http://worker.internal:8009",
+        "https://vpn.example.org",
+    ],
 )
 def test_endpoint_normalization(name):
     assert runners.endpoint(name.upper() + "/") == name
@@ -112,11 +116,11 @@ def test_secrets_and_tickets_are_bound_to_node_and_scope():
     assert secret not in repr(host) + repr(stored) + stored.model_dump_json()
     assert host.secret == secret
     claims = jwt.get_unverified_claims(
-        host.token("owner", "lightrays:ws", session_id="abc")
+        host.token("owner", "coordinator:ws", session_id="abc")
     )
     assert (
         claims["sub"] == "owner"
-        and claims["scope"] == "lightrays:ws"
+        and claims["scope"] == "coordinator:ws"
         and claims["sid"] == "abc"
     )
     assert claims["exp"] - claims["iat"] == 120
@@ -322,12 +326,12 @@ async def test_inventory_query_includes_draining_and_distinguishes_unavailable(
     monkeypatch.setattr(runners.Host, "request", request)
     rows, offline = await computing.collect_jobs()
     assert offline == {missing.id}
-    assert rows[0]["task_id"] == f"lr:{owner.id}:{job}"
+    assert rows[0]["task_id"] == f"coordinator:{owner.id}:{job}"
     service = computing.ComputingService(object())
     assert not await service.get_tasks_by_label("content_id", "other")
     assert await service.get_tasks_by_label("content_id", "film") == rows
     with pytest.raises(runners.Unavailable):
-        await service.terminate_task("lr:default:../bad")
+        await service.terminate_task("coordinator:default:../bad")
 
 
 @pytest.fixture
@@ -429,7 +433,7 @@ async def test_hls_uses_stable_job_address_and_rolls_back_untracked_launch(
     device = gpu()
     host = runner_pool(node("b", video_gpu=device.id), capabilities(devices=[device]))
     task = uuid.uuid4().hex
-    ref = f"lr:{host.id}:{task}"
+    ref = f"coordinator:{host.id}:{task}"
     monkeypatch.setattr(
         computing.SettingsSections,
         "get_transcoding_settings",
@@ -525,7 +529,7 @@ async def test_old_gpu_assignments_are_kept_on_their_host(monkeypatch):
     monkeypatch.setattr(runners.SettingsService, "get", AsyncMock(return_value=[]))
     old = {
         "transcoding.hardware_acceleration_device": "nvidia:2",
-        "lightrays.render_node": "gpu:" + "b" * 16,
+        "coordinator.render_node": "gpu:" + "b" * 16,
     }
     monkeypatch.setattr(
         runners.SettingsService, "get_many", AsyncMock(return_value=old)

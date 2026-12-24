@@ -351,7 +351,7 @@ it('uses the game player with no new session when resuming an existing store', a
   api.get.mockResolvedValueOnce({ data: [steam, battle] })
   const row = view()
   await flushPromises()
-  expect(api.get).toHaveBeenCalledWith('/api/lightrays/launchers')
+  expect(api.get).toHaveBeenCalledWith('/api/coordinator/launchers')
   expect(row.get('[data-store="steam"]').attributes('data-couch-item')).toBe('launcher-steam')
   expect(row.get('[data-store="battlenet"] img').attributes('src')).toBe(
     '/icons/launchers/battlenet.svg',

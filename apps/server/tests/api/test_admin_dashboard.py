@@ -163,7 +163,7 @@ async def test_game_counts_separate_launcher_and_rom_titles(
                 title=str(guid),
                 media_type=MediaType.GAMES,
                 availability_status=status,
-                extra_data={"lightrays": {"profile": ref}},
+                extra_data={"coordinator": {"profile": ref}},
             )
         )
         for path in paths:

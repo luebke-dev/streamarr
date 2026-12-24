@@ -135,7 +135,7 @@ class TranscodingOptions(BaseModel, extra="forbid"):
     thread_count: int | None = Field(default=None, ge=0, le=128, strict=True)
     default_crf: int | None = Field(default=None, ge=0, le=51, strict=True)
     hls_segment_duration: int | None = Field(default=None, ge=2, le=60, strict=True)
-    # Lightrays only accepts the LinuxServer image for isolated transcodes.
+    # Coordinator only accepts the LinuxServer image for isolated transcodes.
     ffmpeg_image: str | None = Field(
         default=None,
         max_length=255,

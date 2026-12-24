@@ -10,7 +10,7 @@ add_device() {
 check_nvidia_gaming() {
     local render=$1 modeset=$2 libraries
     if [[ -z $render ]]; then
-        info "Lightrays needs a DRM render node to offer this card for gaming. Check the nvidia_drm driver."
+        info "Coordinator needs a DRM render node to offer this card for gaming. Check the nvidia_drm driver."
     fi
     if [[ -r $modeset && $(<"$modeset") != Y ]]; then
         info "Gaming may fail. Check nvidia_drm.modeset=1 and the matching /dev/dri/renderD* node."

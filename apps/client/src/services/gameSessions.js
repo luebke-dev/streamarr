@@ -9,7 +9,7 @@ import { logger } from 'src/utils/logger'
 export const localGameSession = ref('')
 
 export async function gameLaunchers() {
-  return (await api.get('/api/lightrays/launchers')).data
+  return (await api.get('/api/coordinator/launchers')).data
 }
 
 export function gameRoute(session, mode = 'join') {
@@ -20,12 +20,12 @@ export function gameRoute(session, mode = 'join') {
 }
 
 export function endOwnGame(sessionId) {
-  return api.post('/api/lightrays/sessions/stop', { session_id: sessionId })
+  return api.post('/api/coordinator/sessions/stop', { session_id: sessionId })
 }
 
 export async function activeGames(previews = true) {
   const params = previews ? { previews, live_preview: true } : { previews }
-  const { data } = await api.get('/api/lightrays/sessions', { params })
+  const { data } = await api.get('/api/coordinator/sessions', { params })
   return data
 }
 
@@ -78,7 +78,7 @@ export function watchAndroidGames(router, auth) {
       .watchGames(
         owner() && server && auth.accessToken
           ? {
-              url: server + '/api/lightrays/sessions',
+              url: server + '/api/coordinator/sessions',
               linkUrl: notificationLink(owner()),
               token: auth.accessToken,
               owner: owner(),
@@ -105,7 +105,7 @@ export function watchAndroidGames(router, auth) {
       if (!row || owner() !== user) return
       if (mode === 'stop') {
         await endOwnGame(sid)
-        // Lightrays sends detached to every live socket. That event also
+        // Coordinator sends detached to every live socket. That event also
         // leaves this player, so do not pop the route a second time here.
       } else {
         const route = notificationRoute(row, mode)
@@ -155,7 +155,7 @@ export async function publishGameContext(sessionId, stats, media, device) {
   const resolution = stats?.resolution || ''
   const bounded = (value, max) => Math.min(max, Math.max(0, Math.round(Number(value) || 0)))
   const { data } = await api.post(
-    '/api/lightrays/sessions/context',
+    '/api/coordinator/sessions/context',
     {
       session_id: sessionId,
       resolution: /^\d{1,5}[x×]\d{1,5}$/.test(resolution) ? resolution : '',

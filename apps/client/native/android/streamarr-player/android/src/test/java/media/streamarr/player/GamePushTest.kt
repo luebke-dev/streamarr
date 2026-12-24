@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GamePushTest {
-    private val url = "https://example.org/api/lightrays/sessions"
+    private val url = "https://example.org/api/coordinator/sessions"
     private val remote = "https://" + "a".repeat(32) + ".link.streamarr.luebke.dev"
     private val localId = UUID.randomUUID().toString()
 
@@ -27,7 +27,7 @@ class GamePushTest {
 
     @Test fun onlyConfirmedHttpsLinkCanReplaceTheSleepingLanRoute() {
         assertEquals(url, GamePush.sessionsUrl(data(), false))
-        assertEquals("$remote/api/lightrays/sessions", GamePush.sessionsUrl(data(), true))
+        assertEquals("$remote/api/coordinator/sessions", GamePush.sessionsUrl(data(), true))
         for (invalid in listOf("", "$remote.attacker.example", "$remote/", "$remote@invalid.example",
                                remote.replace("https:", "http:"), "$remote?redirect=1")) {
             assertEquals(url, GamePush.sessionsUrl(data().put("linkUrl", invalid), true))

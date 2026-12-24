@@ -19,7 +19,7 @@ Check the [hardware guide](hardware.md) if you are choosing a server. Start with
 | Watch a movie or episode | Enable **Movies** or **Shows**, scan the corresponding folder and open a compatible file. Add [transcoding](../administration/transcoding.md) for clients that need it. |
 | Listen to music | Scan tagged audio files under **Music**. [Album and artist tags](../administration/libraries.md#music) help keep tracks together. |
 | Read or listen to a book | Enable **Books** and follow [Books and audiobooks](../administration/libraries.md#books-and-audiobooks). |
-| Play a game | Enable **Games**, start [Lightrays](../administration/game-streaming.md) and configure a runner for your game. |
+| Play a game | Enable **Games**, start [Coordinator](../administration/game-streaming.md) and configure a runner for your game. |
 | Find missing media | Configure your [indexers](../administration/indexers.md), [downloaders](../administration/downloaders.md) and [acquisition rules](../administration/acquisition.md). |
 | Connect from outside home | Use [Streamarr Link](../administration/link.md) or an HTTPS reverse proxy. |
 | Share the server | Set [permissions](../administration/user-management.md), invite users and optionally start a [watch party](../user-guide/watch-parties.md). |

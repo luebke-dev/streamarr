@@ -121,7 +121,7 @@ def _devices(rows):
 async def _runner_sample(host):
     point = {
         "id": host.id,
-        "name": host.policy.name or "Lightrays",
+        "name": host.policy.name or "Coordinator",
         "status": "unavailable",
         "gpus": [],
     }
@@ -131,7 +131,7 @@ async def _runner_sample(host):
             response = await client.get(
                 host.url + "/api/gpu-samples",
                 params={"system": "true"},
-                headers=host.headers("system-monitor", "lightrays:metrics"),
+                headers=host.headers("system-monitor", "coordinator:metrics"),
                 timeout=2,
                 follow_redirects=False,
             )
@@ -311,7 +311,7 @@ async def monitor_snapshot(db, interval, *, latest=False):
             logger.warning("Admin metrics partially unavailable", exc_info=True)
     sample = history[-1] if history else {}
     hosts = sample.get("hosts")
-    status["lightrays"] = (
+    status["coordinator"] = (
         all(host["status"] != "unavailable" for host in hosts)
         if hosts and 0 <= time.time() - sample["at"] <= 3 * interval
         else None

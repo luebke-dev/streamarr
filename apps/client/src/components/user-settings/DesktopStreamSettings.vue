@@ -85,8 +85,8 @@
           >
             {{
               label(
-                `Mit H.264 sendet LightRays ${h264.width} × ${h264.height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.`,
-                `With H.264, LightRays streams at ${h264.width} × ${h264.height}. Full width requires HEVC or AV1 support on the host.`,
+                `Mit H.264 sendet Coordinator ${h264.width} × ${h264.height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.`,
+                `With H.264, Coordinator streams at ${h264.width} × ${h264.height}. Full width requires HEVC or AV1 support on the host.`,
               )
             }}
           </q-banner>

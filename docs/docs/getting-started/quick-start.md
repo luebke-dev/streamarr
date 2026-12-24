@@ -22,7 +22,7 @@ Give the service user (UID 1001 in Compose) permission to read the file and trav
 ## Steps 1–4 · Create the administrator
 
 1. **System Configuration**. Enter the private setup key from your server. If the key has expired, select **First administrator key** in the [management menu](../administration/updates.md#manage-a-server) or use the [manual Compose command](installation.md#docker-compose). Choose **Site Name** and **Language**.
-2. **System checks**. Review database access, storage and graphics devices. Check the [Lightrays host](../administration/lightrays.md) and its tested codecs. Direct playback needs a file delivery host. Direct playback works without a GPU. The included host also runs analysis and conversion jobs through Docker.
+2. **System checks**. Review database access, storage and graphics devices. Check the [Coordinator host](../administration/coordinator.md) and its tested codecs. Direct playback needs a file delivery host. Direct playback works without a GPU. The included host also runs analysis and conversion jobs through Docker.
 3. **Administrator Account**. Enter your first and last names, email address and password.
 4. **Review account**. Select **Create account and continue**. The first account invalidates the key. If sign-in is interrupted, sign in with that account and resume the unfinished wizard at `/admin/setup`.
 
@@ -37,7 +37,7 @@ For a local playback test, select **Skip optional steps and review** and go to [
 | Step | What to check |
 | --- | --- |
 | **6 · Metadata** | Connect [providers](../administration/plugins.md) for artwork, descriptions and cast. This is separate from finding files. |
-| **7 · Playback** | Open [Transcoding defaults](../administration/transcoding.md#transcoding-defaults) in Lightrays. The included Lightrays host can transcode on the CPU. |
+| **7 · Playback** | Open [Transcoding defaults](../administration/transcoding.md#transcoding-defaults) in Coordinator. The included Coordinator host can transcode on the CPU. |
 | **8 · Extensions** | Add an [indexer](../administration/indexers.md) and [download client](../administration/downloaders.md) for on-demand transfers. Select **Use service** or the pencil icon beside the service. Enter your Usenet credentials and optional WireGuard profile in the same dialog, then select **Save**. |
 | **9 · Server address** | Save the origin users can reach, including the scheme and any port. Omit paths. It is used in invitations and sign-in. Saving it does not open a port. |
 | **10 · Streamarr Link** | [Connect the server](../administration/link.md) for optional remote access or relayed gaming. Select **Continue** to stay local. |

@@ -1,10 +1,10 @@
 ---
-description: Stream PC and retro games from your server with Lightrays. Play on Android, desktop or browser with a gamepad or touch controls.
+description: Stream PC and retro games from your server with Coordinator. Play on Android, desktop or browser with a gamepad or touch controls.
 ---
 
 # Games
 
-[Lightrays](../administration/game-streaming.md) runs games on your server and sends video and sound to your device. You need a configured game, a compatible runtime and permission to play. A catalog entry from IGDB supplies artwork and details only.
+[Coordinator](../administration/game-streaming.md) runs games on your server and sends video and sound to your device. You need a configured game, a compatible runtime and permission to play. A catalog entry from IGDB supplies artwork and details only.
 
 ## The games library
 
@@ -63,7 +63,7 @@ Choose a client for the available controls and codecs. All three can join a runn
 
     Press **Ctrl + M** to show the toolbar. Click the status area for diagnostics. To rejoin from another browser, open the live card on Home.
 
-For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the Lightrays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
+For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the Coordinator H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
 
 ### Switch devices during a game
 
@@ -75,9 +75,9 @@ A pulsing multicolor frame marks a running game. With reduced motion enabled the
 
 To move a session instead of sharing it, choose **Take over** in the Android notification or a supported desktop notification.
 
-During a takeover, the original device stays connected until the new player reports its first frame. Lightrays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
+During a takeover, the original device stays connected until the new player reports its first frame. Coordinator then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
 
-Lightrays fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
+Coordinator fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
 
 On desktop, use **Ctrl + Alt + Shift + Q** to choose whether to disconnect or end the session. In a browser, use **Disconnect** or navigate back within Streamarr. Closing the browser tab bypasses the dialog. **End session** stops the game for everyone connected.
 

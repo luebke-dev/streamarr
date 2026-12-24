@@ -1,9 +1,9 @@
 """Game-runtimes admin API — CRUD for container profiles.
 
 A "game runtime" is a global, admin-controlled :class:`ContainerProfile`: the
-Docker image plus the server-side ``runtime_profile`` Lightrays resolves, a
+Docker image plus the server-side ``runtime_profile`` Coordinator resolves, a
 shared container ``env``, and the persistent-state ``state_scope``. Individual
-games reference a runtime by name/guid via ``extra_data.lightrays.profile``.
+games reference a runtime by name/guid via ``extra_data.coordinator.profile``.
 
 The underlying table is ``container_profile`` — "runtime" is only the
 user-facing name in the admin UI. All endpoints require a superuser; runtimes
@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.modules.gaming.services import container_profiles as profiles
 from streamarr.modules.gaming.services import launchers
-from streamarr.modules.gaming.services.lightrays import (
+from streamarr.modules.gaming.services.coordinator import (
     runner_inventory,
     save_runner_settings,
 )
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# runtime_profile values Lightrays knows how to resolve (see launch.rs
+# runtime_profile values Coordinator knows how to resolve (see launch.rs
 # build_container_config). "gow-app" is the generic, GOW-agnostic launcher.
 ALLOWED_RUNTIME_PROFILES = {"none", "gow-steam", "gow-app"}
 # Persistent-state scope for the /home/retro mount (see ContainerProfile).
@@ -234,7 +234,7 @@ async def inventory(
             guids.append(UUID(key))
         except ValueError:
             continue
-    ref = MediaItem.extra_data["lightrays"]["profile"].as_string()
+    ref = MediaItem.extra_data["coordinator"]["profile"].as_string()
     rows = await db.execute(
         select(MediaItem.guid, MediaItem.title, ref)
         .where(

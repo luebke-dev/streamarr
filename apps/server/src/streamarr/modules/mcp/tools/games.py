@@ -1,4 +1,4 @@
-"""Personal game launches and direct actions on an owned Lightrays session."""
+"""Personal game launches and direct actions on an owned Coordinator session."""
 
 import base64
 from typing import Any, Literal
@@ -12,7 +12,7 @@ from pydantic import StrictBool
 from streamarr.modules.auth.security.mcp_permissions import McpPermission
 from streamarr.modules.devices.services.sessions import device_capabilities_payload
 from streamarr.modules.gaming.services import (
-    lightrays,
+    coordinator,
     session_control,
     session_updates,
 )
@@ -81,7 +81,7 @@ async def game_snapshot(ctx: Context, session_id: str) -> CallToolResult:
     """
     a = account(ctx)
     await _owned_game(a, session_id)
-    jpeg = await lightrays.snapshot_frame(str(a.user.guid), session_id)
+    jpeg = await coordinator.snapshot_frame(str(a.user.guid), session_id)
     if not jpeg:
         raise ToolError("Game snapshot unavailable.")
     data = base64.b64encode(jpeg).decode("ascii")

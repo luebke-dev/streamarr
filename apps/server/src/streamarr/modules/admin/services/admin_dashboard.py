@@ -46,7 +46,7 @@ async def _game_counts(db: AsyncSession) -> tuple[int, int, dict[str, int]]:
     )
     games = (
         select(
-            MediaItem.extra_data["lightrays"]["profile"].as_string().label("profile"),
+            MediaItem.extra_data["coordinator"]["profile"].as_string().label("profile"),
             MediaItem.availability_status.label("status"),
             (files.c.playable > 0).label("has_files"),
         )

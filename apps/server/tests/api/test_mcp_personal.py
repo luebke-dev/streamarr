@@ -298,7 +298,7 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
 
     from PIL import Image
 
-    from streamarr.modules.gaming.services import lightrays
+    from streamarr.modules.gaming.services import coordinator
 
     card, gestures = connected_game
     buffer = io.BytesIO()
@@ -306,7 +306,7 @@ async def test_game_image_and_input_are_independent_scoped_permissions(
     assert len(buffer.getvalue()) > 1024 * 1024
     jpeg = base64.b64encode(buffer.getvalue()).decode()
     snapshot = AsyncMock(return_value=buffer.getvalue())
-    monkeypatch.setattr(lightrays, "snapshot_frame", snapshot)
+    monkeypatch.setattr(coordinator, "snapshot_frame", snapshot)
     command = {"session_id": "mine", "buttons": ["Up"]}
     keyboard = {"session_id": "mine", "keys": ["ShiftLeft", "KeyW"]}
     async with assistant(test_superuser, "games", "control") as session:
@@ -571,16 +571,16 @@ async def test_snapshot_is_owner_scoped_bounded_and_never_redirects(monkeypatch)
 
     import httpx
 
-    from streamarr.modules.gaming.services import lightrays
+    from streamarr.modules.gaming.services import coordinator
 
     sid = "1234567890abcdef"
     host = SimpleNamespace(
         url="https://runner.example", token=Mock(return_value="ticket")
     )
     resolve = AsyncMock(return_value=host)
-    monkeypatch.setattr(lightrays, "session_host", resolve)
-    monkeypatch.setattr(lightrays, "_SNAPSHOT_LIMIT", 65536)
-    assert await lightrays.snapshot_frame("owner", "../bad") is None
+    monkeypatch.setattr(coordinator, "session_host", resolve)
+    monkeypatch.setattr(coordinator, "_SNAPSHOT_LIMIT", 65536)
+    assert await coordinator.snapshot_frame("owner", "../bad") is None
     resolve.assert_not_called()
     image = b"\xff\xd8\xff" + b"x" * 65531 + b"\xff\xd9"
     response = httpx.Response(
@@ -595,12 +595,12 @@ async def test_snapshot_is_owner_scoped_bounded_and_never_redirects(monkeypatch)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         get_client = AsyncMock(return_value=client)
-        monkeypatch.setattr(lightrays, "get_pinned_async_client", get_client)
-        assert await lightrays.snapshot_frame("owner", sid) == image
+        monkeypatch.setattr(coordinator, "get_pinned_async_client", get_client)
+        assert await coordinator.snapshot_frame("owner", sid) == image
         resolve.assert_awaited_once_with(sid)
         get_client.assert_awaited_once_with("runner.example", runner=True)
         host.token.assert_called_once_with(
-            "owner", f"lightrays:snapshot:{sid}", minutes=1
+            "owner", f"coordinator:snapshot:{sid}", minutes=1
         )
         for response in [
             httpx.Response(307, headers={"location": "https://other.example/"}),
@@ -614,7 +614,7 @@ async def test_snapshot_is_owner_scoped_bounded_and_never_redirects(monkeypatch)
                 200, headers={"content-type": "image/jpeg"}, content=image + b"\xff\xd9"
             ),
         ]:
-            assert await lightrays.snapshot_frame("owner", sid) is None
+            assert await coordinator.snapshot_frame("owner", sid) is None
             assert response.is_closed
 
 
@@ -629,7 +629,7 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
         url="https://runner.example", token=Mock(return_value="ticket")
     )
     resolve = AsyncMock(return_value=host)
-    monkeypatch.setattr(game_input.lightrays, "session_host", resolve)
+    monkeypatch.setattr(game_input.coordinator, "session_host", resolve)
     client = AsyncMock()
     client.post.return_value = SimpleNamespace(
         status_code=200, json=lambda: {"status": "released"}
@@ -643,7 +643,7 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
     assert await gesture.send("owner", session_id)
     resolve.assert_awaited_once_with(session_id)
     host.token.assert_called_once_with(
-        "owner", f"lightrays:input:{session_id}", minutes=1
+        "owner", f"coordinator:input:{session_id}", minutes=1
     )
     client.post.assert_awaited_once_with(
         "https://runner.example/api/input/" + session_id,
@@ -660,7 +660,7 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
         "owner", session_id
     )
     host.token.assert_called_with(
-        "owner", f"lightrays:keyboard-mouse:{session_id}", minutes=1
+        "owner", f"coordinator:keyboard-mouse:{session_id}", minutes=1
     )
     client.post.assert_called_with(
         "https://runner.example/api/keyboard-mouse/" + session_id,
@@ -675,7 +675,7 @@ async def test_controller_only_uses_the_owning_host_and_does_not_retry(monkeypat
     )
     assert await line.send("owner", session_id)
     host.token.assert_called_with(
-        "owner", f"lightrays:keyboard-mouse:{session_id}", minutes=1
+        "owner", f"coordinator:keyboard-mouse:{session_id}", minutes=1
     )
     client.post.assert_awaited_once_with(
         "https://runner.example/api/keyboard-mouse/" + session_id,

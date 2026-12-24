@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.gaming.services import game_push, launchers
-from streamarr.modules.gaming.services.lightrays import owned_sessions
+from streamarr.modules.gaming.services.coordinator import owned_sessions
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import max_age_for_user
 from streamarr.modules.users.models.user import User
@@ -77,7 +77,7 @@ async def session_cards(owner: str, session, previews: bool, *, permissions=None
 
 
 async def queue_sync(owner: str):
-    """The game launch and stop paths never wait for the bridge or Lightrays polling."""
+    """The game launch and stop paths never wait for the bridge or Coordinator polling."""
     try:
         async with asyncio.timeout(1):
             redis = await get_redis()

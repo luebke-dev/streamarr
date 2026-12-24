@@ -55,7 +55,7 @@ async def _game_with_rom(db: AsyncSession, rom_path: str) -> MediaItem:
         title="Test Game",
         media_type=MediaType.GAMES,
         availability_status=AvailabilityStatus.AVAILABLE,
-        extra_data={"lightrays": {"profile": "retro"}},
+        extra_data={"coordinator": {"profile": "retro"}},
     )
     db.add(item)
     await db.flush()
@@ -163,7 +163,7 @@ class TestCoreIsPinned:
             db_session, "/library/games/roms/atari2600/Moon Patrol.bin"
         )
         game.extra_data = {
-            "lightrays": {"profile": "retro", "env": {"RETRO_CORE": "stella_custom"}}
+            "coordinator": {"profile": "retro", "env": {"RETRO_CORE": "stella_custom"}}
         }
         await db_session.commit()
 
@@ -253,7 +253,7 @@ class TestNonRetroUnaffected:
             state_scope="user",
         )
         steam_game = SimpleNamespace(
-            extra_data={"lightrays": {"profile": "steam", "app_ref": "440"}}
+            extra_data={"coordinator": {"profile": "steam", "app_ref": "440"}}
         )
 
         cfg = await cp.resolve_launch_config(db_session, steam_game)

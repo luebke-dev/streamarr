@@ -23,7 +23,7 @@ it('resumes the parked session without fetching previews even with another devic
   await flushPromises()
   expect(player.session.value).toEqual(parked)
   expect(await player.resume()).toBe(true)
-  expect(api.get).toHaveBeenCalledWith('/api/lightrays/sessions', { params: { previews: false } })
+  expect(api.get).toHaveBeenCalledWith('/api/coordinator/sessions', { params: { previews: false } })
   expect(router.push).toHaveBeenCalledWith({
     path: '/play/game',
     query: { type: 'game', session: 'parked', mode: 'join' },

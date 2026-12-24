@@ -1075,7 +1075,7 @@ class PlaybackSessionService:
         except RunnerUnavailable as exc:
             raise HTTPException(
                 status_code=503,
-                detail="No Lightrays host is available for this output format. Check host roles, codecs, resolution and capacity.",
+                detail="No Coordinator host is available for this output format. Check host roles, codecs, resolution and capacity.",
             ) from exc
 
     @staticmethod

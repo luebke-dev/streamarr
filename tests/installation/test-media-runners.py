@@ -48,30 +48,30 @@ def policy(row, roles):
 
 async def test_signals(owner, node_id):
     """A ticket minted for one runner may be accepted only by that origin."""
-    from streamarr.modules.gaming.services import lightrays
+    from streamarr.modules.gaming.services import coordinator
 
     sid = uuid.uuid4().hex[:16]
     node = await runners.by_id(node_id)
-    await lightrays.record_session(
+    await coordinator.record_session(
         user_id=owner, session_id=sid, media_id=str(uuid.uuid4()), runner_id=node_id
     )
     try:
-        ticket = node.token(owner, "lightrays:ws", session_id=f"preview:{sid}")
+        ticket = node.token(owner, "coordinator:ws", session_id=f"preview:{sid}")
         headers = {
             "Connection": "Upgrade",
             "Upgrade": "websocket",
             "Sec-WebSocket-Version": "13",
             "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),
-            "Sec-WebSocket-Protocol": "lightrays, " + ticket,
+            "Sec-WebSocket-Protocol": "coordinator, " + ticket,
         }
         async with httpx.AsyncClient(base_url=ORIGIN, trust_env=False, timeout=8) as ws:
-            path = f"lightrays-ws/{sid}"
+            path = f"coordinator-ws/{sid}"
             # nginx forbids a replay against a different scope. The expected
-            # 404 for this synthetic session comes from Lightrays after auth.
+            # 404 for this synthetic session comes from Coordinator after auth.
             check(await ws.get(path, headers=headers), 403)
             check(await ws.get(path + "/preview", headers=headers), 404)
             wrong = runners.builtin().token(
-                owner, "lightrays:ws", session_id=f"preview:{sid}"
+                owner, "coordinator:ws", session_id=f"preview:{sid}"
             )
             check(
                 await ws.get(
@@ -81,7 +81,7 @@ async def test_signals(owner, node_id):
                 403,
             )
     finally:
-        await lightrays.release_session(sid)
+        await coordinator.release_session(sid)
     print("Signed websocket handoff and cross-runner rejection OK", flush=True)
 
 
@@ -121,7 +121,7 @@ async def begin_recovery(api, owner, other):
             content_id=str(uid),
             preferred_host=other["id"],
         )
-    assert job.startswith(f"lr:{other['id']}:")
+    assert job.startswith(f"coordinator:{other['id']}:")
     for _ in range(120):
         if Path(f"/temp/{RECOVERY}_000.ts").exists():
             break
@@ -212,7 +212,7 @@ async def test_job(api, owner, node_id, expected_gpu="auto"):
             content_type="movie",
             content_id=str(uid),
         )
-        assert job.startswith(f"lr:{node_id}:")
+        assert job.startswith(f"coordinator:{node_id}:")
         for _ in range(200):
             state = await job_request(job, db=db)
             if state["status"] in ("failed", "completed"):

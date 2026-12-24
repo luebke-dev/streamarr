@@ -452,7 +452,7 @@ impl Default for GameOptions {
 
 /// The launch request the UI sends.
 ///
-/// Mirrors `services/lightrays/src/runtime/launch.rs` — and `clamp_launch` from the core is
+/// Mirrors `services/coordinator/src/runtime/launch.rs` — and `clamp_launch` from the core is
 /// applied before it goes out, so the server never sees a value it would reject.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -486,7 +486,7 @@ impl GameLaunchRequest {
     fn endpoint_and_body(&self) -> (String, String) {
         if let Some(id) = &self.join_session {
             return (
-                "/api/lightrays/reconnect".into(),
+                "/api/coordinator/reconnect".into(),
                 serde_json::json!({
                     "session_id": id, "media_id": self.media_guid,"width":self.width,"height":self.height, "mode": if self.takeover { "takeover" } else { "join" }
                 })
@@ -494,7 +494,7 @@ impl GameLaunchRequest {
             );
         }
         (
-            format!("/api/lightrays/launch/{}", self.media_guid),
+            format!("/api/coordinator/launch/{}", self.media_guid),
             self.body(&self.media_guid),
         )
     }
@@ -585,14 +585,14 @@ mod tests {
         let mut game = request(1280, 720);
         game.join_session = Some("live".into());
         let (path, body) = game.endpoint_and_body();
-        assert_eq!(path, "/api/lightrays/reconnect");
+        assert_eq!(path, "/api/coordinator/reconnect");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({"session_id":"live","mode":"join","media_id":"g1","width":1280,"height":720})
         );
         game.takeover = true;
         let (path, body) = game.endpoint_and_body();
-        assert_eq!(path, "/api/lightrays/reconnect");
+        assert_eq!(path, "/api/coordinator/reconnect");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({"session_id":"live","mode":"takeover","media_id":"g1","width":1280,"height":720})
@@ -788,7 +788,7 @@ mod tests {
 /// The stream's own thread, made reachable so a diagnostic can drive **this** code
 /// rather than a copy of it.
 ///
-/// `src/bin/game-live-check.rs` starts a real session against a real Lightrays and
+/// `src/bin/game-live-check.rs` starts a real session against a real Coordinator and
 /// reports the state transitions and the decoded-frame count. A second implementation
 /// would prove itself and nothing about the app, which is the mistake the loopback
 /// pipeline proof already cannot avoid.
@@ -1182,7 +1182,7 @@ mod reconnect_tests {
             "https://streamarr.example",
             &LaunchResponse {
                 session_id: "s1".to_string(),
-                websocket_url: "/api/lightrays-ws/s1".to_string(),
+                websocket_url: "/api/coordinator-ws/s1".to_string(),
                 ws_ticket: "t".to_string(),
                 ice_servers: vec![],
             },

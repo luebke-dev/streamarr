@@ -171,7 +171,7 @@ useAdminRefresh(load, 15000, { immediate: true })
 const checks = computed(() => {
   const s = snapshot.value
   const result = Object.entries(s?.checks || {})
-    .filter(([key]) => key !== 'lightrays' || !latest.value?.hosts?.length)
+    .filter(([key]) => key !== 'coordinator' || !latest.value?.hosts?.length)
     .map(([key, ok]) => ({
       id: key,
       name: tr(key),

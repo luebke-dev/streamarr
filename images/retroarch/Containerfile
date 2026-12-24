@@ -8,7 +8,7 @@
 # removes the menu entirely — no RGUI/XMB, no launcher UI. RetroArch quits
 # when the content closes, which fits the one-game-per-container model.
 #
-# Per game, lightrays injects RETRO_CORE (which core to load) and RETRO_ROM
+# Per game, coordinator injects RETRO_CORE (which core to load) and RETRO_ROM
 # (the ROM path, from the game's app_ref); everything else is the same
 # gamescope + nested-Wayland contract the streamarr-wine image already uses.
 #
@@ -93,7 +93,7 @@ COPY run.sh /opt/streamarr/run.sh
 RUN chmod +x /opt/streamarr/run.sh
 
 # Persistent per-game state (saves + savestates + config) lives under
-# /home/retro; lightrays bind-mounts the app-state dir over it at launch.
+# /home/retro; coordinator bind-mounts the app-state dir over it at launch.
 # World-writable so it works as root or an unprivileged uid.
 RUN install -d -m 0777 /home/retro
 

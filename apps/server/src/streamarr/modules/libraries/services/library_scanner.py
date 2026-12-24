@@ -738,7 +738,7 @@ class LibraryScanner:
             kwargs["release_date"] = datetime(int(info["year"]), 1, 1, tzinfo=UTC)
         if kind == "GAMES":
             kwargs["extra_data"] = {
-                "lightrays": {"profile": "retro"},
+                "coordinator": {"profile": "retro"},
                 **({"platform": info["platform"]} if info.get("platform") else {}),
             }
         item = None

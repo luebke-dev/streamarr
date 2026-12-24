@@ -1,4 +1,4 @@
-//! Wire protocol shared with the Lightrays streaming server.
+//! Wire protocol shared with the Coordinator streaming server.
 //!
 //! Every message here is derived from the server implementation, not from
 //! documentation, because there is no schema on the wire — it is ad-hoc JSON
@@ -6,10 +6,10 @@
 //!
 //! * signalling (`offer`, `ice`, `container_died`, `pipeline_error`) and the
 //!   client→server messages (`answer`, `ice`, `resize`) come from
-//!   `services/lightrays/src/server/signaling.rs` (`handle_ws_upgrade`).
-//! * `input` messages come from `services/lightrays/src/input/mod.rs` (the `"key"`,
+//!   `services/coordinator/src/server/signaling.rs` (`handle_ws_upgrade`).
+//! * `input` messages come from `services/coordinator/src/input/mod.rs` (the `"key"`,
 //!   `"mousemove"`, `"mouseabs"`, `"mousebutton"`, `"wheel"` arms) and
-//!   `services/lightrays/src/input/gamepad.rs` (`"gamepadbutton"`, `"gamepadaxis"`).
+//!   `services/coordinator/src/input/gamepad.rs` (`"gamepadbutton"`, `"gamepadaxis"`).
 //!
 //! Keeping this module free of GStreamer and of any GUI shell means the
 //! contract can be unit-tested in milliseconds and cannot drift silently: the
@@ -19,8 +19,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Subprotocol name the client must request, plus the session ticket as the
-/// second protocol. See `services/lightrays/src/server/signaling.rs`.
-pub const WS_SUBPROTOCOL: &str = "lightrays";
+/// second protocol. See `services/coordinator/src/server/signaling.rs`.
+pub const WS_SUBPROTOCOL: &str = "coordinator";
 
 /// Name of the WebRTC data channel that carries input.
 pub const INPUT_CHANNEL_LABEL: &str = "input";
@@ -29,7 +29,7 @@ pub const INPUT_CHANNEL_LABEL: &str = "input";
 // Server → client
 // ---------------------------------------------------------------------------
 
-/// A message received from the Lightrays signalling WebSocket.
+/// A message received from the Coordinator signalling WebSocket.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
     /// This peer has left the session, including after a takeover.
@@ -172,7 +172,7 @@ impl KeyCode {
     }
 }
 
-/// Input events, in exactly the shape `services/lightrays/src/input/mod.rs` consumes.
+/// Input events, in exactly the shape `services/coordinator/src/input/mod.rs` consumes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum InputMessage {
@@ -261,9 +261,9 @@ impl InputMessage {
 /// Pads that do not report the W3C "standard" mapping expose their physical
 /// layout directly, where indices 0/1 and 2/3 sit crosswise to the standard
 /// A/B and X/Y. The web client swaps those indices to preserve physical button
-/// positions (`useLightraysStreaming.js::gamepadButtonIndices`); the server
+/// positions (`useCoordinatorStreaming.js::gamepadButtonIndices`); the server
 /// then translates browser indices to RetroPad ids in
-/// `services/lightrays/src/input/mod.rs::browser_gamepad_button`. The same adjustment has to
+/// `services/coordinator/src/input/mod.rs::browser_gamepad_button`. The same adjustment has to
 /// happen here so the native client behaves identically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GamepadLayout {
@@ -312,7 +312,7 @@ pub const GAMEPAD_AXIS_EPSILON: f64 = 0.01;
 // Resize handling
 // ---------------------------------------------------------------------------
 
-/// Server-side limits, mirrored from `services/lightrays/src/runtime/launch.rs` so the client
+/// Server-side limits, mirrored from `services/coordinator/src/runtime/launch.rs` so the client
 /// clamps before sending instead of provoking a validation error.
 pub const MIN_DIMENSION: u32 = 64;
 pub const MAX_WIDTH: u32 = 7680;
@@ -355,8 +355,8 @@ pub fn surface_to_physical(
 // Launch payload
 // ---------------------------------------------------------------------------
 
-/// Request body for `POST /api/lightrays/launch` (the backend forwards it to
-/// Lightrays). Field names match `services/lightrays/src/runtime/launch.rs`.
+/// Request body for `POST /api/coordinator/launch` (the backend forwards it to
+/// Coordinator). Field names match `services/coordinator/src/runtime/launch.rs`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LaunchRequest {
     pub width: u32,
@@ -376,7 +376,7 @@ pub struct LaunchRequest {
     pub start_audio_server: Option<bool>,
 }
 
-/// Server limits for a launch, mirrored from `services/lightrays/src/runtime/launch.rs`.
+/// Server limits for a launch, mirrored from `services/coordinator/src/runtime/launch.rs`.
 pub const MIN_FPS: u32 = 15;
 pub const MAX_FPS: u32 = 120;
 pub const MIN_BITRATE_KBPS: u32 = 500;

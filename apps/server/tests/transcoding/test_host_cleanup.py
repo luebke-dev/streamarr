@@ -14,7 +14,7 @@ from streamarr.modules.transcoding.tasks import _stop_orphans
 async def test_skip_launches_and_check_for_concurrent_registration():
     def job(sid, age, status="running"):
         return {
-            "task_id": "lr:" + sid,
+            "task_id": "coordinator:" + sid,
             "labels": {"transcode.session_id": sid},
             "status": status,
             "age_seconds": age,
@@ -38,7 +38,7 @@ async def test_skip_launches_and_check_for_concurrent_registration():
         ("resumed",),
         ("abandoned",),
     ]
-    compute.terminate_task.assert_awaited_once_with("lr:abandoned")
+    compute.terminate_task.assert_awaited_once_with("coordinator:abandoned")
     cleanup.assert_called_once_with("abandoned")
 
 

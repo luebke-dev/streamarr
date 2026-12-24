@@ -73,7 +73,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── Sender: pattern -> encode -> RTP -> webrtcbin ──
     // The sender exists only to give the receiver something real to decode. It uses the
-    // same encoder family the server does (`services/lightrays/src/pipeline/encoder.rs`).
+    // same encoder family the server does (`services/coordinator/src/pipeline/encoder.rs`).
     // Copied from the spike, which is known to reach 421 decoded frames. Two details are
     // load-bearing and were missing in the first version of this file:
     //

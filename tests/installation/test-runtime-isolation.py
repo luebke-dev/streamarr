@@ -1,6 +1,6 @@
 """Exercise the Docker boundary with synthetic video and two sleeping guests.
 
-Run on a disposable Docker host using an already built Lightrays
+Run on a disposable Docker host using an already built Coordinator
 image. Nothing listens on the host. The fixture owns its project, volumes,
 bridge, guest image and temporary files. Real account keys are never loaded.
 """
@@ -27,8 +27,8 @@ def encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b'=')
 
 user, path, body = sys.argv[1:]
-claims = dict(sub=user,exp=int(time.time())+60,aud="lightrays",
-              scope="lightrays:list lightrays:media lightrays:image")
+claims = dict(sub=user,exp=int(time.time())+60,aud="coordinator",
+              scope="coordinator:list coordinator:media coordinator:image")
 head=encode(b'{"alg":"HS256","typ":"JWT"}')+b"."+encode(json.dumps(claims).encode())
 sig=encode(hmac.digest(Path("/run/secrets/runner").read_bytes().strip(),head,'sha256'))
 headers={"Authorization":"Bearer "+(head+b"."+sig).decode(),"Content-Type":"application/json"}
@@ -49,7 +49,7 @@ with socket.create_connection(("127.0.0.1", 8009), 15) as ws:
         f"GET {info['ws_url']} HTTP/1.1",
         "Host: localhost:8009", "Connection: Upgrade", "Upgrade: websocket",
         "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: " + key,
-        "Sec-WebSocket-Protocol: lightrays, " + info['ws_ticket'], "", "",
+        "Sec-WebSocket-Protocol: coordinator, " + info['ws_ticket'], "", "",
     ]
     ws.sendall("\r\n".join(request).encode())
     data = b""
@@ -149,7 +149,7 @@ def verify_guest(name, session, other, gpu, pad):
         "2",
         "parec",
         "--device",
-        f"lightrays_sink_{other}.monitor",
+        f"coordinator_sink_{other}.monitor",
         "--raw",
         check=False,
     )
@@ -159,7 +159,7 @@ def verify_guest(name, session, other, gpu, pad):
         name,
         "pactl",
         "set-sink-mute",
-        "lightrays_sink_" + other,
+        "coordinator_sink_" + other,
         "1",
         check=False,
     ).returncode
@@ -167,8 +167,8 @@ def verify_guest(name, session, other, gpu, pad):
 
 def run_test(compose, project, gpu, pad):
     compose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120")
-    coordinator = compose("ps", "-q", "lightrays").stdout.strip()
-    broker = compose("ps", "-q", "lightrays-runtime").stdout.strip()
+    coordinator = compose("ps", "-q", "coordinator").stdout.strip()
+    broker = compose("ps", "-q", "coordinator-runtime").stdout.strip()
     docker(
         "exec",
         coordinator,
@@ -243,7 +243,7 @@ def run_test(compose, project, gpu, pad):
     connection = launch(alice)
     one, two = connection["session_id"], launch(bob)["session_id"]
     assert one != two
-    prefix = f"lr_{project}_session-"
+    prefix = f"coordinator_{project}_session-"
     assert [s["session_id"] for s in api("sessions")["sessions"]] == [one]
     verify_guest(prefix + one, one, two, gpu, pad)
     verify_guest(prefix + two, two, one, gpu, pad)
@@ -333,7 +333,7 @@ def run_test(compose, project, gpu, pad):
         flush=True,
     )
 
-    compose("restart", "lightrays-runtime")
+    compose("restart", "coordinator-runtime")
     wait_until(
         lambda: inspect(broker)["State"]["Health"]["Status"] == "healthy",
         "Broker did not recover",
@@ -352,7 +352,7 @@ def run_test(compose, project, gpu, pad):
 
 
 def fixture(args):
-    project = "lrtest" + secrets.token_hex(5)
+    project = "coordtest" + secrets.token_hex(5)
     guest = f"{project}/game:fixture"
     # Fail before touching anything if the base is not already present.
     assert re.fullmatch(r"[a-zA-Z0-9._:/@-]+", args.image)
@@ -370,7 +370,7 @@ def fixture(args):
         "data/cache",
         "data/torrent/downloads",
         "data/usenet/downloads",
-        "data/lightrays/state/apps_state",
+        "data/coordinator/state/apps_state",
     ):
         Path(d).mkdir(exist_ok=True, parents=True)
     for path in ("data/cache", "data/temp"):
@@ -453,26 +453,26 @@ def fixture(args):
     sock = Path(control.removeprefix("unix://"))
     assert sock.is_socket() and sock.is_absolute()
     services = {}
-    for name in ("lightrays-runtime", "lightrays"):
-        settings = {"LIGHTRAYS_GOW_IMAGE": guest, "LIGHTRAYS_INSTANCE": project}
+    for name in ("coordinator-runtime", "coordinator"):
+        settings = {"COORDINATOR_GOW_IMAGE": guest, "COORDINATOR_INSTANCE": project}
         if gpu:
             settings["NVIDIA_DRIVER_CAPABILITIES"] = (
                 "utility"
-                if name == "lightrays-runtime"
+                if name == "coordinator-runtime"
                 else "compute,video,utility,graphics"
             )
         service = {**base, "environment": settings}
-        if name == "lightrays-runtime":
+        if name == "coordinator-runtime":
             service["volumes"] = [f"{sock}:/var/run/docker.sock:rw"]
-        if name == "lightrays" and gpu:
+        if name == "coordinator" and gpu:
             service["runtime"] = "nvidia"
-        if name == "lightrays" and args.pad:
+        if name == "coordinator" and args.pad:
             assert Path("/dev/uinput").is_char_device()
             service["devices"] = [
                 *base.get("devices", []),
                 "/dev/uinput:/dev/uinput:rw",
             ]
-            settings["LIGHTRAYS_VIRTUAL_PAD"] = "1"
+            settings["COORDINATOR_VIRTUAL_PAD"] = "1"
         services[name] = service
     Path("test.json").write_text(json.dumps({"services": services}))
 
@@ -512,19 +512,19 @@ def fixture(args):
         raise
     finally:
         compose("down", "--volumes", check=False)
-        owner = f"{project}:lightrays-runtime:{project}"
+        owner = f"{project}:coordinator-runtime:{project}"
         for label in ("game-owner", "media-owner"):
             ids = docker(
-                "ps", "-aq", "--filter", f"label=io.streamarr.lightrays.{label}={owner}"
+                "ps", "-aq", "--filter", f"label=io.streamarr.coordinator.{label}={owner}"
             ).stdout.split()
             if ids:
                 docker("rm", "-fv", *ids)
-        docker("network", "rm", f"lr_{project}_session-games", check=False)
+        docker("network", "rm", f"coordinator_{project}_session-games", check=False)
         docker("image", "rm", guest, check=False)
         # Docker creates homes and launcher report directories with its
         # own UID mapping. Remove only empty test directories in that
         # namespace so an unprivileged caller can drop the temporary tree.
-        profiles = Path.cwd() / "data/lightrays/state/apps_state"
+        profiles = Path.cwd() / "data/coordinator/state/apps_state"
         docker(
             "run",
             "--rm",
@@ -563,7 +563,7 @@ if __name__ == "__main__":
         help="Allow creation of virtual pads on a dedicated test host",
     )
     opts = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="streamarr-lr-") as root:
+    with tempfile.TemporaryDirectory(prefix="streamarr-coordinator-") as root:
         before = Path.cwd()
         try:
             os.chdir(root)

@@ -11,7 +11,7 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.gaming.services import game_push as push
 from streamarr.modules.link.services import cloud
 
-PATH = "/api/lightrays/sessions/push"
+PATH = "/api/coordinator/sessions/push"
 
 
 @pytest.mark.asyncio
@@ -221,7 +221,7 @@ async def test_live_socket_uses_redis_owner_channel(
             yield db
 
     app = FastAPI()
-    app.include_router(game_push.router, prefix="/api/lightrays")
+    app.include_router(game_push.router, prefix="/api/coordinator")
     redis = await get_redis()
     response = await client.post(
         PATH, headers=user_headers, json={"device": str(uuid4())}

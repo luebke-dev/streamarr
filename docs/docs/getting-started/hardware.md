@@ -36,18 +36,18 @@ If `uname -m` reports `aarch64`, use an x86-64 machine for the prebuilt server. 
 
 The same file may play directly on a TV and need conversion in a browser. A container change or audio conversion can leave the video untouched. Resizing video or burning subtitles into the picture requires video encoding.
 
-In Compose, share the GPU with the Lightrays service. It passes the selected device to the media worker. On Kubernetes, the Job uses the same storage node as Lightrays.
+In Compose, share the GPU with the Coordinator service. It passes the selected device to the media worker. On Kubernetes, the Job uses the same storage node as Coordinator.
 
-For example, converting a 4K HEVC movie to 1080p H.264 uses **HEVC decoding** and **H.264 encoding**. Check both directions. A GPU that supports one may lack the other. The bundled Lightrays host can also run FFmpeg on the CPU.
+For example, converting a 4K HEVC movie to 1080p H.264 uses **HEVC decoding** and **H.264 encoding**. Check both directions. A GPU that supports one may lack the other. The bundled Coordinator host can also run FFmpeg on the CPU.
 
-1. [Give Lightrays access to the GPU](../administration/lightrays.md#give-docker-access-to-a-gpu) if you want acceleration. The guide covers Intel, AMD and NVIDIA.
-2. Check the detected codecs in **Administration → Lightrays**. Choose a device separately for gaming and transcoding.
+1. [Give Coordinator access to the GPU](../administration/coordinator.md#give-docker-access-to-a-gpu) if you want acceleration. The guide covers Intel, AMD and NVIDIA.
+2. Check the detected codecs in **Administration → Coordinator**. Choose a device separately for gaming and transcoding.
 3. Play a representative file on your usual client. Check **Active Sessions** to see whether it plays directly or converts. Try a lower playback quality to test [transcoding](../administration/transcoding.md).
 4. Open [Dashboard → System usage](../administration/dashboard.md#system-usage) and watch CPU, RAM and GPU use on that host. Start a second stream if that's how you expect to use it.
 
 ### Check GPU drivers
 
-The installer lists supported adapters and asks which ones to share. After you confirm, it tests each selected card in a temporary container using the Lightrays image. The test has no network connection, media mounts or Docker socket. CPU-only installations skip it. The installer leaves your drivers and Docker runtime settings alone.
+The installer lists supported adapters and asks which ones to share. After you confirm, it tests each selected card in a temporary container using the Coordinator image. The test has no network connection, media mounts or Docker socket. CPU-only installations skip it. The installer leaves your drivers and Docker runtime settings alone.
 
 | Hardware | Prepare on the Linux host | What the container checks |
 | --- | --- | --- |
@@ -58,9 +58,9 @@ NVIDIA's kernel driver runs on the host. The toolkit [makes the matching driver 
 
 With game containers enabled, the test also loads the Wayland plugin and transfers three synthetic frames through Vulkan. The check never launches a game.
 
-For **NVIDIA gaming**, the installer selects the NVIDIA runtime so Docker provides the Vulkan driver manifest. Lightrays also selects this runtime for NVIDIA game containers when Docker offers it. Check that the `nvidia_drm` module is loaded with modesetting enabled if the render node is missing. Older Windows games and launchers can require matching 32-bit graphics libraries on the host. A missing 32-bit library triggers a warning.
+For **NVIDIA gaming**, the installer selects the NVIDIA runtime so Docker provides the Vulkan driver manifest. Coordinator also selects this runtime for NVIDIA game containers when Docker offers it. Check that the `nvidia_drm` module is loaded with modesetting enabled if the render node is missing. Older Windows games and launchers can require matching 32-bit graphics libraries on the host. A missing 32-bit library triggers a warning.
 
-If a driver check fails, choose GPUs again, decline all cards to continue on the CPU, or stop before the installer writes the project. An H.264 warning alone lets you continue because codec support varies. Check the full list in **Administration → Lightrays**.
+If a driver check fails, choose GPUs again, decline all cards to continue on the CPU, or stop before the installer writes the project. An H.264 warning alone lets you continue because codec support varies. Check the full list in **Administration → Coordinator**.
 
 To retest after a driver change, use **Check GPU drivers** in the [management menu](../administration/updates.md#manage-a-server) or run this command when the GPU is idle.
 
@@ -78,7 +78,7 @@ Keep the database, artwork and preview caches on an SSD when possible. The guide
 - **Cache and transcoding** can share an SSD. Use a separate fast disk for temporary segments if several people often transcode at once.
 - **Usenet and torrents** need space for large transfers and the unpacked files. An SSD speeds up extraction. A large HDD works well for sustained transfers and seeding.
 - **Game state** holds runner configuration, game profiles and saves. Keep it on reliable local storage and include it in backups.
-- **Library**. Use local disks or a mounted NAS. If you add [more Lightrays hosts](../administration/lightrays.md), make the same media available to each host that needs it.
+- **Library**. Use local disks or a mounted NAS. If you add [more Coordinator hosts](../administration/coordinator.md), make the same media available to each host that needs it.
 - **Working space**. Allow for incomplete downloads, unpacking, imported files and temporary video segments. An archive and its extracted files can coexist. Size this space for the largest jobs you run together.
 - **Backups**. Use a different disk or mounted NAS and keep a separate copy of the data you need to restore. [Link backups](../administration/link.md) cover the database. Keep your own backup of media and game saves.
 

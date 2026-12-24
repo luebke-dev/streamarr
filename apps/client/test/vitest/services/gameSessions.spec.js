@@ -130,6 +130,6 @@ it('removes a desktop invitation once the remote game ends', async () => {
     (key) => key,
   )
   await vi.advanceTimersByTimeAsync(15000)
-  expect(api.get).toHaveBeenCalledWith('/api/lightrays/sessions', { params: { previews: false } })
+  expect(api.get).toHaveBeenCalledWith('/api/coordinator/sessions', { params: { previews: false } })
   expect(dismiss).toHaveBeenCalledTimes(1)
 })

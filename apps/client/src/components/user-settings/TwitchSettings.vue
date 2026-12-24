@@ -259,7 +259,7 @@ import {
   twitchApp,
   twitchAutomation,
   setTwitchKey,
-} from 'src/services/lightraysService'
+} from 'src/services/coordinatorService'
 const auth = useAuthStore()
 const options = ref(twitchOptions(auth.user?.guid))
 const seconds = ref(twitchChatSeconds(auth.user?.guid))

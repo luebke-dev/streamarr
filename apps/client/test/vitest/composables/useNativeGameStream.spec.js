@@ -19,7 +19,7 @@ vi.mock('src/composables/useCouchMode', () => ({
   useCouchMode: () => ({ setSuppressed: vi.fn() }),
 }))
 const stopGameSession = vi.fn()
-vi.mock('src/services/lightraysService', () => ({ stopGameSession }))
+vi.mock('src/services/coordinatorService', () => ({ stopGameSession }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
 vi.mock('src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -157,7 +157,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     const call = invoke.mock.calls.find(([c]) => c === 'game_start')
     expect(call).toBeTruthy()
     // The request carries the media guid; the shell performs the launch, so the
-    // page never talks to the lightrays endpoint itself.
+    // page never talks to the coordinator endpoint itself.
     expect(call[1].request.mediaGuid).toBe('game-guid')
     expect(result.running).toBe(true)
     stopGameSession.mockClear()
@@ -343,7 +343,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     // `game-streaming`, which is the branch that renders `<video>`.
     expect(invoke.mock.calls.some(([c]) => c === 'game_start')).toBe(true)
     expect(status.value).toBe('native-game-streaming')
-    // The web path would have needed a session id from the lightrays service;
+    // The web path would have needed a session id from the coordinator service;
     // it was never contacted, because the shell did the launch.
     expect(api.gameSessionId.value).toBe('')
     await api.stopNativeGameStream()

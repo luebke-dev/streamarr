@@ -166,7 +166,7 @@ export function displaySize() {
   return { width: even(w), height: even(h) }
 }
 
-// LightRays retains the requested compositor size, but scales the encoded
+// Coordinator retains the requested compositor size, but scales the encoded
 // H.264 frames to an even height when the encoder width limit is reached.
 export function h264Size({ width, height }) {
   if (width <= 4096) return { width, height }

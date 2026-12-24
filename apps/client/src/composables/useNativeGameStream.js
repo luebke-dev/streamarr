@@ -254,7 +254,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     if (!id) return
     state.value = { ...state.value, sessionId: null }
     try {
-      const { stopGameSession } = await import('src/services/lightraysService')
+      const { stopGameSession } = await import('src/services/coordinatorService')
       await stopGameSession(id)
     } catch (error) {
       logger.warn('Spielsitzung konnte nicht freigegeben werden', error)

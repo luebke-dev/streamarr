@@ -16,7 +16,7 @@ class RunnerContext[ID: (UUID, str)](BaseModel):
     content_id: ID
     content_title: str | None = None
     container_id: str | None = None
-    runtime_type: str = "lightrays"
+    runtime_type: str = "coordinator"
     video_codec: str | None = "h264"
     audio_codec: str | None = "aac"
     video_bitrate: str | None = None

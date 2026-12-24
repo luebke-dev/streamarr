@@ -53,7 +53,7 @@ configure_storage() {
     ask_path "Settings and default data directory" "$STATE_ROOT" STATE_ROOT
     storage_info "$STATE_ROOT" "State"
     for name in "${STORES[@]}"; do paths[$name]="$STATE_ROOT/$name"; done
-    paths[runner]="$STATE_ROOT/lightrays/state"
+    paths[runner]="$STATE_ROOT/coordinator/state"
     paths[usenet]="$STATE_ROOT/usenet/downloads"
     paths[torrent]="$STATE_ROOT/torrent/downloads"
     info "One SSD is fine. Split storage to keep databases fast and large transfers off the system disk."
@@ -64,7 +64,7 @@ configure_storage() {
         store_path temp "Fast local SSD or NVMe. Transcoding writes temporary chunks here. Leave room for several streams." "Transcoding"
         store_path usenet "Room for archives and extracted files at once. An SSD speeds up unpacking." "Usenet"
         store_path torrent "A large HDD works well for sustained transfers and seeding." "Torrents"
-        store_path runner "Local SSD for Lightrays settings, game profiles and saves. Back these up separately." "Game state"
+        store_path runner "Local SSD for Coordinator settings, game profiles and saves. Back these up separately." "Game state"
         store_path backups "A different disk or mounted NAS protects backups made in the admin panel from disk failure." "Backups"
     fi
     info "PostgreSQL handles library search by default. Elasticsearch needs extra RAM and disk space."
@@ -119,7 +119,7 @@ validate_configuration() {
         valid_path "$path" || fatal "Unsafe path: $path"
         case "$key" in
             torrent|usenet) default="$STATE_ROOT/$key/downloads"; empty_directory "$path" || fatal "Choose an empty $key folder." ;;
-            runner) default="$STATE_ROOT/lightrays/state"; empty_directory "$path" || fatal "Choose an empty game state folder." ;;
+            runner) default="$STATE_ROOT/coordinator/state"; empty_directory "$path" || fatal "Choose an empty game state folder." ;;
             movies|shows|music|books|games) default="$STATE_ROOT/library/$key" ;;
             *) default="$STATE_ROOT/$key"; empty_directory "$path" || fatal "Choose an empty $key folder: $path" ;;
         esac

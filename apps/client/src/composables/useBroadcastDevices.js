@@ -1,6 +1,6 @@
 import { broadcastConstraints, playFacecam } from 'src/utils/broadcastInputs'
 import { onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
-import { twitchCommand } from 'src/services/lightraysService'
+import { twitchCommand } from 'src/services/coordinatorService'
 
 export function useBroadcastDevices(session, enabled, notify, removeBackground) {
   const states = reactive({ mic: 'off', facecam: 'off' })

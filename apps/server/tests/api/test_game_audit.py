@@ -34,7 +34,7 @@ async def test_game_audit(client, admin_headers, db_session, tmp_path, monkeypat
             title=title,
             media_type=MediaType.GAMES,
             availability_status=AvailabilityStatus.AVAILABLE,
-            extra_data={"lightrays": {"profile": ref}},
+            extra_data={"coordinator": {"profile": ref}},
         )
         db_session.add(obj)
         if filename:
@@ -103,7 +103,7 @@ def test_runner_storage_counts_shared_install_once_and_rejects_stale_data(
 
     from streamarr.modules.gaming.services.game_audit import _runner_storage
 
-    monkeypatch.setenv("LIGHTRAYS_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
     rows = [
         SimpleNamespace(
             guid=uuid4(),

@@ -47,7 +47,7 @@ describe('usesNativePlayback', () => {
   })
 
   it('does not send books or games to mpv', () => {
-    // A book belongs in the reader and a game streams through the Lightrays path. A
+    // A book belongs in the reader and a game streams through the Coordinator path. A
     // book handed to mpv would look like a mysterious failure to play anything.
     expect(usesNativePlayback({ isDesktop: true, contentType: 'book' })).toBe(false)
     expect(usesNativePlayback({ isDesktop: true, contentType: 'game' })).toBe(false)

@@ -152,14 +152,14 @@ const hasChanges = computed(
 watch(
   () => props.mediaItem,
   (mediaItem) => {
-    const lr = readLightrays(mediaItem)
-    dockerImage.value = normalizeDockerImage(lr.docker_image)
+    const gameConfig = readCoordinator(mediaItem)
+    dockerImage.value = normalizeDockerImage(gameConfig.docker_image)
     originalImage.value = dockerImage.value
-    runtime.value = lr.profile || null
+    runtime.value = gameConfig.profile || null
     originalRuntime.value = runtime.value
-    appRef.value = String(lr.app_ref || '').trim()
+    appRef.value = String(gameConfig.app_ref || '').trim()
     originalAppRef.value = appRef.value
-    gameEnv.value = { ...(lr.env || {}) }
+    gameEnv.value = { ...(gameConfig.env || {}) }
     originalEnv.value = JSON.stringify(gameEnv.value)
   },
   { immediate: true },
@@ -196,13 +196,13 @@ function parseExtraData(mediaItem) {
   }
 }
 
-function readLightrays(mediaItem) {
+function readCoordinator(mediaItem) {
   const extraData = parseExtraData(mediaItem)
-  const lr = extraData.lightrays
-  if (lr && typeof lr === 'object' && !Array.isArray(lr)) return lr
+  const gameConfig = extraData.coordinator
+  if (gameConfig && typeof gameConfig === 'object' && !Array.isArray(gameConfig)) return gameConfig
   // Legacy flat key.
-  if (extraData.lightrays_docker_image) {
-    return { docker_image: extraData.lightrays_docker_image }
+  if (extraData.coordinator_docker_image) {
+    return { docker_image: extraData.coordinator_docker_image }
   }
   return {}
 }
@@ -227,10 +227,10 @@ async function save() {
   try {
     const extraData = parseExtraData(props.mediaItem)
     const existing =
-      extraData.lightrays &&
-      typeof extraData.lightrays === 'object' &&
-      !Array.isArray(extraData.lightrays)
-        ? { ...extraData.lightrays }
+      extraData.coordinator &&
+      typeof extraData.coordinator === 'object' &&
+      !Array.isArray(extraData.coordinator)
+        ? { ...extraData.coordinator }
         : {}
 
     setOrDelete(existing, 'docker_image', image)
@@ -240,11 +240,11 @@ async function save() {
     else delete existing.env
 
     if (Object.keys(existing).length > 0) {
-      extraData.lightrays = existing
+      extraData.coordinator = existing
     } else {
-      delete extraData.lightrays
+      delete extraData.coordinator
     }
-    delete extraData.lightrays_docker_image
+    delete extraData.coordinator_docker_image
 
     const updated = await updateMediaItem(props.mediaItem.guid, {
       extra_data: Object.keys(extraData).length > 0 ? extraData : null,

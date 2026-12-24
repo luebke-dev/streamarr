@@ -1209,7 +1209,7 @@ import {
   setAndroidGameMode,
   requestControllerBattery,
 } from 'src/services/nativePlayerCapacitor'
-import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
+import { useCoordinatorStreaming } from 'src/composables/useCoordinatorStreaming'
 import { useGameSessionContext } from 'src/composables/useGameSessionContext'
 import TwitchButton from './TwitchButton.vue'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
@@ -1220,7 +1220,7 @@ import {
 import {
   attachGameSession,
   renewGameTicket,
-} from 'src/services/lightraysService'
+} from 'src/services/coordinatorService'
 import { logger } from 'src/utils/logger'
 
 import {
@@ -1441,7 +1441,7 @@ const phoneRumble = computed(
     !gameDialog.value,
 )
 const idleLimits = twitchOptions(auth.user?.guid)
-const stream = useLightraysStreaming({
+const stream = useCoordinatorStreaming({
   idleLimits,
   phoneRumble,
   android,

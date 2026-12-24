@@ -1,14 +1,14 @@
-//! Golden tests for the wire contract with Lightrays.
+//! Golden tests for the wire contract with Coordinator.
 //!
 //! The plan (§7) calls for the input contract to be pinned so the desktop
 //! client cannot drift away from the web client silently. Rather than
 //! duplicating the server's expectations as hand-written fixtures — which
-//! would drift too — these tests read the Lightrays sources and assert that
+//! would drift too — these tests read the Coordinator sources and assert that
 //! every field name we serialise is one the server actually reads.
 //!
 //! If the server renames a field, these tests fail here instead of producing a
 //! silently dead input path at runtime. The tests skip (rather than fail) when
-//! the `lightrays/` sources are not present, so the crate can be built from a
+//! the `coordinator/` sources are not present, so the crate can be built from a
 //! packaged source tree.
 
 use std::path::{Path, PathBuf};
@@ -25,10 +25,10 @@ fn repo_root() -> Option<PathBuf> {
     // fail — it returned `None`, which makes the guard test below return early and every
     // golden test skip. A suite that reports success while proving nothing is the one
     // failure mode this whole file exists to prevent, so the search is stated as a
-    // search: walk up from the crate until a directory contains `services/lightrays/src`.
+    // search: walk up from the crate until a directory contains `services/coordinator/src`.
     let mut dir = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
     loop {
-        if dir.join("services/lightrays/src").is_dir() {
+        if dir.join("services/coordinator/src").is_dir() {
             return Some(dir);
         }
         if !dir.pop() {
@@ -70,8 +70,8 @@ fn assert_server_reads(source: &str, file: &str, field: &str) {
 
 #[test]
 fn input_fields_are_read_by_the_server() {
-    let Some(input_rs) = read("services/lightrays/src/input/mod.rs") else {
-        eprintln!("skipping: services/lightrays/src/input/mod.rs not available");
+    let Some(input_rs) = read("services/coordinator/src/input/mod.rs") else {
+        eprintln!("skipping: services/coordinator/src/input/mod.rs not available");
         return;
     };
 
@@ -126,8 +126,8 @@ fn input_fields_are_read_by_the_server() {
 
 #[test]
 fn signalling_fields_match_the_server() {
-    let Some(server_rs) = read("services/lightrays/src/server/signaling.rs") else {
-        eprintln!("skipping: services/lightrays/src/server/signaling.rs not available");
+    let Some(server_rs) = read("services/coordinator/src/server/signaling.rs") else {
+        eprintln!("skipping: services/coordinator/src/server/signaling.rs not available");
         return;
     };
 
@@ -172,8 +172,8 @@ fn signalling_fields_match_the_server() {
 
 #[test]
 fn input_channel_label_matches_the_server() {
-    let Some(webrtc_rs) = read("services/lightrays/src/stream/webrtc.rs") else {
-        eprintln!("skipping: services/lightrays/src/stream/webrtc.rs not available");
+    let Some(webrtc_rs) = read("services/coordinator/src/stream/webrtc.rs") else {
+        eprintln!("skipping: services/coordinator/src/stream/webrtc.rs not available");
         return;
     };
     // The server creates/expects a data channel for input; the label is part of
@@ -186,8 +186,8 @@ fn input_channel_label_matches_the_server() {
 
 #[test]
 fn resize_limits_match_the_server() {
-    let Some(launch_rs) = read("services/lightrays/src/runtime/launch.rs") else {
-        eprintln!("skipping: services/lightrays/src/runtime/launch.rs not available");
+    let Some(launch_rs) = read("services/coordinator/src/runtime/launch.rs") else {
+        eprintln!("skipping: services/coordinator/src/runtime/launch.rs not available");
         return;
     };
     use streamarr_desktop_player::protocol as p;
@@ -211,7 +211,7 @@ fn resize_limits_match_the_server() {
         );
         assert!(
             launch_rs.contains(&plain) || launch_rs.contains(&underscored),
-            "services/lightrays/src/runtime/launch.rs no longer defines {name} = {value} — the \
+            "services/coordinator/src/runtime/launch.rs no longer defines {name} = {value} — the \
              client clamps against a stale limit"
         );
     }
@@ -528,13 +528,13 @@ fn the_server_sources_are_readable_in_this_repository() {
         return;
     }
     let required = [
-        "services/lightrays/src/server/signaling.rs",
-        "services/lightrays/src/runtime/launch.rs",
-        "services/lightrays/src/input/mod.rs",
-        "services/lightrays/src/stream/mod.rs",
-        "services/lightrays/src/stream/webrtc.rs",
-        "services/lightrays/src/pipeline/encoder.rs",
-        "services/lightrays/src/input/gamepad.rs",
+        "services/coordinator/src/server/signaling.rs",
+        "services/coordinator/src/runtime/launch.rs",
+        "services/coordinator/src/input/mod.rs",
+        "services/coordinator/src/stream/mod.rs",
+        "services/coordinator/src/stream/webrtc.rs",
+        "services/coordinator/src/pipeline/encoder.rs",
+        "services/coordinator/src/input/gamepad.rs",
         "apps/server/src/streamarr/modules/auth/security/cookies.py",
         "apps/server/src/streamarr/modules/auth/security/token_revocation.py",
         "apps/server/src/streamarr/modules/auth/routes/auth.py",
@@ -784,7 +784,7 @@ fn server_key_table(source: &str) -> Vec<(u32, String)> {
 /// `js_code_to_linux` returns `None` and the event is dropped without a message.
 #[test]
 fn the_key_table_is_the_inverse_of_the_servers() {
-    let Some(source) = read("services/lightrays/src/input/mod.rs") else {
+    let Some(source) = read("services/coordinator/src/input/mod.rs") else {
         return;
     };
     let server = server_key_table(&source);
@@ -829,7 +829,7 @@ fn the_key_table_is_the_inverse_of_the_servers() {
 /// and the comparison would pass.
 #[test]
 fn every_client_key_resolves_on_the_server() {
-    let Some(source) = read("services/lightrays/src/input/mod.rs") else {
+    let Some(source) = read("services/coordinator/src/input/mod.rs") else {
         return;
     };
     let server = server_key_table(&source);

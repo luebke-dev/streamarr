@@ -20,7 +20,7 @@ import {
   launchGameSession,
   getGamePlatforms,
   gamePreflight,
-} from 'src/services/lightraysService'
+} from 'src/services/coordinatorService'
 import { logger } from 'src/utils/logger'
 import { useNativeGameStream, usesNativeGameStream } from 'src/composables/useNativeGameStream'
 

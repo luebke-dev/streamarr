@@ -1,7 +1,7 @@
 import { nextTick, onScopeDispose, ref, watch } from 'vue'
 import { twitchOptions } from 'src/utils/gamePreferences'
 import { endOwnGame } from 'src/services/gameSessions'
-import { twitchCommand, stopGameSession } from 'src/services/lightraysService'
+import { twitchCommand, stopGameSession } from 'src/services/coordinatorService'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from 'src/utils/logger'
 
@@ -47,7 +47,7 @@ export function useGameDialogs({
     try {
       await stopGameSession(props.sessionId)
     } catch (e) {
-      logger.debug('Failed to stop Lightrays session', e)
+      logger.debug('Failed to stop Coordinator session', e)
     }
   }
 

@@ -64,7 +64,7 @@ async def check_availability(
     - Movies/Episodes/Songs: check files → downloads → releases → trigger search
     - Shows: find next unplayed episode across all seasons, check its availability
     - Seasons: find next unplayed episode in this season, check its availability
-    - Games: always available (Lightrays streaming)
+    - Games: always available (Coordinator streaming)
     - Artists/Albums: check if any child has files
     """
     media_type = media_item.media_type.value
@@ -72,7 +72,7 @@ async def check_availability(
                 media_item.title, media_item.guid, media_type, media_item.parent_guid)
 
     # Games: a streaming game (Steam, admin-configured Wine runtime — any
-    # explicit non-retro profile) launches via Lightrays with no local file and
+    # explicit non-retro profile) launches via Coordinator with no local file and
     # is always available. A retro/ROM game is file-based like a movie:
     # available only once its ROM is downloaded, downloading/downloadable while
     # it isn't — so it flows through the SAME acquisition path as other media.
@@ -83,8 +83,8 @@ async def check_availability(
                 raw = json.loads(raw)
             except json.JSONDecodeError:
                 raw = None
-        lr = raw.get("lightrays") if isinstance(raw, dict) else None
-        explicit_profile = lr.get("profile") if isinstance(lr, dict) else None
+        game_config = raw.get("coordinator") if isinstance(raw, dict) else None
+        explicit_profile = game_config.get("profile") if isinstance(game_config, dict) else None
         if explicit_profile and explicit_profile != "retro":
             return AvailabilityResult(status="available", target_guid=media_item.guid)
         return await _check_leaf_availability(db, media_item, user_guid)

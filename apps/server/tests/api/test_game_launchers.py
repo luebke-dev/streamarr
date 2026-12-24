@@ -16,9 +16,9 @@ from streamarr.modules.gaming.services import (
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem
 
-API = "/api/lightrays"
+API = "/api/coordinator"
 ADMIN = "/api/game-runtimes"
-ROUTE = "streamarr.modules.gaming.routes.lightrays"
+ROUTE = "streamarr.modules.gaming.routes.coordinator"
 
 
 @pytest.mark.usefixtures("games")
@@ -34,7 +34,7 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
     monkeypatch,
     scope,
 ):
-    monkeypatch.setenv("LIGHTRAYS_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
     template = launchers.BY_KEY["steam"]
     flags = "-bigpicture -nochatui steam://rungameid/{app_ref}"
     await publish(
@@ -215,7 +215,7 @@ def test_shared_lutris_image_keeps_distinct_profiles_and_reports():
 async def test_game_with_no_direct_start_cannot_override_the_launcher(
     client, admin_headers, test_superuser, db_session, tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("LIGHTRAYS_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
     launcher = launchers.BY_KEY["battlenet"]
     await publish(client, admin_headers, "battlenet")
     profile = await db_session.scalar(
@@ -468,7 +468,7 @@ async def test_launcher_reuses_game_session(client, admin_headers, test_superuse
 async def test_store_does_not_evict_a_game_on_the_same_profile(
     client, admin_headers, test_superuser
 ):
-    from streamarr.modules.gaming.services import lightrays as lr
+    from streamarr.modules.gaming.services import coordinator
 
     await publish(client, admin_headers, "steam")
     owner = str(test_superuser.guid)
@@ -476,7 +476,7 @@ async def test_store_does_not_evict_a_game_on_the_same_profile(
     path = f"{API}/launch/{target}"
     app_id = f"{owner}-steam"
     sid, game = str(uuid4()), str(uuid4())
-    await lr.record_session(
+    await coordinator.record_session(
         user_id=owner,
         session_id=sid,
         media_id=game,
@@ -491,14 +491,14 @@ async def test_store_does_not_evict_a_game_on_the_same_profile(
             response = await client.post(path, headers=admin_headers, json={})
             assert response.status_code == 423
             launch.assert_not_called()
-            assert (await lr.get_session_record(sid))["media_id"] == game
+            assert (await coordinator.get_session_record(sid))["media_id"] == game
     finally:
-        await lr.release_session(sid)
-    with patch(f"{ROUTE}.launch_session", side_effect=lr.ProfileInUse):
+        await coordinator.release_session(sid)
+    with patch(f"{ROUTE}.launch_session", side_effect=coordinator.ProfileInUse):
         response = await client.post(path, headers=admin_headers, json={})
         assert response.status_code == 423
-    cache = await lr.get_redis()
-    assert await cache.zcard(lr._user_set_key(owner)) == 0
+    cache = await coordinator.get_redis()
+    assert await cache.zcard(coordinator._user_set_key(owner)) == 0
 
 
 async def test_launcher_mapping_validation(client, admin_headers):

@@ -202,7 +202,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { useInterval } from 'src/composables/useInterval'
-import { twitchAccount, twitchChannel, twitchCommand } from 'src/services/lightraysService'
+import { twitchAccount, twitchChannel, twitchCommand } from 'src/services/coordinatorService'
 const emit = defineEmits(['frame'])
 const props = defineProps({
   frame: Object,

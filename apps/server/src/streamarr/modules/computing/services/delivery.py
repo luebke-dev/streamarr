@@ -1,4 +1,4 @@
-"""After Streamarr authorization, hand off the file to one Lightrays runner."""
+"""After Streamarr authorization, hand off the file to one Coordinator runner."""
 
 import os
 import re

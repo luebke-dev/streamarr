@@ -224,14 +224,14 @@ class TranscodingSessionService:
         try:
             job = await job_request(session.container_id)
             return {
-                "lightrays": {
+                "coordinator": {
                     "host": session.runner_id,
                     "status": job["status"],
                     "gpu": job.get("gpu"),
                 }
             }
         except Exception:
-            return {"lightrays_error": "Runner unavailable"}
+            return {"coordinator_error": "Runner unavailable"}
 
     async def update_session_access(
         self, session_id: str, throttle_seconds: int = 60
@@ -567,7 +567,7 @@ class TranscodingSessionService:
             "job_deleted": False,
         }
 
-        if session.container_id and session.runtime_type == "lightrays":
+        if session.container_id and session.runtime_type == "coordinator":
             try:
                 await job_request(session.container_id, "DELETE")
                 result["container_stopped"] = True

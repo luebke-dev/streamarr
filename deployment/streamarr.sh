@@ -73,7 +73,7 @@ source "$SCRIPT_DIR/installer/manager.sh"
 
 configure_hardware() {
     heading "3/5  Hardware"
-    info "Only Lightrays receives GPU access. Assign playback or gaming tasks in the browser."
+    info "Only Coordinator receives GPU access. Assign playback or gaming tasks in the browser."
     info "Launching games requires host networking and access to the selected games folder."
     GAMING=false
     if yes_no "Enable game containers on this trusted host?"; then GAMING=true; fi
@@ -106,13 +106,13 @@ show_plan() {
     if ((${#gpu_names[@]}==0)); then
         info "CPU only"
     else
-        info "After confirmation, test each selected GPU in the Lightrays image before writing the project."
+        info "After confirmation, test each selected GPU in the Coordinator image before writing the project."
         info "The tests use synthetic data, with no network, media folders or Docker socket."
     fi
     connection_info
     info "Web setup    $(setup_url)"
-    info "Docker game containers: $GAMING. Only the networkless lightrays-runtime service gets the Docker socket."
-    info "Socket access gives Lightrays control of Docker on this host."
+    info "Docker game containers: $GAMING. Only the networkless coordinator-runtime service gets the Docker socket."
+    info "Socket access gives Coordinator control of Docker on this host."
     if $INSTALL_DOCKER; then info "Docker Engine and Compose will be installed and enabled."; fi
 }
 

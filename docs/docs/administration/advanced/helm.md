@@ -11,9 +11,9 @@ description: Review the experimental, untested Streamarr Helm deployment in an i
 
 Work from the root of a Streamarr checkout. Review the [chart values](https://github.com/luebke-dev/streamarr/blob/main/deployment/helm/streamarr/values.yaml) at the revision you intend to try. Start with one private namespace, an external test database, no ingress and no game sessions.
 
-1. Choose a test context and prepare the `streamarr` namespace. Use a storage class that supports the requested access modes and sizes. The default library claim alone requests 1 TiB. Review capacity, reclaim policies and the [Lightrays permissions](https://github.com/luebke-dev/streamarr/blob/main/deployment/helm/streamarr/templates/lightrays-rbac.yaml) before creating workloads.
+1. Choose a test context and prepare the `streamarr` namespace. Use a storage class that supports the requested access modes and sizes. The default library claim alone requests 1 TiB. Review capacity, reclaim policies and the [Coordinator permissions](https://github.com/luebke-dev/streamarr/blob/main/deployment/helm/streamarr/templates/coordinator-rbac.yaml) before creating workloads.
 2. Provide an empty PostgreSQL database and a role allowed to migrate its schema. The migration Job needs a reachable read-write endpoint, cluster DNS, network access and image pull credentials before installation.
-3. Create two Secrets in the namespace using your normal secret manager. The example uses `streamarr-keys` with `secret-key`, `lightrays-jwt-secret` and `downloader-webhook-secret`, plus `streamarr-database` with `password`. Keep credentials out of values files, shell history and rendered logs.
+3. Create two Secrets in the namespace using your normal secret manager. The example uses `streamarr-keys` with `secret-key`, `coordinator-jwt-secret` and `downloader-webhook-secret`, plus `streamarr-database` with `password`. Keep credentials out of values files, shell history and rendered logs.
 
 ### Database migrations
 
@@ -77,9 +77,9 @@ Try [first-time setup](../../getting-started/quick-start.md) at [localhost:3000/
 ## Workload placement
 
 - **Storage**. Use ReadWriteMany claims for data shared across nodes. With `hostPath`, ensure every component can reach the same data at the same paths. Check the mounts in spawned Jobs as well.
-- **Media**. The chart uses Kubernetes Jobs for [Lightrays](../lightrays.md) media work. Its service account can create workloads. Use a dedicated namespace, admission controls and a network plugin that enforces NetworkPolicy. Review `lightrays.nodeSelector`, `lightrays.gpu.enabled` and vendor device limits for GPU access.
-- **Gaming**. Enabling `lightrays.gaming` adds session permissions in `lightrays.k8s.sessionNamespace`. Place game pods on the compositor node and check socket mounts before testing [game streaming](../game-streaming.md).
-- **Launcher detection**. Make the same [launcher images](../game-streaming.md#build-the-launcher-images) available to the container runtime on each eligible node. Both the API and Lightrays need the same storage at `lightrays.hostStateDir`. The API mounts only the inventory subdirectory read-only. Reserve supplemental group `61004` for these reports and verify permissions on the shared filesystem.
+- **Media**. The chart uses Kubernetes Jobs for [Coordinator](../coordinator.md) media work. Its service account can create workloads. Use a dedicated namespace, admission controls and a network plugin that enforces NetworkPolicy. Review `coordinator.nodeSelector`, `coordinator.gpu.enabled` and vendor device limits for GPU access.
+- **Gaming**. Enabling `coordinator.gaming` adds session permissions in `coordinator.k8s.sessionNamespace`. Place game pods on the compositor node and check socket mounts before testing [game streaming](../game-streaming.md).
+- **Launcher detection**. Make the same [launcher images](../game-streaming.md#build-the-launcher-images) available to the container runtime on each eligible node. Both the API and Coordinator need the same storage at `coordinator.hostStateDir`. The API mounts only the inventory subdirectory read-only. Reserve supplemental group `61004` for these reports and verify permissions on the shared filesystem.
 - **Usenet**. Enabling `downloaders.usenet.enabled` requires an NNTP provider Secret in `downloaders.usenet.existingSecret`. Check queue persistence and access to completed files from the backend and worker.
 
 ## Upgrades and recovery

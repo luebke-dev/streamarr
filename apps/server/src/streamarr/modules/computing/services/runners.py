@@ -41,7 +41,7 @@ from streamarr.modules.computing.services.transcoding import HostTranscoding
 from streamarr.modules.settings.services.store import SettingsService
 
 PRIMARY = "default"
-STORAGE_KEY = "computing.lightrays_hosts"
+STORAGE_KEY = "computing.coordinator_hosts"
 Role = Literal["gaming", "files", "video", "analysis"]
 ROLES: tuple[Role, ...] = ("gaming", "files", "video", "analysis")
 _selection = itertools.count()
@@ -73,7 +73,7 @@ def endpoint(value: str) -> str:
         or ".." in host
         or parts.port == 0
     ):
-        raise ValueError("Expected the HTTP(S) origin of a Lightrays runner")
+        raise ValueError("Expected the HTTP(S) origin of a Coordinator runner")
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
@@ -212,6 +212,8 @@ def _context(id: str, url: str) -> bytes:
 
 
 def _cipher():
+    # This is the original key derivation domain, independent of the service name.
+    # Changing it invalidates credentials for registered hosts.
     return credential_cipher(b"streamarr/lightrays/v1")
 
 
@@ -240,11 +242,13 @@ class Host:
         session_id: str | None = None,
         minutes: int = 2,
     ) -> str:
-        from streamarr.modules.gaming.services.lightrays import create_lightrays_token
+        from streamarr.modules.gaming.services.coordinator import (
+            create_coordinator_token,
+        )
 
         if not self.secret:
             raise Unavailable("The runner has no credential")
-        return create_lightrays_token(
+        return create_coordinator_token(
             user,
             scope=scope,
             session_id=session_id,
@@ -253,7 +257,7 @@ class Host:
         )
 
     def headers(
-        self, user: str = "streamarr", scope: str | None = "lightrays:media"
+        self, user: str = "streamarr", scope: str | None = "coordinator:media"
     ) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token(user, scope)}"}
 
@@ -348,11 +352,15 @@ async def proxy_origin(node: Host) -> str:
 
 
 def host(row: Stored) -> Host:
-    from streamarr.modules.gaming.services import lightrays as lr
+    from streamarr.modules.gaming.services import coordinator
 
     config = Policy.model_validate(row.model_dump(exclude={"url", "sealed"}))
     if row.id == PRIMARY:
-        return Host(config, lr.LIGHTRAYS_URL.rstrip("/"), lr.LIGHTRAYS_JWT_SECRET)
+        return Host(
+            config,
+            coordinator.COORDINATOR_URL.rstrip("/"),
+            coordinator.COORDINATOR_JWT_SECRET,
+        )
     try:
         data = base64.urlsafe_b64decode(row.sealed)
         key = (
@@ -396,7 +404,7 @@ async def registry(db=None) -> list[Stored]:
         # opt-out in the database means CPU, regardless of the previous default.
         old = await SettingsService(db).get_many(
             [
-                "lightrays.render_node",
+                "coordinator.render_node",
                 "transcoding.hardware_acceleration_device",
                 "transcoding.hardware_acceleration",
             ],
@@ -409,7 +417,7 @@ async def registry(db=None) -> list[Stored]:
             0,
             Stored(
                 id=PRIMARY,
-                gaming_gpu=await _legacy_gpu(old.get("lightrays.render_node")),
+                gaming_gpu=await _legacy_gpu(old.get("coordinator.render_node")),
                 video_gpu=await _legacy_gpu(video),
             ),
         )
@@ -584,4 +592,4 @@ async def dispatch(
                     raise Unavailable("The runner did not confirm the job") from None
     if missing is not None:
         raise missing
-    raise Unavailable(f"No available Lightrays host for {role}")
+    raise Unavailable(f"No available Coordinator host for {role}")

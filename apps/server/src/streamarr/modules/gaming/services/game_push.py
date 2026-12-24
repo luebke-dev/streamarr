@@ -20,7 +20,7 @@ from streamarr.core.config import settings
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.computing.services import runners
-from streamarr.modules.gaming.services.lightrays import _user_set_key, owned_sessions
+from streamarr.modules.gaming.services.coordinator import _user_set_key, owned_sessions
 from streamarr.modules.link.services import cloud
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_BRIDGE = cloud.DEFAULT_ORIGIN + "/push"
 PREFIX = "streamarr:game-push:"
 OWNERS = PREFIX + "owners"
-INACTIVITY_KEY = "lightrays.inactivity_notification"
+INACTIVITY_KEY = "coordinator.inactivity_notification"
 
 
 class InactivitySettings(BaseModel):
@@ -448,7 +448,7 @@ async def sync_owner(
                 await redis.delete(state)
         else:
             # An end event can arrive before the first snapshot. Keep retrying
-            # even after Lightrays has dropped the last user session key.
+            # even after Coordinator has dropped the last user session key.
             await redis.set(state, "pending", ex=86400)
 
 

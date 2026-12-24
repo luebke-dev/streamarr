@@ -82,13 +82,13 @@ describe('Android secure server sessions', () => {
     setServerUrl(server)
     for (const address of [
       'http://example.test/s',
-      'ws://library.example/api/lightrays-ws/s',
+      'ws://library.example/api/coordinator-ws/s',
       '//example.test',
     ]) {
       expect(() => resolveWebSocketUrl(address, 's', true)).toThrow()
     }
-    expect(resolveWebSocketUrl('/api/lightrays-ws/s', 's', true)).toBe(
-      'wss://library.example/api/lightrays-ws/s',
+    expect(resolveWebSocketUrl('/api/coordinator-ws/s', 's', true)).toBe(
+      'wss://library.example/api/coordinator-ws/s',
     )
   })
 })

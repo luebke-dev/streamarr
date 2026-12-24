@@ -10,7 +10,7 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { twitchChannel } from 'src/services/lightraysService'
+import { twitchChannel } from 'src/services/coordinatorService'
 import { twitchChatSeconds } from 'src/utils/gamePreferences'
 import { listenToChat, chatLines } from 'src/services/twitchChat'
 const emit = defineEmits(['snapshot'])

@@ -9,18 +9,18 @@ name: Build and publish images
 #
 # What is published, and what deliberately is not:
 #
-#   backend, frontend, lightrays, the two downloaders: pulled by the prod
+#   backend, frontend, coordinator, the two downloaders: pulled by the prod
 #   Compose file (deployment/docker/docker-compose.yml), so they are built and
 #   pushed on every relevant change. The backend image is built once and reused
 #   for migrate/worker/scheduler, which are that Containerfile with a different
 #   command.
 #
 #   retro: Compose and Helm pass the selected image to the backend for
-#   the builtin profile. Lightrays pulls it at the first launch.
+#   the builtin profile. Coordinator pulls it at the first launch.
 #
 #   wine: build-on-demand only, and never pushed. images/wine/README.md
 #   states it explicitly ("Do not push ... is never pulled"); its ghcr.io tag
-#   exists only to satisfy lightrays' registry allowlist.
+#   is permitted by the Coordinator registry allowlist.
 #
 # Push candidates by commit. Only the promotion job writes release channels.
 
@@ -34,7 +34,7 @@ on:
       - "tools/release/**"
       - "apps/server/**"
       - "apps/client/**"
-      - "services/lightrays/**"
+      - "services/coordinator/**"
       - "services/downloaders/**"
       - "images/**"
       - "deployment/docker/**"
@@ -50,7 +50,7 @@ on:
       - "tools/release/**"
       - "apps/server/**"
       - "apps/client/**"
-      - "services/lightrays/**"
+      - "services/coordinator/**"
       - "services/downloaders/**"
       - "images/**"
       - "deployment/docker/**"
@@ -174,10 +174,10 @@ jobs:
             file: apps/client/Containerfile
             build-args: |
               VITE_ARTWORK_CACHE_ENABLED=true
-          - image: lightrays
-            name: streamarr-lightrays
-            context: services/lightrays
-            file: services/lightrays/Containerfile
+          - image: coordinator
+            name: streamarr-coordinator
+            context: services/coordinator
+            file: services/coordinator/Containerfile
           - image: downloaders/torrent
             name: streamarr-torrent
             context: services/downloaders

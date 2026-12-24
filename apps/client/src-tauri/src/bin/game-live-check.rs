@@ -1,4 +1,4 @@
-//! Drives the shell's **own** live game client against a real Lightrays session.
+//! Drives the shell's **own** live game client against a real Coordinator session.
 //!
 //! The loopback pipeline check (`apps/client/src-tauri/player`) proves that the decode chain the plan
 //! names can be linked and decodes frames. What it cannot prove is interoperability: two
@@ -15,7 +15,7 @@
 //! Run from `apps/client/src-tauri`:
 //!
 //! ```text
-//! GAME_WS='wss://streamarr.example/api/lightrays-ws/<session>' \
+//! GAME_WS='wss://streamarr.example/api/coordinator-ws/<session>' \
 //!   GAME_TICKET='<ws_ticket>' GAME_PIN=192.0.2.10 \
 //!   GAME_CA=/path/to/ca.pem GAME_SECONDS=45 \
 //!   cargo run --features gamestream --bin game-live-check
@@ -226,7 +226,7 @@ fn main() {
     println!(
         "ERGEBNIS: {}",
         if ok {
-            "Echter Lightrays-Stream, Frames dekodiert"
+            "Echter Coordinator-Stream, Frames dekodiert"
         } else if drop_after.is_some() && saw_streaming && !resumed {
             "Nach der Unterbrechung wurden keine neuen Bilder dekodiert"
         } else if keep && saw_streaming && best_frames > 0 {

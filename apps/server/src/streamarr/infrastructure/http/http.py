@@ -5,7 +5,7 @@ can't pin a request worker indefinitely. This module centralises the default
 so indexers, downloaders and metadata plugins don't each have to remember.
 
 It also provides a lightweight *resilience* layer for calls to internal
-downstream services (Downloader, Lightrays): retry with exponential backoff on
+downstream services (Downloader, Coordinator): retry with exponential backoff on
 transient transport failures, plus a simple per-host circuit breaker so a
 service that is down doesn't get hammered on every request.
 
@@ -152,7 +152,7 @@ TRANSIENT_EXCEPTIONS: tuple[type[Exception], ...] = (
 # Idempotency-safe subset: the connection was never established (or never
 # obtained from the pool), so the server cannot have processed the request and
 # a retry cannot duplicate a side effect. Use this for non-idempotent POSTs
-# (e.g. Lightrays *launch*) so retries never spawn duplicate sessions.
+# (e.g. Coordinator *launch*) so retries never spawn duplicate sessions.
 CONNECT_ONLY_EXCEPTIONS: tuple[type[Exception], ...] = (
     httpx.ConnectError,
     httpx.ConnectTimeout,

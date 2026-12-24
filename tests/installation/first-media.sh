@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Generate fixtures with the same pinned worker as a fresh Lightrays install.
+# Generate fixtures with the same pinned worker as a fresh Coordinator install.
 set -euo pipefail
-primary=$(docker compose ps -q lightrays)
+primary=$(docker compose ps -q coordinator)
 test -n "$primary"
 library=$(docker inspect "$primary" --format '{{range .Mounts}}{{if eq .Destination "/library"}}{{.Source}}{{end}}{{end}}')
 [[ $library == /*/library && -d $library/movies ]]
 here=$(cd "$(dirname "$0")" && pwd)
-image=$(awk -F '"' '/^const DEFAULT_IMAGE:/ {print $2}' "$here/../../services/lightrays/src/media/executor/mod.rs")
+image=$(awk -F '"' '/^const DEFAULT_IMAGE:/ {print $2}' "$here/../../services/coordinator/src/media/executor/mod.rs")
 [[ $image =~ ^lscr.io/linuxserver/ffmpeg:[[:alnum:]._-]+@sha256:[a-f0-9]{64}$ ]]
 docker run --network=none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --rm -i --user 1001:1001 \

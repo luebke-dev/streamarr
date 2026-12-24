@@ -118,7 +118,7 @@ export default defineConfig((ctx) => {
       port: 9000,
       strictPort: true,
       proxy: {
-        '^/api/(lightrays-ws|ws)(/|[?]|$)': {
+        '^/api/(coordinator-ws|ws)(/|[?]|$)': {
           target: 'ws://localhost:8000',
           ws: true,
           changeOrigin: true,

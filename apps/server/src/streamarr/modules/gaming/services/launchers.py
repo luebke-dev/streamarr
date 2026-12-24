@@ -95,7 +95,7 @@ async def installations(
 ) -> list[Installation] | None:
     if not has_inventory(profile, launcher):
         return None
-    state = Path(os.environ.get("LIGHTRAYS_STATE_DIR", "/state/lightrays"))
+    state = Path(os.environ.get("COORDINATOR_STATE_DIR", "/state/coordinator"))
     return await asyncio.to_thread(
         read_report, state, user.guid, binding_id(profile, launcher), launcher
     )
@@ -212,7 +212,7 @@ async def resolve(
         updated_at=profile.updated_at,
         extra_data={
             "launcher": launcher.key,
-            "lightrays": {"env": env, "app_ref": app_ref},
+            "coordinator": {"env": env, "app_ref": app_ref},
         },
     )
     return item, profile

@@ -9,12 +9,12 @@ from streamarr.core.database import Base
 
 
 class ContainerProfile(Base):
-    """Global (not per-user) container profile for Lightrays game launches.
+    """Global (not per-user) container profile for Coordinator game launches.
 
     Describes how a "game" (a generic container) is launched: which Docker
-    image, which server-side ``runtime_profile`` Lightrays resolves, and a
+    image, which server-side ``runtime_profile`` Coordinator resolves, and a
     shared, admin-controlled container environment (``env``). Individual games
-    reference a profile by name/guid via ``extra_data.lightrays.profile`` and
+    reference a profile by name/guid via ``extra_data.coordinator.profile`` and
     may override the image or extend the env per-game.
     """
 

@@ -200,7 +200,7 @@ class TestGetStreamStatus:
         sessions = AsyncMock()
         sessions.get_session.return_value = MagicMock(input_path=None)
         sessions.get_session_runtime_status.return_value = {
-            "lightrays": {"status": "running"}
+            "coordinator": {"status": "running"}
         }
         with (
             patch(

@@ -78,7 +78,7 @@ jobs:
           src/streamarr/modules/computing/services/runners.py
           src/streamarr/modules/downloads/routes/webhooks.py
           src/streamarr/modules/downloads/services/download.py
-          src/streamarr/modules/gaming/routes/lightrays.py
+          src/streamarr/modules/gaming/routes/coordinator.py
           src/streamarr/modules/gaming/services/game_platform_backfill.py
           src/streamarr/modules/gaming/services/game_platforms.py
           src/streamarr/modules/indexers/clients/nab.py

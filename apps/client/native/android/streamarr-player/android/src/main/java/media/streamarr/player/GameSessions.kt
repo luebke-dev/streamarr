@@ -42,7 +42,7 @@ internal object GameSessions {
             runCatching {
                 val data = sessionFile.read(c)
                 if (version != generation || owner != data.optString("owner")) return@execute
-                val base = GamePush.sessionsUrl(c, data).removeSuffix("/lightrays/sessions")
+                val base = GamePush.sessionsUrl(c, data).removeSuffix("/coordinator/sessions")
                 val url = URL(base + "/devices/by-id/" + android.net.Uri.encode(device) + "/commands")
                 val conn = url.openConnection() as HttpURLConnection
                 try {

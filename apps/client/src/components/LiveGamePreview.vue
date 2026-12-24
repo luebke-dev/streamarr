@@ -34,7 +34,7 @@ function sync() {
   let ws
   try {
     const path = resolveWebSocketUrl('', encodeURIComponent(props.sessionId))
-    ws = new WebSocket(path + '/preview', ['lightrays', ticket])
+    ws = new WebSocket(path + '/preview', ['coordinator', ticket])
   } catch {
     return
   }

@@ -3,7 +3,7 @@ import { api } from 'boot/axios'
 // Game-runtimes (container-profile) admin API. Kept in the services layer so
 // components don't import `boot/axios` directly (see eslint.config.js — the
 // data layer is the one place allowed to talk to axios). A "runtime" is a
-// global ContainerProfile: the Docker image + Lightrays runtime_profile +
+// global ContainerProfile: the Docker image + Coordinator runtime_profile +
 // shared env + persistent-state scope a game launches with.
 
 /** List all game runtimes, ordered by name. */
@@ -34,11 +34,11 @@ export function removeRuntime(guid) {
 }
 
 export async function getInactivitySettings() {
-  return (await api.get('/api/lightrays/inactivity')).data
+  return (await api.get('/api/coordinator/inactivity')).data
 }
 
 export async function saveInactivitySettings(settings) {
-  return (await api.put('/api/lightrays/inactivity', settings)).data
+  return (await api.put('/api/coordinator/inactivity', settings)).data
 }
 
 const hostsUrl = '/api/computing/hosts'

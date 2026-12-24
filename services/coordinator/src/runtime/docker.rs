@@ -1,0 +1,919 @@
+//! Docker container runner for coordinator.
+//!
+//! Manages GOW (Games on Whales) application containers using the bollard
+//! Docker API.
+
+use super::sockets::session_socket_dir;
+use super::workload::{
+    build_container_env, sanitize_title, session_limits, ContainerConfig, ContainerSession,
+    ContainerStats,
+};
+
+use anyhow::{Context, Result};
+use bollard::container::{
+    Config, CreateContainerOptions, ListContainersOptions, LogsOptions, RemoveContainerOptions,
+    StatsOptions, StopContainerOptions,
+};
+use bollard::image::CreateImageOptions;
+use bollard::models::{DeviceMapping, DeviceRequest, HostConfig, SystemInfo};
+use bollard::Docker;
+use futures::StreamExt;
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn valid_digest(digest: &str) -> bool {
+    digest.strip_prefix("sha256:").is_some_and(|sha| {
+        sha.len() == 64
+            && sha
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
+}
+
+// Docker accepts a tag or digest in the same API field. An empty field can
+// pull every tag. A colon in a registry address or digest is not a tag.
+fn pull_options(image: &str) -> Result<CreateImageOptions<'_, &str>> {
+    let (name, digest) = match image.split_once('@') {
+        Some((name, digest)) if valid_digest(digest) => (name, Some(digest)),
+        Some(_) => anyhow::bail!("Invalid image digest"),
+        None => (image, None),
+    };
+    let (from_image, tag) = name
+        .rsplit_once(':')
+        .filter(|(_, suffix)| !suffix.contains('/'))
+        .unwrap_or((name, "latest"));
+    let tag = digest.unwrap_or(tag);
+    anyhow::ensure!(
+        !from_image.is_empty() && !tag.is_empty(),
+        "Missing image reference"
+    );
+    Ok(CreateImageOptions {
+        from_image,
+        tag,
+        ..Default::default()
+    })
+}
+
+/// Only a missing image may trigger a pull. In particular, keep the media
+/// runner's own image ID local when invoking its fingerprinting tool.
+pub(crate) async fn ensure_image(docker: &Docker, image: &str, allow_pull: bool) -> Result<()> {
+    match docker.inspect_image(image).await {
+        Ok(_) => return Ok(()),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) if allow_pull => (),
+        Err(err) => return Err(err.into()),
+    }
+    let options = pull_options(image)?;
+    log::info!("Pulling image: {image}");
+    let mut events = docker.create_image(Some(options), None, None);
+    while let Some(event) = events.next().await {
+        if let Some(status) = event.context("Docker image pull failed")?.status {
+            log::debug!("Pull: {status}");
+        }
+    }
+    Ok(())
+}
+
+/// Names help administrators identify jobs. Ownership is verified by
+/// instance label and immutable container ID, never by prefix alone.
+const GAME_OWNER: &str = "io.streamarr.coordinator.game-owner";
+
+fn instance_prefix(instance: &str) -> anyhow::Result<String> {
+    if instance.is_empty() {
+        return Ok("coordinator-".into());
+    }
+    anyhow::ensure!(
+        instance.len() <= 40
+            && instance
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "Invalid COORDINATOR_INSTANCE"
+    );
+    Ok(format!("coordinator_{instance}_session-"))
+}
+
+static CONTAINER_PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn configure_instance() -> anyhow::Result<()> {
+    let instance = std::env::var("COORDINATOR_INSTANCE").unwrap_or_default();
+    let prefix = instance_prefix(&instance)?;
+    let _ = CONTAINER_PREFIX.set(prefix);
+    Ok(())
+}
+
+fn container_prefix() -> &'static str {
+    CONTAINER_PREFIX.get().expect("instance configured")
+}
+
+#[test]
+fn separate_instance_namespaces() {
+    let prefix = instance_prefix("setup").unwrap();
+    assert!(!prefix.starts_with(&instance_prefix("").unwrap()));
+    assert!(!instance_prefix("setup-2").unwrap().starts_with(&prefix));
+    assert!(instance_prefix("bad/name").is_err());
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Docker runner
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone)]
+pub struct DockerRunner {
+    docker: Docker,
+    owner: String,
+}
+
+/// In host network mode Docker may set HOSTNAME to the physical host.
+/// Inspect only our own container and use the same result for games and HLS.
+pub(crate) async fn inspect_self(
+    docker: &Docker,
+) -> Result<bollard::models::ContainerInspectResponse> {
+    let name = std::env::var("HOSTNAME").unwrap_or_default();
+    if !name.is_empty() {
+        if let Ok(info) = docker.inspect_container(&name, None).await {
+            return Ok(info);
+        }
+    }
+    let entries = tokio::fs::read_to_string("/proc/self/mountinfo").await?;
+    let id = entries
+        .lines()
+        .find_map(|s| {
+            let mut fields = s.split_ascii_whitespace();
+            let mount = fields.nth(3)?;
+            if fields.next()? != "/etc/hostname" {
+                return None;
+            }
+            let (prefix, tail) = mount.rsplit_once("/containers/")?;
+            let ident = tail.strip_suffix("/hostname")?;
+            (prefix.starts_with('/')
+                && ident.len() == 64
+                && ident.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then_some(ident)
+        })
+        .context("Cannot identify Docker container")?;
+    Ok(docker.inspect_container(id, None).await?)
+}
+
+pub(crate) fn owner(info: &bollard::models::ContainerInspectResponse) -> Result<String> {
+    let label = |key: &str| {
+        info.config
+            .as_ref()?
+            .labels
+            .as_ref()?
+            .get(key)
+            .map(String::as_str)
+    };
+    let instance = std::env::var("COORDINATOR_INSTANCE")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let identity = instance
+        .as_deref()
+        .or(info.name.as_deref())
+        .or(info.id.as_deref())
+        .context("No runner identity")?;
+    Ok(format!(
+        "{}:{}:{identity}",
+        label("com.docker.compose.project").unwrap_or("standalone"),
+        label("com.docker.compose.service").unwrap_or("coordinator-runtime")
+    ))
+}
+
+/// Never target an unowned container, even after a name has been reused.
+/// Resolve once, then use the immutable ID for every operation.
+pub(crate) async fn owned_id(
+    docker: &Docker,
+    name: &str,
+    label: &str,
+    owner: &str,
+) -> Result<Option<String>> {
+    let info = match docker.inspect_container(name, None).await {
+        Ok(info) => info,
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!(
+        belongs(&info, name, label, owner),
+        "Workload is not owned by this runtime"
+    );
+    Ok(Some(info.id.context("Missing workload ID")?))
+}
+
+fn belongs(
+    info: &bollard::models::ContainerInspectResponse,
+    name: &str,
+    label: &str,
+    owner: &str,
+) -> bool {
+    info.name.as_deref().and_then(|n| n.strip_prefix('/')) == Some(name)
+        && info
+            .config
+            .as_ref()
+            .and_then(|c| c.labels.as_ref())
+            .and_then(|labels| labels.get(label))
+            .is_some_and(|value| value == owner)
+}
+
+pub(super) fn validate_directory(path: &str) -> Result<()> {
+    let path = std::path::Path::new(path);
+    anyhow::ensure!(
+        path.is_absolute() && path.canonicalize()? == path && path.is_dir(),
+        "Untrusted workload directory"
+    );
+    Ok(())
+}
+
+impl DockerRunner {
+    pub(super) fn new(docker: Docker, owner: String) -> Self {
+        Self { docker, owner }
+    }
+
+    pub(super) async fn owned(&self, name: &str) -> Result<Option<String>> {
+        let session = name
+            .strip_prefix(container_prefix())
+            .context("Invalid game name")?;
+        super::sockets::check_session_id(session)?;
+        owned_id(&self.docker, name, GAME_OWNER, &self.owner).await
+    }
+
+    pub(crate) fn connect() -> Result<Docker> {
+        let socket = std::env::var("COORDINATOR_DOCKER_SOCKET")
+            .unwrap_or_else(|_| "/var/run/docker.sock".to_string());
+        use std::os::unix::fs::FileTypeExt;
+        // The client constructor alone does not ensure the socket is mounted.
+        if !std::fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+            anyhow::bail!("Docker socket unavailable");
+        }
+        let docker = Docker::connect_with_unix(&socket, 120, bollard::API_DEFAULT_VERSION)
+            .context("Failed to connect to Docker")?;
+        Ok(docker)
+    }
+
+    /// Start an application container with Wayland, PulseAudio, and GPU passthrough.
+    pub(super) async fn start_container(
+        &self,
+        app: &ContainerConfig,
+        session: &ContainerSession,
+        policy: &super::control::game::Policy,
+    ) -> Result<String> {
+        let container_name = format!("{}{}", container_prefix(), session.session_id);
+
+        log::info!(
+            "Starting container: {} (image: {})",
+            container_name,
+            app.image
+        );
+
+        ensure_image(&self.docker, &app.image, true).await?;
+        // Both socket links were created by the coordinator before this call.
+        let host_xdg = session_socket_dir(&policy.sockets, &session.session_id);
+        let host_state_dir = policy.state.as_str();
+        let container_xdg = "/tmp/sockets";
+
+        // Per-app state key — caller-supplied `app_id` takes precedence so
+        // different users can run the same title without sharing
+        // `/home/retro`. Falls back to the sanitized title for backwards
+        // compatibility with clients that don't set app_id. The key is
+        // additionally namespaced under the sanitized owner subject so a
+        // user cannot mount another user's home by guessing app_id/title.
+        let app_key = app
+            .app_id
+            .as_ref()
+            .map(|s| sanitize_title(s))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| sanitize_title(&app.title));
+        let owner_key = {
+            let k = sanitize_title(&app.owner_sub);
+            if k.is_empty() {
+                "anonymous".to_string()
+            } else {
+                k
+            }
+        };
+        let mut host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
+
+        let local_state_dir = std::env::var("COORDINATOR_STATE_DIR")
+            .unwrap_or_else(|_| "/state/coordinator".to_string());
+        let local_app_state = format!("{}/apps_state/{}/{}", local_state_dir, owner_key, app_key);
+        let mut current = std::path::PathBuf::from(&local_state_dir);
+        for part in ["apps_state", &owner_key, &app_key] {
+            current.push(part);
+            match tokio::fs::create_dir(&current).await {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+            anyhow::ensure!(current.symlink_metadata()?.is_dir(), "Unsafe game home");
+        }
+        validate_directory(&local_app_state)?;
+
+        let local = crate::runtime::local_apps::resolve(app)?;
+        if let Some(profile) = &local {
+            host_app_state.clone_from(&profile.home);
+        }
+        let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
+        let env = build_container_env(app, session, container_xdg);
+        let mut binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, extra);
+        if let Some(source) = super::inventory::prepare(app, host_state_dir, false).await? {
+            binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
+        }
+
+        if !session.pad_devices.is_empty() {
+            binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
+        }
+        let devices = build_device_mappings(&session.pad_devices, app.gpu.as_ref());
+        log::debug!("Container '{}' binds: {:?}", container_name, binds);
+        log::debug!(
+            "Container '{}' devices: {} entries",
+            container_name,
+            devices.len()
+        );
+
+        // Serialize the check and start for private writable profiles.
+        static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let mut labels = HashMap::from([(GAME_OWNER.into(), self.owner.clone())]);
+        let _guard = if let Some(profile) = &local {
+            let guard = START.lock().await;
+            let key = "streamarr.private-group";
+            for running in self
+                .docker
+                .list_containers(None::<ListContainersOptions<String>>)
+                .await?
+            {
+                let busy = running.labels.as_ref().and_then(|l| l.get(key)) == Some(&profile.group);
+                let legacy = running
+                    .names
+                    .iter()
+                    .flatten()
+                    .any(|name| name.starts_with("/Wolf") && !name.starts_with("/Wolf-UI_"));
+                anyhow::ensure!(!busy && !legacy, super::local_apps::ProfileBusy);
+            }
+            labels.insert(key.to_string(), profile.group.clone());
+            Some(guard)
+        } else {
+            None
+        };
+
+        // Docker rejects duplicate names. A conflicting workload must never
+        // be removed or replaced just because it has the proposed name.
+
+        // Per-session resource limits (S-H4). All opt-in via env; unset
+        // leaves the field at Docker's default (unlimited).
+        let (memory, nano_cpus, pids_limit) = session_limits(app.runner_limits);
+
+        let network = super::game_network::session_bridge(
+            &self.docker,
+            container_prefix(),
+            app.needs_remote_gamepad(),
+        )
+        .await?;
+
+        // Sibling containers do not inherit the Coordinator runtime. The driver's
+        // Vulkan manifest can be missing with an NVIDIA device request alone.
+        let request = app.gpu.as_ref().and_then(|gpu| gpu.request());
+        let engine = if request.is_some() {
+            tokio::time::timeout(std::time::Duration::from_secs(2), self.docker.info())
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        let host_config = HostConfig {
+            network_mode: Some(network),
+            binds: Some(binds),
+            devices: if devices.is_empty() {
+                None
+            } else {
+                Some(devices)
+            },
+            memory,
+            nano_cpus,
+            pids_limit,
+            ..game_sandbox(request, engine.as_ref())
+        };
+
+        let config = Config {
+            labels: Some(labels),
+            image: Some(app.image.clone()),
+            env: Some(env),
+            host_config: Some(host_config),
+            ..Default::default()
+        };
+
+        policy.check_resources(app, session)?;
+        validate_directory(&local_app_state)?;
+        let created = self
+            .docker
+            .create_container(
+                Some(CreateContainerOptions {
+                    name: container_name.as_str(),
+                    platform: None,
+                }),
+                config,
+            )
+            .await
+            .map_err(|e| {
+                log::error!("Docker create_container '{}' error: {e}", container_name);
+                e
+            })
+            .context("Failed to create container")?;
+
+        if let Err(e) = self
+            .docker
+            .start_container::<String>(&created.id, None)
+            .await
+        {
+            let _ = self.stop_container(&created.id).await;
+            return Err(e).context("Failed to start container");
+        }
+
+        log::info!("Container started: {}", container_name);
+
+        Ok(container_name)
+    }
+
+    /// Wait for a container to exit and return its exit code.
+    pub async fn wait_for_exit(&self, container_name: &str) -> i64 {
+        let mut stream = self.docker.wait_container::<String>(container_name, None);
+        if let Some(result) = stream.next().await {
+            match result {
+                Ok(r) => {
+                    log::info!(
+                        "Container {} exited with code {}",
+                        container_name,
+                        r.status_code
+                    );
+                    r.status_code
+                }
+                Err(e) => {
+                    log::warn!(
+                        "wait_container error for {}: {} (container may have been removed)",
+                        container_name,
+                        e
+                    );
+                    -1
+                }
+            }
+        } else {
+            log::warn!(
+                "wait_container stream ended without result for {}",
+                container_name
+            );
+            -1
+        }
+    }
+
+    /// Capture and log the last N lines from a container's logs.
+    pub async fn dump_container_logs(&self, container_name: &str, tail_lines: usize) {
+        let options = LogsOptions::<String> {
+            stdout: true,
+            stderr: true,
+            tail: tail_lines.to_string(),
+            ..Default::default()
+        };
+        let mut stream = self.docker.logs(container_name, Some(options));
+        let mut lines = Vec::new();
+        while let Some(Ok(chunk)) = stream.next().await {
+            lines.push(chunk.to_string());
+        }
+        if lines.is_empty() {
+            log::warn!("Container {} produced no logs", container_name);
+        } else {
+            log::warn!(
+                "=== Last {} log lines from container {} ===",
+                lines.len(),
+                container_name
+            );
+            for line in &lines {
+                log::warn!("  {}: {}", container_name, redact_log_line(line.trim_end()));
+            }
+            log::warn!("=== End container logs ===");
+        }
+    }
+
+    /// Stop and remove a container.
+    pub async fn stop_container(&self, container_name: &str) -> Result<()> {
+        if let Err(e) = self
+            .docker
+            .stop_container(container_name, Some(StopContainerOptions { t: 10 }))
+            .await
+        {
+            log::warn!(
+                "Failed to stop container {}: {} (may already be stopped)",
+                container_name,
+                e
+            );
+        }
+        if let Err(e) = self
+            .docker
+            .remove_container(
+                container_name,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+        {
+            if !matches!(
+                e,
+                bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404,
+                    ..
+                }
+            ) {
+                return Err(e).context("Failed to remove game container");
+            }
+        }
+        log::info!("Container stopped: {}", container_name);
+        Ok(())
+    }
+
+    /// Get a single stats snapshot for a container (CPU + memory).
+    pub async fn get_container_stats(&self, container_name: &str) -> Result<ContainerStats> {
+        let options = StatsOptions {
+            stream: false, // single snapshot
+            one_shot: true,
+        };
+        let mut stream = self.docker.stats(container_name, Some(options));
+
+        if let Some(result) = stream.next().await {
+            let stats = result.context("Failed to get container stats")?;
+
+            // Memory
+            let mem_usage = stats.memory_stats.usage.unwrap_or(0);
+            let mem_limit = stats.memory_stats.limit.unwrap_or(0);
+            // Subtract cache from usage for a more accurate "working set" value
+            let cache = stats
+                .memory_stats
+                .stats
+                .as_ref()
+                .map(|s| match s {
+                    bollard::container::MemoryStatsStats::V1(v1) => v1.cache,
+                    bollard::container::MemoryStatsStats::V2(v2) => v2.inactive_file,
+                })
+                .unwrap_or(0);
+            let mem_used = mem_usage.saturating_sub(cache);
+
+            // CPU — delta calculation
+            let cpu_delta = stats
+                .cpu_stats
+                .cpu_usage
+                .total_usage
+                .saturating_sub(stats.precpu_stats.cpu_usage.total_usage);
+            let system_delta = stats
+                .cpu_stats
+                .system_cpu_usage
+                .unwrap_or(0)
+                .saturating_sub(stats.precpu_stats.system_cpu_usage.unwrap_or(0));
+            let num_cpus = stats.cpu_stats.online_cpus.unwrap_or(1);
+
+            let cpu_percent = if system_delta > 0 {
+                (cpu_delta as f64 / system_delta as f64) * num_cpus as f64 * 100.0
+            } else {
+                0.0
+            };
+
+            Ok(ContainerStats {
+                cpu_percent,
+                mem_used,
+                mem_limit,
+            })
+        } else {
+            anyhow::bail!("No stats received for container {}", container_name)
+        }
+    }
+
+    /// Stop and remove orphaned Coordinator containers.
+    ///
+    /// Only labelled games of this broker can be reclaimed, including
+    /// after a simultaneous stop or a name conflict on a shared daemon.
+    pub async fn sweep_orphan_containers(
+        &self,
+        active: &HashSet<String>,
+        min_age_secs: i64,
+    ) -> usize {
+        let options = ListContainersOptions::<String> {
+            all: true,
+            filters: HashMap::from([(
+                "label".into(),
+                vec![format!("{GAME_OWNER}={}", self.owner)],
+            )]),
+            ..Default::default()
+        };
+        let containers = match self.docker.list_containers(Some(options)).await {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("Orphan sweep: failed to list containers: {e:#}");
+                return 0;
+            }
+        };
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
+        let mut removed = 0;
+        for c in containers {
+            // Docker returns names with a leading '/'. Only consider names
+            // in the reserved coordinator namespace.
+            let name = match c.names.as_ref().and_then(|names| {
+                names.iter().find_map(|n| {
+                    let n = n.strip_prefix('/').unwrap_or(n);
+                    if n.starts_with(container_prefix()) {
+                        Some(n.to_string())
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                Some(n) => n,
+                None => continue,
+            };
+
+            let Some(id) = c.id else { continue };
+            if c.labels.as_ref().and_then(|l| l.get(GAME_OWNER)) != Some(&self.owner)
+                || active.contains(&name)
+            {
+                continue;
+            }
+
+            if min_age_secs > 0 {
+                if let Some(created) = c.created {
+                    let age = now.saturating_sub(created);
+                    if age < min_age_secs {
+                        log::debug!(
+                            "Orphan sweep: skipping recently-created container {name} (age {age}s)"
+                        );
+                        continue;
+                    }
+                }
+            }
+
+            log::warn!("Orphan sweep: removing orphaned coordinator container {name}");
+            if self.stop_container(&id).await.is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+}
+
+impl DockerRunner {
+    pub(super) async fn ping(&self) -> Result<()> {
+        self.docker.ping().await.context("Docker ping failed")?;
+        Ok(())
+    }
+
+    pub(super) async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
+        let session = self.docker.inspect_container(name, None).await?;
+        let endpoints = session
+            .network_settings
+            .and_then(|ns| ns.networks)
+            .unwrap_or_default();
+        super::game_network::address(endpoints.values().filter_map(|e| e.ip_address.as_deref()))
+    }
+
+    /// The client specifies dimensions only. No shell text, environment
+    /// or command vector crosses the control socket.
+    pub(super) async fn resize(&self, name: &str, width: u32, height: u32) -> Result<()> {
+        super::launch::check_size(width, height)
+            .map_err(|_| anyhow::anyhow!("Invalid output size"))?;
+        let script = format!(
+            "for s in /tmp/sockets/sway.socket /tmp/sockets/sway-ipc.*.sock; do \
+               SWAYSOCK=\"$s\" swaymsg -t get_version >/dev/null 2>&1 && \
+               exec env SWAYSOCK=\"$s\" swaymsg output '*' resolution {width}x{height}; \
+             done; exit 1"
+        );
+        use bollard::exec::{CreateExecOptions, StartExecResults};
+        let exec = self
+            .docker
+            .create_exec(
+                name,
+                CreateExecOptions {
+                    cmd: Some(vec!["sh".to_owned(), "-c".to_owned(), script]),
+                    attach_stdout: Some(true),
+                    attach_stderr: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .with_context(|| format!("create_exec on {name}"))?;
+        // Start and drain the output so the command actually runs to
+        // completion (a detached/undrained exec may never execute).
+        if let StartExecResults::Attached { mut output, .. } = self
+            .docker
+            .start_exec(&exec.id, None)
+            .await
+            .with_context(|| format!("start_exec on {name}"))?
+        {
+            while output.next().await.is_some() {}
+        }
+        Ok(())
+    }
+}
+
+fn redact_log_line(line: &str) -> String {
+    let mut redacted = Vec::new();
+    for token in line.split_whitespace() {
+        let upper = token.to_ascii_uppercase();
+        if upper.contains("PASSWORD=")
+            || upper.contains("TOKEN=")
+            || upper.contains("SECRET=")
+            || upper.contains("CREDENTIAL=")
+            || upper.contains("API_KEY=")
+        {
+            if let Some((key, _)) = token.split_once('=') {
+                redacted.push(format!("{key}=<redacted>"));
+            } else {
+                redacted.push("<redacted>".to_string());
+            }
+        } else {
+            redacted.push(token.to_string());
+        }
+    }
+    redacted.join(" ")
+}
+
+fn build_volume_binds(
+    host_xdg: &str,
+    container_xdg: &str,
+    host_app_state: &str,
+    extra_mounts: &[String],
+) -> Vec<String> {
+    let mut binds = vec![
+        format!("{host_xdg}:{container_xdg}:rw"),
+        format!("{host_app_state}:/home/retro:rw"),
+    ];
+    for mount in extra_mounts {
+        binds.push(mount.clone());
+    }
+    binds
+}
+
+/// Never expose the other host GPUs in a game container.
+fn build_device_mappings(
+    user_devices: &[String],
+    gpu: Option<&crate::media::gpu::Gpu>,
+) -> Vec<DeviceMapping> {
+    let mut devices: Vec<_> = user_devices.iter().cloned().map(device_mapping).collect();
+    let Some(node) = gpu.and_then(|g| g.render.as_deref()) else {
+        return devices;
+    };
+    let mut paths = vec![node.to_owned()];
+    if std::env::var("COORDINATOR_ALLOW_CARD_NODES")
+        .is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+    {
+        let render = std::path::Path::new(node).file_name().unwrap_or_default();
+        let sys = std::path::Path::new("/sys/class/drm")
+            .join(render)
+            .join("device/drm");
+        for entry in std::fs::read_dir(sys).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name
+                .strip_prefix("card")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|v| v.is_ascii_digit()))
+            {
+                let path = format!("/dev/dri/{name}");
+                if std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .is_ok()
+                {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    devices.extend(paths.into_iter().map(device_mapping));
+    devices
+}
+
+fn device_mapping(path: String) -> DeviceMapping {
+    DeviceMapping {
+        path_on_host: Some(path.clone()),
+        path_in_container: Some(path),
+        cgroup_permissions: Some("rw".into()),
+    }
+}
+
+/// The image may set up its own user and persistent home. Session input
+/// devices are mapped individually by the runtime. Keep the engine's
+/// default seccomp and AppArmor profiles and a private shared-memory area.
+fn game_sandbox(request: Option<DeviceRequest>, engine: Option<&SystemInfo>) -> HostConfig {
+    let nvidia = request.as_ref().and_then(|gpu| gpu.driver.as_deref()) == Some("nvidia");
+    let has_runtime = engine
+        .and_then(|info| info.runtimes.as_ref())
+        .is_some_and(|runtimes| runtimes.contains_key("nvidia"));
+    HostConfig {
+        device_requests: request.map(|gpu| vec![gpu]),
+        runtime: (nvidia && has_runtime).then(|| "nvidia".into()),
+        privileged: Some(false),
+        cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
+        security_opt: Some(vec!["no-new-privileges".into()]),
+        ipc_mode: Some("private".into()),
+        shm_size: Some(1024 * 1024 * 1024),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_identity_and_workload_type_must_match() {
+        let mut info = bollard::models::ContainerInspectResponse {
+            name: Some("/fixture".into()),
+            ..Default::default()
+        };
+        info.config.get_or_insert_default().labels = Some(HashMap::from([(
+            GAME_OWNER.into(),
+            "project:runtime:a".into(),
+        )]));
+        assert!(belongs(&info, "fixture", GAME_OWNER, "project:runtime:a"));
+        assert!(!belongs(&info, "fixture", GAME_OWNER, "project:runtime:b"));
+        assert!(!belongs(
+            &info,
+            "fixture",
+            "io.streamarr.coordinator.media-owner",
+            "project:runtime:a"
+        ));
+        assert!(!belongs(
+            &info,
+            "different",
+            GAME_OWNER,
+            "project:runtime:a"
+        ));
+        info.config = None;
+        assert!(!belongs(&info, "fixture", GAME_OWNER, "project:runtime:a"));
+    }
+
+    #[test]
+    fn pull_one_tag_or_the_pinned_digest_including_registry_ports() {
+        let sha = format!("sha256:{}", "a".repeat(64));
+        let repo = "registry.example.org:5000/games/retro";
+        for (reference, expected) in [
+            (repo.to_owned(), "latest"),
+            (format!("{repo}:main"), "main"),
+            (format!("{repo}@{sha}"), sha.as_str()),
+            (format!("{repo}:beta@{sha}"), sha.as_str()),
+        ] {
+            let options = pull_options(&reference).unwrap();
+            assert_eq!(options.from_image, repo);
+            assert_eq!(options.tag, expected);
+        }
+        assert!(pull_options("game:").is_err());
+        assert!(pull_options("game@").is_err());
+        assert!(pull_options("game:pinned@latest").is_err());
+    }
+
+    #[test]
+    fn redacts_sensitive_log_tokens() {
+        let line = "TOKEN=abc ok PASSWORD=secret API_KEY=123";
+        let redacted = redact_log_line(line);
+        assert!(redacted.contains("TOKEN=<redacted>"));
+        assert!(redacted.contains("PASSWORD=<redacted>"));
+        assert!(redacted.contains("API_KEY=<redacted>"));
+        assert!(!redacted.contains("secret"));
+    }
+
+    #[test]
+    fn sanitize_title_keeps_safe_chars() {
+        assert_eq!(sanitize_title("User-1_Game.2"), "User-1_Game_2");
+    }
+
+    #[test]
+    fn game_sessions_keep_engine_isolation_and_explicit_device_access() {
+        let sandbox = game_sandbox(None, None);
+        assert_eq!(sandbox.privileged, Some(false));
+        assert!(sandbox.cap_add.is_none());
+        assert!(sandbox.device_cgroup_rules.is_none());
+        assert!(sandbox.cap_drop.unwrap().contains(&"NET_RAW".to_string()));
+        assert_eq!(sandbox.security_opt.unwrap(), ["no-new-privileges"]);
+        assert_eq!(sandbox.ipc_mode.as_deref(), Some("private"));
+    }
+
+    #[test]
+    fn nvidia_game_runtime_keeps_the_selected_device_and_respects_the_engine() {
+        let mut card = crate::media::gpu::Gpu::new("NVIDIA", "gpu", "Test".into());
+        card.nvidia_uuid = Some("GPU-abc1".into());
+        let engine = SystemInfo {
+            runtimes: Some(HashMap::from([("nvidia".into(), Default::default())])),
+            ..Default::default()
+        };
+        let host = game_sandbox(card.request(), Some(&engine));
+        assert_eq!(host.runtime.as_deref(), Some("nvidia"));
+        let requests = host.device_requests.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].device_ids, Some(vec!["GPU-abc1".into()]));
+        assert_eq!(host.privileged, Some(false));
+        assert!(game_sandbox(None, Some(&engine)).runtime.is_none());
+        let fallback = game_sandbox(card.request(), Some(&SystemInfo::default()));
+        assert!(fallback.runtime.is_none());
+        assert_eq!(fallback.device_requests, Some(requests));
+    }
+}

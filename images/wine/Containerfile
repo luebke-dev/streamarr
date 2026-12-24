@@ -3,7 +3,7 @@
 # streamarr game-container library — image #1: Wine + gamescope
 # ==========================================================
 # A lean, self-built runtime for streaming Windows/Wine games through
-# lightrays. Deliberately NOT based on games-on-whales (no s6/launch
+# coordinator. Deliberately NOT based on games-on-whales (no s6/launch
 # scaffolding, no XFCE desktop) — just the bits a nested-gamescope Wine
 # session needs.
 #
@@ -63,7 +63,7 @@ RUN chmod +x /opt/streamarr/run.sh /opt/streamarr/setup_dxvk && \
     ln -sf /opt/streamarr/setup_dxvk /usr/local/bin/setup_dxvk
 
 # Persistent per-session state (the WINEPREFIX) lives under /home/retro;
-# lightrays bind-mounts the app-state dir over it at launch. World-writable
+# coordinator bind-mounts the app-state dir over it at launch. World-writable
 # so it works whether the session runs as root or an unprivileged uid.
 RUN install -d -m 0777 /home/retro
 

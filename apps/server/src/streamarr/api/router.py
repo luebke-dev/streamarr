@@ -44,8 +44,8 @@ from streamarr.modules.devices.routes.offline import router as devices_offline_r
 from streamarr.modules.downloads.routes.downloaders import router as downloaders_router
 from streamarr.modules.downloads.routes.downloads import router as downloads_router
 from streamarr.modules.downloads.routes.webhooks import router as webhooks_router
+from streamarr.modules.gaming.routes.coordinator import router as coordinator_router
 from streamarr.modules.gaming.routes.game_runtimes import router as game_runtimes_router
-from streamarr.modules.gaming.routes.lightrays import router as lightrays_router
 from streamarr.modules.gaming.routes.platforms import router as platforms_router
 from streamarr.modules.indexers.routes.indexers import router as indexers_router
 from streamarr.modules.libraries.routes.configuration import (
@@ -135,8 +135,8 @@ router.include_router(
 )
 router.include_router(libraries_quality_router, prefix="/libraries", tags=["libraries"])
 router.include_router(libraries_imports_router, prefix="/libraries", tags=["libraries"])
-router.include_router(twitch_router, prefix="/lightrays/twitch", tags=["lightrays"])
-router.include_router(lightrays_router, prefix="/lightrays", tags=["lightrays"])
+router.include_router(twitch_router, prefix="/coordinator/twitch", tags=["coordinator"])
+router.include_router(coordinator_router, prefix="/coordinator", tags=["coordinator"])
 router.include_router(
     localization_router, prefix="/localization", tags=["localization"]
 )

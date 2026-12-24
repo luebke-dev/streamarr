@@ -12,7 +12,7 @@ Choose a component below or run the development stack on a dedicated Linux machi
 |------|----------|
 | `apps/server/` | FastAPI REST API + TaskIQ workers (Python 3.13, SQLModel/SQLAlchemy async, Alembic) |
 | `apps/client/` | Quasar 2 and Vue 3 for web, Tauri 2 desktop and Capacitor 7 mobile clients |
-| `services/lightrays/` | WebRTC game-streaming server (Rust, GStreamer) |
+| `services/coordinator/` | WebRTC game-streaming server (Rust, GStreamer) |
 | `services/downloaders/` | `torrent/` and `usenet/` Rust downloader services |
 | `deployment/` | Docker Compose, Helm chart, installer, backup tooling |
 | `images/` | FFmpeg, proxy configuration, Wine and RetroArch |
@@ -49,7 +49,7 @@ and import checks in `apps/server/tests/architecture/`. Run Alembic from
 
 ## Running the full stack
 
-`compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Only the networkless `lightrays-runtime` service has Docker socket access. The Python API and worker send media tasks to Lightrays over the internal network. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
+`compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Only the networkless `coordinator-runtime` service has Docker socket access. The Python API and worker send media tasks to Coordinator over the internal network. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
 
 Run the following once at the repository root in a fresh shell. It creates private development credentials and paths in a new `.env`. It stops if the file already exists. Environment variables exported in your shell take precedence over this file, so keep deployment credentials out of the shell.
 
@@ -63,11 +63,11 @@ with Path(".env").open("x") as env:
     Path(".env").chmod(0o600)
     print("COMPOSE_PROJECT_NAME=streamarr-dev", file=env)
     for name in ("POSTGRES_PASSWORD", "SECRET_KEY",
-                 "LIGHTRAYS_JWT_SECRET", "DOWNLOADER_WEBHOOK_SECRET"):
+                 "COORDINATOR_JWT_SECRET", "DOWNLOADER_WEBHOOK_SECRET"):
         print(f"{name}={token_hex(32)}", file=env)
     for name, folder in (("DATA_DIR", data),
-                         ("LIGHTRAYS_HOST_STATE_DIR", data / "state"),
-                         ("LIGHTRAYS_HOST_XDG_RUNTIME_DIR", data / "runtime")):
+                         ("COORDINATOR_HOST_STATE_DIR", data / "state"),
+                         ("COORDINATOR_HOST_XDG_RUNTIME_DIR", data / "runtime")):
         folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         print(f"{name}={folder}", file=env)
 PY
@@ -111,7 +111,7 @@ Run each example from the repository root.
 
 === "Web and desktop"
 
-    Use Node 22 and Yarn Classic. Quasar listens on port 9000. It forwards HTTP and WebSocket requests under `/api` to the development proxy on port 8000. The proxy uses the session ticket to reach the correct Lightrays host.
+    Use Node 22 and Yarn Classic. Quasar listens on port 9000. It forwards HTTP and WebSocket requests under `/api` to the development proxy on port 8000. The proxy uses the session ticket to reach the correct Coordinator host.
 
     ```bash
     cd apps/client
@@ -123,12 +123,12 @@ Run each example from the repository root.
 
 === "Rust services"
 
-    Check both downloader crates with Cargo. For Lightrays, the Compose build supplies GStreamer and its development libraries. Rebuild the image when changing Rust code.
+    Check both downloader crates with Cargo. For Coordinator, the Compose build supplies GStreamer and its development libraries. Rebuild the image when changing Rust code.
 
     ```bash
     cargo check --locked --manifest-path services/downloaders/torrent/Cargo.toml
     cargo check --locked --manifest-path services/downloaders/usenet/Cargo.toml
-    docker compose -f compose.dev.yaml up -d --build lightrays
+    docker compose -f compose.dev.yaml up -d --build coordinator
     ```
 
 === "Docs"
@@ -198,7 +198,7 @@ The Commit checks workflow validates new non-merge commits on pull requests and 
 |---------|--------------------|-------|
 | Backend (nginx proxy) | 8000 | Proxies to the FastAPI container |
 | Frontend | 3001 | `yarn dev` uses **9000** instead |
-| Lightrays | 8009 (API), 8099 (stream WS) | |
+| Coordinator | 8009 (API), 8099 (stream WS) | |
 | Torrent / usenet downloader | 3002 / 3003 | Each listens on 3000 internally |
 | PostgreSQL / Elasticsearch | 5432 / 9200 | Bound to localhost only |
 

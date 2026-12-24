@@ -13,7 +13,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_ref,
 )
 from streamarr.modules.gaming.services import launchers
-from streamarr.modules.gaming.services.lightrays import (
+from streamarr.modules.gaming.services.coordinator import (
     get_session_record,
     monitored_sessions,
     release_session,
@@ -57,11 +57,11 @@ async def check_session_access(
     try:
         record = await get_session_record(session_id)
     except Exception as exc:
-        logger.warning("Failed to read lightrays session record: %s", exc)
+        logger.warning("Failed to read coordinator session record: %s", exc)
         record = None
     # Fail closed: an unknown session (no Redis record) is treated as not
-    # found rather than proxied to Lightrays, so ownership no longer depends
-    # on Lightrays-side auth being active. Superusers may act on any session.
+    # found rather than proxied to Coordinator, so ownership no longer depends
+    # on Coordinator-side auth being active. Superusers may act on any session.
     if admin_owner is not None and record and record.get("user_id") != str(admin_owner):
         raise HTTPException(409, "Game owner changed")
     if (end and admin_owner is None) or not current_user.is_superuser:
@@ -127,7 +127,7 @@ async def stop_game(
             **({"end": True} if end else {}),
         )
     except Exception as exc:
-        logger.warning("Lightrays stop failed: %s", exc)
+        logger.warning("Coordinator stop failed: %s", exc)
         raise HTTPException(
             status_code=502, detail="Failed to stop streaming session"
         ) from exc
@@ -143,7 +143,7 @@ async def stop_game(
     try:
         meta = await release_session(session_id)
     except Exception as exc:
-        logger.warning("Failed to release lightrays session: %s", exc)
+        logger.warning("Failed to release coordinator session: %s", exc)
 
     if meta and meta.get("media_id") and meta.get("started_at"):
         try:

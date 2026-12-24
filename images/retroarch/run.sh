@@ -3,10 +3,10 @@
 # streamarr-retro ENTRYPOINT
 # =======================
 # Boots a single retro game under a nested gamescope that connects to the
-# parent Wayland compositor lightrays runs OUTSIDE the container, then hands
+# parent Wayland compositor coordinator runs OUTSIDE the container, then hands
 # off to RetroArch in kiosk mode (no menu). See README for the full contract.
 #
-# What lightrays injects (we only READ these — never set them):
+# What coordinator injects (we only READ these — never set them):
 #   WAYLAND_DISPLAY        parent compositor socket name (e.g. wayland-1)
 #   XDG_RUNTIME_DIR        /tmp/sockets (holds the wayland + pulse sockets)
 #   PULSE_SERVER           unix:/tmp/sockets/pulse/native
@@ -15,9 +15,9 @@
 #
 # Controller input (browser gamepad) does NOT come through /dev/uinput: the
 # retro container gets no /dev/input and virtual-device creation is not
-# available under a nesting container runtime. Instead lightrays forwards the
+# available under a nesting container runtime. Instead coordinator forwards the
 # browser's Gamepad API state as UDP packets to RetroArch's remote-gamepad
-# listener (see services/lightrays/src/input/gamepad.rs), which the kiosk config enables via
+# listener (see services/coordinator/src/input/gamepad.rs), which the kiosk config enables via
 # network_remote_*.
 #
 # Our launch env (set by the container profile / per-game app_env):
@@ -62,7 +62,7 @@ CORES_DIR="${CORES_DIR:-/cores}"
 KIOSK_CFG="/opt/streamarr/retroarch-kiosk.cfg"
 
 # Per-game persistent state dirs (under the /home/retro mount). RetroArch
-# writes .srm saves + savestates here; they survive because lightrays mounts
+# writes .srm saves + savestates here; they survive because coordinator mounts
 # the per-game app-state dir over /home/retro.
 mkdir -p "$HOME/saves" "$HOME/states" "$HOME/config" "$XDG_CONFIG_HOME/retroarch"
 
@@ -102,7 +102,7 @@ H="${GAMESCOPE_HEIGHT:-1080}"
 R="${GAMESCOPE_REFRESH:-60}"
 
 # --- Per-user controller override (deadzone + D-pad mode) ------------------
-# lightrays injects RETRO_ANALOG_DEADZONE / RETRO_DPAD_MODE from the user's
+# coordinator injects RETRO_ANALOG_DEADZONE / RETRO_DPAD_MODE from the user's
 # gaming preferences. Materialise them into a RetroArch --appendconfig so they
 # override the baked kiosk cfg without mutating it.
 APPEND_ARGS=""
@@ -124,7 +124,7 @@ fi
 log "core=$CORE_SO"
 log "rom=$RETRO_ROM"
 # On NVIDIA, nested Xwayland may fall back to llvmpipe and present
-# intermittent black frames. Let ParaLLEl present directly to Lightrays.
+# intermittent black frames. Let ParaLLEl present directly to Coordinator.
 if [[ ${CORE_SO##*/} == mupen64plus_next_libretro.so && -n ${WAYLAND_DISPLAY:-} &&
       -e /etc/vulkan/icd.d/nvidia_icd.json && ${RETRO_N64_VULKAN:-1} == 1 ]]; then
     session_cfg=$(mktemp -d)

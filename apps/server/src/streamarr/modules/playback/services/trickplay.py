@@ -22,7 +22,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: Written by Lightrays after FFmpeg exits successfully.
+#: Written by Coordinator after FFmpeg exits successfully.
 COMPLETE_MARKER = ".complete"
 
 SPRITE_GLOB = "sprite_*.webp"

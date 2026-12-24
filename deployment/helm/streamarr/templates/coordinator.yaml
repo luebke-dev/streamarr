@@ -1,0 +1,226 @@
+{{- $gaming := include "streamarr.games" . -}}
+{{- if ne .Values.coordinator.runtime "kubernetes" -}}
+{{- fail "Use the Kubernetes runtime with Helm. Use Compose for Docker hosts." -}}
+{{- end -}}
+{{- if ne (.Values.coordinator.replicas | int) 1 -}}
+{{- fail "One Coordinator process per service is required. Register other hosts in Administration > Coordinator." -}}
+{{- end -}}
+{{- $name := printf "%s-coordinator" (include "streamarr.fullname" .) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: api
+      port: {{ .Values.coordinator.service.apiPort }}
+      targetPort: api
+    - name: streaming
+      port: {{ .Values.coordinator.service.streamingPort }}
+      targetPort: streaming
+  selector:
+    {{- include "streamarr.selectorLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 4 }}
+spec:
+  replicas: {{ .Values.coordinator.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "streamarr.selectorLabels" (dict "ctx" . "component" "coordinator") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "streamarr.componentLabels" (dict "ctx" . "component" "coordinator") | nindent 8 }}
+    spec:
+      {{- include "streamarr.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      {{- if $gaming }}
+      securityContext:
+        supplementalGroups: [61004]
+      {{- else }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+      {{- end }}
+      {{- with .Values.coordinator.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.coordinator.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: coordinator
+          image: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          # Coordinator drops every Linux capability, blocks privilege
+          # escalation, and pins seccomp to RuntimeDefault. The session
+          # workloads (gow pods) get their own security context — see
+          # ``coordinator.session.securityContext`` for the per-session pod
+          # spec. Add caps here only if you've audited the actual need.
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+              {{- with .Values.coordinator.securityContext.additionalCapabilities }}
+              add:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+            {{- with .Values.coordinator.securityContext.runAsUser }}
+            runAsUser: {{ . }}
+            {{- end }}
+            {{- if .Values.coordinator.securityContext.readOnlyRootFilesystem }}
+            readOnlyRootFilesystem: true
+            {{- end }}
+          env:
+            - name: COORDINATOR_MEDIA_ENABLED
+              value: "1"
+            - name: COORDINATOR_GAME_CONTAINERS
+              value: {{ ternary "1" "0" (ne $gaming "") | quote }}
+            - name: COORDINATOR_HOSTNAME
+              value: {{ include "streamarr.coordinatorHost" . | quote }}
+            - name: COORDINATOR_API_PORT
+              value: {{ .Values.coordinator.service.apiPort | quote }}
+            - name: COORDINATOR_STREAMING_PORT
+              value: {{ .Values.coordinator.service.streamingPort | quote }}
+            - name: COORDINATOR_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "streamarr.secretName" . }}
+                  key: coordinator-jwt-secret
+            {{- /* Existing installations can retain explicit bootstrap overrides until the first admin save. */}}
+            {{- $bootstrap := dict
+              "COORDINATOR_STUN_SERVER" "stunServer"
+              "COORDINATOR_TURN_SERVER" "turnServer"
+              "COORDINATOR_TURN_USERNAME" "turnUsername"
+              "COORDINATOR_TURN_PASSWORD" "turnPassword"
+              "COORDINATOR_GOW_IMAGE" "gowImage"
+              "COORDINATOR_RECONNECT_GRACE_SECS" "reconnectGraceSeconds"
+              "COORDINATOR_TWITCH_GRACE_SECS" "twitchGraceSeconds"
+              "COORDINATOR_WS_TICKET_TTL_SECS" "wsTicketTtlSeconds"
+              "COORDINATOR_SESSION_TIMEOUT_SECS" "sessionTimeoutSeconds"
+            -}}
+            {{- range $name, $key := $bootstrap }}
+            {{- if hasKey $.Values.coordinator $key }}
+            - name: {{ $name }}
+              value: {{ index $.Values.coordinator $key | quote }}
+            {{- end }}
+            {{- end }}
+            - name: COORDINATOR_CORS_ORIGINS
+              value: {{ .Values.coordinator.corsOrigins | quote }}
+            - name: XDG_RUNTIME_DIR
+              value: /tmp/coordinator-runtime
+            - name: COORDINATOR_STATE_DIR
+              value: /state/coordinator
+            - name: COORDINATOR_HOST_XDG_RUNTIME_DIR
+              value: {{ .Values.coordinator.hostXdgRuntimeDir | quote }}
+            - name: COORDINATOR_HOST_STATE_DIR
+              value: {{ .Values.coordinator.hostStateDir | quote }}
+            - name: COORDINATOR_RUNTIME
+              value: {{ .Values.coordinator.runtime | quote }}
+            - name: COORDINATOR_K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if $gaming }}
+            - name: COORDINATOR_K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: COORDINATOR_K8S_SESSION_NAMESPACE
+              value: {{ .Values.coordinator.k8s.sessionNamespace | quote }}
+            {{- with .Values.coordinator.k8s.sessionNodeSelector }}
+            - name: COORDINATOR_K8S_SESSION_NODE_SELECTOR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            - name: RUST_LOG
+              value: info
+            {{- with .Values.coordinator.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.coordinator.service.apiPort }}
+            - name: streaming
+              containerPort: {{ .Values.coordinator.service.streamingPort }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: api
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.coordinator.resources | nindent 12 }}
+          volumeMounts:
+            - { name: library, mountPath: /library, readOnly: true }
+            - { name: downloads, mountPath: /downloads, readOnly: true }
+            - { name: cache, mountPath: /cache }
+            - { name: temp, mountPath: /temp }
+            - { name: runtime, mountPath: /tmp/coordinator-runtime }
+            - { name: state,   mountPath: /state/coordinator }
+            {{- if .Values.coordinator.gpu.enabled }}
+            - { name: gpu,     mountPath: /dev/dri }
+            {{- end }}
+            {{- if .Values.coordinator.securityContext.readOnlyRootFilesystem }}
+            # readOnlyRootFilesystem forces these writeable paths to live
+            # on emptyDir mounts — anything Coordinator needs to scribble
+            # into / at runtime goes here.
+            - { name: tmp,  mountPath: /tmp }
+            - { name: var-log, mountPath: /var/log }
+            {{- end }}
+      volumes:
+        {{- range $volume := include "streamarr.dataVolumes" . | fromYamlArray }}
+        {{- if has $volume.name (list "library" "downloads" "temp" "cache") }}
+        - {{ toYaml $volume | indent 10 | trim }}
+        {{- end }}
+        {{- end }}
+        {{- if $gaming }}
+        - name: runtime
+          hostPath:
+            path: {{ .Values.coordinator.hostXdgRuntimeDir }}
+            type: DirectoryOrCreate
+        - name: state
+          hostPath:
+            path: {{ .Values.coordinator.hostStateDir }}
+            type: DirectoryOrCreate
+        {{- else }}
+        - name: runtime
+          emptyDir: {}
+        - name: state
+          {{- if eq .Values.persistence.mode "hostPath" }}
+          hostPath:
+            path: {{ .Values.persistence.hostPath.base }}/data/runner
+            type: DirectoryOrCreate
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "streamarr.fullname" . }}-runner
+          {{- end }}
+        {{- end }}
+        {{- if .Values.coordinator.gpu.enabled }}
+        - name: gpu
+          hostPath:
+            path: {{ .Values.coordinator.gpu.hostPath }}
+        {{- end }}
+        {{- if .Values.coordinator.securityContext.readOnlyRootFilesystem }}
+        - name: tmp
+          emptyDir: {}
+        - name: var-log
+          emptyDir: {}
+        {{- end }}

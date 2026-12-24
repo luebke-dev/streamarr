@@ -13,7 +13,7 @@ def linked(tmp_path, monkeypatch):
     monkeypatch.setenv("STREAMARR_CLOUD_URL", "https://cloud.example.org")
     monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
     monkeypatch.setattr(
-        "streamarr.modules.gaming.services.lightrays.LIGHTRAYS_JWT_SECRET", "unit-test-key"
+        "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET", "unit-test-key"
     )
     private = cloud.key(create=True)
     cloud.set_relay(private, True)
@@ -63,7 +63,7 @@ async def test_only_release_lease_to_client_after_session_accepts(linked, monkey
 
     async def post(_client, url, **kwargs):
         token = kwargs["headers"]["Authorization"].split()[1]
-        assert jwt.get_unverified_claims(token)["scope"] == "lightrays:relay:sid"
+        assert jwt.get_unverified_claims(token)["scope"] == "coordinator:relay:sid"
         assert json.loads(kwargs["content"]) == linked.return_value
         return httpx.Response(
             200,

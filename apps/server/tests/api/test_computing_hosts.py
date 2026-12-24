@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from streamarr.modules.computing.services import runners
-from streamarr.modules.gaming.routes import lightrays
+from streamarr.modules.gaming.routes import coordinator
 from streamarr.modules.settings.services.store import SettingsService
 from tests.computing.fixtures import capabilities, gpu, node
 
@@ -194,21 +194,23 @@ async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket
     sid = uuid4().hex[:16]
     record = {"user_id": "me", "runner_id": active.id}
     by_id = AsyncMock(return_value=active)
-    monkeypatch.setattr(lightrays, "get_session_record", AsyncMock(return_value=record))
+    monkeypatch.setattr(
+        coordinator, "get_session_record", AsyncMock(return_value=record)
+    )
     monkeypatch.setattr(runners, "by_id", by_id)
-    route = "/api/lightrays-ws/" + sid + ("/preview" if preview else "")
-    target = "/api/lightrays/signal-target"
+    route = "/api/coordinator-ws/" + sid + ("/preview" if preview else "")
+    target = "/api/coordinator/signal-target"
     bound = "preview:" + sid if preview else sid
-    token = active.token("me", "lightrays:ws", session_id=bound)
+    token = active.token("me", "coordinator:ws", session_id=bound)
     path = {"x-streamarr-signal-path": route}
     for invalid in [
         "",
-        active.token("me", "lightrays:ws", session_id="other"),
-        active.token("someone", "lightrays:ws", session_id=bound),
-        active.token("me", "lightrays:media", session_id=bound),
-        active.token("me", "lightrays:ws", session_id=bound, minutes=-5),
+        active.token("me", "coordinator:ws", session_id="other"),
+        active.token("someone", "coordinator:ws", session_id=bound),
+        active.token("me", "coordinator:media", session_id=bound),
+        active.token("me", "coordinator:ws", session_id=bound, minutes=-5),
         active.token(
-            "me", "lightrays:ws", session_id=sid if preview else "preview:" + sid
+            "me", "coordinator:ws", session_id=sid if preview else "preview:" + sid
         ),
         token + "altered",
     ]:
@@ -218,7 +220,7 @@ async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket
         assert denied.status_code == 403 and "x-streamarr-runner" not in denied.headers
     for extra in [
         {"authorization": "Bearer " + token},
-        {"sec-websocket-protocol": "lightrays, " + token},
+        {"sec-websocket-protocol": "coordinator, " + token},
     ]:
         ok = await client.get(target, headers=path | extra)
         assert ok.status_code == 204 and ok.headers["x-streamarr-runner"] == active.url

@@ -16,7 +16,7 @@ internal object GamePush {
         data.optString("pushToken").isNotBlank() && data.optString("transport") == PushTransport.name
 
     private val linkOrigin = Regex("""https://[a-f0-9]{32}\.link\.streamarr\.luebke\.dev""")
-    private const val sessionsPath = "/api/lightrays/sessions"
+    private const val sessionsPath = "/api/coordinator/sessions"
 
     fun sessionsUrl(data: JSONObject, cellular: Boolean): String {
         val selected = data.getString("url")

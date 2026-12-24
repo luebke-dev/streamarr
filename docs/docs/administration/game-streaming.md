@@ -1,16 +1,16 @@
 ---
-description: Set up Lightrays game runtimes, assign a launcher and saved state, configure WebRTC and session limits, and check RetroArch systems and firmware.
+description: Set up Coordinator game runtimes, assign a launcher and saved state, configure WebRTC and session limits, and check RetroArch systems and firmware.
 ---
 
 # Game streaming
 
-Lightrays runs games for the [Android, desktop and browser players](../user-guide/games.md). Streamarr manages access, library entries and launch profiles. A game needs a working executable, launcher or supported ROM before it can stream.
+Coordinator runs games for the [Android, desktop and browser players](../user-guide/games.md). Streamarr manages access, library entries and launch profiles. A game needs a working executable, launcher or supported ROM before it can stream.
 
 ## Prepare the host
 
-1. Compose starts Lightrays automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [experimental Helm runtime](advanced/helm.md#workload-placement). A reachable API can accept settings before the host is ready to launch games.
+1. Compose starts Coordinator automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [experimental Helm runtime](advanced/helm.md#workload-placement). A reachable API can accept settings before the host is ready to launch games.
 2. Open **Administration → Libraries → Games**. Enable the library, check the mounted path and choose any platform filters.
-3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and review the inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
+3. Open **Administration → Coordinator**. Select a [host](coordinator.md), enable **Gaming**, check the GPU assignment and review the inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
 4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.
 
 ## Session isolation
@@ -19,7 +19,7 @@ Docker starts games on a dedicated bridge with container-to-container traffic di
 
 Each game with audio has a separate PulseAudio server. The game receives its own audio and Wayland sockets. Disconnecting a player leaves the game's audio available for a reconnect. Ending that game stops its audio server. No host audio device, shared sound server or TCP audio port is needed.
 
-The [Docker launch service](lightrays.md#docker-permissions) controls the daemon. A game shares the host kernel and GPU drivers. Use a separate machine or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
+The [Docker launch service](coordinator.md#docker-permissions) controls the daemon. A game shares the host kernel and GPU drivers. Use a separate machine or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
 
 On Kubernetes the chart adds a policy for the session namespace. It allows input from the runner on UDP 55400, cluster DNS and public IPv4 destinations. Use a network plugin that enforces policies. Review your DNS pod labels and address ranges if they differ from the chart defaults.
 
@@ -37,7 +37,7 @@ Open **Administration → Game profiles**. Profiles are shared across hosts. Reu
 
 An administrator can explicitly publish installed Steam titles to the shared catalog. The import uses that administrator’s own installation list and preserves existing launch targets. Opening a launcher never publishes a game.
 
-On Docker hosts using a private `LIGHTRAYS_LOCAL_APPS` manifest, a key such as `user/<user-guid>/steam` reuses an existing home for just that account. The owner and image must match. Other accounts use their own isolated state. Unscoped bindings take precedence. Give all entries sharing a writable home the same group so two containers cannot open it together.
+On Docker hosts using a private `COORDINATOR_LOCAL_APPS` manifest, a key such as `user/<user-guid>/steam` reuses an existing home for just that account. The owner and image must match. Other accounts use their own isolated state. Unscoped bindings take precedence. Give all entries sharing a writable home the same group so two containers cannot open it together.
 
 ### Show launchers on Games
 
@@ -64,7 +64,7 @@ python3 images/launchers/build.py steam battlenet lutris
 
 This builds two images. Steam gets its own image. Battle.net and Lutris use the same one, along with six other store profiles. Their launch options, logins and installation lists stay separate. An existing profile keeps its selected image until you change it.
 
-Use the Docker daemon that Lightrays uses. On multiple hosts, provide the same images and share the `apps_state` directory. The launcher needs network access to its store. Some stores also need a first-run installation in the user's profile.
+Use the Docker daemon that Coordinator uses. On multiple hosts, provide the same images and share the `apps_state` directory. The launcher needs network access to its store. Some stores also need a first-run installation in the user's profile.
 
 | Card | Base image | What opens |
 | --- | --- | --- |
@@ -94,15 +94,15 @@ The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-ico
 3. Leave image and resource overrides empty to inherit the profile defaults. Save and launch a new session.
 4. To expose multiple entries for one launcher, repeat this on each title with the shared profile. The launcher must understand each target to start different games directly.
 
-Private bindings belong to the game server. Under **Administration → Lightrays → Host settings → Private game environments**, select the new profile icon beside an image to open **Game profiles** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
+Private bindings belong to the game server. Under **Administration → Coordinator → Host settings → Private game environments**, select the new profile icon beside an image to open **Game profiles** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
 
 ## Network and server limits
 
-In **Administration → Lightrays**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. If another administrator changes the host while you are editing, review your changes before discarding the draft and loading the new values.
+In **Administration → Coordinator**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. If another administrator changes the host while you are editing, review your changes before discarding the draft and loading the new values.
 
 - **Network** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
 - **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.
-- **Game launch defaults** includes the display name for the server, the built-in Steam image and the compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Lightrays test the selected GPU before launch and fall back when necessary.
+- **Game launch defaults** includes the display name for the server, the built-in Steam image and the compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Coordinator test the selected GPU before launch and fall back when necessary.
 
 Enable **Include recent container logs when a game exits** only while troubleshooting. The last 80 lines of a game container can include private information. Turn it off when finished.
 
@@ -258,7 +258,7 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 ## Controllers
 
-Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Lightrays sends RetroPad packets to the session IP assigned by the container runtime. Keep port 55400 private. The development stack has a separate internal bridge for RetroArch.
+Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Coordinator sends RetroPad packets to the session IP assigned by the container runtime. Keep port 55400 private. The development stack has a separate internal bridge for RetroArch.
 
 Check the client settings under **Settings → Cloud Gaming → Controls → Controller**. Test the D-pad and analog sticks separately. See [desktop gamepads](../user-guide/desktop.md#gamepads) and [touch controls](../user-guide/games.md#controller-and-touch-input).
 
@@ -285,7 +285,7 @@ To check a platform, compare [the platform registry](https://github.com/luebke-d
 
 | Symptom | What to check |
 | --- | --- |
-| Runtime inventory is missing | Check that Lightrays is running, its API is reachable by the server and both services use the matching signing secret. |
+| Runtime inventory is missing | Check that Coordinator is running, its API is reachable by the server and both services use the matching signing secret. |
 | A launcher opens instead of the game | Check the title's runtime, launch target and image. Some launchers require a separate sign-in. |
 | Session opens without video | [Check the game connection](#check-the-game-connection), received frames and codec. |
 | RetroArch exits immediately | Check the session container logs for the resolved ROM and core. Verify the file path, firmware mount at `/system` and archive format. |

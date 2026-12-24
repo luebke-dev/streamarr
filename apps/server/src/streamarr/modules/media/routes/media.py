@@ -402,10 +402,10 @@ async def update_media_item(
     update_data = update.model_dump(exclude_unset=True)
 
     extra = update_data.get("extra_data")
-    if isinstance(extra, dict) and isinstance(extra.get("lightrays"), dict):
+    if isinstance(extra, dict) and isinstance(extra.get("coordinator"), dict):
         from streamarr.modules.gaming.services.container_profiles import runner_limits
 
-        env = extra["lightrays"].get("env")
+        env = extra["coordinator"].get("env")
         if isinstance(env, dict):
             try:
                 runner_limits(env)

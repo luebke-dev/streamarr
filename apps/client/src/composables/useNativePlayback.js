@@ -134,7 +134,7 @@ export function initialPlayerState() {
 /**
  * Whether native playback should be used for this content.
  *
- * Only video and audio. Books render in a reader and games stream through the Lightrays
+ * Only video and audio. Books render in a reader and games stream through the Coordinator
  * path, so neither may be sent to a native video player — a book handed to mpv or to
  * Media3 would look like a mysterious failure to play anything.
  */

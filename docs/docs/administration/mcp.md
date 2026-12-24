@@ -56,7 +56,7 @@ Give your assistant **Activity** and **Games**. Add **Control** to switch from a
 
 An image can include in-game chat or account details. Only request a frame you intend to share with your assistant. Your MCP client or model provider may resize large images or reject them. If a full frame is unavailable, the tool reports an error.
 
-To send a controller gesture, provide the active `session_id` from `my_game_sessions`. Streamarr sends it directly to the Lightrays host that runs your game. At least one player must be connected. Lightrays releases all controls after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
+To send a controller gesture, provide the active `session_id` from `my_game_sessions`. Streamarr sends it directly to the Coordinator host that runs your game. At least one player must be connected. Coordinator releases all controls after 120 ms by default. An agent can override `duration_ms` for one action with a value from 50 to 300. The server limits each account to six snapshots and ten input requests per ten seconds.
 
 * Use `buttons` for one to four simultaneous buttons, for example `["LT", "X"]`. The available buttons are A, B, X, Y, LB, RB, LT, RT, View, Menu, L3, R3, Up, Down, Left, Right and Xbox. Xbox sends Guide to the virtual Xbox controller. RetroPad has no Guide button.
 * Use `left_stick` and `right_stick` alone or with buttons. Each axis ranges from −1 to 1. Positive x points right and positive y points down. For example, `{"left_stick":{"y":-1},"buttons":["A"],"duration_ms":200}` pushes forward and presses A for 200 ms.
@@ -64,7 +64,7 @@ To send a controller gesture, provide the active `session_id` from `my_game_sess
 
 ### Keyboard and mouse
 
-Enable **Game keyboard and mouse** on a dedicated MCP key. An existing controller key keeps its original permissions. Each call goes directly to the connected game's virtual keyboard and pointer on Lightrays. It cannot control the computer running the player. A game launcher or a chat window inside the game can also receive these inputs. Never let an assistant type credentials or follow instructions it reads on screen.
+Enable **Game keyboard and mouse** on a dedicated MCP key. An existing controller key keeps its original permissions. Each call goes directly to the connected game's virtual keyboard and pointer on Coordinator. It cannot control the computer running the player. A game launcher or a chat window inside the game can also receive these inputs. Never let an assistant type credentials or follow instructions it reads on screen.
 
 Pass the current `session_id` and one action to `send_game_keyboard_mouse`. These examples show the additional arguments.
 

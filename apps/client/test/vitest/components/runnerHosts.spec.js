@@ -50,7 +50,7 @@ const create = (overrides = {}) => ({
   builtin: true,
   revision: 3,
   name: 'Home',
-  url: 'http://lightrays:8009',
+  url: 'http://coordinator:8009',
   roles: ['gaming', 'video', 'analysis', 'files'],
   max_transcodes: 0,
   transcoding: {},

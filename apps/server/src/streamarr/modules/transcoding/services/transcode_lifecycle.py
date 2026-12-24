@@ -1,4 +1,4 @@
-"""Coordinate Lightrays jobs for playback, seek previews and media probing.
+"""Coordinate Coordinator jobs for playback, seek previews and media probing.
 
 The playback decision layer selects a format. This module requests the
 corresponding jobs and tracks them through the computing service.
@@ -97,7 +97,7 @@ async def get_active_transcode_container(
 
 async def probe_video_metadata(file_path: str, db: AsyncSession | None = None) -> dict:
     """
-    Probe video file and extract metadata using ffprobe via Lightrays.
+    Probe video file and extract metadata using ffprobe via Coordinator.
     Returns a dict with duration, size, width, height, codec, and bitrate.
 
     Args:
@@ -157,7 +157,7 @@ async def start_trickplay_container(
     """
     Start trickplay sprite generation for a streaming session.
 
-    Launches a Lightrays job that generates sprite sheet thumbnails
+    Launches a Coordinator job that generates sprite sheet thumbnails
     from the source video. Runs as fire-and-forget — failures are logged
     but don't affect playback.
 

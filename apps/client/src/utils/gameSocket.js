@@ -1,7 +1,7 @@
 import { getServerUrl } from 'src/utils/authStorage'
 
 export function resolveWebSocketUrl(websocketUrl, sid, android = false) {
-  const fallbackPath = `/api/lightrays-ws/${sid}`
+  const fallbackPath = `/api/coordinator-ws/${sid}`
   let value = websocketUrl || fallbackPath
   if (android || getServerUrl()?.startsWith('https://') || location.protocol === 'https:') {
     if (/^(http|ws):/i.test(value.trim()) || /^[/\\]{2}/.test(value)) {

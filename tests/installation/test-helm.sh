@@ -23,9 +23,9 @@ for gaming in false true; do
   mode=pvc
   if [[ $gaming == true ]]; then mode=hostPath; fi
   manifest=$(helm template streamarr "$chart" "${args[@]}" \
-    --set lightrays.gaming="$gaming" --set persistence.mode="$mode")
-  grep -q 'name: LIGHTRAYS_K8S_POD_NAME' <<<"$manifest"
-  grep -q 'serviceAccountName: streamarr-lightrays' <<<"$manifest"
+    --set coordinator.gaming="$gaming" --set persistence.mode="$mode")
+  grep -q 'name: COORDINATOR_K8S_POD_NAME' <<<"$manifest"
+  grep -q 'serviceAccountName: streamarr-coordinator' <<<"$manifest"
   grep -Fq 'resources: ["jobs"]' <<<"$manifest"
   grep -Fq 'policyTypes: [Ingress, Egress]' <<<"$manifest"
   grep -q 'path: /ready' <<<"$manifest"
@@ -35,15 +35,15 @@ for gaming in false true; do
     exit 1
   fi
   if [[ $gaming == true ]]; then
-    grep -q 'name: LIGHTRAYS_K8S_NODE_NAME' <<<"$manifest"
+    grep -q 'name: COORDINATOR_K8S_NODE_NAME' <<<"$manifest"
     grep -q 'protocol: UDP, port: 55400' <<<"$manifest"
-    grep -q 'name: streamarr-lightrays-session-runner' <<<"$manifest"
+    grep -q 'name: streamarr-coordinator-session-runner' <<<"$manifest"
   elif grep -q 'session-runner' <<<"$manifest"; then
     echo "Unexpected game permissions in a media-only release" >&2
     exit 1
   fi
 done
-if helm template streamarr "$chart" "${args[@]}" --set lightrays.runtime=docker >/dev/null 2>&1; then
+if helm template streamarr "$chart" "${args[@]}" --set coordinator.runtime=docker >/dev/null 2>&1; then
   echo "The chart must reject an unsupported container runtime" >&2
   exit 1
 fi

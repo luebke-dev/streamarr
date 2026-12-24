@@ -1,4 +1,4 @@
-//! Local WebRTC proof for the decode chain — no Lightrays server needed.
+//! Local WebRTC proof for the decode chain — no Coordinator server needed.
 //!
 //! Why this exists: spike 0.1 could not prove that the client actually decodes
 //! video, because the test server's disk was full and it could not start a
@@ -20,7 +20,7 @@
 //! Two `webrtcbin` elements negotiate with each other over the loopback
 //! interface, so ICE, DTLS and SRTP all really run. What differs from production
 //! is *only* the signalling transport: this wires the SDP directly between the
-//! two elements instead of through the Lightrays WebSocket. Everything that
+//! two elements instead of through the Coordinator WebSocket. Everything that
 //! touches the media path — depayload, parse, decode, the encoder the server
 //! actually uses (`vah264enc`) — is identical.
 //!
@@ -59,13 +59,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // ── Sender: pattern -> encode -> RTP -> webrtcbin ──
     //
     // Built as a `parse::launch` string with the encoder linked straight into
-    // webrtcbin, which is exactly how Lightrays assembles its pipeline
-    // (`services/lightrays/src/stream/mod.rs`). Requesting the sink pad by hand *before* the
+    // webrtcbin, which is exactly how Coordinator assembles its pipeline
+    // (`services/coordinator/src/stream/mod.rs`). Requesting the sink pad by hand *before* the
     // element is running produced an offer with no media line (82 bytes) and no
     // frames: webrtcbin never learned a direction for the transceiver.
     //
     // `vah264enc` is the encoder the server selects on AMD
-    // (services/lightrays/src/pipeline/encoder.rs), so the bytes decoded here are produced the way
+    // (services/coordinator/src/pipeline/encoder.rs), so the bytes decoded here are produced the way
     // a real session produces them.
     // Windows CI has no hardware encoder. Replay a deterministic encoded
     // fixture in real time through the same payloader, ICE and decoder.
@@ -219,12 +219,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     send.sync_state_with_parent()?;
 
     // Offer creation is triggered by `on-negotiation-needed`, which is what
-    // Lightrays relies on (`services/lightrays/src/stream/webrtc.rs::setup_signals`). Calling
+    // Coordinator relies on (`services/coordinator/src/stream/webrtc.rs::setup_signals`). Calling
     // create-offer directly after set_state produced a well-formed 546-byte offer
     // with a media line, yet no RTP ever flowed — consistent with the element not
     // having been ready. The promise is shared with that callback, so both paths
     // use the same continuation.
-    // Offer created directly. `on-negotiation-needed` is what Lightrays uses, but
+    // Offer created directly. `on-negotiation-needed` is what Coordinator uses, but
     // this path yields a valid 546-byte offer with a media line, and the open
     // question is narrower: whether ICE completes on loopback.
     send_webrtc.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &promise]);

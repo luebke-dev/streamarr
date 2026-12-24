@@ -641,7 +641,7 @@ export default {
     redis: 'Redis',
     elasticsearch: 'Elasticsearch',
     worker: 'Worker',
-    lightrays: 'Lightrays',
+    coordinator: 'Coordinator',
     api: 'API',
     downloaders: 'Downloader',
     indexers: 'Indexer',
@@ -693,7 +693,7 @@ export default {
     settings: 'Einstellungen',
     tasks: 'Aufgaben',
     logs: 'Protokolle',
-    lightrays: 'Lightrays',
+    coordinator: 'Coordinator',
     parties: 'Parties',
     packages: 'Abo-Pakete',
     vouchers: 'Gutscheine',
@@ -811,7 +811,7 @@ export default {
     gpuCount: '{count} GPU | {count} GPUs',
     builtIn: 'Standardhost',
     alias: 'Anzeigename',
-    address: 'Adresse von Lightrays',
+    address: 'Adresse von Coordinator',
     secret: 'Signaturschlüssel des Hosts',
     emptyFirst:
       'Deaktiviere zuerst alle Aufgaben und warte, bis laufende Sitzungen und Aufträge beendet sind.',
@@ -855,9 +855,9 @@ export default {
     stale: 'Die Einstellungen wurden geändert. Verwirf den Entwurf und lade die Liste erneut.',
     saveError: 'Speichern fehlgeschlagen. Prüfe, ob die GPU noch verfügbar ist.',
     alreadyExists: 'Der Host ist bereits registriert oder das Host-Limit ist erreicht.',
-    pairError: 'Verbindung fehlgeschlagen. Prüfe Adresse, Schlüssel und Version von Lightrays.',
+    pairError: 'Verbindung fehlgeschlagen. Prüfe Adresse, Schlüssel und Version von Coordinator.',
     select: 'Host auswählen',
-    empty: 'Noch kein Host verbunden. Füge den ersten Lightrays-Host hinzu.',
+    empty: 'Noch kein Host verbunden. Füge den ersten Coordinator-Host hinzu.',
     drainHint: 'Ohne Aufgaben erhält dieser Host keine neuen Aufträge.',
     discardTitle: 'Änderungen verwerfen?',
     discardHint:
@@ -875,11 +875,11 @@ export default {
     logHint:
       'Nur zur Diagnose einschalten. Die letzten 80 Zeilen können private Informationen enthalten.',
     needsDocker:
-      'Lightrays ist erreichbar. Prüfe auf dem Server, ob gaming.yaml aktiv ist und lightrays-runtime läuft.',
-    noRuntime: 'Lightrays ist erreichbar. Die Laufzeitumgebung für Spiele ist nicht verfügbar.',
+      'Coordinator ist erreichbar. Prüfe auf dem Server, ob gaming.yaml aktiv ist und coordinator-runtime läuft.',
+    noRuntime: 'Coordinator ist erreichbar. Die Laufzeitumgebung für Spiele ist nicht verfügbar.',
     settings: 'Host-Einstellungen',
     initialValues:
-      'Aktuell gelten die Startwerte von Lightrays. Du kannst sie direkt speichern und danach hier verwalten.',
+      'Aktuell gelten die Startwerte von Coordinator. Du kannst sie direkt speichern und danach hier verwalten.',
     customRelay: 'Eigener TURN-Server aktiv',
     noRelay: 'Kein eigener TURN-Server',
     network: 'Netzwerk',
@@ -903,7 +903,7 @@ export default {
     hostDefaults: 'Spielstart',
     vulkan: 'Vulkan Video bevorzugen (experimentell)',
     vulkanHelp:
-      'Bei jedem neuen Spiel prüft Lightrays die gewählte GPU mit einem Testbild. Falls Vulkan nicht funktioniert, startet das Spiel mit dem bisherigen Verfahren.',
+      'Bei jedem neuen Spiel prüft Coordinator die gewählte GPU mit einem Testbild. Falls Vulkan nicht funktioniert, startet das Spiel mit dem bisherigen Verfahren.',
     vulkanFound: 'Der Runner meldet Unterstützung für {codecs}.',
     vulkanUnavailable: 'Der Runner meldet aktuell keinen Vulkan-Encoder.',
     hostHelp:
@@ -920,7 +920,7 @@ export default {
     stale: 'Eine andere Person hat die Einstellungen geändert. Lade die aktuellen Werte neu.',
     checkValues: 'Prüfe Serveradressen, Zugangsdaten und die Registry des Images.',
     saveError:
-      'Lightrays konnte die Einstellungen nicht speichern. Prüfe Verbindung und Schreibrechte des Servers.',
+      'Coordinator konnte die Einstellungen nicht speichern. Prüfe Verbindung und Schreibrechte des Servers.',
     useImage:
       'Neues Profil mit diesem Image erstellen. Private Daten und Zuordnungen bleiben unverändert.',
     limits: 'Ressourcen und Streaming',
@@ -943,7 +943,7 @@ export default {
     bindings: '{count} Zuordnung | {count} Zuordnungen',
     refresh: 'Neu laden',
     unavailable:
-      'Serverinventar nicht verfügbar. Lightrays-Version und signierte Verbindung prüfen.',
+      'Serverinventar nicht verfügbar. Coordinator-Version und signierte Verbindung prüfen.',
     private: 'Private Spielumgebungen',
     privateHint:
       'Live vom Spieleserver. Einträge derselben Gruppe verwenden eine exklusive Umgebung. Pfade und Zugangsdaten bleiben auf dem Server.',
@@ -1043,7 +1043,7 @@ export default {
     dockerImageHint: 'z. B. ghcr.io/games-on-whales/lutris:edge',
     invalidDockerImage: 'Ungültige Docker-Image-Referenz',
     runtimeProfile: 'Startmodus',
-    runtimeProfileHint: 'Wie Lightrays den Container startet',
+    runtimeProfileHint: 'Wie Coordinator den Container startet',
     stateScope: 'Spielstände und Daten',
     stateScopeHint: '„Pro Nutzer“ teilt die Profildaten für alle Spiele eines Kontos.',
     scope: {
@@ -1195,12 +1195,12 @@ export default {
     loadError: 'Fehler beim Laden der Watch Parties',
   },
 
-  lightraysPage: {
-    title: 'Lightrays Streaming Test',
-    subtitle: 'Testet den Lightrays WebRTC Streaming-Dienst durch das Starten einer Anwendung.',
+  coordinatorPage: {
+    title: 'Coordinator Streaming Test',
+    subtitle: 'Testet den Coordinator WebRTC Streaming-Dienst durch das Starten einer Anwendung.',
     serverSection: 'Server-Konfiguration',
-    serverUrl: 'Lightrays Server-URL',
-    serverUrlHint: 'Basis-URL der laufenden Lightrays-Instanz, z. B. http://localhost:8009',
+    serverUrl: 'Coordinator Server-URL',
+    serverUrlHint: 'Basis-URL der laufenden Coordinator-Instanz, z. B. http://localhost:8009',
     streamSettings: 'Stream-Einstellungen',
     resolution: 'Auflösung',
     fps: 'FPS',
@@ -3003,7 +3003,7 @@ export default {
     writableHint: 'Prüfe die Verzeichnisse und die Rechte von UID 1001.',
     space_available: 'Mindestens 1 GiB für den Cache verfügbar',
     space_availableHint: 'Prüfe das Cache-Laufwerk vor dem ersten Scan.',
-    codecTest: 'Codec-Test in Lightrays',
+    codecTest: 'Codec-Test in Coordinator',
     decode: 'Dekodieren',
     encode: 'Kodieren',
     probing: 'Codecs werden geprüft…',
@@ -3014,24 +3014,25 @@ export default {
     keep: 'Serverstandard',
     recommend: 'Empfehlung übernehmen',
     plan: 'Deine Auswahl wird beim Abschluss gespeichert. Du kannst alle Dienste später einrichten.',
-    noEngine: 'Lightrays meldet keinen verfügbaren Host für die Videoumwandlung.',
+    noEngine: 'Coordinator meldet keinen verfügbaren Host für die Videoumwandlung.',
     aiHint: 'Optional · Für künftige lokale KI-Aufträge',
     graphics: 'Grafikgeräte und Aufgaben',
-    gpuAccess: 'Für Lightrays verfügbar',
+    gpuAccess: 'Für Coordinator verfügbar',
     gpuHost: 'Dem Runner noch nicht freigegeben',
     encoderCandidate: 'Für Videoumwandlung vorgesehen',
     noDevice: 'Keine Grafikgeräte erkannt',
     videoRole: 'Videoumwandlung',
     cpuRole: 'CPU · Software-Encoding',
     gameRole: 'Gaming',
-    gameReady: 'Lightrays bereit · Gerätewahl beim Spielstart',
-    gameUnavailable: 'Lightrays ist nicht erreichbar. Prüfe den Dienst und die Verbindung zur API.',
+    gameReady: 'Coordinator bereit · Gerätewahl beim Spielstart',
+    gameUnavailable:
+      'Coordinator ist nicht erreichbar. Prüfe den Dienst und die Verbindung zur API.',
     directPlay: 'Direktwiedergabe benötigt keine Server-GPU.',
-    gpu: 'Grafikgerät in Lightrays erkannt',
+    gpu: 'Grafikgerät in Coordinator erkannt',
     gpuHint: 'Für die CPU-Wiedergabe ist keine GPU erforderlich.',
-    media_runner: 'Videoumwandlung mit Lightrays',
+    media_runner: 'Videoumwandlung mit Coordinator',
     media_runnerHint:
-      'Prüfe die Verfügbarkeit des Lightrays-Hosts und die Freigabe für Videoumwandlung.',
+      'Prüfe die Verfügbarkeit des Coordinator-Hosts und die Freigabe für Videoumwandlung.',
     free: 'frei im Cache',
     libraries: 'Bibliotheken',
     librariesText:
@@ -4108,7 +4109,7 @@ export default {
     addIndexer: 'Indexer hinzufügen',
     searchReleases: 'Releases suchen',
     systemInfo: 'Konfiguration',
-    runnerCount: 'Lightrays-Hosts',
+    runnerCount: 'Coordinator-Hosts',
     version: 'Version',
     uptime: 'Laufzeit',
     diskSpace: 'Speicherplatz',

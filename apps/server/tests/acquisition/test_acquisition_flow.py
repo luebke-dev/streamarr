@@ -634,7 +634,7 @@ def test_native_priority_and_compose_paths(monkeypatch):
         Path(__file__).resolve().parents[4] / "deployment/docker/docker-compose.yml"
     )
     services = yaml.safe_load(manifest.read_text())["services"]
-    for service in ("backend", "worker", "lightrays"):
+    for service in ("backend", "worker", "coordinator"):
         assert any(
             "/usenet/downloads:/usenet-downloads:" in mount
             for mount in services[service]["volumes"]

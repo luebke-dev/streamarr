@@ -1,13 +1,13 @@
 """Container-profile service — global CRUD plus launch-config resolution.
 
 Container profiles describe how a "game" (a generic container) is launched
-by Lightrays: the Docker image, the server-side ``runtime_profile`` Lightrays
+by Coordinator: the Docker image, the server-side ``runtime_profile`` Coordinator
 resolves, and a shared, admin-controlled container environment (``env``).
 
 Profiles are global (not per-user). Individual games reference a profile by
-name or guid via ``extra_data.lightrays.profile`` and may override the image
-(``extra_data.lightrays.docker_image``) or extend the env
-(``extra_data.lightrays.env``) per-game.
+name or guid via ``extra_data.coordinator.profile`` and may override the image
+(``extra_data.coordinator.docker_image``) or extend the env
+(``extra_data.coordinator.env``) per-game.
 
 The default profile is named ``steam`` (seeded as a builtin), so a game that
 references no profile launches with the same image and behaviour as before.
@@ -161,8 +161,8 @@ async def delete(db: AsyncSession, profile: ContainerProfile) -> None:
 # ── Launch-config resolution ─────────────────────────────────────────────────
 
 
-def _load_lightrays_extra(media_item: Any) -> dict[str, Any]:
-    """Return the ``extra_data.lightrays`` dict for a media item (or ``{}``)."""
+def _load_coordinator_extra(media_item: Any) -> dict[str, Any]:
+    """Return the ``extra_data.coordinator`` dict for a media item (or ``{}``)."""
     raw = getattr(media_item, "extra_data", None)
     if isinstance(raw, str):
         try:
@@ -171,8 +171,8 @@ def _load_lightrays_extra(media_item: Any) -> dict[str, Any]:
             return {}
     if not isinstance(raw, dict):
         return {}
-    lightrays = raw.get("lightrays")
-    return lightrays if isinstance(lightrays, dict) else {}
+    coordinator = raw.get("coordinator")
+    return coordinator if isinstance(coordinator, dict) else {}
 
 
 def _clean_str(value: Any) -> str | None:
@@ -200,7 +200,7 @@ def _clean_mounts(value: Any) -> list[dict[str, Any]]:
     Entries that aren't dicts, or whose host/container is missing, empty, or not
     an absolute path, are dropped **silently** — Streamarr validates only the
     *shape* of a mount here. The authoritative host-path allowlist (which host
-    directories may actually be exposed) is enforced by Lightrays, not here.
+    directories may actually be exposed) is enforced by Coordinator, not here.
     """
     if not isinstance(value, list):
         return []
@@ -271,21 +271,21 @@ RETRO_SYSTEM_CONTAINER_DIR = "/system"
 
 # ROM-set sub-directory holding the per-system BIOS folders. Overridable for
 # collections that keep BIOS images elsewhere.
-GAMES_BIOS_SUBDIR = os.environ.get("LIGHTRAYS_GAMES_BIOS_SUBDIR", "roms/bios")
+GAMES_BIOS_SUBDIR = os.environ.get("COORDINATOR_GAMES_BIOS_SUBDIR", "roms/bios")
 
 # The games-library path as the BACKEND sees it (the plugin default).
 GAMES_LIBRARY_CONTAINER = os.environ.get(
-    "LIGHTRAYS_GAMES_LIBRARY_CONTAINER", "/library/games"
+    "COORDINATOR_GAMES_LIBRARY_CONTAINER", "/library/games"
 ).rstrip("/")
 
 
 def _games_library_host_root() -> str:
     """Host-side path of the games library (what the Docker daemon resolves).
 
-    Use ``LIGHTRAYS_GAMES_LIBRARY_HOST`` on shared storage. Older source
+    Use ``COORDINATOR_GAMES_LIBRARY_HOST`` on shared storage. Older source
     deployments derive the games directory from ``PROJECT_ROOT``.
     """
-    explicit = os.environ.get("LIGHTRAYS_GAMES_LIBRARY_HOST", "").strip()
+    explicit = os.environ.get("COORDINATOR_GAMES_LIBRARY_HOST", "").strip()
     if explicit:
         return explicit.rstrip("/")
     project_root = os.environ.get("PROJECT_ROOT", "/root/streamarr.media").rstrip("/")
@@ -337,7 +337,7 @@ async def available_platforms(db: AsyncSession, media_item: Any) -> list[dict[st
     # Games with an explicit profile (Steam imports, admin-configured runtimes,
     # library-scanned ROMs) launch via that profile — no version picker. The
     # picker is only for games whose runtime is derived (IGDB-added titles).
-    if _clean_str(_load_lightrays_extra(media_item).get("profile")):
+    if _clean_str(_load_coordinator_extra(media_item).get("profile")):
         return []
 
     async def _scalars(stmt):
@@ -580,25 +580,25 @@ async def resolve_launch_config(
     ``{"docker_image", "runtime_profile", "app_env", "app_mounts",
     "state_scope", "profile_name"}`` where:
 
-    - The profile is chosen from ``extra_data.lightrays.profile`` (name OR
+    - The profile is chosen from ``extra_data.coordinator.profile`` (name OR
       guid); falling back to the default ``steam`` profile by name. If no
       matching profile exists, degrades gracefully (image from per-game
       override or ``None``, ``runtime_profile`` ``None`` so the caller's
       default applies).
-    - ``docker_image`` = per-game override (``extra_data.lightrays.docker_image``)
+    - ``docker_image`` = per-game override (``extra_data.coordinator.docker_image``)
       OR ``profile.docker_image``.
     - ``runtime_profile`` = ``profile.runtime_profile`` (or ``None`` when no
       profile resolved).
     - ``app_env`` = ``{**profile.env, **per_game_env}`` (per-game wins).
       Only profile + game env are merged here; the system layer is set by
-      the Lightrays service itself.
+      the Coordinator service itself.
     - ``app_mounts`` = profile-level mounts (read from ``profile.mounts`` via
       ``getattr`` if the model ever grows the field; empty otherwise) followed
-      by per-game mounts (``extra_data.lightrays.mounts``). Each entry is
+      by per-game mounts (``extra_data.coordinator.mounts``). Each entry is
       normalised/validated to ``{"host", "container", "ro"}`` (absolute paths
       required, invalid entries dropped silently). Sanctioned host→container
       binds (e.g. a Wine game folder); the real host-path allowlist is enforced
-      by Lightrays.
+      by Coordinator.
     - ``state_scope`` = the resolved profile's persistent-state scope
       (``"game"`` or ``"user"``); ``"game"`` when no profile resolved. The
       caller uses it to derive the ``/home/retro`` mount key so a
@@ -610,19 +610,19 @@ async def resolve_launch_config(
       resolving to the same profile — whether it referenced it by name or by
       guid — shares one key.
     """
-    lr = _load_lightrays_extra(media_item)
+    game_config = _load_coordinator_extra(media_item)
 
-    per_game_image = _clean_str(lr.get("docker_image"))
-    per_game_env = _clean_env(lr.get("env"))
+    per_game_image = _clean_str(game_config.get("docker_image"))
+    per_game_env = _clean_env(game_config.get("env"))
     # Sanctioned per-game host→container mounts (e.g. a Wine game folder).
-    per_game_mounts = _clean_mounts(lr.get("mounts"))
+    per_game_mounts = _clean_mounts(game_config.get("mounts"))
     # Per-game launch target (e.g. Steam app id) substituted into the
     # profile's `{app_ref}` launch template so the profile holds the launch
     # command once and each game supplies only its own id.
-    app_ref = _clean_str(lr.get("app_ref"))
+    app_ref = _clean_str(game_config.get("app_ref"))
 
     profile: ContainerProfile | None = None
-    ref = _clean_str(lr.get("profile"))
+    ref = _clean_str(game_config.get("profile"))
     selected_platform = _clean_str(selected_platform)
     if launcher_profile is not None:
         # Already resolved and authorized by the server. Never let a platform
@@ -765,7 +765,7 @@ async def referenced_games(db: AsyncSession, profile: ContainerProfile) -> int:
     return await db.scalar(
         select(func.count()).select_from(MediaItem).where(
             MediaItem.media_type == MediaType.GAMES,
-            MediaItem.extra_data["lightrays"]["profile"].as_string().in_(
+            MediaItem.extra_data["coordinator"]["profile"].as_string().in_(
                 [str(profile.guid), profile.name]
             ),
         )

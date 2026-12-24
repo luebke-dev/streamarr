@@ -232,7 +232,7 @@ export function createCapacitorAdapter(runtime = null) {
   }
 }
 
-// Keep signalling and the Lightrays input protocol in the shared client.
+// Keep signalling and the Coordinator input protocol in the shared client.
 export const listenAndroidPad = (callback) => listenGameEvent('game:pad', callback)
 export const listenGameNetwork = (callback) => listenGameEvent('game:network', callback)
 function listenGameEvent(name, callback) {

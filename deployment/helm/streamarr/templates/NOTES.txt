@@ -7,7 +7,7 @@ Services:
 {{- if .Values.backend.python.enabled }}
   • backend (proxy)    svc/{{ include "streamarr.fullname" . }}-backend:{{ .Values.backend.proxy.service.port }}
 {{- end }}
-  • lightrays          svc/{{ include "streamarr.fullname" . }}-lightrays:{{ .Values.lightrays.service.apiPort }}
+  • coordinator          svc/{{ include "streamarr.fullname" . }}-coordinator:{{ .Values.coordinator.service.apiPort }}
 {{- if .Values.downloaders.torrent.enabled }}
   • torrent-downloader svc/{{ include "streamarr.fullname" . }}-torrent-downloader:{{ .Values.downloaders.torrent.service.port }}
 {{- end }}
@@ -23,11 +23,11 @@ No ingress is configured. To reach the frontend locally:
 {{- end }}
 
 Things to double-check on first install:
-  1. {{ if not .Values.secrets.existingSecret }}A Secret was generated from the values you passed; rotate it before exposing the API publicly.{{ else }}You're using existingSecret={{ .Values.secrets.existingSecret }} — make sure all four keys are present (postgres-password, secret-key, lightrays-jwt-secret, downloader-webhook-secret).{{ end }}
+  1. {{ if not .Values.secrets.existingSecret }}A Secret was generated from the values you passed; rotate it before exposing the API publicly.{{ else }}You're using existingSecret={{ .Values.secrets.existingSecret }} — make sure all four keys are present (postgres-password, secret-key, coordinator-jwt-secret, downloader-webhook-secret).{{ end }}
   2. Library and downloads PVCs are RWX. Confirm your storage class actually supports it (NFS, CephFS, Longhorn-RWX, ...).
-  3. Verify the bundled media runner in Administration > Lightrays. Keep its service private.
+  3. Verify the bundled media runner in Administration > Coordinator. Keep its service private.
 {{- if include "streamarr.games" . }}
-  4. Lightrays needs hostPath /dev/dri (if GPU is enabled) and the host state dirs at {{ .Values.lightrays.hostStateDir }} and {{ .Values.lightrays.hostXdgRuntimeDir }}. Pin it via lightrays.nodeSelector.
+  4. Coordinator needs hostPath /dev/dri (if GPU is enabled) and the host state dirs at {{ .Values.coordinator.hostStateDir }} and {{ .Values.coordinator.hostXdgRuntimeDir }}. Pin it via coordinator.nodeSelector.
 {{- end }}
 {{- if .Values.elasticsearch.enabled }}
   5. Elasticsearch starts a privileged init container to set vm.max_map_count. Disable elasticsearch.tuneVmMaxMapCount and apply the sysctl on your nodes if your PSP/PSA forbids privileged init containers.

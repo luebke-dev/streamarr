@@ -92,7 +92,8 @@ backup() {
     docker compose run --rm -T --no-deps --entrypoint sh init -ec '
         cd /state
         set -- secrets
-        for file in usenet/provider/provider.json lightrays/state/runner-settings.json; do
+        # A pre-upgrade snapshot can still contain the original runner path.
+        for file in usenet/provider/provider.json coordinator/state/runner-settings.json lightrays/state/runner-settings.json; do
             if [ -f "$file" ]; then
                 test ! -L "$file"
                 set -- "$@" "$file"
@@ -175,7 +176,7 @@ run_action() {
                     fi
                 done
                 # Bind mounts for custom state locations exist even on an empty host.
-                for path in postgres lightrays/state; do
+                for path in postgres coordinator/state lightrays/state; do
                     if test -L "$path" || { test -e "$path" && test -n "$(ls -A "$path")"; }; then
                         echo "Restore requires empty database and game state directories" >&2
                         exit 1

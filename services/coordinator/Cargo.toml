@@ -1,0 +1,62 @@
+[package]
+name = "coordinator"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "WebRTC desktop streaming server — pure Rust"
+
+[[bin]]
+name = "coordinator"
+path = "src/main.rs"
+
+[dependencies]
+evdev = "0.13.2"
+libc = "0.2.191"
+libloading = "0.8.9"
+xkbcommon = { version = "0.8.0", default-features = false }
+# Async runtime
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "fs", "io-util"] }
+sha2 = "0.10"
+
+# Web framework
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
+
+# GStreamer
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+gstreamer-sdp = "0.23"
+gstreamer-webrtc = { version = "0.23", features = ["v1_18"] }
+gstreamer-video = "0.23"
+glib = "0.20"
+
+# Docker
+bollard = "0.18"
+
+# Kubernetes (in-cluster pod runtime)
+kube = { version = "0.95", default-features = false, features = ["client", "rustls-tls", "runtime"] }
+k8s-openapi = { version = "0.23", features = ["latest"] }
+
+# Async trait objects for the Runtime abstraction
+async-trait = "0.1.92"
+
+# Serialization
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+# Logging
+log = "0.4.35"
+env_logger = "0.11.13"
+
+# Metrics
+prometheus = "0.13"
+
+# JWT authentication
+jsonwebtoken = "9.3.1"
+
+# Utilities
+percent-encoding = "2.3.2"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+futures = "0.3.34"
+anyhow = "1.0.105"
+parking_lot = "0.12"

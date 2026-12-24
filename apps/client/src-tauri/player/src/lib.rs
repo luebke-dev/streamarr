@@ -7,14 +7,14 @@
 //! Two playback paths exist, mirroring the two references chosen for the
 //! desktop app:
 //!
-//! * **Games** — WebRTC against the Lightrays server, decoded locally through
+//! * **Games** — WebRTC against the Coordinator server, decoded locally through
 //!   GStreamer. Modelled on moonlight-qt's approach of decoding on the client
 //!   instead of leaving it to a webview.
 //! * **Media** — mpv, either as a child process or through libmpv. Modelled on
 //!   Jellyfin Desktop, which wraps standalone mpv rather than using the
 //!   restricted libmpv render API.
 //!
-//! The wire protocol shared with Lightrays lives in [`protocol`] and is tested
+//! The wire protocol shared with Coordinator lives in [`protocol`] and is tested
 //! without any of those dependencies. The desktop shell reads controllers via SDL2.
 
 pub mod capabilities;

@@ -6,7 +6,7 @@ Compose and Helm pin the bundled RetroArch image with the other Streamarr servic
 
 ## Launch contract
 
-[Lightrays](../../services/lightrays) supplies the following values and devices.
+[Coordinator](../../services/coordinator) supplies the following values and devices.
 
 | Var / device | Meaning |
 | --- | --- |

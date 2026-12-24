@@ -6,7 +6,7 @@ description: Configure direct or Firebase notifications for Android playback and
 
 Both builds use the same Android app ID (`dev.luebke.streamarr`). Android automatically registers for media session updates at sign-in and for game session updates when the account has gaming access. Allow notifications in Android to see session cards. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.
 
-The Streamarr API, Taskiq worker and scheduler must run the same code and use the same Redis and Lightrays configuration. The API queues explicit launches and stops immediately. The scheduler checks changes including device count, inactivity and sessions that ended on the game server once per minute. A missing push connection falls back to the existing session checks.
+The Streamarr API, Taskiq worker and scheduler must run the same code and use the same Redis and Coordinator configuration. The API queues explicit launches and stops immediately. The scheduler checks changes including device count, inactivity and sessions that ended on the game server once per minute. A missing push connection falls back to the existing session checks.
 
 ## Android builds
 
@@ -43,9 +43,9 @@ For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/
 
 ## WebSocket and Firebase bridge { #self-hosted-streamarr-servers }
 
-The Android client requests `GET /api/lightrays/sessions/push/media?local_device={device_id}` with its push authorization. Send the requesting device ID on every request. The response has a `sessions` array of media playing on the owner's other connected devices. It can also contain `sign_ins` alerts. Games use their separate notification.
+The Android client requests `GET /api/coordinator/sessions/push/media?local_device={device_id}` with its push authorization. Send the requesting device ID on every request. The response has a `sessions` array of media playing on the owner's other connected devices. It can also contain `sign_ins` alerts. Games use their separate notification.
 
-For direct push, proxy the WebSocket upgrade and Authorization header for `/api/lightrays/sessions/push/ws`. Use HTTPS for the server. No Streamarr Link account or additional app is required.
+For direct push, proxy the WebSocket upgrade and Authorization header for `/api/coordinator/sessions/push/ws`. Use HTTPS for the server. No Streamarr Link account or additional app is required.
 
 The Firebase build uses `https://api.streamarr.luebke.dev/push` by default. The official bridge requires a [server linked to its owner's account](../administration/link.md). It works with Link Base, including when relay traffic is paused. Household members need no individual Link accounts or Google service-account keys. The limit is 500 messages accepted by FCM per registration token per UTC day. Short burst limits apply separately. The direct WebSocket path requires no Link account and uses no bridge quota.
 

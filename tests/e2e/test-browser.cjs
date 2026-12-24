@@ -90,7 +90,7 @@ async function checkRuntimeConfiguration(page) {
   page.on('request', track)
   const inventory = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/inventory')
   const listing = page.waitForResponse(r => r.url() === endpoint)
-  await page.goto(base + '/admin/lightrays')
+  await page.goto(base + '/admin/coordinator')
   const hosts = await (await listing).json()
   assert.equal(hosts.length, 1)
   assert.equal(hosts[0].builtin, true)
@@ -119,7 +119,7 @@ async function checkRuntimeConfiguration(page) {
   assert.equal((await (await updated).json()).hostname, 'Test runner')
   await page.locator('.runner-form').waitFor({ state: 'hidden' })
   assert.ok(!requests.includes('/api/game-runtimes'))
-  assert.ok(!requests.includes('/api/lightrays/inactivity'))
+  assert.ok(!requests.includes('/api/coordinator/inactivity'))
   requests.length = 0
   await page.goto(base + '/admin/game-profiles')
   const viewport = page.viewportSize()
@@ -146,7 +146,7 @@ async function checkRuntimeConfiguration(page) {
     assert.ok(requests.includes('/api/game-runtimes'))
     assert.ok(!requests.includes('/api/computing/hosts'))
     assert.ok(!requests.includes('/api/game-runtimes/inventory'))
-    assert.ok(!requests.includes('/api/lightrays/inactivity'))
+    assert.ok(!requests.includes('/api/coordinator/inactivity'))
   } finally {
     page.off('request', track)
     await page.setViewportSize(viewport)
