@@ -470,13 +470,13 @@
             icon="mdi-mouse"
             tabindex="-1"
             :aria-label="$t('playPage.gamePointerLock')"
-            :aria-keyshortcuts="desktop ? 'Control+Alt+Shift+M' : undefined"
+            :aria-keyshortcuts="desktop ? 'Control+Alt+Shift+' + controlsKey : undefined"
             @click="toggleMouseCapture"
           >
             <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
               $t('playPage.gamePointerLock')
             }}</span>
-            <q-tooltip v-if="desktop">{{ $t('playPage.gameMouseShortcut') }}</q-tooltip>
+            <q-tooltip v-if="desktop">{{ $t('playPage.gameMouseShortcut', { key: keyLabel(bindings.controls) }) }}</q-tooltip>
             <q-tooltip v-else class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
           </q-btn>
           <q-btn
@@ -959,7 +959,8 @@ import { useGameDialogs } from 'src/features/gaming/overlays/useGameDialogs'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 import { useGameNetwork } from 'src/features/gaming/streaming/useGameNetwork'
 import { generateDeviceId } from 'src/shared/session/deviceIdentity'
-import { shortcutMap } from 'src/features/gaming/controllers/gameShortcuts'
+import { keyLabel } from 'src/features/gaming/controllers/touchActions'
+import { resolveShortcuts } from 'src/features/gaming/controllers/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/features/gaming/streaming/desktopGameHud'
 import { useStreamDiagnostics } from './useStreamDiagnostics'
@@ -1092,7 +1093,8 @@ const profile = useGameControlProfile(props.gameId, auth)
 const { controls, personal, flush, layouts } = profile
 const qualityScope = gameQualityKey(auth.user?.guid, props.gameId)
 const saved = readPreferences(qualityScope)
-const shortcuts = shortcutMap(saved.shortcuts)
+const { byCode: shortcuts, bindings } = resolveShortcuts(saved.shortcuts)
+const controlsKey = bindings.controls.replace(/^(Key|Digit)/, '')
 const warningsEnabled = ref(saved.warnings !== false)
 function saveWarnings(warnings) {
   writePreferences({ ...readPreferences(), warnings })
@@ -1431,7 +1433,12 @@ if (desktop) {
       buttons: ['menu', 'media', 'audio', 'broadcast', 'leave'].map((key) =>
         t('playPage.nativeGame.buttons.' + key),
       ),
-      hint: t('playPage.nativeGame.hud'),
+      hint: t('playPage.nativeGame.hud', {
+        controls: keyLabel(bindings.controls),
+        picker: keyLabel(bindings.picker),
+        mixer: keyLabel(bindings.mixer),
+        broadcast: keyLabel(bindings.broadcast),
+      }),
     }),
   }))
   watch(

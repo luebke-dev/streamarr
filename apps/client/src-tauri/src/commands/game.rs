@@ -395,10 +395,36 @@ impl GameService {
     }
 }
 
+// The client sends the resolved map by physical key. Native sessions started
+// without the webview use the same keyboard defaults as the settings editor.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GameShortcut {
+    Controls,
+    Picker,
+    Mixer,
+    Broadcast,
+    Stats,
+    Fullscreen,
+    Minimize,
+    Exit,
+    Pause,
+    Rewind,
+    Forward,
+    Previous,
+    Next,
+    Skip,
+    Mute,
+    Size,
+    Close,
+}
+
+pub type ShortcutMap = std::collections::HashMap<String, GameShortcut>;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GameOptions {
-    pub shortcuts: std::collections::HashMap<String, String>,
+    pub shortcuts: ShortcutMap,
     pub fullscreen: bool,
     pub vsync: bool,
     pub pacing: bool,
@@ -439,7 +465,10 @@ impl Default for GameOptions {
             stats: false,
             warnings: true,
             linear: true,
-            shortcuts: Default::default(),
+            shortcuts: serde_json::from_str(include_str!(
+                "../../../src/platform/desktop/shortcuts.json"
+            ))
+            .expect("valid desktop shortcut defaults"),
             relative: true,
             grab_keyboard: false,
             reverse_scroll: false,

@@ -157,16 +157,16 @@
         </p>
         <div class="row q-col-gutter-md">
           <q-select
-            v-for="[action, , de, en] in gameShortcuts"
+            v-for="(code, action) in bindings"
             :key="action"
             class="col-12 col-sm-6"
             dense
             outlined
             emit-value
             map-options
-            :label="label(de, en)"
+            :label="t(shortcutTitles[action] || 'desktopShortcuts.' + action)"
             :options="keys"
-            :model-value="bindings[action]"
+            :model-value="code"
             @update:model-value="
               update('shortcuts', assignShortcut(settings.shortcuts, action, $event))
             "
@@ -201,12 +201,12 @@
   <p v-if="error" role="alert" class="text-red-3 q-mt-sm">{{ t('settings.gameSaveError') }}</p>
 </template>
 <script setup>
+import { keyLabel } from 'src/features/gaming/controllers/touchActions'
 import GamingControls from './GamingControls.vue'
 import GameSettingsGroup from './GameSettingsGroup.vue'
 import {
-  gameShortcuts,
   shortcutCodes,
-  shortcutMap,
+  resolveShortcuts,
   assignShortcut,
 } from 'src/features/gaming/controllers/gameShortcuts'
 import { computed } from 'vue'
@@ -341,10 +341,17 @@ const toggles = {
     ['backgroundPad', 'Controller bei Fokusverlust aktiv', 'Background controller input'],
   ],
 }
-const keys = shortcutCodes.map((value) => ({ value, label: value.replace(/^(Key|Digit)/, '') }))
-const bindings = computed(() =>
-  Object.fromEntries(Object.entries(shortcutMap(settings.value.shortcuts)).map(([k, v]) => [v, k])),
-)
+const shortcutTitles = {
+  picker: 'playPage.gameVideo',
+  mixer: 'audioPlayer.volume',
+  fullscreen: 'playPage.gameFullscreen',
+  previous: 'player.previousEpisode',
+  next: 'player.nextEpisode',
+  broadcast: 'playPage.nativeGame.buttons.broadcast',
+  exit: 'playPage.nativeGame.buttons.leave',
+}
+const keys = shortcutCodes.map((value) => ({ value, label: keyLabel(value) }))
+const bindings = computed(() => resolveShortcuts(settings.value.shortcuts).bindings)
 </script>
 
 <style scoped>

@@ -1,0 +1,19 @@
+{
+  "KeyM": "controls",
+  "KeyP": "picker",
+  "KeyA": "mixer",
+  "KeyB": "broadcast",
+  "KeyS": "stats",
+  "KeyX": "fullscreen",
+  "KeyD": "minimize",
+  "KeyQ": "exit",
+  "Space": "pause",
+  "ArrowLeft": "rewind",
+  "ArrowRight": "forward",
+  "PageUp": "previous",
+  "PageDown": "next",
+  "KeyI": "skip",
+  "KeyU": "mute",
+  "KeyV": "size",
+  "Backspace": "close"
+}

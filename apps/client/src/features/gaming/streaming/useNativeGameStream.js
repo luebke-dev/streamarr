@@ -1,4 +1,4 @@
-import { shortcutMap } from 'src/features/gaming/controllers/gameShortcuts'
+import { resolveShortcuts } from 'src/features/gaming/controllers/gameShortcuts'
 /**
  * The desktop shell renders GStreamer video in the main window. Forward
  * input and report native launch failures so users can diagnose missing
@@ -130,7 +130,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     if (partyId) prefs.controllers = 1
     else if (localPads) prefs.controllers = localPads
     if (!joinSession && selectedResolution?.value) prefs.resolution = selectedResolution.value
-    prefs.shortcuts = shortcutMap(prefs.shortcuts)
+    prefs.shortcuts = resolveShortcuts(prefs.shortcuts).byCode
     const profile = prefs.touchProfiles?.[itemGuid]
     if (profile?.active && profile.controls) {
       for (const field of [

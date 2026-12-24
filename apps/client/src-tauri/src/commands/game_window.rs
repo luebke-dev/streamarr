@@ -1,5 +1,5 @@
 //! Native fullscreen playback and focused input on the game thread.
-use super::game::{GameHud, GameOptions, PictureLayout};
+use super::game::{GameHud, GameOptions, GameShortcut, PictureLayout};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Mod, Scancode as S},
@@ -405,69 +405,58 @@ impl Window {
                     let chord = keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
                         && keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)
                         && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
-                    let binding = browser_key(sc)
-                        .and_then(|code| self.options.shortcuts.get(&code))
-                        .cloned();
-                    let sc = if chord && !self.options.shortcuts.is_empty() {
-                        match binding.as_deref() {
-                            Some("exit") => S::Q,
-                            Some("fullscreen") => S::X,
-                            Some("stats") => S::S,
-                            Some("minimize") => S::D,
-                            Some("controls") => S::M,
-                            Some("picker") => S::P,
-                            Some("mixer") => S::A,
-                            Some("broadcast") => S::B,
-                            Some("pause") => S::Space,
-                            Some("rewind") => S::Left,
-                            Some("forward") => S::Right,
-                            Some("next") => S::PageDown,
-                            Some("previous") => S::PageUp,
-                            Some("skip") => S::I,
-                            Some("mute") => S::U,
-                            Some("size") => S::V,
-                            Some("close") => S::Backspace,
-                            _ => sc,
-                        }
+                    let code = browser_key(sc);
+                    let shortcut = if chord {
+                        code.as_ref()
+                            .and_then(|code| self.options.shortcuts.get(code))
+                            .copied()
                     } else {
-                        sc
+                        None
                     };
-                    let chord = chord
-                        && (self.options.shortcuts.is_empty()
-                            || binding.is_some()
-                            || matches!(sc, S::C | S::K | S::L));
-                    if chord {
-                        if let (Some(app), Some(action)) = (self.app.clone(), picture_action(sc)) {
-                            if self.hud.locked && action == "size" {
-                                continue;
-                            }
-                            if matches!(action, "picker" | "mixer" | "broadcast" | "controls") {
-                                self.show_panel(&app);
-                            }
-                            let _ = app.emit("game:picture", action);
-                            self.release(&mut send);
-                            continue;
-                        }
-                    }
-                    if chord && matches!(sc, S::Q | S::X | S::S | S::M | S::C | S::K | S::D | S::L)
-                    {
+                    if let Some(action) = shortcut {
                         self.release(&mut send);
-                        match sc {
-                            S::Q => {
+                        match action {
+                            GameShortcut::Exit => {
                                 if !self.request_exit() {
                                     return Ok(false);
                                 }
                             }
-                            S::M => self.released = !self.released,
-                            S::X => self.toggle_fullscreen()?,
-                            S::S => {
+                            GameShortcut::Fullscreen => self.toggle_fullscreen()?,
+                            GameShortcut::Stats => {
                                 self.options.stats = !self.options.stats;
                                 self.overlay = None;
                             }
+                            GameShortcut::Minimize => self.canvas.window_mut().minimize(),
+                            GameShortcut::Controls if self.app.is_none() => {
+                                self.released = !self.released
+                            }
+                            _ => {
+                                if let Some(app) = self.app.clone() {
+                                    if self.hud.locked && action == GameShortcut::Size {
+                                        continue;
+                                    }
+                                    if matches!(
+                                        action,
+                                        GameShortcut::Picker
+                                            | GameShortcut::Mixer
+                                            | GameShortcut::Broadcast
+                                            | GameShortcut::Controls
+                                    ) {
+                                        self.show_panel(&app);
+                                    }
+                                    let _ = app.emit("game:picture", action);
+                                }
+                                continue;
+                            }
+                        }
+                        self.apply_capture();
+                    } else if chord && matches!(sc, S::C | S::K | S::L) {
+                        // SDL-only controls yield to any user-defined binding.
+                        self.release(&mut send);
+                        match sc {
                             S::K => self.options.grab_keyboard = !self.options.grab_keyboard,
                             S::C => self.cursor = !self.cursor,
                             S::L => self.clipped = !self.clipped,
-                            S::D => self.canvas.window_mut().minimize(),
                             _ => {}
                         }
                         self.apply_capture();
@@ -475,7 +464,7 @@ impl Window {
                         self.toggle_fullscreen()?;
                     } else if self.released {
                         continue;
-                    } else if let Some(code) = browser_key(sc) {
+                    } else if let Some(code) = code {
                         self.held.insert(code.clone());
                         send(Input::Key {
                             code,
@@ -1365,25 +1354,6 @@ fn motor(value: u16, percent: u8) -> u16 {
     (u32::from(value) * u32::from(percent.min(100)) / 100) as u16
 }
 
-fn picture_action(scan: S) -> Option<&'static str> {
-    Some(match scan {
-        S::P => "picker",
-        S::B => "broadcast",
-        S::A => "mixer",
-        S::M => "controls",
-        S::Space => "pause",
-        S::Left => "rewind",
-        S::Right => "forward",
-        S::PageDown => "next",
-        S::PageUp => "previous",
-        S::I => "skip",
-        S::U => "mute",
-        S::V => "size",
-        S::Backspace => "close",
-        _ => return None,
-    })
-}
-
 pub(super) fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
     if layout.split {
         let left = w / 2;
@@ -1452,10 +1422,35 @@ mod picture_tests {
         assert_eq!(cache[0].0, "Game");
     }
     #[test]
-    fn desktop_shortcuts_and_rumble() {
-        assert_eq!(picture_action(S::B), Some("broadcast"));
-        assert_eq!(picture_action(S::A), Some("mixer"));
-        assert_eq!(picture_action(S::M), Some("controls"));
+    fn sdl_and_webview_share_shortcut_codes_and_action_names() {
+        let options = GameOptions::default();
+        for (sc, action) in [
+            (S::B, GameShortcut::Broadcast),
+            (S::A, GameShortcut::Mixer),
+            (S::M, GameShortcut::Controls),
+            (S::PageUp, GameShortcut::Previous),
+            (S::Left, GameShortcut::Rewind),
+        ] {
+            assert_eq!(options.shortcuts[&browser_key(sc).unwrap()], action);
+        }
+        let custom: GameOptions = serde_json::from_value(json!({
+            "shortcuts": { "KeyP": "controls", "KeyM": "picker" }
+        }))
+        .unwrap();
+        assert_eq!(custom.shortcuts["KeyP"], GameShortcut::Controls);
+        assert_eq!(custom.shortcuts["KeyM"], GameShortcut::Picker);
+        assert!(!custom.shortcuts.contains_key("KeyB"));
+        assert_eq!(
+            serde_json::to_value(GameShortcut::Controls).unwrap(),
+            "controls"
+        );
+        assert!(
+            serde_json::from_value::<GameOptions>(json!({"shortcuts": { "KeyB": "unknown" }}))
+                .is_err()
+        );
+    }
+    #[test]
+    fn rumble_strength_is_bounded() {
         assert_eq!(motor(u16::MAX, 0), 0);
         assert_eq!(motor(u16::MAX, 50), 32767);
         assert_eq!(motor(u16::MAX, 100), u16::MAX);

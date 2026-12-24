@@ -1,4 +1,16 @@
 export default {
+  desktopShortcuts: {
+    controls: 'Toolbar and mouse capture',
+    stats: 'Diagnostics',
+    minimize: 'Minimize',
+    pause: 'Play / pause',
+    rewind: 'Back 10 s',
+    forward: 'Forward 10 s',
+    skip: 'Skip intro / credits',
+    mute: 'Toggle media sound',
+    size: 'Toggle video size',
+    close: 'Close media',
+  },
   twitch: {
     editBroadcast: 'Edit broadcast',
     streamTitle: 'Title',

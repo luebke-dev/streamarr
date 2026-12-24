@@ -1,7 +1,9 @@
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+const translate = vi.hoisted(() => vi.fn((key) => key))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: translate }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import GameStreamView from 'src/features/gaming/streaming/GameStreamView.vue'
+import { writePreferences } from 'src/features/gaming/sessions/gamePreferences'
 import { localGameSession } from 'src/features/gaming/sessions/gameSessions'
 
 const bridge = vi.hoisted(() => ({
@@ -338,6 +340,39 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
   }
   expect(localGameSession.value).toBe('')
   expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+})
+
+it('uses the active toolbar binding in the accessible label, native HUD and keyboard handler', async () => {
+  localStorage.clear()
+  writePreferences({ shortcuts: { controls: 'KeyP' } })
+  bridge.invoke.mockClear()
+  const view = mount(GameStreamView, {
+    props: {
+      sessionId: 'native',
+      gameId: 'game',
+      desktopState: { running: true, phase: 'streaming', stats: { embedded: true } },
+    },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true } },
+  })
+  try {
+    await flushPromises()
+    expect(view.get('[aria-label="playPage.gamePointerLock"]').attributes('aria-keyshortcuts'))
+      .toBe('Control+Alt+Shift+P')
+    const hud = () => bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud
+    expect(hud().lines).toContain('playPage.nativeGame.hud')
+    expect(translate).toHaveBeenCalledWith('playPage.nativeGame.hud', {
+      controls: 'P', picker: 'M', mixer: 'A', broadcast: 'B',
+    })
+    const locked = hud().captureMouse
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      code: 'KeyP', ctrlKey: true, shiftKey: true, altKey: true,
+    }))
+    await flushPromises()
+    expect(hud().captureMouse).toBe(!locked)
+  } finally {
+    view.unmount()
+    localStorage.clear()
+  }
 })
 
 it('leaves movement to native relative capture by default even at the window edge', async () => {

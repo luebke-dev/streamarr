@@ -1,4 +1,16 @@
 export default {
+  desktopShortcuts: {
+    controls: 'Spielleiste und Mausfang',
+    stats: 'Diagnose',
+    minimize: 'Minimieren',
+    pause: 'Pause / Fortsetzen',
+    rewind: '10 s zurück',
+    forward: '10 s vor',
+    skip: 'Intro / Abspann überspringen',
+    mute: 'Medienton umschalten',
+    size: 'Videogröße wechseln',
+    close: 'Medien schließen',
+  },
   twitch: {
     editBroadcast: 'Sendung bearbeiten',
     streamTitle: 'Titel',

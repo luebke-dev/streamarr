@@ -105,33 +105,7 @@ impl Movement {
             let ctrl = modifier("Control");
             let chord = ctrl && modifier("Alt") && modifier("Shift");
             // Keep the shell's overlay and fullscreen shortcuts local.
-            if code == "F11"
-                || (chord
-                    && if self.shortcuts.is_empty() {
-                        matches!(
-                            code,
-                            "KeyX"
-                                | "KeyM"
-                                | "KeyA"
-                                | "KeyB"
-                                | "KeyP"
-                                | "KeyQ"
-                                | "KeyS"
-                                | "KeyD"
-                                | "Space"
-                                | "ArrowLeft"
-                                | "ArrowRight"
-                                | "PageUp"
-                                | "PageDown"
-                                | "KeyI"
-                                | "KeyU"
-                                | "KeyV"
-                                | "Backspace"
-                        )
-                    } else {
-                        self.shortcuts.contains(code)
-                    })
-            {
+            if code == "F11" || (chord && self.shortcuts.contains(code)) {
                 if chord {
                     for modifier in Self::MODIFIERS {
                         if self.held.remove(modifier) {
@@ -301,7 +275,7 @@ impl GamePointer {
         })
     }
 
-    pub fn set_shortcuts(&self, bindings: &std::collections::HashMap<String, String>) {
+    pub fn set_shortcuts(&self, bindings: &super::game::ShortcutMap) {
         self.motion.lock().unwrap().movement.shortcuts = bindings.keys().cloned().collect();
     }
     // Use physical seat events for movement on the focused game surface only.
@@ -443,6 +417,10 @@ mod tests {
     #[test]
     fn only_full_toolbar_chord_consumes_m() {
         let mut m = Movement {
+            shortcuts: crate::commands::game::GameOptions::default()
+                .shortcuts
+                .into_keys()
+                .collect(),
             active: true,
             focused: true,
             ..Default::default()

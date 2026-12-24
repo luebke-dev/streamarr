@@ -2,11 +2,7 @@ import { it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { useGameShortcuts } from 'src/features/gaming/controllers/useGameShortcuts'
-import {
-  gameShortcuts,
-  shortcutMap,
-  assignShortcut,
-} from 'src/features/gaming/controllers/gameShortcuts'
+import { resolveShortcuts, assignShortcut } from 'src/features/gaming/controllers/gameShortcuts'
 import {
   broadcastConstraints,
   playFacecam,
@@ -15,12 +11,15 @@ import {
 it('swaps occupied shortcuts and keeps all desktop actions reachable', () => {
   const first = assignShortcut({}, 'controls', 'KeyP')
   const second = assignShortcut(first, 'picker', 'PageDown')
-  const map = shortcutMap(second)
+  const { bindings, byCode: map } = resolveShortcuts(second)
   expect(map.KeyP).toBe('controls')
   expect(map.PageDown).toBe('picker')
   expect(map.KeyM).toBe('next')
-  expect(new Set(Object.values(map)).size).toBe(gameShortcuts.length)
-  expect(shortcutMap({ controls: 'F11' })).toEqual(shortcutMap({}))
+  expect(bindings).toEqual(second)
+  expect(new Set(Object.values(map)).size).toBe(17)
+  expect(assignShortcut(second, 'unknown', 'KeyM')).toEqual(second)
+  expect(assignShortcut(second, 'controls', 'F11')).toEqual(second)
+  expect(resolveShortcuts({ controls: 'F11' })).toEqual(resolveShortcuts({}))
 })
 it('uses only the selected source and never opens a microphone for facecam', () => {
   localStorage.clear()
@@ -55,7 +54,7 @@ it('toggles the embedded game toolbar once per Ctrl+Alt+Shift+M press', () => {
     setup() {
       useGameShortcuts({
         desktop: true,
-        shortcuts: shortcutMap({}),
+        shortcuts: resolveShortcuts({}).byCode,
         embedded: ref(true),
         toolbarVisible: ref(false),
         editing: ref(false),
