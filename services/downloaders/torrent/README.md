@@ -20,6 +20,8 @@ HTTP API for downloading files from torrent magnet links and .torrent files with
 
 Use the [built-in downloader settings](../../../docs/docs/administration/downloaders.md#the-built-in-downloader-services) in Streamarr. Keep the service on the internal network.
 
+Enable [WireGuard for downloads](../../../docs/docs/administration/downloaders.md#wireguard-for-downloads) in the service entry before starting jobs that require a VPN. Torrent file retrieval, trackers, DNS, supported peer discovery and outgoing peer connections use this downloader’s own tunnel. Keep the whole `/data` volume across upgrades.
+
 ## Quickstart (Docker)
 
 For an isolated test, bind the job API to loopback. Set `WEBHOOK_SECRET` in a private `torrent.env` file. Use the same image tag as the backend and worker.

@@ -33,6 +33,12 @@ WEBHOOK_DOWNLOADERS = {
     "usenet": "usenet_downloader",
 }
 
+# Also used for discovery and privileged operations such as importing VPN
+# profiles. Never send these requests to an editable downloader URL.
+BUNDLED_ENDPOINTS = {
+    service: f"http://{service}-downloader:3000" for service in WEBHOOK_DOWNLOADERS
+}
+
 DownloaderClient = Sabnzbd | Deluge | TorrentDownloader | UsenetDownloader
 
 
@@ -155,6 +161,16 @@ class DownloaderService:
         for kind in types.get((link_type or "").lower(), ()):
             matches = [d for d in downloaders if (d.type or "").lower() == kind]
             if matches:
+                # A second native instance may have a different egress policy.
+                # Never fail over from an installed bundled client to another host.
+                for service, native in WEBHOOK_DOWNLOADERS.items():
+                    if kind == native:
+                        for client in matches:
+                            if (
+                                str(getattr(client, "host", "")).rstrip("/").lower()
+                                == BUNDLED_ENDPOINTS[service]
+                            ):
+                                return [client]
                 return matches
         return []
 

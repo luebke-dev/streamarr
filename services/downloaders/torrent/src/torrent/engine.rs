@@ -1,11 +1,15 @@
+use super::discovery::Discovery;
 use crate::config::TorrentConfig;
 use crate::error::AppError;
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use librqbit::{ConnectionOptions, ListenerOptions};
 use std::path::PathBuf;
 use std::sync::Arc;
+use streamarr_downloader_common::vpn::Proxy;
 
 pub struct TorrentEngine {
     session: Arc<Session>,
+    discovery: Option<Discovery>,
 }
 
 pub struct TorrentHandle {
@@ -28,20 +32,67 @@ pub struct TorrentStatus {
 impl TorrentEngine {
     pub async fn new(
         download_dir: PathBuf,
-        config: &TorrentConfig,
+        config: TorrentConfig,
+        proxy: Option<Arc<Proxy>>,
     ) -> Result<Self, AppError> {
-        let port = config.listen_port;
-        let opts = SessionOptions {
-            disable_dht: !config.enable_dht,
-            listen_port_range: Some(port..(port + 10)),
-            ..Default::default()
-        };
+        if let Some(proxy) = proxy {
+            // rqbit's SOCKS transport covers outgoing TCP and HTTP only.
+            // Nothing that can independently bind, discover or dial is enabled.
+            let opts = SessionOptions {
+                dht: None,
+                listen: None,
+                disable_local_service_discovery: true,
+                connect: Some(ConnectionOptions {
+                    enable_tcp: false,
+                    proxy_url: Some(proxy.url()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let session = Session::new_with_opts(download_dir, opts)
+                .await
+                .map_err(|_| AppError::Unavailable)?;
+            let discovery = Some(Discovery::start(&proxy, config.enable_dht)?);
+            return Ok(Self { session, discovery });
+        }
 
-        let session = Session::new_with_opts(download_dir, opts)
-            .await
-            .map_err(|e| AppError::Engine(format!("Failed to create session: {}", e)))?;
+        let last = config.listen_port.saturating_add(9);
+        for port in config.listen_port..=last {
+            let opts = SessionOptions {
+                dht: config.enable_dht.then(Default::default),
+                listen: Some(ListenerOptions {
+                    listen_addr: ([0, 0, 0, 0], port).into(),
+                    ..Default::default()
+                }),
+                disable_local_service_discovery: true,
+                ..Default::default()
+            };
+            match Session::new_with_opts(download_dir.clone(), opts).await {
+                Ok(session) => {
+                    return Ok(Self {
+                        session,
+                        discovery: None,
+                    })
+                }
+                Err(err)
+                    if port < last
+                        && err.chain().any(|e| {
+                            e.downcast_ref::<std::io::Error>()
+                                .is_some_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+                        }) =>
+                {
+                    continue
+                }
+                Err(err) => {
+                    return Err(AppError::Engine(format!("Failed to create session: {err}")))
+                }
+            }
+        }
+        Err(AppError::Unavailable)
+    }
 
-        Ok(Self { session })
+    pub async fn stop(&self) {
+        self.session.stop().await;
     }
 
     pub async fn add_magnet(
@@ -49,26 +100,11 @@ impl TorrentEngine {
         magnet_uri: &str,
         dest: Option<PathBuf>,
     ) -> Result<TorrentHandle, AppError> {
-        let opts = dest.map(|d| AddTorrentOptions {
-            output_folder: Some(d.to_string_lossy().to_string()),
-            ..Default::default()
-        });
-
-        let response = self
-            .session
-            .add_torrent(AddTorrent::from_url(magnet_uri), opts)
-            .await
-            .map_err(|e| AppError::Engine(format!("Failed to add magnet: {}", e)))?;
-
-        let id = match response {
-            AddTorrentResponse::Added(id, _) => id,
-            AddTorrentResponse::AlreadyManaged(id, _) => id,
-            AddTorrentResponse::ListOnly(_) => {
-                return Err(AppError::Engine("Torrent returned list-only response".to_string()));
-            }
+        let uri = match &self.discovery {
+            Some(discovery) => discovery.magnet(magnet_uri)?,
+            None => magnet_uri.to_owned(),
         };
-
-        Ok(TorrentHandle { id })
+        self.add(AddTorrent::from_url(uri), dest).await
     }
 
     pub async fn add_torrent_bytes(
@@ -76,22 +112,34 @@ impl TorrentEngine {
         bytes: &[u8],
         dest: Option<PathBuf>,
     ) -> Result<TorrentHandle, AppError> {
+        let bytes = match &self.discovery {
+            Some(discovery) => discovery.torrent(bytes)?,
+            None => bytes.to_vec(),
+        };
+        self.add(AddTorrent::from_bytes(bytes), dest).await
+    }
+
+    async fn add(
+        &self,
+        source: AddTorrent<'_>,
+        dest: Option<PathBuf>,
+    ) -> Result<TorrentHandle, AppError> {
         let opts = dest.map(|d| AddTorrentOptions {
             output_folder: Some(d.to_string_lossy().to_string()),
             ..Default::default()
         });
-
         let response = self
             .session
-            .add_torrent(AddTorrent::from_bytes(bytes.to_vec()), opts)
+            .add_torrent(source, opts)
             .await
-            .map_err(|e| AppError::Engine(format!("Failed to add torrent: {}", e)))?;
-
+            .map_err(|_| AppError::Engine("Failed to add torrent".into()))?;
         let id = match response {
             AddTorrentResponse::Added(id, _) => id,
             AddTorrentResponse::AlreadyManaged(id, _) => id,
             AddTorrentResponse::ListOnly(_) => {
-                return Err(AppError::Engine("Torrent returned list-only response".to_string()));
+                return Err(AppError::Engine(
+                    "Torrent returned list-only response".to_string(),
+                ));
             }
         };
 
@@ -113,8 +161,8 @@ impl TorrentEngine {
                 // Speed.mbps is f64 megabits per second -> convert to bytes/sec
                 let dl = (live.download_speed.mbps * 125_000.0) as u64;
                 let ul = (live.upload_speed.mbps * 125_000.0) as u64;
-                let p = live.snapshot.peer_stats.live as u32;
-                let s = live.snapshot.peer_stats.seen as u32;
+                let p = live.snapshot.peer_stats.live;
+                let s = live.snapshot.peer_stats.seen;
                 (dl, ul, p, s)
             })
             .unwrap_or((0, 0, 0, 0));
@@ -139,8 +187,14 @@ impl TorrentEngine {
         })
     }
 
-    pub async fn set_preempted(&self, handle: &TorrentHandle, parked: bool) -> Result<(), AppError> {
-        let managed = self.session.get(handle.id.into())
+    pub async fn set_preempted(
+        &self,
+        handle: &TorrentHandle,
+        parked: bool,
+    ) -> Result<(), AppError> {
+        let managed = self
+            .session
+            .get(handle.id.into())
             .ok_or_else(|| AppError::Engine("Torrent not found in session".into()))?;
         if managed.is_paused() == parked {
             return Ok(());

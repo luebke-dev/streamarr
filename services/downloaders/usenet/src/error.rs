@@ -3,6 +3,9 @@ use axum::response::{IntoResponse, Response};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error("Downloader network unavailable")]
+    Unavailable,
+
     #[error("Job not found: {0}")]
     JobNotFound(String),
 
@@ -31,6 +34,7 @@ pub enum AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = match &self {
+            AppError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, self.to_string()),
             AppError::JobNotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             AppError::InvalidNzb(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),

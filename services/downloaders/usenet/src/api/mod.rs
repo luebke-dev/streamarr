@@ -10,6 +10,9 @@ use axum::Router;
 use std::sync::Arc;
 use streamarr_downloader_common::auth::ServiceAuth;
 
+pub type DownloadNetwork =
+    streamarr_downloader_common::vpn::Network<crate::downloader::worker::ProviderPool>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub provider: crate::config::UsenetConfig,
@@ -17,10 +20,11 @@ pub struct AppState {
     pub queue: Arc<PriorityQueue>,
     pub db: Arc<Database>,
     pub control: Arc<DownloadControl>,
-    pub http_client: reqwest::Client,
+    pub network: DownloadNetwork,
 }
 
 pub fn router(state: AppState, auth: &ServiceAuth) -> Router {
+    let vpn = state.network.private_routes();
     let private = Router::new()
         .route("/api/jobs", post(jobs::create_job))
         .route("/api/jobs", get(jobs::list_jobs))
@@ -37,5 +41,5 @@ pub fn router(state: AppState, auth: &ServiceAuth) -> Router {
     let health = Router::new()
         .route("/api/health", get(health::health))
         .with_state(state);
-    auth.protect(private).merge(health)
+    auth.protect(private.merge(vpn)).merge(health)
 }

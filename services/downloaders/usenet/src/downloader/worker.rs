@@ -18,10 +18,11 @@ use chrono::{DateTime, Utc};
 use rand::Rng;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use streamarr_downloader_common::destination;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use streamarr_downloader_common::destination;
+use streamarr_downloader_common::vpn::{Access, Dialer, Resources};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -54,6 +55,26 @@ impl SegmentFailure {
     }
 }
 
+// Only idle connections can exist when we hold the exclusive policy lease.
+// Close them before acknowledging a change, even if the queue is paused.
+#[derive(Default)]
+pub struct ProviderPool(std::sync::Mutex<std::sync::Weak<NntpPool>>);
+
+impl Resources for ProviderPool {
+    async fn shutdown(&mut self) {
+        let pool = self
+            .0
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade();
+        if let Some(pool) = pool {
+            pool.disconnect().await;
+        }
+    }
+}
+
+type NetworkLease = Arc<streamarr_downloader_common::vpn::Lease<ProviderPool>>;
+
 pub type JobStore = Arc<RwLock<HashMap<Uuid, Job>>>;
 
 #[derive(Clone)]
@@ -63,6 +84,7 @@ pub struct DownloadWorker {
     jobs: JobStore,
     db: Arc<Database>,
     nntp_pool: Arc<NntpPool>,
+    network_generation: Option<u64>,
     webhook_client: Arc<WebhookClient>,
     article_cache: ArticleCache,
     control: Arc<DownloadControl>,
@@ -97,7 +119,7 @@ impl DownloadWorker {
         webhook_client: Arc<WebhookClient>,
         control: Arc<DownloadControl>,
     ) -> Self {
-        let nntp_pool = Self::pool(&config, &control);
+        let nntp_pool = Self::pool(&config, &control, Dialer::Blocked);
         let article_cache = ArticleCache::new(config.download.article_cache_mb * 1024 * 1024);
         Self {
             config,
@@ -105,6 +127,7 @@ impl DownloadWorker {
             jobs,
             db,
             nntp_pool,
+            network_generation: None,
             webhook_client,
             article_cache,
             space: storage::Space::default(),
@@ -112,49 +135,60 @@ impl DownloadWorker {
         }
     }
 
-    fn pool(config: &Config, control: &Arc<DownloadControl>) -> Arc<NntpPool> {
+    fn pool(config: &Config, control: &Arc<DownloadControl>, dialer: Dialer) -> Arc<NntpPool> {
         let timeout = Duration::from_secs(config.nntp.timeout_secs);
         Arc::new(
             NntpPool::with_backups(
                 config.usenet.clone(),
                 config.backup_servers.clone(),
                 timeout,
+                dialer,
             )
             .with_control(control)
             .with_pipeline_depth(config.nntp.pipeline_requests),
         )
     }
 
-    pub async fn run(mut self) {
+    pub async fn run(mut self, network: crate::api::DownloadNetwork) {
         let mut active = tokio::task::JoinSet::new();
         let defaults = self.config.clone();
-        if !self.control.is_paused() {
-            if let Some((provider, settings)) = defaults.usenet.provider() {
-                self.apply_settings(&defaults, provider, settings);
-                self.nntp_pool.prewarm().await;
+        // An empty queue needs no connections. In particular, do not dial a
+        // provider during initial setup before the admin can import a profile.
+        if !self.control.is_paused() && !self.queue.is_empty() {
+            let lease = network.acquire().await;
+            if lease.ready() {
+                if let Some((provider, settings)) = defaults.usenet.provider() {
+                    self.apply_settings(&defaults, provider, settings, &lease);
+                    self.nntp_pool.prewarm().await;
+                }
             }
         }
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
         keepalive.tick().await;
         loop {
             self.control.wait_if_paused().await;
-            let ready = if let Some((provider, settings)) = defaults.usenet.provider() {
-                self.apply_settings(&defaults, provider, settings);
-                self.nntp_pool.available()
-            } else {
-                false
-            };
+            let lease = network.acquire().await;
+            let ready = lease.ready()
+                && defaults
+                    .usenet
+                    .provider()
+                    .is_some_and(|(provider, settings)| {
+                        self.apply_settings(&defaults, provider, settings, &lease);
+                        self.nntp_pool.available()
+                    });
             if let Some(slot) = self.queue.next(
                 self.config.download.max_concurrent_jobs,
                 ready && !self.control.is_paused(),
             ) {
                 let worker = self.clone();
                 active.spawn(async move {
-                    worker.process_job(slot.job_id).await;
+                    worker.process_job(slot.job_id, Arc::new(lease)).await;
                     drop(slot);
                 });
                 continue;
             }
+
+            drop(lease);
 
             // Even a full queue wakes immediately for a playback request.
             tokio::select! {
@@ -165,8 +199,14 @@ impl DownloadWorker {
                 }
                 _ = self.queue.changed() => {}
                 _ = keepalive.tick() => {
-                    let pool = self.nntp_pool.clone();
-                    tokio::spawn(async move { pool.keepalive_all().await });
+                    let lease = network.acquire().await;
+                    if ready && lease.ready() && Some(lease.generation()) == self.network_generation {
+                        let pool = self.nntp_pool.clone();
+                        tokio::spawn(async move {
+                            let _lease = lease;
+                            pool.keepalive_all().await;
+                        });
+                    }
                 }
                 _ = tokio::time::sleep(Duration::from_secs(2)), if !self.queue.is_empty() => {}
             }
@@ -178,13 +218,20 @@ impl DownloadWorker {
         defaults: &Config,
         provider: crate::config::UsenetConfig,
         settings: crate::config::JobSettings,
+        access: &Access<ProviderPool>,
     ) {
         let old_depth = self.config.nntp.pipeline_requests;
         settings.apply(&mut self.config, defaults);
-        if self.config.usenet != provider || self.config.nntp.pipeline_requests != old_depth {
+        if self.config.usenet != provider
+            || self.config.nntp.pipeline_requests != old_depth
+            || self.network_generation != Some(access.generation())
+        {
             self.config.usenet = provider;
             // Each in-flight job holds its previous pool until it finishes.
-            self.nntp_pool = Self::pool(&self.config, &self.control);
+            self.nntp_pool = Self::pool(&self.config, &self.control, access.dialer());
+            self.network_generation = Some(access.generation());
+            *access.resources.0.lock().unwrap_or_else(|e| e.into_inner()) =
+                Arc::downgrade(&self.nntp_pool);
         }
     }
 
@@ -217,7 +264,7 @@ impl DownloadWorker {
         }
     }
 
-    async fn process_job(&self, job_id: Uuid) {
+    async fn process_job(&self, job_id: Uuid, lease: NetworkLease) {
         info!("Starting download for job {}", job_id);
 
         if self.config.download.propagation_delay_secs > 0 {
@@ -520,6 +567,7 @@ impl DownloadWorker {
             let control = self.control.clone();
             let queue = self.queue.clone();
 
+            let file_lease = lease.clone();
             file_handles.spawn(async move {
                 let _permit = file_permit.acquire().await
                     .map_err(|e| format!("File semaphore error: {}", e))?;
@@ -610,7 +658,10 @@ impl DownloadWorker {
                             let sn = segment.number;
                             let ctr = counter.clone();
                             let grps = groups.clone();
+                            // A sibling may still be unwinding on a file failure.
+                            let segment_lease = file_lease.clone();
                             seg_handles.push(tokio::spawn(async move {
+                                let _lease = segment_lease;
                                 Self::fetch_segment(p, mid, sn, ctr, grps, publish_date).await
                             }));
                         }

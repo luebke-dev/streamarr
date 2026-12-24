@@ -1,5 +1,5 @@
 ---
-description: Configure Streamarr Usenet and Torrent services, enter NNTP credentials, connect external clients and check imports and download progress.
+description: Configure Streamarr Usenet and Torrent services, set up WireGuard, enter NNTP credentials, connect external clients and check imports and download progress.
 ---
 
 # Downloaders
@@ -28,6 +28,23 @@ The service addresses are for the server containers. Keep them private. You can 
 
 New jobs pick up these settings without a restart. Jobs in progress keep their current connection pool. Leave the password blank to keep it when changing limits. Enter a password when changing the host, port, TLS mode or username.
 
+### WireGuard for downloads
+
+Each built-in downloader can run its own WireGuard tunnel. A fresh downloader starts in direct mode. If you require a VPN, set it up **before** enabling downloads. Each service runs the tunnel in its own process. It needs no shared socket, extra container, host routing changes, `NET_ADMIN` capability or `/dev/net/tun` device.
+
+1. Export a separate WireGuard device profile for each downloader. Two different VPN servers can still use the same device key. Use separate keys so the connections stay independent.
+2. Open **Administration → Downloaders** over HTTPS. Expand **WireGuard** under the service you want to configure. Wait for active transfers to finish or stop them before switching profiles.
+3. Choose the `.conf` file and select **Import and enable**. Wait for **Connected** and check the endpoint and last handshake. Repeat for the second service if needed.
+4. Optionally select **Check VPN IP**. This sends a single HTTPS request to ipify.org through that tunnel. A failed check does not switch the service to direct mode.
+
+Use a file up to 16 KiB with one interface and one peer. Supply a numeric endpoint IP and UDP port, a DNS server IP reachable through the tunnel, and one address per IP version in use. Set `AllowedIPs` to `0.0.0.0/0` for IPv4, `::/0` for IPv6, or both for a dual-stack tunnel. Streamarr rejects split routes and scripts. Allow outbound UDP to the profile endpoint in the host or network firewall.
+
+The tunnel carries the downloader's DNS requests, NZB or torrent file retrieval and payload transfers. It also carries tracker requests and supported peer discovery. The Torrent service uses outgoing TCP peers in VPN mode. It does not open a direct peer listener. Indexer searches run on the server. Internal job requests, callbacks and external download clients keep their own network paths.
+
+**If the tunnel goes down**, the affected service blocks download traffic and retries the tunnel. A missing or unreadable saved profile also blocks downloads. Check the endpoint, UDP access and device key before reimporting a profile. Only confirm **Disable VPN** or **Remove profile** if you want to allow direct connections, including for queued jobs.
+
+Back up the complete `/data` directory of each downloader, including its SQLite database and `.vpn-required` marker, and protect the shared signing secret separately. The API encrypts each profile before sending it to the service. After rotating the shared secret, reimport the original profiles. An empty replacement data directory is a new installation.
+
 ### Archive limits
 
 The Usenet downloader checks RAR and ZIP contents before importing them, including direct unpack. Each job allows up to 4,096 entries, 512 GiB of extracted data and a 200-fold expansion. The most restrictive limit applies. Archive listings have an 8 MiB limit and a one-minute timeout. Extraction stops after one hour. Leave room for both the original volumes and the extracted files.
@@ -40,6 +57,9 @@ An incomplete direct unpack can be retried after download and repair. If a valid
 | --- | --- |
 | `GET /api/downloaders/internal/usenet` | Read the host, port, TLS flag, username and connection count. The password is omitted. |
 | `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Optional fields are `pipeline_requests`, `max_concurrent_jobs` and `direct_unpack`. Supply `password` on first setup and when changing host, port, TLS or username. |
+| `GET /api/downloaders/internal/{service}/wireguard` | Read the state, endpoint, handshake time and traffic counters for `usenet` or `torrent`. The profile and keys remain private. |
+| `PUT /api/downloaders/internal/{service}/wireguard` | Supply `enabled` and the profile text in `profile` on first use. Disabling an active VPN requires `confirm_direct: true`. Set `remove: true` as well to forget the saved profile. |
+| `POST /api/downloaders/internal/{service}/wireguard/check-ip` | Check the exit address of a connected tunnel. |
 
 Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 

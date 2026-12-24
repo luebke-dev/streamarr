@@ -3731,6 +3731,57 @@ export default {
 
   // Admin Downloaders Page
   adminDownloaders: {
+    wireguard: {
+      direct: 'Direct',
+      connecting: 'Connecting…',
+      connected: 'Connected',
+      blocked: 'Blocked',
+      offline: 'Disconnected',
+      checking: 'Checking…',
+      unavailable: 'Status unknown',
+      loadFailed: 'VPN status unavailable.',
+      scope:
+        'This downloader currently connects directly. With WireGuard it waits for the tunnel to recover after an outage.',
+      protected: 'This downloader sends downloads and DNS requests through the tunnel only.',
+      waiting: 'Downloads are blocked until the tunnel connects. Direct fallback is disabled.',
+      endpoint: 'VPN endpoint',
+      handshake: 'Last handshake',
+      traffic: 'Received / sent',
+      checkIp: 'Check VPN IP',
+      ipService: 'One request to ipify.org through the VPN',
+      hint: 'Use a separate device key for each downloader. Include a numeric endpoint IP, DNS, and a default route for each IP version in use.',
+      file: 'WireGuard profile (.conf)',
+      import: 'Import and enable',
+      enable: 'Enable VPN',
+      disable: 'Disable VPN',
+      replace: 'Replace profile',
+      remove: 'Remove profile',
+      confirmDisable:
+        'This downloader will use your direct internet connection again. That may expose your public IP. The saved profile will be kept.',
+      confirmRemove:
+        'The saved profile will be deleted. This downloader will then connect directly, including for queued jobs.',
+      busy: 'A transfer is in progress. Wait for it to finish or stop it before switching.',
+      duplicate_device:
+        'The other downloader is using this device key. Create a separate key with your VPN provider.',
+      endpoint_ip:
+        'Use an endpoint IP and port so the downloader can connect without DNS before the tunnel is ready.',
+      full_tunnel:
+        'Set AllowedIPs to 0.0.0.0/0 or ::/0 for each address family in use. Split routes are unsupported.',
+      invalid_dns:
+        'Specify at least one DNS server IP in an address family supported by this profile.',
+      invalid_mtu: 'Use an MTU between 576 and 1420, with at least 1280 for IPv6.',
+      unsupported_option:
+        'This profile contains an unsupported setting. Export a standard profile without scripts or routing rules.',
+      single_peer: 'Use one interface and one peer.',
+      invalid_key: 'Check the WireGuard keys in this file.',
+      invalid_address: 'Check the tunnel addresses. Use one address per IP version.',
+      invalid_profile: 'Choose a valid WireGuard file of up to 16 KB.',
+      profile_required: 'Choose a WireGuard profile first.',
+      unreadable_profile: 'The saved profile could not be read. Import it again.',
+      confirm_direct: 'Confirm the switch to a direct connection first.',
+      saveFailed: 'Could not confirm the change. Check the current status.',
+      checkFailed: 'Could not verify the VPN IP.',
+    },
     title: 'Downloaders',
     subtitle: 'Set up Usenet and torrents or connect other download clients.',
     nntpHost: 'NNTP host',

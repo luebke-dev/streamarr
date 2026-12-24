@@ -20,44 +20,37 @@ pub async fn create_job(
         }
     }
     // Resolve torrent source: magnet_uri, torrent_url, or torrent_content
-    let (name, info_hash, magnet_uri, torrent_content) = if let Some(ref magnet) =
-        request.magnet_uri
-    {
-        let parsed = parser::parse_magnet(magnet)?;
-        let name = request
-            .name
-            .clone()
-            .or(parsed.display_name.clone())
-            .unwrap_or_else(|| parsed.info_hash.clone());
-        (name, Some(parsed.info_hash), Some(magnet.clone()), None)
-    } else if let Some(ref url) = request.torrent_url {
-        let bytes = state
-            .http_client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| AppError::InvalidTorrent(format!("Failed to fetch torrent URL: {}", e)))?
-            .bytes()
-            .await
-            .map_err(|e| {
-                AppError::InvalidTorrent(format!("Failed to read torrent response: {}", e))
-            })?;
-        let parsed = parser::parse_torrent_file(&bytes)?;
-        let name = request.name.clone().unwrap_or(parsed.name);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        (name, Some(parsed.info_hash), None, Some(encoded))
-    } else if let Some(ref content) = request.torrent_content {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(content)
-            .map_err(|e| AppError::InvalidTorrent(format!("Invalid base64: {}", e)))?;
-        let parsed = parser::parse_torrent_file(&bytes)?;
-        let name = request.name.clone().unwrap_or(parsed.name);
-        (name, Some(parsed.info_hash), None, Some(content.clone()))
-    } else {
-        return Err(AppError::InvalidTorrent(
-            "Either magnet_uri, torrent_url, or torrent_content must be provided".to_string(),
-        ));
-    };
+    let (name, info_hash, magnet_uri, torrent_content) =
+        if let Some(ref magnet) = request.magnet_uri {
+            let parsed = parser::parse_magnet(magnet)?;
+            let name = request
+                .name
+                .clone()
+                .or(parsed.display_name.clone())
+                .unwrap_or_else(|| parsed.info_hash.clone());
+            (name, Some(parsed.info_hash), Some(magnet.clone()), None)
+        } else if let Some(ref url) = request.torrent_url {
+            let bytes = state
+                .network
+                .fetch(url)
+                .await
+                .map_err(|_| AppError::Unavailable)?;
+            let parsed = parser::parse_torrent_file(&bytes)?;
+            let name = request.name.clone().unwrap_or(parsed.name);
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            (name, Some(parsed.info_hash), None, Some(encoded))
+        } else if let Some(ref content) = request.torrent_content {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(content)
+                .map_err(|e| AppError::InvalidTorrent(format!("Invalid base64: {}", e)))?;
+            let parsed = parser::parse_torrent_file(&bytes)?;
+            let name = request.name.clone().unwrap_or(parsed.name);
+            (name, Some(parsed.info_hash), None, Some(content.clone()))
+        } else {
+            return Err(AppError::InvalidTorrent(
+                "Either magnet_uri, torrent_url, or torrent_content must be provided".to_string(),
+            ));
+        };
 
     let mut job = Job::new(&request, name, info_hash);
     job.magnet_uri = magnet_uri;

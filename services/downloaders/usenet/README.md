@@ -24,6 +24,8 @@ Use the [built-in downloader settings](../../../docs/docs/administration/downloa
 
 The API writes `/run/streamarr-nntp/provider.json` with mode `0600`. This file contains the password. Protect the directory and backups, mount it read-only for the downloader and match the service user IDs. The file takes precedence over environment settings for new jobs. A health check can report configuration presence without connecting to the provider.
 
+Enable [WireGuard for downloads](../../../docs/docs/administration/downloaders.md#wireguard-for-downloads) in the service entry before starting jobs that require a VPN. NZB retrieval, NNTP connections and DNS use this downloader’s own tunnel. Keep the whole `/data` volume across upgrades.
+
 ## Quickstart (Docker)
 
 For an isolated test, bind the job API to loopback. Set `WEBHOOK_SECRET` in a private `usenet.env` file. Add the Usenet provider variables listed below. Use the same image tag as the backend and worker.

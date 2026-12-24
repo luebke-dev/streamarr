@@ -34,15 +34,12 @@ pub async fn create_job(
         String::from_utf8(decoded)
             .map_err(|e| AppError::InvalidNzb(format!("Invalid UTF-8 in NZB: {}", e)))?
     } else if let Some(ref url) = request.nzb_url {
-        state
-            .http_client
-            .get(url)
-            .send()
+        let data = state
+            .network
+            .fetch(url)
             .await
-            .map_err(|e| AppError::InvalidNzb(format!("Failed to fetch NZB URL: {}", e)))?
-            .text()
-            .await
-            .map_err(|e| AppError::InvalidNzb(format!("Failed to read NZB response: {}", e)))?
+            .map_err(|_| AppError::Unavailable)?;
+        String::from_utf8(data).map_err(|_| AppError::InvalidNzb("Invalid UTF-8 in NZB".into()))?
     } else {
         return Err(AppError::InvalidNzb(
             "Either nzb_url or nzb_content must be provided".to_string(),

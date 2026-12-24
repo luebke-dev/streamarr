@@ -5,3 +5,4 @@ pub mod webhooks;
 pub use outbox::Outbox;
 pub mod database;
 pub mod destination;
+pub mod vpn;

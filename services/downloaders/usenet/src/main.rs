@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("Failed to open database: {}", e))?,
     );
     info!("Database opened at {}", config.database_path.display());
+    let network = db.network(&auth).await?;
 
     let jobs: JobStore = Arc::new(RwLock::new(HashMap::new()));
     let queue = Arc::new(PriorityQueue::new());
@@ -96,8 +97,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         webhook_client,
         control.clone(),
     );
+    let worker_network = network.clone();
     tokio::spawn(async move {
-        worker.run().await;
+        worker.run(worker_network).await;
     });
 
     let state = AppState {
@@ -106,7 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         queue,
         db,
         control,
-        http_client: reqwest::Client::new(),
+        network,
     };
 
     let app = api::router(state, &auth).layer(tower_http::trace::TraceLayer::new_for_http());

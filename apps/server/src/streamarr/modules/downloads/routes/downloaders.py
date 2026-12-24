@@ -10,14 +10,21 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.modules.downloads.routes import wireguard
 from streamarr.modules.downloads.schemas.downloader import (
     DownloaderCreate,
     DownloaderRead,
     DownloaderUpdate,
 )
-from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.downloads.services.downloader import (
+    BUNDLED_ENDPOINTS,
+    WEBHOOK_DOWNLOADERS,
+    DownloaderService,
+)
 
 router = APIRouter()
+router.include_router(wireguard.router)
+
 
 class DownloaderTypeInfo(BaseModel):
     """Information about an available downloader plugin type."""
@@ -77,8 +84,8 @@ async def list_downloaders(db: DatabaseSession, current_user: CurrentSuperuser):
 
 # Only probe the bundled Compose services, never user-supplied addresses.
 _INTERNAL = {
-    "usenet_downloader": ("usenet", "http://usenet-downloader:3000"),
-    "torrent_downloader": ("torrent", "http://torrent-downloader:3000"),
+    kind: (service, BUNDLED_ENDPOINTS[service])
+    for service, kind in WEBHOOK_DOWNLOADERS.items()
 }
 
 

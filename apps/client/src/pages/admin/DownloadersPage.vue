@@ -175,6 +175,10 @@
               />
             </q-item-section>
           </q-item>
+          <DownloaderWireGuard
+            v-if="row.service?.profile && row.service.detected"
+            :service="row.service"
+          />
           <UsenetProvider
             v-if="row.provider && providerOpen"
             id="nntp-provider"
@@ -203,6 +207,7 @@ import {
   discoverInternalDownloaders,
   deleteDownloader,
 } from 'src/services/acquisitionAdminService'
+import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
 import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'

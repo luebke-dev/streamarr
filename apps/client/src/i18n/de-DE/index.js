@@ -3759,6 +3759,58 @@ export default {
 
   // Admin Downloaders Page
   adminDownloaders: {
+    wireguard: {
+      direct: 'Direkt',
+      connecting: 'Verbindet …',
+      connected: 'Verbunden',
+      blocked: 'Gesperrt',
+      offline: 'Unterbrochen',
+      checking: 'Prüfe …',
+      unavailable: 'Status unbekannt',
+      loadFailed: 'VPN-Status nicht verfügbar.',
+      scope:
+        'Dieser Downloader verwendet aktuell die direkte Verbindung. Mit WireGuard wartet er bei einem VPN-Ausfall, bis der Tunnel wieder steht.',
+      protected: 'Dieser Downloader überträgt Daten und DNS-Anfragen nur durch den Tunnel.',
+      waiting:
+        'Downloads sind gesperrt, bis der Tunnel verbunden ist. Ein direkter Verbindungsversuch ist ausgeschlossen.',
+      endpoint: 'VPN-Server',
+      handshake: 'Letzter Handshake',
+      traffic: 'Empfangen / gesendet',
+      checkIp: 'VPN-IP prüfen',
+      ipService: 'Einmalige Anfrage über das VPN an ipify.org',
+      hint: 'Verwende pro Downloader einen eigenen Geräteschlüssel. Das Profil braucht eine feste Server-IP, DNS und eine Standardroute für jede verwendete IP-Version.',
+      file: 'WireGuard-Profil (.conf)',
+      import: 'Importieren und aktivieren',
+      enable: 'VPN aktivieren',
+      disable: 'VPN deaktivieren',
+      replace: 'Profil wechseln',
+      remove: 'Profil entfernen',
+      confirmDisable:
+        'Dieser Downloader wird wieder direkt über deinen Internetanschluss laden. Seine öffentliche IP kann dabei sichtbar werden. Das Profil bleibt gespeichert.',
+      confirmRemove:
+        'Das gespeicherte Profil wird gelöscht. Dieser Downloader verwendet danach die direkte Verbindung, auch für wartende Aufträge.',
+      busy: 'Ein Download läuft noch. Warte, bis er abgeschlossen ist, oder stoppe ihn vor dem Wechsel.',
+      duplicate_device:
+        'Der andere Downloader nutzt diesen Geräteschlüssel bereits. Erstelle beim VPN-Anbieter einen eigenen Schlüssel für diesen Dienst.',
+      endpoint_ip:
+        'Als Endpunkt ist eine IP-Adresse mit Port erforderlich, damit kein DNS vor dem Tunnelaufbau nötig ist.',
+      full_tunnel:
+        'Ergänze unter AllowedIPs die passende Standardroute 0.0.0.0/0 oder ::/0. Teilrouten werden nicht unterstützt.',
+      invalid_dns:
+        'Gib mindestens einen DNS-Server als IP-Adresse aus einer unterstützten Adressfamilie an.',
+      invalid_mtu: 'Die MTU muss zwischen 576 und 1420 liegen, bei IPv6 mindestens bei 1280.',
+      unsupported_option:
+        'Das Profil enthält eine nicht unterstützte Einstellung. Exportiere ein Standardprofil ohne Skripte oder Routing-Regeln.',
+      single_peer: 'Es wird genau ein Interface mit einem Peer unterstützt.',
+      invalid_key: 'Prüfe die WireGuard-Schlüssel in der Datei.',
+      invalid_address: 'Prüfe die Tunnel-Adressen. Pro IP-Version ist eine Adresse möglich.',
+      invalid_profile: 'Wähle eine gültige WireGuard-Datei mit maximal 16 KB.',
+      profile_required: 'Wähle zuerst ein WireGuard-Profil.',
+      unreadable_profile: 'Das gespeicherte Profil ist nicht lesbar. Importiere es erneut.',
+      confirm_direct: 'Bitte bestätige zuerst den Wechsel zur direkten Verbindung.',
+      saveFailed: 'Die Änderung konnte nicht bestätigt werden. Prüfe den aktuellen Status.',
+      checkFailed: 'Die VPN-IP konnte nicht ermittelt werden.',
+    },
     title: 'Downloader',
     subtitle: 'Richte Usenet und Torrents ein oder verbinde weitere Downloader.',
     nntpHost: 'NNTP-Server',

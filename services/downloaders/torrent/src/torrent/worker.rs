@@ -1,3 +1,4 @@
+use crate::api::DownloadNetwork;
 use crate::config::Config;
 use crate::db::Database;
 use crate::models::job::JobStatus;
@@ -16,7 +17,7 @@ pub struct DownloadWorker {
     config: Config,
     queue: Arc<PriorityQueue>,
     db: Arc<Database>,
-    engine: Arc<TorrentEngine>,
+    network: DownloadNetwork,
     webhook_client: Arc<WebhookClient>,
 }
 
@@ -25,14 +26,14 @@ impl DownloadWorker {
         config: Config,
         queue: Arc<PriorityQueue>,
         db: Arc<Database>,
-        engine: Arc<TorrentEngine>,
+        network: DownloadNetwork,
         webhook_client: Arc<WebhookClient>,
     ) -> Self {
         Self {
             config,
             queue,
             db,
-            engine,
+            network,
             webhook_client,
         }
     }
@@ -40,20 +41,45 @@ impl DownloadWorker {
     pub async fn run(self: Arc<Self>) {
         let mut active = tokio::task::JoinSet::new();
         loop {
-            if let Some(slot) = self
-                .queue
-                .next(self.config.download.max_concurrent_jobs, true)
-            {
-                let worker = self.clone();
-                active.spawn(async move {
-                    if let Err(error) = worker.process_job(slot.job_id).await {
-                        tracing::error!("Job {} storage failure: {error}", slot.job_id);
+            let access = self.network.acquire().await;
+            let pending = !self.queue.is_empty();
+            if pending && access.ready() {
+                let (runtime, engine) = match access.resources.get(&self.config, &access).await {
+                    Ok(engine) => engine,
+                    Err(err) => {
+                        warn!("Torrent engine unavailable, leaving jobs queued: {err}");
+                        drop(access);
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                        continue;
                     }
-                    drop(slot);
-                });
-                continue;
+                };
+                if let Some(slot) = self
+                    .queue
+                    .next(self.config.download.max_concurrent_jobs, true)
+                {
+                    let worker = self.clone();
+                    let task = runtime.spawn(async move {
+                        let _network_lease = access;
+                        if let Err(error) = worker.process_job(slot.job_id, &engine).await {
+                            error!("Job {} storage failure: {error}", slot.job_id);
+                        }
+                        drop(slot);
+                    });
+                    active.spawn(async move {
+                        if let Err(err) = task.await {
+                            error!("Torrent task failed: {err}");
+                        }
+                    });
+                    continue;
+                }
+            } else {
+                // Reconcile priorities for transfers already in progress.
+                self.queue
+                    .next(self.config.download.max_concurrent_jobs, false);
             }
+            drop(access);
             tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)), if pending => {}
                 _ = self.queue.changed() => {}
                 done = active.join_next(), if !active.is_empty() => {
                     if let Some(Err(error)) = done {
@@ -64,7 +90,7 @@ impl DownloadWorker {
         }
     }
 
-    async fn process_job(&self, job_id: Uuid) -> rusqlite::Result<()> {
+    async fn process_job(&self, job_id: Uuid, engine: &TorrentEngine) -> rusqlite::Result<()> {
         info!("Starting torrent download for job {}", job_id);
 
         let mut job = match self.db.get_job(job_id)? {
@@ -99,7 +125,20 @@ impl DownloadWorker {
 
         // Add torrent to engine
         let handle = if let Some(ref magnet) = job.magnet_uri {
-            self.engine.add_magnet(magnet, Some(dest_dir)).await
+            // Metadata acquisition can wait indefinitely for a peer. A
+            // cancelled magnet must release its slot and network lease too.
+            let metadata = engine.add_magnet(magnet, Some(dest_dir));
+            tokio::pin!(metadata);
+            loop {
+                tokio::select! {
+                    result = &mut metadata => break result,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
+                        if self.db.get_job(job_id)?.is_none_or(|j| j.status == JobStatus::Cancelled) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
         } else if let Some(ref content) = job.torrent_content {
             let bytes = match base64::engine::general_purpose::STANDARD.decode(content) {
                 Ok(b) => b,
@@ -109,7 +148,7 @@ impl DownloadWorker {
                     return Ok(());
                 }
             };
-            self.engine.add_torrent_bytes(&bytes, Some(dest_dir)).await
+            engine.add_torrent_bytes(&bytes, Some(dest_dir)).await
         } else {
             self.fail_job(job_id, "No torrent source (magnet or file) found")
                 .await?;
@@ -126,14 +165,19 @@ impl DownloadWorker {
         };
 
         // Poll status until complete
-        let result = self.monitor_torrent(job_id, &handle).await;
+        let result = self.monitor_torrent(job_id, &handle, engine).await;
         if result.is_err() {
-            let _ = self.engine.cancel(&handle).await;
+            let _ = engine.cancel(&handle).await;
         }
         result
     }
 
-    async fn monitor_torrent(&self, job_id: Uuid, handle: &TorrentHandle) -> rusqlite::Result<()> {
+    async fn monitor_torrent(
+        &self,
+        job_id: Uuid,
+        handle: &TorrentHandle,
+        engine: &TorrentEngine,
+    ) -> rusqlite::Result<()> {
         let mut parked = false;
         loop {
             tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
@@ -141,11 +185,11 @@ impl DownloadWorker {
             // Check if cancelled
             if let Some(job) = self.db.get_job(job_id)? {
                 if job.status == JobStatus::Cancelled {
-                    let _ = self.engine.cancel(handle).await;
+                    let _ = engine.cancel(handle).await;
                     return Ok(());
                 }
             } else {
-                let _ = self.engine.cancel(handle).await;
+                let _ = engine.cancel(handle).await;
                 return Ok(());
             }
 
@@ -153,7 +197,7 @@ impl DownloadWorker {
             if preempted != parked {
                 // Torrent metadata can still be initializing. Retry the
                 // transition on the next poll without discarding pieces.
-                match self.engine.set_preempted(handle, preempted).await {
+                match engine.set_preempted(handle, preempted).await {
                     Ok(()) => parked = preempted,
                     Err(e) => warn!("Could not change priority for {job_id}: {e}"),
                 }
@@ -161,7 +205,7 @@ impl DownloadWorker {
             if parked {
                 continue;
             }
-            let status = match self.engine.get_status(handle) {
+            let status = match engine.get_status(handle) {
                 Ok(s) => s,
                 Err(e) => {
                     self.fail_job(job_id, &format!("Engine status error: {}", e))
@@ -172,7 +216,7 @@ impl DownloadWorker {
 
             if let Some(ref err) = status.error {
                 self.fail_job(job_id, err).await?;
-                let _ = self.engine.cancel(handle).await;
+                let _ = engine.cancel(handle).await;
                 return Ok(());
             }
 
@@ -211,7 +255,7 @@ impl DownloadWorker {
                 self.db.update_job(&job)?;
 
                 if job.status == JobStatus::Completed {
-                    let _ = self.engine.cancel(handle).await;
+                    let _ = engine.cancel(handle).await;
 
                     let dest_dir = destination::resolve(
                         &self.config.download.directory,

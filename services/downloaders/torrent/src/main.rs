@@ -11,7 +11,6 @@ use crate::api::AppState;
 use crate::config::Config;
 use crate::db::Database;
 use crate::queue::priority_queue::PriorityQueue;
-use crate::torrent::engine::TorrentEngine;
 use crate::torrent::worker::DownloadWorker;
 use crate::webhooks::client::WebhookClient;
 use std::sync::Arc;
@@ -46,14 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("Failed to open database: {}", e))?,
     );
     info!("Database opened at {}", config.download.db_path.display());
-
-    // Initialize torrent engine
-    let engine =
-        Arc::new(TorrentEngine::new(config.download.directory.clone(), &config.torrent).await?);
-    info!(
-        "Torrent engine initialized (DHT: {})",
-        config.torrent.enable_dht
-    );
+    let network = db.network(&auth).await?;
 
     let queue = Arc::new(PriorityQueue::new());
     for entry in db.load_pending_jobs()? {
@@ -72,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.clone(),
         queue.clone(),
         db.clone(),
-        engine,
+        network.clone(),
         webhook_client,
     ));
     let worker_handle = worker.clone();
@@ -84,7 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db,
         queue,
         config: config.clone(),
-        http_client: reqwest::Client::new(),
+        network,
     };
 
     let app = api::router(state, &auth).layer(tower_http::trace::TraceLayer::new_for_http());

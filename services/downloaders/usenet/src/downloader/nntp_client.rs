@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use streamarr_downloader_common::vpn::Dialer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -151,30 +152,17 @@ pub struct NntpClient {
 }
 
 impl NntpClient {
-    pub async fn connect(config: &UsenetConfig, timeout: Duration) -> Result<Self, AppError> {
+    async fn connect(
+        config: &UsenetConfig,
+        timeout: Duration,
+        dialer: &Dialer,
+    ) -> Result<Self, AppError> {
         let addr = format!("{}:{}", config.host, config.port);
-        // A provider can return several IPs. One unresponsive address must
-        // not use the entire connect budget before the others get a turn.
-        let tcp_stream = tokio::time::timeout(timeout, async {
-            let peers: Vec<_> = tokio::net::lookup_host((config.host.as_str(), config.port))
-                .await?
-                .collect();
-            let deadline = tokio::time::Instant::now() + timeout;
-            let mut last = std::io::ErrorKind::AddrNotAvailable.into();
-            for (index, peer) in peers.iter().enumerate() {
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let budget = left / (peers.len() - index) as u32;
-                match tokio::time::timeout(budget, TcpStream::connect(peer)).await {
-                    Ok(Ok(stream)) => return Ok(stream),
-                    Ok(Err(err)) => last = err,
-                    Err(_) => last = std::io::ErrorKind::TimedOut.into(),
-                }
-            }
-            Err::<_, std::io::Error>(last)
-        })
-        .await
-        .map_err(|_| AppError::Nntp(format!("Connection timeout to {}", addr)))?
-        .map_err(|e| AppError::Nntp(format!("Failed to connect to {}: {}", addr, e)))?;
+        let tcp_stream =
+            tokio::time::timeout(timeout, dialer.connect(&config.host, config.port, timeout))
+                .await
+                .map_err(|_| AppError::Nntp(format!("Connection timeout to {}", addr)))?
+                .map_err(|e| AppError::Nntp(format!("Failed to connect to {}: {}", addr, e)))?;
 
         let mut client = if config.tls {
             let mut root_store = rustls::RootCertStore::empty();
@@ -572,6 +560,7 @@ impl Backoff {
 
 /// Single-server connection pool with health/penalty tracking.
 struct SingleServerPool {
+    dialer: Dialer,
     control: Option<std::sync::Arc<super::control::DownloadControl>>,
     config: UsenetConfig,
     timeout: Duration,
@@ -588,11 +577,12 @@ struct SingleServerPool {
 }
 
 impl SingleServerPool {
-    fn new(config: UsenetConfig, timeout: Duration) -> Self {
+    fn new(config: UsenetConfig, timeout: Duration, dialer: Dialer) -> Self {
         let max_conns = config.connections;
         Self {
             config,
             timeout,
+            dialer,
             control: None,
             connections: tokio::sync::Mutex::new(Vec::new()),
             semaphore: tokio::sync::Semaphore::new(max_conns),
@@ -693,8 +683,9 @@ impl SingleServerPool {
         for _ in 0..self.config.connections {
             let config = self.config.clone();
             let timeout = self.timeout;
+            let dialer = self.dialer.clone();
             set.spawn(async move {
-                let mut client = NntpClient::connect(&config, timeout).await?;
+                let mut client = NntpClient::connect(&config, timeout, &dialer).await?;
                 client
                     .authenticate(&config.username, &config.password)
                     .await?;
@@ -796,7 +787,7 @@ impl SingleServerPool {
         // checked out by downloads; refilling to the full capacity duplicates
         // those slots when their connections are returned.
         while healthy.len() < target {
-            match NntpClient::connect(&self.config, self.timeout).await {
+            match NntpClient::connect(&self.config, self.timeout, &self.dialer).await {
                 Ok(mut client) => {
                     if client
                         .authenticate(&self.config.username, &self.config.password)
@@ -854,13 +845,14 @@ impl SingleServerPool {
         let client = match client {
             Some(c) => c,
             None => {
-                let mut client = match NntpClient::connect(&self.config, self.timeout).await {
-                    Ok(c) => c,
-                    Err(e) => {
-                        self.penalize(&e.to_string());
-                        return Err(e);
-                    }
-                };
+                let mut client =
+                    match NntpClient::connect(&self.config, self.timeout, &self.dialer).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            self.penalize(&e.to_string());
+                            return Err(e);
+                        }
+                    };
                 if let Err(e) = client
                     .authenticate(&self.config.username, &self.config.password)
                     .await
@@ -893,24 +885,29 @@ pub struct NntpPool {
 }
 
 impl NntpPool {
-    pub fn new(config: UsenetConfig, timeout: Duration) -> Self {
+    pub fn with_backups(
+        config: UsenetConfig,
+        backup_configs: Vec<UsenetConfig>,
+        timeout: Duration,
+        dialer: Dialer,
+    ) -> Self {
+        let backups = backup_configs
+            .iter()
+            .map(|c| SingleServerPool::new(c.clone(), timeout, dialer.clone()))
+            .collect();
         Self {
-            primary: SingleServerPool::new(config.clone(), timeout),
-            primary_config: config,
-            backups: Vec::new(),
-            backup_configs: Vec::new(),
-            pipeline_depth: 1,
-        }
-    }
-
-    pub fn with_backups(config: UsenetConfig, backup_configs: Vec<UsenetConfig>, timeout: Duration) -> Self {
-        let backups = backup_configs.iter().map(|c| SingleServerPool::new(c.clone(), timeout)).collect();
-        Self {
-            primary: SingleServerPool::new(config.clone(), timeout),
+            primary: SingleServerPool::new(config.clone(), timeout, dialer),
             primary_config: config,
             backup_configs,
             backups,
             pipeline_depth: 1,
+        }
+    }
+
+    pub async fn disconnect(&self) {
+        self.primary.connections.lock().await.clear();
+        for server in &self.backups {
+            server.connections.lock().await.clear();
         }
     }
 
@@ -1235,7 +1232,7 @@ mod tests {
     async fn keepalive_does_not_replace_checked_out_connections() {
         let mut config = cfg(false);
         config.connections = 3;
-        let pool = SingleServerPool::new(config, Duration::from_secs(1));
+        let pool = SingleServerPool::new(config, Duration::from_secs(1), Dialer::Direct);
         let _active = pool.semaphore.acquire_many(2).await.unwrap();
         pool.connections.lock().await.push(idle_test_connection().await);
         tokio::time::timeout(Duration::from_secs(2), pool.keepalive_all())
@@ -1248,7 +1245,7 @@ mod tests {
     async fn keepalive_handles_previously_inflated_pool_without_deadlock() {
         let mut config = cfg(false);
         config.connections = 1;
-        let pool = SingleServerPool::new(config, Duration::from_secs(1));
+        let pool = SingleServerPool::new(config, Duration::from_secs(1), Dialer::Direct);
         for _ in 0..2 {
             pool.connections.lock().await.push(idle_test_connection().await);
         }
@@ -1292,7 +1289,7 @@ mod tests {
             tls: false,
             ..cfg(false)
         };
-        let pool = SingleServerPool::new(config, Duration::from_secs(2));
+        let pool = SingleServerPool::new(config, Duration::from_secs(2), Dialer::Direct);
         let rejected = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             socket.write_all(b"400 temporarily unavailable\r\n").await.unwrap();
@@ -1305,8 +1302,14 @@ mod tests {
 
     #[tokio::test]
     async fn blocked_providers_are_inconclusive_even_for_a_numeric_id() {
-        let pool = NntpPool::new(cfg(false), Duration::from_secs(1));
-        pool.primary.block_for(Some(Duration::from_secs(60)), false, "timeout");
+        let pool = NntpPool::with_backups(
+            cfg(false),
+            Vec::new(),
+            Duration::from_secs(1),
+            Dialer::Direct,
+        );
+        pool.primary
+            .block_for(Some(Duration::from_secs(60)), false, "timeout");
         assert!(!pool.available());
         let err = pool.fetch_article("430", &[], None).await.unwrap_err();
         assert!(matches!(err, AppError::Nntp(_)));
@@ -1347,7 +1350,7 @@ mod tests {
 
     #[test]
     fn block_makes_server_unavailable_then_auto_resumes() {
-        let pool = SingleServerPool::new(cfg(false), Duration::from_secs(1));
+        let pool = SingleServerPool::new(cfg(false), Duration::from_secs(1), Dialer::Direct);
         assert!(pool.available());
 
         // A short block makes it unavailable...
@@ -1363,7 +1366,7 @@ mod tests {
 
     #[test]
     fn repeated_network_failures_back_off_per_window_until_a_success() {
-        let pool = SingleServerPool::new(cfg(false), Duration::from_secs(1));
+        let pool = SingleServerPool::new(cfg(false), Duration::from_secs(1), Dialer::Direct);
         for _ in 0..10 {
             pool.penalize("Connection timeout");
         }
@@ -1384,7 +1387,7 @@ mod tests {
 
     #[test]
     fn missing_articles_never_block_the_server() {
-        let pool = SingleServerPool::new(cfg(true), Duration::from_secs(1));
+        let pool = SingleServerPool::new(cfg(true), Duration::from_secs(1), Dialer::Direct);
         for _ in 0..100 {
             pool.penalize("BODY failed for <x@y>: 430 no such article");
         }
@@ -1393,7 +1396,7 @@ mod tests {
 
     #[test]
     fn optional_server_deactivates_after_enough_transient_failures() {
-        let pool = SingleServerPool::new(cfg(true), Duration::from_secs(1));
+        let pool = SingleServerPool::new(cfg(true), Duration::from_secs(1), Dialer::Direct);
         // threshold = ceil(connections * 0.3) = ceil(10 * 0.3) = 3
         pool.penalize("Read timeout");
         pool.penalize("Read timeout");

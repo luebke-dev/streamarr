@@ -1,12 +1,16 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
 import DownloadersPage from 'src/pages/admin/DownloadersPage.vue'
+import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
 import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 
 const svc = vi.hoisted(() => ({
   discoverInternalDownloaders: vi.fn(),
   getUsenetProvider: vi.fn(),
   saveUsenetProvider: vi.fn(),
+  getDownloaderWireGuard: vi.fn(),
+  saveDownloaderWireGuard: vi.fn(),
+  checkDownloaderExit: vi.fn(),
   listDownloaders: vi.fn(),
   deleteDownloader: vi.fn(),
 }))
@@ -18,6 +22,7 @@ vi.mock('quasar', async (original) => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const torrent = {
   type: 'torrent_downloader',
+  profile: 'torrent',
   label: 'Streamarr Torrent',
   host: 'http://torrent-downloader:3000',
   detected: true,
@@ -25,6 +30,7 @@ const torrent = {
 }
 const usenet = {
   type: 'usenet_downloader',
+  profile: 'usenet',
   label: 'Streamarr Usenet',
   host: 'http://usenet-downloader:3000',
   detected: true,
@@ -38,6 +44,11 @@ beforeEach(() => {
   vi.resetAllMocks()
   svc.discoverInternalDownloaders.mockResolvedValue([usenet, torrent])
   svc.getUsenetProvider.mockResolvedValue(account)
+  svc.getDownloaderWireGuard.mockResolvedValue({
+    enabled: false,
+    configured: false,
+    state: 'direct',
+  })
   svc.listDownloaders.mockResolvedValue([client])
 })
 
@@ -197,5 +208,94 @@ it('matches normalized service addresses but keeps a separate URL path distinct'
   const page = await list(false)
   expect(page.vm.rows.map((r) => r.entry?.guid)).toEqual(['registered', undefined, 'remote'])
   expect(page.vm.rows.filter((r) => r.provider)).toHaveLength(1)
+  page.unmount()
+})
+const connected = {
+  enabled: true,
+  configured: true,
+  state: 'connected',
+  endpoint: '198.51.100.10:51820',
+  sent_bytes: 4096,
+  received_bytes: 105000,
+  last_handshake_at: 1700000000,
+}
+
+it('keeps WireGuard controls local to each bundled row, including setup', async () => {
+  svc.listDownloaders.mockResolvedValue([client, remote])
+  const page = await list()
+  const panels = page.findAllComponents(DownloaderWireGuard)
+  expect(panels).toHaveLength(2)
+  expect(panels.map((panel) => panel.props('service').profile)).toEqual(['usenet', 'torrent'])
+  expect(svc.checkDownloaderExit).not.toHaveBeenCalled()
+  const panel = panels[1]
+  await panel.get('button.summary').trigger('click')
+  await flushPromises()
+  const text = '[Interface]\nPrivateKey = not-for-rendering'
+  panel.vm.select({ size: text.length, text: async () => text })
+  svc.saveDownloaderWireGuard.mockResolvedValue(connected)
+  await panel.vm.save(true)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('torrent', {
+    enabled: true,
+    profile: text,
+  })
+  expect(panel.vm.file).toBeNull()
+  expect(panel.text()).toContain(connected.endpoint)
+  expect(page.html()).not.toContain('not-for-rendering')
+  expect(panels[0].vm.status.enabled).toBe(false)
+  svc.checkDownloaderExit.mockResolvedValue('203.0.113.72')
+  await panel.vm.check()
+  expect(svc.checkDownloaderExit).toHaveBeenCalledWith('torrent')
+  expect(panel.text()).toContain('203.0.113.72')
+  page.unmount()
+})
+
+it('requires explicit confirmation to switch back to direct, even when offline', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue({ ...connected, state: 'offline' })
+  const page = await list(false)
+  const panel = page.getComponent(DownloaderWireGuard)
+  await panel.get('button.summary').trigger('click')
+  await flushPromises()
+  expect(panel.text()).toContain('wireguard.waiting')
+  await panel.vm.save(false)
+  await panel.vm.check()
+  expect(svc.checkDownloaderExit).not.toHaveBeenCalled()
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  panel.vm.confirm = 'disable'
+  svc.saveDownloaderWireGuard.mockResolvedValue({ ...connected, state: 'direct', enabled: false })
+  await panel.vm.save(false)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenCalledWith('usenet', {
+    enabled: false,
+    confirm_direct: true,
+    remove: false,
+  })
+  panel.vm.confirm = 'remove'
+  await panel.vm.save(false)
+  expect(svc.saveDownloaderWireGuard).toHaveBeenLastCalledWith('usenet', {
+    enabled: false,
+    confirm_direct: true,
+    remove: true,
+  })
+  page.unmount()
+})
+
+it('keeps the active profile and discards local secrets on cancel after an import conflict', async () => {
+  svc.getDownloaderWireGuard.mockResolvedValue(connected)
+  const page = await list()
+  const panel = page.getComponent(DownloaderWireGuard)
+  await panel.get('button.summary').trigger('click')
+  await flushPromises()
+  panel.vm.edit()
+  panel.vm.select({ size: 20000 })
+  await panel.vm.save(true)
+  expect(svc.saveDownloaderWireGuard).not.toHaveBeenCalled()
+  panel.vm.select({ size: 3, text: async () => 'abc' })
+  svc.saveDownloaderWireGuard.mockRejectedValue({
+    response: { data: { detail: 'duplicate_device' } },
+  })
+  await panel.vm.save(true)
+  expect(panel.vm.error).toBe('duplicate_device')
+  expect(panel.vm.status).toEqual(connected)
+  panel.vm.toggle()
+  expect(panel.vm.file).toBeNull()
   page.unmount()
 })

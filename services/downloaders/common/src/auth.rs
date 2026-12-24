@@ -33,6 +33,23 @@ impl ServiceAuth {
         })
     }
 
+    pub(crate) fn network_key(&self, domain: &[u8]) -> hmac::Key {
+        hmac::Key::new(hmac::HMAC_SHA256, hmac::sign(&self.key, domain).as_ref())
+    }
+
+    pub(crate) fn policy_key(&self) -> hmac::Key {
+        self.network_key(format!("streamarr/network/policy/v1/{}", self.service).as_bytes())
+    }
+
+    // Distinct from every HTTP signature domain. The API encrypts the
+    // profile before sending it, so only ciphertext is stored on disk.
+    pub(crate) fn profile_key(&self) -> ring::aead::LessSafeKey {
+        use ring::aead::{LessSafeKey, UnboundKey, AES_256_GCM};
+        let purpose = format!("streamarr-wireguard-v1/{}", self.service);
+        let key = hmac::sign(&self.key, purpose.as_bytes());
+        LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key.as_ref()).expect("32-byte HMAC"))
+    }
+
     pub fn protect(&self, router: Router) -> Router {
         router.layer(from_fn_with_state(self.clone(), authenticate))
     }

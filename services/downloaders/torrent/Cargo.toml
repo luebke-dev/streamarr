@@ -13,11 +13,16 @@ serde_json = "1.0.157"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 chrono = { version = "0.4.46", features = ["serde"] }
 thiserror = "2.0.21"
 base64 = "0.22"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
-librqbit = "8.1.1"
-hightorrent = "0.2"
+# 9.1 understands socks5h, including remote resolution of tracker names.
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
+librqbit-bencode = { version = "9.1.0", default-features = false }
+frostwire-dht = { version = "0.2", default-features = false }
+aquatic_udp_protocol = "0.9"
+tokio-util = { version = "0.7", features = ["rt"] }
+url = "2"
+percent-encoding = "2"

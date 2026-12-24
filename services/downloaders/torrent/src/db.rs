@@ -156,6 +156,13 @@ impl Database {
         )
     }
 
+    pub async fn network(
+        &self,
+        auth: &streamarr_downloader_common::auth::ServiceAuth,
+    ) -> std::io::Result<crate::api::DownloadNetwork> {
+        streamarr_downloader_common::vpn::Network::open(self.conn.clone(), auth).await
+    }
+
     pub fn outbox(&self) -> streamarr_downloader_common::Outbox {
         streamarr_downloader_common::Outbox::new(self.conn.clone())
     }
