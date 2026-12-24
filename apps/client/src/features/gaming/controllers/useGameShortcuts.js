@@ -1,3 +1,4 @@
+import { minimizeDesktop } from 'src/platform/desktop/shell'
 import { onMounted, onBeforeUnmount } from 'vue'
 import { logger } from 'src/shared/utils/logger'
 
@@ -41,9 +42,7 @@ export function useGameShortcuts({
       if (action === 'exit') return requestExit()
       if (action === 'minimize') {
         stream.releaseInputs()
-        return import('@tauri-apps/api/window')
-          .then(({ getCurrentWindow }) => getCurrentWindow().minimize())
-          .catch((error) => logger.warn('Minimize', error))
+        return minimizeDesktop().catch((error) => logger.warn('Minimize', error))
       }
       if (['picker', 'mixer', 'broadcast', 'stats'].includes(action)) {
         if (document.pointerLockElement) document.exitPointerLock?.()

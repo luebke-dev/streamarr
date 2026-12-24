@@ -838,7 +838,7 @@
             size="sm"
             icon="mdi-timer-outline"
             :label="$t('playPage.inputTest')"
-            @click.stop="desktop ? desktopDiagnostic('game_input_probe') : stream.armInputProbe()"
+            @click.stop="desktop ? desktopDiagnostic(desktopGame.probe) : stream.armInputProbe()"
           />
           <span v-if="stats.inputProbe">{{
             Number(stats.inputProbe) > 0
@@ -863,7 +863,7 @@
           :disable="stats.switching || interrupted"
           :loading="stats.switching"
           :label="$t('playPage.testHandoff')"
-          @click.stop="desktopDiagnostic('game_handoff')"
+          @click.stop="desktopDiagnostic(desktopGame.handoff)"
         />
         <div v-if="desktop && stats.phone != null">
           {{ $t(stats.charging ? 'playPage.laptopPower' : 'playPage.laptopBattery') }} ·
@@ -1095,7 +1095,7 @@ import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/features/gaming/streaming/desktopGameHud'
 import { pingLabel } from 'src/features/gaming/streaming/gameDiagnostics'
 import { usePosterSource } from 'src/composables/usePosterSource'
-import { invoke } from '@tauri-apps/api/core'
+import { desktopGame, listenDesktopGame } from 'src/platform/desktop/game'
 import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
 import TouchTrackpad from 'src/features/gaming/controllers/TouchTrackpad.vue'
 import { useGameLens } from 'src/features/gaming/overlays/useGameLens'
@@ -1245,7 +1245,7 @@ function resizeTo(size) {
   if (guest.value) return
   const [w, h] = size.split('x').map(Number)
   if (desktop)
-    return invoke('game_resize', { width: w, height: h }).catch((error) =>
+    return desktopGame.resize(w, h).catch((error) =>
       logger.debug('Game resize', error),
     )
   stream.sendResize(w, h)
@@ -1343,7 +1343,7 @@ const emit = defineEmits([
 // Only the input transport changes. SDL already owns WebRTC and physical controllers.
 const nativeInput = desktop
   ? (message, physical) =>
-      invoke('game_input', physical ? { message, physical } : { message }).catch((error) =>
+      desktopGame.input(message, physical).catch((error) =>
         logger.debug('Game input', error),
       )
   : null
@@ -1376,7 +1376,7 @@ const stream = useCoordinatorStreaming({
   quality: effective,
   nativeQuality: desktop
     ? (params) =>
-        invoke('game_quality', params).catch((error) => logger.debug('Game quality', error))
+        desktopGame.quality(params).catch((error) => logger.debug('Game quality', error))
     : null,
   rumbleEnabled: readPreferences().rumble !== false,
   attached: props.attached,
@@ -1415,7 +1415,7 @@ function setGameVolume(gain) {
   requestedGain = gain
   if (!listening.value) gain = 0
   if (desktop)
-    return invoke('game_volume', { gain }).catch((error) => logger.debug('Game volume', error))
+    return desktopGame.volume(gain).catch((error) => logger.debug('Game volume', error))
   stream.setGameVolume?.(gain)
 }
 if (desktop)
@@ -1435,7 +1435,7 @@ const interrupted = computed(
 )
 async function desktopDiagnostic(command) {
   try {
-    await invoke(command)
+    await command()
   } catch (error) {
     logger.warn('Desktop game diagnostics', error)
   }
@@ -1623,7 +1623,7 @@ function setVideoOpacity(value) {
 function sendDesktopLayout(frame) {
   desktopFrame = frame
   const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
-  invoke('game_overlay', { layout: { x, y, size, opacity: desktopOpacity, split: splitVideo.value } }).catch((error) =>
+  desktopGame.overlay({ x, y, size, opacity: desktopOpacity, split: splitVideo.value }).catch((error) =>
     logger.debug('Game layout', error),
   )
 }
@@ -1694,7 +1694,7 @@ if (desktop) {
   watch(
     () => JSON.stringify(hud.value),
     () => {
-      invoke('game_hud', { hud: hud.value }).catch((error) => logger.debug('Game HUD', error))
+      desktopGame.hud(hud.value).catch((error) => logger.debug('Game HUD', error))
     },
     { immediate: true, flush: 'post' },
   )
@@ -1845,8 +1845,8 @@ onMounted(async () => {
     for (const name of ['focus', 'blur', 'resize']) window.addEventListener(name, syncWindow)
     document.addEventListener('visibilitychange', syncWindow)
     syncWindow()
-    const { listen } = await import('@tauri-apps/api/event')
-    unlisten = await listen('game:picture', ({ payload }) => {
+    unlisten = await listenDesktopGame((payload) => {
+      if (disposed) return
       if (typeof payload === 'object')
         return updateFrame({ x: payload.x, y: payload.y, size: payload.size })
       if (['picker', 'controls', 'mixer', 'broadcast'].includes(payload)) {
@@ -1864,9 +1864,7 @@ onMounted(async () => {
       }
       if (payload === 'controls') return
       gameVideo.value?.action(payload)
-    })
-    const removePicture = unlisten
-    const removePad = await listen('game:pad-menu', ({ payload }) => {
+    }, (payload) => {
       if (disposed) return
       if (payload === 'exit') {
         requestExit()
@@ -1878,10 +1876,6 @@ onMounted(async () => {
         onPadMenu('guide')
       } else if (controllerMenu.value && document.hasFocus()) stream.navigateMenu(payload)
     })
-    unlisten = () => {
-      removePicture()
-      removePad()
-    }
     if (disposed) unlisten()
     return
   }

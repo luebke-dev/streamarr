@@ -1,3 +1,4 @@
+import { desktopGame } from 'src/platform/desktop/game'
 import { Notify } from 'quasar'
 import { androidGameNetwork } from 'src/platform/android/game'
 import { isUsingLink } from 'src/shared/api/linkRouting'
@@ -267,8 +268,7 @@ export function useGameLaunch({
 
   async function toggleGameFullscreen() {
     if (!isDesktopApp()) return
-    const { invoke } = await import('@tauri-apps/api/core')
-    await invoke('game_toggle_fullscreen').catch(() => {})
+    await desktopGame.fullscreen().catch(() => {})
   }
 
   return {

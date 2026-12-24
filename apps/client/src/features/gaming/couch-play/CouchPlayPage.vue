@@ -256,7 +256,7 @@ import { computed, ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Dialog, Notify, useQuasar } from 'quasar'
-import { invoke } from '@tauri-apps/api/core'
+import { desktopGame } from 'src/platform/desktop/game'
 import { usePartyStore } from 'src/features/parties/party'
 import { useCouchScreen } from 'src/features/gaming/couch-play/useCouchScreen'
 import CouchControllerInvite from 'src/features/gaming/couch-play/CouchControllerInvite.vue'
@@ -275,7 +275,7 @@ const fault = ref(plan ? '' : 'expiredPlan')
 const wall = crypto.randomUUID()
 const native =
   usesNativeGameStream() && $q.platform.is.linux
-    ? (request) => invoke('game_couch', { request: { wall, ...request } })
+    ? (request) => desktopGame.couch(wall, request)
     : null
 const screens = (plan?.screens || []).map((s, i) => reactive(useCouchScreen(s, i, native)))
 const layout = ref(plan?.layout || 'auto')

@@ -14,7 +14,7 @@ import {
   matchGameDisplay,
 } from 'src/features/gaming/sessions/gamePreferences'
 import { ref, onUnmounted } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
+import { desktopGame } from 'src/platform/desktop/game'
 import { isDesktopApp } from 'src/platform/runtime'
 import { logger } from 'src/shared/utils/logger'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
@@ -34,7 +34,7 @@ export function usesNativeGameStream() {
 }
 
 async function desktopNetwork() {
-  const network = (await invoke('game_network').catch(() => null)) || navigator.connection?.type
+  const network = (await desktopGame.network().catch(() => null)) || navigator.connection?.type
   return ['wifi', 'ethernet', 'cellular'].includes(network) ? network : null
 }
 
@@ -150,18 +150,16 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     try {
       // The shell does the launch *and* the pipeline; this call returns as soon
       // as the thread is running, not when the first frame arrives.
-      const outcome = await invoke('game_start', {
-        request: {
-          mediaGuid: itemGuid,
-          ...(joinSession ? { joinSession, takeover: mode === 'takeover' } : {}),
-          ...(partyId && !joinSession ? { partyId } : {}),
-          width,
-          height,
-          platform,
-          fps: options.fps,
-          bitrateKbps: videoRate(options, { width, height }),
-          options,
-        },
+      const outcome = await desktopGame.start({
+        mediaGuid: itemGuid,
+        ...(joinSession ? { joinSession, takeover: mode === 'takeover' } : {}),
+        ...(partyId && !joinSession ? { partyId } : {}),
+        width,
+        height,
+        platform,
+        fps: options.fps,
+        bitrateKbps: videoRate(options, { width, height }),
+        options,
       })
       state.value = reduceGameOutcome({ ...state.value, network: transport }, outcome)
       if (state.value.running) {
@@ -192,7 +190,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
       if (polling || timer !== pollTimer) return
       polling = true
       try {
-        const phase = await invoke('game_state')
+        const phase = await desktopGame.state()
         if (timer !== pollTimer) return
         const network = ++checks % 10 === 0 ? await desktopNetwork() : state.value.network
         if (timer !== pollTimer) return
@@ -233,7 +231,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     const { width, height } = matchGameDisplay(displaySize(), {
       resolution: selectedResolution?.value ?? readPreferences().resolution,
     })
-    const applied = await invoke('game_resize', { width, height }).catch(() => null)
+    const applied = await desktopGame.resize(width, height).catch(() => null)
     if (applied) {
       state.value = { ...state.value, width: applied[0], height: applied[1] }
     }
@@ -252,7 +250,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     if (statsTimer === timer) return
     statsTimer = timer
     try {
-      const stats = await invoke('game_stats')
+      const stats = await desktopGame.stats()
       if (timer === pollTimer) state.value = { ...state.value, stats }
     } catch (error) {
       logger.debug('Statistik nicht abrufbar:', error)
@@ -278,7 +276,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
     couch.setSuppressed(false)
     if (!usesNativeGameStream()) return false
     try {
-      const wasRunning = await invoke('game_stop')
+      const wasRunning = await desktopGame.stop()
       state.value = { ...state.value, running: false, phase: 'stopped' }
       return wasRunning
     } catch (error) {

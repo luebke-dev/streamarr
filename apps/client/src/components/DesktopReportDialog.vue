@@ -117,24 +117,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { isDesktopApp } from 'src/platform/runtime'
+import { previewReport, submitReport } from 'src/platform/desktop/diagnostics'
 import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue', 'sent'])
-
-let invokeFn = null
-async function loadShell() {
-  if (invokeFn) return true
-  try {
-    const core = await import('@tauri-apps/api/core')
-    invokeFn = core.invoke
-    return true
-  } catch {
-    return false
-  }
-}
 
 const preview = ref(null)
 const sending = ref(false)
@@ -157,9 +146,8 @@ async function loadPreview() {
   failedAdvice.value = ''
   failedMessage.value = ''
   if (!isSupported.value) return
-  if (!(await loadShell())) return
   try {
-    preview.value = await invokeFn('report_preview')
+    preview.value = await previewReport()
   } catch (error) {
     logger.warn('Report-Vorschau nicht verfügbar:', error)
     preview.value = null
@@ -173,13 +161,13 @@ async function loadPreview() {
 watch(() => props.modelValue, (open) => open && loadPreview(), { immediate: true })
 
 async function send() {
-  if (!(await loadShell())) return
+  if (!isSupported.value || sending.value) return
   sending.value = true
   failedProblem.value = ''
   failedAdvice.value = ''
   failedMessage.value = ''
   try {
-    const outcome = await invokeFn('report_problem')
+    const outcome = await submitReport()
     if (outcome?.kind === 'sent') {
       emit('sent', outcome)
       close()

@@ -2,7 +2,7 @@ import { nextTick, onScopeDispose, ref, watch } from 'vue'
 import { twitchOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { endOwnGame } from 'src/features/gaming/sessions/gameSessions'
 import { twitchCommand, stopGameSession } from 'src/features/gaming/sessions/coordinatorService'
-import { invoke } from '@tauri-apps/api/core'
+import { desktopGame } from 'src/platform/desktop/game'
 import { logger } from 'src/shared/utils/logger'
 
 export function useGameDialogs({
@@ -112,8 +112,7 @@ export function useGameDialogs({
     if (exiting.value) return
     gameDialog.value = ''
     stream.resumeGamepad()
-    if (desktop && !controllerMenu.value)
-      invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
+    if (desktop && !controllerMenu.value) desktopGame.resumeInput()
   }
 
   function exitError() {
@@ -159,7 +158,7 @@ export function useGameDialogs({
         // Flush the latest position without holding up a disconnect on a weak link.
         await Promise.race([flushContext(), new Promise((resolve) => setTimeout(resolve, 500))])
         if (disposed || stopRequested.value) return
-        if (desktop) await invoke('game_keep_active')
+        if (desktop) await desktopGame.keepActive()
         else if (!stream.keepGameActive()) return exitError()
         if (disposed || stopRequested.value) return
         exitTimer = setTimeout(exitError, 5000)

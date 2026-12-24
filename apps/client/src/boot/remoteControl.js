@@ -28,15 +28,14 @@ import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
 
+import { revealDesktop as showDesktop } from 'src/platform/desktop/shell'
+
 let unsubscribe = null
 
 async function revealDesktop() {
   if (!isDesktopApp()) return true
   try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window')
-    const window = getCurrentWindow()
-    await window.show()
-    await window.setFocus()
+    await showDesktop()
     return true
   } catch (error) {
     logger.warn('[RemoteControl] Could not reveal desktop window:', error)

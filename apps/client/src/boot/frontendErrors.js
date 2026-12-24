@@ -1,5 +1,5 @@
 import { defineBoot } from '#q-app/wrappers'
-import { invoke } from '@tauri-apps/api/core'
+import { logFrontendError } from 'src/platform/desktop/diagnostics'
 import { isDesktopApp } from 'src/platform/runtime'
 
 /**
@@ -18,11 +18,7 @@ export default defineBoot(({ app }) => {
 
   const send = (level, message) => {
     // Never let the reporter break the page it reports on.
-    try {
-      invoke('frontend_log', { level, message: String(message).slice(0, 2000) }).catch(() => {})
-    } catch {
-      /* nothing left to report to */
-    }
+    logFrontendError(level, message).catch(() => {})
   }
 
   window.addEventListener('error', (event) => {

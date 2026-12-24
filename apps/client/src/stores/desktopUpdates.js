@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { checkDesktopUpdate, installDesktopUpdate } from 'src/platform/desktop/updates'
 import { isDesktopApp } from 'src/platform/runtime'
 import { getSystemSettings } from 'src/services/systemAdminService'
 
@@ -101,14 +101,12 @@ export const useDesktopUpdates = defineStore('desktopUpdates', {
           this.status = 'idle'
           return
         }
-        const progress = new Channel()
-        progress.onmessage = (value) => {
+        const result = await checkDesktopUpdate(this.channel, server, (value) => {
           if (generation === this.generation && ['checking', 'downloading'].includes(this.status)) {
             this.status = 'downloading'
             this.progress = value
           }
-        }
-        const result = await invoke('check_for_update', { channel: this.channel, server, progress })
+        })
         if (generation !== this.generation) return
         this.version = result.version
         this.server = server
@@ -145,7 +143,7 @@ export const useDesktopUpdates = defineStore('desktopUpdates', {
           this.status = 'ready'
           return
         }
-        await invoke('install_desktop_update', {
+        await installDesktopUpdate({
           channel: this.channel,
           version: this.version,
           server,

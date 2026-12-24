@@ -1,4 +1,5 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { desktopNavigation } from 'src/platform/desktop/shell'
 import { useRouter } from 'vue-router'
 import { isDesktopApp } from 'src/platform/runtime'
 import {
@@ -23,7 +24,7 @@ let elements = new Map(),
   root = null,
   returnFocus = null,
   pending = null
-let invoke,
+let desktop,
   observer,
   timer,
   resizeTimer,
@@ -142,8 +143,8 @@ async function activate() {
   current?.click?.()
 }
 async function setFullscreen(value) {
-  if (!invoke) return null
-  const result = await invoke('couch_set_fullscreen', { fullscreen: value }).catch(() => null)
+  if (!desktop) return null
+  const result = await desktop.fullscreen(value)
   if (result?.kind !== 'failed') fullscreen.value = result?.fullscreen ?? value
   return result
 }
@@ -157,7 +158,7 @@ function setSuppressed(value) {
 }
 async function setActive(value, expand = true) {
   if (!isSupported.value) return
-  const state = await invoke?.('set_couch_mode', { active: value })
+  const state = await desktop?.setActive(value)
   active.value = state?.active ?? value
   if (!active.value) readPad = padReader()
   document.body.classList.toggle('tv-mode', active.value)
@@ -240,10 +241,10 @@ async function poll() {
     const skip = discardInput
     discardInput = false
     let connected
-    if (invoke) {
+    if (desktop) {
       // SDL returns standard button indices and axes. Never read a second
       // copy from WebKit while the native controller subsystem is active.
-      connected = await invoke('couch_pads').catch(() => [])
+      connected = await desktop.pads()
     } else {
       try {
         connected = Array.from(navigator.getGamepads?.() || []).filter(
@@ -279,11 +280,11 @@ async function mount() {
     return
   if (isDesktopApp()) {
     try {
-      const core = await import('@tauri-apps/api/core')
-      const state = await core.invoke('couch_state')
-      const connected = await core.invoke('couch_pads').catch(() => [])
+      const controls = await desktopNavigation()
+      const state = await controls.state()
+      const connected = await controls.pads()
       if (token !== generation) return
-      invoke = core.invoke
+      desktop = controls
       pads.value = connected.length
       active.value = state.active
     } catch {
@@ -306,7 +307,7 @@ function unmount() {
   clearInterval(timer)
   clearTimeout(resizeTimer)
   observer?.disconnect()
-  invoke = null
+  desktop = null
   document.removeEventListener('keydown', keydown, true)
   window.removeEventListener('resize', refresh)
   document.body.classList.remove('tv-mode')

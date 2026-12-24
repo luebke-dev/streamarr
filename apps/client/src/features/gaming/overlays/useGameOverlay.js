@@ -1,6 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { logger } from 'src/shared/utils/logger'
+import { desktopGame } from 'src/platform/desktop/game'
 
 export function useGameOverlay({
   desktop,
@@ -98,7 +97,7 @@ export function useGameOverlay({
     settingsOpen.value = keyboard.value = twitchOpen.value = false
     if (gameVideo.value) gameVideo.value.mixer = false
     toolbarVisible.value = !embedded.value
-    invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
+    desktopGame.resumeInput()
   }
   watch(toolbarVisible, (visible) => {
     if (visible && embedded.value) {
@@ -108,7 +107,7 @@ export function useGameOverlay({
     if (!visible) {
       if (embedded.value) keyboard.value = false
       if (desktop && controllerMenu.value) {
-        invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
+        desktopGame.resumeInput()
         toolbarVisible.value = !embedded.value
       }
       controllerMenu.value = false
