@@ -4294,7 +4294,19 @@ export default {
   // Party
   watchParty: {
     // General
-    title: 'Gemeinsam schauen',
+    title: 'Gemeinsam schauen und spielen',
+    gameGroup: 'Spielgruppe',
+    shareGame: 'Mit Gruppe spielen',
+    shareHint:
+      'Bis zu vier Personen spielen mit eigenen Controllern. Alle berechtigten Gruppenmitglieder können beitreten und sehen dein gesamtes Spielbild inklusive Menüs. Sie hören auch den Spielton.',
+    controller: 'Spieler {n}',
+    controllerHint: 'Du steuerst mit deinem eigenen Controller.',
+    waitGame: 'Das Spiel startet, sobald der Gastgeber bereit ist.',
+    playGame: 'Mitspielen',
+    leaveGame: 'Spiel verlassen',
+    leaveGameHint: 'Dein Platz wird frei. Die anderen spielen weiter.',
+    gameFull: 'Alle Controller sind belegt. Versuche es später über die Gruppe erneut.',
+    privateStart: 'Die Gruppe konnte nicht verbunden werden. Dein Spiel läuft privat.',
     watchParty: 'Gemeinsam schauen',
     createParty: 'Gruppe erstellen',
     joinParty: 'Gruppe beitreten',
@@ -4303,19 +4315,19 @@ export default {
     friendsParties: 'Gruppen von Freunden',
     yourGroup: 'Deine Gruppe',
     resume: 'Zurück',
-    openHint: 'Hier siehst du alle offenen Gruppen, deren Inhalte du ansehen darfst.',
+    openHint: 'Hier siehst du alle offenen Gruppen, auf deren Inhalte du Zugriff hast.',
     friendsHint:
       'Hier siehst du Gruppen von Freunden und deine eigenen Teilnahmen. Anderen Gruppen kannst du mit einem Code beitreten.',
-    createOpen: 'Alle mit Zugriff auf das Video können die Gruppe finden und beitreten.',
+    createOpen: 'Alle mit Zugriff auf den Inhalt können die Gruppe finden und beitreten.',
     createFriends:
-      'Deine Freunde können die Gruppe finden. Andere brauchen den Code und Zugriff auf das Video.',
+      'Deine Freunde können die Gruppe finden. Andere brauchen den Code und Zugriff auf den Inhalt.',
     noParties: 'Gerade sind keine Gruppen offen.',
     loadError: 'Gruppen konnten nicht geladen werden. Versuche es erneut.',
     unavailable: 'Gruppe nicht verfügbar. Prüfe den Code und deine Zugriffsrechte.',
-    leaveGruppe: 'Gruppe verlassen',
-    endGruppe: 'Gruppe beenden',
+    leaveParty: 'Gruppe verlassen',
+    endParty: 'Gruppe beenden',
     partyCode: 'Einladungscode',
-    activeGruppe: 'Aktive Gruppe',
+    activeParty: 'Aktive Gruppe',
     unnamed: 'Unbenannte Gruppe',
 
     // Dialog
@@ -4344,7 +4356,7 @@ export default {
     created: 'Gruppe erstellt! Code: {code}',
     joined: 'Gruppe beigetreten!',
     left: 'Gruppe verlassen',
-    leftGruppe: 'Du hast die Gruppe verlassen',
+    leftParty: 'Du hast die Gruppe verlassen',
     ended: 'Gruppe beendet',
     createError: 'Fehler beim Erstellen der Gruppe',
     joinError: 'Fehler beim Beitreten der Gruppe',

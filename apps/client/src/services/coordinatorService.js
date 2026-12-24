@@ -10,7 +10,7 @@ import { api } from 'boot/axios'
  */
 export async function launchGameSession(
   mediaGuid,
-  { width, height, fps = 60, bitrateKbps = 10000, platform = null } = {},
+  { width, height, fps = 60, bitrateKbps = 10000, platform = null, partyId = null } = {},
 ) {
   const response = await api.post(`/api/coordinator/launch/${mediaGuid}`, {
     width,
@@ -18,6 +18,7 @@ export async function launchGameSession(
     fps,
     bitrate_kbps: bitrateKbps,
     platform,
+    ...(partyId ? { party_id: partyId } : {}),
   })
   return response.data
 }

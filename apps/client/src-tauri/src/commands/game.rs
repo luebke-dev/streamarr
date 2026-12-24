@@ -462,6 +462,8 @@ pub struct GameLaunchRequest {
     pub media_guid: String,
     pub join_session: Option<String>,
     #[serde(default)]
+    pub party_id: Option<String>,
+    #[serde(default)]
     pub takeover: bool,
     /// Physical pixels; the UI measures its own window.
     pub width: u32,
@@ -521,6 +523,9 @@ impl GameLaunchRequest {
         body["controllers"] = self.options.controllers.clamp(1, 4).into();
         body["audio_channels"] = self.options.audio_channels.into();
         body["packet_size"] = self.options.packet_size.clamp(576, 1400).into();
+        if let Some(id) = &self.party_id {
+            body["party_id"] = id.clone().into();
+        }
         if let Some(platform) = &self.platform {
             body["platform"] = platform.clone().into();
         }
@@ -566,11 +571,26 @@ mod tests {
     // warning in the library build.
     use std::sync::atomic::Ordering;
 
+    #[test]
+    fn only_a_new_game_can_opt_in_to_party_sharing() {
+        let mut game = request(1920, 1080);
+        let body = |req: &GameLaunchRequest| {
+            serde_json::from_str::<serde_json::Value>(&req.endpoint_and_body().1).unwrap()
+        };
+        assert!(body(&game).get("party_id").is_none());
+        game.party_id = Some("room".into());
+        assert_eq!(body(&game)["party_id"], "room");
+        game.join_session = Some("shared".into());
+        assert_eq!(body(&game)["mode"], "join");
+        assert!(body(&game).get("party_id").is_none());
+    }
+
     fn request(width: u32, height: u32) -> GameLaunchRequest {
         GameLaunchRequest {
             options: GameOptions::default(),
             media_guid: "g1".to_string(),
             join_session: None,
+            party_id: None,
             takeover: false,
             width,
             height,
@@ -811,6 +831,9 @@ pub enum GameStartOutcome {
     Started {
         #[serde(rename = "sessionId")]
         session_id: String,
+        controller: Option<u8>,
+        #[serde(rename = "partyShared")]
+        party_shared: Option<bool>,
         width: u32,
         height: u32,
     },
@@ -937,6 +960,7 @@ async fn start_stream(
     let access = live::ReconnectAccess {
         app,
         server: base.clone(),
+        controller_only: launch.controller.is_some(),
         session_id: session_id.clone(),
         joined_media: request
             .join_session
@@ -956,6 +980,8 @@ async fn start_stream(
     // Moved into the thread closure; the server's list is the only thing that can give
     // this client a path to the media.
     let ice_servers = launch.ice_servers.clone();
+    let controller_slot = launch.controller;
+    let party_shared = launch.party_shared;
 
     let controller = super::controller::GameLease::acquire(&access.app).await?;
     let join = std::thread::Builder::new()
@@ -979,6 +1005,8 @@ async fn start_stream(
     service.start(tx, session_state, join)?;
     Ok(GameStartOutcome::Started {
         session_id,
+        controller: controller_slot,
+        party_shared,
         width,
         height,
     })
@@ -1181,6 +1209,8 @@ mod reconnect_tests {
         GameSession::from_launch(
             "https://streamarr.example",
             &LaunchResponse {
+                controller: None,
+                party_shared: None,
                 session_id: "s1".to_string(),
                 websocket_url: "/api/coordinator-ws/s1".to_string(),
                 ws_ticket: "t".to_string(),

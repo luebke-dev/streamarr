@@ -54,6 +54,12 @@
           :label="t('playPage.gameResolution')"
           :options="launchResolutions"
         />
+        <div v-if="canShareGame" class="game-party-option">
+          <q-toggle v-model="shareGame" dark color="primary" :label="t('watchParty.shareGame')" />
+          <p v-if="shareGame" class="text-caption text-grey-4 q-mb-none">
+            {{ t('watchParty.shareHint') }}
+          </p>
+        </div>
         <div v-if="gamePlatforms.length > 1" class="text-subtitle2">
           {{ t('playPage.choosePlatform') }}
         </div>
@@ -81,6 +87,8 @@
       :desktop-state="nativeGame"
       :remote-launch="!!remoteGame"
       :attached="Boolean(route.query.session)"
+      :party-controller="partyController"
+      :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
       :session-id="nativeGame.sessionId || ''"
       :key="'desktop-' + uuid"
@@ -100,6 +108,8 @@
       :session-id="gameSessionId"
       :game-size="gameSize"
       :attached="Boolean(route.query.session)"
+      :party-controller="partyController"
+      :party-session="partyStore.activeParty?.game_session_id"
       :takeover="route.query.mode === 'takeover'"
       :ws-ticket="wsTicket"
       :websocket-url="websocketUrl"
@@ -347,6 +357,7 @@ import {
   transcodeResolution,
 } from 'src/composables/usePlayerControls'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
+import { useGameParty } from 'src/composables/useGameParty'
 import { useNextDownload } from 'src/composables/useNextDownload'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { usePlaylistNavigation } from 'src/composables/usePlaylistNavigation'
@@ -550,6 +561,9 @@ const playlistIndex = computed(() => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
 })
 
+const gameParty = useGameParty({ store: partyStore, uuid, contentInfo, route, t })
+const { shareGame, canShareGame, controller: partyController } = gameParty
+
 const {
   gameSessionId,
   gameSize,
@@ -568,8 +582,11 @@ const {
 } = useGameLaunch({
   userId: () => authStore.user?.guid,
   onDetached: leaveGame,
+  party: gameParty,
   attachment: () =>
-    route.query.session ? { session_id: route.query.session, mode: route.query.mode } : null,
+    route.query.session
+      ? { session_id: route.query.session, mode: route.query.mode, party: route.query.party }
+      : null,
   uuid,
   status,
   loading,
@@ -2175,7 +2192,8 @@ onMounted(() => {
   if (localOnly()) return
 
   // Initialize Watch Party (WS connection, host media patch, host sync responder)
-  partySync.initialize()
+  if (contentType.value !== 'game' && partyStore.activeParty?.media_type !== 'game')
+    partySync.initialize()
 
   // Add beforeunload listener
   window.addEventListener('beforeunload', saveProgressOnUnload)
@@ -2303,6 +2321,14 @@ onUnmounted(() => {
   border: 1px solid #ffffff20;
   border-radius: 20px;
   color: white;
+}
+.game-party-option {
+  padding: 5px 12px;
+  background: #ffffff08;
+  border-radius: 12px;
+  p {
+    padding: 0 4px 8px;
+  }
 }
 .play-page.mini-video {
   position: fixed;

@@ -10,6 +10,7 @@ export const usePartyStore = defineStore('watchParty', () => {
   const members = ref([])
   const isHost = ref(false)
   const isConnected = ref(false)
+  const rosterVisible = ref(false)
   const syncState = ref({
     currentTime: 0,
     isPlaying: false,
@@ -47,6 +48,15 @@ export const usePartyStore = defineStore('watchParty', () => {
   async function joinParty(invitation) {
     const { data } = await api.post('/api/parties/join', invitation)
     return activate(data, Boolean(data.owner_id && data.owner_id === useAuthStore().user?.guid))
+  }
+
+  async function restoreParty(id) {
+    if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return null
+    if (activeParty.value?.guid === id) return fetchPartyDetails()
+    if (isInParty.value) return null
+    const { data } = await api.get(`/api/parties/${id}`)
+    if (data.guid !== id || isInParty.value) return null
+    return activate(data, data.owner_id === useAuthStore().user?.guid)
   }
 
   async function leaveParty() {
@@ -87,6 +97,7 @@ export const usePartyStore = defineStore('watchParty', () => {
       if (activeParty.value?.guid !== id) return
       activeParty.value = data
       members.value = data.members || []
+      return data
     } catch (error) {
       if (activeParty.value?.guid === id && [403, 404].includes(error.response?.status)) {
         resetState()
@@ -166,12 +177,20 @@ export const usePartyStore = defineStore('watchParty', () => {
     if (heartbeatInterval) {
       clearInterval(heartbeatInterval)
     }
-    // Send heartbeat every 30 seconds
-    heartbeatInterval = setInterval(() => {
-      if (isInParty.value) {
-        sendHeartbeat()
+    const beat = async () => {
+      if (!isInParty.value) return
+      await sendHeartbeat()
+      // A room may be created while its host is still choosing a game.
+      if (
+        isInParty.value &&
+        (!activeParty.value.media_id ||
+          (activeParty.value.media_type === 'game' &&
+            (rosterVisible.value || !activeParty.value.game_session_id)))
+      ) {
+        await fetchPartyDetails()
       }
-    }, 30000)
+    }
+    heartbeatInterval = setInterval(beat, activeParty.value?.media_type === 'game' ? 10000 : 30000)
   }
 
   function stopHeartbeat() {
@@ -198,6 +217,7 @@ export const usePartyStore = defineStore('watchParty', () => {
     // Actions
     createParty,
     joinParty,
+    restoreParty,
     leaveParty,
     endParty,
     sendHeartbeat,
@@ -209,6 +229,7 @@ export const usePartyStore = defineStore('watchParty', () => {
     removeMember,
     updateSyncState,
     resetState,
+    rosterVisible,
     startHeartbeat,
     stopHeartbeat,
   }

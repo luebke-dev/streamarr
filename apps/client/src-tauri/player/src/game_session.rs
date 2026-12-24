@@ -47,6 +47,10 @@ use crate::protocol::{ServerMessage, MIN_DIMENSION};
 pub struct LaunchResponse {
     pub session_id: String,
     #[serde(default)]
+    pub controller: Option<u8>,
+    #[serde(default)]
+    pub party_shared: Option<bool>,
+    #[serde(default)]
     pub websocket_url: String,
     #[serde(default)]
     pub ws_ticket: String,
@@ -400,6 +404,8 @@ mod tests {
 
     fn launch(url: &str) -> LaunchResponse {
         LaunchResponse {
+            controller: None,
+            party_shared: None,
             session_id: "sess-1".to_string(),
             websocket_url: url.to_string(),
             ws_ticket: "ticket-abc".to_string(),

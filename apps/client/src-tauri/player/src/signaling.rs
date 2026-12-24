@@ -213,6 +213,8 @@ mod tests {
 
     fn launch() -> LaunchResponse {
         LaunchResponse {
+            controller: None,
+            party_shared: None,
             session_id: "sess-1".to_string(),
             websocket_url: "/api/coordinator-ws/sess-1".to_string(),
             ws_ticket: "ticket-abc".to_string(),

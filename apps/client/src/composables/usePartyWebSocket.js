@@ -101,6 +101,11 @@ export function usePartyWebSocket() {
       adjusted_current_time: 0,
       is_playing: false,
     })
+    if (data.media_type === 'game') {
+      // A member chooses whether to occupy a controller. Never auto-launch a second game.
+      void partyStore.fetchPartyDetails()
+      return
+    }
     if (data.from_user_id !== currentUserId) {
       logger.info('[WatchParty] Navigating to new media:', data.media_id)
       router.push(`/play/${data.media_id}?type=${data.media_type}`)
@@ -257,7 +262,6 @@ export function usePartyWebSocket() {
 
         if (newPartyId) {
           subscribe(newPartyId)
-          partyStore.startHeartbeat()
         } else {
           partyStore.stopHeartbeat()
         }
@@ -265,6 +269,13 @@ export function usePartyWebSocket() {
       { immediate: true },
     )
 
+    watch(
+      [() => partyStore.activeParty?.guid, () => partyStore.activeParty?.media_type],
+      ([id]) => {
+        if (id) partyStore.startHeartbeat()
+      },
+      { immediate: true },
+    )
     stopReconnectListener = ws.onReconnected(handleReconnect)
   }
 

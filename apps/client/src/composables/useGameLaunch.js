@@ -38,6 +38,7 @@ export function useGameLaunch({
   onDetached,
   userId = () => null,
   attachment = () => null,
+  party,
   uuid,
   status,
   loading,
@@ -90,6 +91,8 @@ export function useGameLaunch({
   onScopeDispose(() => launchId++)
 
   function launchFailure(code, detail) {
+    if (code === 409 && attachment()) return t('watchParty.gameFull')
+    if ([403, 404].includes(code) && attachment()?.party) return t('watchParty.unavailable')
     if (code === 423) return t('playPage.gameProfileBusy')
     return detail || t('playPage.failedToStartGame')
   }
@@ -99,8 +102,22 @@ export function useGameLaunch({
     const game = uuid.value
     selectedPlatform.value = platform
     const target = attachment()
+    let partyId = null
+    if (party) {
+      loading.value = true
+      try {
+        partyId = await party.prepare(target)
+      } catch {
+        if (id !== launchId || uuid.value !== game) return
+        status.value = 'error'
+        errorMessage.value = t(target ? 'watchParty.unavailable' : 'watchParty.createError')
+        loading.value = false
+        return
+      }
+      if (id !== launchId || uuid.value !== game) return
+    }
     if (usesNativeGameStream() && (!target || ['join', 'takeover'].includes(target.mode))) {
-      return launchNativeGameStream(platform, target)
+      return launchNativeGameStream(platform, target, partyId)
     }
     try {
       loading.value = true
@@ -152,6 +169,7 @@ export function useGameLaunch({
         launchGameSession(game, {
           ...size,
           platform,
+          ...(partyId ? { partyId } : {}),
           fps: isAndroidApp() ? gameSourceFps(saved) : prefs.fps,
           bitrateKbps: start && prefs.adaptive !== false ? Math.min(start * 1000, rate) : rate,
         })
@@ -166,6 +184,7 @@ export function useGameLaunch({
           })
 
       if (id !== launchId || uuid.value !== game) return
+      party?.started(data, partyId)
       gameSize.value = size
       gameSessionId.value = data.session_id
       wsTicket.value = data.ws_ticket || ''
@@ -185,6 +204,7 @@ export function useGameLaunch({
         loading.value = false
         return
       }
+      if (partyId) void party.discardEmptyRoom()
       logger.error('Failed to start game streaming session', error)
       status.value = 'error'
       errorMessage.value = isDnsFailure(error)
@@ -201,11 +221,18 @@ export function useGameLaunch({
    * setting `status`/`errorMessage` — so the caller needs no branch. The
    * difference is where the picture comes from, and that is the whole point.
    */
-  async function launchNativeGameStream(platform, target) {
+  async function launchNativeGameStream(platform, target, partyId) {
     loading.value = true
-    const result = await native.start(uuid.value, platform, target?.session_id, target?.mode)
+    const result = await native.start(
+      uuid.value,
+      platform,
+      target?.session_id,
+      target?.mode,
+      ...(partyId ? [partyId] : []),
+    )
     loading.value = false
     if (result?.running) {
+      party?.started(result, partyId)
       status.value = 'native-game-streaming'
       return result
     }
@@ -220,6 +247,7 @@ export function useGameLaunch({
       errorMessage.value = ''
       return null
     }
+    if (partyId) void party.discardEmptyRoom()
     status.value = 'error'
     errorMessage.value = launchFailure(outcomeStatus, result?.error)
     return null

@@ -219,3 +219,49 @@ it('uses the single-session resolution without changing the saved default', asyn
   )
   expect(localStorage.getItem('streamarr.desktop.game.v1')).toBe(prior)
 })
+
+it.each([false, true])(
+  'passes an explicitly selected party to a fresh launch (native %s)',
+  async (enabled) => {
+    native.enabled = enabled
+    try {
+      const party = { prepare: vi.fn().mockResolvedValue('room'), started: vi.fn() }
+      const run = scope.run(() => useGameLaunch({ ...state, party }))
+      const result = enabled
+        ? { running: true, sessionId: 'game', partyShared: true }
+        : { session_id: 'game', party_shared: true }
+      if (enabled) native.start.mockResolvedValueOnce(result)
+      else launchGameSession.mockResolvedValueOnce(result)
+      await run.launchGameStream('ps2')
+      if (enabled)
+        expect(native.start).toHaveBeenLastCalledWith('game', 'ps2', undefined, undefined, 'room')
+      else
+        expect(launchGameSession).toHaveBeenLastCalledWith(
+          'game',
+          expect.objectContaining({ platform: 'ps2', partyId: 'room' }),
+        )
+      expect(party.started).toHaveBeenCalledWith(result, 'room')
+    } finally {
+      native.enabled = false
+    }
+  },
+)
+
+it.each([false, true])(
+  'a full party is never treated as a download or a second game (native %s)',
+  async (enabled) => {
+    native.enabled = enabled
+    try {
+      const attachment = () => ({ session_id: 'existing', mode: 'join', party: 'room' })
+      const run = scope.run(() => useGameLaunch({ ...state, attachment }))
+      if (enabled) native.start.mockResolvedValueOnce({ errorStatus: 409 })
+      else attachGameSession.mockRejectedValueOnce({ response: { status: 409 } })
+      await run.launchGameStream()
+      expect(state.status.value).toBe('error')
+      expect(state.errorMessage.value).toBe('watchParty.gameFull')
+      expect(launchGameSession).not.toHaveBeenCalled()
+    } finally {
+      native.enabled = false
+    }
+  },
+)

@@ -378,6 +378,72 @@ describe('usePartyStore', () => {
     })
   })
 
+  it('can restore but never silently rejoin a membership from a deep link', async () => {
+    const store = usePartyStore()
+    const guid = '22731c75-6bea-48b0-9547-5ddbde9417ef'
+    const party = { guid, owner_id: 'other', media_type: 'game', game_session_id: 'shared' }
+    mockApi.get.mockResolvedValue({ data: party })
+    expect(await store.restoreParty('invalid')).toBeNull()
+    expect(mockApi.get).not.toHaveBeenCalled()
+    expect(await store.restoreParty(guid)).toEqual(party)
+    expect(store.isHost).toBe(false)
+    expect(mockApi.post).not.toHaveBeenCalled()
+    mockApi.get.mockRejectedValueOnce({ response: { status: 403 } })
+    await store.restoreParty(guid)
+    expect(store.activeParty).toBeNull()
+  })
+
+  it('only reloads live player assignments while the roster is open', async () => {
+    vi.useFakeTimers()
+    const store = usePartyStore()
+    try {
+      const room = {
+        guid: 'game-room',
+        media_id: 'game',
+        media_type: 'game',
+        game_session_id: 'session',
+      }
+      store.activeParty = room
+      mockApi.get.mockResolvedValueOnce({ data: { ...room, members: [{ controller: 2 }] } })
+      store.startHeartbeat()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(mockApi.get).not.toHaveBeenCalled()
+      store.rosterVisible = true
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(store.members[0].controller).toBe(2)
+      store.rosterVisible = false
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(mockApi.get).toHaveBeenCalledTimes(1)
+    } finally {
+      store.resetState()
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes game membership before the lease ends and stops on removal', async () => {
+    vi.useFakeTimers()
+    const store = usePartyStore()
+    try {
+      store.activeParty = {
+        guid: 'game-room',
+        media_id: 'game',
+        media_type: 'game',
+        game_session_id: 'session',
+      }
+      store.startHeartbeat()
+      await vi.advanceTimersByTimeAsync(20000)
+      expect(mockApi.post).toHaveBeenCalledTimes(2)
+      expect(mockApi.post).toHaveBeenCalledWith('/api/parties/game-room/heartbeat')
+      mockApi.post.mockRejectedValueOnce({ response: { status: 404 } })
+      await vi.advanceTimersByTimeAsync(50000)
+      expect(mockApi.post).toHaveBeenCalledTimes(3)
+      expect(store.activeParty).toBeNull()
+    } finally {
+      store.resetState()
+      vi.useRealTimers()
+    }
+  })
+
   describe('fetchDirectory', () => {
     it('calls GET /api/parties and returns data', async () => {
       const parties = { friends_only: true, parties: [{ guid: 'p1' }] }

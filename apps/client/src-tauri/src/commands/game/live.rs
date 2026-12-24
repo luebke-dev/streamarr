@@ -81,9 +81,31 @@ pub fn run_configured(
 pub(super) struct ReconnectAccess {
     pub app: tauri::AppHandle,
     pub server: String,
+    pub controller_only: bool,
     pub session_id: String,
     pub joined_media: Option<String>,
 }
+fn party_input(message: &InputMessage) -> bool {
+    matches!(
+        message,
+        InputMessage::GamepadButton { index: 0..=15, .. }
+            | InputMessage::GamepadTrigger { .. }
+            | InputMessage::GamepadAxis { .. }
+    )
+}
+
+#[test]
+fn party_controller_does_not_send_keyboard_pointer_or_system_buttons() {
+    assert!(party_input(&InputMessage::gamepad_button(2, true)));
+    assert!(party_input(&InputMessage::gamepad_axis(0, 0, 0.4)));
+    assert!(!party_input(&InputMessage::gamepad_button(16, true)));
+    assert!(!party_input(&InputMessage::Key {
+        code: "KeyV".into(),
+        pressed: true
+    }));
+    assert!(!party_input(&InputMessage::MouseMove { dx: 4., dy: -2. }));
+}
+
 fn renewal_body(sid: &str, joined: Option<&str>) -> String {
     // A takeover is a single explicit user decision. Never evict another
     // device on an automatic retry.
@@ -316,6 +338,7 @@ fn run_inner(
         return Err("Für HEVC 4:4:4 fehlt der Softwaredecoder avdec_h265.".into());
     }
 
+    let controller_only = access.as_ref().is_some_and(|access| access.controller_only);
     let mut screen = crate::commands::game_window::Window::new(options.clone())?;
     #[cfg(all(feature = "libmpv", target_os = "linux"))]
     let mut embedded = access.as_ref().and_then(|a| {
@@ -678,7 +701,9 @@ fn run_inner(
                     pointer.reset_transport();
                 }
                 #[cfg(all(feature = "libmpv", target_os = "linux"))]
-                clipboard.bind(&next);
+                if !controller_only {
+                    clipboard.bind(&next);
+                }
                 channel = Some(next);
             }
         }
@@ -701,6 +726,14 @@ fn run_inner(
             .flush(std::time::Instant::now(), reliable);
         let probe_input = std::cell::Cell::new(None::<std::time::Instant>);
         let route = |data: serde_json::Value| {
+            if controller_only
+                && !matches!(
+                    data["type"].as_str(),
+                    Some("gamepadbutton" | "gamepadaxis" | "gamepadtrigger")
+                )
+            {
+                return false;
+            }
             let trigger = data["type"] == "gamepadaxis"
                 && data["stick"] == 1
                 && data["value"].as_f64().is_some_and(|v| v.abs() > 0.25);
@@ -714,6 +747,9 @@ fn run_inner(
             accepted
         };
         let send = |message: InputMessage| {
+            if controller_only && !party_input(&message) {
+                return;
+            }
             if matches!(message,InputMessage::GamepadAxis{value,..} if value.is_finite()) {
                 if let Ok(data) = serde_json::to_value(&message) {
                     route(data);
@@ -753,7 +789,8 @@ fn run_inner(
             .as_mut()
             .and_then(|surface| surface.pointer.as_mut())
         {
-            let grab = screen.hud.capture_mouse
+            let grab = !controller_only
+                && screen.hud.capture_mouse
                 && screen.hud.focused
                 && !screen.hud.prompt
                 && !screen.hud.reconnecting;

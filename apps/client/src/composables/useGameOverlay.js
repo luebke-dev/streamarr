@@ -20,12 +20,14 @@ export function useGameOverlay({
   controls,
   sessionClock,
   twitchOpen,
+  controllerOnly = false,
 }) {
   const toolbarVisible = ref(!android || !touchDevice)
   const toolbarLocked = ref(false)
   const controllerMenu = ref(false)
   const captureMouse = computed(
     () =>
+      !controllerOnly &&
       embedded.value &&
       windowFocused.value &&
       !toolbarVisible.value &&
@@ -44,6 +46,12 @@ export function useGameOverlay({
     videoRef.value?.focus({ preventScroll: true })
   }
   function toggleMouseCapture() {
+    if (controllerOnly) {
+      if (gameDialog.value || interrupted.value) return
+      if (desktop && toolbarVisible.value) resumeDesktop()
+      else toolbarVisible.value = !toolbarVisible.value
+      return
+    }
     if (!desktop) return stream.togglePointerLock()
     if (interrupted.value || gameDialog.value || editing.value || gameVideo.value?.visible) return
     if (!toolbarVisible.value) {

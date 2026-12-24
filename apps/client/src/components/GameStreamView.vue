@@ -35,7 +35,7 @@
         <q-btn flat dense :icon="preview?'mdi-pencil':'mdi-eye-outline'" :aria-pressed="preview" :aria-label="$t('playPage.layoutPreview')" @click="togglePreview" />
         <span v-if="preview" class="layout-hint">{{ $t('playPage.previewHint') }}</span>
         <template v-else>
-        <template v-if="controls.touchMode==='pad' && !keyboard">
+        <template v-if="touchMode==='pad' && !keyboard">
           <q-btn flat dense icon="mdi-plus-circle-outline" :aria-label="$t('playPage.addAction')" @click="openAction(false)" />
           <q-btn flat dense icon="mdi-chart-donut" :aria-label="$t('playPage.addWheel')" @click="openAction(true)" />
           <q-btn v-if="positions[selected]?.items" flat dense icon="mdi-pencil" :aria-label="$t('playPage.editAction')" @click="openAction(isWheel(positions[selected]),selected)" />
@@ -98,9 +98,9 @@
           status !== 'error' &&
           touchDevice &&
           (editing
-            ? !keyboard && controls.touchMode !== 'mouse'
+            ? !keyboard && touchMode !== 'mouse'
             : (!embedded || desktopTouch) &&
-              controls.touchMode === 'pad' &&
+              touchMode === 'pad' &&
               !keyboard &&
               !controllerConnected)
         "
@@ -132,7 +132,7 @@
           touchDevice &&
           (!embedded || desktopTouch) &&
           streaming &&
-          controls.touchMode === 'mouse' &&
+          touchMode === 'mouse' &&
           !keyboard
         "
         :key="'mouse' + editing + personal + layouts.game.value.index"
@@ -388,13 +388,13 @@
           :disable="toolbarLocked"
           @click="beginEdit"
         />
-        <div v-if="controls.touchMode === 'pad'" class="column q-gutter-y-sm q-mb-sm">
+        <div v-if="touchMode === 'pad'" class="column q-gutter-y-sm q-mb-sm">
           <q-toggle dense v-model="controls.touchFade" :label="$t('playPage.touchFade')" />
           <q-toggle v-if="!desktop && touchDevice" dense v-model="controls.touchLens" :label="$t('playPage.touchLens')" />
           <small v-if="!desktop && touchDevice && controls.touchLens">{{ $t('playPage.touchLensHint') }}</small>
         </div>
-        <TouchCameraSettings v-if="controls.touchMode === 'pad'" left v-model="controls.leftControl" v-model:speed="controls.movementSpeed" />
-        <TouchCameraSettings v-if="controls.touchMode === 'pad'" v-model="controls.rightControl" v-model:speed="controls.cameraSpeed" />
+        <TouchCameraSettings v-if="touchMode === 'pad'" left v-model="controls.leftControl" v-model:speed="controls.movementSpeed" />
+        <TouchCameraSettings v-if="touchMode === 'pad'" v-model="controls.rightControl" v-model:speed="controls.cameraSpeed" />
         <div class="row items-center justify-between q-mb-xs">
           <strong>{{ $t('playPage.lockSticks') }}</strong>
           <q-toggle v-if="['stick', 'floating'].includes(controls.leftControl)" v-model="controls.lockLeft" dense :label="$t('playPage.lockLeft')" />
@@ -496,9 +496,16 @@
           >
             <q-tooltip>{{ $t('playPage.nativeGame.resume') }}</q-tooltip>
           </q-btn>
+          <q-btn v-if="partyHere && !editing" flat dense no-caps
+            icon="mdi-account-multiple" :size="touchDevice ? '15px' : 'sm'"
+            :aria-label="t('watchParty.controller', { n:partyController })"
+            @click="openGameDialog('party')">
+            <q-badge color="primary" floating>P{{ partyController }}</q-badge>
+            <q-tooltip>{{ t('watchParty.controller', { n:partyController }) }}</q-tooltip>
+          </q-btn>
           <TwitchButton
             ref="twitchButton"
-            v-if="!editing"
+            v-if="!editing && !guest"
             :key="sessionId"
             v-model:open="twitchOpen"
             :frame="positions.facecam"
@@ -559,6 +566,7 @@
             flat
             dense
             :size="touchDevice ? '15px' : 'sm'"
+            v-if="!guest"
             icon="mdi-fit-to-screen-outline"
             :aria-label="$t('playPage.gameMatchResolution')"
             tabindex="-1"
@@ -573,7 +581,7 @@
             flat
             dense
             :size="touchDevice ? '15px' : 'sm'"
-            v-if="!touchDevice || embedded"
+            v-if="!guest && (!touchDevice || embedded)"
             icon="mdi-mouse"
             tabindex="-1"
             :aria-label="$t('playPage.gamePointerLock')"
@@ -587,7 +595,7 @@
             <q-tooltip v-else class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
           </q-btn>
           <q-btn
-            v-if="desktop && controllerConnected"
+            v-if="!guest && desktop && controllerConnected"
             flat
             dense
             size="15px"
@@ -617,7 +625,7 @@
             :aria-label="$t(controllerConnected ? 'playPage.padBack' : 'playPage.gameTouch')"
             :aria-pressed="
               (!embedded || desktopTouch) &&
-              controls.touchMode === 'pad' &&
+              touchMode === 'pad' &&
               !keyboard &&
               !controllerConnected
             "
@@ -626,7 +634,7 @@
           />
           <template v-if="touchDevice">
             <q-btn
-              v-for="tool in tools"
+              v-for="tool in touchTools"
               v-show="shown(tool.label) || tool.active"
               :key="tool.icon"
               flat
@@ -1002,7 +1010,17 @@
     </div>
 
     <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
-      <section v-if="gameDialog === 'devices'" class="exit-card" role="dialog"
+      <section v-if="gameDialog === 'party'" class="exit-card" role="dialog"
+        aria-modal="true" aria-labelledby="party-title">
+        <div class="row no-wrap items-center justify-between">
+          <h2 id="party-title">{{ t('watchParty.gameGroup') }}</h2>
+          <q-btn flat round dense class="cancel-exit" icon="mdi-close" :aria-label="t('common.close')" @click="dismissDialog" />
+        </div>
+        <q-list dark>
+          <PartyDetails :controller="partyController" @left="guest ? detached() : dismissDialog()" />
+        </q-list>
+      </section>
+      <section v-else-if="gameDialog === 'devices'" class="exit-card" role="dialog"
         aria-modal="true" aria-labelledby="devices-title">
         <h2 id="devices-title">{{ $t('playPage.gameDevices') }}</h2>
         <div v-for="client in devices" :key="client.id" class="row items-center q-gutter-sm q-mb-sm">
@@ -1125,7 +1143,7 @@
         class="exit-card"
       >
         <h2 id="exit-title">{{ $t('playPage.exitGame') }}</h2>
-        <p>{{ $t(interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
+        <p>{{ $t(guest ? 'watchParty.leaveGameHint' : interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
         <p v-if="exitFailed" class="text-red-3" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
         <div class="row justify-end q-gutter-sm">
           <q-btn
@@ -1139,6 +1157,7 @@
           <q-btn
             flat
             no-caps
+            v-if="!guest"
             class="end-game text-red-3"
             :label="$t('playPage.endGame')"
             :loading="exiting === 'end'"
@@ -1150,7 +1169,7 @@
             no-caps
             color="primary"
             class="keep-game"
-            :label="$t(interrupted ? 'playPage.leaveOffline' : 'playPage.keepGame')"
+            :label="$t(guest ? 'watchParty.leaveGame' : interrupted ? 'playPage.leaveOffline' : 'playPage.keepGame')"
             :loading="exiting === 'keep'"
             :disable="!!exiting"
             @click="confirmExit('keep')"
@@ -1240,11 +1259,14 @@ import { useGameQuality } from 'src/composables/useGameQuality'
 import { useGameWarnings } from 'src/composables/useGameWarnings'
 import { useGameLayout, gamePosition, useGameControlProfile } from 'src/composables/useGameLayout'
 import GameVideo from './GameVideo.vue'
+import PartyDetails from './PartyDetails.vue'
 const props = defineProps({
   desktopState: Object,
   gameSize: Object,
   launchResolution: String,
   attached: Boolean,
+  partyController: { type: Number, default: 0 },
+  partySession: { type: String, default: null },
   remoteLaunch: Boolean,
   takeover: Boolean,
   sessionId: { type: String, required: true },
@@ -1256,6 +1278,8 @@ const props = defineProps({
   gameTitle: { type: String, default: '' },
 })
 
+const guest = computed(() => props.partyController > 1)
+const partyHere = computed(() => props.partyController > 0 && props.partySession === props.sessionId)
 const desktop = Boolean(props.desktopState)
 // The native renderer is selected once. A missed stats sample must not
 // tear down input or paint the control panel over a running game.
@@ -1327,6 +1351,7 @@ function toggleTool(key) {
   writePreferences({ ...readPreferences(), hiddenTools: hiddenTools.value })
 }
 function resizeTo(size) {
+  if (guest.value) return
   const [w, h] = size.split('x').map(Number)
   if (desktop)
     return invoke('game_resize', { width: w, height: h }).catch((error) =>
@@ -1369,7 +1394,13 @@ function beginEdit() {
   editLayout()
 }
 const fields = [...touchFields, { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 }]
+const guestPad = ref(true)
+const touchMode = computed(() => guest.value ? (guestPad.value ? 'pad' : 'off') : controls.value.touchMode)
 function chooseMode(mode) {
+  if (guest.value) {
+    if (mode === 'pad') guestPad.value = !guestPad.value
+    return
+  }
   if (embedded.value && !desktopTouch.value) {
     desktopTouch.value = true
     controls.value.touchMode = mode
@@ -1411,6 +1442,9 @@ const tools = computed(() => [
     },
   },
 ])
+const touchTools = computed(() => guest.value
+  ? tools.value.filter(tool => !['gameTrackpad', 'gameKeyboard'].includes(tool.label))
+  : tools.value)
 const showDebug = ref(false)
 
 const emit = defineEmits([
@@ -1435,7 +1469,7 @@ const phoneRumble = computed(
   () =>
     android &&
     touchDevice &&
-    controls.value.touchMode === 'pad' &&
+    touchMode.value === 'pad' &&
     !editing.value &&
     !keyboard.value &&
     !gameDialog.value,
@@ -1443,6 +1477,7 @@ const phoneRumble = computed(
 const idleLimits = twitchOptions(auth.user?.guid)
 const stream = useCoordinatorStreaming({
   idleLimits,
+  controllerOnly: guest.value,
   phoneRumble,
   android,
   onDetached: () => detached(),
@@ -1674,7 +1709,7 @@ const {
 } = useGameSessionContext({
   localPlayer, stats, gameVideo, exiting,
   sessionId: () => props.sessionId,
-  active: () => streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
+  active: () => !guest.value && streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
   account: () => auth.user?.guid,
   attached: () => props.attached,
   onOwnershipChange() {
@@ -1712,7 +1747,7 @@ const {
 } = useGameOverlay({
   desktop, android, touchDevice, embedded, windowFocused, interrupted, gameDialog, editing,
   gameVideo, settingsOpen, keyboard, nativePointer, videoRef, stream, controls, sessionClock,
-  twitchOpen,
+  twitchOpen, controllerOnly: guest.value,
 })
 const relativeCaptured = computed(
   () => nativePointer.value && controls.value.relative && captureMouse.value,
@@ -1785,6 +1820,12 @@ const {
   controllerMenu, stream, idleLimits, padMenu, wrapper, deviceError, navigateControls, flushContext,
   status, emit,
 })
+watch(partyHere, (here, wasHere) => {
+  if (!here && wasHere) {
+    if (guest.value) detached()
+    else if (gameDialog.value === 'party') dismissDialog()
+  }
+})
 const { onFullscreen } = useGameShortcuts({
   desktop, shortcuts, embedded, gameDialog, editing, gameVideo, toggleMouseCapture, requestExit,
   stream, toolbarVisible, toggleGameVideo, toggleMixer, twitchOpen, showDebug, dismissDialog,
@@ -1797,7 +1838,7 @@ const lens = useGameLens(videoRef, android ? androidGameLens : null, (pointerId)
   if (tap?.id === pointerId) tap = null
 })
 const lensEnabled = computed(() => touchDevice && !desktop && controls.value.touchLens &&
-  controls.value.touchMode === 'pad' && streaming.value && !editing.value && !keyboard.value &&
+  touchMode.value === 'pad' && streaming.value && !editing.value && !keyboard.value &&
   !settingsOpen.value && !interrupted.value && !gameDialog.value)
 watch(lensEnabled, (enabled) => {
   if (!enabled) lens.reset()
@@ -2015,6 +2056,7 @@ watch(status, (next) => {
 // server to re-encode at the current window size for a crisp native frame,
 // which briefly rebuilds the pipeline — hence it's user-initiated only.
 function onMatchResolution() {
+  if (guest.value) return
   if (desktop) return emit('match-resolution')
   stream.applyResolution(props.launchResolution)
   document.activeElement?.blur()

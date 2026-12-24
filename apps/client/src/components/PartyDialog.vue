@@ -18,7 +18,7 @@
       </q-card-section>
 
       <q-list v-if="partyStore.isInParty" class="scroll">
-        <PartyDetails />
+        <PartyDetails @play="openGame" />
       </q-list>
       <template v-else>
         <q-tabs
@@ -92,6 +92,13 @@
                 :disable="busy"
                 @click="submit({ party_id: group.guid })"
               >
+                <q-item-section v-if="group.media_type === 'game'" avatar>
+                  <q-icon
+                    name="mdi-controller"
+                    color="primary"
+                    :aria-label="$t('watchParty.gameGroup')"
+                  />
+                </q-item-section>
                 <q-item-section>
                   <q-item-label class="text-weight-medium ellipsis">
                     {{ group.name || group.media_title || $t('watchParty.unnamed') }}
@@ -107,7 +114,15 @@
                 <q-item-section side>
                   <q-spinner v-if="pending === group.guid" color="primary" />
                   <span v-else class="text-weight-medium text-light-blue-3">
-                    {{ $t(group.is_member ? 'watchParty.resume' : 'watchParty.join') }}
+                    {{
+                      $t(
+                        group.media_type === 'game'
+                          ? 'watchParty.playGame'
+                          : group.is_member
+                            ? 'watchParty.resume'
+                            : 'watchParty.join',
+                      )
+                    }}
                   </span>
                 </q-item-section>
               </q-item>
@@ -127,12 +142,17 @@
               maxlength="100"
             />
             <q-toggle
+              v-if="mediaType !== 'game'"
               v-model="allowControl"
               class="q-mt-sm"
               :label="$t('watchParty.allowControl')"
               color="primary"
             />
-            <p class="text-caption text-grey-5">{{ $t('watchParty.allowControlHint') }}</p>
+            <p class="text-caption text-grey-5">
+              {{
+                $t(mediaType === 'game' ? 'watchParty.shareHint' : 'watchParty.allowControlHint')
+              }}
+            </p>
             <p v-if="directory" class="text-caption text-grey-5">
               {{ $t(friendsOnly ? 'watchParty.createFriends' : 'watchParty.createOpen') }}
             </p>
@@ -212,6 +232,17 @@ function joinWithCode() {
   if (validCode.value) submit({ party_code: joinCode.value.toUpperCase() })
 }
 
+function openGame() {
+  const party = partyStore.activeParty
+  if (party?.media_type !== 'game' || !party.media_id || !party.game_session_id) return
+  onDialogOK()
+  return router.push({
+    name: 'play',
+    params: { id: party.media_id },
+    query: { type: 'game', mode: 'join', session: party.game_session_id, party: party.guid },
+  })
+}
+
 async function submit(invitation) {
   if (busy.value) return
   pending.value = invitation ? invitation.party_id || 'code' : 'create'
@@ -225,6 +256,7 @@ async function submit(invitation) {
       return
     }
     const party = await partyStore.joinParty(invitation)
+    if (party.media_type === 'game') return await openGame()
     onDialogOK()
     if (party.media_id && party.media_id !== props.mediaId) {
       await router.push({

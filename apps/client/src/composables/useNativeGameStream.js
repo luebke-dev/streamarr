@@ -56,6 +56,8 @@ export function reduceGameOutcome(state, outcome) {
       next.width = outcome.width
       next.height = outcome.height
       next.running = true
+      next.controller = outcome.controller ?? null
+      next.partyShared = outcome.partyShared ?? null
       break
     case 'refused':
       next.running = false
@@ -109,7 +111,13 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
   const couch = useCouchMode()
   let pollTimer = null
 
-  async function start(itemGuid, platform = null, joinSession = null, mode = 'join') {
+  async function start(
+    itemGuid,
+    platform = null,
+    joinSession = null,
+    mode = 'join',
+    partyId = null,
+  ) {
     if (!usesNativeGameStream()) {
       state.value = {
         ...emptyGameState(),
@@ -143,6 +151,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
         request: {
           mediaGuid: itemGuid,
           ...(joinSession ? { joinSession, takeover: mode === 'takeover' } : {}),
+          ...(partyId && !joinSession ? { partyId } : {}),
           width,
           height,
           platform,
@@ -251,7 +260,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope 
 
   async function releaseServer() {
     const id = state.value.sessionId
-    if (!id) return
+    if (!id || state.value.controller) return
     state.value = { ...state.value, sessionId: null }
     try {
       const { stopGameSession } = await import('src/services/coordinatorService')

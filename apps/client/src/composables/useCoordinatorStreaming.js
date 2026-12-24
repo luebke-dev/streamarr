@@ -26,6 +26,7 @@ export function useCoordinatorStreaming({
   onDetached,
   onInputReset,
   inputBlocked = () => false,
+  controllerOnly = false,
   onPadMenu,
   quality,
   rumbleEnabled = true,
@@ -402,7 +403,11 @@ export function useCoordinatorStreaming({
       onDetached?.()
     } else if (msg.type === 'timing') {
       const ms = (n) => (Number.isFinite(n) && n >= 0 ? n : null)
-      timing = { captureMs: ms(msg.capture_ms), encodeMs: ms(msg.encode_ms), rtcpRtt: ms(msg.rtt_ms) }
+      timing = {
+        captureMs: ms(msg.capture_ms),
+        encodeMs: ms(msg.encode_ms),
+        rtcpRtt: ms(msg.rtt_ms),
+      }
       timingAt = performance.now()
     } else if (msg.type === 'rumble') {
       rumble(msg)
@@ -765,7 +770,7 @@ export function useCoordinatorStreaming({
   const heldKeys = new Map()
   const heldButtons = new Map()
   function keyboardMouseBlocked() {
-    return suspended || document.hidden || inputBlocked()
+    return controllerOnly || suspended || document.hidden || inputBlocked()
   }
   function key(code, pressed, physical = false) {
     if (!code || !streaming.value || (pressed && keyboardMouseBlocked())) return
@@ -808,7 +813,14 @@ export function useCoordinatorStreaming({
     return e.key === ' ' ? 'Space' : ''
   }
   function onKeydown(e) {
-    if (!streaming.value || e.defaultPrevented || document.hidden || inputBlocked()) return
+    if (
+      controllerOnly ||
+      !streaming.value ||
+      e.defaultPrevented ||
+      document.hidden ||
+      inputBlocked()
+    )
+      return
     if (e.target?.closest?.('.video-picker, .exit-card, input, textarea, [contenteditable=true]'))
       return
     if (!nativeInput && e.ctrlKey && e.key === 'm') return
@@ -1276,7 +1288,7 @@ export function useCoordinatorStreaming({
   }
 
   function onMousedown(e) {
-    if (inputBlocked() || document.hidden || !streaming.value) return
+    if (controllerOnly || inputBlocked() || document.hidden || !streaming.value) return
     if (nativeMouse) {
       if (videoEl?.closest('[inert]')) return
       videoEl?.focus({ preventScroll: true })
@@ -1340,10 +1352,13 @@ export function useCoordinatorStreaming({
     const dpr = window.devicePixelRatio || 1
     const rect = target.getBoundingClientRect()
     if (rect.width < 1 || rect.height < 1) return
-    const size = matchGameDisplay({
-      width: Math.round(rect.width * dpr),
-      height: Math.round(rect.height * dpr),
-    }, resolution ? { resolution } : undefined)
+    const size = matchGameDisplay(
+      {
+        width: Math.round(rect.width * dpr),
+        height: Math.round(rect.height * dpr),
+      },
+      resolution ? { resolution } : undefined,
+    )
     sendResize(size.width, size.height)
   }
 
@@ -1414,6 +1429,7 @@ export function useCoordinatorStreaming({
   }
 
   function togglePointerLock() {
+    if (controllerOnly) return
     pointerLocked ? document.exitPointerLock() : videoEl?.requestPointerLock()
   }
 
@@ -1614,8 +1630,16 @@ export function useCoordinatorStreaming({
       const previousScale = scaleIndex
       const nextState = adaptVideo(
         {
-          report, quality: quality.value, rtt, minRtt, loss, progressing, remotePath, target,
-          native: Boolean(android || nativeQuality), hidden: document.hidden,
+          report,
+          quality: quality.value,
+          rtt,
+          minRtt,
+          loss,
+          progressing,
+          remotePath,
+          target,
+          native: Boolean(android || nativeQuality),
+          hidden: document.hidden,
         },
         { bad, healthy, pressure, stable, targetFps, scaleIndex },
       )

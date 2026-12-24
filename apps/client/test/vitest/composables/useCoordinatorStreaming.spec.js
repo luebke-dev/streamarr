@@ -222,6 +222,22 @@ describe('useCoordinatorStreaming gamepad', () => {
     wrapper.unmount()
   })
 
+  it('keeps guest keys and pointer input on the device while forwarding the gamepad', async () => {
+    const { stream, messages, tick, wrapper, pad } = await connect(makePad(), {
+      controllerOnly: true,
+    })
+    pad.buttons[0] = { pressed: true, value: 1 }
+    stream.key('KeyV', true, true)
+    stream.key('KeyK', true)
+    stream.mouseButton(0, true)
+    stream.moveMouse(22, 8)
+    tick()
+    stream.releaseInputs()
+    expect(messages).toContainEqual({ type: 'gamepadbutton', index: 0, pressed: true })
+    expect(messages.every((event) => event.type.startsWith('gamepad'))).toBe(true)
+    wrapper.unmount()
+  })
+
   it('does not send held controls through a dialog when focus returns', async () => {
     let blocked = false
     const { stream, messages, tick, wrapper } = await connect(makePad({ buttons: { 0: true } }), {

@@ -1,5 +1,12 @@
 vi.mock('boot/axios', () => ({
-  api: { get: async (path) => ({ data: path === '/api/art/rdr' ? new Blob(['poster'], { type: 'image/jpeg' }) : { next_episode: { guid: 'second' } } }) },
+  api: {
+    get: async (path) => ({
+      data:
+        path === '/api/art/rdr'
+          ? new Blob(['poster'], { type: 'image/jpeg' })
+          : { next_episode: { guid: 'second' } },
+    }),
+  },
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
@@ -28,7 +35,11 @@ vi.mock('src/services/mediaComponentsService', () => ({
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 const platform = vi.hoisted(() => ({ android: true }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => platform.android, isIosApp: () => false }))
+vi.mock('src/utils/desktopPlatform', () => ({
+  isDesktopApp: () => false,
+  isAndroidApp: () => platform.android,
+  isIosApp: () => false,
+}))
 vi.mock('src/utils/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,
@@ -101,9 +112,9 @@ it('shows warnings only in the open Android toolbar and yields to reconnection',
   const video = view.getComponent({ name: 'GameVideo' })
   video.vm.$emit('toggle-toolbar')
   await flushPromises()
-  expect(view.get('.stream-toolbar.visible .media-dock + .twitch-dock + .stream-warning').text()).toContain(
-    'playPage.streamLoss',
-  )
+  expect(
+    view.get('.stream-toolbar.visible .media-dock + .twitch-dock + .stream-warning').text(),
+  ).toContain('playPage.streamLoss')
   video.vm.$emit('toggle-toolbar')
   await flushPromises()
   expect(view.find('.stream-warning').exists()).toBe(false)
@@ -130,7 +141,7 @@ it('uses server utilization only when the FPS collapse persists', async () => {
 })
 
 it('honours the existing warnings preference', async () => {
-  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({warnings:false}))
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ warnings: false }))
   const view = mount(GameStreamView, {
     props: { sessionId: 'session' },
     global: { mocks: { $t: (key) => key } },
@@ -544,10 +555,13 @@ it('switches network limits in place and retains the WLAN settings', async () =>
   const original = Object.getOwnPropertyDescriptor(navigator, 'connection')
   Object.defineProperty(navigator, 'connection', { configurable: true, value: connection })
   const key = 'streamarr.desktop.game.v1'
-  localStorage.setItem(key, JSON.stringify({
-    bitrate: 58,
-    networkProfiles: { cellular: { bitrate: 8, fps: 30, adaptive: false } },
-  }))
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      bitrate: 58,
+      networkProfiles: { cellular: { bitrate: 8, fps: 30, adaptive: false } },
+    }),
+  )
   const view = mount(GameStreamView, {
     props: { sessionId: 'live' },
     global: { mocks: { $t: (key) => key } },
@@ -618,7 +632,11 @@ it('renews once per Android default network even between two Wi-Fi networks', as
     const [notify] = watchNetwork.mock.lastCall
     await vi.advanceTimersByTimeAsync(300)
     expect(handoff).not.toHaveBeenCalled()
-    for (const [id, network] of [['two', 'wifi'], ['three', 'cellular'], ['four', 'wifi']]) {
+    for (const [id, network] of [
+      ['two', 'wifi'],
+      ['three', 'cellular'],
+      ['four', 'wifi'],
+    ]) {
       networkInfo.mockResolvedValue({ id, network })
       notify()
       notify()
@@ -681,7 +699,8 @@ it('shows estimated play time by the phone and forces saving independently of th
 })
 
 it('shows Twitch viewers including zero only in the main status area while live', async () => {
-  const { twitchAccount, twitchChannel, twitchCommand } = await import('src/services/coordinatorService')
+  const { twitchAccount, twitchChannel, twitchCommand } =
+    await import('src/services/coordinatorService')
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
   twitchCommand.mockResolvedValueOnce('live').mockResolvedValueOnce('off')
   twitchChannel.mockResolvedValueOnce({ viewers: 0 }).mockResolvedValueOnce({ viewers: 12 })
@@ -711,24 +730,44 @@ it('shows Twitch viewers including zero only in the main status area while live'
   }
 })
 
-it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover', 'launcher', 'missing'])('handles Twitch launch prompt %s', async (choice) => {
+it.each([
+  'accept',
+  'skip',
+  'back',
+  'attached',
+  'live',
+  'yes',
+  'no',
+  'takeover',
+  'launcher',
+  'missing',
+])('handles Twitch launch prompt %s', async (choice) => {
   const { twitchAccount, twitchCommand } = await import('src/services/coordinatorService')
   const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
   account.user = { guid: 'tester' }
   const auto = ['yes', 'attached', 'live', 'takeover', 'launcher', 'missing'].includes(choice)
-  saveTwitchOptions('tester', auto ? { startMode: 'yes' } : choice === 'no' ? { startMode: 'no' } : { askStart: true })
+  saveTwitchOptions(
+    'tester',
+    auto ? { startMode: 'yes' } : choice === 'no' ? { startMode: 'no' } : { askStart: true },
+  )
   expect(twitchOptions('other').startMode).toBe('no')
   twitchAccount.mockResolvedValueOnce({ configured: true })
-  twitchCommand.mockClear().mockResolvedValueOnce(choice === 'live' ? 'live' : 'off').mockResolvedValue('live')
+  twitchCommand
+    .mockClear()
+    .mockResolvedValueOnce(choice === 'live' ? 'live' : 'off')
+    .mockResolvedValue('live')
   const view = mount(GameStreamView, {
     props: {
       sessionId: 'session',
       attached: choice === 'attached',
       takeover: choice === 'takeover',
-      gameMedia: choice === 'missing' ? null : {
-        title: 'Game',
-        extra_data: choice === 'launcher' ? { launcher: 'steam' } : {},
-      },
+      gameMedia:
+        choice === 'missing'
+          ? null
+          : {
+              title: 'Game',
+              extra_data: choice === 'launcher' ? { launcher: 'steam' } : {},
+            },
     },
     global: { mocks: { $t: (key) => key } },
   })
@@ -761,7 +800,8 @@ it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover', 
 it('saves Twitch chat and launch mode independently for the current player', async () => {
   const { twitchAccount } = await import('src/services/coordinatorService')
   const { twitchOptions } = await import('src/utils/gamePreferences')
-  const { default: TwitchSettings } = await import('src/components/user-settings/TwitchSettings.vue')
+  const { default: TwitchSettings } =
+    await import('src/components/user-settings/TwitchSettings.vue')
   account.user = { guid: 'tester' }
   twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
   const view = mount(TwitchSettings, {
@@ -782,37 +822,49 @@ it('saves Twitch chat and launch mode independently for the current player', asy
   }
 })
 
-it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])('handles active Twitch on parking: %s', async mode => {
-  const { twitchAccount, twitchCommand } = await import('src/services/coordinatorService')
-  const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
-  account.user = { guid: 'tester' }
-  saveTwitchOptions('tester', { leaveMode: mode, gameMinutes: 12, twitchMinutes: 45 })
-  expect(twitchOptions('tester').twitchMinutes).toBe(12)
-  twitchAccount.mockResolvedValueOnce({ configured: true })
-  twitchCommand.mockClear().mockResolvedValueOnce('live').mockResolvedValue(mode === 'failed' ? 'failed' : 'off')
-  keepGameActive.mockClear()
-  const view = mount(GameStreamView, {
-    props: { sessionId: 'session' },
-    global: { mocks: { $t: (key) => key } },
-  })
-  try {
-    await flushPromises()
-    await view.get('.disconnect').trigger('click')
-    await view.get('.keep-game').trigger('click')
-    if (!['stop', 'keep'].includes(mode)) {
-      expect(keepGameActive).not.toHaveBeenCalled()
-      await view.get(mode === 'cancel' ? '.cancel-exit' : mode === 'ask' ? '.keep-twitch' : '.stop-twitch').trigger('click')
+it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])(
+  'handles active Twitch on parking: %s',
+  async (mode) => {
+    const { twitchAccount, twitchCommand } = await import('src/services/coordinatorService')
+    const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
+    account.user = { guid: 'tester' }
+    saveTwitchOptions('tester', { leaveMode: mode, gameMinutes: 12, twitchMinutes: 45 })
+    expect(twitchOptions('tester').twitchMinutes).toBe(12)
+    twitchAccount.mockResolvedValueOnce({ configured: true })
+    twitchCommand
+      .mockClear()
+      .mockResolvedValueOnce('live')
+      .mockResolvedValue(mode === 'failed' ? 'failed' : 'off')
+    keepGameActive.mockClear()
+    const view = mount(GameStreamView, {
+      props: { sessionId: 'session' },
+      global: { mocks: { $t: (key) => key } },
+    })
+    try {
+      await flushPromises()
+      await view.get('.disconnect').trigger('click')
+      await view.get('.keep-game').trigger('click')
+      if (!['stop', 'keep'].includes(mode)) {
+        expect(keepGameActive).not.toHaveBeenCalled()
+        await view
+          .get(
+            mode === 'cancel' ? '.cancel-exit' : mode === 'ask' ? '.keep-twitch' : '.stop-twitch',
+          )
+          .trigger('click')
+      }
+      await flushPromises()
+      expect(twitchCommand.mock.calls.slice(1)).toEqual(
+        ['stop', 'failed'].includes(mode) ? [['session', 'stop']] : [],
+      )
+      expect(keepGameActive).toHaveBeenCalledTimes(['cancel', 'failed'].includes(mode) ? 0 : 1)
+      if (mode === 'failed') expect(view.get('[role="alert"]').text()).toBe('twitch.stopError')
+    } finally {
+      view.unmount()
+      account.user = null
+      localStorage.clear()
     }
-    await flushPromises()
-    expect(twitchCommand.mock.calls.slice(1)).toEqual(['stop', 'failed'].includes(mode) ? [['session', 'stop']] : [])
-    expect(keepGameActive).toHaveBeenCalledTimes(['cancel', 'failed'].includes(mode) ? 0 : 1)
-    if (mode === 'failed') expect(view.get('[role="alert"]').text()).toBe('twitch.stopError')
-  } finally {
-    view.unmount()
-    account.user = null
-    localStorage.clear()
-  }
-})
+  },
+)
 
 it('reserves stationary holds for floating and swipe controls unless the lens was explicitly armed', async () => {
   const { androidGameLens } = await import('src/services/nativePlayerCapacitor')
@@ -831,7 +883,14 @@ it('reserves stationary holds for floating and swipe controls unless the lens wa
     const container = view.get('.stream-container').element
     container.setPointerCapture = vi.fn()
     container.getBoundingClientRect = () => ({ left: 0, width: 800 })
-    const finger = { pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0, clientX: 120, clientY: 100 }
+    const finger = {
+      pointerId: 1,
+      pointerType: 'touch',
+      isPrimary: true,
+      button: 0,
+      clientX: 120,
+      clientY: 100,
+    }
     for (const x of [120, 600]) {
       await video.trigger('pointerdown', { ...finger, clientX: x })
       await vi.advanceTimersByTimeAsync(800)
@@ -856,4 +915,28 @@ it('reserves stationary holds for floating and swipe controls unless the lens wa
     localStorage.removeItem(key)
     vi.useRealTimers()
   }
+})
+
+it('guests have a local controller and leave without ending or parking someone else’s game', async () => {
+  keepGameActive.mockClear()
+  endOwnGame.mockClear()
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'shared', partySession: 'shared', partyController: 3, attached: true },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QBadge: true, QTooltip: true, QIcon: true, PartyDetails: true },
+    },
+  })
+  await flushPromises()
+  expect(view.find('.touch-pad').exists()).toBe(true)
+  expect(view.findComponent({ name: 'TwitchButton' }).exists()).toBe(false)
+  expect(view.find('[aria-label="playPage.gameMatchResolution"]').exists()).toBe(false)
+  expect(view.find('[aria-label="playPage.gameKeyboard"]').exists()).toBe(false)
+  await view.get('.disconnect').trigger('click')
+  expect(view.find('.end-game').exists()).toBe(false)
+  await view.get('.keep-game').trigger('click')
+  expect(view.emitted('disconnected')).toHaveLength(1)
+  expect(keepGameActive).not.toHaveBeenCalled()
+  expect(endOwnGame).not.toHaveBeenCalled()
+  view.unmount()
 })
