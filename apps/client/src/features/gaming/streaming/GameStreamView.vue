@@ -744,154 +744,23 @@
           {{ focusLabel }}
         </div>
       </div>
-      <!-- Debug overlay -->
-      <div
+      <StreamDiagnostics
         v-if="showDebug"
-        data-move="debug"
         :style="gamePosition(positions.debug)"
-        class="debug-overlay"
-      >
-        <div class="debug-title">
-          {{ $t('playPage.gameDebugTitle') }} · {{ $t('playPage.' + health) }}
-        </div>
-        <div class="route-label">
-          {{
-            $t(
-              'playPage.' +
-                (stats.route === 'turn'
-                  ? 'viaTurn'
-                  : stats.route === 'direct'
-                    ? 'directRtc'
-                    : 'routeUnknown'),
-            )
-          }}
-          · {{ $t('playPage.chartWindow') }}
-        </div>
-        <div class="stream-charts">
-          <div v-for="line in charts" :key="line.metric" :style="{ color: line.color }">
-            {{ line.label }} · {{ line.current }}
-            <svg viewBox="0 0 116 25" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0 24H116M0 12H116" stroke="#ffffff22" />
-              <polyline
-                :points="line.points"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-              />
-            </svg>
-          </div>
-        </div>
-        <div v-if="stats.hot">{{ $t('playPage.tooHot') }}</div>
-        <div v-if="effective.saving || stats.cellular">
-          {{ effective.fps }} FPS · {{ effective.bitrate }} Mbit/s
-        </div>
-        <div v-if="stats.videoBytes != null">
-          {{ $t('playPage.videoBytes') }} · {{ (stats.videoBytes / 1e6).toFixed(1) }} MB
-        </div>
-        <div>{{ $t('playPage.gameResolution') }}: {{ stats.resolution }}</div>
-        <div>
-          {{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}
-          <span v-if="stats.hardwareAccelerated != null">
-            · {{ stats.hardwareAccelerated ? 'HW' : 'SW' }}</span
-          >
-        </div>
-        <div>
-          FPS: {{ stats.fps }} / {{ stats.targetFps || effective.fps }}
-          <span v-if="stats.averageFps != null"> · Ø {{ stats.averageFps }}</span>
-        </div>
-        <div v-if="(android || desktop) && stats.gapMs != null">
-          {{ $t('playPage.gameFrameGap') }} · {{ stats.gapMs }} ms
-        </div>
-        <div v-if="(android || desktop) && stats.rendered != null">
-          {{ $t('playPage.decodedFps') }} · {{ stats.decodedFps }} FPS ·
-          {{ $t('playPage.renderSkipped') }} ≥ {{ stats.renderSkipped }}
-          <span v-if="stats.frameP95 != null">
-            · {{ $t('playPage.frameInterval') }} P95 {{ stats.frameP95.toFixed(1) }} ms</span
-          >
-        </div>
-        <div>{{ $t('playPage.gameBitrate') }}: {{ stats.mbps }} Mbps</div>
-        <div v-if="gpuPercent != null">{{ $t('playPage.streamGpuLoad') }} · {{ gpuPercent }}%</div>
-        <div class="pipeline-times">
-          <div v-for="stage in latencyStages" :key="stage.label">
-            <span>{{ $t(stage.label) }}</span>
-            <strong>{{ stage.value == null ? '—' : stage.value + ' ms' }}</strong>
-          </div>
-        </div>
-        <div>{{ $t('playPage.gameJitter') }}: {{ stats.jitter }}ms</div>
-        <div v-if="desktop && (stats.fastMotion || stats.dmaBuf)">
-          {{
-            [stats.fastMotion && 'Motion', stats.dmaBuf && 'DMA-BUF', stats.colorMode]
-              .filter(Boolean)
-              .join(' · ')
-          }}
-        </div>
-        <div v-if="desktop && stats.encoderScale < 100">Encoder · {{ stats.encoderScale }} %</div>
-        <div v-if="stats.gccMbps">GCC · {{ stats.gccMbps.toFixed(1) }} Mbit/s</div>
-        <div v-if="stats.bufferMs != null">
-          {{ $t('playPage.gameBuffer') }} · {{ stats.bufferMs }} ms
-        </div>
-        <div v-if="(android || (desktop && embedded)) && stats.renderMs != null">
-          <q-btn
-            dense
-            flat
-            no-caps
-            size="sm"
-            icon="mdi-timer-outline"
-            :label="$t('playPage.inputTest')"
-            @click.stop="desktop ? desktopDiagnostic(desktopGame.probe) : stream.armInputProbe()"
-          />
-          <span v-if="stats.inputProbe">{{
-            Number(stats.inputProbe) > 0
-              ? '≈ ' + stats.inputProbe + ' ms'
-              : desktop && stats.inputProbe === 'ready'
-                ? $t('playPage.desktopProbeReady')
-                : $t('playPage.probe.' + stats.inputProbe)
-          }}</span>
-          <div v-if="stats.inputDispatchMs != null">
-            {{ $t('playPage.inputDispatch') }} · {{ stats.inputDispatchMs }} ms
-          </div>
-        </div>
-        <div v-if="stats.renderMs != null">
-          {{ desktop ? $t('playPage.gameRender') : 'EGL' }} · {{ stats.renderMs.toFixed(1) }} ms
-        </div>
-        <q-btn
-          v-if="desktop"
-          dense
-          flat
-          no-caps
-          icon="mdi-connection"
-          :disable="stats.switching || interrupted"
-          :loading="stats.switching"
-          :label="$t('playPage.testHandoff')"
-          @click.stop="desktopDiagnostic(desktopGame.handoff)"
-        />
-        <div v-if="desktop && stats.phone != null">
-          {{ $t(stats.charging ? 'playPage.laptopPower' : 'playPage.laptopBattery') }} ·
-          {{ stats.phone }} % <span v-if="batteryTime">· ≈ {{ batteryTime }}</span>
-        </div>
-        <div v-if="desktop && stats.gameGain != null">
-          {{ $t('playPage.desktopGameAudio') }} · {{ Math.round(stats.gameGain * 100) }} %
-        </div>
-        <div v-if="desktop && stats.inputMs != null">
-          {{ $t('playPage.gameLocalInput') }} · {{ stats.inputMs }} ms
-        </div>
-        <div v-if="stats.processMs != null">
-          {{ $t('playPage.gameProcessing') }} · {{ stats.processMs }} ms
-        </div>
-        <div>
-          {{ $t('playPage.gamePacketsLost') }}: {{ stats.packetsLost }} ·
-          {{ (stats.loss || 0).toFixed(1) }}%
-        </div>
-        <div>{{ $t('playPage.gameFramesDecoded') }}: {{ stats.frames }}</div>
-        <div>
-          {{ $t('playPage.gameController') }}:
-          {{
-            controllerConnected
-              ? controllerName || $t('playPage.gameControllerConnected')
-              : $t('playPage.gameControllerNone')
-          }}
-        </div>
-      </div>
+        :platform="localPlayer.kind"
+        :embedded="embedded"
+        :stats="stats"
+        :health="health"
+        :charts="charts"
+        :latency-stages="latencyStages"
+        :interrupted="interrupted"
+        :effective="effective"
+        :gpu-percent="gpuPercent"
+        :battery-time="batteryTime"
+        :controller="{ connected: controllerConnected, name: controllerName }"
+        @probe="desktop ? desktopDiagnostic(desktopGame.probe) : stream.armInputProbe()"
+        @handoff="desktopDiagnostic(desktopGame.handoff)"
+      />
     </div>
 
     <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
@@ -1093,7 +962,8 @@ import { generateDeviceId } from 'src/shared/session/deviceIdentity'
 import { shortcutMap } from 'src/features/gaming/controllers/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/features/gaming/streaming/desktopGameHud'
-import { pingLabel } from 'src/features/gaming/streaming/gameDiagnostics'
+import { useStreamDiagnostics } from './useStreamDiagnostics'
+import StreamDiagnostics from '../overlays/StreamDiagnostics.vue'
 import { usePosterSource } from 'src/features/library/artwork/usePosterSource'
 import { desktopGame, listenDesktopGame } from 'src/platform/desktop/game'
 import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
@@ -1117,7 +987,7 @@ import {
 import { useCoordinatorStreaming } from 'src/features/gaming/streaming/useCoordinatorStreaming'
 import { useGameSessionContext } from 'src/features/gaming/sessions/useGameSessionContext'
 import TwitchButton from 'src/features/gaming/broadcast/TwitchButton.vue'
-import { formatTime, getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
+import { getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
 import { useAuthStore } from 'src/shared/session/auth'
 import {
   localGameSession,
@@ -1132,7 +1002,6 @@ import { gameResolutions as resolutions } from 'src/shared/devices/gameCapabilit
 import {
   gameToolbarKeys,
   pacingModes,
-  gameHealth,
   hasTouchGameControls,
   twitchOptions,
   readPreferences,
@@ -1440,137 +1309,12 @@ async function desktopDiagnostic(command) {
     logger.warn('Desktop game diagnostics', error)
   }
 }
-const stats = computed(() => {
-  const state = props.desktopState
-  if (interrupted.value) return { ...stream.stats?.value, fps: 0, rtt: 0, mbps: 0 }
-  if (!state) return stream.stats?.value
-  const info = state.stats ?? {}
-  const [width, height] = info.resolution ?? [state.width, state.height]
-  return {
-    resolution: width + '×' + height,
-    frames: info.frames ?? 0,
-    fps: Math.round(info.render_fps ?? info.fps ?? 0),
-    rendered: info.rendered,
-    decodedFps: Math.round(info.fps ?? 0),
-    renderSkipped: info.render_skipped,
-    renderMs: info.render_ms,
-    frameP95: info.frame_p95,
-    gapMs: info.gap_ms,
-    inputMs: info.input_ms,
-    gameGain: info.game_gain,
-    inputProbe:
-      info.input_result ?? [null, 'still', 'ready', 'waiting', 'expired'][info.input_probe],
-    switching: info.switching,
-    phone: info.battery,
-    charging: info.charging,
-    chargeUah: info.battery_remaining,
-    estimatedMinutes: info.battery_minutes,
-    battery: info.controller_battery,
-    powerSave: info.power_save,
-    captureMs: info.capture_ms,
-    encodeMs: info.encode_ms,
-    decodeTime: info.decode_ms?.toFixed(1) ?? '—',
-    packetsLost: info.packets_lost ?? '—',
-    codec: info.video_codec === 'h265' ? 'HEVC' : info.video_codec?.toUpperCase() || saved.codec,
-    gccMbps: info.gcc_kbps ? info.gcc_kbps / 1000 : undefined,
-    targetFps: stream.stats?.value?.targetFps,
-    encoderScale: stream.stats?.value?.encoderScale,
-    fastMotion: info.fast_motion,
-    dmaBuf: info.dma_buf,
-    colorMode: info.color_mode,
-    loss: stream.stats?.value?.loss,
-    stalled: stream.stats?.value?.stalled,
-    reduced: stream.stats?.value?.reduced,
-    target: stream.stats?.value?.target,
-    mbps: info.mbps?.toFixed(1) ?? '—',
-    rtt: info.rtt_ms,
-    jitter: info.jitter_ms?.toFixed(1) ?? '—',
-  }
+const { stats, ping, health, charts, latencyStages, summary } = useStreamDiagnostics({
+  stream,
+  interrupted,
+  desktopState: () => props.desktopState,
+  fallbackCodec: saved.codec,
 })
-const ping = computed(() => pingLabel(stats.value?.rtt))
-const latencyStages = computed(() => {
-  const s = stats.value
-  const ms = (n) => (Number.isFinite(n) ? n.toFixed(1) : null)
-  return [
-    { label: 'playPage.gameCapture', value: !interrupted.value ? ms(s?.captureMs) : null },
-    { label: 'playPage.gameEncode', value: !interrupted.value ? ms(s?.encodeMs) : null },
-    { label: 'playPage.gameNetworkRtt', value: ping.value },
-    {
-      label: 'playPage.gameDecode',
-      value: !interrupted.value && s?.decodeTime > 0 ? s.decodeTime : null,
-    },
-  ]
-})
-const history = ref([])
-let firstFrame,
-  previousReport,
-  bytes = 0,
-  frames = 0,
-  seconds = 0
-watch(stats, (sample) => {
-  if (!streaming.value || interrupted.value || !sample || (!desktop && document.hidden)) {
-    previousReport = null
-    return
-  }
-  const now = performance.now()
-  if (firstFrame == null && (sample.frames || sample.fps)) firstFrame = now
-  if (firstFrame == null) return
-  const dt = previousReport == null ? 0 : (now - previousReport) / 1000
-  previousReport = now
-  if (dt > 0 && dt < 4) {
-    seconds += dt
-    frames += (Number(sample.fps) || 0) * dt
-    if (desktop) bytes += (Number(sample.mbps) || 0) * dt * 125000
-  }
-  if (!desktop) bytes = sample.receivedBytes ?? sample.videoBytes ?? bytes
-  if (history.value.length && now - history.value.at(-1).time < 800) return
-  history.value = [
-    ...history.value.filter((row) => now - row.time < 30000),
-    {
-      time: now,
-      fps: sample.fps,
-      rtt: sample.rtt,
-      loss: sample.loss,
-      mbps: sample.mbps,
-    },
-  ].slice(-30)
-})
-const charts = computed(() =>
-  [
-    ['fps', 'FPS', 60, '#6be3be'],
-    ['rtt', 'ms', 80, '#8dcfff'],
-    ['mbps', 'Mbit/s', 10, '#c1afff'],
-    ['loss', '%', 2, '#ffc980'],
-  ].map(([metric, unit, floor, color]) => {
-    const rows = history.value
-    const values = rows.map((row) => Number(row[metric]) || 0)
-    const max = Math.max(floor, ...values)
-    const points = values
-      .map((value, i) =>
-        [116 - ((rows.at(-1).time - rows[i].time) * 116) / 30000, 24 - (23 * value) / max].join(
-          ',',
-        ),
-      )
-      .join(' ')
-    return {
-      metric,
-      color,
-      points,
-      label: metric === 'mbps' ? 'Bitrate' : metric.toUpperCase(),
-      current: values.length
-        ? values.at(-1).toFixed(metric === 'loss' || metric === 'mbps' ? 1 : 0) + ' ' + unit
-        : '—',
-    }
-  }),
-)
-function summarize() {
-  if (firstFrame == null || !seconds) return
-  emit('summary', {
-    duration: formatTime(Math.floor((performance.now() - firstFrame) / 1000)),
-    fps: Math.round(stats.value?.averageFps ?? frames / seconds),
-    bytes: Math.round(bytes),
-  })
-}
 const controllerIcon = computed(() => {
   const name = controllerName?.value || ''
   if (/xbox|xinput/i.test(name)) return 'mdi-microsoft-xbox'
@@ -1590,7 +1334,6 @@ watch(
   },
   { immediate: true },
 )
-const health = computed(() => gameHealth(stats.value))
 const { warning, gpuPercent } = useGameWarnings({
   sessionId: () => props.sessionId,
   stats, streaming, interrupted, showDebug, warningsEnabled, controllerConnected, effective, desktop,
@@ -1922,7 +1665,8 @@ onBeforeUnmount(() => {
   for (const name of ['focus', 'blur', 'resize']) window.removeEventListener(name, syncWindow)
   document.removeEventListener('visibilitychange', syncWindow)
   flushQuality()
-  summarize()
+  const report = summary()
+  if (report) emit('summary', report)
   disposed = true
   flush()
   unlisten?.()
@@ -2088,63 +1832,6 @@ function onMatchResolution() {
   user-select: none;
   outline: none;
 }
-.stream-charts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
-  margin: 6px 0;
-  svg {
-    display: block;
-    width: 100%;
-    height: 24px;
-  }
-}
-.debug-overlay {
-  max-width: min(94vw, 430px);
-  max-height: calc(100dvh - 60px);
-  overflow: auto;
-  position: absolute;
-  top: 48px;
-  right: 12px;
-  background: var(--game-panel);
-  color: #ddf5ff;
-  font-family: 'Courier New', monospace;
-  font-size: 12px;
-  padding: 10px 14px;
-  border-radius: 6px;
-  border: 1px solid rgba(0, 255, 0, 0.3);
-  z-index: 20;
-  pointer-events: auto;
-  line-height: 1.4;
-
-  .pipeline-times {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px 16px;
-    margin: 8px 0;
-    padding: 7px 0;
-    border-block: 1px solid #ffffff24;
-    div {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 4px;
-    }
-    strong {
-      color: #8dcfff;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-  }
-
-  .debug-title {
-    font-weight: bold;
-    color: #0ff;
-    margin-bottom: 4px;
-    font-size: 13px;
-  }
-}
-
 .launcher-logo {
   font-size: 24px;
   flex: none;
