@@ -184,7 +184,7 @@ async def _safe_release_slot(user_id: str, token: str) -> None:
 async def signal_target(request: Request):
     """Internal nginx auth subrequest. Route only signed, session-bound tickets."""
     path = request.headers.get("x-streamarr-signal-path", "").split("?", 1)[0]
-    match = re.fullmatch(r"/api/coordinator-ws/([0-9a-f]{16})(/preview)?", path)
+    match = re.fullmatch(r"/api/coordinator-ws/([0-9a-f]{16})(/preview|/pad)?", path)
     bearer = request.headers.get("authorization", "")
     ticket = (
         bearer[7:]
@@ -215,11 +215,17 @@ async def signal_target(request: Request):
             audience=COORDINATOR_JWT_AUDIENCE,
             options={"require_exp": True, "require_aud": True, "require_sub": True},
         )
-        expected = f"preview:{sid}" if match[2] else sid
+        expected = f"{match[2][1:]}:{sid}" if match[2] else sid
         scope = str(claims.get("scope", ""))
         if claims.get("sid") != expected or "coordinator:ws" not in scope.split():
             raise HTTPException(403)
-        if "coordinator:guest" in scope.split():
+        if match[2] == "/pad" or {"coordinator:pad", "coordinator:ask"}.intersection(
+            scope.split()
+        ):
+            if match[2] != "/pad" or scope not in (couch.PAD_SCOPE, couch.ASK_SCOPE):
+                raise HTTPException(403)
+            UUID(str(claims["sub"]))
+        elif "coordinator:guest" in scope.split():
             # The runner consumes the opaque seat ticket once. The ticket
             # never authorizes a preview, a takeover, or any other session.
             if match[2] or scope != party_games.GUEST_SCOPE:
@@ -468,7 +474,8 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
             controllers=body.controllers,
-            fresh=bool(body.couch or body.party_id),
+            fresh=bool(body.couch or body.party_id or body.controllers > 1),
+            couch=bool(body.couch or (body.controllers > 1 and not body.party_id)),
             packet_size=body.packet_size,
             audio_channels=body.audio_channels,
             user_id=str(current_user.guid),
@@ -564,9 +571,26 @@ async def approve_screen(
     return {"status": "approved"}
 
 
+@router.post("/couch/controller")
+async def couch_controller(
+    body: couch.Controller,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await couch.controller(db, body, current_user, permissions)
+
+
 @router.post("/couch/display")
 async def shared_screen(
-    body: couch.Display, request: Request, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    body: couch.Display,
+    request: Request,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return await couch.display(

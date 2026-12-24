@@ -249,6 +249,7 @@ def fingerprint(rows: list[dict], policy: InactivitySettings) -> str:
             (
                 row["session_id"],
                 row["devices"],
+                row.get("parked", row["devices"] == 0),
                 policy.enabled and row.get("input_idle_seconds", -1) >= threshold,
             )
             for row in rows

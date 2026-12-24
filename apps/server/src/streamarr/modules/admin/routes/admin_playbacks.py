@@ -37,7 +37,10 @@ logger = logging.getLogger(__name__)
 
 @router.get("/active")
 async def active_playbacks(
-    db: DatabaseSession, admin: CurrentSuperuser, response: Response
+    db: DatabaseSession,
+    admin: CurrentSuperuser,
+    response: Response,
+    include_parked: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     # The DB session must not be used by concurrent coroutines.
@@ -66,40 +69,49 @@ async def active_playbacks(
     rows = media_playbacks(players, encoders)
     add_companions(rows, games)
     await media_details(db, rows)
+    parked_count = 0
     for game in games:
-        if (game.get("devices") or 0) > 0:
-            ticket = await preview_ticket(game["user_id"], game["session_id"])
-            rows.append(
-                {
-                    **{k: v for k, v in game.items() if k != "companion"},
-                    "kind": "game",
-                    "preview_ticket": ticket,
-                    "user_guid": game["user_id"],
-                    "content_title": game.get("title"),
-                }
-            )
-    rows.sort(key=lambda row: row.get("duration_seconds") or 0, reverse=True)
+        devices = game.get("devices")
+        if not isinstance(devices, int) or devices < 0:
+            continue
+        parked = devices == 0
+        if parked:
+            parked_count += 1
+            if not include_parked:
+                continue
+        rows.append(
+            {
+                **{k: v for k, v in game.items() if k != "companion"},
+                "kind": "game",
+                "parked": parked,
+                "preview_ticket": None
+                if parked
+                else await preview_ticket(game["user_id"], game["session_id"]),
+                "user_guid": game["user_id"],
+                "content_title": game.get("title"),
+            }
+        )
+    rows.sort(
+        key=lambda row: (bool(row.get("parked")), -(row.get("duration_seconds") or 0))
+    )
     await label_playback_hosts(rows)
     return {
         "sessions": rows,
-        "active_count": len(rows),
+        "active_count": sum(not row.get("parked") for row in rows),
+        "parked_count": parked_count,
         "unavailable": unavailable,
     }
 
 
-async def _live_game(session_id, db, admin):
+async def _game(session_id, db, admin, *, parked=False):
     games = await session_control.admin_game_sessions(db, admin)
-    game = next(
-        (
-            g
-            for g in games
-            if g["session_id"] == session_id and (g.get("devices") or 0) > 0
-        ),
-        None,
-    )
-    if not game:
-        raise HTTPException(409, "Game is no longer streaming")
-    return game
+    for game in games:
+        devices = game.get("devices")
+        if game["session_id"] != session_id or not isinstance(devices, int):
+            continue
+        if devices >= 0 and (devices == 0) == parked:
+            return game
+    raise HTTPException(409, "Game connection state changed")
 
 
 class GameMessage(BaseModel):
@@ -114,7 +126,7 @@ async def message_game(
 
     if not body.text.strip():
         raise HTTPException(422, "Message required")
-    game = await _live_game(session_id, db, admin)
+    game = await _game(session_id, db, admin)
     await get_websocket_manager().broadcast_to_resource(
         "user",
         game["user_id"],
@@ -131,23 +143,27 @@ async def stop_playback(
     session_id: str,
     db: DatabaseSession,
     admin: CurrentSuperuser,
+    parked: bool = False,
 ):
-    """Revalidate the selected playback; never target a replacement title or a parked game."""
+    """Require an explicit parked selection and reject a changed connection state."""
+    if parked and kind != "game":
+        raise HTTPException(422, "Only games can be parked")
     if kind == "pip":
         sid, _, playback_id = session_id.rpartition(":")
-        game = await _live_game(sid, db, admin)
+        game = await _game(sid, db, admin)
         media = game.get("companion") or {}
         if not playback_id or media.get("playback_id") != playback_id:
             raise HTTPException(409, "Companion playback changed")
         await request_companion_stop(sid, playback_id, media["guid"])
     elif kind == "game":
-        game = await _live_game(session_id, db, admin)
+        game = await _game(session_id, db, admin, parked=parked)
         await session_control.stop_game(
             session_id,
             db,
             admin,
             end=True,
             admin_owner=UUID(game["user_id"]),
+            expected_parked=parked,
         )
     else:
         service = get_transcoding_session_service()
@@ -249,7 +265,7 @@ async def companion_scene(
     session_id: str, db: DatabaseSession, admin: CurrentSuperuser
 ):
     sid, _, playback_id = session_id.rpartition(":")
-    game = await _live_game(sid, db, admin)
+    game = await _game(sid, db, admin)
     media = game.get("companion") or {}
     if media.get("kind") not in {"movie", "episode"} or playback_id != (
         media.get("playback_id") or media.get("guid")

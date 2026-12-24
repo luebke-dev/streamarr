@@ -1,8 +1,10 @@
 """Authenticated two-device Couch Play against isolated Redis and real permissions."""
 
+import json
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from jose import jwt
@@ -77,7 +79,7 @@ async def test_guest_profiles_are_distinct_and_not_combinable_with_party_or_laun
             await client.post(url, headers=admin_headers, json={"couch": kind})
         ).status_code == 200
     calls = [x.kwargs for x in api.launch_session.await_args_list]
-    assert all(x["fresh"] and x["controllers"] == 1 for x in calls)
+    assert all(x["fresh"] and x["couch"] and x["controllers"] == 1 for x in calls)
     assert not calls[0]["app_id"].startswith("guest:")
     assert calls[1]["app_id"].startswith("guest:")
     assert len({x["app_id"] for x in calls}) == 3
@@ -240,3 +242,208 @@ async def test_only_one_device_can_reserve(
     with pytest.raises(HTTPException) as exc:
         await couch.reserve(db_session, couch.Pairing(**offered), test_superuser, perms)
     assert exc.value.status_code == 404
+
+
+async def test_local_pads_are_explicit_and_never_terminate_a_personal_game(
+    client, admin_headers, game_media
+):
+    for count in (1, 2, 4):
+        result = await client.post(
+            f"/api/coordinator/launch/{game_media.guid}",
+            headers=admin_headers,
+            json={"controllers": count},
+        )
+        assert result.status_code == 200
+        args = api.launch_session.await_args.kwargs
+        assert args["couch"] is (count > 1)
+        assert args["fresh"] is (count > 1)
+
+
+async def test_only_host_can_assign_a_phone_and_no_ticket_has_playback_rights(
+    client, admin_headers, user_headers, runner, monkeypatch
+):
+    route = PREFIX + "controller"
+    invitation = {"action": "open", "session_id": SID}
+    lobby = str(uuid4())
+    token_id = str(uuid4())
+    request_id = str(uuid4())
+    approve = {
+        "action": "approve",
+        "session_id": SID,
+        "source_id": SID,
+        "lobby_id": lobby,
+        "request_id": request_id,
+        "seat": 3,
+        "player": 3,
+    }
+    commands = []
+
+    def command(request):
+        token = jwt.decode(
+            request.headers["Authorization"].removeprefix("Bearer "),
+            KEY,
+            algorithms=["HS256"],
+            audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+        )
+        assert token["scope"] == f"coordinator:controller:{SID}"
+        assert token["sub"] == runner["user_id"]
+        assert request.url.path == f"/api/controller/{SID}"
+        body = json.loads(request.content)
+        commands.append(body)
+        if body["action"] == "open":
+            return httpx.Response(200, json={"lobby_id": lobby, "expires_in": 300})
+        if body["action"] == "invite":
+            return httpx.Response(200, json={"ticket_id": token_id, "expires_in": 20})
+        assert body["action"] == "answer"
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(api, "get_session_record", coordinator.get_session_record)
+    monkeypatch.setattr(
+        api.runners, "proxy_origin", AsyncMock(return_value="http://runner.test")
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(command)) as host:
+        monkeypatch.setattr(
+            coordinator, "get_pinned_async_client", AsyncMock(return_value=host)
+        )
+        for payload in [invitation, approve]:
+            assert (await client.post(route, json=payload)).status_code in (401, 403)
+            assert (
+                await client.post(route, headers=user_headers, json=payload)
+            ).status_code == 404
+        for changes in (
+            {"player": 0},
+            {"seat": 5},
+            {"session_id": "other"},
+            {"action": "invite"},
+            {"source_id": None},
+            {"lobby_id": None},
+            {"request_id": None},
+            {"player": True},
+            {"ticket_id": str(uuid4())},
+            {"display": {"room": str(uuid4()), "code": "ABCDEFGH"}},
+        ):
+            assert (
+                await client.post(
+                    route, headers=admin_headers, json={**approve, **changes}
+                )
+            ).status_code == 422
+        assert commands == []
+        response = await client.post(route, headers=admin_headers, json=invitation)
+        assert response.status_code == 200 and commands == [{"action": "open"}]
+        assert response.headers["cache-control"] == "private, no-store"
+        data = response.json()
+        assert data["session_id"] == SID and data["expires_in"] == 300
+        assert data["lobby_id"] == lobby
+        denied = await client.post(
+            route,
+            headers=admin_headers,
+            json={
+                "action": "deny",
+                "session_id": SID,
+                "lobby_id": lobby,
+                "request_id": str(uuid4()),
+            },
+        )
+        assert denied.json() == {} and commands[-1]["approval"] is None
+        accepted = await client.post(route, headers=admin_headers, json=approve)
+        assert accepted.json() == {} and len(commands) == 4
+        assert commands[2] == {"action": "invite", "player": 3}
+        answer = commands[-1]
+        assert answer["request_id"] == request_id and answer["lobby_id"] == lobby
+        assert (
+            answer["approval"]["seat"] == 3 and answer["approval"]["session_id"] == SID
+        )
+    for token, scope, nonce, limit in [
+        (data["ticket"], couch.ASK_SCOPE, lobby, 300),
+        (answer["approval"]["ticket"], couch.PAD_SCOPE, token_id, 60),
+    ]:
+        claims = jwt.decode(
+            token,
+            KEY,
+            algorithms=["HS256"],
+            audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+        )
+        assert claims["sid"] == "pad:" + SID and claims["scope"] == scope
+        assert claims["sub"] == nonce and runner["user_id"] not in str(claims)
+        assert claims["exp"] - claims["iat"] == limit
+        for path, expected in [
+            (SID + "/pad", 204),
+            (SID, 403),
+            (SID + "/preview", 403),
+            ("f" * 16 + "/pad", 403),
+        ]:
+            check = await client.get(
+                "/api/coordinator/signal-target",
+                headers={
+                    "X-Streamarr-Signal-Path": f"/api/coordinator-ws/{path}",
+                    "Sec-WebSocket-Protocol": "coordinator, " + token,
+                },
+            )
+            assert check.status_code == expected
+
+
+async def test_abandoned_request_releases_its_own_reservation_only(
+    client, admin_headers, runner, monkeypatch
+):
+    ticket_id = str(uuid4())
+    command = AsyncMock(side_effect=[{"ticket_id": ticket_id}, HTTPException(404), {}])
+    monkeypatch.setattr(coordinator, "session_command", command)
+    response = await client.post(
+        PREFIX + "controller",
+        headers=admin_headers,
+        json={
+            "action": "approve",
+            "player": 1,
+            "seat": 3,
+            "session_id": SID,
+            "source_id": "e" * 16,
+            "request_id": str(uuid4()),
+            "lobby_id": str(uuid4()),
+        },
+    )
+    assert response.status_code == 404
+    assert command.await_args_list[1].args[1] == "e" * 16
+    command.assert_awaited_with(
+        runner["user_id"],
+        SID,
+        "controller",
+        {"action": "cancel", "ticket_id": ticket_id},
+    )
+
+
+async def test_paired_screen_requires_approval_and_rechecks_ownership(
+    client, admin_headers, user_headers, offered, runner, monkeypatch
+):
+    command = AsyncMock(
+        return_value={
+            "controllers": 1,
+            "connected": [],
+            "pending": [{"name": "Private"}],
+            "lobby_id": str(uuid4()),
+        }
+    )
+    monkeypatch.setattr(coordinator, "session_command", command)
+
+    async def status(headers=user_headers, **extra):
+        return await client.post(
+            PREFIX + "controller",
+            headers=headers,
+            json={"display": offered, "action": "status", **extra},
+        )
+
+    assert (await status()).status_code == 404
+    assert (
+        await client.post(PREFIX + "approve", headers=admin_headers, json=offered)
+    ).status_code == 200
+    assert (await status(admin_headers)).status_code == 404
+    assert (await status(session_id=SID)).status_code == 422
+    assert (await status(action="open")).status_code == 422
+    assert (await status(action="disconnect", player=2)).status_code == 422
+    command.assert_not_awaited()
+    assert (await status()).json() == {"controllers": 1, "connected": []}
+    command.assert_awaited_once_with(
+        runner["user_id"], SID, "controller", {"action": "status"}
+    )
+    runner["user_id"] = str(uuid4())
+    assert (await status()).status_code == 404
+    command.assert_awaited_once()

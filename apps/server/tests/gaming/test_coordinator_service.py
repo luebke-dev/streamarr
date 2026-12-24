@@ -249,7 +249,8 @@ class TestBrowserWebSocketUrl:
 
 class TestStopSession:
     @pytest.mark.asyncio
-    async def test_stop_session_success(self):
+    @pytest.mark.parametrize("parked", [True, False, None])
+    async def test_stop_session_success(self, parked):
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.json.return_value = {"status": "stopped"}
@@ -261,7 +262,12 @@ class TestStopSession:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch("streamarr.modules.gaming.services.coordinator.httpx.AsyncClient", return_value=mock_client):
-            result = await stop_session("sess_1", user_id="user-1")
+            result = await stop_session("sess_1", user_id="user-1", expected_parked=parked)
+
+        expected = {"session_id": "sess_1"}
+        if parked is not None:
+            expected["expected_parked"] = parked
+        assert mock_client.post.await_args.kwargs["json"] == expected
 
         assert result["status"] == "stopped"
 
@@ -329,7 +335,7 @@ async def test_live_games_extend_their_slot_without_resetting_start_time(
     cache = redis.asyncio.from_url(os.environ["REDIS_URL"], decode_responses=True)
     monkeypatch.setattr(coordinator, "get_redis", AsyncMock(return_value=cache))
     response = httpx.Response(200, request=httpx.Request("GET", "http://runner/api/sessions"), json={
-        "sessions": [{"session_id": "game", "media_id": "app", "title": "Game", "devices": []}]
+        "sessions": [{"session_id": "game", "media_id": "app", "title": "Game", "devices": 0, "parked": False}]
     })
     try:
         started = await coordinator.record_session(user_id="me", session_id="game", media_id="app")
@@ -338,7 +344,8 @@ async def test_live_games_extend_their_slot_without_resetting_start_time(
         await cache.zadd(key, {"game": initial, "gone": initial, "reserve:loading": started - 61})
         await cache.expire(coordinator._session_key("game"), 10)
         with patch.object(httpx.AsyncClient, "get", return_value=response):
-            await coordinator.owned_sessions("me")
+            sessions, _ = await coordinator.owned_sessions("me")
+        assert sessions[0]["devices"] == 0 and not sessions[0]["parked"]
         assert await cache.zscore(key, "game") >= started
         assert await cache.zscore(key, "gone") is None
         assert await cache.zscore(key, "reserve:loading") is not None

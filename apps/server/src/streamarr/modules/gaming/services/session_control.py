@@ -2,6 +2,7 @@ import logging
 import time
 from uuid import UUID
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -114,7 +115,13 @@ async def checkpoint_game(
 
 
 async def stop_game(
-    session_id: str, db, current_user, *, end: bool, admin_owner: UUID | None = None
+    session_id: str,
+    db,
+    current_user,
+    *,
+    end: bool,
+    admin_owner: UUID | None = None,
+    expected_parked: bool | None = None,
 ):
     await check_session_access(
         session_id, current_user, end=end, admin_owner=admin_owner
@@ -124,9 +131,12 @@ async def stop_game(
             session_id,
             user_id=str(current_user.guid),
             admin=current_user.is_superuser and (not end or admin_owner is not None),
-            **({"end": True} if end else {}),
+            end=end,
+            expected_parked=expected_parked,
         )
     except Exception as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 409:
+            raise HTTPException(409, "Game connection state changed") from exc
         logger.warning("Coordinator stop failed: %s", exc)
         raise HTTPException(
             status_code=502, detail="Failed to stop streaming session"

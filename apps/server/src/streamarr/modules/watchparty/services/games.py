@@ -7,11 +7,9 @@ explicitly shared game to one party. Never delegate a host credential.
 import logging
 from uuid import UUID
 
-import httpx
 from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 
-from streamarr.infrastructure.http.http import get_pinned_async_client, host_key
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
@@ -52,40 +50,17 @@ async def host_room(db, room_id, owner, *, lock=False):
 
 
 async def command(owner, session_id, room, action, member=None, *, target=None):
-    """This internal route accepts only an owner token scoped to one session."""
-    try:
-        endpoint = await coordinator.session_endpoint(str(owner), session_id, "party")
-        if not endpoint:
-            raise HTTPException(404, "Session not found")
-        url, headers = endpoint
-        client = await get_pinned_async_client(host_key(url), runner=True)
-        response = await client.post(
-            url,
-            headers=headers,
-            json={
-                "room": str(room),
-                "action": action,
-                **({"member": str(member)} if member else {}),
-                **({"target": str(target)} if target else {}),
-            },
-            timeout=2.5,
-            follow_redirects=False,
-        )
-        if response.status_code == 409:
-            raise HTTPException(409, "No free player slot")
-        if response.status_code == 404:
-            raise HTTPException(404, "Session not found")
-        response.raise_for_status()
-        return response.json()
-    except (
-        httpx.HTTPError,
-        TimeoutError,
-        ValueError,
-        OSError,
-        runners.Unavailable,
-    ) as exc:
-        logger.warning("Party game host unavailable (%s)", type(exc).__name__)
-        raise HTTPException(503, "Game host unavailable") from None
+    return await coordinator.session_command(
+        str(owner),
+        session_id,
+        "party",
+        {
+            "room": str(room),
+            "action": action,
+            **({"member": str(member)} if member else {}),
+            **({"target": str(target)} if target else {}),
+        },
+    )
 
 
 async def publish(db, room_id, owner, game, session_id) -> bool:

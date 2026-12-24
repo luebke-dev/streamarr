@@ -6,11 +6,12 @@ owner token is exchanged, even when both devices use the same local network.
 """
 
 import hashlib
+from contextlib import suppress
 from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.computing.services import runners
@@ -42,6 +43,45 @@ class Pairing(Lookup):
 
 class Display(Pairing):
     action: Literal["poll", "ticket", "heartbeat", "close"]
+
+
+PAD_SCOPE = "coordinator:ws coordinator:pad"
+ASK_SCOPE = "coordinator:ws coordinator:ask"
+_SESSION = r"^[a-f0-9]{16}$"
+
+
+class Controller(BaseModel):
+    """The host operates one lobby, even for games on separate runners."""
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["open", "close", "status", "approve", "deny", "disconnect"]
+    session_id: str | None = Field(default=None, pattern=_SESSION)
+    display: Pairing | None = None
+    player: int | None = Field(default=None, ge=1, le=4, strict=True)
+    source_id: str | None = Field(default=None, pattern=_SESSION)
+    lobby_id: UUID | None = None
+    request_id: UUID | None = None
+    seat: int | None = Field(default=None, ge=1, le=4, strict=True)
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if bool(self.session_id) == bool(self.display):
+            raise ValueError("Select exactly one display")
+        if (self.action in ("approve", "disconnect")) != bool(self.player):
+            raise ValueError("Select a controller slot")
+        if self.display and (
+            self.player not in (1, None) or self.action in ("open", "close", "deny")
+        ):
+            raise ValueError("Only the host can manage the lobby")
+        for field, required in (
+            (self.request_id, self.action in ("approve", "deny")),
+            (self.lobby_id, self.action in ("approve", "deny", "close")),
+            (self.source_id, self.action == "approve"),
+            (self.seat, self.action == "approve"),
+        ):
+            if required != bool(field):
+                raise ValueError("Invalid couch lobby command")
+        return self
 
 
 class _Grant(ScreenRequest):
@@ -170,6 +210,129 @@ async def close(data: Display, grant: _Grant):
         await games.revoke(grant.room, grant.owner, grant.session)
 
 
+async def _verified_display(db, grant: _Grant, user, permissions):
+    if grant.screen != user.guid or not grant.owner or not grant.session:
+        raise _missing()
+    await _game(db, grant.media_id, user, permissions)
+    await _participant(db, grant.media_id, grant.owner)
+    record = await coordinator.get_session_record(grant.session)
+    if (
+        not record
+        or record.get("user_id") != str(grant.owner)
+        or record.get("media_id") != str(grant.media_id)
+    ):
+        raise _missing()
+    return record
+
+
+async def _owned_game(db, sid, user, permissions):
+    record = await coordinator.get_session_record(sid)
+    if (
+        not record
+        or record.get("user_id") != str(user.guid)
+        or not record.get("media_id")
+    ):
+        raise _missing()
+    await _game(db, UUID(record["media_id"]), user, permissions)
+    return record
+
+
+async def _answer(host, sid, data, approval=None):
+    # The source Coordinator owns the waiting socket. The host can choose
+    # a different game host for each player, including a paired display.
+    await coordinator.session_command(
+        str(host.guid),
+        sid,
+        "controller",
+        {
+            "action": "answer",
+            "lobby_id": str(data.lobby_id),
+            "request_id": str(data.request_id),
+            "approval": approval,
+        },
+    )
+    return {}
+
+
+async def _phone_ticket(record, sid, nonce, scope, minutes):
+    try:
+        node = await coordinator.session_host(sid, record)
+        if not node.secret:
+            raise _missing()
+        return node.token(
+            str(UUID(nonce)), scope, session_id=f"pad:{sid}", minutes=minutes
+        )
+    except (TypeError, KeyError, ValueError, runners.Unavailable):
+        raise HTTPException(503, "Controller pairing unavailable") from None
+
+
+async def _approve_phone(db, user, permissions, data, record, sid):
+    if data.source_id != sid or data.display:
+        await _owned_game(db, data.source_id, user, permissions)
+    owner = record["user_id"]
+    result = await coordinator.session_command(
+        owner, sid, "controller", {"action": "invite", "player": data.player}
+    )
+    # Only the waiting phone gets the pad ticket. The physical controller
+    # index is stored on the destination runner, never chosen by the guest.
+    nonce = result["ticket_id"]
+    try:
+        ticket = await _phone_ticket(record, sid, nonce, PAD_SCOPE, 1)
+        return await _answer(
+            user,
+            data.source_id,
+            data,
+            {"ticket": ticket, "session_id": sid, "seat": data.seat},
+        )
+    except HTTPException:
+        # A disconnected phone or a second answer must not occupy a seat.
+        with suppress(HTTPException):
+            await coordinator.session_command(
+                owner, sid, "controller", {"action": "cancel", "ticket_id": nonce}
+            )
+        raise
+
+
+async def controller(db, data: Controller, user, permissions):
+    """The QR only allows asking. Only a signed-in host can approve."""
+    if data.display:
+        grant = await _read(data.display)
+        record = await _verified_display(db, grant, user, permissions)
+        sid = grant.session
+    else:
+        sid = data.session_id
+        record = await _owned_game(db, sid, user, permissions)
+    if not sid:
+        raise _missing()
+    if data.action == "approve":
+        return await _approve_phone(db, user, permissions, data, record, sid)
+    if data.action == "deny":
+        return await _answer(user, sid, data)
+
+    result = await coordinator.session_command(
+        record["user_id"],
+        sid,
+        "controller",
+        data.model_dump(
+            mode="json", exclude_none=True, exclude={"session_id", "display"}
+        ),
+    )
+    if data.action == "open":
+        nonce = result["lobby_id"]
+        return {
+            "session_id": sid,
+            "ticket": await _phone_ticket(record, sid, nonce, ASK_SCOPE, 5),
+            "lobby_id": nonce,
+            "expires_in": result["expires_in"],
+        }
+    if data.action == "close":
+        return {}
+    fields = {"controllers", "connected", "reserved"}
+    if not data.display:
+        fields.update(("pending", "lobby_id"))
+    return {k: v for k, v in result.items() if k in fields}
+
+
 async def display(db, data: Display, user, permissions, *, via_link: bool):
     grant = await _read(data)
     if grant.screen != user.guid:
@@ -182,15 +345,7 @@ async def display(db, data: Display, user, permissions, *, via_link: bool):
 
     sid, owner = grant.session, grant.owner
     try:
-        await _game(db, grant.media_id, user, permissions)
-        await _participant(db, grant.media_id, owner)
-        record = await coordinator.get_session_record(sid)
-        if (
-            not record
-            or record.get("user_id") != str(owner)
-            or record.get("media_id") != str(grant.media_id)
-        ):
-            raise _missing()
+        record = await _verified_display(db, grant, user, permissions)
     except HTTPException:
         await close(data, grant)
         raise

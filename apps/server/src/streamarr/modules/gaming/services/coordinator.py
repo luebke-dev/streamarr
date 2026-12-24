@@ -12,6 +12,7 @@ from typing import Literal, cast
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
+from fastapi import HTTPException
 from jose import jwt
 
 from streamarr.infrastructure.cache.redis_client import get_redis
@@ -113,7 +114,7 @@ async def session_host(session_id: str, record: dict | None = None) -> runners.H
 
 
 async def session_endpoint(
-    owner: str, session_id: str, action: Literal["snapshot", "input", "keyboard-mouse", "party"]
+    owner: str, session_id: str, action: Literal["snapshot", "input", "keyboard-mouse", "party", "controller"]
 ) -> tuple[str, dict[str, str]] | None:
     """Address exactly one action on the host that owns this game."""
     if not re.fullmatch(r"[a-f0-9]{16}", session_id):
@@ -121,6 +122,45 @@ async def session_endpoint(
     node = await session_host(session_id)
     token = node.token(owner, f"coordinator:{action}:{session_id}", minutes=1)
     return f"{node.url}/api/{action}/{session_id}", {"Authorization": f"Bearer {token}"}
+
+
+async def session_command(
+    owner: str, session_id: str, action: Literal["party","controller"], body: dict
+) -> dict:
+    """This internal route accepts only an owner token scoped to one session."""
+    try:
+        endpoint = await session_endpoint(str(owner), session_id, action)
+        if not endpoint:
+            raise HTTPException(404, "Session not found")
+        url, headers = endpoint
+        client = await get_pinned_async_client(host_key(url), runner=True)
+        response = await client.post(
+            url,
+            headers=headers,
+            json=body,
+            timeout=2.5,
+            follow_redirects=False,
+        )
+        if response.status_code == 409:
+            raise HTTPException(409, "No free player slot")
+        if response.status_code == 404:
+            raise HTTPException(404, "Session not found")
+        if response.status_code == 400:
+            raise HTTPException(400, "Invalid controller")
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("Invalid game host response")
+        return result
+    except (
+        httpx.HTTPError,
+        TimeoutError,
+        ValueError,
+        OSError,
+        runners.Unavailable,
+    ) as exc:
+        logger.warning("Game host unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Game host unavailable") from None
 
 
 _SNAPSHOT_LIMIT = 12 * 1024 * 1024
@@ -179,6 +219,7 @@ async def launch_session(
     bitrate_kbps: int = 10000,
     controllers: int = 1,
     fresh: bool = False,
+    couch: bool = False,
     packet_size: int = 1200,
     audio_channels: int = 2,
     user_id: str | None = None,
@@ -330,7 +371,7 @@ async def launch_session(
                 # override, never from the end user), which the Coordinator S-C1
                 # gate requires for any `docker_image`.
                 headers={
-                    **(node.headers(user_id, "coordinator:image") if node.secret else {}),
+                    **(node.headers(user_id, "coordinator:image coordinator:couch" if couch else "coordinator:image") if node.secret else {}),
                     **({"X-Streamarr-Media-Id": media_id} if media_id else {}),
                 },
             ),
@@ -629,6 +670,9 @@ async def owned_sessions(
                 "media_id": record["media_id"],
                 "title": row["title"],
                 "devices": row["devices"],
+                # A party guest does not consume one of the owner's device slots.
+                "parked": row.get("parked", row["devices"] == 0),
+                **({"local_pads": row["local_pads"]} if row.get("local_pads") in (2, 3, 4) else {}),
                 "context": context,
                 "input_idle_seconds": row.get("input_idle_seconds", -1),
                 **(
@@ -693,16 +737,20 @@ async def stop_session(
     user_id: str,
     admin: bool = False,
     end: bool = False,
+    expected_parked: bool | None = None,
     node: runners.Host | None = None,
 ) -> dict:
     """Stop an active Coordinator streaming session."""
+    body: dict[str, str | bool] = {"session_id": session_id}
+    if expected_parked is not None:
+        body["expected_parked"] = expected_parked
     logger.info("Stopping Coordinator session session_id=%s", session_id)
     node = node or await session_host(session_id)
     async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
         resp = await request_with_resilience(
             lambda: client.post(
                 f"{node.url}/api/stop",
-                json={"session_id": session_id},
+                json=body,
                 headers=node.headers(
                     user_id,
                     scope="coordinator:admin coordinator:end"

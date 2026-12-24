@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 
 from streamarr.modules.admin.routes import admin_playbacks as api
@@ -136,6 +137,38 @@ async def test_unified_active_only(
     assert send.await_args.args[1].command == "stop"
 
 
+async def test_parked_games_are_separate_from_active_counts(
+    client, admin_headers, user_headers, live, monkeypatch
+):
+    ticket = AsyncMock(return_value="ticket")
+    monkeypatch.setattr(api, "preview_ticket", ticket)
+    live.games.extend(
+        [
+            {
+                "session_id": "away",
+                "devices": 0,
+                "title": "Game",
+                "user_id": live.owner,
+                "duration_seconds": 1000,
+            },
+            {"session_id": "here", "devices": 1, "user_id": live.owner},
+        ]
+    )
+    url = URL + "?include_parked=true"
+    assert (await client.get(url, headers=user_headers)).status_code == 403
+    result = (await client.get(url, headers=admin_headers)).json()
+    assert result["active_count"] == result["parked_count"] == 1
+    playing, parked = result["sessions"]
+    assert playing["parked"] is False
+    assert parked["parked"] is True and parked["content_title"] == "Game"
+    assert parked["preview_ticket"] is None
+    ticket.assert_awaited_once_with(live.owner, "here")
+    message = await client.post(
+        URL + "/game/away/message", json={"text": "test"}, headers=admin_headers
+    )
+    assert message.status_code == 409
+
+
 async def test_paused_encoder_and_partial_outage(
     client, admin_headers, live, db_session, monkeypatch
 ):
@@ -198,12 +231,29 @@ async def test_shared_game_admin_stop(client, admin_headers, live, monkeypatch):
         await client.delete(URL + "/game/game1", headers=admin_headers)
     ).status_code == 200
     assert stop.await_args.kwargs["admin"] and stop.await_args.kwargs["end"]
+    assert stop.await_args.kwargs["expected_parked"] is False
     notify.assert_awaited_once_with(live.owner)
     live.games[0]["devices"] = 0
     assert (
         await client.delete(URL + "/game/game1", headers=admin_headers)
     ).status_code == 409
     stop.assert_awaited_once()
+    url = URL + "/game/game1?parked=true"
+    assert (await client.delete(url, headers=admin_headers)).status_code == 200
+    assert stop.await_args.kwargs["expected_parked"] is True
+    # A rejoin before the API recheck or in the gap before Coordinator
+    # acquires the session lock must not delete the running game's record.
+    stop.reset_mock()
+    notify.reset_mock()
+    live.games[0]["devices"] = 1
+    assert (await client.delete(url, headers=admin_headers)).status_code == 409
+    stop.assert_not_awaited()
+    live.games[0]["devices"] = 0
+    stop.side_effect = httpx.HTTPStatusError(
+        "changed", request=httpx.Request("POST", "/stop"), response=httpx.Response(409)
+    )
+    assert (await client.delete(url, headers=admin_headers)).status_code == 409
+    notify.assert_not_awaited()
 
 
 async def test_controls_and_preview(

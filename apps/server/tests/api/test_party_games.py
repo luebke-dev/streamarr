@@ -95,7 +95,7 @@ async def host(test_superuser, game_media, monkeypatch):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(command)) as runner:
         monkeypatch.setattr(
-            games, "get_pinned_async_client", AsyncMock(return_value=runner)
+            coordinator, "get_pinned_async_client", AsyncMock(return_value=runner)
         )
         yield commands
 
@@ -455,6 +455,7 @@ async def test_single_player_any_viewer_can_take_over_and_pass_back(
     assert started.json()["party_shared"]
     assert api.launch_session.await_args.kwargs["controllers"] == 1
     assert api.launch_session.await_args.kwargs["fresh"]
+    assert not api.launch_session.await_args.kwargs["couch"]
     assert (
         await client.patch(path, headers=admin_headers, json={"game_mode": "multi"})
     ).status_code == 400
