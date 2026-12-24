@@ -112,8 +112,8 @@ export async function getMyDevices(params = {}) {
   return response.data
 }
 
-export async function discoverCastTargets(params = {}) {
-  const response = await api.get('/api/cast/discover', { params })
+export async function discoverCastTargets(params = {}, signal) {
+  const response = await api.get('/api/cast/discover', { params, signal, timeout: 8000 })
   return response.data
 }
 

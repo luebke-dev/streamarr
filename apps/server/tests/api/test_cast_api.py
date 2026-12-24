@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from streamarr.runtime.models import ActivityLog
+from streamarr.infrastructure.messaging.websocket import RemoteControlError
 from streamarr.modules.devices.casting import airplay as cast_airplay
 from streamarr.modules.devices.casting import chromecast as cast_chromecast
 from streamarr.modules.devices.casting import discovery
 from streamarr.modules.devices.casting import dlna as cast_dlna
-from streamarr.infrastructure.messaging.websocket import RemoteControlError
+from streamarr.runtime.models import ActivityLog
 
 
 class _FakeRemoteControlManager:
@@ -235,6 +235,9 @@ class TestCastTargets:
     async def test_native_discovery_includes_ssdp_dlna_targets(
         self, client: AsyncClient, user_headers, monkeypatch
     ):
+        monkeypatch.setattr(
+            discovery, "_discover_mdns_service_targets", lambda **kwargs: []
+        )
         network = MagicMock()
         sock = network.socket.return_value.__enter__.return_value
         sock.sendto.side_effect = [None, OSError("mDNS unavailable"), OSError("mDNS unavailable")]
@@ -258,11 +261,13 @@ class TestCastTargets:
     ):
         from streamarr.modules.devices.routes import cast as cast_api
 
-        monkeypatch.setattr(cast_api, "_discover_dlna_targets", lambda timeout_seconds=1.0: [])
         monkeypatch.setattr(
-            cast_api,
-            "_discover_mdns_targets",
-            lambda timeout_seconds=1.0: [
+            discovery, "_discover_dlna_targets", lambda timeout_seconds=1.0: []
+        )
+        monkeypatch.setattr(
+            discovery,
+            "_discover_mdns_service_targets",
+            lambda **kwargs: [
                 cast_api.CastDiscoveryTarget(
                     id="chromecast:living-room",
                     name="Living Room Chromecast",
@@ -502,7 +507,6 @@ class TestCastCommands:
         assert send_dlna.await_args.args[1] == "resume"
 
     async def test_dlna_metadata_builder_uses_media_fields(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         metadata = cast_dlna._dlna_metadata(
             {
@@ -522,7 +526,6 @@ class TestCastCommands:
         assert "poster.jpg?size=large" in metadata
 
     async def test_dlna_metadata_infers_mime_type_from_url(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         metadata = cast_dlna._dlna_metadata(
             {"title": "Movie"},
@@ -532,7 +535,6 @@ class TestCastCommands:
         assert "video/x-matroska" in metadata
 
     async def test_dlna_metadata_builder_preserves_raw_metadata(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         metadata = cast_dlna._dlna_metadata(
             {"metadata": "<DIDL-Lite>custom</DIDL-Lite>", "title": "Ignored"},
@@ -582,7 +584,6 @@ class TestCastCommands:
         assert "airplay" in log_entry.extra_data
 
     async def test_airplay_play_payload_includes_metadata_fields(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         payload = cast_airplay._airplay_play_payload(
             "https://media.test/movie.mkv",
@@ -645,7 +646,6 @@ class TestCastCommands:
     async def test_chromecast_target_sends_media_namespace_play_command(
         self, client: AsyncClient, db_session, admin_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         await _register_targets(
             client,
@@ -692,7 +692,6 @@ class TestCastCommands:
     async def test_chromecast_target_sends_receiver_volume_command(
         self, client: AsyncClient, admin_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         await _register_targets(
             client,
@@ -722,7 +721,6 @@ class TestCastCommands:
         assert send_receiver.await_args.args[2]["level"] == 50
 
     async def test_chromecast_receiver_volume_payload_normalizes_fields(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         volume_payload = cast_chromecast._chromecast_receiver_control_payload(
             "volume",
@@ -748,7 +746,6 @@ class TestCastCommands:
         }
 
     async def test_chromecast_load_payload_includes_media_metadata(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         payload = cast_chromecast._chromecast_load_payload(
             {
@@ -770,7 +767,6 @@ class TestCastCommands:
         assert payload["currentTime"] == 42.0
 
     async def test_chromecast_queue_load_payload_includes_ordered_items(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         payload = cast_chromecast._chromecast_queue_load_payload(
             {
@@ -808,7 +804,6 @@ class TestCastCommands:
     async def test_chromecast_target_sends_media_namespace_queue_command(
         self, client: AsyncClient, admin_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         await _register_targets(
             client,
@@ -847,7 +842,6 @@ class TestCastCommands:
         assert send_media.await_args.args[2]["start_index"] == 1
 
     async def test_chromecast_control_payload_includes_provided_media_session(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         payload = cast_chromecast._chromecast_media_control_payload(
             "seek",
@@ -989,7 +983,6 @@ class TestCastCommands:
         ]
 
     async def test_chromecast_cast_message_round_trips_payload(self):
-        from streamarr.modules.devices.routes import cast as cast_api
 
         raw = cast_chromecast._cast_message(
             namespace="urn:x-cast:com.google.cast.media",
@@ -1326,3 +1319,24 @@ class TestCastStatus:
         )
 
         assert resp.status_code == 422
+
+
+async def test_discovery_overlaps_protocols_and_preserves_partial_results(monkeypatch):
+    from threading import Barrier, BrokenBarrierError
+
+    overlap = Barrier(3, timeout=2)
+
+    def ssdp(_seconds):
+        overlap.wait()
+        raise OSError("no SSDP")
+
+    def mdns(*, protocol, **_kwargs):
+        try:
+            overlap.wait()
+        except BrokenBarrierError:
+            return []
+        return [protocol]
+
+    monkeypatch.setattr(discovery, "_discover_dlna_targets", ssdp)
+    monkeypatch.setattr(discovery, "_discover_mdns_service_targets", mdns)
+    assert await discovery.discover_native_targets(1, 1) == ["chromecast", "airplay"]

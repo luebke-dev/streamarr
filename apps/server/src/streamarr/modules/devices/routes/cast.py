@@ -8,7 +8,6 @@ router wiring.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Literal
 
@@ -33,14 +32,13 @@ from streamarr.modules.devices.casting import (
     CastProtocol,
     CastTarget,
     CastTargetStatus,
-    _discover_dlna_targets,
-    _discover_mdns_targets,
     _get_airplay_status,
     _get_chromecast_status,
     _get_dlna_status,
     _send_airplay_command,
     _send_chromecast_command,
     _send_dlna_command,
+    discover_native_targets,
 )
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
@@ -209,14 +207,8 @@ async def discover_cast_targets(
         known_ids.add(target_id)
 
     if native:
-        # SSDP/mDNS discovery uses blocking sockets that run until their
-        # timeout elapses; offload to a worker thread so the event loop is not
-        # stalled for the full ssdp+mdns timeout window.
-        native_targets = await asyncio.to_thread(
-            lambda: [
-                *_discover_dlna_targets(ssdp_timeout_seconds),
-                *_discover_mdns_targets(mdns_timeout_seconds),
-            ]
+        native_targets = await discover_native_targets(
+            ssdp_timeout_seconds, mdns_timeout_seconds
         )
         for target in native_targets:
             if target.id in known_ids:

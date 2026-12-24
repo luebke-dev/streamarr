@@ -1,6 +1,6 @@
 import { shallowRef, watch } from 'vue'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
-import { watchPlaybackDevices } from './playbackDevices'
+import { applyPlaybackEvent, watchPlaybackDevices } from './playbackDevices'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { notificationArtwork } from 'src/composables/usePosterSource'
 import {
@@ -184,17 +184,7 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
           if (event.media_guid && kinds.has(event.media_type)) void sync()
           return
         }
-        if (Date.parse(event.updated_at) < Date.parse(d.playback_updated_at)) return
-        Object.assign(d, {
-          current_media_guid: event.media_guid,
-          current_media_type: event.media_type,
-          current_media_title: event.media_title,
-          current_playback_position: event.position_seconds,
-          current_playback_duration: event.duration_seconds,
-          playback_updated_at: event.updated_at,
-          is_playing: event.is_playing,
-        })
-        render()
+        if (applyPlaybackEvent(d, event)) render()
       }
       const manual = watch(selected, render)
       const unsubscribe = watchPlaybackDevices(ws, owner, local, {

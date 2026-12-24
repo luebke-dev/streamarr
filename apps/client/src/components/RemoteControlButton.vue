@@ -7,9 +7,18 @@
     :class="{ 'text-light-blue-3': selectedRemoteDevice }"
     :aria-label="$t('remoteControl.title')"
   >
-    <q-menu @before-show="loadDevices">
+    <q-menu v-model="open" @before-show="loadDevices">
       <q-list dark style="width: 340px; max-width: 94vw">
-        <q-item-label header>{{ $t('remoteControl.title') }}</q-item-label>
+        <q-item-label header class="row items-center">
+          {{ $t('remoteControl.title') }}
+          <q-spinner
+            v-if="searching"
+            class="q-ml-sm"
+            color="primary"
+            size="16px"
+            :aria-label="$t('remoteControl.loading')"
+          />
+        </q-item-label>
 
         <q-item clickable v-close-popup @click="remoteControlStore.clearTargetDevice()">
           <q-item-section avatar><q-icon name="mdi-play-circle-outline" /></q-item-section>
@@ -19,30 +28,11 @@
           /></q-item-section>
         </q-item>
         <q-separator />
-        <q-item v-if="failed && !devicesLoading">
+        <q-item v-if="failed && !searching && !remoteTargets.length">
           <q-item-section class="text-negative">{{ $t('remoteControl.loadError') }}</q-item-section>
-          <q-item-section side
-            ><q-btn
-              round
-              dense
-              flat
-              icon="mdi-refresh"
-              :aria-label="$t('common.refresh')"
-              @click="loadDevices"
-          /></q-item-section>
         </q-item>
-        <!-- Loading State -->
-        <q-item v-if="devicesLoading">
-          <q-item-section avatar>
-            <q-spinner color="primary" size="sm" />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>{{ $t('remoteControl.loading') }}</q-item-label>
-          </q-item-section>
-        </q-item>
-
         <!-- No Devices -->
-        <q-item v-else-if="!failed && remoteTargets.length === 0">
+        <q-item v-else-if="!searching && remoteTargets.length === 0">
           <q-item-section avatar>
             <q-icon name="mdi-devices" color="grey" />
           </q-item-section>
@@ -95,61 +85,120 @@
 </template>
 
 <script setup>
-import { getDeviceIcon, otherOnlineDevices, targetKey } from 'src/utils/onlineDevices'
-import { ref, computed } from 'vue'
+import { getDeviceIcon, targetKey } from 'src/utils/onlineDevices'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
-import { getMyDevices, discoverCastTargets } from 'src/services/mediaComponentsService'
-import { logger } from 'src/utils/logger'
+import { discoverCastTargets } from 'src/services/mediaComponentsService'
+import { useWebSocket } from 'src/composables/useWebSocket'
+import { useInterval } from 'src/composables/useInterval'
+import {
+  applyPlaybackEvent,
+  refreshPlaybackDevices,
+  watchPlaybackDevices,
+} from 'src/services/playbackDevices'
 const { t } = useI18n()
 const authStore = useAuthStore()
 const remoteControlStore = useRemoteControlStore()
 
-const devicesLoading = ref(false)
+const ws = useWebSocket()
+const open = ref(false)
 const userDevices = ref([])
 const castTargets = ref([])
 const selectedRemoteDevice = computed(() => remoteControlStore.targetDevice)
-const failed = ref(false)
-const remoteTargets = computed(() => [
-  ...otherOnlineDevices(userDevices.value, authStore.deviceId),
-  ...castTargets.value,
-])
+const remoteTargets = computed(() => [...userDevices.value, ...castTargets.value])
+const awaitingDevices = ref(false)
+const scanning = ref(false)
+const deviceError = ref(false)
+const castError = ref(false)
+const failed = computed(() => deviceError.value && castError.value)
+const searching = computed(() => scanning.value || awaitingDevices.value)
+let scan
+let scanAt = null
 
-async function loadDevices() {
-  if (devicesLoading.value) return
-  devicesLoading.value = true
-  failed.value = false
+function clear() {
+  scan?.abort()
+  scan = null
+  scanAt = null
   userDevices.value = []
   castTargets.value = []
+  scanning.value = false
+  awaitingDevices.value = false
+  deviceError.value = false
+  castError.value = false
+}
+
+watch(
+  [() => authStore.user?.guid, () => authStore.deviceId],
+  ([owner, local], _, cleanup) => {
+    clear()
+    if (!owner || !local) return
+    awaitingDevices.value = true
+    const stop = watchPlaybackDevices(ws, owner, local, {
+      snapshot(rows) {
+        userDevices.value = rows
+        awaitingDevices.value = false
+        deviceError.value = false
+      },
+      update(event, sync) {
+        const device = userDevices.value.find((d) => d.device_id === event.device_id)
+        if (device) applyPlaybackEvent(device, event)
+        else if (open.value) void sync()
+      },
+      revoked: clear,
+      error() {
+        awaitingDevices.value = false
+        deviceError.value = true
+        userDevices.value = []
+      },
+      needsSync: () => open.value,
+    })
+    cleanup(() => {
+      stop()
+      clear()
+    })
+  },
+  { immediate: true, flush: 'sync' },
+)
+
+// LAN discovery is opt-in on opening. It must never hold back the user's
+// Streamarr devices or empty the picker while updating a recent scan.
+async function loadDevices() {
   const owner = authStore.user?.guid
+  if (!owner || document.hidden) return
+  refreshPlaybackDevices(owner, authStore.deviceId)
+  if (scan || (scanAt !== null && Date.now() - scanAt < 30000)) return
+  const request = new AbortController()
+  scan = request
+  scanning.value = true
   try {
-    const [devicesResult, castResult] = await Promise.allSettled([
-      getMyDevices({ page_size: 50 }),
-      discoverCastTargets({ native: true }),
-    ])
-    if (owner !== authStore.user?.guid) return
-    failed.value = devicesResult.status === 'rejected' && castResult.status === 'rejected'
-    if (devicesResult.status === 'fulfilled') {
-      userDevices.value = devicesResult.value.items || []
-    } else {
-      logger.error('Failed to load devices:', devicesResult.reason)
-    }
-    if (castResult.status === 'fulfilled') {
-      castTargets.value = (castResult.value.items || [])
-        .filter((target) => target.enabled && target.protocol !== 'streamarr')
-        .map((target) => ({
-          ...target,
-          is_cast_target: true,
-          guid: target.id,
-        }))
-    } else {
-      logger.error('Failed to load cast targets:', castResult.reason)
-    }
+    const result = await discoverCastTargets({ native: true }, request.signal)
+    if (request.signal.aborted) return
+    castTargets.value = (result.items || [])
+      .filter((target) => target.enabled && target.protocol !== 'streamarr')
+      .map((target) => ({ ...target, is_cast_target: true, guid: target.id }))
+    scanAt = Date.now()
+    castError.value = false
+  } catch {
+    if (request.signal.aborted) return
+    castTargets.value = []
+    castError.value = true
   } finally {
-    devicesLoading.value = false
+    if (scan === request) {
+      scan = null
+      scanning.value = false
+    }
   }
 }
+
+useInterval(
+  () => {
+    if (open.value && castError.value) void loadDevices()
+  },
+  10000,
+  { immediate: true },
+)
 
 function castTargetCaption(device) {
   const protocol = device.protocol ? device.protocol.toUpperCase() : t('remoteControl.unknown')

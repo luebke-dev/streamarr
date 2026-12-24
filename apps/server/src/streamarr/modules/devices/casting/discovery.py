@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 import struct
@@ -251,16 +252,34 @@ def _discover_mdns_service_targets(
     return targets
 
 
-def _discover_mdns_targets(timeout_seconds: float = 1.0) -> list[CastDiscoveryTarget]:
-    return [
-        *_discover_mdns_service_targets(
+async def discover_native_targets(
+    ssdp_timeout: float, mdns_timeout: float
+) -> list[CastDiscoveryTarget]:
+    """The three independent multicast queries share one wall-clock window."""
+    results = await asyncio.gather(
+        asyncio.to_thread(_discover_dlna_targets, ssdp_timeout),
+        asyncio.to_thread(
+            _discover_mdns_service_targets,
             service_name="_googlecast._tcp.local",
             protocol="chromecast",
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=mdns_timeout,
         ),
-        *_discover_mdns_service_targets(
+        asyncio.to_thread(
+            _discover_mdns_service_targets,
             service_name="_airplay._tcp.local",
             protocol="airplay",
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=mdns_timeout,
         ),
-    ]
+        return_exceptions=True,
+    )
+    targets: list[CastDiscoveryTarget] = []
+    for result in results:
+        if isinstance(result, Exception):
+            logger.warning(
+                "Cast discovery unavailable for one protocol: %s", type(result).__name__
+            )
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            targets.extend(result)
+    return targets

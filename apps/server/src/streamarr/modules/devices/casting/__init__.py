@@ -34,8 +34,7 @@ from streamarr.modules.devices.casting.common import (
     _cast_mime_type,
 )
 from streamarr.modules.devices.casting.discovery import (
-    _discover_dlna_targets,
-    _discover_mdns_targets,
+    discover_native_targets,
 )
 from streamarr.modules.devices.casting.dlna import (
     _dlna_metadata,
@@ -65,8 +64,7 @@ __all__ = [
     "_chromecast_media_control_payload",
     "_chromecast_queue_load_payload",
     "_chromecast_receiver_control_payload",
-    "_discover_dlna_targets",
-    "_discover_mdns_targets",
+    "discover_native_targets",
     "_dlna_metadata",
     "_dlna_seek_target",
     "_get_airplay_status",

@@ -10,7 +10,7 @@ Open **Settings → My Devices**. Choose a device to see its details and the las
 
 ## Remote control
 
-Open the **remote icon** in the top toolbar. Select one of your other online Streamarr devices or a discovered Chromecast, AirPlay or DLNA target. The menu shows which device is selected and what it is playing.
+Open the **remote icon** in the top toolbar. You can select a known online Streamarr device while the server is still looking for Chromecast, AirPlay and DLNA targets. A small spinner indicates that discovery is in progress. Reopening the menu within 30 seconds uses the most recent discovery results. The menu shows which device is selected and what it is playing.
 
 The mini player shows the selected device, current title and progress. Tap the cover to open the full player. The available controls depend on the receiving device. You can play, pause, skip, seek or change volume when supported. For a video, use the ten-second jump buttons. To display a message on a compatible Streamarr device, use the full player's options menu.
 
