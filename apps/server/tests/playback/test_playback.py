@@ -532,67 +532,6 @@ class TestDownloadServiceHelpers:
         with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MOVIES"):
             assert svc.is_valid_media_file(f, "MOVIES") is True
 
-    @pytest.mark.asyncio
-    async def test_extract_external_id_deluge(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "Deluge"
-        result = await svc.extract_external_id_from_response(downloader, {"torrent_hash": "abc123"})
-        assert result == "abc123"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_deluge_missing(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "Deluge"
-        result = await svc.extract_external_id_from_response(downloader, {})
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_torrent_downloader(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "torrent_downloader"
-        result = await svc.extract_external_id_from_response(downloader, {"job_id": "job123"})
-        assert result == "job123"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_torrent_downloader_missing(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "torrent_downloader"
-        result = await svc.extract_external_id_from_response(downloader, {})
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_sabnzbd(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "SABnzbd"
-        result = await svc.extract_external_id_from_response(downloader, {"nzo_ids": ["nzo_abc"]})
-        assert result == "nzo_abc"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_sabnzbd_empty(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        downloader = MagicMock()
-        downloader.type = "SABnzbd"
-        result = await svc.extract_external_id_from_response(downloader, {"nzo_ids": []})
-        assert result is None
-
-
 # ============================================================================
 # media.py — MediaService extra coverage
 # ============================================================================

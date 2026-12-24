@@ -1,34 +1,28 @@
-"""
-Downloader Service
-
-This service handles all downloader-related operations (SABnzbd, Deluge, etc.)
-"""
+"""Configuration and routing for the two Streamarr downloaders."""
 
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.http.http import call_with_resilience, host_key
-from streamarr.modules.downloads.clients.deluge import Deluge
-from streamarr.modules.downloads.clients.sabnzbd import Sabnzbd
-from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
-from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
+from streamarr.modules.downloads.clients import TorrentDownloader, UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOADER
 from streamarr.modules.downloads.schemas.downloader import (
-    DOWNLOADER_TYPES,
-    DownloaderCreate,
+    DownloaderConfig,
     DownloaderRead,
-    DownloaderUpdate,
+    DownloaderType,
 )
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-WEBHOOK_DOWNLOADERS = {
+
+WEBHOOK_DOWNLOADERS: dict[str, DownloaderType] = {
     "torrent": "torrent_downloader",
     "usenet": "usenet_downloader",
 }
@@ -39,7 +33,7 @@ BUNDLED_ENDPOINTS = {
     service: f"http://{service}-downloader:3000" for service in WEBHOOK_DOWNLOADERS
 }
 
-DownloaderClient = Sabnzbd | Deluge | TorrentDownloader | UsenetDownloader
+DownloaderClient = TorrentDownloader | UsenetDownloader
 
 
 class DownloaderService:
@@ -48,131 +42,79 @@ class DownloaderService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    @staticmethod
-    def _to_read(db_downloader: Downloader) -> DownloaderRead:
-        result = DownloaderRead.model_validate(db_downloader)
-        result.api_key_configured = bool(db_downloader.api_key)
-        return result
-
     async def get_all(self) -> list[DownloaderRead]:
-        """Get all configured downloaders (with api_key redacted)."""
-        return [self._to_read(d) for d in await self.get_models()]
+        """Get all supported, configured downloaders."""
+        return [DownloaderRead.model_validate(d) for d in await self.get_models()]
 
     async def get_models(self) -> list[Downloader]:
         """Internal client construction only. API responses must use get_all()."""
-        result = await self.db.execute(select(Downloader).where(func.lower(Downloader.type).in_(DOWNLOADER_TYPES)))
+        result = await self.db.execute(select(Downloader).where(SUPPORTED_DOWNLOADER))
         rows = result.scalars().all()
         logger.debug("Retrieved %d downloaders", len(rows))
         return list(rows)
 
     async def get_model_by_id(self, downloader_id: str | uuid.UUID) -> Downloader | None:
-        """Return the raw SA row including api_key for internal use."""
+        """Return a configured Streamarr downloader for internal use."""
         if isinstance(downloader_id, str):
             downloader_id = uuid.UUID(downloader_id)
         result = await self.db.execute(
-            select(Downloader).where(Downloader.guid == downloader_id, func.lower(Downloader.type).in_(DOWNLOADER_TYPES))
+            select(Downloader).where(Downloader.guid == downloader_id, SUPPORTED_DOWNLOADER)
         )
         return result.scalar_one_or_none()
 
     async def get_by_id(self, downloader_id: str | uuid.UUID) -> DownloaderRead | None:
         """Get a downloader by its GUID (redacted)."""
         db_downloader = await self.get_model_by_id(downloader_id)
-        return self._to_read(db_downloader) if db_downloader else None
+        return DownloaderRead.model_validate(db_downloader) if db_downloader else None
 
-    async def create(self, downloader: DownloaderCreate) -> DownloaderRead:
+    async def create(self, downloader: DownloaderConfig) -> DownloaderRead:
         """Create a new downloader"""
         db_downloader = Downloader(**downloader.model_dump())
         self.db.add(db_downloader)
         await self.db.commit()
         await self.db.refresh(db_downloader)
         logger.info("Created downloader: guid=%s type=%s", db_downloader.guid, db_downloader.type)
-        return self._to_read(db_downloader)
+        return DownloaderRead.model_validate(db_downloader)
 
     async def update(
-        self, db_downloader: Downloader, downloader_in: DownloaderUpdate
+        self, db_downloader: Downloader, downloader_in: DownloaderConfig
     ) -> DownloaderRead:
-        """Update an existing downloader. Empty ``api_key`` keeps the existing secret."""
-        downloader_data = downloader_in.model_dump(
-            exclude={"api_key"}, exclude_unset=True
-        )
+        downloader_data = downloader_in.model_dump(exclude_unset=True)
         for key, value in downloader_data.items():
             setattr(db_downloader, key, value)
-        if downloader_in.api_key:
-            db_downloader.api_key = downloader_in.api_key
         self.db.add(db_downloader)
         await self.db.commit()
         await self.db.refresh(db_downloader)
         logger.info("Updated downloader: guid=%s fields=%s", db_downloader.guid, list(downloader_data.keys()))
-        return self._to_read(db_downloader)
+        return DownloaderRead.model_validate(db_downloader)
 
     @staticmethod
     def get_client(downloader: Downloader) -> DownloaderClient:
-        """
-        Factory method to create the appropriate downloader client.
-
-        Args:
-            downloader: Downloader model instance
-
-        Returns:
-            Instance of the appropriate downloader client
-
-        Raises:
-            ValueError: If downloader type is not supported
-        """
-        downloader_type = downloader.type.lower()
-        logger.debug("Creating client for downloader guid=%s type=%s", downloader.guid, downloader_type)
-
-        if downloader_type == "deluge":
-            return Deluge(
-                base_url=downloader.host,
-                api_key=downloader.api_key or "",
-                verify_ssl=downloader.verify_ssl,
-            )
-        elif downloader_type == "sabnzbd":
-            return Sabnzbd(
-                base_url=downloader.host,
-                api_key=downloader.api_key or "",
-                verify_ssl=downloader.verify_ssl,
-            )
-        elif downloader_type == "torrent_downloader":
-            return TorrentDownloader(
-                base_url=downloader.host,
-                verify_ssl=downloader.verify_ssl,
-            )
-        elif downloader_type == "usenet_downloader":
-            return UsenetDownloader(
-                base_url=downloader.host,
-                verify_ssl=downloader.verify_ssl,
-            )
+        """Build a signed client only for a supported service."""
+        kind = downloader.type.lower()
+        if kind == WEBHOOK_DOWNLOADERS["torrent"]:
+            return TorrentDownloader(downloader.host, verify_ssl=downloader.verify_ssl)
+        if kind == WEBHOOK_DOWNLOADERS["usenet"]:
+            return UsenetDownloader(downloader.host, verify_ssl=downloader.verify_ssl)
         raise ValueError(f"Unknown downloader type: {downloader.type}")
 
     @staticmethod
     def compatible_clients(downloaders, link_type):
-        """Use only the highest priority configured adapter for a link.
-
-        Dispatch and retry must respect the same choice as initial selection.
-        A native adapter failure must never send a job to an external service.
-        """
-        types = {
-            "nzb": ("usenet_downloader", "sabnzbd"),
-            "magnet": ("torrent_downloader", "deluge"),
-            "torrent": ("torrent_downloader", "deluge"),
-        }
-        for kind in types.get((link_type or "").lower(), ()):
-            matches = [d for d in downloaders if (d.type or "").lower() == kind]
-            if matches:
-                # A second native instance may have a different egress policy.
-                # Never fail over from an installed bundled client to another host.
-                for service, native in WEBHOOK_DOWNLOADERS.items():
-                    if kind == native:
-                        for client in matches:
-                            if (
-                                str(getattr(client, "host", "")).rstrip("/").lower()
-                                == BUNDLED_ENDPOINTS[service]
-                            ):
-                                return [client]
-                return matches
-        return []
+        """Use the same protocol and VPN policy for initial dispatch and retries."""
+        service = {"nzb": "usenet", "magnet": "torrent", "torrent": "torrent"}.get(
+            (link_type or "").lower()
+        )
+        if not service:
+            return []
+        kind = WEBHOOK_DOWNLOADERS[service]
+        matches = [d for d in downloaders if (d.type or "").lower() == kind]
+        # An alternative instance may have a different egress policy. Never
+        # fail over from an installed bundled client to another host.
+        for client in matches:
+            host = str(getattr(client, "host", "")).rstrip("/").lower()
+            if host == BUNDLED_ENDPOINTS[service]:
+                return [client]
+        return matches
 
     @staticmethod
     def _breaker_key(downloader: Downloader) -> str:

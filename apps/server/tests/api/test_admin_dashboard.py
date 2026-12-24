@@ -37,7 +37,10 @@ async def test_dashboard_counts_children_and_indexed_bytes(
 
 async def test_dashboard_queue_and_recent_limit(client, admin_headers, db_session):
     dl = Downloader(
-        guid=uuid.uuid4(), label="Test", type="test", host="http://localhost"
+        guid=uuid.uuid4(),
+        label="Test",
+        type="usenet_downloader",
+        host="http://localhost",
     )
     db_session.add(dl)
     await db_session.flush()

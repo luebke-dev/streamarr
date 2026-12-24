@@ -21,7 +21,10 @@ class Downloader(Base):
     )
     label: Mapped[str] = mapped_column(index=True)
     host: Mapped[str] = mapped_column(index=True)
-    api_key: Mapped[str | None] = mapped_column(index=True, nullable=True)
+    # Preserve credentials on old rows without loading them for any client.
+    api_key: Mapped[str | None] = mapped_column(
+        index=True, nullable=True, deferred=True
+    )
     type: Mapped[str] = mapped_column(index=True)
     ssl: Mapped[bool] = mapped_column(default=False)
     verify_ssl: Mapped[bool] = mapped_column(default=True)

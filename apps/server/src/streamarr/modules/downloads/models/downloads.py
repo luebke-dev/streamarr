@@ -10,8 +10,7 @@ from streamarr.core.database import Base
 class DownloadStatus:
     """String constants for Download.status.
 
-    Mixed case reflects external downloader (radarr/sonarr-style) vocabulary
-    plus internal lowercase states. Kept verbatim so existing DB rows match.
+    Preserve the stored spelling of service and queue states.
     """
 
     PENDING = "pending"

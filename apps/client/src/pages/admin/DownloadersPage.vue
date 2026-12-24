@@ -295,10 +295,7 @@ function status(service, entry) {
   return t(entry ? 'setupGuide.connected' : 'setupGuide.detected')
 }
 function connectionInfo(entry) {
-  const type =
-    services.value.find((row) => row.type === entry.type)?.label ||
-    { sabnzbd: 'SABnzbd', deluge: 'Deluge' }[entry.type] ||
-    entry.type
+  const type = services.value.find((row) => row.type === entry.type)?.label || entry.type
   const created = entry.created_at && new Date(entry.created_at).toLocaleDateString(locale.value)
   const ssl =
     entry.ssl || entry.host?.startsWith('https:')

@@ -8,7 +8,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
 from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.media.models.media import (
@@ -116,6 +117,8 @@ class AutoDownloadService:
             is_upgrade=upgrade, replace_media_file_guid=replace_media_file_guid,
         )
 
+        if download is None:
+            return None
         return {
             "download_guid": str(download.guid),
             "title": best_release.title,
@@ -299,7 +302,7 @@ class AutoDownloadService:
                 MediaReleaseLink.media_release_guid == MediaRelease.guid,
             )
             .where(MediaRelease.media_item_guid == media_item.guid)
-            .where(Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS))
+            .where(ACTIVE_DOWNLOAD)
         )
         if downloads_result.first() is not None:
             logger.info("Download already in progress for media item %s", media_item.guid)
@@ -321,7 +324,7 @@ class AutoDownloadService:
                 select(func.count())
                 .select_from(Download)
                 .where(Download.is_upgrade.is_(True))
-                .where(Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS))
+                .where(ACTIVE_DOWNLOAD)
             )
             if (active_upgrades.scalar() or 0) >= cap:
                 logger.info(
@@ -489,7 +492,7 @@ class AutoDownloadService:
         *,
         is_upgrade: bool = False,
         replace_media_file_guid: str | None = None,
-    ) -> Download:
+    ) -> Download | None:
         """Create the Download record, commit, and dispatch the download task."""
         replaces_guid: uuid.UUID | None = None
         if replace_media_file_guid:

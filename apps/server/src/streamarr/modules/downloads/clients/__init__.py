@@ -1,15 +1,6 @@
-"""Downloader clients for Streamarr."""
+"""Built-in downloader clients."""
 
-from streamarr.modules.downloads.clients.base import DownloaderBase
-from streamarr.modules.downloads.clients.deluge import Deluge
-from streamarr.modules.downloads.clients.sabnzbd import Sabnzbd
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 
-__all__ = [
-    "DownloaderBase",
-    "Deluge",
-    "Sabnzbd",
-    "TorrentDownloader",
-    "UsenetDownloader",
-]
+__all__ = ["TorrentDownloader", "UsenetDownloader"]

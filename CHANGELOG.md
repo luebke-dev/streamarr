@@ -7,6 +7,18 @@ the matching Compose file, installation tools and signed clients.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Streamarr now supports only Streamarr Usenet and Streamarr Torrent.
+  Finish any outstanding SABnzbd or Deluge jobs before updating. If you enabled
+  the `sabnzbd` Compose profile, stop that service using the previous Compose
+  file and remove the profile. The new stack leaves existing files on disk
+  and no longer mounts the old service directories. Unfinished jobs appear
+  as **Downloader removed** in the history. To download that release again,
+  first confirm the old job has stopped and remove its entry under
+  **Administration → Downloads**. Configure the
+  [built-in downloaders](docs/docs/administration/downloaders.md) for new jobs.
+
 ## [2026.12.0-beta.3] - 2026-12-23
 
 ### Upgrade notes

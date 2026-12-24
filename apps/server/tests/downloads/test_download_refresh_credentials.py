@@ -8,8 +8,8 @@ from streamarr.modules.downloads.jobs import downloads
 
 
 @pytest.mark.asyncio
-async def test_refresh_uses_internal_credentials_and_closes_client(monkeypatch):
-    model = SimpleNamespace(api_key="test-only", guid="id")
+async def test_refresh_uses_registered_service_and_closes_client(monkeypatch):
+    model = SimpleNamespace(type="usenet_downloader", guid="id")
 
     @asynccontextmanager
     async def session():
@@ -19,7 +19,7 @@ async def test_refresh_uses_internal_credentials_and_closes_client(monkeypatch):
     client = SimpleNamespace(get_downloads=AsyncMock(return_value=[]), close=AsyncMock())
     service = SimpleNamespace(
         update_downloads_from_client=AsyncMock(return_value=SimpleNamespace(updated=0, completed=[], failed=[])),
-        get_downloader_client=lambda value: client if value.api_key else None,
+        get_downloader_client=lambda value: client if value is model else None,
     )
     monkeypatch.setattr(downloads, "sessionmanager", SimpleNamespace(session=session))
     worker = downloads.DownloadRefreshWorker(lambda db: source, lambda db: service)

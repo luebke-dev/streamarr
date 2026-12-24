@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,8 +19,8 @@ async def _create_downloader(db_session: AsyncSession, **kwargs) -> Downloader:
         api_key=kwargs.get("api_key", "test-api-key-123"),
         ssl=kwargs.get("ssl", False),
         verify_ssl=kwargs.get("verify_ssl", True),
-        type=kwargs.get("type", "sabnzbd"),
-        label=kwargs.get("label", "Test SABnzbd"),
+        type=kwargs.get("type", "usenet_downloader"),
+        label=kwargs.get("label", "Test Usenet"),
     )
     db_session.add(dl)
     await db_session.commit()
@@ -37,28 +38,13 @@ class TestListDownloaderTypes:
         assert resp.status_code == 200
         data = resp.json()
         by_domain = {entry["domain"]: entry for entry in data}
-        assert set(by_domain) == {
-            "sabnzbd",
-            "deluge",
-            "usenet_downloader",
-            "torrent_downloader",
-        }
-        assert by_domain["sabnzbd"]["name"] == "SABnzbd"
-        assert by_domain["deluge"]["description"] == "Deluge BitTorrent client"
+        assert list(by_domain) == ["usenet_downloader", "torrent_downloader"]
         assert by_domain["usenet_downloader"]["name"] == "Streamarr Usenet"
         assert by_domain["torrent_downloader"]["name"] == "Streamarr Torrent"
 
     async def test_every_advertised_type_can_be_built(
         self, client: AsyncClient, admin_headers
     ):
-        """The list is only useful if the factory accepts what it advertises.
-
-        `usenet_downloader` and `torrent_downloader` were supported by
-        `DownloaderService.get_client()` but absent from this list, so the UI
-        offered only third-party clients and the built-in ones could be created
-        by API call alone.
-        """
-        from streamarr.modules.downloads.models.downloader import Downloader
         from streamarr.modules.downloads.services.downloader import DownloaderService
 
         resp = await client.get("/api/downloaders/types", headers=admin_headers)
@@ -70,19 +56,10 @@ class TestListDownloaderTypes:
                 api_key=None,
             )
             client_instance = DownloaderService.get_client(downloader)
-            assert client_instance.get_name()
-
-    async def test_list_types_is_static(self, client: AsyncClient, admin_headers):
-        """The native downloader list does not depend on plugin registry state."""
-        resp = await client.get("/api/downloaders/types", headers=admin_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert [entry["domain"] for entry in data] == [
-            "sabnzbd",
-            "deluge",
-            "usenet_downloader",
-            "torrent_downloader",
-        ]
+            try:
+                assert client_instance.get_name() == entry["domain"]
+            finally:
+                await client_instance.close()
 
     async def test_list_types_regular_user_forbidden(self, client: AsyncClient, user_headers):
         resp = await client.get("/api/downloaders/types", headers=user_headers)
@@ -99,8 +76,8 @@ class TestListDownloaders:
         assert resp.json() == []
 
     async def test_list_downloaders(self, client: AsyncClient, db_session, admin_headers):
-        await _create_downloader(db_session, label="SAB1")
-        await _create_downloader(db_session, label="SAB2", host="http://localhost:9090")
+        await _create_downloader(db_session, label="Usenet")
+        await _create_downloader(db_session, label="Torrent", type="torrent_downloader", host="http://localhost:9090")
 
         resp = await client.get("/api/downloaders", headers=admin_headers)
         assert resp.status_code == 200
@@ -120,28 +97,26 @@ class TestCreateDownloader:
         resp = await client.post(
             "/api/downloaders",
             json={
-                "host": "http://sab.local:8080",
-                "api_key": "my-api-key",
+                "host": "http://usenet-downloader:3000",
                 "ssl": False,
                 "verify_ssl": True,
-                "type": "sabnzbd",
-                "label": "My SABnzbd",
+                "type": "usenet_downloader",
+                "label": "My Usenet",
             },
             headers=admin_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["label"] == "My SABnzbd"
-        assert data["type"] == "sabnzbd"
+        assert data["label"] == "My Usenet"
+        assert data["type"] == "usenet_downloader"
         assert "guid" in data
 
     async def test_create_downloader_regular_user_forbidden(self, client: AsyncClient, user_headers):
         resp = await client.post(
             "/api/downloaders",
             json={
-                "host": "http://sab.local",
-                "api_key": "key",
-                "type": "sabnzbd",
+                "host": "http://usenet-downloader:3000",
+                "type": "usenet_downloader",
                 "label": "Test",
             },
             headers=user_headers,
@@ -158,7 +133,8 @@ class TestGetDownloader:
 
         resp = await client.get(f"/api/downloaders/{dl.guid}", headers=admin_headers)
         assert resp.status_code == 200
-        assert resp.json()["label"] == "Test SABnzbd"
+        assert resp.json()["label"] == "Test Usenet"
+        assert "api_key" not in resp.json()
 
     async def test_get_downloader_not_found(self, client: AsyncClient, admin_headers):
         fake = uuid.uuid4()
@@ -177,17 +153,16 @@ class TestUpdateDownloader:
             f"/api/downloaders/{dl.guid}",
             json={
                 "host": "http://updated.local:9090",
-                "api_key": "new-key",
                 "ssl": True,
                 "verify_ssl": False,
-                "type": "sabnzbd",
-                "label": "Updated SABnzbd",
+                "type": "usenet_downloader",
+                "label": "Updated Usenet",
             },
             headers=admin_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["label"] == "Updated SABnzbd"
+        assert data["label"] == "Updated Usenet"
         assert data["host"] == "http://updated.local:9090"
 
     async def test_update_downloader_not_found(self, client: AsyncClient, admin_headers):
@@ -196,8 +171,7 @@ class TestUpdateDownloader:
             f"/api/downloaders/{fake}",
             json={
                 "host": "http://x",
-                "api_key": "k",
-                "type": "sabnzbd",
+                "type": "usenet_downloader",
                 "label": "X",
             },
             headers=admin_headers,
@@ -225,6 +199,26 @@ class TestDeleteDownloader:
 
         resp = await client.delete(f"/api/downloaders/{dl.guid}", headers=user_headers)
         assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("kind", ["sabnzbd", "SABnzbd", "deluge", "DELUGE"])
+async def test_retired_types_cannot_be_added_or_reactivated(
+    client, db_session, admin_headers, kind
+):
+    old = await _create_downloader(db_session, type=kind, label="Retired")
+    active = await _create_downloader(db_session)
+    url = "/api/downloaders"
+    payload = {"type": kind, "label": "Retired", "host": "http://unused.invalid"}
+    create = await client.post(url, headers=admin_headers, json=payload)
+    update = await client.put(f"{url}/{active.guid}", headers=admin_headers, json=payload)
+    assert create.status_code == update.status_code == 422
+    assert (await client.get(f"{url}/{old.guid}", headers=admin_headers)).status_code == 404
+    listed = (await client.get(url, headers=admin_headers)).json()
+    assert [(row["guid"], row["type"]) for row in listed] == [
+        (str(active.guid), "usenet_downloader")
+    ]
+    await db_session.refresh(old)
+    assert old.type == kind
 
 
 async def test_internal_discovery_is_admin_only(client, user_headers):

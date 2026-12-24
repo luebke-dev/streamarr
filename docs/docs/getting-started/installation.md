@@ -128,7 +128,7 @@ Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with t
 
 ## Optional services
 
-PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILES=search` and run `docker compose up -d --wait`. The optional `sabnzbd` profile remains available for an external client. A comma-separated list enables both. Stop a service before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
+PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILES=search` and run `docker compose up -d --wait`. Stop a service before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
 
 ### Game containers
 

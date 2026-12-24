@@ -16,7 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.services import upgrade_interfaces as ui
-from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
 from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -59,7 +60,7 @@ class UpgradeScanService:
                 Download.media_release_link_guid == MediaReleaseLink.guid,
             )
             .where(MediaRelease.media_item_guid == media_item_guid)
-            .where(Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS))
+            .where(ACTIVE_DOWNLOAD)
             .limit(1)
         )
         return row.first() is not None

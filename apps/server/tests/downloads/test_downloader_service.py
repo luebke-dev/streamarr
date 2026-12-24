@@ -7,85 +7,31 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.downloads.models.downloader import Downloader
-from streamarr.modules.downloads.clients.deluge import Deluge
-from streamarr.modules.downloads.clients.sabnzbd import Sabnzbd
-from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
-from streamarr.modules.downloads.schemas.downloader import DownloaderCreate, DownloaderUpdate
-from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.infrastructure.http.http import reset_circuit_breakers
+from streamarr.modules.downloads.clients import TorrentDownloader, UsenetDownloader
+from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.downloads.schemas.downloader import DownloaderConfig
+from streamarr.modules.downloads.services.downloader import DownloaderService
 
 
 class TestDownloaderCRUD:
     """Test basic CRUD operations for downloaders."""
 
-    @pytest.mark.asyncio
-    async def test_create_downloader(self, db_session: AsyncSession):
-        """Test creating a downloader."""
-        service = DownloaderService(db_session)
-
-        downloader_data = DownloaderCreate(
-            label="My SABnzbd",
-            host="http://localhost:8080",
-            api_key="test-api-key-123",
-            type="sabnzbd",
-            ssl=False,
-            verify_ssl=True,
+    @pytest.mark.parametrize("service", ["usenet", "torrent"])
+    async def test_create_downloader(self, db_session: AsyncSession, service):
+        clients = DownloaderService(db_session)
+        config = DownloaderConfig(
+            label=service,
+            host=f"http://{service}-downloader:3000",
+            type=f"{service}_downloader",
         )
-        downloader = await service.create(downloader_data)
-
-        assert downloader is not None
-        assert downloader.label == "My SABnzbd"
-        assert downloader.host == "http://localhost:8080"
-        assert downloader.api_key_configured is True
-        assert downloader.type == "sabnzbd"
-        assert downloader.ssl is False
-        assert downloader.verify_ssl is True
-        raw_downloader = await service.get_model_by_id(downloader.guid)
-        assert raw_downloader is not None
-        assert raw_downloader.api_key == "test-api-key-123"
-
-    @pytest.mark.asyncio
-    async def test_create_deluge_downloader(self, db_session: AsyncSession):
-        """Test creating a Deluge downloader."""
-        service = DownloaderService(db_session)
-
-        downloader_data = DownloaderCreate(
-            label="My Deluge",
-            host="http://localhost:8112",
-            api_key="deluge-key",
-            type="deluge",
-        )
-        downloader = await service.create(downloader_data)
-
-        assert downloader.type == "deluge"
-        assert downloader.label == "My Deluge"
-
-    @pytest.mark.asyncio
-    async def test_get_all(self, db_session: AsyncSession):
-        """Test getting all downloaders."""
-        service = DownloaderService(db_session)
-
-        await service.create(
-            DownloaderCreate(
-                label="SABnzbd",
-                host="http://sab:8080",
-                api_key="key1",
-                type="sabnzbd",
-            )
-        )
-        await service.create(
-            DownloaderCreate(
-                label="Deluge",
-                host="http://deluge:8112",
-                api_key="key2",
-                type="deluge",
-            )
-        )
-
-        downloaders = await service.get_all()
-
-        assert len(list(downloaders)) == 2
+        created = await clients.create(config)
+        assert created.label == config.label
+        assert created.host == config.host
+        assert created.type == config.type
+        assert created.ssl is False
+        assert created.verify_ssl is True
+        assert await clients.get_all() == [created]
 
     @pytest.mark.asyncio
     async def test_get_all_empty(self, db_session: AsyncSession):
@@ -101,11 +47,10 @@ class TestDownloaderCRUD:
         """Test getting a downloader by ID."""
         service = DownloaderService(db_session)
         created = await service.create(
-            DownloaderCreate(
+            DownloaderConfig(
                 label="Test",
                 host="http://test:8080",
-                api_key="key",
-                type="sabnzbd",
+                type="usenet_downloader",
             )
         )
 
@@ -128,11 +73,10 @@ class TestDownloaderCRUD:
         """Test updating a downloader."""
         service = DownloaderService(db_session)
         created = await service.create(
-            DownloaderCreate(
+            DownloaderConfig(
                 label="Original",
                 host="http://old:8080",
-                api_key="old-key",
-                type="sabnzbd",
+                type="usenet_downloader",
             )
         )
 
@@ -141,31 +85,26 @@ class TestDownloaderCRUD:
 
         updated = await service.update(
             raw_downloader,
-            DownloaderUpdate(
+            DownloaderConfig(
                 label="Updated",
                 host="http://new:8080",
-                api_key="new-key",
-                type="sabnzbd",
+                type="usenet_downloader",
             ),
         )
 
         assert updated.label == "Updated"
         assert updated.host == "http://new:8080"
-        assert updated.api_key_configured is True
-        persisted = await service.get_model_by_id(created.guid)
-        assert persisted is not None
-        assert persisted.api_key == "new-key"
+        assert await service.get_by_id(created.guid) == updated
 
     @pytest.mark.asyncio
     async def test_delete_downloader(self, db_session: AsyncSession):
         """Test deleting a downloader."""
         service = DownloaderService(db_session)
         created = await service.create(
-            DownloaderCreate(
+            DownloaderConfig(
                 label="Delete Me",
                 host="http://delete:8080",
-                api_key="key",
-                type="sabnzbd",
+                type="usenet_downloader",
             )
         )
 
@@ -181,70 +120,32 @@ class TestDownloaderCRUD:
 class TestDownloaderClientFactory:
     """Test the get_client static method."""
 
-    def test_get_sabnzbd_client(self):
-        """Test creating a SABnzbd client."""
+    @pytest.mark.parametrize(
+        ("kind", "client_class"),
+        [
+            ("usenet_downloader", UsenetDownloader),
+            ("USENET_DOWNLOADER", UsenetDownloader),
+            ("torrent_downloader", TorrentDownloader),
+        ],
+    )
+    async def test_get_client(self, kind, client_class):
         downloader = Downloader(
-            label="SABnzbd",
-            host="http://sab:8080",
-            api_key="sab-key",
-            type="sabnzbd",
+            label=kind, host="http://test.invalid:3000", type=kind, verify_ssl=True
         )
-
         client = DownloaderService.get_client(downloader)
+        try:
+            assert isinstance(client, client_class)
+            assert client.base_url == downloader.host
+        finally:
+            await client.close()
 
-        assert isinstance(client, Sabnzbd)
-
-    def test_get_deluge_client(self):
-        """Test creating a Deluge client."""
-        downloader = Downloader(
-            label="Deluge",
-            host="http://deluge:8112",
-            api_key="deluge-key",
-            type="deluge",
-        )
-
-        client = DownloaderService.get_client(downloader)
-
-        assert isinstance(client, Deluge)
-
-    def test_get_client_case_insensitive(self):
-        """Test that client type matching is case-insensitive."""
-        downloader = Downloader(
-            label="SABnzbd",
-            host="http://sab:8080",
-            api_key="key",
-            type="SABnzbd",
-        )
-
-        client = DownloaderService.get_client(downloader)
-
-        assert isinstance(client, Sabnzbd)
-
-    def test_get_torrent_downloader_client(self):
-        """Test creating a torrent_downloader client."""
-        downloader = Downloader(
-            label="torrent_downloader",
-            host="http://torrent-downloader:3000",
-            api_key="",
-            type="torrent_downloader",
-        )
-
-        client = DownloaderService.get_client(downloader)
-
-        assert isinstance(client, TorrentDownloader)
-        assert client.base_url == "http://torrent-downloader:3000"
-
-    def test_get_client_unknown_type_is_rejected(self):
-        """Unknown types must not receive SABnzbd requests."""
-        downloader = Downloader(
-            label="Unknown",
-            host="http://unknown:8080",
-            api_key="key",
-            type="transmission",
-        )
-
+    @pytest.mark.parametrize("kind", ["sabnzbd", "Deluge", "transmission"])
+    def test_unsupported_type_is_rejected(self, kind):
+        downloader = Downloader(label="Unknown", host="http://unused.invalid", type=kind)
         with pytest.raises(ValueError, match="Unknown downloader type"):
             DownloaderService.get_client(downloader)
+        for link in ("nzb", "magnet", "torrent"):
+            assert DownloaderService.compatible_clients([downloader], link) == []
 
 
 class TestDownloaderResilience:
@@ -262,7 +163,7 @@ class TestDownloaderResilience:
     ):
         service = DownloaderService(db_session)
         downloader = Downloader(
-            label="SAB", host="http://sab:8080", api_key="k", type="sabnzbd"
+            label="Usenet", host="http://usenet-downloader:3000", type="usenet_downloader"
         )
 
         calls = {"n": 0}
@@ -294,7 +195,7 @@ class TestDownloaderResilience:
     ):
         service = DownloaderService(db_session)
         downloader = Downloader(
-            label="SAB", host="http://dead:8080", api_key="k", type="sabnzbd"
+            label="Usenet", host="http://dead:3000", type="usenet_downloader"
         )
 
         client = AsyncMock()

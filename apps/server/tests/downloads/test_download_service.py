@@ -23,8 +23,8 @@ async def test_downloader(db_session: AsyncSession) -> Downloader:
     """Create a test downloader."""
     downloader = Downloader(
         guid=uuid.uuid4(),
-        label="Test SABnzbd",
-        type="sabnzbd",
+        label="Test Streamarr Usenet",
+        type="usenet_downloader",
         host="http://localhost:8080",
         api_key="test-api-key",
     )
@@ -190,124 +190,6 @@ class TestIsValidVideoFile:
         file = tmp_path / "movie.srt"
         file.write_bytes(b"\x00" * 100)
         assert download_service.is_valid_video_file(file) is False
-
-
-class TestExtractExternalId:
-    """Tests for extracting external IDs from downloader responses."""
-
-    @pytest.mark.asyncio
-    async def test_extract_sabnzbd_id(
-        self, download_service: DownloadService, test_downloader: Downloader
-    ):
-        """Test extracting external ID from SABnzbd response."""
-        status = {"nzo_ids": ["nzo_abc123"]}
-        result = await download_service.extract_external_id_from_response(
-            test_downloader, status
-        )
-        assert result == "nzo_abc123"
-
-    @pytest.mark.asyncio
-    async def test_extract_sabnzbd_id_empty(
-        self, download_service: DownloadService, test_downloader: Downloader
-    ):
-        """Test extracting when SABnzbd returns empty nzo_ids."""
-        status = {"nzo_ids": []}
-        result = await download_service.extract_external_id_from_response(
-            test_downloader, status
-        )
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_deluge_id(
-        self,
-        download_service: DownloadService,
-        db_session: AsyncSession,
-    ):
-        """Test extracting external ID from Deluge response."""
-        deluge_downloader = Downloader(
-            guid=uuid.uuid4(),
-            label="Test Deluge",
-            type="deluge",
-            host="http://localhost:8112",
-            api_key="deluge-key",
-        )
-        db_session.add(deluge_downloader)
-        await db_session.commit()
-
-        status = {"torrent_hash": "abc123def456"}
-        result = await download_service.extract_external_id_from_response(
-            deluge_downloader, status
-        )
-        assert result == "abc123def456"
-
-    @pytest.mark.asyncio
-    async def test_extract_deluge_id_missing(
-        self,
-        download_service: DownloadService,
-        db_session: AsyncSession,
-    ):
-        """Test extracting when Deluge response has no hash."""
-        deluge_downloader = Downloader(
-            guid=uuid.uuid4(),
-            label="Test Deluge",
-            type="deluge",
-            host="http://localhost:8112",
-            api_key="deluge-key",
-        )
-        db_session.add(deluge_downloader)
-        await db_session.commit()
-
-        status = {}
-        result = await download_service.extract_external_id_from_response(
-            deluge_downloader, status
-        )
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_torrent_downloader_id(
-        self,
-        download_service: DownloadService,
-        db_session: AsyncSession,
-    ):
-        """Test extracting external ID from torrent_downloader response."""
-        torrent_downloader_downloader = Downloader(
-            guid=uuid.uuid4(),
-            label="Test torrent_downloader",
-            type="torrent_downloader",
-            host="http://localhost:3000",
-            api_key="",
-        )
-        db_session.add(torrent_downloader_downloader)
-        await db_session.commit()
-
-        status = {"job_id": "f7e3a7a4-a814-4e3c-b9fb-845d02264bb4"}
-        result = await download_service.extract_external_id_from_response(
-            torrent_downloader_downloader, status
-        )
-        assert result == "f7e3a7a4-a814-4e3c-b9fb-845d02264bb4"
-
-    @pytest.mark.asyncio
-    async def test_extract_torrent_downloader_id_missing(
-        self,
-        download_service: DownloadService,
-        db_session: AsyncSession,
-    ):
-        """Test extracting when torrent_downloader response has no job_id."""
-        torrent_downloader_downloader = Downloader(
-            guid=uuid.uuid4(),
-            label="Test torrent_downloader",
-            type="torrent_downloader",
-            host="http://localhost:3000",
-            api_key="",
-        )
-        db_session.add(torrent_downloader_downloader)
-        await db_session.commit()
-
-        status = {}
-        result = await download_service.extract_external_id_from_response(
-            torrent_downloader_downloader, status
-        )
-        assert result is None
 
 
 class TestDownloadStatusTransitions:

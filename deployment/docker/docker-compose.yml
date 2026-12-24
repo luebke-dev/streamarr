@@ -116,9 +116,9 @@ services:
                         out.write(value)
                     tmp.chmod(0o444)
                     tmp.replace(dest)
-        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','sabnzbd/downloads','sabnzbd/incomplete','sabnzbd/config','elastic'):
+        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','elastic'):
             path = directory(name)
-            uid = 1000 if name.startswith(('elastic','sabnzbd','torrent')) else 1001
+            uid = 1000 if name.startswith(('elastic','torrent')) else 1001
             if path.stat().st_uid == 0 and not any(path.iterdir()):
                 os.chown(path,uid,uid)
 
@@ -169,8 +169,6 @@ services:
       - &link-state ${DATA_DIR:-./data}/secrets/cloud:/state/cloud:rw,z
       - &library ${DATA_DIR:-./data}/library:/library:rw,z
       - &user-data ${DATA_DIR:-./data}/users:/user-data:rw,z
-      - &legacy-downloads ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:rw,z
-      - &incomplete ${DATA_DIR:-./data}/sabnzbd/incomplete:/incomplete:rw,z
       - &torrent ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
       - &usenet ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - &cache ${DATA_DIR:-./data}/cache:/cache:rw,z
@@ -189,8 +187,6 @@ services:
       - *link-state
       - *library
       - *user-data
-      - *legacy-downloads
-      - *incomplete
       - *torrent
       - *usenet
       - *cache
@@ -277,7 +273,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:rw
       - ${DATA_DIR:-./data}/secrets/gaming:/keys:ro,z
       - ${DATA_DIR:-./data}/library:/library:ro,z
-      - ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
       - *cache
@@ -288,22 +283,6 @@ services:
       # On a cold host the first FFmpeg pull and encoder probe can take 180s.
       start_period: 190s
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
-
-  sabnzbd:
-    profiles: [sabnzbd]
-    depends_on:
-      init: *ready
-    image: linuxserver/sabnzbd:${SABNZBD_TAG:-latest@sha256:21977cca8cc4a4ff31b0c0ae1469bc31d2c3b4265f9a9ad74186e40c8efde850}
-    restart: unless-stopped
-    environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-    volumes:
-      - ${DATA_DIR:-./data}/sabnzbd/config:/config:rw,z
-      - ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:rw,z
-      - ${DATA_DIR:-./data}/sabnzbd/incomplete:/incomplete:rw,z
-    ports:
-      - "127.0.0.1:${SABNZBD_PORT:-8080}:8080"
 
   torrent-downloader:
     depends_on:
@@ -339,7 +318,7 @@ services:
       NNTP_PIPELINE_REQUESTS: ${NNTP_PIPELINE_REQUESTS:-1}
       # Direct Unpack off by default: unrar racing the download aborts on
       # missing/corrupt volumes before PAR2 can repair. Off extracts after
-      # download+PAR2 completes (matches SABnzbd default).
+      # download and PAR2 repair finish.
       DIRECT_UNPACK: ${DIRECT_UNPACK:-false}
       DOWNLOAD_MAX_CONCURRENT_JOBS: ${DOWNLOAD_MAX_CONCURRENT_JOBS:-1}
     volumes:

@@ -143,11 +143,12 @@ class TestRefreshDownloads:
     async def test_happy_path(self):
         from streamarr.modules.downloads.tasks import refresh_downloads
 
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
+        usenet = SimpleNamespace(type="usenet_downloader", guid=uuid.uuid4())
+        torrent = SimpleNamespace(type="torrent_downloader", guid=uuid.uuid4())
+        retired = SimpleNamespace(type="deluge", guid=uuid.uuid4())
 
         mock_dl_service = AsyncMock()
-        mock_dl_service.get_all = AsyncMock(return_value=[mock_downloader])
+        mock_dl_service.get_all = AsyncMock(return_value=[usenet, torrent, retired])
 
         session = _mock_session()
 
@@ -162,8 +163,11 @@ class TestRefreshDownloads:
 
             await refresh_downloads()
 
-            # 6 iterations * 1 downloader = 6 kiq calls
+            # Only Usenet needs live progress polling.
             assert mock_refresh.kiq.await_count == 6
+            assert all(
+                call.args == (str(usenet.guid),) for call in mock_refresh.kiq.await_args_list
+            )
             # sleep called 5 times (not after last iteration)
             assert mock_sleep.await_count == 5
 
@@ -731,7 +735,7 @@ class TestAutoDownloadMediaItem:
         from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 
         session = _mock_session()
-        session.scalar = AsyncMock(return_value=None)  # No existing active reservation
+        session.execute.return_value.first.return_value = None  # No existing active reservation
         link = _make_release_link()
         link.blacklisted_reason = None
         release = _make_release(links=[link])
@@ -1042,7 +1046,7 @@ class TestAutoDownloadMediaItem:
         # Only a Usenet client is available.
         downloader = MagicMock()
         downloader.guid = uuid.uuid4()
-        downloader.type = "sabnzbd"
+        downloader.type = "usenet_downloader"
 
         mock_media_service = AsyncMock()
         mock_media_service.select_best_release = AsyncMock(return_value=release)
@@ -1523,7 +1527,6 @@ class TestRefreshDownloader:
         failed_download.user_guid = uuid.uuid4()
 
         mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_client.remove_old = AsyncMock()
 
         mock_dl_service.retry_after_failure = AsyncMock(return_value=uuid.uuid4())
 
@@ -1768,8 +1771,8 @@ class TestRefreshDownloaderNoPath:
             mock_handle.kiq.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_failed_download_remove_old_exception(self):
-        """Cover lines 260-261: remove_old raises exception."""
+    async def test_failed_download_does_not_remove_history(self):
+        """Retain the original job after a failed transfer."""
         from streamarr.modules.downloads.tasks import refresh_downloader
 
         session = _mock_session()
@@ -1783,7 +1786,6 @@ class TestRefreshDownloaderNoPath:
         mock_dl_service = AsyncMock()
 
         mock_client = AsyncMock()
-        mock_client.remove_old = AsyncMock(side_effect=Exception("remove error"))
 
         failed_download = MagicMock()
         failed_download.status = "Failed"
@@ -1802,8 +1804,8 @@ class TestRefreshDownloaderNoPath:
             patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
-            # Should not raise despite remove_old exception
             await refresh_downloader(str(mock_downloader.guid))
+            mock_client.remove.assert_not_called()
             mock_dl_service.retry_after_failure.assert_awaited_once_with(failed_download)
 
 
@@ -2664,7 +2666,7 @@ class TestAutoDownloadEdgeCases:
 
         mock_downloader = MagicMock()
         mock_downloader.guid = uuid.uuid4()
-        mock_downloader.type = "sabnzbd"
+        mock_downloader.type = "usenet_downloader"
 
         mock_media_service = AsyncMock()
         mock_media_service.select_best_release = AsyncMock(return_value=release)
@@ -2722,7 +2724,7 @@ class TestAutoDownloadEdgeCases:
 
         mock_downloader = MagicMock()
         mock_downloader.guid = uuid.uuid4()
-        mock_downloader.type = "sabnzbd"
+        mock_downloader.type = "usenet_downloader"
 
         mock_media_service = AsyncMock()
         mock_media_service.select_best_release = AsyncMock(return_value=release)

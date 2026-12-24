@@ -732,68 +732,6 @@ class TestDownloadService:
 
         return DownloadService(db=db or AsyncMock())
 
-    @pytest.mark.asyncio
-    async def test_extract_external_id_deluge(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "Deluge"
-
-        result = await svc.extract_external_id_from_response(
-            downloader, {"torrent_hash": "abc123"}
-        )
-        assert result == "abc123"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_deluge_missing(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "Deluge"
-
-        result = await svc.extract_external_id_from_response(downloader, {})
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_sabnzbd(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "sabnzbd"
-
-        result = await svc.extract_external_id_from_response(
-            downloader, {"nzo_ids": ["nzo_123"]}
-        )
-        assert result == "nzo_123"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_sabnzbd_empty(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "sabnzbd"
-
-        result = await svc.extract_external_id_from_response(
-            downloader, {"nzo_ids": []}
-        )
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_usenet_downloader(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "usenet_downloader"
-
-        result = await svc.extract_external_id_from_response(
-            downloader, {"job_id": "job-42"}
-        )
-        assert result == "job-42"
-
-    @pytest.mark.asyncio
-    async def test_extract_external_id_usenet_downloader_missing(self):
-        svc = self._make_service()
-        downloader = MagicMock()
-        downloader.type = "usenet_downloader"
-
-        result = await svc.extract_external_id_from_response(downloader, {})
-        assert result is None
-
     def test_is_valid_video_file(self, tmp_path):
         svc = self._make_service()
 

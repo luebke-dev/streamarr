@@ -6,12 +6,12 @@ from pydantic import field_validator
 
 from streamarr.shared.schemas import BaseSchema
 
-DownloaderType = Literal["sabnzbd", "deluge", "torrent_downloader", "usenet_downloader"]
+DownloaderType = Literal["usenet_downloader", "torrent_downloader"]
 DOWNLOADER_TYPES = get_args(DownloaderType)
 
 
-class _DownloaderCommon(BaseSchema):
-    """Fields shared by every downloader schema, excluding the secret api_key."""
+class DownloaderConfig(BaseSchema):
+    """A Streamarr service authenticates requests with the deployment signing key."""
 
     host: str
     ssl: bool = False
@@ -25,17 +25,7 @@ class _DownloaderCommon(BaseSchema):
         return value.lower() if isinstance(value, str) else value
 
 
-class DownloaderCreate(_DownloaderCommon):
-    api_key: str | None = None
-
-
-class DownloaderUpdate(_DownloaderCommon):
-    # Optional: empty / missing means "keep the existing value".
-    api_key: str | None = None
-
-
-class DownloaderRead(_DownloaderCommon):
+class DownloaderRead(DownloaderConfig):
     guid: uuid.UUID
     created_at: datetime
     updated_at: datetime
-    api_key_configured: bool = False

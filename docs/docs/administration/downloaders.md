@@ -1,5 +1,5 @@
 ---
-description: Configure Streamarr Usenet and Torrent services, set up WireGuard, enter NNTP credentials, connect external clients and check imports and download progress.
+description: Configure Streamarr Usenet and Torrent services, set up WireGuard, enter NNTP credentials and check download progress and imports.
 ---
 
 # Downloaders
@@ -17,7 +17,7 @@ Use the refresh button to check availability. Select **Use service** to review a
 | Streamarr Usenet | `http://usenet-downloader:3000` | NZB releases. Requires an NNTP provider. |
 | Streamarr Torrent | `http://torrent-downloader:3000` | Torrent links and magnet URIs. |
 
-The service addresses are for the server containers. Keep them private. You can use these services without SABnzbd or Deluge.
+The service addresses are for the server containers. Keep them private.
 
 ### Usenet provider
 
@@ -39,7 +39,7 @@ Each built-in downloader can run its own WireGuard tunnel. A fresh downloader st
 
 Use a file up to 16 KiB with one interface and one peer. Supply a numeric endpoint IP and UDP port, a DNS server IP reachable through the tunnel, and one address per IP version in use. Set `AllowedIPs` to `0.0.0.0/0` for IPv4, `::/0` for IPv6, or both for a dual-stack tunnel. Streamarr rejects split routes and scripts. Allow outbound UDP to the profile endpoint in the host or network firewall.
 
-The tunnel carries the downloader's DNS requests, NZB or torrent file retrieval and payload transfers. It also carries tracker requests and supported peer discovery. The Torrent service uses outgoing TCP peers in VPN mode. It does not open a direct peer listener. Indexer searches run on the server. Internal job requests, callbacks and external download clients keep their own network paths.
+The tunnel carries the downloader's DNS requests, NZB or torrent file retrieval and payload transfers. It also carries tracker requests and supported peer discovery. The Torrent service uses outgoing TCP peers in VPN mode. It does not open a direct peer listener. Indexer searches run on the server. Job requests and callbacks stay on the service network.
 
 **If the tunnel goes down**, the affected service blocks download traffic and retries the tunnel. A missing or unreadable saved profile also blocks downloads. Check the endpoint, UDP access and device key before reimporting a profile. Only confirm **Disable VPN** or **Remove profile** if you want to allow direct connections, including for queued jobs.
 
@@ -80,9 +80,9 @@ Only `GET /api/health` is public. Keep job and callback traffic inside a trusted
 
 ## Managing downloaders
 
-Open **Administration → Downloaders**. Check existing entries first. If a service is missing, choose **Add Downloader**, enter a label, select **Downloader Type** and fill in the fields for that type. Use the internal URL above for a built-in service.
+Open **Administration → Downloaders**. Choose **Use service** for a detected instance. To connect another instance of Streamarr Usenet or Streamarr Torrent, choose **Add Downloader**, enter a label, select the service and provide its base URL. Use an address the API and worker can reach. For HTTPS, keep certificate verification enabled.
 
-External clients are optional. For SABnzbd use its base URL and API key. For Deluge use the Web UI URL and password. Use URLs that the API and worker can reach. A container's `localhost` points to that container. Make the finished files readable by the worker.
+Each instance must use the same signing key as the server and make completed files available to the worker. If the bundled service is configured, Streamarr uses it exclusively for that protocol, including retries. This keeps downloads on the configured VPN path.
 
 ## Monitoring the download queue
 
@@ -98,7 +98,7 @@ If a Usenet provider temporarily stops responding, the downloader keeps the same
 
 ## Recovering an interrupted import
 
-Update the API, worker and both built-in downloaders together. Each built-in download keeps its job ID across retries. If a third-party client loses the reply to a submission, check its queue before retrying manually. Streamarr leaves an uncertain submission pending to avoid fetching the same release twice.
+If a service accepts a job but the response is lost, Streamarr retries on the same instance with the same job ID. This prevents a second transfer of the same release.
 
 After a transfer finishes, Streamarr saves the import path and file list. If the library mount is temporarily unavailable, restore the mount and let the worker retry. A missing mount does not blacklist the release. The worker stops after seven deliveries. Check storage and worker logs before reimporting.
 

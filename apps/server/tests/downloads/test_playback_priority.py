@@ -54,15 +54,16 @@ async def test_play_precedes_search_and_only_boosts_the_requested_item(
     assert action.status == ("downloading" if linked else "searching")
     enqueue.assert_awaited_once()
     assert len(priority_cache) == 1
-    for kind in ("usenet_downloader", "torrent_downloader", "deluge", "sabnzbd"):
-        downloader = Downloader(guid=uuid4(), type=kind)
-        client = AsyncMock()
-        await DownloadService._submit(client, downloader, "background", uuid4())
-        client.add_by_url.assert_awaited_once_with("background")
-        for link in ("first", "replacement"):
-            await DownloadService._submit(client, downloader, link, media)
-            expected = {"priority": PLAY_NOW} if kind.endswith("_downloader") else {}
-            client.add_by_url.assert_awaited_with(link, **expected)
+    job_id = uuid4()
+    client = AsyncMock()
+    client.add_by_url.return_value = {"job_id": str(job_id)}
+    await DownloadService._submit(client, "background", uuid4(), job_id)
+    client.add_by_url.assert_awaited_once_with("background", job_id=str(job_id))
+    for link in ("first", "replacement"):
+        await DownloadService._submit(client, link, media, job_id)
+        client.add_by_url.assert_awaited_with(
+            link, job_id=str(job_id), priority=PLAY_NOW
+        )
     priority_cache.clear()
     assert not await download_status.playback_requested(media)
 
@@ -97,7 +98,9 @@ async def test_manual_pauses_and_terminal_states_are_untouched(priority_cache, s
     assert not priority_cache
 
 
-async def test_pending_and_legacy_downloaders_are_safe(monkeypatch, priority_cache):
+async def test_pending_and_unreachable_downloaders_are_safe(
+    monkeypatch, priority_cache
+):
     assert not priority_cache
     job = SimpleNamespace(
         status="pending",
@@ -126,9 +129,10 @@ async def test_internal_priority_payloads(monkeypatch, cls):
     request = AsyncMock(return_value={"id": job, "priority": 10})
     monkeypatch.setattr(client, "_request", request)
     try:
-        await client.add_by_url(
+        response = await client.add_by_url(
             "https://indexer.invalid/grab/123", priority=PLAY_NOW, job_id=job
         )
+        assert response["job_id"] == job
         assert request.await_args.kwargs["json"]["job_id"] == job
         assert request.await_args.kwargs["json"]["priority"] == 10
         assert await client.promote_job(job)
@@ -136,5 +140,17 @@ async def test_internal_priority_payloads(monkeypatch, cls):
         with pytest.raises(ValueError):
             await client.promote_job("../invalid")
         assert request.await_count == 2
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("cls", [UsenetDownloader, TorrentDownloader])
+@pytest.mark.parametrize("ack", [{}, {"id": "different"}])
+async def test_job_acknowledgement_has_to_match_submission(monkeypatch, cls, ack):
+    client = cls("http://downloader.invalid")
+    monkeypatch.setattr(client, "_request", AsyncMock(return_value=ack))
+    try:
+        with pytest.raises(ValueError, match="Unexpected job ID"):
+            await client.add_by_url("https://indexer.invalid/grab/123", job_id=uuid4())
     finally:
         await client.close()

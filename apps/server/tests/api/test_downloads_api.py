@@ -20,7 +20,7 @@ async def _create_downloader(db_session: AsyncSession) -> Downloader:
         guid=uuid.uuid4(),
         host="http://localhost:8080",
         api_key="test-key",
-        type="sabnzbd",
+        type="usenet_downloader",
         label="Test DL",
         ssl=False,
         verify_ssl=True,
@@ -337,3 +337,33 @@ async def test_failed_download_shows_only_confirmed_retry(client, admin_headers,
     assert (await client.get(url, headers=admin_headers)).json()[0]["retry_action"] is None
     await note_retry(failed.guid, "alternative")
     assert (await client.get(url, headers=admin_headers)).json()[0]["retry_action"] == "alternative"
+
+
+@pytest.mark.parametrize("kind", ["sabnzbd", "deluge"])
+async def test_retired_download_is_history_only(db_session, monkeypatch, kind):
+    from streamarr.modules.acquisition.services.upgrade_scan import UpgradeScanService
+    from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.downloads.services.downloader import DownloaderService
+    from streamarr.modules.playback.queries import current_download
+
+    movie, link = await _create_movie_with_release_link(db_session)
+    old = await _create_downloader(db_session)
+    old.type = kind
+    await db_session.commit()
+    job = await _create_download(
+        db_session, old.guid, status="pending", media_release_link_guid=link.guid
+    )
+    job.external_id = str(job.guid)
+    await db_session.commit()
+    native = await _create_downloader(db_session)
+    service = DownloadService(db_session)
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: pytest.fail("Unexpected submission"))
+
+    assert await current_download(db_session, movie.guid) is None
+    assert not await UpgradeScanService(db_session)._has_active_download(movie.guid)
+    assert await service.get_by_external_id(job.external_id) is None
+    [history] = await service.list_downloads()
+    assert history["status"] == "inactive" and history["speed_bps"] is None
+    assert await service.add_media_download(link.guid, [native], "movie") is None
+    await db_session.refresh(job)
+    assert job.status == "pending" and job.downloader_id == old.guid

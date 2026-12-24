@@ -3357,7 +3357,6 @@ export default {
     extensions: 'Extensions',
     extensionsText:
       'Connect indexers for search and downloaders for transfers. Built-in services are detected automatically.',
-    downloaderKey: 'API key or password',
     downloaderUrl: 'Enter an HTTP or HTTPS address without credentials.',
     adopt: 'Use service',
     serviceUnavailable: 'Service unavailable',
@@ -3710,6 +3709,7 @@ export default {
       failed: 'Failed',
       imported: 'Imported',
       cancelled: 'Cancelled',
+      inactive: 'Downloader removed',
     },
 
     statusDetails: {
@@ -3783,7 +3783,7 @@ export default {
       checkFailed: 'Could not verify the VPN IP.',
     },
     title: 'Downloaders',
-    subtitle: 'Set up Usenet and torrents or connect other download clients.',
+    subtitle: 'Configure Streamarr Usenet and Streamarr Torrent.',
     nntpHost: 'NNTP host',
     discoveryError: 'Could not check the built-in services.',
     unknown: 'Configuration status unknown',
@@ -3798,11 +3798,8 @@ export default {
     fields: {
       label: 'Label *',
       labelHint: 'A descriptive name for this downloader',
-      type: 'Downloader Type *',
-      typeHint: 'Select the download client type',
       downloaderType: 'Downloader Type *',
       downloaderTypeHint: 'Select the downloader client type',
-      useSSL: 'Use SSL',
       verifySSL: 'Verify SSL Certificate',
       cancel: 'Cancel',
       save: 'Save',

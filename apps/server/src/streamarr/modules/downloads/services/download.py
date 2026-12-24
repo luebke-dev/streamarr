@@ -25,6 +25,8 @@ from streamarr.infrastructure.observability.metrics import (
 from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
+from streamarr.modules.downloads.schemas.downloader import DOWNLOADER_TYPES
 from streamarr.modules.downloads.services.dispatch import (
     lock_submission,
     reserve_download,
@@ -267,17 +269,26 @@ class DownloadService:
         response = []
         for download in downloads:
             meta = self._build_display_title(download)
+            # Keep the original record, but don't offer live controls on a
+            # job that Streamarr can no longer reach.
+            status = download.status
+            if (
+                download.downloader
+                and download.downloader.type.lower() not in DOWNLOADER_TYPES
+                and status.lower() not in {"imported", "failed", "completed", "cancelled"}
+            ):
+                status = "inactive"
             response.append(
                 {
                     "guid": str(download.guid),
                     "title": download.title,
                     "display_title": meta["display_title"],
                     "type": download.type,
-                    "status": download.status,
-                    "status_phase": download_phase(download.status),
+                    "status": status,
+                    "status_phase": download_phase(status),
                     "status_detail": download.error_reason,
                     "progress": download.progress,
-                    "speed_bps": download.speed_bps,
+                    "speed_bps": None if status == "inactive" else download.speed_bps,
                     "media_item_guid": meta["media_item_guid"],
                     "media_title": meta["media_title"],
                     "show_title": meta["show_title"],
@@ -330,7 +341,7 @@ class DownloadService:
             return None
 
         if download.external_id and download.downloader_id:
-            downloader = await self.db.get(Downloader, download.downloader_id)
+            downloader = await DownloaderService(self.db).get_model_by_id(download.downloader_id)
             if downloader is not None:
                 client = None
                 try:
@@ -371,27 +382,28 @@ class DownloadService:
         if not (download.external_id and download.downloader_id):
             return download
 
-        downloader = await self.db.get(Downloader, download.downloader_id)
-        if downloader is not None:
-            client = None
-            try:
-                client = self.get_downloader_client(downloader)
-                if paused:
-                    await client.pause_download(download.external_id)
-                else:
-                    await client.resume_job(download.external_id)
-            except Exception as exc:
-                logger.warning(
-                    "Could not %s %s on downloader %s: %s",
-                    "pause" if paused else "resume",
-                    download.external_id,
-                    downloader.label,
-                    exc,
-                )
-                raise
-            finally:
-                if client is not None:
-                    await client.close()
+        downloader = await DownloaderService(self.db).get_model_by_id(download.downloader_id)
+        if downloader is None:
+            return None
+        client = None
+        try:
+            client = self.get_downloader_client(downloader)
+            if paused:
+                await client.pause_download(download.external_id)
+            else:
+                await client.resume_job(download.external_id)
+        except Exception as exc:
+            logger.warning(
+                "Could not %s %s on downloader %s: %s",
+                "pause" if paused else "resume",
+                download.external_id,
+                downloader.label,
+                exc,
+            )
+            raise
+        finally:
+            if client is not None:
+                await client.close()
 
         download.status = DownloadStatus.QUEUED
         if not paused:
@@ -410,56 +422,18 @@ class DownloadService:
         """Build the client configured for this downloader."""
         return DownloaderService.get_client(downloader)
 
-    async def extract_external_id_from_response(
-        self, downloader: Downloader, status: dict
-    ) -> str | None:
-        """Extract external ID from downloader response based on downloader type.
-
-        Args:
-            downloader: The downloader instance
-            status: Response from the downloader's add_by_url method
-
-        Returns:
-            External ID string if successful, None otherwise
-        """
-        downloader_type = downloader.type.lower()
-
-        if downloader_type == "deluge":
-            external_id = status.get("torrent_hash")
-            if not external_id:
-                logger.error(
-                    "Failed to get torrent hash from Deluge response: %s", status
-                )
-                return None
-        elif downloader_type in ("torrent_downloader", "usenet_downloader"):
-            external_id = status.get("job_id")
-            if not external_id:
-                logger.error(
-                    "Failed to get job_id from %s response: %s", downloader_type, status
-                )
-                return None
-        elif downloader_type == "sabnzbd":
-            nzo_ids = status.get("nzo_ids", [])
-            if not nzo_ids:
-                logger.error("Failed to get nzo_ids from SABnzbd response: %s", status)
-                return None
-            external_id = nzo_ids[0]
-        else:
-            return None
-
-        return external_id
-
     @staticmethod
     async def _submit(
-        client, downloader: Downloader, link: str, media_id: uuid.UUID, job_id: uuid.UUID | None = None
-    ):
-        options: dict[str, int | str] = {}
-        if downloader.type.lower() in WEBHOOK_DOWNLOADERS.values():
-            if job_id is not None:
-                options["job_id"] = str(job_id)
-            if await playback_requested(media_id):
-                options["priority"] = PLAY_NOW
-        return await client.add_by_url(link, **options)
+        client: DownloaderClient, link: str, media_id: uuid.UUID, job_id: uuid.UUID
+    ) -> str:
+        options: dict[str, int | str] = {"job_id": str(job_id)}
+        if await playback_requested(media_id):
+            options["priority"] = PLAY_NOW
+        response = await client.add_by_url(link, **options)
+        external_id = response.get("job_id")
+        if not external_id:
+            raise ValueError("Missing job acknowledgement")
+        return external_id
 
     async def _dispatch_pending(
         self, job: Download, link: MediaReleaseLink, targets: list[Downloader]
@@ -471,12 +445,9 @@ class DownloadService:
                 continue
             client = self.get_downloader_client(target)
             try:
-                status = await self._submit(
-                    client, target, link.link, link.release.media_item_guid, job.guid
+                external_id = await self._submit(
+                    client, link.link, link.release.media_item_guid, job.guid
                 )
-                external_id = await self.extract_external_id_from_response(target, status)
-                if not external_id:
-                    raise ValueError("Missing job acknowledgement")
             except Exception as exc:
                 job.error_reason = type(exc).__name__
                 logger.warning(
@@ -552,7 +523,7 @@ class DownloadService:
                 user_guid=user_guid,
             ),
         )
-        if job.status != DownloadStatus.PENDING or (
+        if job is None or job.status != DownloadStatus.PENDING or (
             job.dispatch_started_at is not None and job.external_id is None
         ):
             await self.db.commit()
@@ -770,7 +741,7 @@ class DownloadService:
         Returns:
             Download object if found, None otherwise
         """
-        query = select(Download).where(Download.external_id == external_id)
+        query = select(Download).where(SUPPORTED_DOWNLOAD, Download.external_id == external_id)
         if download_guid:
             query = query.where(Download.guid == uuid.UUID(download_guid))
         if downloader_type:
@@ -944,13 +915,7 @@ class DownloadService:
                 return None
 
             # Get the downloader to queue the alternative
-            downloader = None
-            if download.downloader_id:
-                dl_result = await self.db.execute(
-                    select(Downloader).where(Downloader.guid == download.downloader_id)
-                )
-                downloader = dl_result.scalar_one_or_none()
-
+            downloader = await DownloaderService(self.db).get_model_by_id(download.downloader_id)
             if not downloader:
                 return None
             alt_link = next((

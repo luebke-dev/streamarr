@@ -311,7 +311,7 @@ class TestDownloadRecordsCleanupDB:
         downloader = Downloader(
             guid=uuid.uuid4(),
             label="Test",
-            type="sabnzbd",
+            type="usenet_downloader",
             host="http://localhost",
             api_key="key",
         )
@@ -370,7 +370,7 @@ class TestDownloadRecordsCleanupDB:
         downloader = Downloader(
             guid=uuid.uuid4(),
             label="Test2",
-            type="sabnzbd",
+            type="usenet_downloader",
             host="http://localhost",
             api_key="key2",
         )

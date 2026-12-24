@@ -14,7 +14,7 @@ INSTALL_DIR="$tmp/project"
 STATE_ROOT="$tmp/data"
 # Exercise the interactive defaults with no legacy service ports in the environment.
 (
-    unset LIGHTRAYS_PORT SABNZBD_PORT
+    unset LIGHTRAYS_PORT
     configure < <(printf '\n%.0s' {1..32}) >/dev/null 2>&1
     validate_configuration
     [[ $GAMING == false && $PROXY_MODE == local && ${#nodes[@]} == 0 ]]
@@ -71,7 +71,7 @@ assert services["backend"]["environment"]["LIGHTRAYS_URL"]=="http://lightrays:80
 assert services["lightrays"]["environment"]["LIGHTRAYS_GAME_CONTAINERS"]=="0"
 assert services["lightrays"]["environment"]["LIGHTRAYS_MEDIA_ENABLED"]=="1"
 assert services["backend"]["environment"]["STREAMARR_MEDIA_PROXY"]=="nginx"
-for target in ["/library","/temp","/cache","/downloads","/usenet-downloads","/torrent-downloads"]:
+for target in ["/library","/temp","/cache","/usenet-downloads","/torrent-downloads"]:
     def mount(service):
         return next(v for v in services[service]["volumes"] if v["target"]==target)
     assert mount("backend")["source"]==mount("lightrays")["source"]
@@ -111,7 +111,9 @@ printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsea
 docker compose --profile '*' config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-assert {"coturn","prometheus","grafana"}.isdisjoint(services)
+assert {"coturn","prometheus","grafana","sabnzbd","deluge"}.isdisjoint(services)
+for name in ("backend","worker","lightrays"):
+    assert not {"/downloads","/incomplete"}.intersection(v["target"] for v in services[name]["volumes"])
 for name in ("torrent-downloader","usenet-downloader"):
     assert name in services
     state = next(v for v in services[name]["volumes"] if v["target"] == "/data")

@@ -102,13 +102,13 @@ async def media_release(
 
 @pytest_asyncio.fixture
 async def downloader(db_session: AsyncSession) -> Downloader:
-    """Create a Sabnzbd-type downloader."""
+    """Create a Streamarr Usenet downloader."""
     dl = Downloader(
         guid=uuid.uuid4(),
-        label="Test SAB",
+        label="Test Usenet",
         host="localhost:8080",
         api_key="test-key",
-        type="sabnzbd",
+        type="usenet_downloader",
         ssl=False,
         verify_ssl=False,
     )
@@ -148,7 +148,7 @@ async def download_record(
         type="movie",
         downloader_id=downloader.guid,
         status="queued",
-        external_id="SABnzbd_nzo_abc123",
+        external_id="job_abc123",
         media_release_link_guid=release_link.guid,
     )
     db_session.add(dl)
@@ -719,69 +719,6 @@ class TestGetDownloaderClient:
 
 
 # ===========================================================================
-# DownloadService -- extract_external_id_from_response
-# ===========================================================================
-
-
-class TestExtractExternalId:
-    @pytest.mark.asyncio
-    async def test_deluge_extracts_torrent_hash(self, db_session: AsyncSession):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "Deluge"
-        result = await svc.extract_external_id_from_response(
-            dl, {"torrent_hash": "abc123"}
-        )
-        assert result == "abc123"
-
-    @pytest.mark.asyncio
-    async def test_deluge_returns_none_without_hash(self, db_session: AsyncSession):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "Deluge"
-        result = await svc.extract_external_id_from_response(dl, {})
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_torrent_downloader_extracts_job_id(self, db_session: AsyncSession):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "torrent_downloader"
-        result = await svc.extract_external_id_from_response(
-            dl, {"job_id": "job-xyz"}
-        )
-        assert result == "job-xyz"
-
-    @pytest.mark.asyncio
-    async def test_torrent_downloader_returns_none_without_job_id(self, db_session: AsyncSession):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "torrent_downloader"
-        result = await svc.extract_external_id_from_response(dl, {})
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_sabnzbd_extracts_first_nzo_id(self, db_session: AsyncSession):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "sabnzbd"
-        result = await svc.extract_external_id_from_response(
-            dl, {"nzo_ids": ["nzo_abc", "nzo_def"]}
-        )
-        assert result == "nzo_abc"
-
-    @pytest.mark.asyncio
-    async def test_sabnzbd_returns_none_without_nzo_ids(
-        self, db_session: AsyncSession
-    ):
-        svc = _download_service(db_session)
-        dl = MagicMock(spec=Downloader)
-        dl.type = "sabnzbd"
-        result = await svc.extract_external_id_from_response(dl, {})
-        assert result is None
-
-
-# ===========================================================================
 # DownloadService -- add_media_download
 # ===========================================================================
 
@@ -808,7 +745,7 @@ class TestAddMediaDownload:
         svc = _download_service(db_session)
 
         mock_client = AsyncMock()
-        mock_client.add_by_url = AsyncMock(return_value={"nzo_ids": ["nzo_test1"]})
+        mock_client.add_by_url.side_effect = lambda _link, **kwargs: {"job_id": kwargs["job_id"]}
 
         with patch.object(svc, "get_downloader_client", return_value=mock_client):
             result = await svc.add_media_download(
@@ -817,7 +754,7 @@ class TestAddMediaDownload:
 
         assert result is not None
         assert result.status == "queued"
-        assert result.external_id == "nzo_test1"
+        assert result.external_id == str(result.guid)
 
     @pytest.mark.asyncio
     async def test_returns_none_when_all_downloaders_fail(
@@ -879,15 +816,11 @@ class TestAddMediaDownload:
         assert pending.status == "pending"  # still retryable
         assert pending.error_reason
         assert "ReadTimeout" in pending.error_reason
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            again = await svc.add_media_download(release_link.guid, [downloader], "movie")
-        assert again.guid == pending.guid
+        assert pending.external_id == str(pending.guid)
         mock_client.add_by_url.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_native_retry_retains_job_key(self, db_session, downloader, release_link):
-        downloader.type = "usenet_downloader"
-        await db_session.commit()
         svc = _download_service(db_session)
         client = AsyncMock()
         client.add_by_url.side_effect = httpx.ReadTimeout("not retained in the database")
@@ -946,6 +879,7 @@ class TestUpdateDownloadsFromClient:
         downloader: Downloader,
     ):
         """Already-imported downloads are not updated."""
+        downloader.type = "torrent_downloader"
         download_record.status = "Imported"
         db_session.add(download_record)
         await db_session.commit()
@@ -985,6 +919,7 @@ class TestUpdateDownloadsFromClient:
         download_record: Download,
         downloader: Downloader,
     ):
+        downloader.type = "torrent_downloader"
         svc = _download_service(db_session)
         mock_client = AsyncMock()
         mock_client.get_downloads = AsyncMock(
@@ -1156,7 +1091,7 @@ class TestBlacklistDownload:
             guid=uuid.uuid4(),
             label="Temp",
             host="localhost",
-            type="sabnzbd",
+            type="usenet_downloader",
             ssl=False,
             verify_ssl=False,
         )
@@ -1206,7 +1141,7 @@ class TestGetMediaItemGuidForDownload:
             guid=uuid.uuid4(),
             label="Temp2",
             host="localhost",
-            type="sabnzbd",
+            type="usenet_downloader",
             ssl=False,
             verify_ssl=False,
         )
@@ -1653,8 +1588,9 @@ class TestPaymentWebhookUnpaid:
 
 
 async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, downloader, download_record):
+    downloader.type = "torrent_downloader"
     other = Downloader(
-        guid=uuid.uuid4(), label="Other", type="sabnzbd", host="localhost:8081",
+        guid=uuid.uuid4(), label="Other", type="usenet_downloader", host="localhost:8081",
         api_key="test-key", ssl=False, verify_ssl=False,
     )
     duplicate = Download(
@@ -1687,6 +1623,7 @@ async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, 
 
 
 async def test_bad_progress_does_not_abort_poll_or_lose_progress(db_session, downloader, download_record):
+    downloader.type = "torrent_downloader"
     service = _download_service(db_session)
     client = AsyncMock()
     download_record.progress = 42.5

@@ -1839,9 +1839,9 @@ class TestGetMediaItemDownloads:
 
         downloader = Downloader(
             guid=uuid.uuid4(),
-            label="SABnzbd",
+            label="Streamarr Usenet",
             host="http://localhost:8080",
-            type="sabnzbd",
+            type="usenet_downloader",
         )
         db_session.add(downloader)
         await db_session.flush()

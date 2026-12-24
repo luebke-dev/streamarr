@@ -12,22 +12,12 @@ from streamarr.modules.downloads.service_auth import DownloaderAuth
 PLAY_NOW = 10
 
 
-class DownloaderBase(ABC):
-    """Abstract base class for download clients."""
+class HttpDownloader(ABC):
+    """JSON transport shared by Streamarr's internal downloader services."""
 
     @abstractmethod
     async def add_by_url(self, url: str, **kwargs) -> dict[str, Any]:
         """Add a download by URL. Returns dict with external ID."""
-        pass
-
-    @abstractmethod
-    async def get_downloads(self) -> list[dict[str, Any]]:
-        """Get all downloads with standardized status."""
-        pass
-
-    @abstractmethod
-    async def remove(self, download_id: str | list[str]) -> Any:
-        """Remove download(s)."""
         pass
 
     @abstractmethod
@@ -50,10 +40,6 @@ class DownloaderBase(ABC):
         """Resume all downloads."""
         pass
 
-    async def promote_job(self, job_id: str) -> bool:
-        """External clients do not support in-place playback priority."""
-        return False
-
     async def get_control(self) -> dict[str, Any] | None:
         """Queue control state (``paused``, ``speed_limit_kbps``).
 
@@ -66,14 +52,6 @@ class DownloaderBase(ABC):
         """Cap the queue's download rate. ``None`` removes the cap."""
         raise NotImplementedError
 
-    async def close(self) -> None:  # noqa: B027 - intentional no-op default
-        """Clean up resources."""
-        pass
-
-
-class HttpDownloader(DownloaderBase):
-    """JSON transport shared by Streamarr's internal downloader services."""
-
     mount: str
     statuses = {
         "queued": "Queued",
@@ -82,9 +60,7 @@ class HttpDownloader(DownloaderBase):
         "failed": "Failed",
     }
 
-    def __init__(
-        self, base_url: str, api_key: str | None = None, verify_ssl: bool = True
-    ):
+    def __init__(self, base_url: str, *, verify_ssl: bool = True):
         self.base_url = base_url.rstrip("/")
         self.client = make_async_client(
             verify=verify_ssl,

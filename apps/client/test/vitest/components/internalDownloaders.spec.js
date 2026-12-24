@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
 import DownloadersPage from 'src/pages/admin/DownloadersPage.vue'
+import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import DownloaderWireGuard from 'src/components/admin/DownloaderWireGuard.vue'
 import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 
@@ -12,6 +13,9 @@ const svc = vi.hoisted(() => ({
   saveDownloaderWireGuard: vi.fn(),
   checkDownloaderExit: vi.fn(),
   listDownloaders: vi.fn(),
+  getDownloaderTypes: vi.fn(),
+  createDownloader: vi.fn(),
+  updateDownloader: vi.fn(),
   deleteDownloader: vi.fn(),
 }))
 vi.mock('src/services/acquisitionAdminService', () => svc)
@@ -50,6 +54,9 @@ beforeEach(() => {
     state: 'direct',
   })
   svc.listDownloaders.mockResolvedValue([client])
+  svc.getDownloaderTypes.mockResolvedValue(
+    [usenet, torrent].map((row) => ({ domain: row.type, name: row.label })),
+  )
 })
 
 async function list(embedded = true) {
@@ -66,6 +73,71 @@ async function list(embedded = true) {
   await flushPromises()
   return page
 }
+
+function dialog() {
+  return mount(DownloaderDialog, {
+    global: {
+      stubs: { QDialog: { template: '<div><slot /></div>' } },
+    },
+  })
+}
+
+it.each([usenet, torrent])('adds the detected $label without provider credentials', async (row) => {
+  const panel = dialog()
+  await panel.vm.open(row)
+  await flushPromises()
+  expect(
+    panel
+      .getComponent({ name: 'QSelect' })
+      .props('options')
+      .map((item) => item.domain),
+  ).toEqual([usenet.type, torrent.type])
+  expect(panel.find('input[type="password"]').exists()).toBe(false)
+  expect(panel.findComponent({ name: 'QToggle' }).exists()).toBe(false)
+  await panel.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.createDownloader).toHaveBeenCalledWith({
+    host: row.host,
+    type: row.type,
+    label: row.label,
+    ssl: false,
+    verify_ssl: true,
+  })
+  expect(panel.emitted('saved')).toHaveLength(1)
+  panel.unmount()
+})
+
+it('edits a second Streamarr instance and preserves its HTTPS verification setting', async () => {
+  const panel = dialog()
+  await panel.vm.open({ ...remote, host: remote.host + '/', verify_ssl: false })
+  await flushPromises()
+  expect(panel.getComponent({ name: 'QSelect' }).props('disable')).toBe(true)
+  expect(panel.getComponent({ name: 'QToggle' }).props('modelValue')).toBe(false)
+  await panel.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.updateDownloader).toHaveBeenCalledWith(remote.guid, {
+    host: remote.host,
+    type: remote.type,
+    label: remote.label,
+    ssl: true,
+    verify_ssl: false,
+  })
+  panel.unmount()
+})
+
+it('cannot save an obsolete or unavailable type from stale data', async () => {
+  const panel = dialog()
+  for (const type of ['deluge', 'sabnzbd']) {
+    await panel.vm.open({ ...client, type })
+    await flushPromises()
+    expect(panel.get('button[type="submit"]').element.disabled).toBe(true)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+  }
+  expect(svc.updateDownloader).not.toHaveBeenCalled()
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  panel.unmount()
+})
 
 it.each([true, false])(
   'lists the configured service once and keeps other hosts of that type (setup %s)',

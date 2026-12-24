@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
     MediaRelease,
@@ -31,7 +32,9 @@ async def current_download(
         )
         .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
         .where(
-            MediaRelease.media_item_guid == item_id, Download.status.notin_(excluded),
+            MediaRelease.media_item_guid == item_id,
+            SUPPORTED_DOWNLOAD,
+            Download.status.notin_(excluded),
             MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
         )
         .order_by(Download.created_at.desc().nullslast(), Download.guid)

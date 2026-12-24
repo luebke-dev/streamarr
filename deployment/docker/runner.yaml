@@ -23,7 +23,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:rw
       - ./runner-state:/state/lightrays:rw,z
       - ${DATA_DIR:?Mount the shared data directory}/library:/library:ro,z
-      - ${DATA_DIR:?Mount the shared data directory}/sabnzbd/downloads:/downloads:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/torrent/downloads:/torrent-downloads:ro,z
       - ${DATA_DIR:?Mount the shared data directory}/cache:/cache:rw,z

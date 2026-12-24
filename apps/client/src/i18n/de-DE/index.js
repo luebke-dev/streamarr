@@ -3028,7 +3028,6 @@ export default {
     extensions: 'Erweiterungen',
     extensionsText:
       'Verbinde Indexer für die Suche und Downloader für die Übertragung. Die internen Dienste werden automatisch erkannt.',
-    downloaderKey: 'API-Schlüssel oder Passwort',
     downloaderUrl: 'Gib eine HTTP- oder HTTPS-Adresse ohne Zugangsdaten ein.',
     adopt: 'Übernehmen',
     serviceUnavailable: 'Dienst nicht erreichbar',
@@ -3738,6 +3737,7 @@ export default {
       failed: 'Fehlgeschlagen',
       imported: 'Importiert',
       cancelled: 'Abgebrochen',
+      inactive: 'Downloader entfernt',
     },
 
     statusDetails: {
@@ -3812,7 +3812,7 @@ export default {
       checkFailed: 'Die VPN-IP konnte nicht ermittelt werden.',
     },
     title: 'Downloader',
-    subtitle: 'Richte Usenet und Torrents ein oder verbinde weitere Downloader.',
+    subtitle: 'Richte Streamarr Usenet und Streamarr Torrent ein.',
     nntpHost: 'NNTP-Server',
     discoveryError: 'Die integrierten Dienste konnten nicht geprüft werden.',
     unknown: 'Einrichtungsstatus unbekannt',
@@ -3827,11 +3827,8 @@ export default {
     fields: {
       label: 'Bezeichnung *',
       labelHint: 'Ein beschreibender Name für diesen Downloader',
-      type: 'Downloader-Typ *',
-      typeHint: 'Wählen Sie den Download-Client-Typ',
       downloaderType: 'Downloader-Typ *',
       downloaderTypeHint: 'Downloader-Client-Typ auswählen',
-      useSSL: 'SSL verwenden',
       verifySSL: 'SSL-Zertifikat überprüfen',
       cancel: 'Abbrechen',
       save: 'Speichern',

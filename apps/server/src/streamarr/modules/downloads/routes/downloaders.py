@@ -6,15 +6,15 @@ import uuid
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.modules.downloads.routes import wireguard
 from streamarr.modules.downloads.schemas.downloader import (
-    DownloaderCreate,
+    DownloaderConfig,
     DownloaderRead,
-    DownloaderUpdate,
+    DownloaderType,
 )
 from streamarr.modules.downloads.services.downloader import (
     BUNDLED_ENDPOINTS,
@@ -27,53 +27,29 @@ router.include_router(wireguard.router)
 
 
 class DownloaderTypeInfo(BaseModel):
-    """Information about an available downloader plugin type."""
+    """Information about a supported Streamarr downloader."""
 
-    domain: str
+    domain: DownloaderType
     name: str
     description: str
-    config_schema: dict
 
 
 KNOWN_DOWNLOADER_TYPES = [
     DownloaderTypeInfo(
-        domain="sabnzbd",
-        name="SABnzbd",
-        description="SABnzbd Usenet downloader",
-        config_schema={},
-    ),
-    DownloaderTypeInfo(
-        domain="deluge",
-        name="Deluge",
-        description="Deluge BitTorrent client",
-        config_schema={},
-    ),
-    DownloaderTypeInfo(
-        domain="usenet_downloader",
+        domain=WEBHOOK_DOWNLOADERS["usenet"],
         name="Streamarr Usenet",
-        description="Built-in NNTP downloader (downloaders/usenet)",
-        config_schema={},
+        description="Usenet (NZB)",
     ),
     DownloaderTypeInfo(
-        domain="torrent_downloader",
+        domain=WEBHOOK_DOWNLOADERS["torrent"],
         name="Streamarr Torrent",
-        description="Built-in torrent downloader (downloaders/torrent)",
-        config_schema={},
+        description="BitTorrent (torrent, magnet)",
     ),
 ]
 
 
 @router.get("/types", response_model=list[DownloaderTypeInfo])
-async def list_downloader_types(
-    request: Request,
-    current_user: CurrentSuperuser,
-):
-    """
-    List available downloader types.
-
-    Returns:
-        List of available downloader types with their configuration schemas
-    """
+async def list_downloader_types(current_user: CurrentSuperuser):
     return KNOWN_DOWNLOADER_TYPES
 
 
@@ -123,7 +99,6 @@ async def discover_internal_downloaders(current_user: CurrentSuperuser):
     async with httpx.AsyncClient(timeout=1.5, trust_env=False, follow_redirects=False) as client:
         return await asyncio.gather(*(
             _probe(client, plugin) for plugin in KNOWN_DOWNLOADER_TYPES
-            if plugin.domain in _INTERNAL
         ))
 
 
@@ -228,7 +203,7 @@ async def get_downloader(
 @router.put("/{downloader_id}", response_model=DownloaderRead)
 async def update_downloader(
     downloader_id: uuid.UUID,
-    downloader_in: DownloaderUpdate,
+    downloader_in: DownloaderConfig,
     db: DatabaseSession,
     current_user: CurrentSuperuser,
 ):
@@ -241,7 +216,7 @@ async def update_downloader(
 
 @router.post("", response_model=DownloaderRead)
 async def create_downloader(
-    downloader_in: DownloaderCreate, db: DatabaseSession, current_user: CurrentSuperuser
+    downloader_in: DownloaderConfig, db: DatabaseSession, current_user: CurrentSuperuser
 ):
     return await DownloaderService(db).create(downloader_in)
 

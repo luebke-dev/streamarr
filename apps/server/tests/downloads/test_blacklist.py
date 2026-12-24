@@ -32,8 +32,8 @@ async def download_service(db_session: AsyncSession) -> DownloadService:
 async def test_downloader(db_session: AsyncSession) -> Downloader:
     downloader = Downloader(
         guid=uuid.uuid4(),
-        label="Test SABnzbd",
-        type="sabnzbd",
+        label="Test Streamarr Usenet",
+        type="usenet_downloader",
         host="http://localhost:8080",
         api_key="test-api-key",
     )

@@ -227,7 +227,7 @@ class TestDownloadOverview:
                 label="Broken",
                 host="http://nowhere",
                 api_key="x",
-                type="sabnzbd",
+                type="usenet_downloader",
                 ssl=False,
                 verify_ssl=True,
             )
@@ -331,3 +331,48 @@ async def test_storage_protection(client, admin_headers, monkeypatch):
     for path in ["control/resume", f"{uuid.uuid4()}/resume"]:
         response = await client.post("/api/downloads/" + path, headers=admin_headers)
         assert response.status_code == 409
+
+
+@pytest.mark.parametrize("kind", ["sabnzbd", "deluge"])
+async def test_retired_jobs_remain_in_history_but_never_run(
+    client, admin_headers, db_session, monkeypatch, kind
+):
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime, timedelta
+
+    from streamarr.modules.downloads import tasks
+
+    old = Downloader(
+        guid=uuid.uuid4(), type=kind, label="Old", host="http://unused.invalid"
+    )
+    job = Download(
+        guid=uuid.uuid4(),
+        downloader_id=old.guid,
+        title="Old job",
+        type="movie",
+        status="pending",
+        external_id="old-id",
+        created_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    db_session.add_all([old, job])
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(tasks.sessionmanager, "session", session)
+    monkeypatch.setattr(
+        DownloaderService,
+        "get_client",
+        lambda _: pytest.fail("Retired service contacted"),
+    )
+    assert (await tasks.retry_stuck_downloads())["stuck"] == 0
+    overview = await DownloadControlService(db_session).overview()
+    assert overview["downloaders"] == [] and overview["counts"]["queued"] == 0
+    response = await client.post(
+        f"/api/downloads/{job.guid}/pause", headers=admin_headers
+    )
+    assert response.status_code == 404
+    await db_session.refresh(job)
+    assert job.status == "pending" and job.downloader_id == old.guid

@@ -24,9 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
+    download_status_value,
     note_playback_request,
 )
 from streamarr.modules.downloads.services.downloader import (
@@ -36,8 +38,10 @@ from streamarr.modules.downloads.services.downloader import (
 
 logger = logging.getLogger(__name__)
 
-# Row statuses that still have work ahead of them.
-_ACTIVE_STATUSES = ("queued", "pending", "in_progress", "downloading", "paused")
+# Keep the live queue and its database fallback in the same three groups.
+_QUEUE_STATUSES = ("queued", "downloading", "paused")
+_QUEUE_ALIASES = {"pending": "queued", "in_progress": "downloading"}
+_ACTIVE_STATUSES = (*_QUEUE_STATUSES, *_QUEUE_ALIASES)
 _queue_paused: TTLCache[UUID, bool] = TTLCache(maxsize=128, ttl=3)
 _promoted: TTLCache[tuple[UUID, str], bool] = TTLCache(maxsize=2048, ttl=900)
 
@@ -131,20 +135,18 @@ class DownloadControlService:
         status = func.lower(Download.status)
         rows = await self.db.execute(
             select(status, func.count())
-            .where(status.in_(_ACTIVE_STATUSES))
+            .where(SUPPORTED_DOWNLOAD, status.in_(_ACTIVE_STATUSES))
             .group_by(status)
         )
-        counts = dict(rows.tuples().all())
-        return {
-            "queued": counts.get("queued", 0) + counts.get("pending", 0),
-            "downloading": counts.get("downloading", 0) + counts.get("in_progress", 0),
-            "paused": counts.get("paused", 0),
-        }
+        counts = dict.fromkeys(_QUEUE_STATUSES, 0)
+        for state, count in rows.tuples():
+            counts[_QUEUE_ALIASES.get(state, state)] += count
+        return counts
 
     async def overview(self, limit: int | None = None) -> dict[str, Any]:
         """Queue state plus live job figures, ready for the UI."""
         downloaders: list[dict[str, Any]] = []
-        jobs: list[dict[str, Any]] = []
+        active: list[dict[str, Any]] = []
         speed_total = 0
 
         for downloader, client in await self._clients():
@@ -170,19 +172,17 @@ class DownloadControlService:
 
             try:
                 for job in await client.get_downloads():
-                    status = str(job.get("status") or "").lower()
-                    if status == "in_progress":
-                        status = "downloading"
-                    if status == "pending":
-                        status = "queued"
+                    state = download_status_value(job.get("status")) or ""
+                    status = _QUEUE_ALIASES.get(state, state)
+                    if status not in _QUEUE_STATUSES:
+                        continue
                     if entry["paused"] and status == "downloading":
                         status = "paused"
                     speed = (
                         int(job.get("speed_bps") or 0) if status == "downloading" else 0
                     )
-                    if status == "downloading":
-                        speed_total += speed
-                    jobs.append(
+                    speed_total += speed
+                    active.append(
                         {
                             "id": str(
                                 job.get("external_id")
@@ -210,7 +210,6 @@ class DownloadControlService:
             await _close(client)
 
         controllable = [d for d in downloaders if d["paused"] is not None]
-        active = [j for j in jobs if j["status"] in ("downloading", "queued", "paused")]
         active.sort(
             key=lambda j: (
                 j["status"] != "downloading",
@@ -224,7 +223,7 @@ class DownloadControlService:
         counts = (
             {
                 status: sum(job["status"] == status for job in active)
-                for status in ("queued", "downloading", "paused")
+                for status in _QUEUE_STATUSES
             }
             if any(not entry["error"] for entry in downloaders)
             else await self._status_counts()

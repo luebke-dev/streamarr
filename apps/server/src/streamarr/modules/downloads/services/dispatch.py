@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.services.downloader import WEBHOOK_DOWNLOADERS
 from streamarr.modules.media.models.media import MediaReleaseLink
 
 
-async def reserve_download(db: AsyncSession, candidate: Download) -> Download:
+async def reserve_download(db: AsyncSession, candidate: Download) -> Download | None:
     """Return the single active row. The caller commits the claim before dispatch."""
     link_id = candidate.media_release_link_guid
     await db.execute(
@@ -19,8 +20,8 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download:
         .where(MediaReleaseLink.guid == link_id)
         .with_for_update()
     )
-    existing = await db.scalar(
-        select(Download)
+    result = await db.execute(
+        select(Download, SUPPORTED_DOWNLOAD)
         .where(
             Download.media_release_link_guid == link_id,
             Download.status.not_in(DownloadStatus.TERMINAL),
@@ -32,28 +33,26 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if existing is not None:
-        return existing
+    row = result.first()
+    if row is not None:
+        existing, supported = row
+        # The unique release claim may still be held by a retired client.
+        # Never move that job, acknowledge it as active or start a duplicate.
+        return existing if supported else None
     db.add(candidate)
     return candidate
 
 
 async def lock_submission(db: AsyncSession, job: Download, target: Downloader) -> bool:
-    """Record the destination durably before sending. Only native jobs are replayable."""
-    internal = target.type.lower() in WEBHOOK_DOWNLOADERS.values()
+    """Record the destination and stable job ID before the first request."""
+    if target.type.lower() not in WEBHOOK_DOWNLOADERS.values():
+        return False
     if job.dispatch_started_at is not None:
-        # A previous POST may have succeeded. Never change host or retry on a
-        # service which cannot deduplicate the request by our job ID.
-        return (
-            internal
-            and job.downloader_id == target.guid
-            and job.external_id == str(job.guid)
-        )
+        # Only replay the same job on its original service.
+        return job.downloader_id == target.guid and job.external_id == str(job.guid)
     job.dispatch_started_at = datetime.now(UTC).replace(tzinfo=None)
     job.downloader_id = target.guid
-    job.external_id = str(job.guid) if internal else None
-    if not internal:
-        job.error_reason = "Awaiting confirmation from the external downloader"
+    job.external_id = str(job.guid)
     await db.commit()
     # A webhook or a second dispatch may have won the race after the commit.
     locked = await db.scalar(

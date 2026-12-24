@@ -39,7 +39,6 @@ class DownloadRefreshWorker:
                 downloader
                 for downloader in downloaders
                 if downloader.type.lower() == WEBHOOK_DOWNLOADERS["usenet"]
-                or downloader.type.lower() not in WEBHOOK_DOWNLOADERS.values()
             ]
 
             from streamarr.modules.downloads.services.download_control import (
@@ -74,8 +73,6 @@ class DownloadRefreshWorker:
         auto_download_media_item_task,
     ) -> None:
         async with sessionmanager.session() as db:
-            # Worker clients need the internal model, including credentials.
-            # The public read schema deliberately omits those secrets.
             downloader = await self.downloader_service_cls(db).get_model_by_id(downloader_id)
             if downloader is None:
                 logger.info("Downloader %s was removed; skipping refresh", downloader_id)
@@ -108,7 +105,7 @@ class DownloadRefreshWorker:
                         logger.warning("Completed download %s has no path", download.external_id)
                 for download in report.failed:
                     await self._handle_failed_download(
-                        download_service, client, download, auto_download_media_item_task
+                        download_service, download, auto_download_media_item_task
                     )
 
     async def _completed_download_path(self, client, download) -> str | None:
@@ -122,14 +119,10 @@ class DownloadRefreshWorker:
             logger.warning("Cannot resolve path for %s: %s", download.external_id, exc)
             return None
 
-    async def _handle_failed_download(self, service, client, download, retry_task) -> None:
+    async def _handle_failed_download(self, service, download, retry_task) -> None:
         media_guid = await service.retry_after_failure(download)
         if media_guid:
             await retry_task.kiq(
                 str(media_guid), None, str(download.user_guid) if download.user_guid else None
             )
             await note_retry(download.guid, "search")
-        try:
-            await client.remove_old(download.external_id)
-        except Exception as exc:
-            logger.warning("Failed to remove failed download from client history: %s", exc)

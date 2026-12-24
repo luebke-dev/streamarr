@@ -28,7 +28,7 @@ API (FastAPI)
   ├── Search       Local catalog, optional Elasticsearch and metadata providers
   ├── Play         On-demand transcoding (HLS), codec negotiation, trickplay sprites
   ├── Stream       HLS segment serving with token auth
-  ├── Downloads    Built-in and external downloaders, routed by media type
+  ├── Downloads    Built-in Usenet and Torrent services, routed by link type
   ├── Indexers     Newznab/Torznab with tier-based search (ID → title fallback)
   ├── Lists        User & system lists, trending, favorites, soft-delete
   ├── Watch Party  Synchronized playback via WebSocket

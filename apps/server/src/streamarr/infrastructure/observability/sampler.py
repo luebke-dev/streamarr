@@ -31,6 +31,7 @@ from streamarr.modules.collections.models.list import List, ListItem, ListType
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOADER
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     download_status_value,
@@ -148,10 +149,8 @@ async def _sample_service_health(db) -> None:
 async def _sample_downloader_clients(db):
     clients = []
     clear_downloader_client_stats()
-    result = await db.execute(select(Downloader))
-    downloaders = result.scalars().all()
     service = DownloaderService(db)
-    for downloader in downloaders:
+    for downloader in await service.get_models():
         downloader_type = _string(downloader.type).lower()
         downloader_label = _string(downloader.label)
         started = time.perf_counter()
@@ -229,9 +228,12 @@ def _sample_storage():
     return storage
 
 
-async def _group_counts(db, identity, *columns):
+async def _group_counts(db, identity, *columns, where=None):
     """Count by the same columns that supply the Prometheus labels."""
-    rows = await db.execute(select(*columns, func.count(identity)).group_by(*columns))
+    query = select(*columns, func.count(identity)).group_by(*columns)
+    if where is not None:
+        query = query.where(where)
+    rows = await db.execute(query)
     counts = {}
     for *values, count in rows:
         labels = tuple(_bool(v) if isinstance(v, bool) else _string(v) for v in values)
@@ -332,7 +334,9 @@ async def sample_inventory_metrics():
             media_releases=await _media_counts(db, MediaRelease),
             downloads=downloads,
             download_progress=progress,
-            downloaders=await _group_counts(db, Downloader.guid, Downloader.type),
+            downloaders=await _group_counts(
+                db, Downloader.guid, Downloader.type, where=SUPPORTED_DOWNLOADER
+            ),
             indexers=await _group_counts(db, Indexer.guid, Indexer.type),
             libraries=await _group_counts(
                 db, Library.guid, Library.type, Library.enabled

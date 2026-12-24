@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 
 # A pending import may outlive the queue or worker. A running import holds
 # the row lock, so recovery skips it even if the acknowledgement is late.
@@ -66,6 +67,7 @@ async def resume_imports(db: AsyncSession, task) -> None:
     jobs = await db.scalars(
         select(Download)
         .where(
+            SUPPORTED_DOWNLOAD,
             Download.status == DownloadStatus.COMPLETED,
             Download.import_due_at <= now,
         )

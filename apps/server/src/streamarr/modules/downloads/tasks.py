@@ -9,6 +9,7 @@ from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.modules.downloads.jobs.downloads import DownloadRefreshWorker
 from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import DownloaderService
@@ -329,6 +330,7 @@ async def retry_stuck_downloads() -> dict:
         rows = await db.execute(
             select(Download)
             .where(Download.status == DownloadStatus.PENDING)
+            .where(SUPPORTED_DOWNLOAD)
             .where(
                 Download.dispatch_started_at.is_(None)
                 | Download.external_id.is_not(None)

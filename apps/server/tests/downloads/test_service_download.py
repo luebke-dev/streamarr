@@ -1,4 +1,4 @@
-"""Tests for DownloadService – covers uncovered lines (151-156, 473-580)."""
+"""Tests for download imports and file validation."""
 
 import uuid
 from pathlib import Path
@@ -38,80 +38,13 @@ def _make_download(**overrides):
 def _make_downloader(**overrides):
     defaults = dict(
         guid=uuid.uuid4(),
-        type="sabnzbd",
+        type="usenet_downloader",
     )
     defaults.update(overrides)
     d = MagicMock()
     for k, v in defaults.items():
         setattr(d, k, v)
     return d
-
-
-# ---------------------------------------------------------------------------
-# extract_external_id_from_response (lines 151-156)
-# ---------------------------------------------------------------------------
-
-
-class TestExtractExternalId:
-    @pytest.mark.asyncio
-    async def test_extract_deluge_id(self, db_session: AsyncSession):
-        """Deluge response extracts torrent_hash."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="deluge")
-        result = await svc.extract_external_id_from_response(
-            downloader, {"torrent_hash": "abc123"}
-        )
-        assert result == "abc123"
-
-    @pytest.mark.asyncio
-    async def test_extract_deluge_no_hash(self, db_session: AsyncSession):
-        """Deluge response without hash returns None."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="deluge")
-        result = await svc.extract_external_id_from_response(
-            downloader, {}
-        )
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_usenet_downloader_id(self, db_session: AsyncSession):
-        """usenet_downloader response extracts job_id."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="usenet_downloader")
-        result = await svc.extract_external_id_from_response(
-            downloader, {"job_id": "job-456"}
-        )
-        assert result == "job-456"
-
-    @pytest.mark.asyncio
-    async def test_extract_usenet_downloader_no_job_id(self, db_session: AsyncSession):
-        """usenet_downloader response without job_id returns None."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="usenet_downloader")
-        result = await svc.extract_external_id_from_response(
-            downloader, {}
-        )
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_extract_sabnzbd_id(self, db_session: AsyncSession):
-        """SABnzbd response extracts first nzo_id."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="sabnzbd")
-        result = await svc.extract_external_id_from_response(
-            downloader, {"nzo_ids": ["SABnzbd_nzo_123"]}
-        )
-        assert result == "SABnzbd_nzo_123"
-
-    @pytest.mark.asyncio
-    async def test_extract_sabnzbd_empty_nzo_ids(self, db_session: AsyncSession):
-        """SABnzbd response with empty nzo_ids returns None."""
-        svc = DownloadService(db_session)
-        downloader = _make_downloader(type="sabnzbd")
-        result = await svc.extract_external_id_from_response(
-            downloader, {"nzo_ids": []}
-        )
-        assert result is None
 
 
 # ---------------------------------------------------------------------------
