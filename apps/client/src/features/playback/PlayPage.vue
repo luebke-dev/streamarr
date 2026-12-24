@@ -313,11 +313,12 @@ import { usePlaybackMarkers } from 'src/features/playback/markers/usePlaybackMar
 import { playbackMimeType } from 'src/features/playback/playbackSource'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { useFavorite } from 'src/features/library/useFavorite'
+import { useOfflineSource } from './useOfflineSource'
+import { usePlayerDialogs } from './usePlayerDialogs'
 import { useOfflineStore } from 'src/features/downloads/offline'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
-import { Dialog, Notify } from 'quasar'
+import { Notify } from 'quasar'
 import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
-import PartyDialog from 'src/features/parties/PartyDialog.vue'
 import { usePartyStore } from 'src/features/parties/party'
 import { usePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import {
@@ -337,20 +338,15 @@ import {
 } from 'src/features/playback/native/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/shared/devices/registerDevice'
 import DesktopHandoff from 'src/features/remote-control/DesktopHandoff.vue'
-import HandoffDialog from 'src/features/remote-control/HandoffDialog.vue'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import {
   preloadWindow,
   useDesktopContinuity,
 } from 'src/features/playback/native/useDesktopContinuity'
 import { getNativePlayer } from 'src/platform/nativePlayer'
-import {
-  checkDownloads,
-  offlineItem,
-  describeDownload,
-} from 'src/features/downloads/offlineLibrary'
+import { offlineItem, describeDownload } from 'src/features/downloads/offlineLibrary'
 import { getPlaybackResume, getPositionHistory } from 'src/features/playback/progress/historyApi'
-import { localPlaybackUrl, localBookUrl } from 'src/platform/nativeOffline'
+import { localBookUrl } from 'src/platform/nativeOffline'
 import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.vue'
@@ -519,7 +515,6 @@ const showReportDialog = ref(false)
 
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
-const offlineObjectMediaGuid = ref('')
 const downloadKey = ref(null)
 const playingDownload = computed(() => Boolean(downloadKey.value))
 let bypassDownload = false
@@ -749,6 +744,16 @@ const videoSources = ref([])
  * and is started before the play endpoint is asked at all.
  */
 const nativeSurfaceRequested = ref(false)
+const { prefersOfflinePlayback, localOnly, tryOfflinePlayback, releaseOfflineSource } =
+  useOfflineSource({
+    route,
+    uuid,
+    contentType,
+    contentInfo,
+    authStore,
+    offlineStore,
+    nativeSurfaceRequested,
+  })
 const usingNativePlayer = computed(
   () => nativeSurfaceRequested.value || status.value === 'native-streaming',
 )
@@ -960,71 +965,6 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
   }
 }
 
-const prefersOfflinePlayback = () => {
-  const requested = String(route.query.offline || '').toLowerCase()
-  return ['1', 'true', 'yes'].includes(requested) || navigator.onLine === false
-}
-
-const localOnly = () =>
-  (isAndroidApp() || isDesktopApp()) && (route.meta.localOnly === true || prefersOfflinePlayback())
-
-const tryOfflinePlayback = async (sourceId) => {
-  const id = uuid.value
-  const native =
-    nativeSurfaceRequested.value ||
-    isDesktopApp() ||
-    (isAndroidApp() && contentType.value === 'book')
-  if (!native && !prefersOfflinePlayback()) return null
-
-  if (native) {
-    const item = offlineItem(id)
-    if (!item || !(await checkDownloads())) return null
-    if (sourceId && item.fileGuid && item.fileGuid !== sourceId) return null
-    if (navigator.onLine && !localOnly() && !authStore.serverUnavailable) {
-      await offlineStore.fetchManifest({ force: true })
-      const entry = offlineStore.findManifestItem(id, { forDownload: true })
-      if (!entry || (sourceId && entry.file_guid !== sourceId)) return null
-    }
-    const localUrl = await localPlaybackUrl(item.key)
-    if (!localUrl || uuid.value !== id || offlineItem(id)?.key !== item.key) return null
-    return {
-      status: 'ready',
-      direct_play: true,
-      direct_file_url: localUrl,
-      offlineKey: item.key,
-      book: item.type === 'book' ? item : null,
-      duration: contentInfo.value?.duration || item.duration || 0,
-      stream_info: { source: 'offline_file' },
-    }
-  }
-
-  try {
-    const offlineEntry = await offlineStore.createObjectUrlForMedia(uuid.value)
-    if (!offlineEntry?.url) return null
-    offlineObjectMediaGuid.value = uuid.value
-    const item = offlineEntry.item || {}
-    return {
-      status: 'ready',
-      direct_play: true,
-      direct_file_url: offlineEntry.url,
-      duration: item.duration || contentInfo.value?.duration || 0,
-      media_source_id: item.file_guid || null,
-      message: 'Ready to play from offline manifest',
-      stream_info: {
-        source: 'offline_manifest',
-        source_file: {
-          file_guid: item.file_guid || null,
-          file_name: item.file_name || null,
-          file_size: item.file_size || null,
-        },
-      },
-    }
-  } catch (error) {
-    logger.warn('[Offline] Offline playback unavailable, falling back to streaming:', error)
-    return null
-  }
-}
-
 // Translate a "downloading" play response into UI state and start polling.
 const handleDownloadingResponse = (playResponse) => {
   status.value = 'downloading'
@@ -1071,78 +1011,24 @@ const handleStartPlaybackError = (err) => {
   loading.value = false
 }
 
-// Media3 stays attached while the WebView presents either player dialog.
-let nativeDialog = null
-let openingDialog = false
 let playerDisposed = false
-watch(uuid, () => nativeDialog?.hide())
-onUnmounted(() => {
+onBeforeUnmount(() => {
   playerDisposed = true
-  nativeDialog?.hide()
 })
-function openNativeParty() {
-  return openPlayerDialog(false)
-}
-async function openPlayerDialog(transfer) {
-  if (status.value !== 'native-streaming') return
-  if (transfer && (localOnly() || partyStore.isInParty)) {
-    const key = localOnly() ? 'transferOffline' : 'transferParty'
-    Notify.create({ message: t('playPage.nativePlayback.' + key) })
-    return
-  }
-  const mediaId = uuid.value
-  const options = transfer
-    ? {
-        component: HandoffDialog,
-        componentProps: { guid: mediaId, position: () => nativePlayer.state.value.position },
-      }
-    : {
-        component: PartyDialog,
-        componentProps: { mediaId, mediaType: contentType.value, fromPlayer: true },
-      }
-  if ((await presentPlayerDialog(options)) && transfer) goBack()
-}
 
-async function presentPlayerDialog(options) {
-  if (openingDialog || playerDisposed) return false
-  const player = getNativePlayer()
-  const surface = status.value === 'native-streaming' && !isDesktopApp()
-  if (surface && (!player?.partyDialog || !nativeSurfaceRequested.value)) return false
-  openingDialog = true
-  let accepted = false
-  const mediaId = uuid.value
-  const previous = status.value
-  try {
-    if (surface) {
-      document.body.classList.add('streamarr-player-party')
-      await player.partyDialog(true)
-    }
-    if (playerDisposed || mediaId !== uuid.value || previous !== status.value) return false
-    await new Promise((resolve) => {
-      nativeDialog = Dialog.create(options)
-      nativeDialog
-        .onOk(() => {
-          accepted = true
-        })
-        .onDismiss(resolve)
-    })
-  } catch (error) {
-    logger.warn('Player dialog unavailable', error)
-  } finally {
-    try {
-      if (surface) await player.partyDialog(false)
-    } finally {
-      document.body.classList.remove('streamarr-player-party')
-      nativeDialog = null
-      openingDialog = false
-    }
-  }
-  return accepted && !playerDisposed && mediaId === uuid.value && previous === status.value
-}
-
+const { openPlayerDialog, presentPlayerDialog, dialogBusy } = usePlayerDialogs({
+  uuid,
+  status,
+  contentType,
+  nativeSurfaceRequested,
+  localOnly,
+  partyStore,
+  position: () => nativePlayer.state.value.position,
+  goBack: () => goBack(),
+})
 const nativePlayer = useNativePlayback({
   releaseSession: (id, token) => stopStreaming(id, token, false),
-  onParty: openNativeParty,
+  onParty: () => openPlayerDialog(false),
   onAction: handleNativeAction,
   onBack: () => goBack(),
   onSeek: (seconds, paused) => restartNegotiatedStream(seconds, false, null, paused),
@@ -2026,7 +1912,7 @@ function currentVideo(id) {
     !id ||
     id !== uuid.value ||
     playerDisposed ||
-    openingDialog ||
+    dialogBusy() ||
     loading.value ||
     isSeeking.value ||
     localOnly() ||
@@ -2107,10 +1993,7 @@ const resetState = () => {
   contentInfo.value = null
   lastPosition.value = 0
   resetDownloadProgress()
-  if (offlineObjectMediaGuid.value) {
-    offlineStore.releaseObjectUrl(offlineObjectMediaGuid.value)
-    offlineObjectMediaGuid.value = ''
-  }
+  releaseOfflineSource()
   savedTrackPreferences.value = null
   videoSources.value = []
   videoJsPlayer.value = null
@@ -2282,11 +2165,6 @@ onUnmounted(() => {
 
   // Remove remote control listener
   unsubscribeRemoteControl()
-
-  if (offlineObjectMediaGuid.value) {
-    offlineStore.releaseObjectUrl(offlineObjectMediaGuid.value)
-    offlineObjectMediaGuid.value = ''
-  }
 
   // Release the native decoder. On Android the video lives in its own surface, so unmounting
   // the page without this leaves it drawing over whatever comes next — and its last position

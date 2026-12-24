@@ -191,6 +191,8 @@ describe('useOfflineStore', () => {
     const store = useOfflineStore()
     await store.createObjectUrlForMedia('media-1')
 
+    store.releaseObjectUrl('media-1', 'blob:stale')
+    expect(store.objectUrls['media-1'].url).toBe('blob:offline-media')
     store.releaseObjectUrl('media-1')
 
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:offline-media')

@@ -164,8 +164,9 @@ export const useOfflineStore = defineStore('offline', () => {
     return request
   }
 
-  function releaseObjectUrl(mediaGuid) {
+  function releaseObjectUrl(mediaGuid, expectedUrl) {
     const entry = objectUrls.value[mediaGuid]
+    if (expectedUrl && entry?.url !== expectedUrl) return
     if (entry?.url) URL.revokeObjectURL(entry.url)
     const next = { ...objectUrls.value }
     delete next[mediaGuid]

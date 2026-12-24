@@ -22,6 +22,7 @@ const play = vi.hoisted(() => vi.fn())
 vi.mock('src/features/playback/usePlay', async (original) => ({
   ...(await original()),
   startPlayback: play,
+  getMediaStreams: async () => ({ streams: [] }),
 }))
 
 const checkContent = vi.hoisted(() => vi.fn())
@@ -55,6 +56,7 @@ async function mountEpisode() {
     },
   )
   const view = { vm: layout.getComponent(PlayPage).vm, unmount: () => layout.unmount() }
+  view.vm.authStore.fetchPlaybackPreferences = vi.fn().mockResolvedValue({})
   return { view, router }
 }
 
@@ -184,6 +186,56 @@ vi.mock('src/features/downloads/offlineLibrary', () => ({
 vi.mock('src/platform/nativeOffline', () => ({
   localPlaybackUrl: vi.fn(),
 }))
+
+it('ignores a confirmed dialog if the player changed state while it was open', async () => {
+  const { view } = await mountEpisode()
+  let confirm, dismiss
+  const dialog = {
+    hide: vi.fn(() => dismiss()),
+    onOk(fn) {
+      confirm = fn
+      return this
+    },
+    onDismiss(fn) {
+      dismiss = fn
+    },
+  }
+  Dialog.create.mockReset().mockReturnValue(dialog)
+  try {
+    view.vm.status = 'streamable'
+    const result = view.vm.presentPlayerDialog({ title: 'Switch' })
+    expect(await view.vm.presentPlayerDialog({ title: 'Duplicate' })).toBe(false)
+    confirm()
+    view.vm.status = 'loading'
+    view.vm.status = 'streamable'
+    expect(await result).toBe(false)
+    expect(Dialog.create).toHaveBeenCalledOnce()
+    expect(dialog.hide).toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})
+
+it('releases a late offline video after the player closes and rejects a different source', async () => {
+  const { view, router } = await mountEpisode()
+  router.currentRoute.value.query.offline = '1'
+  const page = view.vm
+  const entry = { url: 'blob:first', item: { file_guid: 'first' } }
+  const pending = Promise.withResolvers()
+  const release = vi.fn()
+  page.offlineStore.releaseObjectUrl = release
+  page.offlineStore.createObjectUrlForMedia = vi
+    .fn()
+    .mockResolvedValueOnce(entry)
+    .mockReturnValueOnce(pending.promise)
+  expect(await page.tryOfflinePlayback('different')).toBeNull()
+  expect(release).toHaveBeenCalledWith('test', entry.url)
+  const late = page.tryOfflinePlayback('first')
+  view.unmount()
+  pending.resolve(entry)
+  expect(await late).toBeNull()
+  expect(release).toHaveBeenCalledTimes(2)
+})
 
 it('prefers a permitted local copy on a normal online play route', async () => {
   const { localPlaybackUrl } = await import('src/platform/nativeOffline')
