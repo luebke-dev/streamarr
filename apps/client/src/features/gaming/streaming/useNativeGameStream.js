@@ -13,7 +13,8 @@ import {
   displaySize,
   matchGameDisplay,
 } from 'src/features/gaming/sessions/gamePreferences'
-import { ref, onUnmounted } from 'vue'
+import { ref, onScopeDispose } from 'vue'
+import { useInterval } from 'src/shared/composables/useInterval'
 import { desktopGame } from 'src/platform/desktop/game'
 import { isDesktopApp } from 'src/platform/runtime'
 import { logger } from 'src/shared/utils/logger'
@@ -45,14 +46,21 @@ async function desktopNetwork() {
  * shape as `reducePlayerEvent` for media.
  */
 export function reduceGameOutcome(state, outcome, t) {
-  const next = { ...state, error: null, errorStatus: null }
+  const next = {
+    ...state,
+    running: false,
+    runId: null,
+    sessionId: null,
+    error: null,
+    errorStatus: null,
+  }
   if (!outcome) {
-    next.running = false
     next.error = t('playPage.nativeGame.noResponse')
     return next
   }
   switch (outcome.kind) {
     case 'started':
+      next.runId = outcome.runId
       next.sessionId = outcome.sessionId
       next.width = outcome.width
       next.height = outcome.height
@@ -61,7 +69,6 @@ export function reduceGameOutcome(state, outcome, t) {
       next.partyShared = outcome.partyShared ?? null
       break
     case 'refused':
-      next.running = false
       // Carried separately from the message: the UI has to recognise **409**
       // (the ROM is being fetched, so this is a wait rather than an error) and
       // matching on the text would break as soon as the wording changed.
@@ -71,11 +78,9 @@ export function reduceGameOutcome(state, outcome, t) {
       next.error = outcome.advice ? `${outcome.problem} ${outcome.advice}` : outcome.problem
       break
     case 'notInBuild':
-      next.running = false
       next.error = t('playPage.nativeGame.unsupportedBuild')
       break
     default:
-      next.running = false
       next.error = t('playPage.nativeGame.unexpectedResponse', { kind: String(outcome.kind) })
   }
   return next
@@ -85,6 +90,7 @@ export function reduceGameOutcome(state, outcome, t) {
 export function emptyGameState() {
   return {
     running: false,
+    runId: null,
     sessionId: null,
     width: 0,
     height: 0,
@@ -99,13 +105,18 @@ export function emptyGameState() {
   }
 }
 
-export function useNativeGameStream({ onEnded, selectedResolution, qualityScope, t }) {
+export function useNativeGameStream({ onEnded, selectedResolution, qualityScope, currentItem, t }) {
   const state = ref(emptyGameState())
   // The controllers are a single resource: while a game runs it owns them, and
   // the couch interface must stop polling or the two would split the event
   // stream between them.
   const couch = useCouchMode()
-  let pollTimer = null
+  const poller = useInterval(poll, 500)
+  let disposed = false
+  let revision = 0
+  let checks = 0
+  let pollingRun
+  let statsRun
 
   async function start(
     itemGuid,
@@ -115,6 +126,9 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
     partyId = null,
     localPads = null,
   ) {
+    if (disposed || state.value.running) return null
+    const attempt = ++revision
+    const current = () => attempt === revision && (!currentItem || currentItem() === itemGuid)
     if (!usesNativeGameStream()) {
       state.value = {
         ...emptyGameState(),
@@ -141,6 +155,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
       }
     }
     const transport = await desktopNetwork()
+    if (!current()) return null
     const options = transport ? { ...prefs, ...gameProfile(prefs, transport) } : prefs
     const { width, height } = streamSize(options, displaySize())
     try {
@@ -157,15 +172,23 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
         bitrateKbps: videoRate(options, { width, height }),
         options,
       })
-      state.value = reduceGameOutcome({ ...state.value, network: transport }, outcome, t)
+      if (!current()) {
+        // The view closed while the shell was starting. Detach just this
+        // renderer, even if another window rejoined the same server session.
+        if (outcome?.kind === 'started') await detach(outcome.runId)
+        return null
+      }
+      state.value = reduceGameOutcome({ ...emptyGameState(), network: transport }, outcome, t)
       if (state.value.running) {
         // Order matters: the couch poll is stopped *before* this one starts, so
         // no event is drained by the wrong reader in between.
         couch.setSuppressed(true)
-        startWatching()
+        checks = 0
+        poller.start()
       }
       return state.value
     } catch (error) {
+      if (!current()) return null
       // A thrown error is the command itself failing — a different situation
       // from the shell answering `refused`, and it is worth showing as such.
       logger.error('Could not start game stream', error)
@@ -177,57 +200,45 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
     }
   }
 
-  /** Follows the session state while the stream runs. */
-  function startWatching() {
-    stopWatching()
-    let polling = false,
-      checks = 0
-    const timer = setInterval(async () => {
-      if (polling || timer !== pollTimer) return
-      polling = true
-      try {
-        const phase = await desktopGame.state()
-        if (timer !== pollTimer) return
-        const network = ++checks % 10 === 0 ? await desktopNetwork() : state.value.network
-        if (timer !== pollTimer) return
-        state.value = { ...state.value, phase, network }
-        // `null` means the shell has no stream any more: it ended on its own.
-        if (phase === null || ['ended', 'stopped', 'failed', 'detached'].includes(phase)) {
-          stopWatching()
-          // The controllers go back to the couch interface.
-          couch.setSuppressed(false)
-          state.value = { ...state.value, running: false }
-          // Only an explicit end may stop the remote session. A lost decoder,
-          // transport or window must honor the server's idle and broadcast policy.
-          state.value = { ...state.value, sessionId: null }
-          onEnded?.(phase)
-        } else if (checks % 2 === 0) {
-          // Reuse the active stream's timer. A slow stats call must not
-          // delay end detection or overwrite the next session's readings.
-          void fetchStats(timer)
-        }
-      } catch (error) {
-        logger.warn('Could not retrieve game state', error)
-      } finally {
-        polling = false
+  async function poll() {
+    const run = state.value.runId
+    if (run == null || pollingRun === run) return
+    pollingRun = run
+    try {
+      const phase = await desktopGame.state()
+      if (run !== state.value.runId) return
+      if (phase === null || ['ended', 'stopped', 'failed', 'detached'].includes(phase)) {
+        // Transport loss parks the game. Only explicit exits may release the server session.
+        clearRun(phase)
+        onEnded?.(phase)
+        return
       }
-    }, 500)
-    pollTimer = timer
+      const network = ++checks % 10 === 0 ? await desktopNetwork() : state.value.network
+      if (run !== state.value.runId) return
+      state.value = { ...state.value, phase, network }
+      if (checks % 2 === 0) void fetchStats(run)
+    } catch (error) {
+      logger.warn('Could not retrieve game state', error)
+    } finally {
+      if (pollingRun === run) pollingRun = undefined
+    }
   }
 
-  function stopWatching() {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer)
-      pollTimer = null
-    }
+  function clearRun(phase) {
+    poller.stop()
+    couch.setSuppressed(false)
+    state.value = { ...state.value, running: false, phase, sessionId: null, runId: null }
   }
 
   /** Asks the server to rebuild its pipeline at the current window size. */
   async function matchResolution() {
+    const run = state.value.runId
+    if (run == null) return null
     const { width, height } = matchGameDisplay(displaySize(), {
       resolution: selectedResolution?.value ?? readPreferences().resolution,
     })
     const applied = await desktopGame.resize(width, height).catch(() => null)
+    if (run !== state.value.runId) return null
     if (applied) {
       state.value = { ...state.value, width: applied[0], height: applied[1] }
     }
@@ -241,52 +252,48 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
    * rather than zeros — "not streaming" and "streaming at 0 fps" are different
    * answers.
    */
-  let statsTimer
-  async function fetchStats(timer) {
-    if (statsTimer === timer) return
-    statsTimer = timer
+  async function fetchStats(run) {
+    if (statsRun === run) return
+    statsRun = run
     try {
       const stats = await desktopGame.stats()
-      if (timer === pollTimer) state.value = { ...state.value, stats }
+      if (run === state.value.runId) state.value = { ...state.value, stats }
     } catch (error) {
       logger.debug('Could not retrieve game statistics', error)
     } finally {
-      if (timer === statsTimer) statsTimer = undefined
+      if (run === statsRun) statsRun = undefined
     }
   }
 
-  async function releaseServer() {
-    const id = state.value.sessionId
-    if (!id || state.value.controller != null) return
-    state.value = { ...state.value, sessionId: null }
+  async function detach(runId) {
     try {
-      const { stopGameSession } = await import('src/features/gaming/sessions/coordinatorService')
-      await stopGameSession(id)
+      return await desktopGame.stop(runId)
     } catch (error) {
-      logger.warn('Could not release game session', error)
+      logger.warn('Could not stop game stream', error)
+      return false
     }
   }
 
   async function stop({ release = true } = {}) {
-    stopWatching()
-    couch.setSuppressed(false)
-    if (!usesNativeGameStream()) return false
-    try {
-      const wasRunning = await desktopGame.stop()
-      state.value = { ...state.value, running: false, phase: 'stopped' }
-      return wasRunning
-    } catch (error) {
-      logger.warn('Could not stop game stream', error)
-      return false
-    } finally {
-      if (release) await releaseServer()
-      else state.value = { ...state.value, sessionId: null }
+    ++revision
+    const { runId, sessionId, controller } = state.value
+    if (runId == null) return false
+    clearRun('stopped')
+    const stopped = await detach(runId)
+    if (stopped && release && sessionId && controller == null) {
+      try {
+        const { stopGameSession } = await import('src/features/gaming/sessions/coordinatorService')
+        await stopGameSession(sessionId)
+      } catch (error) {
+        logger.warn('Could not release game session', error)
+      }
     }
+    return stopped
   }
 
-  onUnmounted(() => {
-    if (state.value.running) void stop({ release: false })
-    stopWatching()
+  onScopeDispose(() => {
+    disposed = true
+    void stop({ release: false })
   })
 
   return { state, start, stop, matchResolution }

@@ -52,6 +52,23 @@ it.each([false, true])(
   },
 )
 
+it('leaves the new title loading when the last desktop launch resolves late', async () => {
+  native.enabled = true
+  try {
+    native.start.mockImplementationOnce(async () => {
+      state.uuid.value = 'other-game'
+      state.status.value = 'loading'
+      state.loading.value = true
+      return { running: true, sessionId: 'old-session' }
+    })
+    await game.launchGameStream()
+    expect(state.status.value).toBe('loading')
+    expect(state.loading.value).toBe(true)
+  } finally {
+    native.enabled = false
+  }
+})
+
 it('retries the same game once after Android DNS recovers', async () => {
   launchGameSession.mockRejectedValueOnce(dns).mockResolvedValueOnce({ session_id: 'ready' })
   const pending = game.launchGameStream('PC')

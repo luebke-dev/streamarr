@@ -67,6 +67,7 @@ export function useGameLaunch({
   const native = useNativeGameStream({
     t,
     qualityScope,
+    currentItem: () => uuid.value,
     selectedResolution,
     onEnded: (phase) => {
       // The shell's session ended, so this is not an error. `goBack` is the
@@ -105,6 +106,7 @@ export function useGameLaunch({
   async function launchGameStream(platform = null) {
     const id = ++launchId
     const game = uuid.value
+    const stale = () => id !== launchId || uuid.value !== game
     selectedPlatform.value = platform
     const target = attachment()
     let partyId = null
@@ -113,16 +115,16 @@ export function useGameLaunch({
       try {
         partyId = await party.prepare(target)
       } catch {
-        if (id !== launchId || uuid.value !== game) return
+        if (stale()) return
         status.value = 'error'
         errorMessage.value = t(target ? 'party.unavailable' : 'party.noLaunch')
         loading.value = false
         return
       }
-      if (id !== launchId || uuid.value !== game) return
+      if (stale()) return
     }
     if (usesNativeGameStream() && (!target || ['join', 'takeover'].includes(target.mode))) {
-      return launchNativeGameStream(platform, target, partyId)
+      return launchNativeGameStream(platform, target, partyId, stale)
     }
     try {
       loading.value = true
@@ -159,13 +161,13 @@ export function useGameLaunch({
             if ([401, 403].includes(error.response?.status)) throw error
             return false
           })
-        if (id !== launchId || uuid.value !== game || document.hidden) return
+        if (stale() || document.hidden) return
         // TURN is a fallback. A direct connection can still work.
         if (!online) Notify.create({ type: 'warning', message: t('playPage.relayProbeFailed') })
       }
       const rate = webVideoRate(prefs, size)
       const info = isAndroidApp() && !target ? await androidGameNetwork() : {}
-      if (id !== launchId || uuid.value !== game || document.hidden) return
+      if (stale() || document.hidden) return
       const start = gameStartRate(
         { ...info, network: info.network ?? navigator.connection?.type },
         remote,
@@ -185,11 +187,11 @@ export function useGameLaunch({
         : await launch().catch(async (error) => {
             if (!isDnsFailure(error) || document.hidden) throw error
             await new Promise((resolve) => setTimeout(resolve, 2000))
-            if (id !== launchId || uuid.value !== game || document.hidden) throw error
+            if (stale() || document.hidden) throw error
             return launch()
           })
 
-      if (id !== launchId || uuid.value !== game) return
+      if (stale()) return
       party?.started(data, partyId)
       gameSize.value = size
       gameSessionId.value = data.session_id
@@ -199,7 +201,7 @@ export function useGameLaunch({
       status.value = 'game-streaming'
       loading.value = false
     } catch (error) {
-      if (id !== launchId || uuid.value !== game) return
+      if (stale()) return
       // 409 = the ROM for the chosen platform isn't downloaded yet; the backend
       // has kicked off the acquisition. Reuse the SAME download-waiting screen
       // as movies/episodes — the caller starts the shared download polling,
@@ -226,7 +228,7 @@ export function useGameLaunch({
    * setting `status`/`errorMessage` — so the caller needs no branch. The
    * difference is where the picture comes from, and that is the whole point.
    */
-  async function launchNativeGameStream(platform, target, partyId) {
+  async function launchNativeGameStream(platform, target, partyId, stale) {
     loading.value = true
     const result = await native.start(
       uuid.value,
@@ -235,6 +237,7 @@ export function useGameLaunch({
       target?.mode,
       ...(party?.localPads?.value ? [null, party.localPads.value] : partyId ? [partyId] : []),
     )
+    if (stale()) return null
     loading.value = false
     if (result?.running) {
       party?.started(result, partyId)
@@ -264,6 +267,7 @@ export function useGameLaunch({
 
   /** Ends the native stream and tells the server. */
   async function stopNativeGameStream(options) {
+    ++launchId
     return native.stop(options)
   }
 

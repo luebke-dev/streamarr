@@ -292,9 +292,14 @@ impl GameSnapshot {
 #[derive(Default)]
 pub struct GameService {
     current: Mutex<Option<RunningGame>>,
+    // A server session can be rejoined. Its ID cannot identify a local attachment.
+    next_run: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "gamestream")]
+    start_gate: tokio::sync::Mutex<()>,
 }
 
 struct RunningGame {
+    id: u64,
     commands: Sender<GameCommand>,
     join: Option<std::thread::JoinHandle<()>>,
     state: Arc<Mutex<SessionState>>,
@@ -338,25 +343,38 @@ impl GameService {
         }
     }
 
-    /// Registers a newly started stream.
+    // Reserve the one desktop renderer before requesting a host session. Two
+    // concurrent UI clicks must not create two server sessions while awaiting HTTP.
+    #[cfg(feature = "gamestream")]
+    fn reserve_start(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let reservation = self.start_gate.try_lock().ok()?;
+        (!self.is_running()).then_some(reservation)
+    }
+
+    /// Registers a newly started stream and returns its local attachment ID.
     pub fn start(
         &self,
         commands: Sender<GameCommand>,
         state: Arc<Mutex<SessionState>>,
         join: std::thread::JoinHandle<()>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let mut guard = self.current.lock().unwrap();
         if guard.is_some() {
             // Refused rather than replaced: starting a second game would leave
             // the first one's container running for nobody.
             return Err("Es läuft bereits ein Spielestream.".to_string());
         }
+        let id = self
+            .next_run
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         *guard = Some(RunningGame {
+            id,
             commands,
             join: Some(join),
             state,
         });
-        Ok(())
+        Ok(id)
     }
 
     /// Stops the stream and waits for its thread.
@@ -365,8 +383,15 @@ impl GameService {
     /// the pipeline and the data channel, and a caller that starts a new stream
     /// before this one released its socket would find the old one still there.
     pub fn stop(&self) -> bool {
+        self.stop_matching(None)
+    }
+
+    // Only the native shell can stop unconditionally (e.g. on WebKit exit).
+    // Compare and take under the same lock, even on an immediate reconnect.
+    fn stop_matching(&self, run_id: Option<u64>) -> bool {
         let mut guard = self.current.lock().unwrap();
-        let Some(mut running) = guard.take() else {
+        let Some(mut running) = guard.take_if(|running| run_id.is_none_or(|id| id == running.id))
+        else {
             return false;
         };
         // A failed send means the thread already ended; the join collects it
@@ -574,15 +599,6 @@ impl GameLaunchRequest {
     }
 }
 
-/// What the UI is told when a stream started.
-#[derive(Debug, Clone, Serialize)]
-pub struct GameStarted {
-    pub session_id: String,
-    /// The size actually requested, after clamping.
-    pub width: u32,
-    pub height: u32,
-}
-
 /// Clamps a launch request and reports the resulting size.
 ///
 /// Exposed for testing: the clamp is the part a user notices when it is missing,
@@ -728,6 +744,41 @@ mod tests {
             .expect_err("zweiter Start muss abgelehnt werden");
         assert!(err.contains("bereits"), "{err}");
         assert!(service.stop());
+    }
+
+    #[test]
+    fn closing_an_old_attachment_leaves_a_rejoined_game_alone() {
+        let service = GameService::new();
+        let attach = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let id = service
+                .start(
+                    tx,
+                    Arc::new(Mutex::new(SessionState::Connecting)),
+                    std::thread::spawn(|| {}),
+                )
+                .unwrap();
+            (id, rx)
+        };
+        let (first, _) = attach();
+        assert!(service.stop_matching(Some(first)));
+        let (second, rx) = attach();
+        assert_ne!(first, second);
+        assert!(!service.stop_matching(Some(first)));
+        assert!(rx.try_recv().is_err());
+        assert!(service.is_running());
+        assert!(service.stop_matching(Some(second)));
+        assert!(matches!(rx.try_recv(), Ok(GameCommand::Stop)));
+    }
+
+    #[cfg(feature = "gamestream")]
+    #[test]
+    fn a_pending_launch_has_exclusive_use_of_the_renderer() {
+        let service = GameService::new();
+        let reservation = service.reserve_start().unwrap();
+        assert!(service.reserve_start().is_none());
+        drop(reservation);
+        assert!(service.reserve_start().is_some());
     }
 
     #[test]
@@ -909,6 +960,8 @@ use crate::AppState;
 pub enum GameStartOutcome {
     /// The stream started; `width`/`height` are the clamped size.
     Started {
+        #[serde(rename = "runId")]
+        run_id: u64,
         #[serde(rename = "sessionId")]
         session_id: String,
         controller: Option<u8>,
@@ -973,13 +1026,13 @@ async fn start_stream(
     use streamarr_desktop_player::game_session::{GameSession, LaunchResponse, ResolvedEndpoint};
 
     let service = state.games();
-    if service.is_running() {
+    let Some(_reservation) = service.reserve_start() else {
         return Ok(GameStartOutcome::Refused {
             problem: "Es läuft bereits ein Spielestream.".to_string(),
             advice: None,
             status: None,
         });
-    }
+    };
 
     let (width, height) = clamped_size(&request);
     let (path, body) = request.endpoint_and_body();
@@ -1083,8 +1136,9 @@ async fn start_stream(
         })
         .map_err(|err| format!("Der Spiel-Thread konnte nicht gestartet werden: {err}"))?;
 
-    service.start(tx, session_state, join)?;
+    let run_id = service.start(tx, session_state, join)?;
     Ok(GameStartOutcome::Started {
+        run_id,
         session_id,
         controller: controller_slot,
         party_shared,
@@ -1222,8 +1276,8 @@ pub fn game_resize(
 /// the session's own lifecycle: the thread sets its state and the websocket
 /// closes, which is what the server reads as the session ending.
 #[tauri::command]
-pub fn game_stop(state: State<'_, AppState>) -> bool {
-    state.games().stop()
+pub fn game_stop(state: State<'_, AppState>, run_id: u64) -> bool {
+    state.games().stop_matching(Some(run_id))
 }
 
 #[cfg(all(test, feature = "gamestream"))]

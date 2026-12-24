@@ -19,8 +19,9 @@ import de from 'src/i18n/de-DE'
 const { t } = createI18n({ legacy: false, locale: 'de', messages: { de } }).global
 
 const invoke = vi.fn()
+const setSuppressed = vi.fn()
 vi.mock('src/shared/navigation/useCouchMode', () => ({
-  useCouchMode: () => ({ setSuppressed: vi.fn() }),
+  useCouchMode: () => ({ setSuppressed }),
 }))
 const stopGameSession = vi.fn()
 vi.mock('src/features/gaming/sessions/coordinatorService', () => ({ stopGameSession }))
@@ -68,6 +69,7 @@ describe('reduceGameOutcome', () => {
       emptyGameState(),
       {
         kind: 'started',
+        runId: 7,
         sessionId: 's1',
         width: 2560,
         height: 1440,
@@ -75,6 +77,7 @@ describe('reduceGameOutcome', () => {
       t,
     )
     expect(next.running).toBe(true)
+    expect(next.runId).toBe(7)
     expect(next.sessionId).toBe('s1')
     expect(next.width).toBe(2560)
     expect(next.error).toBeNull()
@@ -128,6 +131,7 @@ describe('reduceGameOutcome', () => {
       failed,
       {
         kind: 'started',
+        runId: 7,
         sessionId: 's',
         width: 1,
         height: 1,
@@ -154,8 +158,9 @@ describe('the stream is started in the shell, not in the webview', () => {
   it('calls game_start and never touches a video element', async () => {
     invoke.mockImplementation(async (command) => {
       if (command === 'game_start') {
-        return { kind: 'started', sessionId: 's1', width: 1920, height: 1080 }
+        return { kind: 'started', runId: 7, sessionId: 's1', width: 1920, height: 1080 }
       }
+      if (command === 'game_stop') return true
       if (command === 'game_state') return 'streaming'
       return undefined
     })
@@ -187,13 +192,93 @@ describe('the stream is started in the shell, not in the webview', () => {
     expect(stopGameSession).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['game_network', 'game_start'])(
+    'drops the pending %s answer on unmount',
+    async (phase) => {
+      const { useNativeGameStream } = await freshModule()
+      const { mount, flushPromises } = await import('@vue/test-utils')
+      vi.useFakeTimers()
+      setSuppressed.mockClear()
+      stopGameSession.mockClear()
+      let api, resolve
+      const started = { kind: 'started', runId: 11, sessionId: 'old-game' }
+      const deferred = new Promise((done) => {
+        resolve = done
+      })
+      invoke.mockImplementation(async (command) => {
+        if (command === phase) return deferred
+        if (command === 'game_start') return started
+        if (command === 'game_stop') return true
+        if (command === 'game_state') return 'streaming'
+        if (command === 'game_network') return 'wifi'
+      })
+      const wrapper = mount({
+        setup() {
+          api = useNativeGameStream({ t })
+          return () => null
+        },
+      })
+      try {
+        const pending = api.start('game')
+        await flushPromises()
+        expect(invoke.mock.calls.some(([cmd]) => cmd === phase)).toBe(true)
+        wrapper.unmount()
+        resolve(phase === 'game_network' ? 'wifi' : started)
+        await pending
+        await vi.advanceTimersByTimeAsync(500)
+        if (phase === 'game_network')
+          expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['game_network'])
+        else expect(invoke).toHaveBeenCalledWith('game_stop', { runId: 11 })
+        expect(stopGameSession).not.toHaveBeenCalled()
+        expect(setSuppressed).not.toHaveBeenCalledWith(true)
+        expect(invoke).not.toHaveBeenCalledWith('game_state')
+        expect(api.state.value.running).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('ignores a pending resize after rejoining the same game', async () => {
+    const { useNativeGameStream } = await freshModule()
+    const { mount } = await import('@vue/test-utils')
+    let api, finishResize
+    let runId = 0
+    invoke.mockImplementation(async (command) => {
+      if (command === 'game_start')
+        return { kind: 'started', runId: ++runId, sessionId: 'same', width: 1920, height: 1080 }
+      if (command === 'game_stop') return true
+      if (command === 'game_resize')
+        return new Promise((resolve) => {
+          finishResize = resolve
+        })
+    })
+    const wrapper = mount({
+      setup() {
+        api = useNativeGameStream({ t })
+        return () => null
+      },
+    })
+    try {
+      await api.start('guid')
+      const pending = api.matchResolution()
+      await api.stop({ release: false })
+      await api.start('guid', null, 'same')
+      finishResize([1280, 720])
+      expect(await pending).toBeNull()
+      expect(api.state.value).toMatchObject({ runId: 2, width: 1920, height: 1080 })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('does not overlap stats calls or apply late stats after disconnecting', async () => {
     const { useNativeGameStream } = await freshModule()
     const { mount } = await import('@vue/test-utils')
     vi.useFakeTimers()
     let api, finish
     invoke.mockImplementation(async (command) => {
-      if (command === 'game_start') return { kind: 'started', sessionId: 'live' }
+      if (command === 'game_start') return { kind: 'started', runId: 7, sessionId: 'live' }
       if (command === 'game_state') return 'streaming'
       if (command === 'game_stats')
         return new Promise((resolve) => {
@@ -255,7 +340,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     invoke.mockImplementation(async (cmd) => {
       if (cmd === 'game_network') return 'ethernet'
       if (cmd === 'game_start')
-        return { kind: 'started', sessionId: 'lan', width: 1920, height: 1080 }
+        return { kind: 'started', runId: 7, sessionId: 'lan', width: 1920, height: 1080 }
       return 'streaming'
     })
     const { useNativeGameStream } = await freshModule()
@@ -296,7 +381,8 @@ describe('the stream is started in the shell, not in the webview', () => {
     // clamped before it goes out — a user who dragged the window small should
     // get a stream, not a validation error about a number they never chose.
     invoke.mockImplementation(async (command) => {
-      if (command === 'game_start') return { kind: 'started', sessionId: 's', width: 1, height: 1 }
+      if (command === 'game_start')
+        return { kind: 'started', runId: 7, sessionId: 's', width: 1, height: 1 }
       return 'streaming'
     })
     const { useNativeGameStream } = await freshModule()
@@ -328,7 +414,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     // and a working-but-wrong path is the hardest kind to notice.
     invoke.mockImplementation(async (command) => {
       if (command === 'game_start') {
-        return { kind: 'started', sessionId: 's', width: 1920, height: 1080 }
+        return { kind: 'started', runId: 7, sessionId: 's', width: 1920, height: 1080 }
       }
       if (command === 'game_state') return 'streaming'
       return undefined
@@ -450,7 +536,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     vi.useFakeTimers()
     invoke.mockImplementation(async (command) => {
       if (command === 'game_start')
-        return { kind: 'started', sessionId: 's', width: 64, height: 64 }
+        return { kind: 'started', runId: 7, sessionId: 's', width: 64, height: 64 }
       if (command === 'game_state') return 'streaming'
       if (command === 'couch_pads') return []
       if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
@@ -479,7 +565,7 @@ describe('the stream is started in the shell, not in the webview', () => {
   it('stops by telling the shell, which releases the pipeline', async () => {
     invoke.mockImplementation(async (command) => {
       if (command === 'game_start')
-        return { kind: 'started', sessionId: 's', width: 64, height: 64 }
+        return { kind: 'started', runId: 7, sessionId: 's', width: 64, height: 64 }
       if (command === 'game_stop') return true
       return 'streaming'
     })
@@ -498,7 +584,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     await api.start('g')
     const stopped = await api.stop()
     expect(stopped).toBe(true)
-    expect(invoke).toHaveBeenCalledWith('game_stop')
+    expect(invoke).toHaveBeenCalledWith('game_stop', { runId: 7 })
     expect(api.state.value.running).toBe(false)
   })
 })
@@ -525,7 +611,7 @@ it.each(['detached', 'failed', null, 'ended', 'stopped'])(
       stopGameSession.mockClear()
       invoke.mockImplementation(async (command) => {
         if (command === 'game_start')
-          return { kind: 'started', sessionId: 'live', width: 1920, height: 1080 }
+          return { kind: 'started', runId: 7, sessionId: 'live', width: 1920, height: 1080 }
         if (command === 'game_state') return phase
       })
       await api.start('guid')

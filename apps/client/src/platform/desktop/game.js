@@ -7,7 +7,7 @@ import { logger } from 'src/shared/utils/logger'
 export const desktopGame = {
   network: () => invoke('game_network'),
   start: (request) => invoke('game_start', { request }),
-  stop: () => invoke('game_stop'),
+  stop: (runId) => invoke('game_stop', { runId }),
   state: () => invoke('game_state'),
   stats: () => invoke('game_stats'),
   resize: (width, height) => invoke('game_resize', { width, height }),
