@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { createI18n } from 'vue-i18n'
 import { expect, it, vi } from 'vitest'
 import { providePageTitle, usePageTitle } from 'src/composables/usePageTitle'
+import CouchModeButton from 'src/components/CouchModeButton.vue'
 import routes from 'src/router/routes'
 import de from 'src/i18n/de-DE'
 import en from 'src/i18n/en-US'
@@ -18,6 +19,22 @@ vi.mock('src/services/contentAdminService', () => ({
   getLists: async () => [],
   getPlatforms: async () => [],
 }))
+
+it('uses the toolbar color and distinguishes couch mode by icon and pressed state', async () => {
+  const button = mount(CouchModeButton, { global: { mocks: { $t: (key) => key } } })
+  try {
+    await nextTick()
+    const toggle = button.get('button')
+    for (const active of [false, true]) {
+      if (active) await toggle.trigger('click')
+      expect(toggle.attributes('aria-pressed')).toBe(String(active))
+      expect(toggle.find(active ? '.mdi-sofa' : '.mdi-sofa-outline').exists()).toBe(true)
+      expect(button.getComponent({ name: 'QBtn' }).props('color')).toBeUndefined()
+    }
+  } finally {
+    button.unmount()
+  }
+})
 
 it('resolves translated titles for every main page and library without loading page data', () => {
   const router = createRouter({ history: createMemoryHistory(), routes })

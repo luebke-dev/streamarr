@@ -24,6 +24,7 @@ const route = vi.hoisted(() => ({ path: '/admin', query: {}, meta: {} }))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('src/composables/useCouchMode', () => ({
   useCouchDrawer: () => ({ leftDrawerOpen: ref(false), toggleLeftDrawer: vi.fn() }),
+  useCouchMode: () => ({ isSupported: true, active: false }),
 }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/services/authService', () => ({ getInstallWizard: vi.fn() }))
@@ -31,7 +32,6 @@ vi.mock('src/services/linkRouting', async (real) => ({
   ...(await real()),
   refreshServerRoute: check,
 }))
-vi.mock('components/CouchModeButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/DrawerItem.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/AccountButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/GlobalBanners.vue', () => ({ default: { template: '<span />' } }))
@@ -69,6 +69,14 @@ it.each([
   await render()
   expect(wrapper.get('.admin-header h1').text()).toBe(title)
   expect(wrapper.findAll('h1')).toHaveLength(1)
+})
+
+it('omits the couch mode switch from the admin toolbar even on a supported desktop', async () => {
+  setServerUrl(local)
+  await render()
+  const header = wrapper.get('.admin-header')
+  expect(header.find('.mdi-menu').exists()).toBe(true)
+  expect(header.find('.mdi-sofa-outline, .mdi-sofa').exists()).toBe(false)
 })
 
 it('keeps administration off the relay by default and retries a known direct connection', async () => {

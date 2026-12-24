@@ -5,7 +5,6 @@
     dense
     round
     :icon="active ? 'mdi-sofa' : 'mdi-sofa-outline'"
-    :color="active ? 'primary' : 'grey-7'"
     :aria-label="active ? $t('couch.exit') : $t('couch.enter')"
     :aria-pressed="active"
     @click="toggle"
@@ -36,7 +35,6 @@
 import { useCouchMode } from 'src/composables/useCouchMode'
 
 const { active, pads, isSupported, toggle } = useCouchMode()
-
 </script>
 
 <style scoped>

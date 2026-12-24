@@ -24,7 +24,6 @@
           :label="$q.screen.gt.xs ? $t('adminMenu.home') : undefined"
         />
 
-        <CouchModeButton />
         <AccountButton />
       </q-toolbar>
     </q-header>
@@ -119,7 +118,6 @@ import { useRoute } from 'vue-router'
 import { getInstallWizard } from 'src/services/authService'
 import { adminSteps } from 'src/components/setupSteps'
 import { useCouchDrawer } from 'src/composables/useCouchMode'
-import CouchModeButton from 'components/CouchModeButton.vue'
 import { useI18n } from 'vue-i18n'
 import DrawerItem from 'components/DrawerItem.vue'
 import AccountButton from 'components/AccountButton.vue'
