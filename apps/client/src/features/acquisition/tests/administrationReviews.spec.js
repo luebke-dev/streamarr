@@ -44,7 +44,7 @@ it.each([
     guid: 'abc',
     status: 'pending',
     media_item_guid: 'item',
-    thread: [{ text: 'Example' }],
+    thread: [{ at: '2026-01-15T12:00:00Z', status: 'pending', text: 'Example', author: null }],
     ...(view === 'issues' && { reason: 'bad_audio', automation_state: 'manual' }),
   }
   request.mockResolvedValue({ data: [{ title: 'City', user: 'Alex', entry }] })
@@ -60,6 +60,7 @@ it.each([
   expect(page.text()).toContain('City')
   expect(page.text().includes('Alex')).toBe(!personal)
   await page.get('button[aria-expanded]').trigger('click')
+  expect(page.get('.conversation li').text()).toContain(de.acquisition.pending)
   expect(page.find('table').exists()).toBe(false)
   const buttons = page.findAll('.actions button')
   expect(buttons).toHaveLength(!personal && view === 'requests' ? 3 : 2)

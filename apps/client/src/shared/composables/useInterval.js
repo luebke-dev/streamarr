@@ -2,7 +2,7 @@
  * Lifecycle-safe setInterval composable.
  *
  * Returns `start` / `stop` / `isActive` and automatically clears the timer
- * on component unmount. If `immediate` is true, the timer starts on mount.
+ * when its component or effect scope is disposed. If `immediate` is true, the timer starts on mount.
  *
  * @param {() => void | Promise<void>} callback - Function invoked on each tick.
  * @param {number} intervalMs - Interval in milliseconds.
@@ -11,7 +11,7 @@
  * @param {boolean} [options.runImmediately=false] - Invoke callback once right after start.
  * @returns {{ start: () => void, stop: () => void, isActive: import('vue').Ref<boolean> }}
  */
-import { ref, onBeforeUnmount, onMounted } from 'vue'
+import { ref, onScopeDispose, onMounted } from 'vue'
 
 export function useInterval(
   callback,
@@ -20,9 +20,10 @@ export function useInterval(
 ) {
   const isActive = ref(false)
   let timer = null
+  let disposed = false
 
   function stop() {
-    if (timer) {
+    if (timer !== null) {
       clearInterval(timer)
       timer = null
     }
@@ -30,7 +31,10 @@ export function useInterval(
   }
 
   function start() {
-    if (timer) return
+    if (disposed || timer !== null) return
+    // An immediate callback can stop the timer before returning.
+    timer = setInterval(callback, intervalMs)
+    isActive.value = true
     if (runImmediately) {
       try {
         callback()
@@ -38,14 +42,15 @@ export function useInterval(
         // swallow — consumer handles its own errors
       }
     }
-    timer = setInterval(callback, intervalMs)
-    isActive.value = true
   }
 
   if (immediate) {
     onMounted(start)
   }
-  onBeforeUnmount(stop)
+  onScopeDispose(() => {
+    disposed = true
+    stop()
+  })
 
   return { start, stop, isActive }
 }

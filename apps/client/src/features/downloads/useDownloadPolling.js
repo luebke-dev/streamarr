@@ -1,4 +1,4 @@
-import { ref, onBeforeUnmount } from 'vue'
+import { ref, onScopeDispose } from 'vue'
 import { useInterval } from 'src/shared/composables/useInterval'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { getMediaAvailability } from 'src/features/library/mediaService'
@@ -104,10 +104,8 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
     wsStore.unsubscribe('media_item', guid, handleEvent)
   }
 
-  // The poller timer is cleared by useInterval's own onBeforeUnmount, but the
-  // WebSocket subscription lives here and would otherwise survive unmount and
-  // fire resumePlayback() against a torn-down page. Own the cleanup ourselves.
-  onBeforeUnmount(stop)
+  // The socket subscription must end with the polling scope too.
+  onScopeDispose(stop)
 
   return {
     downloadProgress,
