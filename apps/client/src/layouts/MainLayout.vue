@@ -14,13 +14,14 @@
 
         <template v-if="!searchMode">
           <PageToolbarTitle
-            :title="t(pageTitle)"
+            :title="route.meta.isHome && !isMobile ? settingsStore.getSiteName : t(pageTitle)"
             :home-label="settingsStore.getSiteName || t('home')"
             :heading="!route.meta.contentHeading"
             :class="{ 'with-nav': !isMobile }"
           />
           <nav v-if="!isMobile" class="library-nav" :aria-label="t('drawer.libraries')">
-            <router-link v-for="entry in otherPages" :key="entry.link" :to="entry.link">
+            <router-link to="/">{{ t('home') }}</router-link>
+            <router-link v-for="entry in otherLibraries" :key="entry.link" :to="entry.link">
               {{ entry.title }}
             </router-link>
           </nav>
@@ -400,11 +401,10 @@ const linksList = computed(() => {
   return []
 })
 
-// The current location is already shown beside the logo. The drawer and
-// mobile library picker still contain all available destinations.
-const otherPages = computed(() => {
-  const path = route.path.toLowerCase().replace(/\/$/, '') || '/'
-  return [{ link: '/', title: t('home') }, ...linksList.value].filter((item) => item.link !== path)
+// The current library already appears beside the logo.
+const otherLibraries = computed(() => {
+  const path = route.path.toLowerCase().replace(/\/$/, '')
+  return linksList.value.filter((item) => item.link !== path)
 })
 
 const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer(tvAction)
@@ -654,7 +654,8 @@ onUnmounted(() => {
   color: #bbb;
   font-weight: 500;
 }
-.library-nav a:hover {
+.library-nav a:hover,
+.library-nav a[aria-current='page'] {
   color: white;
 }
 .tv-guide {

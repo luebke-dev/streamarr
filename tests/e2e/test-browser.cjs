@@ -184,7 +184,10 @@ async function checkController(page) {
   const auth = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/status')
   await page.reload()
   assert.equal((await (await auth).json()).authenticated, true)
-  await page.locator('.library-nav:visible').first().waitFor()
+  const home = page.locator('.library-nav a[href="/"]')
+  await home.waitFor()
+  assert.equal(await home.getAttribute('aria-current'), 'page')
+  assert.notEqual(await home.innerText(), await page.locator('.stream-toolbar .page-title').innerText())
 }
 
 async function checkMobileHistory(page) {
