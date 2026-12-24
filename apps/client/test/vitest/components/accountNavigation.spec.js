@@ -157,8 +157,12 @@ describe('Account overview', () => {
     for (const [section, title] of [
       [undefined, 'Einstellungen'],
       ['profile', 'Profil'],
+      ['security', 'Sicherheit'],
       ['devices', 'Meine Geräte'],
+      ['home', 'Startseite'],
       ['appearance', 'Darstellung'],
+      ['language', 'Sprachen'],
+      ['playback', 'Wiedergabe'],
       ['gaming', 'Cloud Gaming'],
       ['administration', 'Einstellungen'],
       ['updates', 'Einstellungen'],
@@ -169,6 +173,8 @@ describe('Account overview', () => {
       expect(page.get('.toolbar-heading h1').text()).toBe(title)
       expect(page.findAll('h1')).toHaveLength(1)
       expect(page.find('.settings-heading h2').exists()).toBe(false)
+      const links = page.get('.account-content').findAllComponents(RouterLinkStub)
+      expect(links.map((link) => link.text())).not.toContain('Einstellungen')
     }
   })
 

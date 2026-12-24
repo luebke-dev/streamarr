@@ -40,13 +40,6 @@
       </aside>
 
       <section class="account-content" :aria-label="t('settings.' + active)">
-        <router-link
-          class="return-link"
-          :to="{ path: route.path, query: { ...route.query, section: undefined } }"
-          replace
-        >
-          <q-icon name="mdi-chevron-left" size="22px" />{{ t('settings.title') }}
-        </router-link>
         <SettingsHeading v-if="sectionHints[active]" :description="t(sectionHints[active])" />
         <q-linear-progress v-if="fetchingProfile && needsAccount" indeterminate />
         <q-banner
@@ -970,9 +963,6 @@ async function saveDesktopServerUrl() {
     }
   }
 }
-.return-link {
-  display: none;
-}
 .account-content {
   min-width: 0;
   :deep(.q-card) {
@@ -1148,15 +1138,6 @@ async function saveDesktopServerUrl() {
     a .q-icon:first-child {
       color: var(--accent);
     }
-  }
-  .return-link {
-    display: inline-flex;
-    align-items: center;
-    color: var(--accent);
-    text-decoration: none;
-    font-weight: 500;
-    min-height: 44px;
-    margin: -8px 0 10px -6px;
   }
 }
 @media (max-width: 530px) {
