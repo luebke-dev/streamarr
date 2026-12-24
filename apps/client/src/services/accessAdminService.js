@@ -158,23 +158,8 @@ export async function getUserEffectivePermissions(guid) {
 
 // --- Invites ---
 
-export async function getInvites(params) {
-  const response = await api.get('/api/invites', { params })
-  return response.data
-}
-
-export async function createInvite(inviteData) {
-  const response = await api.post('/api/invites', inviteData)
-  return response.data
-}
-
 export async function updateInvite(guid, inviteData) {
   const response = await api.put(`/api/invites/${guid}`, inviteData)
-  return response.data
-}
-
-export async function deleteInvite(guid) {
-  const response = await api.delete(`/api/invites/${guid}`)
   return response.data
 }
 

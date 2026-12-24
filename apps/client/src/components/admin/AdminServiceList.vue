@@ -2,7 +2,7 @@
   <component
     :is="embedded ? 'section' : QPage"
     class="service-list"
-    :class="{ 'admin-config': !embedded }"
+    :class="{ 'admin-config': !embedded && !personal, 'personal-list': personal }"
   >
     <div v-if="embedded" class="row items-center q-mb-md q-gutter-sm">
       <h3 class="text-h6 q-my-none col">{{ title }}</h3>
@@ -15,6 +15,14 @@
         @click="emit('add')"
       />
     </div>
+    <q-page-sticky v-else-if="personal" position="bottom-right" class="personal-add">
+      <AdminAddButton
+        :label="addLabel"
+        :loading="adding"
+        :disable="disableAdd"
+        @click="emit('add')"
+      />
+    </q-page-sticky>
     <AdminAddButton v-else :label="addLabel" :disable="disableAdd" @click="emit('add')" />
     <q-banner v-if="error" rounded role="alert" class="bg-grey-10 text-warning q-mb-md">{{
       error
@@ -68,9 +76,14 @@
         {{ noResults }}
       </p>
       <q-list v-if="filteredRows.length" dark class="clients">
-        <slot v-for="row in filteredRows" :key="row.key ?? row.guid" :row="row" />
+        <slot v-for="row in visibleRows" :key="row.key ?? row.guid" :row="row" />
       </q-list>
-      <slot name="more" />
+      <PageEndTrigger
+        v-if="visibleRows.length < filteredRows.length"
+        :key="limit"
+        @load="limit += pageSize"
+      />
+      <slot v-else name="more" />
     </section>
     <slot name="dialogs" />
   </component>
@@ -80,11 +93,15 @@ import { computed, ref, watch } from 'vue'
 import { QPage } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import AdminAddButton from './AdminAddButton.vue'
+import PageEndTrigger from 'src/components/PageEndTrigger.vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { sortClientRows } from 'src/composables/useCachedClientPagination'
 
 const props = defineProps({
   embedded: Boolean,
+  personal: Boolean,
+  adding: Boolean,
+  pageSize: { type: Number, default: 0 },
   remote: Boolean,
   title: { type: String, required: true },
   addLabel: { type: String, required: true },
@@ -107,7 +124,12 @@ const { filter, filteredRows: matches } = useAdminNameFilter(sorted, (row) =>
   [row.label, row.type, row.host, row.searchTerms].join(' '),
 )
 const filteredRows = computed(() => (props.remote ? props.rows : matches.value))
+const limit = ref(props.pageSize)
+const visibleRows = computed(() =>
+  limit.value ? filteredRows.value.slice(0, limit.value) : filteredRows.value,
+)
 watch([filter, sortBy, descending], ([text, field, desc]) => {
+  limit.value = props.pageSize
   if (props.remote) emit('query', { search: text?.trim() || '', order_by: field, order_desc: desc })
 })
 function sort(key) {
@@ -120,6 +142,21 @@ function sort(key) {
   --inset: clamp(14px, 3vw, 22px);
   :deep(.q-btn:not(.q-btn--round)) {
     border-radius: 9px;
+  }
+}
+.personal-list {
+  width: min(100%, 980px);
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 36px);
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+// QPageSticky tracks the full footer, including the mini player and mobile tabs.
+.personal-add {
+  z-index: 20;
+  margin: 0 calc(20px + env(safe-area-inset-right, 0px)) 20px 0;
+  :deep(.admin-add-button) {
+    position: relative;
+    inset: auto;
   }
 }
 .tools {

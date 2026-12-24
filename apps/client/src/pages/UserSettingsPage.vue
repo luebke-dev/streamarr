@@ -579,7 +579,7 @@ const groups = computed(() =>
                 key: 'friends',
                 icon: 'mdi-account-group-outline',
                 to: '/friends',
-                label: 'userMenu.friends',
+                label: 'friends.title',
               },
             ]
           : []),
@@ -587,9 +587,9 @@ const groups = computed(() =>
           ? [
               {
                 key: 'invitations',
-                icon: 'mdi-account-plus-outline',
+                icon: 'mdi-link-variant',
                 to: '/invite-a-friend',
-                label: 'userMenu.inviteFriends',
+                label: 'invite.title',
               },
             ]
           : []),

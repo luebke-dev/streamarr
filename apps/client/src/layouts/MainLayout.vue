@@ -193,7 +193,7 @@
     <q-page-container class="main-pages">
       <!-- Global Banners -->
       <GlobalBanners />
-      <FriendRequestBanner />
+      <FriendRequestBanner v-if="route.path !== '/friends'" />
 
       <router-view v-if="playerRoute" :route="playerRoute" v-slot="{ Component }">
         <component

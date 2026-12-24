@@ -212,11 +212,10 @@ import { ref, onMounted } from 'vue'
 import {
   getInvites,
   createInvite,
-  updateInvite,
   deleteInvite as deleteInviteRequest,
-  cleanupInvites,
-} from 'src/services/accessAdminService'
-import { useClipboard } from 'src/composables/useClipboard'
+} from 'src/services/socialService'
+import { updateInvite, cleanupInvites } from 'src/services/accessAdminService'
+import { useInviteLink } from 'src/composables/useInviteLink'
 import { useI18n } from 'vue-i18n'
 import { date, useQuasar } from 'quasar'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
@@ -373,12 +372,7 @@ const editInvite = (invite) => {
   showAddDialog.value = true
 }
 
-const { copy } = useClipboard()
-
-const copyInviteLink = async (invite) => {
-  const inviteUrl = `${window.location.origin}/register?invite=${invite.token}`
-  await copy(inviteUrl)
-}
+const copyInviteLink = useInviteLink()
 
 const cleanupExpired = async () => {
   try {

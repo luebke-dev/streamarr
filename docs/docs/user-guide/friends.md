@@ -4,7 +4,7 @@ description: Connect with friends on your Streamarr server and manage friend req
 
 # Friends and invitations
 
-Use **Friends** if someone already has an account on your server. Use **Invite Friends** if they need an account. Your administrator controls which options appear in the account menu.
+Use **Friends** if someone already has an account on your server. Use **Invitations** if they need an account. Your administrator controls which options appear in Settings.
 
 ## Friends
 
@@ -14,19 +14,22 @@ Open **Settings → Friends** (or navigate to `/friends`).
 
 ### Sending a friend request
 
-1. In the **Add Friend** card, enter the email address the other person uses on this server.
-2. Click **Send Friend Request**.
+1. Select the **+** button at the bottom right.
+2. Enter the email address the other person uses on this server.
+3. Select **Send Request**.
 
 If something is off, the form tells you right away — for example when no user exists with that address, a request is already pending, or you are already friends. Your friend will see the request the next time they use Streamarr.
 
 ### Handling requests
 
-- **Incoming Requests** are listed on the friends page with an accept (check mark) and a decline (X) button. Declining asks for confirmation. Incoming requests are also shown as a banner across the top of the app — *"… sent you a friend request"* — with **Accept** and **Decline** right in the banner, so you don't need to visit the friends page at all.
-- **Sent Requests** appear with a *Pending* chip until the other person reacts. Use the X button to withdraw a request you no longer want to send.
+Requests appear before accepted friends by default.
+
+- **Request received** · Select the check mark to accept or the X to decline. Confirm before declining. On other pages you can also respond in the notification banner.
+- **Request sent** · Select the X and confirm to withdraw a pending request.
 
 ### Your friends list
 
-Accepted friends are listed with their avatar, display name, and email address. The remove button next to a friend ends the friendship for both of you (after a confirmation dialog).
+Each card shows the person's avatar, name and email address. Select the remove icon and confirm to end a friendship for both accounts. With four or more entries you can search by name or email and sort by name or status.
 
 ### What friends unlock
 
@@ -38,35 +41,29 @@ Accepted friends are listed with their avatar, display name, and email address. 
 
 ## Invites
 
-Open **Settings → Invite Friends** (or navigate to `/invite-a-friend`) to invite people who don't have an account yet.
+Open **Settings → Invitations** (or navigate to `/invite-a-friend`) to invite people who don't have an account yet.
 
 !!! info "Who can invite"
     The invite system must be enabled by your administrator. The server can also be configured so that only administrators may create invite links.
 
 ### Creating an invite link
 
-1. Click **Create Link**.
+1. Select the **+** button at the bottom right to create a link.
 2. A single-use invite link, valid for 7 days, is generated and copied to your clipboard automatically.
 3. Share the link with the person you want to invite.
 
 ### Managing your invites
 
-Your invites are listed in a table:
+Each card shows the status, creation and expiration times, and the number of uses. Select the copy icon to copy an active link again. The full link stays out of the list.
 
-| Column | Meaning |
-|--------|---------|
-| **Invite Link** | The registration URL, with a copy button |
-| **Status** | Color-coded chip — see below |
-| **Accepted by** | Who registered with the invite |
-| **Created** | When you created it |
-| **Valid until** | When the link expires |
+With four or more invitations, use search or sort by creation time, expiry, status or recipient. Scroll down to see more cards.
 
 Possible statuses:
 
 | Status | Meaning |
 |--------|---------|
-| Pending | The link has not been used yet |
-| Accepted | Someone registered with it |
+| Pending | The link can still be used |
+| Accepted | The link has reached its limit |
 | Expired | The validity period has passed |
 | Inactive | The invite has been deactivated |
 
@@ -76,7 +73,7 @@ To revoke an invite, click the trash icon and confirm — the link stops working
 
 1. Opening the link leads to [registration](account.md#create-an-account-with-an-invitation), where Streamarr checks that the invitation is valid.
 2. They fill in their details and create an account.
-3. The invite switches to **Accepted**, with their name in the **Accepted by** column.
+3. The single-use invitation switches to **Accepted** and the card shows their name.
 
 !!! tip "Instant friends"
     When someone registers through your invite link, the two of you are automatically added as friends — no separate friend request needed.

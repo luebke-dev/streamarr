@@ -98,13 +98,8 @@
   }
 }
 
-// Keep the admin palette scoped to the management shell.
-.admin-shell {
-  --admin-bg: #000;
-  --admin-panel: #101010;
-  --admin-line: #ffffff12;
-  background: var(--admin-bg);
-  color: #f5f5f5;
+.admin-shell,
+.personal-list {
   .admin-glyph {
     flex: none;
     width: 38px;
@@ -113,6 +108,15 @@
     background-color: color-mix(in srgb, currentColor 10%, transparent);
     border-radius: 11px;
   }
+}
+
+// Keep the admin palette scoped to the management shell.
+.admin-shell {
+  --admin-bg: #000;
+  --admin-panel: #101010;
+  --admin-line: #ffffff12;
+  background: var(--admin-bg);
+  color: #f5f5f5;
   .admin-config {
     width: min(1180px, 100%);
     margin-inline: auto;

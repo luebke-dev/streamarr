@@ -278,8 +278,6 @@ export default {
   userMenu: {
     settings: 'Einstellungen',
     membership: 'Mitgliedschaft',
-    friends: 'Freunde',
-    inviteFriends: 'Freunde einladen',
     administration: 'Administration',
     logout: 'Abmelden',
     login: 'Anmelden',
@@ -2820,8 +2818,9 @@ export default {
 
   // Invite System
   invite: {
-    title: 'Freunde einladen',
-    subtitle: 'Lade Freunde und Familie zu deiner Medienbibliothek ein',
+    title: 'Einladungen',
+    sort: 'Einladungen sortieren',
+    uses: 'Nutzungen',
     createButton: 'Link erstellen',
     link: 'Einladungslink',
     statusLabel: 'Status',
@@ -2850,18 +2849,15 @@ export default {
 
   friends: {
     title: 'Freunde',
-    subtitle: 'Verwalte deine Freundschaften',
-    tabInvites: 'Einladungen',
-    tabFriends: 'Freunde',
+    sort: 'Freunde sortieren',
+    incoming: 'Anfrage erhalten',
+    outgoing: 'Anfrage gesendet',
     addFriend: 'Freund hinzufügen',
-    addFriendHint: 'Gib die E-Mail-Adresse der Person ein, die du hinzufügen möchtest',
     emailLabel: 'E-Mail-Adresse',
     emailRequired: 'Bitte gib eine E-Mail-Adresse ein',
     emailInvalid: 'Bitte gib eine gültige E-Mail-Adresse ein',
-    sendRequest: 'Freundschaftsanfrage senden',
-    noFriends: 'Du hast noch keine Freunde. Sende eine Freundschaftsanfrage!',
-    pendingIncoming: 'Eingehende Anfragen',
-    pendingOutgoing: 'Gesendete Anfragen',
+    sendRequest: 'Anfrage senden',
+    noFriends: 'Noch keine Freunde. Über das Plus kannst du jemanden hinzufügen.',
     noPending: 'Keine ausstehenden Freundschaftsanfragen',
     requestSent: 'Freundschaftsanfrage gesendet!',
     requestSentError: 'Freundschaftsanfrage konnte nicht gesendet werden',

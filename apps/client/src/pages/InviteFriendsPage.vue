@@ -1,295 +1,192 @@
 <template>
-  <q-page class="invite-page q-pa-md">
-    <p class="text-body2 text-grey-5 q-mb-lg">{{ $t('invite.subtitle') }}</p>
-
-    <div class="row justify-end q-mb-md">
-      <q-btn
-        color="primary"
-        icon="mdi-link-plus"
-        :label="$t('invite.createButton')"
-        :loading="creating"
-        @click="createInvite"
-        unelevated
-      />
-    </div>
-
-    <q-card flat bordered>
-      <q-table
-        :rows="invites"
-        :columns="columns"
-        row-key="guid"
-        :loading="loading"
-        :no-data-label="$t('invite.noInvites')"
-        flat
-        bordered
-        dark
-        :pagination="{ rowsPerPage: 20 }"
-        hide-pagination
-      >
-        <template v-slot:body-cell-link="props">
-          <q-td :props="props">
-            <div class="row items-center no-wrap">
-              <code class="invite-link-text ellipsis q-mr-sm">{{ getInviteLink(props.row) }}</code>
+  <ServiceList
+    personal
+    :title="t('invite.title')"
+    :rows="rows"
+    :page-size="20"
+    :loading="loading"
+    :error="error ? t('invite.loadError') : ''"
+    :empty-label="t('invite.noInvites')"
+    :no-results="t('searchResultsPage.noResults')"
+    :sort-fields="sortFields"
+    :sort-label="t('invite.sort')"
+    :add-label="t('invite.createButton')"
+    :adding="creating"
+    :disable-add="creating || deleting || !!error"
+    @add="createLink"
+  >
+    <template #default="{ row }">
+      <ServiceCard :label="row.label" icon="mdi-link-variant">
+        <template #caption>
+          <q-item-label caption class="invite-status" :class="row.color">
+            {{ row.available || !row.recipient ? row.status : row.status + ' · ' + row.recipient }}
+          </q-item-label>
+        </template>
+        <template #actions>
+          <q-item-section side>
+            <div class="row no-wrap">
               <q-btn
-                flat
+                v-if="row.available"
                 round
-                dense
-                size="sm"
+                flat
                 icon="mdi-content-copy"
-                color="grey-7"
-                @click="copyInviteLinkForInvite(props.row)"
+                :aria-label="t('invite.copyLink') + ' · ' + row.reference"
+                @click="copyInviteLink(row.invite)"
               >
-                <q-tooltip>{{ $t('invite.copyLink') }}</q-tooltip>
+                <q-tooltip>{{ t('invite.copyLink') }}</q-tooltip>
+              </q-btn>
+              <q-btn
+                round
+                flat
+                icon="mdi-trash-can-outline"
+                color="red-4"
+                :aria-label="t('invite.delete') + ' · ' + row.reference"
+                @click="confirmDelete(row)"
+              >
+                <q-tooltip>{{ t('invite.delete') }}</q-tooltip>
               </q-btn>
             </div>
-          </q-td>
+          </q-item-section>
         </template>
-
-        <template v-slot:body-cell-status="props">
-          <q-td :props="props">
-            <q-chip :color="getStatusColor(props.row)" text-color="white" size="sm" dense>
-              {{ getStatusLabel(props.row) }}
-            </q-chip>
-          </q-td>
-        </template>
-
-        <template v-slot:body-cell-usedBy="props">
-          <q-td :props="props">
-            <template v-if="props.row.used_by">
-              <div class="row items-center no-wrap">
-                <q-icon name="mdi-account-check" color="positive" class="q-mr-xs" />
-                <span>{{
-                  props.row.used_by.preferred_username ||
-                  props.row.used_by.email ||
-                  props.row.used_by.first_name
-                }}</span>
-              </div>
-            </template>
-            <span v-else class="text-grey-5">&mdash;</span>
-          </q-td>
-        </template>
-
-        <template v-slot:body-cell-createdAt="props">
-          <q-td :props="props">{{ formatDate(props.row.created_at) }}</q-td>
-        </template>
-
-        <template v-slot:body-cell-expiresAt="props">
-          <q-td :props="props">{{ formatDate(props.row.expires_at) }}</q-td>
-        </template>
-
-        <template v-slot:body-cell-actions="props">
-          <q-td :props="props" auto-width>
-            <q-btn
-              flat
-              round
-              dense
-              icon="mdi-delete-outline"
-              color="negative"
-              @click="confirmDeleteInvite(props.row)"
-            >
-              <q-tooltip>{{ $t('invite.delete') }}</q-tooltip>
-            </q-btn>
-          </q-td>
-        </template>
-      </q-table>
-    </q-card>
-
-    <!-- Delete Invite Dialog -->
-    <q-dialog v-model="showDeleteDialog" persistent>
-      <q-card dark>
-        <q-card-section class="row items-center">
-          <q-avatar icon="mdi-alert" color="negative" text-color="white" />
-          <span class="q-ml-sm">{{ $t('invite.deleteConfirm') }}</span>
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat :label="$t('common.cancel')" @click="showDeleteDialog = false" />
-          <q-btn
-            flat
-            :label="$t('common.delete')"
-            color="negative"
-            @click="deleteInvite"
-            :loading="deleting"
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-  </q-page>
+        <ServiceMetrics class="invitation-info" :items="row.metrics" />
+      </ServiceCard>
+    </template>
+    <template #dialogs>
+      <ConfirmDeleteDialog
+        v-model="showDeleteDialog"
+        :message="t('invite.deleteConfirm')"
+        :loading="deleting"
+        @confirm="performDelete"
+      >
+        <q-card-section class="q-pt-none text-grey-5 invite-status">{{
+          itemToDelete?.reference
+        }}</q-card-section>
+      </ConfirmDeleteDialog>
+    </template>
+  </ServiceList>
 </template>
 
-<script>
-import { defineComponent, ref, computed, onMounted } from 'vue'
-import { useClipboard } from 'src/composables/useClipboard'
-import { useI18n } from 'vue-i18n'
+<script setup>
+import { computed, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import {
-  getInvites,
-  createInvite as createInviteApi,
-  deleteInvite as deleteInviteApi,
-} from 'src/services/socialService'
-import { logger } from 'src/utils/logger'
+import { useI18n } from 'vue-i18n'
+import ServiceList from 'src/components/admin/AdminServiceList.vue'
+import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
+import ServiceMetrics from 'src/components/admin/AdminServiceMetrics.vue'
+import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import { useAdminDelete } from 'src/composables/useAdminCrudList'
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useInviteLink } from 'src/composables/useInviteLink'
+import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
+import { getAllInvites, createInvite, deleteInvite } from 'src/services/socialService'
+import { getDisplayName } from 'src/utils/userDisplay'
 
-export default defineComponent({
-  name: 'InviteFriendsPage',
-  setup() {
-    const { t } = useI18n()
-    const { copy } = useClipboard()
-    const $q = useQuasar()
-    const notifyError = (err, context) => {
-      logger.warn(`InviteFriendsPage: ${context} failed`, err)
-      $q.notify({ type: 'negative', message: t('common.actionFailed') })
-    }
-
-    const loading = ref(false)
-    const creating = ref(false)
-    const deleting = ref(false)
-    const invites = ref([])
-    const showDeleteDialog = ref(false)
-    const selectedInvite = ref(null)
-
-    const columns = computed(() => [
-      {
-        name: 'link',
-        label: t('invite.link'),
-        field: 'token',
-        align: 'left',
-        sortable: false,
-        style: 'max-width: 350px',
-      },
-      {
-        name: 'status',
-        label: t('invite.statusLabel'),
-        field: 'is_used',
-        align: 'center',
-        sortable: true,
-      },
-      {
-        name: 'usedBy',
-        label: t('invite.usedBy'),
-        field: 'used_by',
-        align: 'left',
-        sortable: false,
-      },
-      {
-        name: 'createdAt',
-        label: t('invite.createdAt'),
-        field: 'created_at',
-        align: 'left',
-        sortable: true,
-      },
-      {
-        name: 'expiresAt',
-        label: t('invite.expiresAt'),
-        field: 'expires_at',
-        align: 'left',
-        sortable: true,
-      },
-      { name: 'actions', label: '', field: 'guid', align: 'right', sortable: false },
-    ])
-
-    const getInviteLink = (invite) => `${window.location.origin}/register?invite=${invite.token}`
-    const formatDate = (d) => (d ? new Date(d).toLocaleString() : '-')
-    const isExpired = (invite) => new Date(invite.expires_at) < new Date()
-
-    const getStatusColor = (invite) => {
-      if (invite.is_used || invite.current_uses > 0) return 'positive'
-      if (!invite.is_active) return 'grey'
-      if (isExpired(invite)) return 'negative'
-      return 'primary'
-    }
-
-    const getStatusLabel = (invite) => {
-      if (invite.is_used || invite.current_uses > 0) return t('invite.status.accepted')
-      if (!invite.is_active) return t('invite.status.inactive')
-      if (isExpired(invite)) return t('invite.status.expired')
-      return t('invite.status.pending')
-    }
-
-    const loadInvites = async () => {
-      loading.value = true
-      try {
-        const data = await getInvites()
-        invites.value = Array.isArray(data) ? data : data.items || []
-      } catch (err) {
-        notifyError(err, 'loadInvites')
-      } finally {
-        loading.value = false
-      }
-    }
-
-    const createInvite = async () => {
-      creating.value = true
-      try {
-        const data = await createInviteApi({ expiry_hours: 168, max_uses: 1 })
-        const link = `${window.location.origin}/register?invite=${data.token}`
-        await copy(link)
-        await loadInvites()
-      } catch (err) {
-        notifyError(err, 'createInvite')
-      } finally {
-        creating.value = false
-      }
-    }
-
-    const copyInviteLinkForInvite = async (invite) => {
-      await copy(getInviteLink(invite))
-    }
-
-    const confirmDeleteInvite = (invite) => {
-      selectedInvite.value = invite
-      showDeleteDialog.value = true
-    }
-
-    const deleteInvite = async () => {
-      if (!selectedInvite.value) return
-      deleting.value = true
-      try {
-        await deleteInviteApi(selectedInvite.value.guid)
-        showDeleteDialog.value = false
-        await loadInvites()
-      } catch (err) {
-        notifyError(err, 'deleteInvite')
-      } finally {
-        deleting.value = false
-      }
-    }
-
-    onMounted(() => {
-      loadInvites()
-    })
-
-    return {
-      loading,
-      creating,
-      deleting,
-      invites,
-      columns,
-      showDeleteDialog,
-      getInviteLink,
-      formatDate,
-      getStatusColor,
-      getStatusLabel,
-      createInvite,
-      copyInviteLinkForInvite,
-      confirmDeleteInvite,
-      deleteInvite,
-    }
-  },
+const { t, locale } = useI18n()
+const $q = useQuasar()
+const copyInviteLink = useInviteLink()
+const formatDate = settingsDateFormatter({ locale, t })
+const shortDate = computed(
+  () => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }),
+)
+const creating = ref(false)
+const { data, loading, error, refresh } = useAsyncResource(getAllInvites, {
+  initial: [],
+  immediate: true,
 })
-</script>
+const { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete } = useAdminDelete({
+  deleteItem: (row) => deleteInvite(row.guid),
+  errorContext: 'invites',
+  refresh,
+  onError: () => $q.notify({ type: 'negative', message: t('invite.deleteError') }),
+})
+const sortFields = [
+  { key: 'created_at', label: 'invite.createdAt' },
+  { key: 'expires_at', label: 'invite.expiresAt' },
+  { key: 'status', label: 'invite.statusLabel' },
+  { key: 'recipient', label: 'invite.usedBy' },
+]
 
-<style scoped>
-.invite-page {
-  max-width: 1000px;
-  margin: 0 auto;
+function statusOf(invite) {
+  if (invite.is_used || invite.current_uses >= invite.max_uses) return 'accepted'
+  if (!invite.is_active) return 'inactive'
+  if (Date.parse(invite.expires_at) <= Date.now()) return 'expired'
+  return 'pending'
 }
 
-.invite-link-text {
-  font-size: 0.8rem;
-  max-width: 280px;
-  display: inline-block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
+function dateMetric(key, value) {
+  return {
+    key,
+    label: t('invite.' + key),
+    value: shortDate.value.format(new Date(value)),
+    hint: formatDate(value),
+  }
+}
+
+function describe(invite) {
+  const state = statusOf(invite)
+  const status = t('invite.status.' + state)
+  const recipient = invite.used_by ? getDisplayName(invite.used_by) : ''
+  const label = invite.description || t('invite.link')
+  const reference = label + ' · ' + formatDate(invite.created_at)
+  return {
+    invite,
+    guid: invite.guid,
+    label,
+    reference,
+    status,
+    recipient,
+    available: state === 'pending',
+    color: {
+      accepted: 'text-positive',
+      pending: 'text-blue-3',
+      expired: 'text-red-4',
+      inactive: 'text-grey-5',
+    }[state],
+    searchTerms: [status, recipient, reference, formatDate(invite.expires_at)].join(' '),
+    created_at: Date.parse(invite.created_at),
+    expires_at: Date.parse(invite.expires_at),
+    metrics: [
+      dateMetric('createdAt', invite.created_at),
+      dateMetric('expiresAt', invite.expires_at),
+      {
+        key: 'uses',
+        label: t('invite.uses'),
+        value: invite.current_uses + ' / ' + invite.max_uses,
+      },
+    ],
+  }
+}
+
+const rows = computed(() => data.value.map(describe))
+
+async function createLink() {
+  if (creating.value) return
+  creating.value = true
+  try {
+    const invite = await createInvite()
+    await copyInviteLink(invite, 'invite.createdAndCopied')
+    await refresh()
+  } catch {
+    $q.notify({ type: 'negative', message: t('invite.createError') })
+  } finally {
+    creating.value = false
+  }
+}
+
+useAdminRefresh(refresh, 60000, {
+  enabled: () => !creating.value && !showDeleteDialog.value && !loading.value,
+})
+</script>
+<style scoped lang="scss">
+.invite-status {
+  overflow-wrap: anywhere;
+}
+.invitation-info {
+  margin: 0 var(--inset) var(--inset);
+  :deep(dd) {
+    font-size: clamp(12px, 3.8cqi, 15px);
+    overflow-wrap: anywhere;
+  }
 }
 </style>

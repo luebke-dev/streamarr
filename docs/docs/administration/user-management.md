@@ -60,7 +60,7 @@ Open a movie, show, episode or game, open its administration panel, choose **Min
 
 Turn on **Invitations** under **Settings → General**. Open **Invites → Create Invite**. Enter a description, expiry and maximum uses. Blank limits allow invitations without expiry or without a use count. Prefer a short expiry and one use for a personal invitation.
 
-Use the invite list to check usage and **Cleanup Expired** for expired entries. The separate [Invite Friends](../user-guide/friends.md) flow creates a personal invitation.
+Use the invite list to check usage and **Cleanup Expired** for expired entries. The separate [Invitations](../user-guide/friends.md#invites) flow creates a personal invitation.
 
 ## Devices and sessions
 

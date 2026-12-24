@@ -276,8 +276,6 @@ export default {
   userMenu: {
     settings: 'Settings',
     membership: 'Membership',
-    friends: 'Friends',
-    inviteFriends: 'Invite Friends',
     administration: 'Administration',
     logout: 'Logout',
     login: 'Login',
@@ -3156,8 +3154,9 @@ export default {
 
   // Invite System
   invite: {
-    title: 'Invite Friends',
-    subtitle: 'Invite friends and family to your media library',
+    title: 'Invitations',
+    sort: 'Sort invitations',
+    uses: 'Uses',
     createButton: 'Create Link',
     link: 'Invite Link',
     statusLabel: 'Status',
@@ -3186,18 +3185,15 @@ export default {
 
   friends: {
     title: 'Friends',
-    subtitle: 'Manage your friends',
-    tabInvites: 'Invitations',
-    tabFriends: 'Friends',
+    sort: 'Sort friends',
+    incoming: 'Request received',
+    outgoing: 'Request sent',
     addFriend: 'Add Friend',
-    addFriendHint: 'Enter the email address of the person you want to add',
     emailLabel: 'Email Address',
     emailRequired: 'Please enter an email address',
     emailInvalid: 'Please enter a valid email address',
-    sendRequest: 'Send Friend Request',
-    noFriends: 'You have no friends yet. Send a friend request to get started!',
-    pendingIncoming: 'Incoming Requests',
-    pendingOutgoing: 'Sent Requests',
+    sendRequest: 'Send Request',
+    noFriends: 'No friends yet. Select the plus button to add someone.',
     noPending: 'No pending friend requests',
     requestSent: 'Friend request sent!',
     requestSentError: 'Could not send friend request',

@@ -40,9 +40,22 @@ export async function deleteFriendship(guid) {
   return response.data
 }
 
-export async function getInvites() {
-  const response = await api.get('/api/invites')
+export async function getInvites(params) {
+  const response = await api.get('/api/invites', { params })
   return response.data
+}
+
+// The server pages invites by creation date. Filter and sort the full list locally.
+export async function getAllInvites() {
+  const size = 100
+  const { items, total } = await getInvites({ page: 1, size })
+  const invites = new Map(items.map((invite) => [invite.guid, invite]))
+  for (let page = 2; (page - 1) * size < total; page++) {
+    const next = await getInvites({ page, size })
+    for (const invite of next.items) invites.set(invite.guid, invite)
+    if (next.items.length < size) break
+  }
+  return [...invites.values()]
 }
 
 export async function createInvite(payload = { expiry_hours: 168, max_uses: 1 }) {
