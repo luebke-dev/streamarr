@@ -43,7 +43,7 @@
 <script setup>
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import UserAvatar from 'src/components/UserAvatar.vue'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import { profileThumbnail } from 'src/utils/profileThumbnail'
 
 const props = defineProps({

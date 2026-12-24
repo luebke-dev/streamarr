@@ -1,5 +1,5 @@
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 // Warm the same scoped cache used at startup. Never create a playback token here.
 export function playbackMetadata(id, prepare = false) {

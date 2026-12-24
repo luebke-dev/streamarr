@@ -36,7 +36,7 @@ import { useQuasar } from 'quasar'
 import { issueReasons } from 'src/composables/useAcquisition'
 import { useI18n } from 'vue-i18n'
 import { reportPlaybackProblem } from 'src/services/mediaComponentsService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },

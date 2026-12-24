@@ -322,11 +322,11 @@ import {
   SUBTITLE_LANGUAGES,
   UI_LANGUAGES,
   getMediaLanguageLabel,
-} from 'src/utils/mediaLanguages'
-import { logger } from 'src/utils/logger'
-import PasswordPairField from 'src/components/PasswordPairField.vue'
-import FormBanner from 'src/components/FormBanner.vue'
-import StreamarrBrand from 'src/components/StreamarrBrand.vue'
+} from 'src/shared/utils/mediaLanguages'
+import { logger } from 'src/shared/utils/logger'
+import PasswordPairField from 'src/shared/components/PasswordPairField.vue'
+import FormBanner from 'src/shared/components/FormBanner.vue'
+import StreamarrBrand from 'src/shared/components/StreamarrBrand.vue'
 
 export default defineComponent({
   name: 'RegisterPage',

@@ -49,7 +49,7 @@ import { useI18n } from 'vue-i18n'
 import { useFavorite } from 'src/composables/useFavorite'
 import ArtworkImage from './ArtworkImage.vue'
 import MediaFeedbackButtons from './MediaFeedbackButtons.vue'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { getMediaUserData } from 'src/services/mediaService'
 
 const props = defineProps({

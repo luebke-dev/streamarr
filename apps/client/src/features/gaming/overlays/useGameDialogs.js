@@ -3,7 +3,7 @@ import { twitchOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { endOwnGame } from 'src/features/gaming/sessions/gameSessions'
 import { twitchCommand, stopGameSession } from 'src/features/gaming/sessions/coordinatorService'
 import { invoke } from '@tauri-apps/api/core'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useGameDialogs({
   props,

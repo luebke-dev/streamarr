@@ -1,9 +1,9 @@
 import { ref, watch } from 'vue'
 import { episodeNeighbours } from './useEpisodeNavigation'
 import { offlineScope, offlineItem, forgetDownload } from 'src/services/offlineLibrary'
-import { removeNativeDownload } from 'src/services/nativeOffline'
+import { removeNativeDownload } from 'src/platform/nativeOffline'
 import { useOfflineStore } from 'src/stores/offline'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import { useOfflineDownload } from './useOfflineDownload'
 
 export function prefetchEnabled(scope) {

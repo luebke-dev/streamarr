@@ -253,15 +253,15 @@ import { ref, computed, watch, onMounted, onUnmounted, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Dialog, useQuasar } from 'quasar'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useListsStore } from 'src/stores/lists'
 import ListItemPicker from 'src/components/ListItemPicker.vue'
 import { playTracks } from 'src/services/musicPlayback'
 import { playerTrack } from 'src/utils/musicTracks'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
-import { logger } from 'src/utils/logger'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import { logger } from 'src/shared/utils/logger'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import SearchGrid from 'src/components/SearchGrid.vue'
 import {
   getArtworkImageUrl,
@@ -269,7 +269,7 @@ import {
   playbackTypeFor,
 } from 'src/composables/useMediaFormatters'
 import { posterUrl } from 'src/utils/posters'
-import { usePageTitle } from 'src/composables/usePageTitle'
+import { usePageTitle } from 'src/shared/navigation/usePageTitle'
 import { useListTranslation } from 'src/composables/useListTranslation'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 

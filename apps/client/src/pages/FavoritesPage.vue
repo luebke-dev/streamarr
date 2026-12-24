@@ -8,9 +8,9 @@
 import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useListsStore } from 'src/stores/lists'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const router = useRouter()
 const authStore = useAuthStore()

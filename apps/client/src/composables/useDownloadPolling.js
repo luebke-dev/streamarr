@@ -1,8 +1,8 @@
 import { ref, onBeforeUnmount } from 'vue'
-import { useInterval } from 'src/composables/useInterval'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useInterval } from 'src/shared/composables/useInterval'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { getMediaAvailability } from 'src/services/mediaService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { readDownloadPhase, readDownloadProgress } from 'src/utils/downloadPhase'
 
 /**

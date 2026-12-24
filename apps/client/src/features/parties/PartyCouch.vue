@@ -93,7 +93,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { accountPermissions } from 'src/services/accountPermissions'
+import { accountPermissions } from 'src/shared/session/accountPermissions'
 import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'src/features/parties/party'
 import CouchPair from './CouchPair.vue'

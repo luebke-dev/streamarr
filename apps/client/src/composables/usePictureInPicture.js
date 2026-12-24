@@ -3,7 +3,7 @@
 // Tracks browser-driven PiP exit via leavepictureinpicture listener and
 // cleanly removes it on element change / unmount.
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function usePictureInPicture(videoElementRef) {
   const isPip = ref(false)

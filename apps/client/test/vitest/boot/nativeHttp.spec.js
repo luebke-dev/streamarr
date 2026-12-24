@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-vi.mock('src/stores/auth', () => ({ useAuthStore: vi.fn() }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: vi.fn() }))
+vi.mock('src/platform/authStorage', () => ({
   isNativePlatform: () => true,
   getAccessToken: () => null,
   getServerUrl: () => 'https://streamarr.invalid',

@@ -7,7 +7,7 @@ import {
   colorRoles,
   isOpaqueHex,
   themeColors,
-} from 'src/utils/brandingTheme'
+} from 'src/shared/utils/brandingTheme'
 
 const preferences = displayPreferences('appearance')
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useNativePlaybackExtras } from 'src/composables/useNativePlaybackExtras'
 
 const send = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
-vi.mock('src/services/nativePlayer', () => ({ getNativePlayer: () => ({ playbackExtras: send }) }))
+vi.mock('src/platform/nativePlayer', () => ({ getNativePlayer: () => ({ playbackExtras: send }) }))
 
 function player() {
   const props = {

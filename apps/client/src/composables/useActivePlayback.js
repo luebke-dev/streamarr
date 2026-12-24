@@ -1,9 +1,9 @@
 import { computed, ref, watch } from 'vue'
-import { useWebSocket } from './useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { watchPlaybackDevices } from 'src/services/playbackDevices'
 import { activeCompanion, companionLifetime } from 'src/features/gaming/sessions/gameSessions'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
-import { getStoredDeviceId } from 'src/utils/deviceIdentity'
+import { getStoredDeviceId } from 'src/shared/session/deviceIdentity'
 
 // Devices report every five seconds. Expire silent players after three missed reports.
 const TIMEOUT = 15000

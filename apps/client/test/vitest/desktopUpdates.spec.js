@@ -12,7 +12,7 @@ import en from 'src/i18n/en-US'
 const mock = vi.hoisted(() => ({ invoke: vi.fn(), server: vi.fn(), saved: null, desktop: true }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke, Channel: class {} }))
 vi.mock('src/services/systemAdminService', () => ({ getSystemSettings: mock.server }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => mock.desktop }))
+vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => mock.desktop }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   LocalStorage: {
@@ -22,7 +22,7 @@ vi.mock('quasar', async (original) => ({
     },
   },
 }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => mock.auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => mock.auth }))
 vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => mock.audio }))
 vi.mock('src/stores/videoPlayer', () => ({ useVideoPlayerStore: () => mock.video }))
 vi.mock('vue-router', () => ({ useRoute: () => mock.route }))

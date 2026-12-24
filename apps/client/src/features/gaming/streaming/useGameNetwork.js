@@ -1,6 +1,6 @@
 import { onScopeDispose } from 'vue'
-import { androidGameNetwork, listenGameNetwork } from 'src/services/nativePlayerCapacitor'
-import { logger } from 'src/utils/logger'
+import { androidGameNetwork, listenGameNetwork } from 'src/platform/android/game'
+import { logger } from 'src/shared/utils/logger'
 
 export function useGameNetwork({ linkInfo, device, syncNetwork, stream }) {
   let disposed = false

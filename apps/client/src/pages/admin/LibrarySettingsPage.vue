@@ -359,8 +359,8 @@ import { useI18n } from 'vue-i18n'
 import ScoringConfigPanel from 'components/admin/ScoringConfigPanel.vue'
 import GameLibraryAudit from 'src/components/admin/GameLibraryAudit.vue'
 import QualityProfilePanel from 'components/admin/QualityProfilePanel.vue'
-import FormBanner from 'src/components/FormBanner.vue'
-import { logger } from 'src/utils/logger'
+import FormBanner from 'src/shared/components/FormBanner.vue'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   libraryId: {

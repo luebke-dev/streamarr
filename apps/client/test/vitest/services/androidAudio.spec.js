@@ -3,7 +3,7 @@ import { nextTick, reactive } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { notificationArtwork } from 'src/composables/usePosterSource'
 import { watchAndroidAudio } from 'src/services/androidAudio'
-import { androidAudioControls } from 'src/services/nativePlayerCapacitor'
+import { androidAudioControls } from 'src/platform/android/media'
 
 vi.mock('src/composables/usePosterSource', () => ({
   notificationArtwork: vi.fn(async () => 'JPEG'),

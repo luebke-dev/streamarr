@@ -5,7 +5,7 @@ import { getActivePlaybacks, getSystemMonitor } from 'src/services/systemAdminSe
 import * as api from 'src/services/acquisitionAdminService'
 
 const events = vi.hoisted(() => ({ on: vi.fn(), off: vi.fn() }))
-vi.mock('src/composables/useWebSocket', async () => {
+vi.mock('src/shared/api/useWebSocket', async () => {
   const { ref } = await import('vue')
   return { useWebSocket: () => ({ on: events.on, isConnected: ref(false) }) }
 })
@@ -21,7 +21,7 @@ vi.mock('src/services/acquisitionAdminService', () => ({
   pauseDownloadQueue: vi.fn(),
   resumeDownloadQueue: vi.fn(),
 }))
-vi.mock('src/utils/logger', () => ({ logger: { warn: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { warn: vi.fn() } }))
 let wrapper
 async function start() {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })

@@ -1,4 +1,4 @@
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 
 const listCache = { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 }
 

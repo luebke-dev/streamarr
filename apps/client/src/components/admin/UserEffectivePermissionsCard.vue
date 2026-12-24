@@ -45,7 +45,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminPanel from './AdminPanel.vue'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { getUserEffectivePermissions } from 'src/services/accessAdminService'
 import {

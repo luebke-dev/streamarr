@@ -4,7 +4,7 @@ import { getMyDevices } from 'src/services/mediaComponentsService'
 import { watchPlaybackDevices } from 'src/services/playbackDevices'
 
 vi.mock('src/services/mediaComponentsService', () => ({ getMyDevices: vi.fn() }))
-vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => 'https://test.local' }))
+vi.mock('src/platform/authStorage', () => ({ getConfiguredServerUrl: () => 'https://test.local' }))
 
 const active = { user_id: 'owner', device_id: 'desk', is_ws_connected: true }
 const stop = []

@@ -1,5 +1,5 @@
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted } from 'vue'
-import { useInterval } from 'src/composables/useInterval'
+import { useInterval } from 'src/shared/composables/useInterval'
 
 // A single schedule per open view. Do not accumulate requests in background
 // tabs, while the app is suspended or when the previous read is still pending.

@@ -456,7 +456,7 @@ import SeekMarkers from 'src/components/SeekMarkers.vue'
 import { useSeekTimeline } from 'src/composables/useSeekTimeline'
 import { usePlayerPad } from 'src/composables/usePlayerPad'
 import SkipOverlay from './SkipOverlay.vue'
-import { getNativePlayer } from 'src/services/nativePlayer'
+import { getNativePlayer } from 'src/platform/nativePlayer'
 import { trickplayCell } from 'src/composables/trickplayFrame'
 import {
   defineAsyncComponent,
@@ -468,7 +468,7 @@ import {
   ref,
   getCurrentInstance,
 } from 'vue'
-import { useInterval } from 'src/composables/useInterval'
+import { useInterval } from 'src/shared/composables/useInterval'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
 

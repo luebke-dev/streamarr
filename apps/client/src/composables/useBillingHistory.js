@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { formatAirDate } from 'src/composables/useMediaFormatters'
 
 /**

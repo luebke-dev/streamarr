@@ -126,7 +126,7 @@ import {
 import { useDownloaderStatus } from 'src/composables/useDownloaderStatus'
 import DownloaderActivity from 'src/components/admin/DownloaderActivity.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import { useAdminDelete } from 'src/composables/useAdminCrudList'
 
 defineProps({ embedded: Boolean })

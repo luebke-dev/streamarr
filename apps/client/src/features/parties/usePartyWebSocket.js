@@ -7,10 +7,10 @@
 
 import { inject, onUnmounted, provide, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { usePartyStore } from 'src/features/parties/party'
-import { useAuthStore } from 'stores/auth'
-import { logger } from 'src/utils/logger'
+import { useAuthStore } from 'src/shared/session/auth'
+import { logger } from 'src/shared/utils/logger'
 
 const partyConnection = Symbol('partyConnection')
 

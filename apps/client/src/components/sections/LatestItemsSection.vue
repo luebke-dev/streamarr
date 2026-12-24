@@ -30,7 +30,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/composables/useSectionData'
 import { useMediaSection } from 'src/composables/useMediaSection'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'

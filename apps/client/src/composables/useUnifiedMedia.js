@@ -6,7 +6,7 @@
  */
 
 import { api } from 'src/shared/api/client'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { posterPath } from 'src/utils/posters'
 

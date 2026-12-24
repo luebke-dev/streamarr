@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 /**
  * Admin list composable for q-table pages with true server-side pagination.

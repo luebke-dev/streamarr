@@ -63,16 +63,16 @@
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useAdminDelete } from 'src/composables/useAdminCrudList'
 import { useAdminPages } from 'src/composables/useAdminPages'
 import { getUsers, getGroups, deleteUser, deleteGroup } from 'src/services/accessAdminService'
-import { getDisplayName } from 'src/utils/userDisplay'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 import AdminServiceList from './AdminServiceList.vue'
 import AdminServiceCard from './AdminServiceCard.vue'
-import UserAvatar from 'src/components/UserAvatar.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 
 const props = defineProps({
   groups: Boolean,

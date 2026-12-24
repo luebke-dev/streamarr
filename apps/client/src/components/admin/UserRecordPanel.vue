@@ -61,7 +61,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import AdminPanel from './AdminPanel.vue'
 
 const props = defineProps({

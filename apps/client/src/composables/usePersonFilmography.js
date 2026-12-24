@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import {
   getPerson,
   getPersonCredits,

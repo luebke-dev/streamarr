@@ -1,6 +1,6 @@
 import { defineBoot } from '#q-app/wrappers'
 import { invoke } from '@tauri-apps/api/core'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/platform/runtime'
 
 /**
  * Sends JavaScript errors from the webview into the app's log.

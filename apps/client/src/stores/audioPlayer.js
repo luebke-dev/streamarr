@@ -5,7 +5,7 @@ import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { getAudioFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { formatTime } from 'src/composables/useMediaFormatters'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { readDownloadPhase, readDownloadProgress } from 'src/utils/downloadPhase'
 import { groupAlbumTracks, localSong, playerTrack } from 'src/utils/musicTracks'
 

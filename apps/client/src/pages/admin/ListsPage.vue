@@ -192,7 +192,7 @@ import { useI18n } from 'vue-i18n'
 import { getAdminLists, deleteAdminList } from 'src/services/contentAdminService'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
 import { formatDate } from 'src/composables/useMediaFormatters'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 
 const { t } = useI18n()
 

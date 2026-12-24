@@ -27,7 +27,7 @@ import {
   onNativeDownloadEvent,
   removeNativeDownload,
   startNativeDownload,
-} from 'src/services/nativeOffline'
+} from 'src/platform/nativeOffline'
 
 /** How long to wait for the server to produce a download URL for a queued item. */
 const READY_ATTEMPTS = 20

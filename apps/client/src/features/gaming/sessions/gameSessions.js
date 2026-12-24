@@ -1,10 +1,11 @@
+import { nativePlugin } from 'src/platform/android/plugin'
 import { ref, watch } from 'vue'
-import { nativeNotice } from 'src/services/nativeNotifications'
+import { nativeNotice } from 'src/platform/notifications'
 import { Notify } from 'quasar'
 import { api } from 'src/shared/api/client'
-import { getServerUrl } from 'src/utils/authStorage'
-import { notificationLink } from 'src/services/linkRouting'
-import { logger } from 'src/utils/logger'
+import { getServerUrl } from 'src/platform/authStorage'
+import { notificationLink } from 'src/shared/api/linkRouting'
+import { logger } from 'src/shared/utils/logger'
 
 export const localGameSession = ref('')
 
@@ -78,7 +79,7 @@ export function mergeLiveGames(history, sessions) {
 }
 
 export function watchAndroidGames(router, auth) {
-  const player = window.Capacitor?.Plugins?.StreamarrPlayer
+  const player = nativePlugin()
   if (!player) return
   const owner = () => (auth.isLoggedIn ? auth.user?.guid || '' : '')
   const sync = () => {

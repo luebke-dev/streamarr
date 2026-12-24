@@ -46,9 +46,9 @@
 
 import { watch, onUnmounted } from 'vue'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
-import { useInterval } from 'src/composables/useInterval'
-import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
+import { logger } from 'src/shared/utils/logger'
+import { useInterval } from 'src/shared/composables/useInterval'
+import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { realPlayerTime as computeRealPlayerTime } from 'src/composables/playbackPosition'
 
 const SYNC_TOLERANCE = 2.0

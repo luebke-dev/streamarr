@@ -4,7 +4,7 @@ import { createI18n } from 'vue-i18n'
 import { flushPromises, mount } from '@vue/test-utils'
 import { colors, Notify } from 'quasar'
 import { useAppearanceStore } from 'src/stores/appearance'
-import { applyAccountColors } from 'src/utils/brandingTheme'
+import { applyAccountColors } from 'src/shared/utils/brandingTheme'
 import AppearanceSection from 'src/components/user-settings/AppearanceSection.vue'
 import de from 'src/i18n/de-DE'
 

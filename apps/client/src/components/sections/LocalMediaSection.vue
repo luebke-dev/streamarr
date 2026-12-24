@@ -49,12 +49,12 @@
 <script setup>
 import { useRouter } from 'vue-router'
 import PosterCard from 'src/components/PosterCard.vue'
-import { offlineCover } from 'src/utils/apiCacheStorage'
+import { offlineCover } from 'src/shared/api/apiCacheStorage'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useOfflineStore } from 'src/stores/offline'
-import { listNativeDownloads, removeNativeDownload } from 'src/services/nativeOffline'
+import { listNativeDownloads, removeNativeDownload } from 'src/platform/nativeOffline'
 import {
   checkDownloads,
   offlineItems,

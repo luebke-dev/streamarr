@@ -250,8 +250,8 @@ import {
   twitchChatSeconds,
   saveTwitchChatSeconds,
 } from 'src/features/gaming/sessions/gamePreferences'
-import { useAuthStore } from 'src/stores/auth'
-import { openExternalUrl, isDesktopApp } from 'src/utils/desktopPlatform'
+import { useAuthStore } from 'src/shared/session/auth'
+import { openExternalUrl, isDesktopApp } from 'src/platform/runtime'
 import {
   twitchAccount,
   twitchConnect,

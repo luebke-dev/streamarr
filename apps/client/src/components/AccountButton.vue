@@ -27,10 +27,10 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
-import { getDisplayName } from 'src/utils/userDisplay'
-import { logger } from 'src/utils/logger'
-import UserAvatar from './UserAvatar.vue'
+import { useAuthStore } from 'src/shared/session/auth'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
+import { logger } from 'src/shared/utils/logger'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
 
 const auth = useAuthStore()
 const { t } = useI18n()

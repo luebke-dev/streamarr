@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { listenAndroidPad, setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
+import { listenAndroidPad, setAndroidGameMode } from 'src/platform/android/game'
 import { localGamepads, neutral, padHeld } from 'src/features/gaming/controllers/gamepads'
 
 // A grant represents one seat, even if several controllers are plugged into

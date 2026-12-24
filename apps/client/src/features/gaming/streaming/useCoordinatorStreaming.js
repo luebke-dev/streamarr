@@ -6,12 +6,12 @@ import {
   androidRumble,
   setWebGameReady,
   listenAndroidPad,
-} from 'src/services/nativePlayerCapacitor'
-import { logger } from 'src/utils/logger'
-import { isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
+} from 'src/platform/android/game'
+import { logger } from 'src/shared/utils/logger'
+import { isUsingLink, refreshServerRoute } from 'src/shared/api/linkRouting'
 import { gameStartRate, matchGameDisplay } from 'src/features/gaming/sessions/gamePreferences'
 import { gameTransport, counterDelay } from 'src/features/gaming/streaming/gameDiagnostics'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 import {
   padHeld,
   sendGamepadChanges,
@@ -21,7 +21,7 @@ import {
   localGamepads,
 } from 'src/features/gaming/controllers/gamepads'
 import { padReader } from 'src/shared/navigation/tvNavigation'
-import { useInterval } from 'src/composables/useInterval'
+import { useInterval } from 'src/shared/composables/useInterval'
 
 // An accepted answer cannot be replaced without a new offer. Give a retry
 // the WebView path if Android failed to deliver the first frame.

@@ -9,17 +9,17 @@ const mockAuthStore = vi.hoisted(() => ({
   logout: vi.fn(),
 }))
 
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   isNativePlatform: () => false,
   getAccessToken: vi.fn(() => null),
   getServerUrl: vi.fn(() => ''),
 }))
 
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { debug: vi.fn(), log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 

@@ -85,14 +85,14 @@
 </template>
 
 <script setup>
-import { getDeviceIcon, targetKey } from 'src/utils/onlineDevices'
+import { getDeviceIcon, targetKey } from 'src/shared/devices/onlineDevices'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { discoverCastTargets } from 'src/services/mediaComponentsService'
-import { useWebSocket } from 'src/composables/useWebSocket'
-import { useInterval } from 'src/composables/useInterval'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
+import { useInterval } from 'src/shared/composables/useInterval'
 import {
   applyPlaybackEvent,
   refreshPlaybackDevices,

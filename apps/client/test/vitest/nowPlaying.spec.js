@@ -13,9 +13,9 @@ const ws = vi.hoisted(() => ({
 }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const metadata = vi.hoisted(() => vi.fn())
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: metadata }))
 vi.mock('src/composables/usePlay', () => ({ getAudioFileUrl: vi.fn(), getPlaylistUrl: vi.fn() }))
 

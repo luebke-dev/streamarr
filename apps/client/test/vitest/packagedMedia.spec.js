@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import appConfig from '../../quasar.config.js'
 import index from '../../index.html?raw'
-import networkSecurity from '../../android-resources/network_security_config.xml?raw'
+import networkSecurity from '../../native/android/shell/network_security_config.xml?raw'
 
 describe('Media origins in packaged players', () => {
   afterEach(() => vi.unstubAllEnvs())

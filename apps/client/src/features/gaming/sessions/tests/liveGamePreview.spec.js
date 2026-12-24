@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 
-vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => 'https://server.example' }))
+vi.mock('src/platform/authStorage', () => ({ getServerUrl: () => 'https://server.example' }))
 
 let wrapper, intersect, sockets, drawImage, frame
 beforeEach(() => {

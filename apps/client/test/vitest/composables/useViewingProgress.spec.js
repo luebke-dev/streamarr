@@ -5,7 +5,7 @@ import { useViewingProgress } from 'src/composables/useViewingProgress'
 
 const post = vi.hoisted(() => vi.fn())
 vi.mock('src/shared/api/client', () => ({ api: { post } }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getAccessToken: () => 'test',
   getServerUrl: () => 'https://example.org',
 }))

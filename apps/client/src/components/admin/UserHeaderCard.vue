@@ -27,8 +27,8 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import UserAvatar from 'src/components/UserAvatar.vue'
-import { getDisplayName } from 'src/utils/userDisplay'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 
 const props = defineProps({
   user: { type: Object, required: true },

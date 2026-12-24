@@ -1,4 +1,4 @@
-// Applied by android-resources/prepare.sh after Capacitor sync.
+// Applied by native/android/shell/prepare.sh after Capacitor sync.
 //   STREAMARR_KEYSTORE                 path to the .jks
 //   STREAMARR_KEYSTORE_PASSWORD        store password
 //   STREAMARR_KEY_ALIAS                key alias

@@ -47,7 +47,7 @@
 import { ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import {
   getUserPermissionOverrides,

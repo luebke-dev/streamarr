@@ -1,5 +1,5 @@
 import { ref, onBeforeUnmount } from 'vue'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 
 export function useBookPlayback({ status, loading }) {
   const bookFileUrl = ref('')

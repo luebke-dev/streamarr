@@ -78,7 +78,7 @@ import {
 } from 'src/stores/lists'
 import { getArtworkImageUrl } from 'src/composables/useMediaFormatters'
 import { useListTranslation } from 'src/composables/useListTranslation'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { posterUrl } from 'src/utils/posters'
 
 const props = defineProps({ listGuid: { type: String, required: true } })

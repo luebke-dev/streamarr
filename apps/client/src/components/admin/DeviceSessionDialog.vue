@@ -125,7 +125,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getDeviceSession } from 'src/services/deviceService'
 import { useDeviceFormatters } from 'src/composables/useDeviceFormatters'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const { t } = useI18n()
 const { formatDate, formatRelativeTime, formatPlaybackTime, formatMediaType } =

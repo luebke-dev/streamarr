@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }))
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
@@ -25,7 +25,7 @@ import {
   useNativePlayback,
 } from 'src/composables/useNativePlayback'
 
-import { resetNativePlayer } from 'src/services/nativePlayer'
+import { resetNativePlayer } from 'src/platform/nativePlayer'
 
 beforeEach(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', { invoke })

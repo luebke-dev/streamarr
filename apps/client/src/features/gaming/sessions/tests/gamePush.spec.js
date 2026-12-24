@@ -5,10 +5,10 @@ import { localGameSession, watchAndroidGames } from 'src/features/gaming/session
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: {} }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getServerUrl: () => 'https://test.local',
 }))
-vi.mock('src/utils/logger', () => ({ logger: {} }))
+vi.mock('src/shared/utils/logger', () => ({ logger: {} }))
 
 it.each([true, false])(
   'registers on login and restored sessions (already signed in: %s)',

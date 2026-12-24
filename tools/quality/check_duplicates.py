@@ -11,7 +11,6 @@ ROOTS = (
     "apps/client/src-tauri/src",
     "apps/client/src-tauri/player/src",
     "apps/client/native/android",
-    "apps/client/android-resources",
     "services/coordinator/src",
     "services/downloaders",
 )

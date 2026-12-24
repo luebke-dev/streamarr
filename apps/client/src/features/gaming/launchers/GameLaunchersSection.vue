@@ -148,7 +148,7 @@ import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 import { useLinkAdministration } from 'src/composables/useLinkAdministration'
 import { gameLaunchers } from 'src/features/gaming/sessions/gameSessions'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 
 const props = defineProps({ section: { type: Object, required: true }, mediaType: String })
 const emit = defineEmits(['play-item', 'navigate-to-item'])

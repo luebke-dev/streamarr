@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // These tests exercise anonymous requests outside a mounted Pinia app.
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),

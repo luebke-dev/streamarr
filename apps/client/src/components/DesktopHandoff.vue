@@ -17,7 +17,7 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { getMyDevices } from 'src/services/mediaComponentsService'
 import { sendPlayback } from 'src/services/mediaHandoff'

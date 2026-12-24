@@ -1252,7 +1252,7 @@ it('waits for encoder feedback and recovers only with advancing native frames', 
 })
 
 it('renews the same game with the new origin before an old socket times out', async () => {
-  const { linkRoute, setServerUrl } = await import('src/utils/authStorage')
+  const { linkRoute, setServerUrl } = await import('src/platform/authStorage')
   const local = 'https://home.internal'
   setServerUrl(local)
   const sockets = []

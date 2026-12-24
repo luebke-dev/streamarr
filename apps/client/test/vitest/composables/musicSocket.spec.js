@@ -1,11 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getAccessToken: () => 'test',
   getServerUrl: () => 'https://example.test',
 }))
-vi.mock('src/utils/deviceIdentity', () => ({
+vi.mock('src/shared/session/deviceIdentity', () => ({
   getStoredDeviceId: () => 'test',
   generateDeviceId: () => crypto.randomUUID(),
   getDeviceInfo: () => ({}),

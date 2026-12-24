@@ -19,7 +19,7 @@ const lobby = { origin, id, ticket: 'one.two.three' }
 const ask = controllerLink({ session_id: id, ticket: lobby.ticket }, origin)
 const approved = { session_id: 'aabbccdd00112233', ticket: 'short.pad.grant', seat: 4 }
 
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getConfiguredServerUrl: () => 'https://controller.example.test',
   getServerUrl: () => 'https://link.example.test',
 }))

@@ -103,9 +103,9 @@ import { computed, ref, watch } from 'vue'
 import { QPage } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import AdminAddButton from './AdminAddButton.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
-import { sortClientRows } from 'src/composables/useCachedClientPagination'
+import { sortClientRows } from 'src/shared/composables/useCachedClientPagination'
 
 const props = defineProps({
   embedded: Boolean,

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { logger } from 'src/utils/logger'
+import { isDesktopApp } from 'src/platform/runtime'
+import { logger } from 'src/shared/utils/logger'
 
 export async function handTokensToShell(data) {
   if (!isDesktopApp() || !data || typeof data !== 'object') return

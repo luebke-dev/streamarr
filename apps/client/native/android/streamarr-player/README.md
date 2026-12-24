@@ -1,6 +1,6 @@
 # StreamarrPlayer
 
-This local Capacitor plugin connects Streamarr to Android Media3. The shared player adapter in [nativePlayerCapacitor.js](../../../src/services/nativePlayerCapacitor.js) forwards playback requests and subscribes to native events.
+This local Capacitor plugin connects Streamarr to Android Media3. The shared player adapter in [nativePlayerCapacitor.js](../../../src/platform/android/nativePlayerCapacitor.js) forwards playback requests and subscribes to native events.
 
 PlayerEngine manages the player and media session. PlayerSurface hosts native controls and seek gestures. PlaybackService exposes the active session to Android. MainActivity calls PipSupport when the user leaves during playback. DownloadStore manages offline files.
 

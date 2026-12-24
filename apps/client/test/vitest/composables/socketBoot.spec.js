@@ -7,9 +7,9 @@ const socket = vi.hoisted(() => ({
   disconnect: vi.fn(),
   onGlobalEvent: vi.fn(),
 }))
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => socket }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => 'https://example.test' }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => socket }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/platform/authStorage', () => ({ getServerUrl: () => 'https://example.test' }))
 
 const auth = reactive({ isAuthenticated: false, accessToken: null })
 

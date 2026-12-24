@@ -35,7 +35,7 @@ vi.mock('vue-router', async (original) => ({
   useRouter: () => ({ push }),
   useRoute: () => route,
 }))
-vi.mock('src/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
 vi.mock('src/services/systemAdminService', () => ({
   getPermissionDefaults: async () => ({ ...groupFields(), unrelated: true }),
   savePermissionDefaults: (values) => api.put('defaults', values),

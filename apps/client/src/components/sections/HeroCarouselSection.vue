@@ -35,7 +35,7 @@ import { ref, computed, watch } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
-import { cachedApiPost } from 'src/composables/useApiResponseCache'
+import { cachedApiPost } from 'src/shared/api/cachedRequests'
 import { getShowResume } from 'src/services/mediaComponentsService'
 import { buildSearchPayload, useSectionData } from 'src/composables/useSectionData'
 import { findSectionLists, sectionListBySource, sectionListItems } from 'src/services/sectionLists'
@@ -43,7 +43,7 @@ import { getItemType, libraryForType } from 'src/composables/useMediaFormatters'
 import { musicPerformer } from 'src/utils/musicTracks'
 import { posterPath } from 'src/utils/posters'
 import HeroCarousel from 'src/components/HeroCarousel.vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   section: { type: Object, required: true },

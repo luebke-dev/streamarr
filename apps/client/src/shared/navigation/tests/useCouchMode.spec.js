@@ -6,7 +6,7 @@ const invoke = vi.fn()
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
 
 let desktop = true
-vi.mock('src/utils/desktopPlatform', () => ({
+vi.mock('src/platform/runtime', () => ({
   isDesktopApp: () => desktop,
 }))
 

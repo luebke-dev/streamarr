@@ -30,8 +30,8 @@
  */
 
 import { ref, shallowRef, watch, onScopeDispose } from 'vue'
-import { getNativePlayer, NATIVE_PLAYER_CONTRACT_VERSION } from 'src/services/nativePlayer'
-import { logger } from 'src/utils/logger'
+import { getNativePlayer, NATIVE_PLAYER_CONTRACT_VERSION } from 'src/platform/nativePlayer'
+import { logger } from 'src/shared/utils/logger'
 
 /**
  * Lets the native picture through while it plays.
@@ -274,7 +274,7 @@ export function useNativePlayback({
    * Starts playback of one library item — the shell-negotiated path (desktop).
    *
    * On a shell whose `negotiation` is `'ui'` this throws: the caller has to resolve the
-   * stream first and call `open()`. See `negotiation` in `src/services/nativePlayer.js`.
+   * stream first and call `open()`. See `negotiation` in `src/platform/nativePlayer.js`.
    */
   let qualityHeight = null
   let restarting = false

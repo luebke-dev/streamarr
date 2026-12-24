@@ -161,7 +161,7 @@ import GameSettingsGroup from './GameSettingsGroup.vue'
 import GamingControls from './GamingControls.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import {
   gameProfile,
   gameProfilePatch,

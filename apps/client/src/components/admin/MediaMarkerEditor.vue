@@ -182,7 +182,7 @@ import {
 } from 'src/services/mediaComponentsService'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   mediaId: { type: String, required: true },

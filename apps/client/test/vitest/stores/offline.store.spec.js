@@ -12,7 +12,7 @@ const mockAuthStore = vi.hoisted(() => ({
   deviceId: 'web-device',
 }))
 
-vi.mock('stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 

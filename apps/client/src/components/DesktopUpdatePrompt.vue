@@ -53,7 +53,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { useVideoPlayerStore } from 'src/stores/videoPlayer'
 import { useDesktopUpdates } from 'src/stores/desktopUpdates'

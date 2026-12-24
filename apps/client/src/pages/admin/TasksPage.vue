@@ -227,12 +227,12 @@ import { ref, computed, watch } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
 import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import { useAdminPages } from 'src/composables/useAdminPages'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   getTasks,
   getRunningTasks,
@@ -241,7 +241,7 @@ import {
   getTaskHistory,
   getTaskRun,
 } from 'src/services/systemAdminService'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import AsyncState from 'src/components/AsyncState.vue'
 
 const { t, te, locale } = useI18n()

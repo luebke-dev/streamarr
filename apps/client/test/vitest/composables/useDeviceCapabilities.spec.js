@@ -8,12 +8,12 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
 let nativePlayer = null
-vi.mock('src/services/nativePlayer', () => ({
+vi.mock('src/platform/nativePlayer', () => ({
   getNativePlayer: () => nativePlayer,
 }))
 
@@ -29,7 +29,7 @@ vi.mock('src/services/deviceService', () => ({
   updateMyDeviceCapabilities: (...args) => updateMyDeviceCapabilities(...args),
 }))
 
-vi.mock('src/utils/deviceIdentity', () => ({
+vi.mock('src/shared/session/deviceIdentity', () => ({
   getOrCreateDeviceId: () => 'device-1',
 }))
 

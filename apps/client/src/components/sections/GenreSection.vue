@@ -13,11 +13,11 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { cachedApiGet, cachedApiPost } from 'src/composables/useApiResponseCache'
+import { cachedApiGet, cachedApiPost } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/composables/useSectionData'
 import { useMediaSection } from 'src/composables/useMediaSection'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   section: { type: Object, required: true },

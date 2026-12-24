@@ -14,7 +14,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/composables/useSectionData'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 

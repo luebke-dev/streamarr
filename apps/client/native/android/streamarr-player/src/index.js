@@ -2,7 +2,7 @@
  * The JS side of the player plugin.
  *
  * The app does not import this file. It reaches the plugin through
- * `window.Capacitor.Plugins.StreamarrPlayer` (see `src/services/nativePlayerCapacitor.js`),
+ * `window.Capacitor.Plugins.StreamarrPlayer` (see `src/platform/android/nativePlayerCapacitor.js`),
  * which is a lazy proxy over the plugin headers the bridge registers natively — so the web
  * and desktop bundles never pull `@capacitor/core` in to talk to a plugin that is not in
  * them.

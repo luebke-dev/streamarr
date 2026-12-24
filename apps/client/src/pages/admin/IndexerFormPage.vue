@@ -258,7 +258,7 @@ import {
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { QPage, useQuasar } from 'quasar'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { indexerMediaTypes, indexerCategoryGroups } from 'src/utils/indexerCategories'
 import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 

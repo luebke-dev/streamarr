@@ -4,7 +4,7 @@
 
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { usePreviewVisibility } from 'src/composables/usePreviewVisibility'
+import { usePreviewVisibility } from 'src/shared/composables/usePreviewVisibility'
 import { resolveWebSocketUrl } from 'src/features/gaming/streaming/gameSocket'
 
 const props = defineProps({

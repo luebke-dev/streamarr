@@ -1089,7 +1089,7 @@ import { useGameShortcuts } from 'src/features/gaming/controllers/useGameShortcu
 import { useGameDialogs } from 'src/features/gaming/overlays/useGameDialogs'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 import { useGameNetwork } from 'src/features/gaming/streaming/useGameNetwork'
-import { generateDeviceId } from 'src/utils/deviceIdentity'
+import { generateDeviceId } from 'src/shared/session/deviceIdentity'
 import { shortcutMap } from 'src/features/gaming/controllers/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/features/gaming/streaming/desktopGameHud'
@@ -1103,22 +1103,22 @@ import TouchControlSettings from 'src/features/gaming/controllers/TouchControlSe
 import CouchControllerInvite from 'src/features/gaming/couch-play/CouchControllerInvite.vue'
 import TouchLayoutTools from 'src/features/gaming/controllers/TouchLayoutTools.vue'
 import TouchGamepad from 'src/features/gaming/controllers/TouchGamepad.vue'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { Notify } from 'quasar'
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import {
   androidGameLens,
   androidGameCodecs,
   setAndroidGameMode,
   requestControllerBattery,
-} from 'src/services/nativePlayerCapacitor'
+} from 'src/platform/android/game'
 import { useCoordinatorStreaming } from 'src/features/gaming/streaming/useCoordinatorStreaming'
 import { useGameSessionContext } from 'src/features/gaming/sessions/useGameSessionContext'
 import TwitchButton from 'src/features/gaming/broadcast/TwitchButton.vue'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import {
   localGameSession,
 } from 'src/features/gaming/sessions/gameSessions'
@@ -1126,10 +1126,10 @@ import {
   attachGameSession,
   renewGameTicket,
 } from 'src/features/gaming/sessions/coordinatorService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
+import { gameResolutions as resolutions } from 'src/shared/devices/gameCapabilities'
 import {
-  gameResolutions as resolutions,
   gameToolbarKeys,
   pacingModes,
   gameHealth,

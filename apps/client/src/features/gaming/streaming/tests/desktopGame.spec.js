@@ -21,7 +21,7 @@ vi.mock('src/features/gaming/sessions/coordinatorService', () => ({
   renewGameTicket: vi.fn(),
   twitchAccount: async () => ({ configured: false }),
 }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => bridge.auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => bridge.auth }))
 vi.mock('src/shared/api/client', () => ({ api: { get: bridge.get, post: bridge.post } }))
 vi.mock('src/components/GameVideo.vue', () => ({
   default: {

@@ -6,7 +6,7 @@ import { useMediaAvailability } from 'src/composables/useMediaAvailability'
 import { getMediaAvailability, setMediaWatch } from 'src/services/mediaService'
 
 const socket = vi.hoisted(() => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }))
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => socket }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => socket }))
 vi.mock('src/services/mediaService', () => ({
   getMediaAvailability: vi.fn(),
   setMediaWatch: vi.fn(),

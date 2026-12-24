@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, watch } from 'vue'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 
 export function usePlaybackEvents(refresh) {
   const ws = useWebSocket()

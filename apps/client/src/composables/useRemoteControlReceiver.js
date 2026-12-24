@@ -26,8 +26,8 @@
  */
 
 import { onBeforeUnmount } from 'vue'
-import { logger } from 'src/utils/logger'
-import { videoCommands } from 'src/utils/onlineDevices'
+import { logger } from 'src/shared/utils/logger'
+import { videoCommands } from 'src/shared/devices/onlineDevices'
 import { realPlayerTime as computeRealPlayerTime } from 'src/composables/playbackPosition'
 
 // Commands this receiver knows how to act on. A frame whose `command` is not

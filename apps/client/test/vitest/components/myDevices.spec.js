@@ -6,7 +6,7 @@ import Devices from 'src/components/user-settings/DevicesSection.vue'
 import { getMyDevices } from 'src/services/deviceService'
 
 const events = vi.hoisted(() => new Map())
-vi.mock('src/composables/useWebSocket', async () => {
+vi.mock('src/shared/api/useWebSocket', async () => {
   const { ref } = await import('vue')
   return {
     useWebSocket: () => ({
@@ -23,7 +23,7 @@ const offline = vi.hoisted(() => ({
 }))
 vi.mock('src/stores/offline', () => ({ useOfflineStore: () => offline }))
 vi.mock('src/services/deviceService', () => ({ getMyDevices: vi.fn() }))
-vi.mock('src/utils/deviceIdentity', () => ({ getStoredDeviceId: () => 'phone' }))
+vi.mock('src/shared/session/deviceIdentity', () => ({ getStoredDeviceId: () => 'phone' }))
 function show() {
   return mount(Devices, {
     global: {

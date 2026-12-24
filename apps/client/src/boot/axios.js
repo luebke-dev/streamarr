@@ -2,10 +2,10 @@ import { defineBoot } from '#q-app/wrappers'
 import axios from 'axios'
 import { api, isNative, usesShellTransport } from 'src/shared/api/client'
 import { handTokensToShell } from 'src/platform/desktop/session'
-import { startLinkRouting } from 'src/services/linkRouting'
-import { useAuthStore } from 'src/stores/auth'
-import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
-import { logger } from 'src/utils/logger'
+import { startLinkRouting } from 'src/shared/api/linkRouting'
+import { useAuthStore } from 'src/shared/session/auth'
+import { getAccessToken, getServerUrl } from 'src/platform/authStorage'
+import { logger } from 'src/shared/utils/logger'
 
 export default defineBoot(async ({ app, router }) => {
   let retryRoute

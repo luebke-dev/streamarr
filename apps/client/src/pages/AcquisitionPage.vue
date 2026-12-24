@@ -59,7 +59,7 @@ import { useAdminPages } from 'src/composables/useAdminPages'
 import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
 import MediaThreadCard from 'src/components/MediaThreadCard.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 
 const props = defineProps({ view: { type: String, required: true }, personal: Boolean })
 const { t, busy, call } = useAcquisition()

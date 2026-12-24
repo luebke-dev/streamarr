@@ -25,10 +25,10 @@
 </template>
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from 'vue'
-import { renderQr } from 'src/utils/qrCanvas'
+import { renderQr } from 'src/shared/utils/qrCanvas'
 import { createPairing, pollLocalPairing, pollPairing } from 'src/services/qrPairing'
-import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
-import { getConfiguredServerUrl } from 'src/utils/authStorage'
+import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
+import { getConfiguredServerUrl } from 'src/platform/authStorage'
 const props = defineProps({ login: { type: Function, required: true } })
 const problem = ref(''),
   canvas = ref(null),

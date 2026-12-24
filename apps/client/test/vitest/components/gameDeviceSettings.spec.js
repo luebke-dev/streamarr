@@ -13,12 +13,12 @@ import {
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const android = vi.hoisted(() => vi.fn(() => true))
 const desktop = vi.hoisted(() => vi.fn(() => false))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: android, isDesktopApp: desktop }))
+vi.mock('src/platform/runtime', () => ({ isAndroidApp: android, isDesktopApp: desktop }))
 const auth = vi.hoisted(() => ({
   fetchGamingPreferences: vi.fn(async () => ({ keyboard_layout: 'de', mouse_speed: 1.5 })),
   updateGamingPreferences: vi.fn(async (prefs) => prefs),
 }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 
 function mountDevice() {
   return mount(GameDeviceSettings, { global: { mocks: { $t: (key) => key } } })

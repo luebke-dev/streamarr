@@ -154,7 +154,7 @@
 <script setup>
 import GameSettingsGroup from './GameSettingsGroup.vue'
 import TouchCameraSettings from 'src/features/gaming/controllers/TouchCameraSettings.vue'
-import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import { useGameControlProfile } from 'src/features/gaming/controllers/useGameLayout'
 import {
   readPreferences,
@@ -164,8 +164,8 @@ import {
 } from 'src/features/gaming/sessions/gamePreferences'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
-import { logger } from 'src/utils/logger'
+import { useAuthStore } from 'src/shared/session/auth'
+import { logger } from 'src/shared/utils/logger'
 
 const { t, locale } = useI18n()
 const authStore = useAuthStore()

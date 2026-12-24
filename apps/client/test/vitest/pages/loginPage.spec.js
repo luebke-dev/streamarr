@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import LoginPage from 'src/pages/auth/LoginPage.vue'
 
 const auth = vi.hoisted(() => ({ initialize: vi.fn(), localLogin: vi.fn(), login: vi.fn() }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/platform/authStorage', () => ({
   getConfiguredServerUrl: () => 'https://streamarr.invalid',
   isNativePlatform: () => true,
   setServerUrl: vi.fn(),

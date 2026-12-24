@@ -6,7 +6,7 @@ import LatestItemsSection from 'src/components/sections/LatestItemsSection.vue'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
-vi.mock('src/composables/useApiResponseCache', () => ({ cachedApiGet: vi.fn() }))
+vi.mock('src/shared/api/cachedRequests', () => ({ cachedApiGet: vi.fn() }))
 
 describe('game library', () => {
   it('keeps games without artwork, routes play through the section and marks unknown status', async () => {

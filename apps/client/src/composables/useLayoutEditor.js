@@ -1,5 +1,5 @@
 import { ref, shallowRef, provide, inject, onMounted, onBeforeUnmount, watch } from 'vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   getGenres,
   getLists,

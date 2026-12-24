@@ -1,5 +1,5 @@
 import { api } from 'src/shared/api/client'
-import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
+import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 
 export function useStreamReadiness({ maxAttempts = 30, pollIntervalMs = 1000 } = {}) {
   const timers = useTimeoutRegistry()

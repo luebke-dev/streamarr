@@ -8,10 +8,10 @@
 
 import { defineBoot } from '#q-app/wrappers'
 import { watch } from 'vue'
-import { useAuthStore } from 'src/stores/auth'
-import { useWebSocket } from 'src/composables/useWebSocket'
-import { getServerUrl } from 'src/utils/authStorage'
-import { logger } from 'src/utils/logger'
+import { useAuthStore } from 'src/shared/session/auth'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
+import { getServerUrl } from 'src/platform/authStorage'
+import { logger } from 'src/shared/utils/logger'
 
 export default defineBoot(({ app, router }) => {
   const authStore = useAuthStore()

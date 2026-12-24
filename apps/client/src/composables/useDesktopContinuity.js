@@ -1,5 +1,5 @@
 import { onScopeDispose, ref, watch } from 'vue'
-import { getNativePlayer } from 'src/services/nativePlayer'
+import { getNativePlayer } from 'src/platform/nativePlayer'
 
 import { playbackRetryDelays as desktopRetryDelays } from './usePlaybackRetry'
 import { seekRegions } from './useSeekTimeline'

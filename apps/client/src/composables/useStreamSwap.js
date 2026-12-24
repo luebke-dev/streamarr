@@ -1,10 +1,10 @@
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   seekPlayback as seekUnifiedPlayback,
   getPlaylistUrl,
 } from 'src/composables/usePlay'
 import { useStreamReadiness } from 'src/composables/useStreamReadiness'
-import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
+import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 
 /**
  * Helpers for swapping the active HLS stream source on a Video.js player

@@ -10,7 +10,7 @@ const { route, push } = vi.hoisted(() => ({ route: { params: { guid: 'mix' } }, 
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'en-US' }, t: (key) => key }) }))
 vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn(), delete: vi.fn() } }))
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => ({ initialized: true, isAuthenticated: true, user: { guid: 'owner' } }),
 }))
 vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => ({}) }))

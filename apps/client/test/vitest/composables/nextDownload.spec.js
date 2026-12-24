@@ -7,13 +7,13 @@ vi.mock('src/shared/api/client', () => ({ api: { get: vi.fn() } }))
 vi.mock('src/stores/offline', () => ({
   useOfflineStore: () => ({ updateOfflineItem: vi.fn(async () => {}) }),
 }))
-vi.mock('src/services/nativeOffline', () => ({ removeNativeDownload: vi.fn(async () => true) }))
+vi.mock('src/platform/nativeOffline', () => ({ removeNativeDownload: vi.fn(async () => true) }))
 vi.mock('src/services/offlineLibrary', () => ({
   offlineScope: () => mock.owner,
   offlineItem: vi.fn(),
   forgetDownload: vi.fn(),
 }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
+vi.mock('src/platform/runtime', () => ({ isAndroidApp: () => true }))
 vi.mock('src/composables/useOfflineDownload', async () => {
   const { computed } = await import('vue')
   return {
@@ -58,7 +58,7 @@ it('only preloads for an opted-in account after stable playback, cancelling a sk
 it('stops at the requested count and only removes automatically saved episodes', async () => {
   const { api } = await import('src/shared/api/client')
   const { offlineItem } = await import('src/services/offlineLibrary')
-  const { removeNativeDownload } = await import('src/services/nativeOffline')
+  const { removeNativeDownload } = await import('src/platform/nativeOffline')
   mock.owner = 'alice'
   mock.start.mockClear()
   vi.useFakeTimers()

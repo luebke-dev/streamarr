@@ -65,7 +65,7 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
 import { getStripe } from 'src/boot/stripe'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { createSetupIntent } from 'src/services/membershipUserService'
 
 const props = defineProps({

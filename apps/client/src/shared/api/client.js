@@ -1,7 +1,7 @@
 import axios from 'axios'
-import { getServerUrl, isNativePlatform } from 'src/utils/authStorage'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { installShellTransport } from 'src/utils/shellTransport'
+import { getServerUrl, isNativePlatform } from 'src/platform/authStorage'
+import { isDesktopApp } from 'src/platform/runtime'
+import { installShellTransport } from 'src/platform/desktop/shellTransport'
 
 // The shell intercepts fetch, not XMLHttpRequest. Install the transport before
 // creating the single client used by all services, including authentication.

@@ -18,7 +18,7 @@
 import { ref, unref } from 'vue'
 import { api } from 'src/shared/api/client'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 function resolveTarget(source) {
   if (typeof source === 'function') return source()

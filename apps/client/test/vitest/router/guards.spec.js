@@ -19,11 +19,11 @@ vi.mock('src/services/offlineLibrary', () => ({
   offlineItem: (id) => downloads.find((item) => item.guid === id),
 }))
 
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { debug: vi.fn(), log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 

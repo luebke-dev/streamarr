@@ -109,9 +109,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useDialogPluginComponent } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { listItemTypeFromSearchResult, useListsStore } from 'stores/lists'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useListTranslation } from 'src/composables/useListTranslation'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const { t } = useI18n()
 

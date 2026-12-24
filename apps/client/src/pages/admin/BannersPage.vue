@@ -104,7 +104,7 @@ import { getTypeColor } from 'src/utils/banner'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { formatDate } from 'src/composables/useMediaFormatters'
 import { getBanners, updateBanner, deleteBanner as deleteBannerRequest } from 'src/services/contentAdminService'
 

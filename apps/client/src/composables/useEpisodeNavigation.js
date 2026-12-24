@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export async function episodeNeighbours(id, signal) {
   const base = `/api/media/${id}/`

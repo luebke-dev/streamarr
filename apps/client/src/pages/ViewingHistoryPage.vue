@@ -166,7 +166,7 @@
 </template>
 
 <script setup>
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'

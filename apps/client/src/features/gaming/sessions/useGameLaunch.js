@@ -1,6 +1,6 @@
 import { Notify } from 'quasar'
-import { androidGameNetwork } from 'src/services/nativePlayerCapacitor'
-import { isUsingLink } from 'src/services/linkRouting'
+import { androidGameNetwork } from 'src/platform/android/game'
+import { isUsingLink } from 'src/shared/api/linkRouting'
 import { probeRelay } from 'src/features/gaming/streaming/gameDiagnostics'
 import {
   gameViewport,
@@ -14,14 +14,14 @@ import {
   webVideoRate,
 } from 'src/features/gaming/sessions/gamePreferences'
 import { onScopeDispose, ref } from 'vue'
-import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
 import {
   attachGameSession,
   launchGameSession,
   getGamePlatforms,
   gamePreflight,
 } from 'src/features/gaming/sessions/coordinatorService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   useNativeGameStream,
   usesNativeGameStream,

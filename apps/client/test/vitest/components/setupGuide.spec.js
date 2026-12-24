@@ -35,7 +35,7 @@ const svc = vi.hoisted(() =>
 const route = reactive({ query: {} })
 vi.mock('vue-router', () => ({ useRouter: () => svc, useRoute: () => route }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: ref('en-US') }) }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => svc }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => svc }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => svc }))
 vi.mock('src/shared/api/responseCache', () => svc)
 vi.mock('src/services/authService', () => svc)

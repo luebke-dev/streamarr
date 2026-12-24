@@ -6,15 +6,15 @@ import FriendsPage from 'src/pages/FriendsPage.vue'
 import InviteFriendsPage from 'src/pages/InviteFriendsPage.vue'
 import ServiceList from 'src/components/admin/AdminServiceList.vue'
 import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
-import { SERVER_URL_KEY } from 'src/utils/authStorage'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
+import { SERVER_URL_KEY } from 'src/platform/authStorage'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 const copy = vi.hoisted(() => vi.fn())
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/composables/useClipboard', () => ({ useClipboard: () => ({ copy }) }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
+vi.mock('src/shared/composables/useClipboard', () => ({ useClipboard: () => ({ copy }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: vi.fn() }),

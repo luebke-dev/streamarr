@@ -12,8 +12,8 @@ import {
 
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
-vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => '' }))
-vi.mock('src/utils/logger', () => ({ logger: { warn: vi.fn() } }))
+vi.mock('src/platform/authStorage', () => ({ getServerUrl: () => '' }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { warn: vi.fn() } }))
 
 it('carries only a valid local seat count through a couch resume', () => {
   const row = { media_id: 'game', session_id: 'id', parked: true }

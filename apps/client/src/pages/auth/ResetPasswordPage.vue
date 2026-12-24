@@ -76,8 +76,8 @@
 import { ref } from 'vue'
 import { useEmailLinkToken } from 'src/composables/useEmailLinkToken'
 import { resetPassword } from 'src/services/authService'
-import PasswordPairField from 'src/components/PasswordPairField.vue'
-import { logger } from 'src/utils/logger'
+import PasswordPairField from 'src/shared/components/PasswordPairField.vue'
+import { logger } from 'src/shared/utils/logger'
 
 const token = ref(useEmailLinkToken())
 const password = ref('')

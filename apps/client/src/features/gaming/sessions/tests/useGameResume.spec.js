@@ -4,7 +4,7 @@ import { effectScope, ref } from 'vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/utils/logger', () => ({ logger: { debug: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { debug: vi.fn() } }))
 const parked = { media_id: 'game', session_id: 'parked', devices: 0 }
 const router = { push: vi.fn() }
 const warn = vi.fn()

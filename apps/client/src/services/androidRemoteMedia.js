@@ -1,3 +1,4 @@
+import { nativePlugin } from 'src/platform/android/plugin'
 import { shallowRef, watch } from 'vue'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
 import { applyPlaybackEvent, watchPlaybackDevices } from './playbackDevices'
@@ -8,7 +9,7 @@ import {
   getMediaImageUrl,
   getTmdbStillUrl,
 } from 'src/composables/useMediaFormatters'
-import { getConfiguredServerUrl } from 'src/utils/authStorage'
+import { getConfiguredServerUrl } from 'src/platform/authStorage'
 
 // A toolbar selection can enrich one session without replacing the others.
 const kinds = new Set([
@@ -62,7 +63,7 @@ async function artworkFor(item, kind, current) {
 }
 
 export function watchAndroidRemote(auth, ws, localAudioActive) {
-  const plugin = window.Capacitor?.Plugins?.StreamarrPlayer
+  const plugin = nativePlugin()
   if (typeof plugin?.remoteMedia !== 'function') return () => {}
   let stamp = ''
   function publish(data) {

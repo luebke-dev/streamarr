@@ -15,8 +15,8 @@ import {
 } from 'src/features/gaming/sessions/gamePreferences'
 import { ref, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { logger } from 'src/utils/logger'
+import { isDesktopApp } from 'src/platform/runtime'
+import { logger } from 'src/shared/utils/logger'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 /**

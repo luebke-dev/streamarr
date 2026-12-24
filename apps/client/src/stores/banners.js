@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export const useBannerStore = defineStore('banners', {
   state: () => ({

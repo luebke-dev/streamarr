@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => {
 vi.mock('@tauri-apps/api/event', () => {
   throw new Error('not a tauri window')
 })
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => true }))
+vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => true }))
 
 describe('useCouchMode without a shell', () => {
   it('reports no support instead of failing to start', async () => {

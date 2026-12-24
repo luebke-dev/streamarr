@@ -1,7 +1,7 @@
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useGameRemote } from 'src/features/gaming/sessions/useGameRemote'
-import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
 
 const events = vi.hoisted(() => ({
   onGlobalEvent: vi.fn(),
@@ -9,10 +9,10 @@ const events = vi.hoisted(() => ({
   onReconnected: vi.fn(),
   offReconnected: vi.fn(),
 }))
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => events }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => events }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
 const pc = { device_id: 'my/pc', is_ws_connected: true }
 const session = {
   data: {

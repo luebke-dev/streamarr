@@ -4,15 +4,15 @@ import { flushPromises } from '@vue/test-utils'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 import { invoke } from '@tauri-apps/api/core'
 import { Notify } from 'quasar'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import { watchDesktopGames } from 'src/features/gaming/sessions/gameSessions'
 import { watchNativeInbox } from 'src/services/nativeNotifications'
 
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
-vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => 'https://test.example' }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: vi.fn(), isDesktopApp: () => true }))
+vi.mock('src/platform/authStorage', () => ({ getServerUrl: () => 'https://test.example' }))
+vi.mock('src/platform/runtime', () => ({ isAndroidApp: vi.fn(), isDesktopApp: () => true }))
 
 const auth = reactive({ initialized: true, isLoggedIn: true, user: { guid: 'me' } })
 const ws = {

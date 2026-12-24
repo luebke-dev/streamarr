@@ -40,7 +40,7 @@ import {
   sectionListBySource,
   sectionListItems,
 } from 'src/services/sectionLists'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { itemsForLibrary } from 'src/composables/useMediaFormatters'
 import { useMediaSection } from 'src/composables/useMediaSection'
 import { useListTranslation } from 'src/composables/useListTranslation'

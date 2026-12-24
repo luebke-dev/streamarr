@@ -126,8 +126,8 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'stores/auth'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useAuthStore } from 'src/shared/session/auth'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { inbox, gameNotice } from 'src/services/inbox'
 import {
   activeGames,

@@ -15,7 +15,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { itemsForLibrary } from 'src/composables/useMediaFormatters'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { buildSearchPayload as buildSearchPayloadCore } from 'src/utils/searchPayload'
 
 const toGetter = (value) => (typeof value === 'function' ? value : () => value)

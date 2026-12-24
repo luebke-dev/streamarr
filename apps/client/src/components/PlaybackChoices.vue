@@ -57,9 +57,9 @@
 <script setup>
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { formatEndTime } from 'src/composables/useMediaFormatters'
-import { getMediaLanguageLabel } from 'src/utils/mediaLanguages'
+import { getMediaLanguageLabel } from 'src/shared/utils/mediaLanguages'
 const props = defineProps({
   files: { type: Array, required: true },
   runtime: Number,

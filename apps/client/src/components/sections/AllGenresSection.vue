@@ -26,7 +26,7 @@ import { useRouter } from 'vue-router'
 import { searchMedia, getGenresWithItems, getGenres } from 'src/services/mediaComponentsService'
 import { getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import MediaRowSection from './MediaRowSection.vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   section: { type: Object, required: true },

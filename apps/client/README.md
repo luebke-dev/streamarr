@@ -5,7 +5,7 @@ Web, desktop, Android and the experimental iOS client share the Vue 3 and Quasar
 ## What runs natively?
 
 - **Android** builds the shared interface with Capacitor. The activity in
-  `android-resources/MainActivity.java` hosts the WebView and dispatches input to the
+  `native/android/shell/MainActivity.java` hosts the WebView and dispatches input to the
   [Kotlin player plugin](native/android/README.md). The plugin in `native/android/streamarr-player`
   handles Media3 playback, game streaming, controllers and Android media controls.
   `Containerfile.android` builds both parts into the APK.

@@ -6,7 +6,7 @@ import { usePosterSource } from 'src/composables/usePosterSource'
 const get = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
 vi.mock('src/shared/api/client', () => ({ api: { get } }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getServerUrl: () => 'https://server.example',
   getAccessToken: () => 'test',
 }))
@@ -122,7 +122,7 @@ it.each([
 
 it('resolves a 302 from the desktop shell through the Axios fetch adapter', async () => {
   const { default: axios } = await import('axios')
-  const { shellFetch } = await import('src/utils/shellTransport')
+  const { shellFetch } = await import('src/platform/desktop/shellTransport')
   const { invoke } = await import('@tauri-apps/api/core')
   vi.mocked(invoke)
     .mockResolvedValueOnce({

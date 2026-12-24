@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import Admin from 'src/layouts/AdminLayout.vue'
-import { linkRoute, setServerUrl } from 'src/utils/authStorage'
+import { linkRoute, setServerUrl } from 'src/platform/authStorage'
 import de from 'src/i18n/de-DE'
 
 const local = 'https://server.example.test'
@@ -28,11 +28,11 @@ vi.mock('src/shared/navigation/useCouchMode', () => ({
 }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/services/authService', () => ({ getInstallWizard: vi.fn() }))
-vi.mock('src/services/linkRouting', async (real) => ({
+vi.mock('src/shared/api/linkRouting', async (real) => ({
   ...(await real()),
   refreshServerRoute: check,
 }))
-vi.mock('components/DrawerItem.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('src/shared/navigation/DrawerItem.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/AccountButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/GlobalBanners.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('components/FriendRequestBanner.vue', () => ({ default: { template: '<span />' } }))

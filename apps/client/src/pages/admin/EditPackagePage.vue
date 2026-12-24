@@ -100,7 +100,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   getStripeConfig,
   getPackage,

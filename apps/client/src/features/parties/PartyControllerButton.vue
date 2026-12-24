@@ -25,7 +25,7 @@ import { computed, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'src/features/parties/party'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 
 const props = defineProps({ compact: Boolean, recipient: Object })
 const $q = useQuasar()

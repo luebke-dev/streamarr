@@ -1,5 +1,5 @@
 import { api } from 'src/shared/api/client'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { metadataPolicy } from 'src/composables/useUnifiedMedia'
 import { downloadPosition, offlineItem, rememberPosition } from './offlineLibrary'

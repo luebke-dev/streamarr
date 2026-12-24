@@ -1,4 +1,4 @@
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 
 export function resolveWebSocketUrl(websocketUrl, sid, android = false) {
   const fallbackPath = `/api/coordinator-ws/${sid}`

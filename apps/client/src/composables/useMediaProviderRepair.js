@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import * as mediaService from 'src/services/mediaService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useMediaProviderRepair({ mediaItem, t, onMediaUpdated }) {
   const providerRepairTab = ref('subtitles')

@@ -1,6 +1,6 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/platform/runtime'
 import {
   navigationRoot,
   neighbour,

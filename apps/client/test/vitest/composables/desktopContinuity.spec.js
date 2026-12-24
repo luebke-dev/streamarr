@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
 }))
-vi.mock('src/services/nativePlayer', () => ({ getNativePlayer: () => mocks }))
+vi.mock('src/platform/nativePlayer', () => ({ getNativePlayer: () => mocks }))
 vi.mock('src/shared/api/client', () => ({ api: mocks }))
 let scope
 beforeEach(() => {

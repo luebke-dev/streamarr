@@ -3,8 +3,8 @@ import { realPlayerTime } from 'src/composables/playbackPosition'
 import { api } from 'src/shared/api/client'
 import { getPlaybackResume } from 'src/services/userMediaService'
 import { offlineItem, rememberVideoProgress } from 'src/services/offlineLibrary'
-import { useInterval } from 'src/composables/useInterval'
-import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
+import { useInterval } from 'src/shared/composables/useInterval'
+import { getAccessToken, getServerUrl } from 'src/platform/authStorage'
 
 /**
  * Manages viewing-history progress for a media item:

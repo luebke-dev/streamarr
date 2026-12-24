@@ -1,6 +1,6 @@
 import { getMyDevices } from './mediaComponentsService'
-import { otherOnlineDevices, watchDeviceRecovery } from 'src/utils/onlineDevices'
-import { getConfiguredServerUrl } from 'src/utils/authStorage'
+import { otherOnlineDevices, watchDeviceRecovery } from 'src/shared/devices/onlineDevices'
+import { getConfiguredServerUrl } from 'src/platform/authStorage'
 
 // The home row, remote picker and Android controls share one private feed. A Link
 // handover can interrupt the socket while authenticated HTTP still works.

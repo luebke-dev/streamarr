@@ -1,10 +1,10 @@
 import { defineBoot } from '#q-app/wrappers'
-import { isDesktopApp, openExternalUrl } from 'src/utils/desktopPlatform'
-import { logger } from 'src/utils/logger'
+import { isDesktopApp, openExternalUrl } from 'src/platform/runtime'
+import { logger } from 'src/shared/utils/logger'
 import { watch } from 'vue'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { api } from 'src/shared/api/client'
-import { registerDesktopControls, synchronizeDesktopConnection } from 'src/utils/desktopConnection'
+import { registerDesktopControls, synchronizeDesktopConnection } from 'src/platform/desktop/desktopConnection'
 
 function isExternalNavigation(url) {
   if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {

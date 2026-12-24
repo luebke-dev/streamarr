@@ -230,11 +230,11 @@ import {
   updateDevice,
 } from 'src/services/deviceService'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { useDeviceFormatters } from 'src/composables/useDeviceFormatters'
 import DeviceSessionDialog from 'src/components/admin/DeviceSessionDialog.vue'
 
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 
 const sessionDialog = ref(null)
 const { formatDate, formatRelativeTime, parseUtcDate, formatPlaybackTime, formatMediaType } =

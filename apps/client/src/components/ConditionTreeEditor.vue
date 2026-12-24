@@ -144,7 +144,7 @@
 </template>
 
 <script setup>
-import { coerceNumber } from 'src/utils/formNumbers'
+import { coerceNumber } from 'src/shared/utils/formNumbers'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 

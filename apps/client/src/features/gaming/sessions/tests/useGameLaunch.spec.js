@@ -16,11 +16,11 @@ vi.mock('src/features/gaming/streaming/useNativeGameStream', () => ({
   useNativeGameStream: () => native,
   usesNativeGameStream: () => native.enabled,
 }))
-vi.mock('src/utils/desktopPlatform', () => ({
+vi.mock('src/platform/runtime', () => ({
   isAndroidApp: () => true,
   isDesktopApp: () => false,
 }))
-vi.mock('src/utils/logger', () => ({ logger: { error: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { error: vi.fn() } }))
 
 let scope, game, state
 const dns = { code: 'UnknownHostException', message: 'Unable to resolve host "test"' }
@@ -176,7 +176,7 @@ it.each(['join', 'takeover'])('keeps desktop %s in the native window', async (mo
 })
 
 it('checks Link before allocating a game and starts below the saved bitrate', async () => {
-  const { setServerUrl } = await import('src/utils/authStorage')
+  const { setServerUrl } = await import('src/platform/authStorage')
   const { gamePreflight } = await import('src/features/gaming/sessions/coordinatorService')
   setServerUrl('https://' + 'b'.repeat(32) + '.link.streamarr.luebke.dev')
   localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ bitrate: 58, adaptive: true }))

@@ -168,7 +168,7 @@ import { getBookViewingHistory, saveViewingHistory } from 'src/services/mediaCom
 import { bookGestures } from 'src/utils/bookGestures'
 import { registerEpubStyles } from 'src/utils/epubStyles'
 import { openPages } from 'src/services/bookPages'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 defineEmits(['back'])
 const props = defineProps({

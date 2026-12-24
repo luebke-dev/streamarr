@@ -305,7 +305,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Dialog } from 'quasar'
 import { downloadEta } from './downloadStatus'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   formatFileSize,
   formatRelativeTime,
@@ -321,7 +321,7 @@ import {
   resumeDownloadQueue,
   setDownloadSpeedLimit,
 } from 'src/services/acquisitionAdminService'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 
 const { t } = useI18n()
 

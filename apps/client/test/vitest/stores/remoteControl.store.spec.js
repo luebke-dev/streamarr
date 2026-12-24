@@ -6,7 +6,7 @@ const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
 vi.mock('src/composables/useDeviceCapabilities', () => ({ registerDeviceCapabilities: vi.fn() }))
 vi.mock('src/features/parties/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
+vi.mock('src/platform/runtime', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
 
 
@@ -17,14 +17,14 @@ const mockWs = vi.hoisted(() => ({
   on: vi.fn(() => vi.fn()),
 }))
 
-vi.mock('composables/useWebSocket', () => ({
+vi.mock('src/shared/api/useWebSocket', () => ({
   useWebSocket: () => mockWs,
 }))
 
 // Mock auth store
 const mockAuthStore = reactive({ user: null, isAuthenticated: true })
 
-vi.mock('stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 

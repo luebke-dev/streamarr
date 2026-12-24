@@ -54,7 +54,7 @@
 import { computed, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import StreamarrBrand from './StreamarrBrand.vue'
+import StreamarrBrand from 'src/shared/components/StreamarrBrand.vue'
 import { setupSteps, adminSteps } from './setupSteps'
 const props = defineProps({ step: { type: String, required: true }, admin: Boolean })
 const { t } = useI18n()

@@ -4,11 +4,11 @@ import {
   listNativeDownloads,
   localPlaybackUrl,
   removeNativeDownload,
-} from 'src/services/nativeOffline'
+} from 'src/platform/nativeOffline'
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => true }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => true }))
+vi.mock('src/platform/authStorage', () => ({
   getServerUrl: () => 'https://stream.test',
   getAccessToken: () => null,
 }))

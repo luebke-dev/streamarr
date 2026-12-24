@@ -32,7 +32,7 @@
 <script setup>
 import UserRecordPanel from './UserRecordPanel.vue'
 import { getUserFriendships } from 'src/services/accessAdminService'
-import UserAvatar from 'src/components/UserAvatar.vue'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 

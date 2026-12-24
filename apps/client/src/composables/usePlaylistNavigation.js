@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { api } from 'src/shared/api/client'
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 function queueItemToNavigationData(item) {
   if (!item) return null

@@ -7,12 +7,12 @@ import {
 } from 'vue-router'
 import routes from './routes'
 import { takeBrowserController } from 'src/features/gaming/couch-play/couchController'
-import { needsServerAddress } from 'src/utils/authStorage'
-import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
+import { needsServerAddress } from 'src/platform/authStorage'
+import { synchronizeDesktopConnection } from 'src/platform/desktop/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { getInstallStatus } from 'src/services/authService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 /*
  * If not building with SSR mode, you can

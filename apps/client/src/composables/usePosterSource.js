@@ -1,6 +1,6 @@
 import { ref, toValue, watch } from 'vue'
 import { api } from 'src/shared/api/client'
-import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
+import { getAccessToken, getServerUrl } from 'src/platform/authStorage'
 import { getArtworkImageUrl } from './useMediaFormatters'
 
 // Only coalesce concurrent reads. The browser/WebView HTTP cache owns expiry,

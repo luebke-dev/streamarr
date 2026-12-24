@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest'
 
-import { activeMobileTab, LIBRARY_PATHS } from 'src/composables/mobileNav'
+import { activeMobileTab, LIBRARY_PATHS } from 'src/shared/navigation/mobileNav'
 
 describe('activeMobileTab', () => {
   it('maps each destination to its tab', () => {

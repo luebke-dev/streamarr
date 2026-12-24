@@ -51,7 +51,7 @@
 import { ref } from 'vue'
 import { useEmailLinkToken } from 'src/composables/useEmailLinkToken'
 import { verifyEmail } from 'src/services/authService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const token = useEmailLinkToken()
 

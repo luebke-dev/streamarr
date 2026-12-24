@@ -181,12 +181,12 @@ vi.mock('src/services/offlineLibrary', () => ({
   offlineItem: () => ({ key: 'local-key' }),
   checkDownloads: async () => true,
 }))
-vi.mock('src/services/nativeOffline', () => ({
+vi.mock('src/platform/nativeOffline', () => ({
   localPlaybackUrl: vi.fn(),
 }))
 
 it('prefers a permitted local copy on a normal online play route', async () => {
-  const { localPlaybackUrl } = await import('src/services/nativeOffline')
+  const { localPlaybackUrl } = await import('src/platform/nativeOffline')
   const { view } = await mountEpisode()
   const page = view.vm
   page.nativeSurfaceRequested = true
@@ -209,7 +209,7 @@ it('prefers a permitted local copy on a normal online play route', async () => {
 })
 
 it('uses the normal player offline without fetching a server manifest', async () => {
-  const { localPlaybackUrl } = await import('src/services/nativeOffline')
+  const { localPlaybackUrl } = await import('src/platform/nativeOffline')
   const { view, router } = await mountEpisode()
   vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' })
   router.currentRoute.value.meta.localOnly = true

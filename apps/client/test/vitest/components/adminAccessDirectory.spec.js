@@ -7,8 +7,8 @@ import GroupsPage from 'src/pages/admin/GroupsPage.vue'
 import InvitesPage from 'src/pages/admin/InvitesPage.vue'
 import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 
 const api = vi.hoisted(() => ({
   getUsers: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock('src/services/socialService', () => api)
 vi.mock('src/composables/useInviteLink', () => ({ useInviteLink: () => vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('src/services/accessAdminService', () => api)
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('vue-router', async (original) => ({ ...(await original()), useRouter: () => ({ push }) }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),

@@ -10,11 +10,11 @@ const push = vi.hoisted(() => vi.fn())
 const notify = vi.hoisted(() => vi.fn())
 const auth = vi.hoisted(() => ({ isAdmin: false, user: { guid: 'account' } }))
 vi.mock('src/shared/api/client', () => ({ api }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('quasar', async (original) => ({ ...(await original()), useQuasar: () => ({ notify }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: {} } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, vars) => vars?.title || key }) }))
-vi.mock('src/utils/logger', () => ({ logger: { debug: vi.fn(), error: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { debug: vi.fn(), error: vi.fn() } }))
 
 const steam = { title: 'Steam', guid: 'game-steam', launcher: 'steam', available: true }
 const battle = { title: 'Battle.net', guid: 'game-battle', launcher: 'battlenet', available: true }

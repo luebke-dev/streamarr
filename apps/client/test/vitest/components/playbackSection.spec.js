@@ -6,7 +6,7 @@ const store = vi.hoisted(() => ({
   fetchPlaybackPreferences: vi.fn(),
   updatePlaybackPreferences: vi.fn(async prefs => prefs),
 }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => store }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => store }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }))
 
 it('preserves a mixed legacy choice on intro changes and writes both modes on credits changes', async () => {

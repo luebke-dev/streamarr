@@ -47,11 +47,11 @@
 <script>
 import { defineComponent, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
-import { buildServerUrl } from 'src/utils/authStorage'
-import { sanitizeRedirect } from 'src/utils/redirect'
+import { logger } from 'src/shared/utils/logger'
+import { buildServerUrl } from 'src/platform/authStorage'
+import { sanitizeRedirect } from 'src/shared/navigation/redirect'
 
 export default defineComponent({
   name: 'CallbackPage',

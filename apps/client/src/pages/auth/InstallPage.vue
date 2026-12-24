@@ -299,14 +299,14 @@ import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getInstallStatus, getInstallWizard, setupInstall } from 'src/services/authService'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/stores/settings'
 import { loadLocale } from 'src/i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import SetupFrame from 'src/components/SetupFrame.vue'
 import { installSteps } from 'src/components/setupSteps'
-import PasswordPairField from 'src/components/PasswordPairField.vue'
-import FormBanner from 'src/components/FormBanner.vue'
+import PasswordPairField from 'src/shared/components/PasswordPairField.vue'
+import FormBanner from 'src/shared/components/FormBanner.vue'
 
 export default defineComponent({
   name: 'InstallPage',

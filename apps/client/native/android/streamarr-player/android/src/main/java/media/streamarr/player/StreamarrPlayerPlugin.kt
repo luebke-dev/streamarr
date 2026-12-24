@@ -22,7 +22,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
  * The bridge between the web interface and the Android decoder.
  *
  * Every method is the mirror of one the desktop shell exposes, and the naming is chosen so
- * `src/services/nativePlayerCapacitor.js` is a translation and not a second design:
+ * `src/platform/android/nativePlayerCapacitor.js` is a translation and not a second design:
  *
  *     load(stream) → play_media / open        stop()          → player_stop
  *     setPaused    → player_set_paused        seek()          → player_seek

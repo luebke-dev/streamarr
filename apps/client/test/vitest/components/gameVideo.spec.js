@@ -12,10 +12,10 @@ import { it, expect, vi } from 'vitest'
 import { shallowRef } from 'vue'
 import GameVideo from 'src/components/GameVideo.vue'
 
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => ({ fetchPlaybackPreferences: async () => ({ skip_intro_mode: 'button' }) }),
 }))
-vi.mock('src/services/nativePlayer', () => ({
+vi.mock('src/platform/nativePlayer', () => ({
   getNativePlayer: () => ({ playbackExtras: mocks.playbackExtras }),
 }))
 const mocks = vi.hoisted(() => ({

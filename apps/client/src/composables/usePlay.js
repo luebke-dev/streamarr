@@ -6,10 +6,10 @@
  */
 
 import { api } from 'src/shared/api/client'
-import { getServerUrl } from 'src/utils/authStorage'
-import { logger } from 'src/utils/logger'
-import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
-import { getNativePlayer } from 'src/services/nativePlayer'
+import { getServerUrl } from 'src/platform/authStorage'
+import { logger } from 'src/shared/utils/logger'
+import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
+import { getNativePlayer } from 'src/platform/nativePlayer'
 
 // Cache for detected codec capabilities
 let cachedCodecCapabilities = null

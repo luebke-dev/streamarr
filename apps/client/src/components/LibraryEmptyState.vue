@@ -62,7 +62,7 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/stores/settings'
 import { useLibraryScan } from 'src/composables/useLibraryScan'
 

@@ -243,7 +243,7 @@ import LinkSettings from './LinkSettings.vue'
 import SetupAcquisition from 'src/components/admin/SetupAcquisition.vue'
 import { getSystemSettings, saveSystemSettings } from 'src/services/systemAdminService'
 import { useLibraryScan } from 'src/composables/useLibraryScan'
-import { publicOrigin } from 'src/utils/publicOrigin'
+import { publicOrigin } from 'src/shared/utils/publicOrigin'
 
 const { t } = useI18n()
 const { startScan, scanFailed } = useLibraryScan()

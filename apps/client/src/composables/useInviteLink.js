@@ -1,6 +1,6 @@
 import { useI18n } from 'vue-i18n'
-import { useClipboard } from 'src/composables/useClipboard'
-import { buildServerUrl } from 'src/utils/authStorage'
+import { useClipboard } from 'src/shared/composables/useClipboard'
+import { buildServerUrl } from 'src/platform/authStorage'
 
 export function useInviteLink() {
   const { t } = useI18n()

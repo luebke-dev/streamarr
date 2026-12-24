@@ -2,12 +2,12 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import ListSection from 'src/components/sections/ListSection.vue'
 import FavoritesSection from 'src/components/sections/FavoritesSection.vue'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
-vi.mock('src/composables/useApiResponseCache', () => ({ cachedApiGet: vi.fn() }))
+vi.mock('src/shared/api/cachedRequests', () => ({ cachedApiGet: vi.fn() }))
 vi.mock('src/composables/useListTranslation', () => ({
   useListTranslation: () => ({ getListName: (list) => list.name }),
 }))

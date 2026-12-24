@@ -18,12 +18,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const invoke = vi.fn()
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
 let desktop = true
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => desktop }))
+vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => desktop }))
 
 async function mountDialog(props = {}) {
   const { defineComponent, h } = await import('vue')

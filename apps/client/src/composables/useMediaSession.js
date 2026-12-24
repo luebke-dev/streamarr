@@ -1,7 +1,7 @@
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { usePosterSource } from './usePosterSource'
 import { historyPosterUrl } from 'src/utils/posters'
-import { androidAudioControls } from 'src/services/nativePlayerCapacitor'
+import { androidAudioControls } from 'src/platform/android/media'
 
 // Audio and video share browser media keys. An older view unmounting must
 // never clear the handlers belonging to a newer playback.

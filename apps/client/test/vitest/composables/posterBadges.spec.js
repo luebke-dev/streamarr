@@ -5,8 +5,8 @@ import { usePosterBadges } from 'src/composables/usePosterBadges'
 
 const mock = vi.hoisted(() => ({ post: vi.fn(), user: { guid: 'me' } }))
 vi.mock('src/shared/api/client', () => ({ api: mock }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => mock }))
-vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => '' }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => mock }))
+vi.mock('src/platform/authStorage', () => ({ getConfiguredServerUrl: () => '' }))
 
 it('loads only visible local posters once and discards results after a user switch', async () => {
   vi.useFakeTimers()

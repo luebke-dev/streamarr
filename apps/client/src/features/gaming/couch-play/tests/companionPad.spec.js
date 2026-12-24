@@ -7,7 +7,7 @@ import PhoneGamepad from '../PhoneGamepad.vue'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const native = vi.hoisted(() => ({ start: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
-vi.mock('src/services/nativePlayerCapacitor', () => ({
+vi.mock('src/platform/android/game', () => ({
   setAndroidGameMode: native.start,
   listenAndroidPad: native.listen,
 }))

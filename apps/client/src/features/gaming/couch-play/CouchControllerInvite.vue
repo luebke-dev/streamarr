@@ -106,7 +106,7 @@ import { computed, ref, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { controllerLink } from 'src/features/gaming/couch-play/couchController'
 import { couchScreen } from 'src/features/gaming/sessions/coordinatorService'
-import { renderQr } from 'src/utils/qrCanvas'
+import { renderQr } from 'src/shared/utils/qrCanvas'
 
 const props = defineProps({
   target: { type: Object, required: true },

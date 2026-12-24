@@ -1,4 +1,4 @@
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { displayPreferences } from 'src/services/displayPreferences'
 
 const { path, read: readHomePreferences, save: saveHomePreferences } = displayPreferences('home')

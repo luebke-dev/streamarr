@@ -5,7 +5,7 @@ import {
   getDirectFileUrl,
   getPlaylistUrl,
 } from 'src/composables/usePlay'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 import { playbackMimeType } from 'src/utils/playbackSource'
 import { remoteMusicQueue } from 'src/utils/musicTracks'
 

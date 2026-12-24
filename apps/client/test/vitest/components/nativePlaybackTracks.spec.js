@@ -14,7 +14,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 

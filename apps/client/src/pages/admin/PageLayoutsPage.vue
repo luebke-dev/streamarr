@@ -104,7 +104,7 @@ import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { getPageLayouts, deletePageLayout } from 'src/services/contentAdminService'
 
 const router = useRouter()

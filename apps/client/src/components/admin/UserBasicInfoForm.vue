@@ -97,9 +97,9 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import AdminPanel from './AdminPanel.vue'
-import PasswordField from 'src/components/PasswordField.vue'
-import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
-import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/utils/mediaLanguages'
+import PasswordField from 'src/shared/components/PasswordField.vue'
+import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'
+import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 defineProps({ loading: Boolean, create: Boolean })
 defineEmits(['submit', 'cancel'])
 const model = defineModel({ type: Object, required: true })

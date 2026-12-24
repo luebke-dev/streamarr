@@ -14,7 +14,7 @@ cd src-capacitor/android
 ./gradlew -PstreamarrPush=direct :streamarr-capacitor-player:testDebugUnitTest :app:assembleDebug
 ```
 
-For Firebase and both container builds, see [Android push](../../../../docs/docs/developer-guide/android-push.md). The Capacitor sync hook runs `android-resources/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
+For Firebase and both container builds, see [Android push](../../../../docs/docs/developer-guide/android-push.md). The Capacitor sync hook runs `native/android/shell/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
 
 Install the debug APK on a connected test device from src-capacitor/android. The Android application ID is `dev.luebke.streamarr`. Earlier previews used a different ID. Android installs this build alongside them and requires a fresh sign-in. Back up any local data before removing an older preview. Future updates require the same signing key and a compatible version code.
 

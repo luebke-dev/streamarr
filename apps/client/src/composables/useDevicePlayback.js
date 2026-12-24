@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { targetKey, watchDeviceRecovery } from 'src/utils/onlineDevices'
-import { useWebSocket } from './useWebSocket'
+import { targetKey, watchDeviceRecovery } from 'src/shared/devices/onlineDevices'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 
 // Each user channel only carries that account's own devices. The game toolbar
 // has its own selection but follows the same live events and fallback polling.

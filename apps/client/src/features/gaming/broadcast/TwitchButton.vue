@@ -201,7 +201,7 @@ import { twitchOptions, readPreferences, writePreferences } from 'src/features/g
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { useInterval } from 'src/composables/useInterval'
+import { useInterval } from 'src/shared/composables/useInterval'
 import { twitchAccount, twitchChannel, twitchCommand } from 'src/features/gaming/sessions/coordinatorService'
 const emit = defineEmits(['frame'])
 const props = defineProps({

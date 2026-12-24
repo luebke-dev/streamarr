@@ -204,7 +204,7 @@
 import { ref, watch } from 'vue'
 import { formatDuration, formatFileSize } from 'src/composables/useMediaFormatters'
 import { getCodecCapabilities } from 'src/composables/usePlay'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },

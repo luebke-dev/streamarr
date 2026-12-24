@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { listLibraries } from 'src/services/libraryAdminService'
 import { getSystemSettings, saveSystemSettings } from 'src/services/systemAdminService'
 

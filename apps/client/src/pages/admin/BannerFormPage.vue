@@ -106,7 +106,7 @@ import { getTypeColor } from 'src/utils/banner'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { getBanner, createBanner, updateBanner } from 'src/services/contentAdminService'
 
 const { t } = useI18n()

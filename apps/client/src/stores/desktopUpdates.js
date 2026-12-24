@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/platform/runtime'
 import { getSystemSettings } from 'src/services/systemAdminService'
 
 const PREFERENCE = 'streamarr.desktop.updates'

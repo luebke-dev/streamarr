@@ -4,13 +4,13 @@ import { createI18n, useI18n } from 'vue-i18n'
 import { h, nextTick, reactive } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import AccountButton from 'src/components/AccountButton.vue'
-import PageToolbarTitle from 'src/components/PageToolbarTitle.vue'
-import { providePageTitle } from 'src/composables/usePageTitle'
+import PageToolbarTitle from 'src/shared/navigation/PageToolbarTitle.vue'
+import { providePageTitle } from 'src/shared/navigation/usePageTitle'
 import Settings from 'src/pages/UserSettingsPage.vue'
 import AvatarField from 'src/components/user-settings/AvatarField.vue'
 import ApproveDevice from 'src/components/user-settings/ApproveDevice.vue'
-import UserAvatar from 'src/components/UserAvatar.vue'
-import { getInitials } from 'src/utils/userDisplay'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
+import { getInitials } from 'src/shared/utils/userDisplay'
 import de from 'src/i18n/de-DE'
 
 const user = {
@@ -38,7 +38,7 @@ vi.mock('quasar', async (real) => ({
   Dialog: { create: vi.fn() },
   Notify: { create: vi.fn() },
 }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/services/accessAdminService', () => ({
   updateUser: (...args) => write(...args),

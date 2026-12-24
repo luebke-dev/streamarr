@@ -18,7 +18,7 @@ vi.mock('src/composables/useUnifiedMedia', () => ({
     extra_data: { still_path: '/still.jpg' },
   }),
 }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getServerUrl: () => 'https://test.local',
   getConfiguredServerUrl: () => 'https://test.local',
 }))

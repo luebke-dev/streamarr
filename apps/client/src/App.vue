@@ -8,13 +8,13 @@
 
 <script setup>
 import { defineAsyncComponent, watch } from 'vue'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/platform/runtime'
 import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useAppearanceStore } from 'src/stores/appearance'
-import { catalogScope } from 'src/composables/useApiResponseCache'
+import { catalogScope } from 'src/shared/api/cachedRequests'
 import { startMetadataSync } from 'src/services/localMetadata'
 
 const desktop = isDesktopApp()

@@ -1,8 +1,8 @@
 import { computed, watch } from 'vue'
 import { playbackExtras, previewManifest } from 'src/composables/nativePlaybackExtras'
-import { getServerUrl } from 'src/utils/authStorage'
-import { getNativePlayer } from 'src/services/nativePlayer'
-import { logger } from 'src/utils/logger'
+import { getServerUrl } from 'src/platform/authStorage'
+import { getNativePlayer } from 'src/platform/nativePlayer'
+import { logger } from 'src/shared/utils/logger'
 
 export function useNativePlaybackExtras({
   trickplayManifest,

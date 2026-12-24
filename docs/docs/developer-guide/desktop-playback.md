@@ -7,7 +7,7 @@ description: Learn how the desktop shell embeds video playback and manages the n
 A desktop with an authenticated connection can receive `play_media` and `play_command` while the library is open. A remote start brings the window forward. The native video player reports its actual position and playback state over the device WebSocket. Confirm a change in state after sending a command.
 
 1. Before authentication, the frontend reads the server URL and stable device ID from the Tauri shell. The shell prefers the native keyring for access and refresh credentials. See [desktop profiles](../user-guide/desktop.md#profiles) for the file fallback.
-2. After login, `apps/client/src/utils/desktopConnection.js` registers measured codecs, containers and command capabilities at `/api/devices/me/{guid}/capabilities`.
+2. After login, `apps/client/src/platform/desktop/desktopConnection.js` registers measured codecs, containers and command capabilities at `/api/devices/me/{guid}/capabilities`.
 3. `apps/client/src/boot/remoteControl.js` routes playback commands to the appropriate player. The desktop advertises play, pause, resume, stop, seek, volume, next, previous and skip commands. Actual availability depends on the active media and queue.
 4. A music start can include a list of tracks and a start position. The desktop still advertises `supports_play_queue: false` for remote queue management. Native mute is absent from the advertised commands.
 

@@ -19,7 +19,7 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import AdminAccessDirectory from 'src/components/admin/AdminAccessDirectory.vue'
-import { getDisplayName } from 'src/utils/userDisplay'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 const { t, locale } = useI18n()
 const sortFields = [
   { key: 'created_at', label: 'adminUsers.colCreated' },

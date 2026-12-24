@@ -128,11 +128,11 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import ServiceList from 'src/components/admin/AdminServiceList.vue'
 import ServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import UserAvatar from 'src/components/UserAvatar.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import { useAdminDelete } from 'src/composables/useAdminCrudList'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
-import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import {
   getFriends,
   getPendingFriendRequests,
@@ -142,8 +142,8 @@ import {
   rejectFriendRequest,
   deleteFriendship,
 } from 'src/services/socialService'
-import { useAuthStore } from 'src/stores/auth'
-import { getDisplayName } from 'src/utils/userDisplay'
+import { useAuthStore } from 'src/shared/session/auth'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 
 const { t } = useI18n()
 const $q = useQuasar()

@@ -142,7 +142,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { getAdminParties, endAdminParty } from 'src/services/systemAdminService'
 import { formatDate } from 'src/composables/useMediaFormatters'
 

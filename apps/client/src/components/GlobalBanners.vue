@@ -47,8 +47,8 @@
 <script setup>
 import { onMounted, watch } from 'vue'
 import { useBannerStore } from 'stores/banners'
-import { useAuthStore } from 'stores/auth'
-import { logger } from 'src/utils/logger'
+import { useAuthStore } from 'src/shared/session/auth'
+import { logger } from 'src/shared/utils/logger'
 
 const bannerStore = useBannerStore()
 const authStore = useAuthStore()

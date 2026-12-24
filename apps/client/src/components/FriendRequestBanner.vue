@@ -37,19 +37,19 @@
 </template>
 
 <script setup>
-import UserAvatar from 'src/components/UserAvatar.vue'
-import { getDisplayName } from 'src/utils/userDisplay'
+import UserAvatar from 'src/shared/components/UserAvatar.vue'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'stores/settings'
 import {
   getPendingFriendRequests,
   acceptFriendRequest,
   rejectFriendRequest,
 } from 'src/services/socialService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 const { t } = useI18n()
 const $q = useQuasar()
 const authStore = useAuthStore()

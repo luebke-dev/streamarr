@@ -1,8 +1,8 @@
 import { computed, ref } from 'vue'
 import { assignSeat } from 'src/features/gaming/couch-play/couchLayout'
 import { localGamepads } from 'src/features/gaming/controllers/gamepads'
-import { listenAndroidPad, setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { listenAndroidPad, setAndroidGameMode } from 'src/platform/android/game'
+import { isAndroidApp } from 'src/platform/runtime'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 // Physical inputs stay bound to the same seat across hot-plug events.

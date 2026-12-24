@@ -6,7 +6,7 @@
 
 <script setup>
 import { ref, watch } from 'vue'
-import { usePreviewVisibility } from 'src/composables/usePreviewVisibility'
+import { usePreviewVisibility } from 'src/shared/composables/usePreviewVisibility'
 import { usePosterSource } from 'src/composables/usePosterSource'
 
 const props = defineProps({ path: { type: String, required: true } })

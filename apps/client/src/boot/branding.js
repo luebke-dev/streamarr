@@ -1,8 +1,8 @@
 import { defineBoot } from '#q-app/wrappers'
 import { api } from 'src/shared/api/client'
-import { needsServerAddress } from 'src/utils/authStorage'
-import { logger } from 'src/utils/logger'
-import { applyBranding } from 'src/utils/brandingTheme'
+import { needsServerAddress } from 'src/platform/authStorage'
+import { logger } from 'src/shared/utils/logger'
+import { applyBranding } from 'src/shared/utils/brandingTheme'
 
 export default defineBoot(async () => {
   if (

@@ -29,7 +29,7 @@
 import { ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import { ageLimitLabel } from 'src/utils/userDisplay'
+import { ageLimitLabel } from 'src/shared/utils/userDisplay'
 
 const props = defineProps({
   value: { type: Number, default: null },

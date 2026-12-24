@@ -1,8 +1,8 @@
-import { logger } from 'src/utils/logger'
-import { getOrCreateDeviceId } from 'src/utils/deviceIdentity'
-import { gameResolutionValues } from 'src/features/gaming/sessions/gamePreferences'
-import { remoteCapabilities } from 'src/utils/onlineDevices'
-import { getNativePlayer } from 'src/services/nativePlayer'
+import { logger } from 'src/shared/utils/logger'
+import { getOrCreateDeviceId } from 'src/shared/session/deviceIdentity'
+import { gameResolutionValues } from 'src/shared/devices/gameCapabilities'
+import { remoteCapabilities } from 'src/shared/devices/onlineDevices'
+import { getNativePlayer } from 'src/platform/nativePlayer'
 import { detectCodecCapabilities } from 'src/composables/usePlay'
 import { getMyDevices, updateMyDeviceCapabilities } from 'src/services/deviceService'
 

@@ -106,7 +106,7 @@
 </template>
 <script setup>
 import TouchActionEditor from './TouchActionEditor.vue'
-import { generateDeviceId } from 'src/utils/deviceIdentity'
+import { generateDeviceId } from 'src/shared/session/deviceIdentity'
 import { isWheel } from 'src/features/gaming/controllers/touchActions'
 
 const props = defineProps({

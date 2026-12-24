@@ -15,7 +15,7 @@
 
 import { defineBoot } from '#q-app/wrappers'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 let _configPromise = null
 let _stripePromise = null

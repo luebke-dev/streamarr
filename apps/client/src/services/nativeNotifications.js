@@ -1,23 +1,8 @@
 import { watch } from 'vue'
 import { gameNotice, inbox } from './inbox'
-import { getServerUrl } from 'src/utils/authStorage'
-import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
-import { logger } from 'src/utils/logger'
-
-export async function nativeNotice(title, body, options = {}) {
-  const text = { title: String(title).slice(0, 255), body: String(body).slice(0, 2000) }
-  if (isAndroidApp()) {
-    await window.Capacitor.Plugins.StreamarrPlayer.notifyInbox({
-      ...text,
-      id: options.id,
-      ...(options.topic ? { topic: options.topic, owner: options.owner } : {}),
-    })
-    return null
-  }
-  if (!isDesktopApp()) throw new Error('No native notification service')
-  const { invoke } = await import('@tauri-apps/api/core')
-  return invoke('notify_native', { ...text, join: options.join, takeover: options.takeover })
-}
+import { getServerUrl } from 'src/platform/authStorage'
+import { nativeNotice } from 'src/platform/notifications'
+import { logger } from 'src/shared/utils/logger'
 
 function reviewTopic(detail) {
   try {

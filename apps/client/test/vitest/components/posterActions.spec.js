@@ -4,7 +4,7 @@ import { QBtn, QCard, QIcon, QSeparator, ClosePopup } from 'quasar'
 import PosterCard from 'src/components/PosterCard.vue'
 import { setRecommendationPreference } from 'src/services/mediaComponentsService'
 
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))

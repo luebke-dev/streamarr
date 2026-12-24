@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api } from 'src/shared/api/client'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useSongIdentification({ uuid, transcodeStartPosition, streamPosition, t }) {
   const identifyingSong = ref(false)

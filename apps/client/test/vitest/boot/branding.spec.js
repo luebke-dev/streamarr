@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Dark } from 'quasar'
-import { applyBranding } from 'src/utils/brandingTheme'
+import { applyBranding } from 'src/shared/utils/brandingTheme'
 
 describe('branding boot helpers', () => {
   afterEach(() => {

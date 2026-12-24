@@ -143,7 +143,7 @@
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { getSessions, getSessionLogs, getActivityLogs } from 'src/services/systemAdminService'
 
 const { t } = useI18n()

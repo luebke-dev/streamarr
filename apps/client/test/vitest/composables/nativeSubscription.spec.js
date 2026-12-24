@@ -6,7 +6,7 @@ const native = vi.hoisted(() => ({
   stop: vi.fn().mockResolvedValue(null),
   start: vi.fn().mockResolvedValue({ item_guid: 'test' }),
 }))
-vi.mock('src/services/nativePlayer', () => ({
+vi.mock('src/platform/nativePlayer', () => ({
   getNativePlayer: () => native,
   NATIVE_PLAYER_CONTRACT_VERSION: 1,
 }))

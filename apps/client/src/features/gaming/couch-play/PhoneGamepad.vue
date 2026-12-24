@@ -96,7 +96,7 @@
 import { computed, watch, ref, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCompanionPad } from './useCompanionPad'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import {
   touchGamepadOptions,
   useGameControlProfile,

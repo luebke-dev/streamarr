@@ -149,7 +149,7 @@ import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
 import MusicLibraryLinks from 'src/components/sections/MusicLibraryLinks.vue'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { MediaTypes } from 'src/composables/useUnifiedMedia'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useLayoutEditor, provideLayoutEditor } from 'src/composables/useLayoutEditor'
 import { arrangeHome, loadPageSections } from 'src/services/homeSections'
 import LocalMediaSection from 'src/components/sections/LocalMediaSection.vue'
@@ -158,7 +158,7 @@ import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
 import AddSectionButton from 'src/components/sections/AddSectionButton.vue'
 import SectionConfigDialog from 'src/components/sections/SectionConfigDialog.vue'
 import { useMediaRowActions } from 'src/composables/useMediaSection'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const route = useRoute()
 const { navigateToItem, playItem } = useMediaRowActions()

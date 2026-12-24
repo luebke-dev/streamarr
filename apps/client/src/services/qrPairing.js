@@ -1,5 +1,5 @@
-import { isServerAddress } from 'src/utils/serverAddress'
-import { exchangePairingEnvelope as exchange } from 'src/utils/shellTransport'
+import { isServerAddress } from 'src/shared/utils/serverAddress'
+import { exchangePairingEnvelope as exchange } from 'src/platform/desktop/shellTransport'
 
 // Streamarr Link only forwards fixed-size ciphertext. Never use the authenticated
 // axios instance here: cookies, access tokens and device headers must stay local.

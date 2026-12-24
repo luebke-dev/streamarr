@@ -22,7 +22,7 @@ const watchNetwork = vi.hoisted(() => vi.fn())
 const handoff = vi.hoisted(() => vi.fn())
 const mode = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => ({
     ...account,
     fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }),
@@ -35,7 +35,7 @@ vi.mock('src/services/mediaComponentsService', () => ({
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 const platform = vi.hoisted(() => ({ android: true }))
-vi.mock('src/utils/desktopPlatform', () => ({
+vi.mock('src/platform/runtime', () => ({
   isDesktopApp: () => false,
   isAndroidApp: () => platform.android,
   isIosApp: () => false,
@@ -44,15 +44,13 @@ vi.mock('src/features/gaming/sessions/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,
 }))
-vi.mock('src/services/nativePlayerCapacitor', () => ({
+vi.mock('src/platform/android/game', () => ({
   setAndroidGameMode: mode,
   androidGameLens: vi.fn(),
   androidGameNetwork: networkInfo,
   listenGameNetwork: watchNetwork,
   androidGameCodecs: async () => ['av1', 'h264'],
   requestControllerBattery: vi.fn(),
-  androidMediaVolume: () => null,
-  createCapacitorAdapter: () => ({ platform: 'android' }),
 }))
 vi.mock('src/features/gaming/sessions/coordinatorService', () => ({
   twitchAccount: vi.fn(async () => ({ configured: false })),
@@ -871,7 +869,7 @@ it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])(
 )
 
 it('reserves stationary holds for floating and swipe controls unless the lens was explicitly armed', async () => {
-  const { androidGameLens } = await import('src/services/nativePlayerCapacitor')
+  const { androidGameLens } = await import('src/platform/android/game')
   const key = 'streamarr.desktop.game.v1'
   localStorage.setItem(key, JSON.stringify({ leftControl: 'floating', rightControl: 'swipe' }))
   document.body.classList.add('streamarr-native-video')

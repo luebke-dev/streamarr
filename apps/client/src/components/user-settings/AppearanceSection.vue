@@ -75,9 +75,9 @@
 import { onBeforeUnmount } from 'vue'
 import { Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import ColorField from 'src/components/ColorField.vue'
+import ColorField from 'src/shared/components/ColorField.vue'
 import { useAppearanceStore } from 'src/stores/appearance'
-import { colorRoles, isOpaqueHex } from 'src/utils/brandingTheme'
+import { colorRoles, isOpaqueHex } from 'src/shared/utils/brandingTheme'
 
 const { t } = useI18n()
 const palette = useAppearanceStore()

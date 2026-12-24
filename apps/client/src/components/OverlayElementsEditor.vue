@@ -226,9 +226,9 @@
 </template>
 
 <script setup>
-import { coerceInt, coerceNumber } from 'src/utils/formNumbers'
+import { coerceInt, coerceNumber } from 'src/shared/utils/formNumbers'
 import { computed } from 'vue'
-import ColorField from 'src/components/ColorField.vue'
+import ColorField from 'src/shared/components/ColorField.vue'
 import PositionField from 'src/components/PositionField.vue'
 
 const props = defineProps({

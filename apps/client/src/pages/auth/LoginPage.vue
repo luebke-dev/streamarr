@@ -167,17 +167,17 @@
 <script>
 import { computed, defineComponent, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
 import { hasLocalServer } from 'src/services/serverDiscovery'
-import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/utils/authStorage'
-import { isServerAddress } from 'src/utils/serverAddress'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { selectPairingProfile } from 'src/utils/desktopConnection'
+import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/platform/authStorage'
+import { isServerAddress } from 'src/shared/utils/serverAddress'
+import { isDesktopApp } from 'src/platform/runtime'
+import { selectPairingProfile } from 'src/platform/desktop/desktopConnection'
 import PairingCode from 'src/components/PairingCode.vue'
-import { sanitizeRedirect } from 'src/utils/redirect'
-import FormBanner from 'src/components/FormBanner.vue'
-import StreamarrBrand from 'src/components/StreamarrBrand.vue'
+import { sanitizeRedirect } from 'src/shared/navigation/redirect'
+import FormBanner from 'src/shared/components/FormBanner.vue'
+import StreamarrBrand from 'src/shared/components/StreamarrBrand.vue'
 
 // Axios errors include the posted credentials. Only use the HTTP status
 // here. The auth store already records the status for failed sign-ins.

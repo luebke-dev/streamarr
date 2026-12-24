@@ -5,7 +5,7 @@ import {
   formatEpisodeTitle,
   playbackTypeFor,
 } from 'src/composables/useMediaFormatters'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { historyPosterUrl } from 'src/utils/posters'
 
 export function useViewingHistory() {

@@ -13,7 +13,7 @@ vi.mock('src/shared/api/client', () => ({
 
 import { api } from 'src/shared/api/client'
 import { useListsStore } from 'src/stores/lists.js'
-import { useAuthStore } from 'src/stores/auth.js'
+import { useAuthStore } from 'src/shared/session/auth.js'
 
 /** Create a promise with externally controllable resolve/reject. */
 function deferred() {

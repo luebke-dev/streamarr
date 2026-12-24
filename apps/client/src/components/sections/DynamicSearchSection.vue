@@ -13,7 +13,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { cachedApiPost } from 'src/composables/useApiResponseCache'
+import { cachedApiPost } from 'src/shared/api/cachedRequests'
 import {
   useSectionData,
   buildSearchPayload,

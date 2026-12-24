@@ -21,12 +21,12 @@ vi.mock('src/shared/navigation/useCouchMode', () => ({
 const stopGameSession = vi.fn()
 vi.mock('src/features/gaming/sessions/coordinatorService', () => ({ stopGameSession }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
 let desktop = true
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => desktop }))
+vi.mock('src/platform/runtime', () => ({ isDesktopApp: () => desktop }))
 
 async function freshModule() {
   vi.resetModules()

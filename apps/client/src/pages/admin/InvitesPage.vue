@@ -125,8 +125,8 @@ import { useAdminPages } from 'src/composables/useAdminPages'
 import { useInvitationRows } from 'src/composables/useInvitationRows'
 import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import InvitationCard from 'src/components/InvitationCard.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
-import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 
 const { t } = useI18n()
 const $q = useQuasar()

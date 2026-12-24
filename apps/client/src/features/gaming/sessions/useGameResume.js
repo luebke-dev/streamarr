@@ -5,7 +5,7 @@ import {
   gameRoute,
   isParkedGame,
 } from 'src/features/gaming/sessions/gameSessions'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useGameResume(gameId, router, warn) {
   const session = ref(null)

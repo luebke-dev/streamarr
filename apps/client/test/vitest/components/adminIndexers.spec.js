@@ -5,7 +5,7 @@ import de from 'src/i18n/de-DE'
 import IndexersPage from 'src/pages/admin/IndexersPage.vue'
 import AdminServiceList from 'src/components/admin/AdminServiceList.vue'
 import AdminServiceCard from 'src/components/admin/AdminServiceCard.vue'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import IndexerFormPage from 'src/pages/admin/IndexerFormPage.vue'
 
 const api = vi.hoisted(() => ({

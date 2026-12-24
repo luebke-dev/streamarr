@@ -7,7 +7,7 @@ import {
 } from 'src/services/acquisitionAdminService'
 import { getActivePlaybacks, getSystemMonitor } from 'src/services/systemAdminService'
 import { useAdminRefresh } from 'src/composables/useAdminRefresh'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const categories = [
   { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline', color: '#af9afa' },

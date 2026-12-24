@@ -85,7 +85,7 @@
 </template>
 
 <script setup>
-import { coerceInt } from 'src/utils/formNumbers'
+import { coerceInt } from 'src/shared/utils/formNumbers'
 import { computed } from 'vue'
 
 const props = defineProps({

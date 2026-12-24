@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { getMediaStreams, getCodecCapabilities } from 'src/composables/usePlay'
 import { recoveryQuality, serverQualities } from 'src/composables/nativePlaybackExtras'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useNativeQuality({ currentItem, canRecover }) {
   let revision = 0

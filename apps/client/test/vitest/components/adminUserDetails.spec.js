@@ -14,7 +14,7 @@ vi.mock('vue-router', async (original) => ({
   useRouter: () => ({}),
   useRoute: () => route,
 }))
-vi.mock('src/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
+vi.mock('src/shared/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
 
 let route
 let view

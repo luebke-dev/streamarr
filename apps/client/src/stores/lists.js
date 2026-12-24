@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { api } from 'src/shared/api/client'
 import { ref, computed } from 'vue'
-import { useAuthStore } from './auth'
-import { logger } from 'src/utils/logger'
+import { useAuthStore } from 'src/shared/session/auth'
+import { logger } from 'src/shared/utils/logger'
 
 export const searchTypeToListItemType = {
   movie: 'MOVIE',

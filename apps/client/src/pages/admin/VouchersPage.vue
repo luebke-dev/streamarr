@@ -280,8 +280,8 @@ import AdminAddButton from 'components/admin/AdminAddButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import { logger } from 'src/utils/logger'
-import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+import { logger } from 'src/shared/utils/logger'
+import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import {
   getVouchers,
   getPackages,

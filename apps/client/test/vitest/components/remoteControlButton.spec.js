@@ -13,13 +13,15 @@ const ws = {
   offReconnected: vi.fn(),
   isConnected: { value: true },
 }
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
-vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => 'https://example.test' }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
+vi.mock('src/platform/authStorage', () => ({
+  getConfiguredServerUrl: () => 'https://example.test',
+}))
 vi.mock('src/services/mediaComponentsService', () => ({
   getMyDevices: vi.fn(),
   discoverCastTargets: vi.fn(),
 }))
-vi.mock('stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('stores/remoteControl', () => ({ useRemoteControlStore: () => remote }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 const desktop = { name: 'PC', guid: 'pc', device_id: 'pc', user_id: 'user', is_ws_connected: true }

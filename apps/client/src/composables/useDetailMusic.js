@@ -6,7 +6,7 @@ import { useRemoteControlStore } from 'src/stores/remoteControl'
 import { resolveMusicSelection, playTracks } from 'src/services/musicPlayback'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { groupAlbumTracks, playerTrack, trackSeconds } from 'src/utils/musicTracks'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export function useDetailMusic({ mediaItem, parentItem, showItem, children, getPosterUrl }) {
   const player = useAudioPlayerStore()

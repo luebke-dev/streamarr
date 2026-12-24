@@ -5,7 +5,7 @@
   "author": "Sebastian Lübke <streamarr@luebke.dev>",
   "private": true,
   "scripts": {
-    "capacitor:sync:after": "if [ \"$CAPACITOR_PLATFORM_NAME\" = android ]; then sh ../android-resources/prepare.sh android ../public/icons/favicon-512x512.png; fi"
+    "capacitor:sync:after": "if [ \"$CAPACITOR_PLATFORM_NAME\" = android ]; then sh ../native/android/shell/prepare.sh android ../public/icons/favicon-512x512.png; fi"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",

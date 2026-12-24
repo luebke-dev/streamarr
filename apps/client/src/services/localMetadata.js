@@ -1,6 +1,6 @@
 import { syncOfflinePositions } from './mediaComponentsService'
 import { api } from 'src/shared/api/client'
-import { catalogEntry, saveCatalogPage } from 'src/utils/apiCacheStorage'
+import { catalogEntry, saveCatalogPage } from 'src/shared/api/apiCacheStorage'
 import { offlineScope, pinOfflineArtwork } from './offlineLibrary'
 
 const REFRESH_MS = 15 * 60 * 1000

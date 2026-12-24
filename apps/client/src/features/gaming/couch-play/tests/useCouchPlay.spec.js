@@ -18,14 +18,14 @@ const api = vi.hoisted(() => ({
   suppress: vi.fn(),
 }))
 vi.mock('src/shared/api/client', () => ({ api: {} }))
-vi.mock('stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 vi.mock('src/features/gaming/sessions/coordinatorService', () => api)
 vi.mock('src/features/gaming/sessions/gameSessions', () => api)
-vi.mock('src/services/nativePlayerCapacitor', () => ({
+vi.mock('src/platform/android/game', () => ({
   setAndroidGameMode: api.game,
   listenAndroidPad: api.pad,
 }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: api.android }))
+vi.mock('src/platform/runtime', () => ({ isAndroidApp: api.android }))
 vi.mock('src/shared/navigation/useCouchMode', () => ({
   useCouchMode: () => ({ setSuppressed: api.suppress }),
 }))

@@ -131,7 +131,7 @@ import PosterCaption from 'src/components/PosterCaption.vue'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, defineComponent, ref, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
 import { useViewingHistory } from 'src/composables/useViewingHistory'
 import {
@@ -149,9 +149,9 @@ import {
   mergeLiveGames,
 } from 'src/features/gaming/sessions/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
-import { useInterval } from 'src/composables/useInterval'
+import { useInterval } from 'src/shared/composables/useInterval'
 import { musicTags } from 'src/utils/musicTracks'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 export default defineComponent({
   name: 'ContinueWatching',

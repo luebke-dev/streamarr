@@ -23,7 +23,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 const emit = defineEmits(['key', 'close'])
 const shift = ref(false)
 const german = ref(false)

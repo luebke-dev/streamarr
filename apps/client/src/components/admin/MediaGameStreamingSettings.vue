@@ -89,7 +89,7 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { MediaTypes, updateMediaItem } from 'src/composables/useUnifiedMedia'
 import { listRuntimes } from 'src/services/gameRuntimesService'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   mediaItem: {

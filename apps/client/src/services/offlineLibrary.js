@@ -1,11 +1,11 @@
 import { overlayServeUrl } from 'src/utils/posters'
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
-import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
+import { catalogEntry, offlineCover, saveOfflineCover } from 'src/shared/api/apiCacheStorage'
 import { api } from 'src/shared/api/client'
-import { accountPermissions } from './accountPermissions'
-import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
-import { desktopOfflineOwner } from 'src/utils/desktopConnection'
-import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
+import { accountPermissions } from 'src/shared/session/accountPermissions'
+import { getRefreshToken, getConfiguredServerUrl } from 'src/platform/authStorage'
+import { desktopOfflineOwner } from 'src/platform/desktop/desktopConnection'
+import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 
 // Namespace local file handles only. Permissions and media access are granted by the server.
 export function offlineScope() {

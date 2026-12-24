@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
-import { getDisplayName } from 'src/utils/userDisplay'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 
 export function useInvitationRows(data) {
   const { t, locale } = useI18n()

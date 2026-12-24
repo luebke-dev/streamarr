@@ -1,7 +1,7 @@
 import { computed, ref, toValue, watch } from 'vue'
 import { api } from 'src/shared/api/client'
-import { getServerUrl, linkRoute } from 'src/utils/authStorage'
-import { getLinkRoute, isUsingLink, refreshServerRoute } from 'src/services/linkRouting'
+import { getServerUrl, linkRoute } from 'src/platform/authStorage'
+import { getLinkRoute, isUsingLink, refreshServerRoute } from 'src/shared/api/linkRouting'
 
 // Each API operation is authorized separately by the server. Keep the drawer
 // and the dashboard out of view until this particular tunnel allows access.

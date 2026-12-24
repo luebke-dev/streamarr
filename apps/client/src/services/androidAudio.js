@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { notificationArtwork } from 'src/composables/usePosterSource'
 import { controlMusic, musicPlaybackState } from './musicConnect'
-import { androidAudioControls } from './nativePlayerCapacitor'
+import { androidAudioControls } from 'src/platform/android/media'
 
 // Keep the existing queue and decoder. Android receives metadata, never a playback URL.
 export function watchAndroidAudio(auth, player, plugin = androidAudioControls()) {

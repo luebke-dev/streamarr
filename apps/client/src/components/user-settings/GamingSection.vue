@@ -10,7 +10,7 @@
 </template>
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/platform/runtime'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
 import GameDeviceSettings from './GameDeviceSettings.vue'
 import GameSettingsGroup from './GameSettingsGroup.vue'

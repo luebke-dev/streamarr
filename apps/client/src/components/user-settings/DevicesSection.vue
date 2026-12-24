@@ -209,16 +209,16 @@
 </template>
 
 <script setup>
-import { getDeviceIcon } from 'src/utils/onlineDevices'
+import { getDeviceIcon } from 'src/shared/devices/onlineDevices'
 import SettingsHeading from './SettingsHeading.vue'
-import { useWebSocket } from 'src/composables/useWebSocket'
+import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 import * as deviceService from 'src/services/deviceService'
-import { logger } from 'src/utils/logger'
-import { getStoredDeviceId } from 'src/utils/deviceIdentity'
+import { logger } from 'src/shared/utils/logger'
+import { getStoredDeviceId } from 'src/shared/session/deviceIdentity'
 import { useOfflineStore } from 'src/stores/offline'
 
 const props = defineProps({ review: { type: String, default: '' } })

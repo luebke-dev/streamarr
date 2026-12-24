@@ -11,7 +11,7 @@
  * Do NOT duplicate these functions elsewhere.
  */
 
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 import { overlayServeUrl } from 'src/utils/posters'
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -145,10 +145,10 @@
 import { onMounted } from 'vue'
 import PartyControllerButton from './PartyControllerButton.vue'
 import { useQuasar } from 'quasar'
-import { useClipboard } from 'src/composables/useClipboard'
+import { useClipboard } from 'src/shared/composables/useClipboard'
 import { usePartyStore } from 'src/features/parties/party'
 import { useI18n } from 'vue-i18n'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({ inGame: Boolean, controller: { type: Number, default: 0 } })
 const emit = defineEmits(['play', 'left'])

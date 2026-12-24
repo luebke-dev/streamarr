@@ -9,7 +9,7 @@ const svc = vi.hoisted(() => ({
   openExternalUrl: vi.fn(),
 }))
 vi.mock('src/services/cloudService', () => svc)
-vi.mock('src/utils/desktopPlatform', () => ({ openExternalUrl: svc.openExternalUrl }))
+vi.mock('src/platform/runtime', () => ({ openExternalUrl: svc.openExternalUrl }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'de-DE' } }) }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),

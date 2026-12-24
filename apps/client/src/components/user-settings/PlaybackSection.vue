@@ -45,12 +45,12 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import PlaybackSkipFields from 'src/components/PlaybackSkipFields.vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 import { checkDownloads, offlineScope } from 'src/services/offlineLibrary'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import { prefetchEnabled, downloadOptions } from 'src/composables/useNextDownload'
 
 const owner = offlineScope()

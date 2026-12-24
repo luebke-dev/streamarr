@@ -4,11 +4,11 @@ import { effectScope, ref } from 'vue'
 const get = vi.fn()
 const post = vi.fn()
 vi.mock('src/shared/api/client', () => ({ api: { get, post } }))
-vi.mock('src/utils/desktopPlatform', () => ({
+vi.mock('src/platform/runtime', () => ({
   isDesktopApp: () => false,
   isAndroidApp: () => true,
 }))
-vi.mock('src/utils/authStorage', () => ({
+vi.mock('src/platform/authStorage', () => ({
   getRefreshToken: () => localStorage.getItem('token'),
   getConfiguredServerUrl: () => localStorage.getItem('server'),
 }))

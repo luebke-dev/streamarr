@@ -232,7 +232,7 @@ import { usePersonResults } from 'src/composables/usePersonResults'
 import { getTmdbImageUrl, libraryForType } from 'src/composables/useMediaFormatters'
 import SearchGrid from 'components/SearchGrid.vue'
 import PosterCaption from 'components/PosterCaption.vue'
-import { useAuthStore } from 'src/stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 import ArtworkImage from 'src/components/ArtworkImage.vue'

@@ -1,5 +1,5 @@
 import { getTmdbImageUrl } from './useMediaFormatters'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 
 export function serverQualities(options, maxResolution) {
   const max = { '4k': 2160, '1080p': 1080, '720p': 720, '480p': 480 }[maxResolution] || 2160

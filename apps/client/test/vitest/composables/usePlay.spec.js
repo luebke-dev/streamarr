@@ -14,14 +14,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('src/shared/api/client', () => ({ api: {} }))
-vi.mock('src/utils/logger', () => ({
+vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
 let desktop = false
 let android = false
-vi.mock('src/utils/desktopPlatform', () => ({
+vi.mock('src/platform/runtime', () => ({
   isDesktopApp: () => desktop,
   isAndroidApp: () => android,
 }))
@@ -147,7 +147,7 @@ describe('codec capability detection', () => {
 
     // The module registry is reset so the factory and the composable share one instance.
     vi.resetModules()
-    const { setNativePlayerFactory } = await import('src/services/nativePlayer')
+    const { setNativePlayerFactory } = await import('src/platform/nativePlayer')
     setNativePlayerFactory(() => adapter)
     const { detectCodecCapabilities } = await import('src/composables/usePlay')
 
@@ -174,7 +174,7 @@ describe('codec capability detection', () => {
 
 it('resolves HLS, direct files and music against the live route even after launch', async () => {
   const { getPlaylistUrl, getDirectFileUrl, getAudioFileUrl } = await freshModule()
-  const { linkRoute, setServerUrl, SERVER_URL_KEY } = await import('src/utils/authStorage')
+  const { linkRoute, setServerUrl, SERVER_URL_KEY } = await import('src/platform/authStorage')
   const local = 'https://home.test/'
   const remote = 'https://remote.test'
   try {

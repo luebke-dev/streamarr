@@ -131,7 +131,7 @@
   </div>
 </template>
 <script setup>
-import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
 import { getMyDevices } from 'src/services/mediaComponentsService'
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'

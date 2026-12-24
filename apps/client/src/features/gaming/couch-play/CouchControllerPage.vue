@@ -87,14 +87,14 @@
 import { shallowRef, ref, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAuthStore } from 'stores/auth'
+import { useAuthStore } from 'src/shared/session/auth'
 import {
   connectController,
   requestController,
   takeController,
   controllerAppLink,
 } from 'src/features/gaming/couch-play/couchController'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/platform/runtime'
 import PhoneGamepad from 'src/features/gaming/couch-play/PhoneGamepad.vue'
 
 const router = useRouter()

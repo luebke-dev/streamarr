@@ -51,7 +51,7 @@
 <script setup>
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { approveDevicePairing } from 'src/services/deviceService'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/platform/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/services/qrPairing'
 import { readControllerLink } from 'src/features/gaming/couch-play/couchController'
 const props = defineProps({ controller: Boolean })

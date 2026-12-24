@@ -5,7 +5,7 @@ import { createI18n } from 'vue-i18n'
 import { QCard, QIcon } from 'quasar'
 import MediaCastRow from 'src/components/MediaCastRow.vue'
 
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('src/shared/api/client', () => ({ api: {} }))
 enableAutoUnmount(afterEach)
 

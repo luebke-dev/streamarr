@@ -1,5 +1,6 @@
-import { getConfiguredServerUrl, getServerUrl } from 'src/utils/authStorage'
-import { isServerAddress } from 'src/utils/serverAddress'
+import { appLinks } from 'src/platform/appLinks'
+import { getConfiguredServerUrl, getServerUrl } from 'src/platform/authStorage'
+import { isServerAddress } from 'src/shared/utils/serverAddress'
 import { neutral, sendGamepadChanges } from 'src/features/gaming/controllers/gamepads'
 
 // A shared code only allows submitting a name. The host approves a particular
@@ -91,7 +92,7 @@ export function readControllerAppLink(value, servers) {
 }
 
 export function watchControllerLinks(router, warn) {
-  const app = window.Capacitor?.Plugins?.App
+  const app = appLinks()
   if (!app?.addListener || !app?.getLaunchUrl) return () => {}
   let stopped = false,
     opening = false

@@ -94,7 +94,7 @@ import { useDialogPluginComponent, useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { AVAILABLE_LOCALES } from 'src/i18n'
 import { useListsStore } from 'stores/lists'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 
 const { t } = useI18n()
 const $q = useQuasar()

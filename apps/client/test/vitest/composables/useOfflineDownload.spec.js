@@ -28,7 +28,7 @@ const nativeMock = {
 }
 
 vi.mock('src/stores/offline', () => ({ useOfflineStore: () => storeMock }))
-vi.mock('src/services/nativeOffline', () => nativeMock)
+vi.mock('src/platform/nativeOffline', () => nativeMock)
 
 const permit = vi.fn(async () => true)
 vi.mock('src/services/offlineLibrary', () => ({

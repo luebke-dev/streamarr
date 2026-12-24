@@ -1,6 +1,6 @@
 import { ref, onUnmounted, toRaw, watch } from 'vue'
 import { getTrickplayManifest } from 'src/composables/usePlay'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { realPlayerTime, timelineOffset } from 'src/composables/playbackPosition'
 
 /**

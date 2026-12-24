@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
 import TouchTrackpad from 'src/features/gaming/controllers/TouchTrackpad.vue'
 
-vi.mock('src/stores/auth', () => ({
+vi.mock('src/shared/session/auth', () => ({
   useAuthStore: () => ({ fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }) }),
 }))
 

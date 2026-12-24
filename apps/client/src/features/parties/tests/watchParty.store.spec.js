@@ -12,8 +12,8 @@ const ws = vi.hoisted(() => ({
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
 }))
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
-vi.mock('stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 

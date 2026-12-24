@@ -6,7 +6,7 @@ const api = vi.hoisted(() => ({ get: vi.fn().mockResolvedValue({ data: {} }), po
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('quasar', () => ({ useQuasar: () => ({ notify: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
-vi.mock('src/composables/useWebSocket', () => ({
+vi.mock('src/shared/api/useWebSocket', () => ({
   useWebSocket: () => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }),
 }))
 vi.mock('src/services/mediaService', () => ({ resolveMediaSelection: vi.fn() }))

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { ref } from 'vue'
 import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
-import { coerceInt, coerceNumber } from 'src/utils/formNumbers'
-import { getInitials, getDisplayName } from 'src/utils/userDisplay'
+import { coerceInt, coerceNumber } from 'src/shared/utils/formNumbers'
+import { getInitials, getDisplayName } from 'src/shared/utils/userDisplay'
 import { getTypeColor } from 'src/utils/banner'
 
 it('filters updated local rows and restores all rows on clear', () => {

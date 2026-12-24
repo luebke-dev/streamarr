@@ -15,9 +15,9 @@ const ws = {
   onReconnected: vi.fn(),
   offReconnected: vi.fn(),
 }
-vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
+vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 const auth = reactive({ user: { guid: 'me' } })
-vi.mock('stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 const active = {
   session_id: 'running',
   media_id: 'game',

@@ -1,10 +1,10 @@
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import {
   catalogEntry,
   readPersistentEntry,
   writePersistentEntry,
   invalidatePersistentEntries,
-} from 'src/utils/apiCacheStorage'
+} from 'src/shared/api/apiCacheStorage'
 
 // Logout and edits must invalidate the same in-flight requests, without
 // depending on the current user or initializing the authentication store.

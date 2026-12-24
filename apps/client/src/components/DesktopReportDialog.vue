@@ -116,8 +116,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { logger } from 'src/utils/logger'
+import { isDesktopApp } from 'src/platform/runtime'
+import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },

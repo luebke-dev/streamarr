@@ -11,7 +11,7 @@
 
 <script setup>
 import { ref, watch } from 'vue'
-import { logger } from 'src/utils/logger'
+import { logger } from 'src/shared/utils/logger'
 import { getSimilarMedia } from 'src/services/mediaComponentsService'
 import { useMediaRowActions } from 'src/composables/useMediaSection'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'

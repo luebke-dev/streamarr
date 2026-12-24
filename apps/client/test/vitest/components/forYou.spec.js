@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import ListSection from 'src/components/sections/ListSection.vue'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet } from 'src/shared/api/cachedRequests'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
 vi.mock('src/composables/useMediaSection', () => ({
@@ -10,7 +10,7 @@ vi.mock('src/composables/useMediaSection', () => ({
 vi.mock('src/composables/useListTranslation', () => ({
   useListTranslation: () => ({ getListName: (list) => list.name }),
 }))
-vi.mock('src/composables/useApiResponseCache', () => ({ cachedApiGet: vi.fn() }))
+vi.mock('src/shared/api/cachedRequests', () => ({ cachedApiGet: vi.fn() }))
 vi.mock('src/components/sections/MediaRowSection.vue', () => ({
   default: { name: 'MediaRowSection', props: ['title', 'items'], template: '<div />' },
 }))

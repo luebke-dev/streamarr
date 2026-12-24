@@ -3,7 +3,7 @@ import { syncLocalMetadata } from 'src/services/localMetadata'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), read: vi.fn(), save: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get } }))
-vi.mock('src/utils/apiCacheStorage', () => ({
+vi.mock('src/shared/api/apiCacheStorage', () => ({
   catalogEntry: mocks.read,
   saveCatalogPage: mocks.save,
 }))
