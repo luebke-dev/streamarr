@@ -1,9 +1,11 @@
 import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { createI18n } from 'vue-i18n'
-import { nextTick, reactive } from 'vue'
+import { createI18n, useI18n } from 'vue-i18n'
+import { h, nextTick, reactive } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import AccountButton from 'src/components/AccountButton.vue'
+import PageToolbarTitle from 'src/components/PageToolbarTitle.vue'
+import { providePageTitle } from 'src/composables/usePageTitle'
 import Settings from 'src/pages/UserSettingsPage.vue'
 import AvatarField from 'src/components/user-settings/AvatarField.vue'
 import UserAvatar from 'src/components/UserAvatar.vue'
@@ -25,7 +27,7 @@ const settings = reactive({
   isInvitesEnabled: false,
   isSubscriptionsEnabled: false,
 })
-const route = reactive({ path: '/settings', query: {} })
+const route = reactive({ path: '/settings', query: {}, meta: { pageTitle: 'settings.title' } })
 const replace = vi.fn()
 const write = vi.fn()
 const pick = vi.fn()
@@ -119,6 +121,34 @@ describe('Account toolbar', () => {
   })
 })
 describe('Account overview', () => {
+  it('titles the current section once and ignores unavailable sections', async () => {
+    const page = await render({
+      setup() {
+        const key = providePageTitle(route)
+        const { t } = useI18n()
+        return () => [
+          h(PageToolbarTitle, { title: t(key.value), homeLabel: t('home') }),
+          h(Settings),
+        ]
+      },
+    })
+    for (const [section, title] of [
+      [undefined, 'Einstellungen'],
+      ['profile', 'Profil'],
+      ['devices', 'Meine Geräte'],
+      ['gaming', 'Cloud Gaming'],
+      ['administration', 'Einstellungen'],
+      ['updates', 'Einstellungen'],
+      [undefined, 'Einstellungen'],
+    ]) {
+      route.query = { section }
+      await flushPromises()
+      expect(page.get('.toolbar-heading h1').text()).toBe(title)
+      expect(page.findAll('h1')).toHaveLength(1)
+      expect(page.find('.settings-heading h2').exists()).toBe(false)
+    }
+  })
+
   it('shows history once and gates the existing feature and admin destinations', async () => {
     const page = await render(Settings)
     const paths = () =>

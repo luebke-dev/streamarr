@@ -1,6 +1,6 @@
 <template>
   <div class="my-devices">
-    <SettingsHeading :title="t('settings.devices')" :description="t('settings.devicesDescription')">
+    <SettingsHeading :description="t('settings.devicesDescription')">
       <ApproveDevice v-if="authStore.qrLoginEnabled" @approved="scheduleReload" />
     </SettingsHeading>
     <q-linear-progress v-if="loading" indeterminate color="primary" class="q-mt-md" />
@@ -20,7 +20,7 @@
     </div>
     <section v-for="group in groups" :key="group.label">
       <div class="section-title">
-        <h3>{{ t(group.label) }}</h3>
+        <h2>{{ t(group.label) }}</h2>
         <span v-if="!group.current" class="count">{{ group.items.length }}</span>
         <q-btn
           v-if="group === groups[0]"
@@ -493,7 +493,7 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
 }
-h3,
+h2,
 p {
   margin: 0;
   line-height: 1.35;
@@ -507,7 +507,7 @@ p {
   min-height: 32px;
   gap: 9px;
 }
-h3 {
+h2 {
   font-size: 15px;
   letter-spacing: 0;
   font-weight: 600;

@@ -361,9 +361,11 @@ import { useRemoteControlStore } from 'stores/remoteControl'
 import { useMediaAdminActions } from 'src/composables/useMediaAdminActions'
 import { useMediaAvailability } from 'src/composables/useMediaAvailability'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
+import { usePageTitle } from 'src/composables/usePageTitle'
 import { useMediaTypeFlags } from 'src/composables/useMediaTypeFlags'
 import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
 import {
+  getItemType,
   getTmdbImageUrl,
   getFileName,
   libraryForType,
@@ -536,6 +538,18 @@ export default {
       isBook,
       isContainerType,
     } = typeFlags
+
+    usePageTitle(() => {
+      if (isSeason.value) return 'show.season'
+      if (isEpisode.value) return 'show.episode'
+      const item = mediaItem.value || preview.value
+      const type = String(item?.media_type || item?.type || '').toUpperCase()
+      if (!libraryForType(type)) return null
+      if (type.startsWith('AUDIOBOOK')) return 'listPage.audiobook'
+      if (type === 'AUTHORS' || type === 'AUTHOR') return 'searchResultsPage.people'
+      const kind = getItemType(item)
+      return 'searchResultsPage.' + (kind === 'song' ? 'track' : kind)
+    })
 
     const showOffline = computed(() =>
       canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value),

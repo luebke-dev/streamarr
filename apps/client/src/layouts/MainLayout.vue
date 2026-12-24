@@ -12,22 +12,18 @@
           @click="toggleLeftDrawer"
         />
 
-        <!-- Normal mode: Show title and other elements -->
         <template v-if="!searchMode">
-          <router-link to="/" class="stream-brand" :aria-label="settingsStore.getSiteName">
-            <img src="/icons/streamarr.svg" width="34" height="34" alt="" />
-            <span>{{ settingsStore.getSiteName }}</span>
-          </router-link>
-          <nav class="library-nav" :aria-label="$t('drawer.libraries')">
-            <router-link
-              v-for="entry in [{ link: '/', title: $t('home') }, ...linksList]"
-              :key="entry.link"
-              :to="entry.link"
-              :class="{ selected: route.path === entry.link }"
-              >{{ entry.title }}</router-link
-            >
+          <PageToolbarTitle
+            :title="t(pageTitle)"
+            :home-label="settingsStore.getSiteName || t('home')"
+            :heading="!route.meta.contentHeading"
+            :class="{ 'with-nav': !isMobile }"
+          />
+          <nav v-if="!isMobile" class="library-nav" :aria-label="t('drawer.libraries')">
+            <router-link v-for="entry in otherPages" :key="entry.link" :to="entry.link">
+              {{ entry.title }}
+            </router-link>
           </nav>
-          <q-space />
           <q-btn
             v-if="authStore.isAdmin && layoutEditor?.layoutExists.value && !route.meta.localOnly"
             flat
@@ -292,6 +288,8 @@ import { useSettingsStore } from 'src/stores/settings'
 import DrawerItem from 'components/DrawerItem.vue'
 import NotificationCenter from 'components/NotificationCenter.vue'
 import AccountButton from 'components/AccountButton.vue'
+import PageToolbarTitle from 'components/PageToolbarTitle.vue'
+import { providePageTitle } from 'src/composables/usePageTitle'
 import { providePartyConnection } from 'src/composables/usePartyWebSocket'
 import PartyButton from 'components/PartyButton.vue'
 import RemoteControlButton from 'components/RemoteControlButton.vue'
@@ -317,6 +315,7 @@ const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
 const { t } = useI18n()
+const pageTitle = providePageTitle(route)
 providePartyConnection()
 const layoutEditor = provideLayoutToolbar()
 const layoutEditMode = computed(() => layoutEditor.value?.editMode.value)
@@ -381,15 +380,6 @@ const linksList = computed(() => {
       BOOKS: 'mdi-book-open-page-variant',
     }
 
-    // Map library type to translation key
-    const titleMap = {
-      MOVIES: 'movies',
-      SHOWS: 'shows',
-      MUSIC: 'music',
-      GAMES: 'games',
-      BOOKS: 'books',
-    }
-
     // Filter by enabled + user's allowed_libraries permission
     const allowedLibs = authStore.user?.allowed_libraries || null
     return settingsStore.availableLibraries
@@ -398,7 +388,7 @@ const linksList = computed(() => {
         (library) => !allowedLibs || allowedLibs.length === 0 || allowedLibs.includes(library.type),
       )
       .map((library) => ({
-        title: t(titleMap[library.type] || library.type),
+        title: t(library.type.toLowerCase()),
         icon: iconMap[library.type] || 'mdi-folder',
         link: `/${library.type.toLowerCase()}`,
         enabled: true,
@@ -408,6 +398,13 @@ const linksList = computed(() => {
   logger.debug('[MainLayout] No configured libraries, showing empty navigation')
   // Return empty array if no libraries configured
   return []
+})
+
+// The current location is already shown beside the logo. The drawer and
+// mobile library picker still contain all available destinations.
+const otherPages = computed(() => {
+  const path = route.path.toLowerCase().replace(/\/$/, '') || '/'
+  return [{ link: '/', title: t('home') }, ...linksList.value].filter((item) => item.link !== path)
 })
 
 const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer(tvAction)
@@ -635,26 +632,13 @@ onUnmounted(() => {
   padding: 0 var(--library-gutter);
   gap: 6px;
 }
-.stream-brand,
-.library-nav a {
-  display: inline-flex;
-  align-items: center;
-  color: inherit;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.stream-brand {
-  font-size: 1.2rem;
-  font-weight: 600;
-  gap: 8px;
-  margin-right: 1.5vw;
-  max-width: 22vw;
-}
-.stream-brand span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.toolbar-heading.with-nav {
+  flex: 0 1 auto;
+  max-width: 32%;
+  margin-right: clamp(16px, 2vw, 36px);
 }
 .library-nav {
+  flex: 1 1 0;
   display: flex;
   gap: clamp(16px, 2vw, 36px);
   overflow: auto;
@@ -662,17 +646,16 @@ onUnmounted(() => {
   min-width: 0;
 }
 .library-nav a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
   min-height: 44px;
-  border-bottom: 2px solid transparent;
   color: #bbb;
   font-weight: 500;
 }
-.library-nav a:hover,
-.library-nav .selected {
+.library-nav a:hover {
   color: white;
-}
-.library-nav .selected {
-  border-color: var(--q-primary);
 }
 .tv-guide {
   display: grid;
@@ -687,24 +670,10 @@ onUnmounted(() => {
   color: white;
 }
 @media (max-width: 960px) {
-  .library-nav {
-    display: none;
-  }
-  .stream-brand {
-    max-width: 32vw;
-  }
   .stream-toolbar {
-    min-height: 52px;
+    min-height: 54px;
     gap: 2px;
     padding: 0 8px;
-  }
-}
-@media (max-width: 540px) {
-  .stream-brand span {
-    display: none;
-  }
-  .stream-brand {
-    margin: 0;
   }
 }
 

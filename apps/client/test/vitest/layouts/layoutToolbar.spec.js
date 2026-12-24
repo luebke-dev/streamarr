@@ -1,6 +1,12 @@
 import { mount } from '@vue/test-utils'
-import { defineComponent, h, nextTick, ref } from 'vue'
+import { defineComponent, h, nextTick, reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createI18n } from 'vue-i18n'
 import { expect, it, vi } from 'vitest'
+import { providePageTitle, usePageTitle } from 'src/composables/usePageTitle'
+import routes from 'src/router/routes'
+import de from 'src/i18n/de-DE'
+import en from 'src/i18n/en-US'
 import {
   provideLayoutEditor,
   provideLayoutToolbar,
@@ -12,6 +18,71 @@ vi.mock('src/services/contentAdminService', () => ({
   getLists: async () => [],
   getPlatforms: async () => [],
 }))
+
+it('resolves translated titles for every main page and library without loading page data', () => {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  const route = reactive({ meta: {}, params: {} })
+  const i18n = createI18n({ legacy: false, locale: 'de', messages: { de, en } })
+  let title
+  const host = mount({
+    setup() {
+      title = providePageTitle(route)
+      return () => null
+    },
+  })
+  const pages = routes.find((entry) => entry.path === '/').children
+  for (const page of pages) {
+    if (page.path.includes(':mediaType')) continue
+    expect(page.meta.pageTitle, page.path).toBeTruthy()
+    for (const locale of ['de', 'en']) {
+      expect(i18n.global.te(page.meta.pageTitle, locale), page.path).toBe(true)
+    }
+  }
+  for (const [path, label] of [
+    ['/', 'Startseite'],
+    ['/movies/', 'Filme'],
+    ['/shows', 'Serien'],
+    ['/games', 'Spiele'],
+    ['/music', 'Musik'],
+    ['/books', 'Bücher'],
+    ['/history', 'Abspielhistorie'],
+    ['/settings', 'Einstellungen'],
+    ['/search', 'Suche'],
+  ]) {
+    const { meta, params } = router.resolve(path)
+    Object.assign(route, { meta, params })
+    expect(i18n.global.t(title.value)).toBe(label)
+  }
+  host.unmount()
+})
+
+it('clears a contextual title on navigation and ignores late changes from the previous page', async () => {
+  const route = reactive({ meta: { pageTitle: 'listPage.list' } })
+  const active = ref(true)
+  const selected = ref(null)
+  const page = defineComponent({
+    setup() {
+      usePageTitle(() => selected.value)
+      return () => null
+    },
+  })
+  let title
+  const host = mount({
+    setup() {
+      title = providePageTitle(route)
+      return () => (active.value ? h(page) : null)
+    },
+  })
+  expect(title.value).toBe('listPage.list')
+  selected.value = 'listPage.playlist'
+  expect(title.value).toBe('listPage.playlist')
+  active.value = false
+  route.meta = { pageTitle: 'viewingHistory.title' }
+  await nextTick()
+  selected.value = 'listPage.list'
+  expect(title.value).toBe('viewingHistory.title')
+  host.unmount()
+})
 
 it('only exposes the mounted layout editor and discards late results from an old page', async () => {
   const page = ref('home')

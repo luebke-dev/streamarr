@@ -1,11 +1,6 @@
 <template>
   <q-page class="invite-page q-pa-md">
-    <div class="row items-center q-mb-lg">
-      <div class="col">
-        <h1 class="text-h4 q-mb-none">{{ $t('invite.title') }}</h1>
-        <p class="text-subtitle1 text-grey-6 q-mb-none">{{ $t('invite.subtitle') }}</p>
-      </div>
-    </div>
+    <p class="text-body2 text-grey-5 q-mb-lg">{{ $t('invite.subtitle') }}</p>
 
     <div class="row justify-end q-mb-md">
       <q-btn

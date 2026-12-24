@@ -1,11 +1,6 @@
 <template>
   <q-page class="friends-page q-pa-md">
-    <div class="row items-center q-mb-lg">
-      <div class="col">
-        <h1 class="text-h4 q-mb-none">{{ $t('friends.title') }}</h1>
-        <p class="text-subtitle1 text-grey-6 q-mb-none">{{ $t('friends.subtitle') }}</p>
-      </div>
-    </div>
+    <p class="text-body2 text-grey-5 q-mb-lg">{{ $t('friends.subtitle') }}</p>
 
     <!-- Add Friend Card -->
     <q-card flat bordered class="q-mb-md">

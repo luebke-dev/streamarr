@@ -3,7 +3,7 @@
     <q-card-section class="row items-center no-wrap q-gutter-x-md">
       <img src="/icons/streamarr.svg" width="48" height="48" alt="" />
       <div class="col">
-        <h3 class="text-h6 q-ma-none">Streamarr Desktop</h3>
+        <h2 class="text-h6 q-ma-none">Streamarr Desktop</h2>
         <span class="text-caption text-grey-5">{{
           t('desktopUpdates.installed', { version: updates.current })
         }}</span>

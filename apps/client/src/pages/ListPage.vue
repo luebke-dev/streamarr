@@ -27,7 +27,6 @@
           <q-icon v-if="!covers.length" :name="listIcon" size="1em" />
         </div>
         <div class="list-identity">
-          <div class="list-kind">{{ t(isPlaylist ? 'listPage.playlist' : 'listPage.list') }}</div>
           <h1>{{ getListName(list) }}</h1>
           <div class="list-meta">
             <span v-if="owner">{{ t('listPage.byUser', { name: owner }) }}</span>
@@ -270,6 +269,7 @@ import {
   playbackTypeFor,
 } from 'src/composables/useMediaFormatters'
 import { posterUrl } from 'src/utils/posters'
+import { usePageTitle } from 'src/composables/usePageTitle'
 import { useListTranslation } from 'src/composables/useListTranslation'
 import { useCouchMode } from 'src/composables/useCouchMode'
 
@@ -311,6 +311,7 @@ const listTags = computed(() =>
     .filter(Boolean),
 )
 const isPlaylist = computed(() => isPlaylistRoute.value || listTags.value.includes(playlistTag))
+usePageTitle(() => (isPlaylist.value ? 'listPage.playlist' : 'listPage.list'))
 const tags = computed(() => listTags.value.filter((tag) => tag !== playlistTag).join(', '))
 const listIcon = computed(() =>
   isPlaylist.value ? 'mdi-playlist-play' : 'mdi-format-list-bulleted',
@@ -648,12 +649,6 @@ watch(
 .list-identity {
   grid-area: name;
   align-self: end;
-}
-.list-kind {
-  font-size: 0.79rem;
-  font-weight: 600;
-  color: var(--accent);
-  letter-spacing: 0.045em;
 }
 h1 {
   margin: 4px 0 10px;

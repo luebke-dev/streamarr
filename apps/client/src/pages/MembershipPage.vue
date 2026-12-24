@@ -1,18 +1,7 @@
 <template>
   <q-page class="q-pa-md membership-page">
     <div class="membership-container">
-      <!-- Header -->
-      <div class="row items-center q-mb-lg">
-        <div class="col">
-          <div class="text-h4 text-weight-bold">
-            <q-icon name="mdi-crown" class="q-mr-sm" />
-            {{ $t('membership.title') }}
-          </div>
-          <div class="text-subtitle1 text-grey-6 q-mt-xs">
-            {{ $t('membership.subtitle') }}
-          </div>
-        </div>
-      </div>
+      <p class="text-body2 text-grey-5 q-mb-lg">{{ $t('membership.subtitle') }}</p>
 
       <!-- Current Plan Card -->
       <q-card v-if="currentPlan" flat bordered class="q-mb-lg">
@@ -325,10 +314,7 @@
     </div>
 
     <!-- Dialogs -->
-    <PaymentMethodDialog
-      v-model="showPaymentDialog"
-      @success="updatePaymentMethod"
-    />
+    <PaymentMethodDialog v-model="showPaymentDialog" @success="updatePaymentMethod" />
 
     <PlanChangeDialog
       v-model="showPlanDialog"

@@ -61,13 +61,13 @@ afterEach(() => {
 it.each([
   ['/admin/downloaders', {}, 'Downloader'],
   ['/admin/downloaders/', {}, 'Downloader'],
-  ['/admin/users/example', { adminTitle: 'adminUserPage.title' }, 'Benutzerdetails'],
+  ['/admin/users/example', { pageTitle: 'adminUserPage.title' }, 'Benutzerdetails'],
 ])('uses one localized heading in the toolbar at %s', async (path, meta, title) => {
   route.path = path
   route.meta = meta
   setServerUrl(local)
   await render()
-  expect(wrapper.get('.admin-page-title').text()).toBe(title)
+  expect(wrapper.get('.admin-header h1').text()).toBe(title)
   expect(wrapper.findAll('h1')).toHaveLength(1)
 })
 

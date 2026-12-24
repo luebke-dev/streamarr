@@ -12,12 +12,7 @@
           @click="toggleLeftDrawer"
         />
 
-        <q-toolbar-title class="row items-center no-wrap">
-          <router-link to="/" class="admin-brand" :aria-label="$t('adminMenu.home')">
-            <img src="/icons/streamarr.svg" width="32" height="32" alt="" />
-          </router-link>
-          <h1 class="admin-page-title">{{ pageTitle }}</h1>
-        </q-toolbar-title>
+        <PageToolbarTitle :title="pageTitle" :home-label="$t('adminMenu.home')" />
 
         <q-btn
           flat
@@ -128,6 +123,7 @@ import CouchModeButton from 'components/CouchModeButton.vue'
 import { useI18n } from 'vue-i18n'
 import DrawerItem from 'components/DrawerItem.vue'
 import AccountButton from 'components/AccountButton.vue'
+import PageToolbarTitle from 'components/PageToolbarTitle.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import { useSettingsStore } from 'src/stores/settings'
@@ -250,7 +246,7 @@ const pageLabels = new Map(
 )
 const pageTitle = computed(() => {
   const path = normalizedPath(route.path)
-  const key = route.meta?.adminTitle ?? pageLabels.get(path)
+  const key = route.meta?.pageTitle ?? pageLabels.get(path)
   if (key) return titleFor(key)
   return t(path.startsWith('/admin/libraries/') ? 'adminMenu.libraries' : 'adminDashboard.admin')
 })

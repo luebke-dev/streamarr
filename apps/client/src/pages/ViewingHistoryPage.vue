@@ -1,8 +1,21 @@
 <template>
   <q-page class="history-page">
     <div class="history">
-      <header class="heading">
-        <h1>{{ t('viewingHistory.title') }}</h1>
+      <div class="history-tools">
+        <nav class="tabs" :aria-label="t('viewingHistory.col.progress')">
+          <button
+            v-for="tab in tabs"
+            :key="tab.key"
+            type="button"
+            :aria-pressed="status === tab.key"
+            @click="status = tab.key"
+          >
+            {{ t('viewingHistory.' + tab.label) }}
+          </button>
+          <span v-if="items.length || (!loading && !error)" class="count">{{
+            t('viewingHistory.entries', total)
+          }}</span>
+        </nav>
         <q-btn
           flat
           no-caps
@@ -31,22 +44,7 @@
             </q-list>
           </q-menu>
         </q-btn>
-      </header>
-
-      <nav class="tabs" :aria-label="t('viewingHistory.col.progress')">
-        <button
-          v-for="tab in tabs"
-          :key="tab.key"
-          type="button"
-          :aria-pressed="status === tab.key"
-          @click="status = tab.key"
-        >
-          {{ t('viewingHistory.' + tab.label) }}
-        </button>
-        <span v-if="items.length || (!loading && !error)" class="count">{{
-          t('viewingHistory.entries', total)
-        }}</span>
-      </nav>
+      </div>
 
       <section v-if="loading && !items.length" aria-busy="true" class="loading">
         <q-skeleton dark width="90px" height="21px" />
@@ -376,7 +374,7 @@ onBeforeUnmount(() => request?.abort())
   max-width: 1020px;
   margin: 0 auto;
 }
-.heading,
+.history-tools,
 .tabs,
 .day li,
 .meta,
@@ -385,21 +383,16 @@ onBeforeUnmount(() => request?.abort())
   display: flex;
   align-items: center;
 }
-.heading {
-  justify-content: space-between;
-  gap: 12px;
+.history-tools {
+  gap: 8px 20px;
+  flex-wrap: wrap-reverse;
+  border-bottom: 1px solid var(--line);
 }
-h1,
 h2 {
   line-height: 1.2;
   font-weight: 700;
   margin: 0;
   letter-spacing: -0.02em;
-}
-h1 {
-  font-size: clamp(23px, 3vw, 32px);
-}
-h2 {
   font-size: 19px;
 }
 .media-filter {
@@ -408,8 +401,7 @@ h2 {
   min-height: 44px;
 }
 .tabs {
-  border-bottom: 1px solid var(--line);
-  margin-top: 16px;
+  flex: 1 0 auto;
   gap: clamp(16px, 3vw, 30px);
 }
 button {
@@ -663,9 +655,6 @@ ul {
   }
 }
 @media (max-width: 359px) {
-  .heading {
-    flex-wrap: wrap;
-  }
   .artwork {
     width: 54px;
   }

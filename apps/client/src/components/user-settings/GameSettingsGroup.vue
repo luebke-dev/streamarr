@@ -1,7 +1,7 @@
 <template>
   <section class="game-options">
     <div class="group-heading">
-      <h3>{{ title }}</h3>
+      <h2>{{ title }}</h2>
       <slot name="actions" />
     </div>
     <q-list class="options-list">
@@ -27,7 +27,7 @@ defineProps({ title: { type: String, required: true } })
   min-height: 32px;
   margin-bottom: 8px;
 }
-h3 {
+h2 {
   margin: 0;
   letter-spacing: 0;
   font-size: 16px;

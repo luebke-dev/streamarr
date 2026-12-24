@@ -2,7 +2,6 @@
   <q-page class="account-page">
     <div class="account-layout" :class="{ 'has-selection': selected }">
       <aside class="account-menu">
-        <h1>{{ t('settings.title') }}</h1>
         <div class="identity">
           <UserAvatar :user="account" size="48px" />
           <div class="identity-copy">
@@ -44,11 +43,7 @@
         >
           <q-icon name="mdi-chevron-left" size="22px" />{{ t('settings.title') }}
         </router-link>
-        <SettingsHeading
-          v-if="active !== 'devices'"
-          :title="t('settings.' + active)"
-          :description="sectionHints[active] ? t(sectionHints[active]) : undefined"
-        />
+        <SettingsHeading v-if="sectionHints[active]" :description="t(sectionHints[active])" />
         <q-linear-progress v-if="fetchingProfile && needsAccount" indeterminate />
         <q-banner
           v-else-if="profileError && needsAccount"
@@ -70,7 +65,7 @@
           <template v-if="active === 'profile'">
             <q-card flat bordered>
               <q-card-section>
-                <h3 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h3>
+                <h2 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h2>
                 <q-form @submit="updateProfile" class="profile-form">
                   <AvatarField
                     v-model="photoChange"
@@ -154,7 +149,7 @@
             </q-card>
             <q-card flat bordered class="q-mt-md">
               <q-card-section>
-                <h3 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h3>
+                <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h2>
                 <dl class="facts">
                   <div>
                     <dt>{{ t('settings.accountStatus') }}</dt>
@@ -509,6 +504,7 @@ import FormBanner from 'src/components/FormBanner.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
 import DesktopUpdatesSection from 'src/components/user-settings/DesktopUpdatesSection.vue'
 import DevicesSection from 'src/components/user-settings/DevicesSection.vue'
+import { usePageTitle } from 'src/composables/usePageTitle'
 import SettingsHeading from 'src/components/user-settings/SettingsHeading.vue'
 import DesktopReportDialog from 'src/components/DesktopReportDialog.vue'
 import PlaybackSection from 'src/components/user-settings/PlaybackSection.vue'
@@ -608,6 +604,7 @@ const selected = computed(() =>
   ),
 )
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
+usePageTitle(() => (selected.value ? 'settings.' + active.value : null))
 const sectionHints = {
   home: 'settings.homeHint',
   gaming: 'settings.gamingDescription',
@@ -891,13 +888,6 @@ async function saveDesktopServerUrl() {
   overscroll-behavior: contain;
   padding: 2px 6px 6px 2px;
   min-width: 0;
-  h1 {
-    margin: 0 0 22px;
-    font-size: 28px;
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: -0.6px;
-  }
 }
 .identity {
   display: flex;
@@ -1114,9 +1104,6 @@ async function saveDesktopServerUrl() {
     max-height: none;
     overflow: visible;
     padding: 0;
-  }
-  .account-menu h1 {
-    font-size: 24px;
   }
   .has-selection .account-menu,
   .account-layout:not(.has-selection) .account-content {

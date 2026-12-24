@@ -73,82 +73,83 @@ const routes = [
       {
         path: '',
         component: () => import('pages/MediaListPage.vue'),
-        meta: { requiresAuth: true, isHome: true },
+        meta: { requiresAuth: true, isHome: true, pageTitle: 'home', contentHeading: true },
       },
       {
         path: '/favorites',
         component: () => import('pages/FavoritesPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'favorites.title' },
       },
       {
         path: '/history',
         component: () => import('pages/ViewingHistoryPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'viewingHistory.title' },
       },
       {
         path: '/membership',
         component: () => import('pages/MembershipPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'membership.title' },
       },
       {
         path: '/friends',
         component: () => import('pages/FriendsPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'friends.title' },
       },
       {
         path: '/invite-a-friend',
         component: () => import('pages/InviteFriendsPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'invite.title' },
       },
       {
         path: '/play/:id',
         name: 'play',
         component: () => import('pages/PlayPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'settings.playback' },
       },
 
       {
         path: '/acquisition',
         component: () => import('pages/AcquisitionPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'mediaReview' },
       },
       // Central media detail page — /media/:guid
       {
         path: '/media/:guid',
         name: 'media-detail',
         component: () => import('pages/MediaDetailPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'moviePage.details', contentHeading: true },
       },
       // Library browse pages — /movies, /shows, /games, /music, /books
       {
         path: '/:mediaType(movies|shows|games|music|books)',
         component: () => import('pages/MediaListPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, contentHeading: true },
       },
       {
         path: '/lists/:guid',
         component: () => import('pages/ListPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'listPage.list', contentHeading: true },
       },
       {
         path: '/playlists/:guid',
         component: () => import('pages/ListPage.vue'),
+        meta: { requiresAuth: true, pageTitle: 'listPage.playlist', contentHeading: true },
       },
       {
         path: '/settings',
         component: () => import('pages/UserSettingsPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'settings.title' },
       },
       {
         path: '/search',
         component: () => import('pages/SearchResultsPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'mobileNav.search', contentHeading: true },
       },
       {
         path: '/person/:guid',
         name: 'person',
         component: () => import('pages/PersonPage.vue'),
-        meta: { requiresAuth: true },
+        meta: { requiresAuth: true, pageTitle: 'searchResultsPage.people', contentHeading: true },
       },
     ],
   },
@@ -205,7 +206,7 @@ const routes = [
       },
       {
         path: 'tasks/scan/:runId([a-zA-Z0-9_-]+)',
-        meta: { adminTitle: 'setupGuide.scanTitle' },
+        meta: { pageTitle: 'setupGuide.scanTitle' },
         component: () => import('src/pages/admin/SetupScan.vue'),
         props: true,
       },
@@ -219,17 +220,17 @@ const routes = [
       },
       {
         path: 'users/create',
-        meta: { adminTitle: 'adminUsers.addUser' },
+        meta: { pageTitle: 'adminUsers.addUser' },
         component: () => import('src/pages/admin/CreateUserPage.vue'),
       },
       {
         path: 'users/:guid',
-        meta: { adminTitle: 'adminUserPage.title' },
+        meta: { pageTitle: 'adminUserPage.title' },
         component: () => import('src/pages/admin/UserPage.vue'),
       },
       {
         path: 'users/:guid/edit',
-        meta: { adminTitle: 'editUser.title' },
+        meta: { pageTitle: 'editUser.title' },
         component: () => import('src/pages/admin/EditUserPage.vue'),
       },
       {
@@ -238,12 +239,12 @@ const routes = [
       },
       {
         path: 'groups/create',
-        meta: { adminTitle: 'adminGroups.createGroup' },
+        meta: { pageTitle: 'adminGroups.createGroup' },
         component: () => import('src/pages/admin/EditGroupPage.vue'),
       },
       {
         path: 'groups/:id/edit',
-        meta: { adminTitle: 'adminGroups.editGroup' },
+        meta: { pageTitle: 'adminGroups.editGroup' },
         component: () => import('src/pages/admin/EditGroupPage.vue'),
       },
       {
@@ -256,12 +257,12 @@ const routes = [
       },
       {
         path: 'banners/create',
-        meta: { adminTitle: 'adminBanners.createBanner' },
+        meta: { pageTitle: 'adminBanners.createBanner' },
         component: () => import('src/pages/admin/BannerFormPage.vue'),
       },
       {
         path: 'banners/:guid/edit',
-        meta: { adminTitle: 'adminBanners.editBanner' },
+        meta: { pageTitle: 'adminBanners.editBanner' },
         component: () => import('src/pages/admin/BannerFormPage.vue'),
       },
       {
@@ -278,12 +279,12 @@ const routes = [
       },
       {
         path: 'page-layouts/create',
-        meta: { adminTitle: 'pageLayouts.create' },
+        meta: { pageTitle: 'pageLayouts.create' },
         component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
       },
       {
         path: 'page-layouts/:guid',
-        meta: { adminTitle: 'pageLayouts.edit' },
+        meta: { pageTitle: 'pageLayouts.edit' },
         component: () => import('src/pages/admin/EditPageLayoutPage.vue'),
       },
       {
@@ -292,12 +293,12 @@ const routes = [
       },
       {
         path: 'indexers/create',
-        meta: { adminTitle: 'createIndexer.title' },
+        meta: { pageTitle: 'createIndexer.title' },
         component: () => import('src/pages/admin/IndexerFormPage.vue'),
       },
       {
         path: 'indexers/:guid/edit',
-        meta: { adminTitle: 'editIndexer.title' },
+        meta: { pageTitle: 'editIndexer.title' },
         component: () => import('src/pages/admin/IndexerFormPage.vue'),
       },
       {
@@ -318,12 +319,12 @@ const routes = [
       },
       {
         path: 'packages/create',
-        meta: { adminTitle: 'adminPackages.createPackage' },
+        meta: { pageTitle: 'adminPackages.createPackage' },
         component: () => import('src/pages/admin/EditPackagePage.vue'),
       },
       {
         path: 'packages/:guid/edit',
-        meta: { adminTitle: 'adminPackages.editPackage' },
+        meta: { pageTitle: 'adminPackages.editPackage' },
         component: () => import('src/pages/admin/EditPackagePage.vue'),
       },
       {
