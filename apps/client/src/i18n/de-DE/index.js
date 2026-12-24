@@ -4168,6 +4168,14 @@ export default {
 
   // Admin Groups Page
   adminGroups: {
+    manage: 'Gruppenzugehörigkeit',
+    manageHint: 'Aktive Gruppen dieses Servers',
+    grant: 'Hinzufügen',
+    remove: 'Entfernen',
+    grantConfirm: '„{user}“ zur Gruppe „{group}“ hinzufügen?',
+    removeConfirm: '„{user}“ aus der Gruppe „{group}“ entfernen?',
+    membershipsFailed: 'Gruppenzugehörigkeit konnte nicht geändert werden.',
+    emptyActive: 'Keine aktiven Gruppen vorhanden.',
     libraries: 'Bibliotheken',
     streams: 'Streams',
     games: 'Game-Streams',
@@ -4219,7 +4227,7 @@ export default {
 
     // Favorites
     favoritesSettings: 'Favoriten',
-    favoritesPermanent: 'Favoriten von Library-Cleanup ausnehmen',
+    favoritesPermanent: 'Favoriten beim Aufräumen behalten',
 
     // Messages
     nameRequired: 'Gruppenname ist erforderlich',
@@ -4695,6 +4703,27 @@ export default {
 
   // Edit User Page
   editUser: {
+    accountTab: 'Konto',
+    accessTab: 'Zugriff',
+    playTab: 'Wiedergabe',
+    accountInfo: 'Kontodaten',
+    chooseLibraries: 'Bibliotheken für dieses Konto festlegen',
+    noLibraries: 'Kein Zugriff auf Bibliotheken',
+    inherited: 'Vorgabe übernehmen',
+    quotas: 'Limits pro Zeitraum',
+    quotasSet: 'Festgelegte Limits · {count}',
+    resetConfirm:
+      'Bibliotheken und Limits wieder übernehmen und die Launcher-Freigabe entfernen? Fernzugriff und Zeitpläne bleiben erhalten.',
+    sources: {
+      global: 'Server',
+      group: 'Gruppe',
+      user_override: 'Benutzer',
+      superuser: 'Administrator',
+    },
+    librarySource: 'Bibliotheken festgelegt durch',
+    partialSave: 'Kontodaten gespeichert. Das Passwort konnte nicht geändert werden.',
+    createError: 'Das Konto konnte nicht erstellt werden.',
+    accessLoadError: 'Die wirksamen Berechtigungen konnten nicht geladen werden.',
     title: 'Benutzer bearbeiten',
     firstName: 'Vorname *',
     firstNameRequired: 'Vorname ist erforderlich',
@@ -4703,13 +4732,12 @@ export default {
     email: 'E-Mail *',
     emailRequired: 'E-Mail ist erforderlich',
     emailInvalid: 'E-Mail muss gültig sein',
-    password: 'Passwort (leer lassen um aktuelles zu behalten)',
-    passwordHint: 'Leer lassen um das aktuelle Passwort zu behalten',
+    password: 'Passwort',
+    passwordHint: 'Leer lassen, um das aktuelle Passwort zu behalten.',
     active: 'Aktiv',
-    superuser: 'Superuser',
+    superuser: 'Administrator',
     save: 'Benutzer speichern',
     loadError: 'Benutzerdaten konnten nicht geladen werden',
-    saveSuccess: 'Benutzer erfolgreich aktualisiert',
     saveError: 'Benutzer konnte nicht aktualisiert werden',
     languageSettings: 'Spracheinstellungen',
     uiLanguage: 'Oberflächensprache',
@@ -4721,21 +4749,16 @@ export default {
     playbackPreferences: 'Wiedergabe-Einstellungen',
     playbackPreferencesHint: 'Konfiguriere wie dieser Benutzer mit Intros und Abspann umgeht.',
     savePlaybackPreferences: 'Wiedergabe-Einstellungen speichern',
-    playbackPreferencesSaved: 'Wiedergabe-Einstellungen erfolgreich gespeichert',
-    playbackPreferencesSaveError: 'Fehler beim Speichern der Wiedergabe-Einstellungen',
     permissionOverrides: 'Individuelle Berechtigungen',
-    retryPermissions: 'Berechtigungen erneut laden',
     permissionOverridesHint:
       'Leere Felder übernehmen die Einstellungen der Gruppe oder des Servers. Der Launcher-Zugriff erfordert eine eigene Freigabe.',
-    inheritHint: 'Leer lassen, um die Vorgabe zu übernehmen',
     savePermissions: 'Berechtigungen speichern',
     resetPermissions: 'Berechtigungen zurücksetzen',
     permissionsSaved: 'Berechtigungen gespeichert',
     permissionsSaveError: 'Berechtigungen konnten nicht gespeichert werden',
     effectivePermissions: 'Effektive Berechtigungen',
     effectivePermissionsHint:
-      'Die tatsaechlichen Berechtigungen dieses Benutzers nach Zusammenfuehrung von Global, Gruppe und Benutzer-Einstellungen.',
-    source: 'Quelle',
+      'Diese Einstellungen gelten nach Anwendung der Server- und Gruppenvorgaben.',
     groups: 'Gruppen',
   },
 

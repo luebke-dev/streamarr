@@ -1,56 +1,79 @@
 <template>
-  <q-card flat bordered>
-    <q-card-section>
-      <div class="row items-center q-gutter-md">
-        <UserAvatar :user="user" size="80px" />
-        <div class="col">
-          <div class="text-h5">{{ user.first_name }} {{ user.last_name }}</div>
-          <div class="text-subtitle1 text-grey">{{ user.email }}</div>
-          <div class="q-mt-sm">
-            <q-badge
-              :color="user.is_active ? 'positive' : 'negative'"
-              :label="user.is_active ? t('adminUserPage.active') : t('adminUserPage.inactive')"
-              class="q-mr-sm"
-            />
-            <q-badge
-              v-if="user.is_superuser"
-              color="warning"
-              text-color="dark"
-              :label="t('adminUserPage.admin')"
-            />
-            <q-badge
-              v-if="user.oidc_provider"
-              color="info"
-              :label="`OIDC: ${user.oidc_provider}`"
-              class="q-ml-sm"
-            />
-          </div>
-        </div>
-        <div>
-          <q-btn
-            color="primary"
-            icon="mdi-pencil"
-            :label="t('adminUserPage.editUser')"
-            @click="$emit('edit', user.guid)"
-          />
-        </div>
+  <div class="admin-card account-head">
+    <UserAvatar :user="user" size="48px" />
+    <div class="identity">
+      <strong>{{ name }}</strong>
+      <span v-if="name !== user.email">{{ user.email }}</span>
+      <div class="access-state">
+        <span :class="{ online: user.is_active }">{{
+          t(user.is_active ? 'adminUserPage.active' : 'adminUserPage.inactive')
+        }}</span>
+        <span v-if="user.is_superuser">{{ t('adminUserPage.admin') }}</span>
+        <span v-if="user.oidc_provider">OIDC · {{ user.oidc_provider }}</span>
       </div>
-    </q-card-section>
-  </q-card>
+    </div>
+    <q-btn
+      v-if="editable"
+      round
+      flat
+      icon="mdi-pencil-outline"
+      :aria-label="t('adminUserPage.editUser')"
+      @click="$emit('edit', user.guid)"
+    >
+      <q-tooltip>{{ t('adminUserPage.editUser') }}</q-tooltip>
+    </q-btn>
+  </div>
 </template>
-
 <script setup>
-import UserAvatar from 'src/components/UserAvatar.vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import UserAvatar from 'src/components/UserAvatar.vue'
+import { getDisplayName } from 'src/utils/userDisplay'
 
-defineProps({
-  user: {
-    type: Object,
-    required: true,
-  },
+const props = defineProps({
+  user: { type: Object, required: true },
+  editable: { type: Boolean, default: true },
 })
-
 defineEmits(['edit'])
-
 const { t } = useI18n()
+const name = computed(() => getDisplayName(props.user))
 </script>
+<style scoped lang="scss">
+.account-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: clamp(14px, 3cqi, 21px);
+}
+.identity {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  color: #b8c0cb;
+  font-size: 13px;
+  line-height: 1.35;
+  strong {
+    font-weight: 580;
+    color: #f5f5f5;
+    font-size: 17px;
+  }
+}
+.access-state {
+  margin-top: 3px;
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  span {
+    border-radius: 6px;
+    background: #ffffff0c;
+    padding: 3px 7px;
+  }
+  .online {
+    color: #7ee8b2;
+    background: #1b9f5026;
+  }
+}
+</style>

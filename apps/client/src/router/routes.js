@@ -221,7 +221,7 @@ const routes = [
       {
         path: 'users/create',
         meta: { pageTitle: 'adminUsers.addUser' },
-        component: () => import('src/pages/admin/CreateUserPage.vue'),
+        component: () => import('src/pages/admin/EditUserPage.vue'),
       },
       {
         path: 'users/:guid',

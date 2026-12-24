@@ -107,7 +107,7 @@ import {
   createPackage,
   updatePackage,
 } from 'src/services/systemAdminService'
-import { getGroups } from 'src/services/accessAdminService'
+import { getActiveGroups } from 'src/services/accessAdminService'
 
 const route = useRoute()
 const router = useRouter()
@@ -143,7 +143,7 @@ async function loadInitial() {
   loading.value = true
   try {
     const [grpRes, cfgRes] = await Promise.all([
-      getGroups(),
+      getActiveGroups(),
       getStripeConfig().catch(() => ({ publishable_key: null })),
     ])
     groups.value = grpRes || []

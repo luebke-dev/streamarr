@@ -1,127 +1,114 @@
 <template>
-  <q-card>
-    <q-card-section>
-      <q-form @submit="$emit('submit')" class="q-gutter-md">
+  <q-form class="access-stack" @submit="$emit('submit')">
+    <AdminPanel icon="mdi-account-outline" :title="t('editUser.accountInfo')">
+      <div class="access-body access-stack" :inert="loading">
         <q-input
-          v-model="model.first_name"
+          v-model.trim="model.first_name"
           :label="t('editUser.firstName')"
-          :rules="[(val) => !!val || t('editUser.firstNameRequired')]"
+          :rules="[(value) => !!value || t('editUser.firstNameRequired')]"
+          name="first_name"
+          autocomplete="off"
+          hide-bottom-space
+          dense
           outlined
         />
-
         <q-input
-          v-model="model.last_name"
+          v-model.trim="model.last_name"
           :label="t('editUser.lastName')"
-          :rules="[(val) => !!val || t('editUser.lastNameRequired')]"
+          :rules="[(value) => !!value || t('editUser.lastNameRequired')]"
+          name="last_name"
+          autocomplete="off"
+          hide-bottom-space
+          dense
           outlined
         />
-
         <q-input
-          v-model="model.email"
+          v-model.trim="model.email"
           :label="t('editUser.email')"
           type="email"
           :rules="[
-            (val) => !!val || t('editUser.emailRequired'),
-            (val) => /.+@.+\..+/.test(val) || t('editUser.emailInvalid'),
+            (value) => !!value || t('editUser.emailRequired'),
+            (value) => /.+@.+\..+/.test(value) || t('editUser.emailInvalid'),
           ]"
+          name="email"
+          autocomplete="off"
+          hide-bottom-space
+          dense
           outlined
         />
-
-        <q-input
+        <PasswordField
           v-model="model.password"
           :label="t('editUser.password')"
-          type="password"
-          outlined
-          :hint="t('editUser.passwordHint')"
+          dense
+          :hint="t(create ? 'adminCreateUser.passwordHint' : 'editUser.passwordHint')"
+          autocomplete="new-password"
         />
-
-        <q-toggle v-model="model.is_active" :label="t('editUser.active')" />
-        <q-toggle v-model="model.is_superuser" :label="t('editUser.superuser')" />
-
-        <q-separator class="q-my-md" />
-        <div class="text-subtitle1 q-mb-sm">
-          <q-icon name="mdi-translate" class="q-mr-sm" />
-          {{ t('editUser.languageSettings') }}
+        <div class="toggles">
+          <q-toggle v-model="model.is_active" :label="t('editUser.active')" />
+          <q-toggle v-model="model.is_superuser" :label="t('editUser.superuser')" />
         </div>
-
+      </div>
+    </AdminPanel>
+    <AdminPanel v-if="!create" icon="mdi-translate" :title="t('editUser.languageSettings')">
+      <div class="access-body access-stack" :inert="loading">
         <q-select
           v-model="model.ui_language"
           :options="UI_LANGUAGES"
           :label="t('editUser.uiLanguage')"
           outlined
+          dense
           emit-value
           map-options
-          option-value="value"
-          option-label="label"
-        >
-          <template v-slot:option="scope">
-            <q-item v-bind="scope.itemProps">
-              <q-item-section avatar>
-                <span class="text-h6">{{ scope.opt.flag }}</span>
-              </q-item-section>
-              <q-item-section>{{ scope.opt.label }}</q-item-section>
-            </q-item>
-          </template>
-          <template v-slot:selected-item="scope">
-            <span v-if="scope.opt">{{ scope.opt.flag }} {{ scope.opt.label }}</span>
-          </template>
-        </q-select>
-
+        />
         <LanguagePrioritySelector
           v-model="model.audio_languages"
           :options="MEDIA_LANGUAGES"
           :label="t('editUser.audioLanguages')"
           :hint="t('editUser.audioLanguagesHint')"
-          :dense="false"
+          dense
         />
-
         <q-select
           v-model="model.subtitle_language"
           :options="SUBTITLE_LANGUAGES"
           :label="t('editUser.subtitleLanguage')"
           outlined
+          dense
           emit-value
           map-options
-          option-value="value"
-          option-label="label"
           clearable
           :hint="t('editUser.subtitleHint')"
-        >
-          <template v-slot:option="scope">
-            <q-item v-bind="scope.itemProps">
-              <q-item-section avatar>
-                <span class="text-h6">{{ scope.opt.flag }}</span>
-              </q-item-section>
-              <q-item-section>{{ scope.opt.label }}</q-item-section>
-            </q-item>
-          </template>
-          <template v-slot:selected-item="scope">
-            <span v-if="scope.opt">{{ scope.opt.flag }} {{ scope.opt.label }}</span>
-          </template>
-        </q-select>
-
-        <div class="row q-gutter-sm">
-          <q-btn type="submit" color="primary" :label="t('editUser.save')" :loading="loading" />
-          <q-btn color="grey-7" :label="t('common.cancel')" @click="$emit('cancel')" />
-        </div>
-      </q-form>
-    </q-card-section>
-  </q-card>
+        />
+      </div>
+    </AdminPanel>
+    <div class="access-actions">
+      <q-btn no-caps flat :label="t('common.cancel')" :disable="loading" @click="$emit('cancel')" />
+      <q-btn
+        type="submit"
+        icon="mdi-check"
+        no-caps
+        unelevated
+        color="primary"
+        :label="t(create ? 'adminCreateUser.createUser' : 'editUser.save')"
+        :loading="loading"
+      />
+    </div>
+  </q-form>
 </template>
-
 <script setup>
 import { useI18n } from 'vue-i18n'
+import AdminPanel from './AdminPanel.vue'
+import PasswordField from 'src/components/PasswordField.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
 import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/utils/mediaLanguages'
-
-defineProps({
-  loading: { type: Boolean, default: false },
-})
-
+defineProps({ loading: Boolean, create: Boolean })
 defineEmits(['submit', 'cancel'])
-
 const model = defineModel({ type: Object, required: true })
-
 const { t } = useI18n()
-
 </script>
+<style scoped>
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+</style>

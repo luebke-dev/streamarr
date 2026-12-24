@@ -1,72 +1,108 @@
 <template>
-  <q-card class="q-mt-md">
-    <q-card-section>
-      <div class="text-h6">
-        <q-icon name="mdi-shield-check" class="q-mr-sm" />
-        {{ t('editUser.effectivePermissions') }}
+  <AdminPanel icon="mdi-shield-check-outline" :title="t('editUser.effectivePermissions')">
+    <div class="access-body">
+      <q-banner v-if="error" class="text-warning" role="alert">{{
+        t('editUser.accessLoadError')
+      }}</q-banner>
+      <q-skeleton v-else-if="!effective" height="96px" />
+      <div v-else :aria-busy="loading">
+        <p class="access-note">{{ t('editUser.effectivePermissionsHint') }}</p>
+        <dl>
+          <div class="wide">
+            <dt>{{ t('adminGroups.allowedLibraries') }}</dt>
+            <dd>{{ libraries || t('editUser.noLibraries') }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('editUser.librarySource') }}</dt>
+            <dd>{{ t('editUser.sources.' + effective.source) }}</dd>
+          </div>
+          <div v-if="effective.group_names?.length">
+            <dt>{{ t('editUser.groups') }}</dt>
+            <dd>{{ effective.group_names.join(', ') }}</dd>
+          </div>
+          <div v-for="[key, label] in STREAM_LIMITS" :key="key">
+            <dt>{{ t('adminGroups.' + label) }}</dt>
+            <dd>{{ effective[key] }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('launchers.title') }}</dt>
+            <dd>
+              {{ t(effective.game_launchers_enabled ? 'common.enabled' : 'common.disabled') }}
+            </dd>
+          </div>
+          <div v-for="quality in qualities" :key="quality.key">
+            <dt>{{ quality.label }}</dt>
+            <dd>
+              {{ quality.options.find((o) => o.value === effective[quality.key])?.label ?? '–' }}
+            </dd>
+          </div>
+        </dl>
       </div>
-      <div class="text-caption text-grey">
-        {{ t('editUser.effectivePermissionsHint') }}
-      </div>
-    </q-card-section>
-
-    <q-separator />
-
-    <q-card-section v-if="effectivePerms">
-      <div class="q-gutter-sm">
-        <div>
-          <strong>{{ t('editUser.source') }}:</strong> {{ effectivePerms.source }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.allowedLibraries') }}:</strong>
-          {{ effectivePerms.allowed_libraries?.join(', ') || '-' }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.maxConcurrentStreams') }}:</strong>
-          {{ effectivePerms.max_concurrent_streams }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.maxGameStreams') }}:</strong>
-          {{ effectivePerms.max_game_streams }}
-        </div>
-        <div>
-          <strong>{{ t('launchers.title') }}</strong>
-          {{ t(effectivePerms.game_launchers_enabled ? 'common.enabled' : 'common.disabled') }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.maxVideoQuality') }}:</strong>
-          {{ effectivePerms.max_video_quality || '-' }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.maxAudioQuality') }}:</strong>
-          {{ effectivePerms.max_audio_quality || '-' }}
-        </div>
-        <div>
-          <strong>{{ t('adminGroups.maxConcurrentTranscodings') }}:</strong>
-          {{ effectivePerms.max_concurrent_transcodings }}
-        </div>
-        <div v-if="effectivePerms.group_names?.length">
-          <strong>{{ t('editUser.groups') }}:</strong>
-          {{ effectivePerms.group_names.join(', ') }}
-        </div>
-      </div>
-    </q-card-section>
-    <q-card-section v-else>
-      <q-spinner size="sm" class="q-mr-sm" />
-      {{ t('common.loading') }}
-    </q-card-section>
-  </q-card>
+    </div>
+  </AdminPanel>
 </template>
-
 <script setup>
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-
-defineProps({
-  effectivePerms: {
-    type: Object,
-    default: null,
-  },
-})
-
+import AdminPanel from './AdminPanel.vue'
+import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { useAdminRefresh } from 'src/composables/useAdminRefresh'
+import { getUserEffectivePermissions } from 'src/services/accessAdminService'
+import {
+  buildAudioQualityOptions,
+  buildLibraryOptions,
+  STREAM_LIMITS,
+  VIDEO_QUALITY_OPTIONS,
+} from 'src/utils/userEditOptions'
+const props = defineProps({ userGuid: { type: String, required: true } })
 const { t } = useI18n()
+const {
+  data: effective,
+  loading,
+  error,
+  refresh,
+} = useAsyncResource(() => getUserEffectivePermissions(props.userGuid), {
+  immediate: true,
+  watch: () => props.userGuid,
+})
+const libraries = computed(() => {
+  const options = buildLibraryOptions(t)
+  return effective.value?.allowed_libraries
+    ?.map((key) => options.find((o) => o.value === key)?.label ?? key)
+    .join(', ')
+})
+const qualities = computed(() => [
+  {
+    key: 'max_video_quality',
+    label: t('adminGroups.maxVideoQuality'),
+    options: VIDEO_QUALITY_OPTIONS,
+  },
+  {
+    key: 'max_audio_quality',
+    label: t('adminGroups.maxAudioQuality'),
+    options: buildAudioQualityOptions(t),
+  },
+])
+useAdminRefresh(refresh, 60000, { enabled: () => !loading.value })
+defineExpose({ refresh })
 </script>
+<style scoped>
+dl {
+  margin: 16px 0 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.wide {
+  grid-column: 1 / -1;
+}
+dt {
+  font-size: 12px;
+  color: #aab1bb;
+}
+dd {
+  font-weight: 550;
+  margin: 4px 0 0;
+  line-height: 1.35;
+}
+</style>

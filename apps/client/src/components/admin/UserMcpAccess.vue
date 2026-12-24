@@ -1,5 +1,5 @@
 <template>
-  <q-card class="q-mt-md">
+  <q-card flat class="admin-card">
     <q-expansion-item
       icon="mdi-connection"
       :label="t('mcp.title')"
@@ -100,7 +100,7 @@
   </q-card>
 </template>
 <script setup>
-import { ref } from 'vue'
+import { ref, onDeactivated } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { getMcpAccess, createMcpKey, revokeMcpKey } from 'src/services/accessAdminService'
@@ -122,6 +122,9 @@ function permissionSummary(item) {
 }
 
 const secret = ref('')
+onDeactivated(() => {
+  secret.value = ''
+})
 
 async function attempt(action) {
   if (busy.value) return

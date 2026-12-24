@@ -244,3 +244,72 @@
     }
   }
 }
+
+.admin-shell .admin-config.admin-access {
+  max-width: 930px;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  .access-tabs {
+    background: #101010;
+    border: 1px solid #ffffff12;
+    border-radius: 12px;
+    color: #bbb;
+    .q-tab {
+      min-height: 44px;
+      padding: 0 6px;
+      flex: 1 1 0;
+      min-width: fit-content;
+    }
+    .q-tab__label {
+      font-size: clamp(12px, 3.55cqi, 14px);
+    }
+    .q-tab--active {
+      background: #ffffff08;
+    }
+  }
+  .access-stack,
+  .settings-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .access-body {
+    min-width: 0;
+    padding: 2px var(--pad) var(--pad);
+    overflow-wrap: anywhere;
+  }
+  .access-note {
+    margin: 0;
+    color: #b6bbc3;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .access-actions,
+  .settings-form .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .q-toggle {
+    justify-self: start;
+  }
+  .q-btn:not(.q-btn--round),
+  .q-field__control {
+    border-radius: 9px;
+  }
+  .q-field__bottom {
+    padding-inline: 3px;
+  }
+  .q-btn:not(.q-btn--round) {
+    max-width: 100%;
+    min-height: 40px;
+  }
+  @container admin-config (max-width: 490px) {
+    .access-actions {
+      flex-direction: column-reverse;
+      .q-btn {
+        width: 100%;
+      }
+    }
+  }
+}

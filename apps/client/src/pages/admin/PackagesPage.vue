@@ -311,7 +311,7 @@ import {
   syncPluginRepository,
   deletePackage as deletePackageApi,
 } from 'src/services/systemAdminService'
-import { getGroups } from 'src/services/accessAdminService'
+import { getActiveGroups } from 'src/services/accessAdminService'
 
 const { t } = useI18n()
 const $q = useQuasar()
@@ -458,7 +458,7 @@ async function loadPackages() {
     // active_only=false so admin can see deactivated ones too
     const [pkgRes, grpRes, cfgRes] = await Promise.all([
       getPackages({ active_only: false }),
-      getGroups(),
+      getActiveGroups(),
       getStripeConfig().catch(() => ({ publishable_key: null })),
     ])
     packages.value = pkgRes || []

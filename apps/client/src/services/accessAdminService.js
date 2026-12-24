@@ -68,6 +68,29 @@ export async function getGroups(params, signal) {
   return response.data
 }
 
+// Selectors need the complete list of active groups, whereas the admin
+// directory explicitly requests individual pages and includes inactive ones.
+export async function getActiveGroups() {
+  const groups = []
+  const limit = 100
+  while (true) {
+    const page = await getGroups({ limit, skip: groups.length })
+    groups.push(...page)
+    if (page.length < limit) return groups
+  }
+}
+
+export async function getUserGroupIds(guid) {
+  const { data } = await api.get('/api/groups/user/' + guid)
+  return data.group_ids
+}
+
+export async function setGroupMembership(userId, groupId, member) {
+  const data = { user_id: userId, group_id: groupId }
+  if (member) await api.post('/api/groups/assign', data)
+  else await api.delete('/api/groups/assign', { data })
+}
+
 export async function getGroup(guid) {
   const response = await api.get(`/api/groups/${guid}`)
   return response.data

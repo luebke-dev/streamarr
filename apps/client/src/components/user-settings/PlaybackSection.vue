@@ -3,26 +3,7 @@
     <q-card flat bordered>
       <q-card-section>
         <div class="q-gutter-md">
-          <div v-for="field in skipFields" :key="field.key">
-            <div class="text-subtitle2 q-mb-sm">
-              <q-icon :name="field.icon" class="q-mr-xs" />
-              {{ $t(field.labelKey) }}
-            </div>
-            <q-select
-              :model-value="field.key === 'credits' ? creditsMode(prefs) : prefs.skip_intro_mode"
-              :display-value="creditsMode(prefs) == null ? $t('settings.skipMixed') : undefined"
-              :disable="updating"
-              :options="skipModeOptions"
-              option-value="value"
-              option-label="label"
-              emit-value
-              map-options
-              outlined
-              dense
-              :loading="updating"
-              @update:model-value="save(field.key, $event)"
-            />
-          </div>
+          <PlaybackSkipFields :prefs="prefs" :busy="updating" @change="save" />
         </div>
         <section v-if="isAndroidApp() && owner && permitted" class="q-mt-lg">
           <q-toggle
@@ -62,10 +43,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
-import { creditsMode, withCreditsMode } from 'src/composables/skipPreferences'
+import PlaybackSkipFields from 'src/components/PlaybackSkipFields.vue'
 import { logger } from 'src/utils/logger'
 
 import { checkDownloads, offlineScope } from 'src/services/offlineLibrary'
@@ -100,17 +81,6 @@ const prefs = ref({
   skip_credits_mode: 'button',
 })
 
-const skipModeOptions = computed(() => [
-  { value: 'button', label: t('settings.skipModeButton') },
-  { value: 'auto', label: t('settings.skipModeAuto') },
-  { value: 'disabled', label: t('settings.skipModeDisabled') },
-])
-
-const skipFields = [
-  { key: 'skip_intro_mode', icon: 'mdi-skip-next', labelKey: 'settings.skipIntro' },
-  { key: 'credits', icon: 'mdi-movie-open', labelKey: 'settings.skipCredits' },
-]
-
 async function load() {
   try {
     const response = await authStore.fetchPlaybackPreferences()
@@ -127,13 +97,9 @@ async function load() {
   }
 }
 
-async function save(key, mode) {
+async function save(updated) {
   updating.value = true
   try {
-    const updated =
-      key === 'credits'
-        ? withCreditsMode(prefs.value, mode)
-        : { ...prefs.value, skip_intro_mode: mode }
     prefs.value = await authStore.updatePlaybackPreferences(updated)
   } catch (error) {
     logger.error('Failed to update playback preferences:', error)
