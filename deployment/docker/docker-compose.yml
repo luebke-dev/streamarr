@@ -1,6 +1,6 @@
 # Streamarr single-host deployment. Docker Compose >= 2.24.
 # Run in a dedicated directory. Keep data/secrets with your database backup.
-x-backend-image: &backend-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3b0c43e1898edeab847186959d577e4f7475cf897ab3efe4632295f4334a95c4}
+x-backend-image: &backend-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5cc15e39d86134d0cde172839082867de751b99109117d5e39ea6b8abf8b663f}
 x-ready: &ready
   condition: service_completed_successfully
 x-check: &check
@@ -20,7 +20,7 @@ x-app: &app
     APP_URL: ${APP_URL:-http://localhost:${FRONTEND_PORT:-3000}}
     STREAMARR_MEDIA_PROXY: nginx
     STREAMARR_COMPOSE: "true"
-    STREAMARR_RETRO_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-retro:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:52ea7755b12f4e880e15fc5ac65187f6d4507008b31842bf8726d5ff78ea8375}
+    STREAMARR_RETRO_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-retro:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5ca8746be1d3c2c1df2b7a8cdf86a35286aa856241c514eb7e38fc9fde2140fc}
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
     STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
     LIGHTRAYS_URL: http://lightrays:8009
@@ -208,7 +208,7 @@ services:
     healthcheck: *queue-check
 
   frontend:
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-frontend:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3bd15d56154b0a159cff81f3bab99bf373aa0a3fae6ac2c75d020035367da4a7}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-frontend:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:dee71743fd2b263144202f4816381ab42a0469fca291744704c1301a7ba0ee6b}
     restart: unless-stopped
     depends_on:
       backend:
@@ -252,7 +252,7 @@ services:
       - |
         export LIGHTRAYS_JWT_SECRET="$$(cat /keys/LIGHTRAYS_JWT_SECRET)"
         exec /entrypoint.sh
-    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:e7f0bb42c9f376441b2c88568bbef2ce5a2e21c49f6441ade778037473293b33}
+    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
@@ -317,7 +317,7 @@ services:
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec torrent-downloader']
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-torrent:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:5cdf0e586dc4b38e10060ec98b485a9c06dc5c667d4eb2c5315c4fc3735b193f}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-torrent:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5922d57806641126bd8d6f14eb01f6b358030ec1d5e35541ce6d158d9fc57821}
     restart: unless-stopped
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/torrent
@@ -336,7 +336,7 @@ services:
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec usenet-downloader']
-    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:dcf4d94a5e871c3853e0ebac3bc767628866b6180678c7a197f713315af5b5a3}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:067fa7cab17906d2b69294087bea56e77055f187c43de96b33b5d180fc1ea7a0}
     restart: unless-stopped
     # Keep downloaded files accessible to both the importer and Lightrays.
     user: "${MEDIA_UID:-1001}:${MEDIA_GID:-1001}"

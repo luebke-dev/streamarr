@@ -6,7 +6,7 @@ services:
     depends_on:
       lightrays-runtime:
         condition: service_healthy
-    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:e7f0bb42c9f376441b2c88568bbef2ce5a2e21c49f6441ade778037473293b33}
+    image: &runner-image ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]

@@ -180,7 +180,7 @@ backend:
     enabled: true
     image:
       repository: streamarr-backend
-      tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3b0c43e1898edeab847186959d577e4f7475cf897ab3efe4632295f4334a95c4"
+      tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5cc15e39d86134d0cde172839082867de751b99109117d5e39ea6b8abf8b663f"
     replicas: 1
     extraEnv: []
     nodeSelector: {}
@@ -195,7 +195,7 @@ worker:
   enabled: true
   image:
     repository: streamarr-backend
-    tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3b0c43e1898edeab847186959d577e4f7475cf897ab3efe4632295f4334a95c4"
+    tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5cc15e39d86134d0cde172839082867de751b99109117d5e39ea6b8abf8b663f"
   replicas: 2
   nodeSelector: {}
   tolerations: []
@@ -206,7 +206,7 @@ scheduler:
   enabled: true
   image:
     repository: streamarr-backend
-    tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3b0c43e1898edeab847186959d577e4f7475cf897ab3efe4632295f4334a95c4"
+    tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5cc15e39d86134d0cde172839082867de751b99109117d5e39ea6b8abf8b663f"
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -219,7 +219,7 @@ frontend:
   enabled: true
   image:
     repository: streamarr-frontend
-    tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:3bd15d56154b0a159cff81f3bab99bf373aa0a3fae6ac2c75d020035367da4a7"
+    tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:dee71743fd2b263144202f4816381ab42a0469fca291744704c1301a7ba0ee6b"
   replicas: 2
   service:
     port: 3000
@@ -233,11 +233,11 @@ lightrays:
   gaming: false
   retroImage:
     repository: streamarr-retro
-    tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:52ea7755b12f4e880e15fc5ac65187f6d4507008b31842bf8726d5ff78ea8375"
+    tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5ca8746be1d3c2c1df2b7a8cdf86a35286aa856241c514eb7e38fc9fde2140fc"
   extraEnv: []
   image:
     repository: streamarr-lightrays
-    tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:e7f0bb42c9f376441b2c88568bbef2ce5a2e21c49f6441ade778037473293b33"
+    tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:d4bb49159840a5dc68d6fd74c14eb64dee7f5e59147f70e0be17dc4f6fbcc4b0"
   replicas: 1
   service:
     apiPort: 8080
@@ -296,7 +296,7 @@ downloaders:
     enabled: true
     image:
       repository: streamarr-torrent
-      tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:5cdf0e586dc4b38e10060ec98b485a9c06dc5c667d4eb2c5315c4fc3735b193f"
+      tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:5922d57806641126bd8d6f14eb01f6b358030ec1d5e35541ce6d158d9fc57821"
     service:
       port: 3000
       dhtPort: 6881
@@ -313,7 +313,7 @@ downloaders:
     enabled: false
     image:
       repository: streamarr-usenet
-      tag: "sha-ed10c6e8799fc06c0f27bace687a69642c3d0202@sha256:dcf4d94a5e871c3853e0ebac3bc767628866b6180678c7a197f713315af5b5a3"
+      tag: "sha-9f89f216057942be2df1266f2e27188c3178bd68@sha256:067fa7cab17906d2b69294087bea56e77055f187c43de96b33b5d180fc1ea7a0"
     service:
       port: 3000
     existingSecret: ""  # required when enabled=true
