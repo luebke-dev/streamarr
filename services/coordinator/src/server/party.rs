@@ -199,6 +199,16 @@ impl Seats {
         v.pad
     }
 
+    pub(super) fn local_display(&self, now: Instant) -> bool {
+        self.room.is_none()
+            || self
+                .display
+                .and_then(|member| self.viewers.get(&member))
+                .is_some_and(|viewer| {
+                    viewer.peer.is_some() && viewer.expires > now && viewer.pad == Some(0)
+                })
+    }
+
     pub fn active(&self, id: u64, now: Instant) -> bool {
         self.viewers
             .values()
@@ -259,6 +269,7 @@ fn change(
         } else {
             peers.seats.open(room, count)?;
         }
+        peers.phones.clear();
         peers.shared = true;
         stream.set_party(true);
         return Ok(json!({"controllers": count}));
@@ -313,6 +324,7 @@ fn change(
         }
         Action::Release { member } => peers.seats.remove(|id, _| id == member),
         Action::Close => {
+            peers.phones.clear();
             peers.seats.room = None;
             peers.seats.display = None;
             stream.set_party(false);
@@ -342,11 +354,14 @@ mod tests {
         seats.lend(room, display, 1).unwrap();
         assert!(seats.open(room, 2).is_err());
         assert!(seats.watch(Uuid::new_v4(), now).is_err());
+        assert!(!seats.local_display(now));
         let (ticket, pad) = seats.watch(display, now).unwrap();
         assert_eq!(pad, Some(0));
         assert_eq!(seats.attach(ticket, 1, now), Some((Some(0), None)));
         assert_eq!(seats.attach(ticket, 2, now), None);
         assert_eq!(seats.renew(display, now), Some(0));
+        assert!(seats.local_display(now));
+        assert!(!seats.local_display(now + LEASE));
         assert!(!seats.active(1, now + LEASE));
         seats.leave(1);
         assert!(seats.watch(Uuid::new_v4(), now).is_err());

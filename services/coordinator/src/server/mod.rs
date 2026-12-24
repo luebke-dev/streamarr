@@ -6,6 +6,7 @@ mod gpu;
 mod launch;
 pub(crate) mod metrics;
 mod party;
+mod phone;
 mod preview;
 mod resources;
 mod sessions;
@@ -111,6 +112,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                 )
                 .route("/api/keyboard-mouse/:session_id", post(gesture::keyboard))
                 .route("/api/party/:session_id", post(party::handle))
+                .route("/api/controller/:session_id", post(phone::control))
                 .route("/api/snapshot/:session_id", get(preview::handle_snapshot))
                 .route("/api/relay/:session_id", post(sessions::handle_relay))
         } else {
@@ -130,6 +132,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
             "/api/coordinator-ws/:session_id",
             get(signaling::handle_ws_upgrade),
         )
+        .route("/api/coordinator-ws/:session_id/pad", get(phone::upgrade))
         .route(
             "/api/coordinator-ws/:session_id/preview",
             get(preview::handle_preview),
@@ -146,6 +149,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
             "/api/coordinator-ws/:session_id",
             get(signaling::handle_ws_upgrade),
         )
+        .route("/api/coordinator-ws/:session_id/pad", get(phone::upgrade))
         .route(
             "/api/coordinator-ws/:session_id/preview",
             get(preview::handle_preview),

@@ -14,6 +14,8 @@ struct Device {
     // When present the peer owns only this gamepad. The number never comes
     // from an input packet, whether delivered by SCTP or WebSocket.
     guest_pad: Option<usize>,
+    // A phone has no player transport or membership in the online party.
+    phone: bool,
     pending: bool,
     axis_sequence: [[u64; 4]; 16],
     held: HashMap<Control, Value>,
@@ -141,6 +143,17 @@ impl Inputs {
         self.lent_to.is_some()
     }
 
+    pub fn enter_phone(&mut self, id: u64, player: usize) {
+        self.devices.insert(
+            id,
+            Device {
+                guest_pad: Some(player),
+                phone: true,
+                ..Default::default()
+            },
+        );
+    }
+
     pub fn enter_guest(&mut self, id: u64, player: usize, mut send: impl FnMut(&Value)) {
         if player == 0 {
             // Drop old holds before handing P1 to another peer, including
@@ -175,7 +188,7 @@ impl Inputs {
         };
         let mut mapped;
         let v = if let Some(player) = device.guest_pad {
-            if !self.in_party
+            if (!self.in_party && !device.phone)
                 || player > 3
                 || !v["type"].as_str().is_some_and(input::is_gamepad_message)
                 || (v["type"] == "gamepadbutton" && v["index"].as_u64().is_none_or(|i| i > 15))
@@ -297,6 +310,35 @@ impl Inputs {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn phone_shares_only_the_granted_pad_and_releases_its_own_holds() {
+        let mut routes = Inputs::default();
+        routes.enter(1, false);
+        routes.enter_phone(2, 1);
+        let mut seen = Vec::new();
+        for bad in [
+            json!({"type":"key","code":"Enter","pressed":true}),
+            json!({"type":"mousebutton","button":1,"pressed":true}),
+            json!({"type":"gamepadbutton","index":16,"pressed":true}),
+            json!({"type":"gamepadaxis","stick":0,"axis":1,"value":10}),
+            json!({"type":"text","text":"test"}),
+        ] {
+            routes.route(2, &bad, |_| panic!("unexpected phone event"));
+        }
+        let button = json!({"type":"gamepadbutton","index":0,"pressed":true,"player":3});
+        let stick = json!({"type":"gamepadaxis","stick":1,"axis":0,"value":0.5});
+        routes.route(1, &button, |e| seen.push(e.clone()));
+        routes.route(2, &button, |e| seen.push(e.clone()));
+        routes.route(2, &stick, |e| seen.push(e.clone()));
+        routes.leave(2, |e| seen.push(e.clone()));
+        assert_eq!(seen.len(), 5);
+        assert_eq!(seen[0]["player"], 3);
+        assert!(seen[1..].iter().all(|e| e["player"] == 1));
+        assert!(seen[3..].iter().any(|e| e["pressed"] == false));
+        assert!(seen[3..].iter().any(|e| e["value"] == 0));
+        routes.route(2, &button, |_| panic!("revoked phone"));
+    }
 
     #[test]
     fn local_sticks_are_ordered_per_player() {

@@ -184,6 +184,14 @@ struct InputBudget {
     input_last_refill: Instant,
 }
 impl InputBudget {
+    fn new(input_rate: f64) -> Self {
+        Self {
+            input_tokens: input_rate,
+            input_rate,
+            input_last_refill: Instant::now(),
+        }
+    }
+
     fn allow(&mut self) -> bool {
         let now = Instant::now();
         let elapsed = now.duration_since(self.input_last_refill).as_secs_f64();
@@ -318,11 +326,7 @@ impl StreamSession {
             .unwrap_or(2000.0);
 
         Ok(Self {
-            input_budget: Arc::new(Mutex::new(InputBudget {
-                input_tokens: input_rate,
-                input_rate,
-                input_last_refill: Instant::now(),
-            })),
+            input_budget: Arc::new(Mutex::new(InputBudget::new(input_rate))),
             input_activity: Arc::new(AtomicI64::new(unix_secs_now())),
             fps_limit: Arc::new(AtomicU64::new(fps as u64)),
             timing: Default::default(),
@@ -747,10 +751,22 @@ impl StreamSession {
     }
 
     fn receiver(&self) -> impl Fn(&str) + Send + Sync + 'static {
+        self.input_receiver(self.input_id, self.input_budget.clone())
+    }
+
+    /// Input only. No WebRTC peer, frame capture, sound, keyboard or clipboard.
+    pub fn phone_input(&self, id: u64, player: usize) -> impl Fn(&str) + Send + Sync + 'static {
+        self.routes.lock().enter_phone(id, player);
+        self.input_receiver(id, Arc::new(Mutex::new(InputBudget::new(480.0))))
+    }
+
+    fn input_receiver(
+        &self,
+        id: u64,
+        budget: Arc<Mutex<InputBudget>>,
+    ) -> impl Fn(&str) + Send + Sync + 'static {
         let routes = self.routes.clone();
         let root = self.inputs.as_ref().unwrap_or(&self.inner).clone();
-        let id = self.input_id;
-        let budget = self.input_budget.clone();
         let activity = self.input_activity.clone();
         move |text| {
             if text.len() > 2048 {

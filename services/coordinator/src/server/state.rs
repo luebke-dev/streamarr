@@ -118,6 +118,7 @@ type CachedPreview = (Instant, u32, Option<Vec<u8>>);
 pub struct Session {
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
+    pub couch: bool,
     /// XKB layout used at launch, even if the user's settings have changed.
     pub keyboard_layout: String,
     pub twitch: Mutex<Option<crate::stream::broadcast::Broadcast>>,
@@ -149,6 +150,7 @@ pub struct Peers {
     generation: u64,
     pub shared: bool,
     pub(super) seats: super::party::Seats,
+    pub(super) phones: super::phone::Phones,
     guests: HashSet<u64>,
     closed: bool,
     clients: HashMap<u64, tokio::sync::watch::Sender<bool>>,
@@ -158,6 +160,14 @@ pub struct Peers {
 }
 
 impl Peers {
+    // Input peers share the ID space with viewers, but never occupy a
+    // display slot, advance a parking deadline or keep a game alive.
+    pub(super) fn next_input_id(&mut self) -> u64 {
+        debug_assert!(!self.is_parked());
+        self.generation += 1;
+        self.generation
+    }
+
     pub(super) fn is_closed(&self) -> bool {
         self.closed
     }
@@ -168,6 +178,11 @@ impl Peers {
 
     pub(super) fn owner_count(&self) -> usize {
         self.clients.len() - self.guests.len()
+    }
+
+    // Personal device slots exclude party guests. Parking requires everyone to leave.
+    pub(super) fn is_parked(&self) -> bool {
+        self.clients.is_empty()
     }
 
     pub(super) fn revoke_guest(&self, stream: &StreamSession, id: u64) {
@@ -266,11 +281,14 @@ impl Peers {
             self.seats.leave(id);
         }
         self.instances.retain(|_, current| *current != id);
-        (self.len() == 0 && !self.closed).then_some(self.generation)
+        if self.is_parked() {
+            self.phones.clear();
+        }
+        (self.is_parked() && !self.closed).then_some(self.generation)
     }
 
     pub fn unattended(&self, generation: u64) -> bool {
-        self.generation == generation && self.len() == 0 && !self.closed
+        self.generation == generation && self.is_parked() && !self.closed
     }
 
     pub fn expire(&mut self, generation: u64) -> bool {
@@ -281,8 +299,19 @@ impl Peers {
         true
     }
 
+    // Check the state under the same lock as session admission. A rejoin must
+    // invalidate an administrator's confirmation to stop a parked game.
+    pub(super) fn close_if_unchanged(&mut self, expected_parked: Option<bool>) -> bool {
+        if expected_parked.is_some_and(|expected| self.is_parked() != expected) {
+            return false;
+        }
+        self.close();
+        true
+    }
+
     pub fn close(&mut self) {
         self.closed = true;
+        self.phones.clear();
         self.retiring.clear();
         for tx in self.clients.values() {
             let _ = tx.send(true);
@@ -380,6 +409,27 @@ mod tests {
         assert!(!*other.borrow() && !*current.borrow());
         assert_eq!(peers.leave(old), None);
         assert_eq!(peers.len(), 2);
+    }
+
+    #[test]
+    fn guest_keeps_a_game_live_without_using_an_owner_slot() {
+        let mut peers = Peers::default();
+        let (owner, _) = peers.enter(false).unwrap();
+        let (guest, _) = peers.enter(true).unwrap();
+        peers.guests.insert(guest);
+        assert!(peers.leave(owner).is_none());
+        assert_eq!(peers.owner_count(), 0);
+        assert!(!peers.is_parked());
+        assert!(!peers.close_if_unchanged(Some(true)));
+        let grace = peers.leave(guest).unwrap();
+        assert!(peers.is_parked());
+        assert!(!peers.close_if_unchanged(Some(false)));
+        let (pc, _) = peers.enter(true).unwrap();
+        assert!(!peers.expire(grace));
+        assert!(!peers.close_if_unchanged(Some(true)));
+        peers.leave(pc);
+        assert!(peers.close_if_unchanged(Some(true)));
+        assert!(peers.enter(true).is_none());
     }
 
     #[test]

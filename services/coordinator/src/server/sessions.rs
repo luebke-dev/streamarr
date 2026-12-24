@@ -215,21 +215,25 @@ pub(super) async fn handle_sessions(
         .collect();
     let mut sessions = Vec::new();
     for (id, s) in visible {
-        let devices = {
+        let (devices, parked) = {
             let peers = s.peers.lock().await;
-            if monitor {
+            let devices = if monitor {
                 peers.len()
             } else {
                 peers.owner_count()
-            }
+            };
+            (devices, peers.is_parked())
         };
         let mut row = serde_json::json!({
             "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
-            "input_idle_seconds": s.stream.seconds_since_input(),
+            "parked": parked, "input_idle_seconds": s.stream.seconds_since_input(),
         });
         if !monitor {
             // Let the owner service recover profile reservations after a Redis restart.
             row["app_id"] = s.app_id.clone().into();
+            if s.couch && s.stream.pad_count() > 1 {
+                row["local_pads"] = s.stream.pad_count().into();
+            }
         }
         if monitor {
             row["user_id"] = s.owner_sub.clone().into();
@@ -252,6 +256,7 @@ pub(super) async fn handle_sessions(
 #[derive(Deserialize)]
 pub(super) struct StopRequest {
     session_id: String,
+    expected_parked: Option<bool>,
 }
 
 pub(super) async fn handle_stop(
@@ -286,7 +291,13 @@ pub(super) async fn handle_stop(
         if peers.shared && !principal.has_scope("coordinator:end") {
             return Json(serde_json::json!({"status":"detached"})).into_response();
         }
-        peers.close();
+        if !peers.close_if_unchanged(req.expected_parked) {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"error": "Game connection state changed"})),
+            )
+                .into_response();
+        }
     }
     state::stop_session(&state, &req.session_id).await;
     Json(serde_json::json!({"status": "stopped"})).into_response()
