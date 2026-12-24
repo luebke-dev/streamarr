@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// Mock auth store — the guard only reads initialized/isLoggedIn/isAdmin and
+// Mock auth store — the guard only reads initialized/isLoggedIn/isSuperuser and
 // calls initialize(); a plain mutable object keeps the test free of pinia.
 const mockAuthStore = vi.hoisted(() => ({
   initialized: true,
   serverUnavailable: false,
   isLoggedIn: false,
-  isAdmin: false,
+  isSuperuser: false,
   initialize: vi.fn(),
 }))
 
@@ -79,7 +79,7 @@ beforeEach(() => {
   downloads.length = 0
   mockAuthStore.serverUnavailable = false
   mockAuthStore.isLoggedIn = false
-  mockAuthStore.isAdmin = false
+  mockAuthStore.isSuperuser = false
   mockAuthStore.initialize.mockResolvedValue(undefined)
 })
 
@@ -143,7 +143,7 @@ describe('router navigation guard', () => {
 
   it('blocks authenticated non-admin users from requiresAdmin routes', async () => {
     mockAuthStore.isLoggedIn = true
-    mockAuthStore.isAdmin = false
+    mockAuthStore.isSuperuser = false
     const router = buildRouter()
 
     await router.push('/admin')
@@ -153,7 +153,7 @@ describe('router navigation guard', () => {
 
   it('lets admins through on requiresAdmin routes', async () => {
     mockAuthStore.isLoggedIn = true
-    mockAuthStore.isAdmin = true
+    mockAuthStore.isSuperuser = true
     const router = buildRouter()
 
     await router.push('/admin')

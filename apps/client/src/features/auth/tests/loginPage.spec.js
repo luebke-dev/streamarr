@@ -6,6 +6,7 @@ const auth = vi.hoisted(() => ({ initialize: vi.fn(), localLogin: vi.fn(), login
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/platform/authStorage', () => ({
   getConfiguredServerUrl: () => 'https://streamarr.invalid',
+  getServerUrl: () => 'https://streamarr.invalid',
   isNativePlatform: () => true,
   setServerUrl: vi.fn(),
 }))
