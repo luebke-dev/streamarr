@@ -875,7 +875,7 @@ export default {
     logHint:
       'Nur zur Diagnose einschalten. Die letzten 80 Zeilen können private Informationen enthalten.',
     needsDocker:
-      'Lightrays ist erreichbar. Für Spielcontainer fehlt der Docker-Zugriff. Prüfe auf dem Server die Freigabe mit gaming.yaml.',
+      'Lightrays ist erreichbar. Prüfe auf dem Server, ob gaming.yaml aktiv ist und lightrays-runtime läuft.',
     noRuntime: 'Lightrays ist erreichbar. Die Laufzeitumgebung für Spiele ist nicht verfügbar.',
     settings: 'Host-Einstellungen',
     initialValues:

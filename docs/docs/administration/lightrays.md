@@ -4,7 +4,7 @@ description: Choose what each Lightrays host can do, share media storage and ass
 
 # Lightrays hosts
 
-A standard [Compose installation](../getting-started/installation.md) includes one Lightrays host. It serves media and starts isolated jobs for analysis and transcoding on the CPU or a GPU. Compose requires access to the Docker socket even on a media-only host. Helm uses a Kubernetes service account. You can play compatible content without configuring hardware acceleration. Open **Administration → Lightrays** to see the host, available devices and active jobs.
+A standard [Compose installation](../getting-started/installation.md) includes one Lightrays host. It serves media and starts isolated jobs for analysis and transcoding on the CPU or a GPU. Compose starts two services from one image. They appear as a single host in Streamarr. Helm uses a Kubernetes service account. You can play compatible content without configuring hardware acceleration. Open **Administration → Lightrays** to see the host, available devices and active jobs.
 
 Streamarr authorizes the user and tracks playback. The web proxy retrieves each authorized media file or segment from Lightrays. Keep the Lightrays API private. Clients connect to the usual Streamarr address.
 
@@ -23,44 +23,67 @@ Under **Tasks**, enable the work this host should handle. Choose the GPU next to
 
 A task needs both permission and an available runtime. Leave at least one reachable host enabled for each task you use. The per-host limit applies to concurrent conversions. Zero uses the runner limit. User and group limits still apply.
 
+## Docker permissions
+
+The installer starts both services automatically. A private Unix socket connects them. There is no new port, key or account to set up.
+
+| Service | Access |
+| --- | --- |
+| `lightrays` | Management API, streaming, signing key, settings, read-only media and writable cache and temporary files. Gaming adds host networking, a private audio process per game and a socket directory. |
+| `lightrays-runtime` | Docker socket, read-only copies of the media, cache and temporary mounts, and the private control socket. Gaming adds read-only access to the session sockets and write access to `apps_state`. No network connection or API signing key. |
+| Game | Its home, approved game data, private session sockets and assigned devices. |
+| Media job | Its input, job output and selected encoder. No network connection. |
+
+Keep `runtime-control` private to the two services. The launch service checks the requested image, attachments and devices. It still has [control of the Docker daemon](https://docs.docker.com/engine/security/#docker-daemon-attack-surface). Keep its image and configuration under administrator control. For untrusted workloads, use a dedicated machine or VM.
+
+The default Compose files drop all Linux capabilities from the launch service and give the streaming service `DAC_OVERRIDE` for file access and `CHOWN` to assign temporary results and preview directories to the FFmpeg worker. The gaming override adds `CHOWN`, `FOWNER` and `DAC_OVERRIDE` to the launch service for profile and launcher data. With gaming enabled, the streaming service also needs `FOWNER`, `SETUID`, `SETGID` and `KILL` to manage the session directories and audio processes.
+
+For custom storage, mirror each input, cache and temporary path at the same container location in both services. Keep the runtime mounts read-only except for its control volume and the designated writable game data. For game images, custom paths and optional virtual controllers, see [runner configuration](../developer-guide/lightrays.md#docker-runtime).
+
+The installer expects the local system Docker socket. A standalone runner with a [rootless daemon](https://docs.docker.com/engine/security/rootless/) and an explicit socket mount has passed the CPU isolation test. Treat rootless operation as experimental. Check user mappings and directory ownership first. GPU gaming, virtual controllers and the full installer have only been tested with system Docker.
+
 ## Give Docker access to a GPU
 
 The guided installer [checks the drivers](../getting-started/hardware.md#check-gpu-drivers) and writes selected GPUs to `compose.override.yaml`. Keep that file in `COMPOSE_FILE` when you update. Skip the manual steps below if your cards are already shared or you use CPU playback.
 
-For a manual installation, grant device access **only to the `lightrays` service**. Save the appropriate override as `gpu.yaml` next to your Compose file.
+For a manual installation, grant the same selected GPU to `lightrays` and `lightrays-runtime`. The latter checks which devices it may assign to jobs. Keep GPUs out of the Python services. Save one of these examples as `gpu.yaml` next to your Compose file.
 
 === "AMD or Intel"
 
-    Pass a specific render node, or replace both paths with `/dev/dri` to pass all DRM devices. Check the names on the host with `ls -l /dev/dri`. A game compositor may also need the matching card node.
+    Check `ls -l /dev/dri`. Replace the render node in the example with your device. If a game compositor requires the matching `cardN` node, add just that node to the same list. Add the device's numeric group ID to `group_add` on both services if required.
 
     ```yaml
     services:
       lightrays:
-        devices:
-          - /dev/dri/renderD128:/dev/dri/renderD128
+        devices: &render
+          - /dev/dri/renderD128:/dev/dri/renderD128:rw
+      lightrays-runtime:
+        devices: *render
     ```
 
 === "NVIDIA"
 
-    Install the NVIDIA driver and [configure NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) on the host. This example uses a [GPU reservation](https://docs.docker.com/compose/how-tos/gpu-support/) and works with the documented minimum Compose version.
+    Install the driver and [configure NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) on the host. Find the UUID with `nvidia-smi -L` and replace `GPU-REPLACE-ME` in this [GPU reservation](https://docs.docker.com/compose/how-tos/gpu-support/).
 
     ```yaml
     services:
       lightrays:
         environment:
           NVIDIA_DRIVER_CAPABILITIES: compute,video,utility,graphics
-        deploy:
+        deploy: &gpu
           resources:
             reservations:
               devices:
                 - driver: nvidia
-                  count: all
+                  device_ids: ["GPU-REPLACE-ME"]
                   capabilities: [gpu]
+      lightrays-runtime:
+        environment:
+          NVIDIA_DRIVER_CAPABILITIES: utility
+        deploy: *gpu
     ```
 
-    For **gaming**, add `runtime: nvidia` at the same indentation as `environment` and pass the card's matching DRM render node. Docker can expose NVENC even when Vulkan is missing its driver manifest. Check that `docker info` lists the `nvidia` runtime.
-
-    With [Compose 2.30 or later](https://github.com/docker/compose/releases/tag/v2.30.0), you can replace the entire `deploy` block with `gpus: all` at the same indentation as `environment`. Keep `NVIDIA_DRIVER_CAPABILITIES` so the container can use the video driver. No GPU IDs are required in Streamarr.
+    For **gaming**, add `runtime: nvidia` under `lightrays` at the same indentation as `environment`. Add the matching DRM device list to both services as in the AMD example. Docker can expose NVENC even when Vulkan is missing its driver manifest. Check that `docker info` lists the `nvidia` runtime.
 
 Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
 
@@ -75,7 +98,7 @@ Lightrays detects accessible devices and checks encoding and decoding in the bac
 - **CPU only** requests software processing.
 - Pick a specific GPU to reserve another for gaming. Only compatible devices appear for each task. When a pinned card is missing, restore the Docker grant or choose another device. Other eligible hosts can still accept new work.
 
-If the list is empty, check device permissions inside Lightrays and the host driver. Recreate Lightrays after changing Docker device grants, then refresh the page. Changing a task or GPU in the UI takes effect on the next job.
+If the list is empty, check device permissions inside Lightrays and the host driver. Recreate both services after changing Docker device grants, then refresh the page. Changing a task or GPU in the UI takes effect on the next job.
 
 ## Add a second host
 

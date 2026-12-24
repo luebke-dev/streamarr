@@ -17,7 +17,9 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 
 Docker starts games on a dedicated bridge with container-to-container traffic disabled. Game sessions keep the default seccomp and AppArmor policies, a private IPC namespace and only the devices selected for the session. Use images that can start without mounting filesystems or administering the network. Test your Steam, Wine or custom launcher after an update. A driver or launcher that needs extra permissions can fail during initialization.
 
-The trusted Lightrays coordinator controls the Docker daemon. Run it on a separate host or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
+Each game with audio has a separate PulseAudio server. The game receives its own audio and Wayland sockets. Disconnecting a player leaves the game's audio available for a reconnect. Ending that game stops its audio server. No host audio device, shared sound server or TCP audio port is needed.
+
+The [Docker launch service](lightrays.md#docker-permissions) controls the daemon. A game shares the host kernel and GPU drivers. Use a separate machine or VM for workloads you do not trust. Keep management ports private and apply host firewall rules for outbound access. A separate Docker bridge alone cannot block access to every service reachable from the host.
 
 On Kubernetes the chart adds a policy for the session namespace. It allows input from the runner on UDP 55400, cluster DNS and public IPv4 destinations. Use a network plugin that enforces policies. Review your DNS pod labels and address ranges if they differ from the chart defaults.
 

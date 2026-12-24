@@ -9,7 +9,8 @@ video, audio and input over WebRTC using GStreamer.
 
 The [Streamarr Compose stack](../../docs/docs/getting-started/installation.md)
 includes one host. Use **Administration → Lightrays** to choose its tasks
-and GPUs. Compose gives this trusted service control of the Docker daemon.
+and GPUs. In Compose, only the networkless
+[launch service](../../docs/docs/administration/lightrays.md#docker-permissions) controls Docker.
 Helm grants a namespaced role for media Jobs. Keep the management API
 private and give each host its own signing key.
 

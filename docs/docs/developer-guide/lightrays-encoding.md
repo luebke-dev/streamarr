@@ -86,6 +86,8 @@ To check an isolated GPU runner, use the test binary built with `cargo test --lo
 
 ```sh
 export XDG_RUNTIME_DIR="$(mktemp -d /tmp/lightrays-qa.XXXXXX)"
+# Allow the dedicated PulseAudio user to traverse this empty test directory.
+chmod 0711 "$XDG_RUNTIME_DIR"
 export LIGHTRAYS_RENDER_NODE=/dev/dri/renderD128
 TEST_VULKAN=1 TEST_CODEC=hevc TEST_WIDTH=2560 TEST_HEIGHT=1440 TEST_FPS=120 \
   ./check-runner --exact pipeline::hardware::synthetic_session --ignored --nocapture
@@ -98,7 +100,7 @@ For each run, create a fresh runtime directory and check the reported encoder na
 | Configured baseline | `TEST_VULKAN=0` |
 | Repeated launches | `TEST_CYCLES=3` |
 | Two simultaneous games on the same GPU, one using each path | `TEST_OVERLAP=1` |
-| Local H.264/AAC broadcast | `TEST_BROADCAST=1` |
+| Local H.264/AAC broadcast from a private PulseAudio monitor | `TEST_BROADCAST=1` |
 | A Vulkan display with AV1 beyond the single-tile width, on a host with NVENC AV1 | `TEST_VULKAN=1 TEST_CODEC=av1 TEST_WIDTH=5120 TEST_HEIGHT=1440 TEST_EXPECT_TRANSFER=1` |
 | Recovery if a registered Vulkan driver is missing | `TEST_VULKAN=1 TEST_FALLBACK=1 VK_DRIVER_FILES=/tmp/no-such-driver.json GST_REGISTRY_UPDATE=no` |
 

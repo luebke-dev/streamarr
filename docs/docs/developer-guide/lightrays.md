@@ -37,8 +37,9 @@ Client   <──WebRTC──>  lightrays (Rust)
                           ├── axum HTTP/WS server
                           ├── GStreamer WebRTC pipeline
                           ├── Smithay Wayland compositor
-                          └── Docker or Kubernetes runtime
-                                └── Game containers or pods
+                          ├── Private PulseAudio server per game
+                          └── Unix socket → lightrays-runtime → Docker
+                              or Kubernetes client → session pods
 ```
 
 Streamarr authenticates the user and selects a host. That host starts the game in Docker or Kubernetes.
@@ -70,6 +71,27 @@ docker compose -f compose.yaml -f prod.yaml up -d --build
 
 The standalone service provides an API. Check `GET /health` and `GET /ready` on its configured API port, then use a Streamarr client to play. A source bind mount alone does not recompile the server.
 
+## Docker runtime
+
+The two services share a binary and version. The default process serves HTTP and WebRTC. The `runtime` subcommand accepts typed requests over `/run/streamarr-runtime/control.sock`. The `runtime-check` subcommand checks the socket and Docker connection. See [Docker permissions](../administration/lightrays.md#docker-permissions) for mounts and capabilities. The Kubernetes backend uses its own client and service account.
+
+- `src/runtime/control` handles the private protocol, game policy and lifecycle. The launch service resolves host directories from its own mounts. It checks container ownership and uses immutable Docker IDs for operations. It can resize a game, but callers cannot supply arbitrary Docker commands.
+- `src/media/executor` builds the FFmpeg arguments again from a typed recipe. Closing the job connection cancels the worker. Media inputs are checked against the launch service's mounts.
+- A game has its own PulseAudio process and socket directory. Game observers reconnect after a brief launch service restart. Stopping a game releases its audio and input devices. Save backups remain with the coordinator.
+- For custom game images, allow the registry in `LIGHTRAYS_ALLOWED_REGISTRIES` on both services. Grant extra repositories as a comma-separated list in `LIGHTRAYS_ALLOWED_GAME_REPOSITORIES` on `lightrays-runtime`. Use exact paths such as `registry.example.org/studio/client` without tags. The default image repository, Games on Whales images and Streamarr game, launcher and RetroArch images are built in. Registry constraints still apply.
+- For custom data, set `LIGHTRAYS_ALLOWED_MOUNT_PREFIXES` on both services. Mirror the approved host path on the launch service under `/library` for read-only access or `/game-mounts/<name>` for a dedicated operator grant. Write access requires a writable mirror under `/game-mounts`. Keep private homes, keys and runtime files outside the allowed paths.
+- Optional virtual pads require `LIGHTRAYS_VIRTUAL_PAD=1` and `/dev/uinput:/dev/uinput:rw` on `lightrays`. This permits creation of virtual host input devices. Use a dedicated machine. Each guest receives only its own validated input nodes. Leave physical input devices and the host udev database unmounted.
+
+### Test isolation
+
+On a disposable Linux host with Docker Compose, Python 3 and FFmpeg, run the following from the repository root with a locally built runner image. The test starts two temporary guests, checks audio isolation, reconnects signaling, verifies HLS playback and stops the guests independently. The first run may pull the FFmpeg image.
+
+```bash
+python3 tests/installation/test-runtime-isolation.py streamarr-lightrays-standalone:local
+```
+
+To test a free NVIDIA GPU, append `--render /dev/dri/renderD128` with the actual node. Add `--pad` to test virtual gamepads on a dedicated host. For a rootless CPU test, specify the user daemon's Unix socket in `DOCKER_HOST` and load the images there first. The guests use a test process, with no store login or real game files.
+
 ## Configuration
 
 Open **Administration → Lightrays → Network and server limits** in Streamarr to manage the default game image, compositor, WebRTC servers, session limits and timers while Lightrays is running. See [relay setup and upgrades](../getting-started/installation.md#your-own-turn-server). The admin API returns a flag indicating whether a TURN password exists. WebRTC clients receive credentials to use the relay.
@@ -93,10 +115,12 @@ The table lists standalone defaults. Compose and Helm may override them. After t
 | `LIGHTRAYS_TURN_PASSWORD` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_CORS_ORIGINS` | `*` | Comma-separated allowed CORS origins |
 | `LIGHTRAYS_RUNTIME` | `docker` | Runtime backend, `docker` or `kubernetes` |
-| `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for the trusted coordinator |
+| `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket inside `lightrays-runtime` only |
 | `LIGHTRAYS_MEDIA_ENABLED` | unset | Set to `1` with a signing key and a container runtime for media work |
 | `LIGHTRAYS_GAME_CONTAINERS` | `1` | Set to `0` to disable game launches independently of media jobs |
-| `LIGHTRAYS_RETRO_NETWORK` | unset | Development only. Dedicated internal bridge for RetroArch UDP when the runner uses bridged networking |
+| `LIGHTRAYS_RETRO_NETWORK` | unset | Development only. Set on the launch service to select the internal bridge for RetroArch UDP. |
+| `LIGHTRAYS_INSTANCE` | unset | Set the same instance name on both services if several runners share one Docker daemon. |
+| `LIGHTRAYS_SESSION_CPUS`, `LIGHTRAYS_SESSION_MEMORY_MB`, `LIGHTRAYS_SESSION_PIDS_LIMIT` | unset | Host limits for each game. In Docker mode set these on `lightrays-runtime`. |
 | `LIGHTRAYS_K8S_NODE_NAME` | unset | Kubernetes node used for session sockets and input devices |
 | `LIGHTRAYS_K8S_POD_NAME` | pod hostname | Runner Pod used to discover shared mounts and assign a Job owner |
 | `LIGHTRAYS_STATE_DIR` | `/etc/lightrays` | Persistent state directory |
@@ -114,6 +138,8 @@ The table lists standalone defaults. Compose and Helm may override them. After t
 | `RUST_LOG` | `info` | Log level |
 
 ## Docker launcher profiles
+
+Mount the same trusted manifest read-only in both services. It can grant direct access to private host paths. Keep it outside game-writable directories.
 
 `LIGHTRAYS_LOCAL_APPS` points to an optional, operator-managed read-only
 JSON object keyed by the part of the application ID after the owner prefix.

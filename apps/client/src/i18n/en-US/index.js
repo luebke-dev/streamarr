@@ -865,7 +865,7 @@ export default {
     includeLogs: 'Include recent container logs when a game exits',
     logHint: 'Enable only for troubleshooting. The last 80 lines can contain private information.',
     needsDocker:
-      'Lightrays is reachable. Game containers need Docker access. Check gaming.yaml on the server.',
+      'Lightrays is reachable. Check that gaming.yaml is active and lightrays-runtime is running on the server.',
     noRuntime: 'Lightrays is reachable. The game runtime is unavailable.',
     settings: 'Host settings',
     initialValues:

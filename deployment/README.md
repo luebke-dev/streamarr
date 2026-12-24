@@ -3,7 +3,7 @@
 Follow the [installation guide](../docs/docs/getting-started/installation.md) for a single Linux host.
 
 - [Production Compose](docker/docker-compose.yml) runs standalone. Copy it to an empty directory as `compose.yaml` and run `docker compose up -d --wait --wait-timeout 300`.
-- [Optional configuration](docker/.env.example) covers storage, versions and web ports. Compose mounts the Docker socket only into Lightrays. It grants control of the host. Each media job runs in its own unprivileged container. [Games](docker/gaming.yaml) require an additional override.
+- [Optional configuration](docker/.env.example) covers storage, versions and web ports. Compose mounts the Docker socket only into [`lightrays-runtime`](../docs/docs/administration/lightrays.md#docker-permissions). Treat this service as a host administrator. Each media job runs in its own unprivileged container. [Games](docker/gaming.yaml) require an additional override.
 - [streamarr.sh](streamarr.sh) handles both guided installation and [management](../docs/docs/administration/updates.md). Run `bash deployment/streamarr.sh --dry-run` from the repository root for a preview. Build the downloadable file with `bash deployment/streamarr.sh --bundle > streamarr.sh`. The bundle includes the same Compose files and the [Bash modules](installer/).
 - [Deployment overview](../docs/docs/deployment/overview.md) covers Compose and Kubernetes. The repository root `compose.yaml` includes the production file. Use [compose.dev.yaml](../compose.dev.yaml) for source builds.
 

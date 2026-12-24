@@ -9,6 +9,10 @@ the matching Compose file, installation tools and signed clients.
 
 ### Upgrade notes
 
+- Update [Compose and runner overrides](docs/docs/administration/updates.md#upgrading-the-docker-runner)
+  together. The streaming API no longer mounts the Docker socket. A networkless
+  service in the same image starts games and media jobs. Each game now has
+  a private audio server.
 - The `launchers001` migration adds launcher profiles and a Games library
   section. Existing custom profiles keep their commands and storage. Review
   [launcher access](docs/docs/administration/game-streaming.md#show-launchers-on-games)

@@ -22,7 +22,7 @@ Choose your storage, GPUs and web access. Review the plan before confirming. Ope
 ## Before you confirm
 
 - To preview the prompts, download the file and run `bash streamarr.sh --dry-run` without sudo. You can [review the source](https://github.com/luebke-dev/streamarr/tree/main/deployment) first. The script embeds the preview's digest-pinned Compose files.
-- If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only Lightrays gets the Docker socket. This gives it control of the host.
+- If Docker is missing, the script can install it on supported Debian, Ubuntu and Fedora or RHEL systems with systemd. Otherwise prepare a local Docker Engine and Compose 2.24 or newer. Only the networkless [launch service](../administration/lightrays.md#docker-permissions) gets the Docker socket.
 - Choose empty folders for the installation and private state. Defaults are `/opt/streamarr` for the program and `/var/lib/streamarr` for settings and data. Most settings live in PostgreSQL. [Storage advice](hardware.md#storage) covers database, cache, game saves, downloads and backups.
 - Pick a media root or one folder per library. Existing folders default to read-only. The server sees `/library/movies`, `/library/shows`, `/library/music`, `/library/books` and `/library/games` regardless of the host paths. Make sure UID 1001 can read the files, including on mounted shares. For imports, grant write access as well. On SELinux systems, make sure your existing media and certificate mounts are readable by the containers. The installer leaves their labels alone.
 - CPU playback is the default. After you confirm, the installer [tests each selected GPU](hardware.md#check-gpu-drivers) in an isolated Lightrays container. A dry run only inspects the host. Enable [game containers](#game-containers) only on a trusted host.
@@ -119,7 +119,7 @@ Manual Compose defaults are listed below. The guided tool writes your selections
 Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
 
 !!! warning "Trusted runner required"
-    Compose gives Lightrays the Docker socket for isolated media workers. Access to this socket grants control of the Docker host. Keep Lightrays private and trust only reviewed images. The API, Python workers and individual media or game containers never receive the socket.
+    Compose starts `lightrays` and `lightrays-runtime` from the same image. Only `lightrays-runtime` controls the Docker daemon. Treat it as a host administrator. Keep the Lightrays API private and use reviewed images.
 
 - **Playback**. One [Lightrays host](../administration/lightrays.md) handles file delivery, media analysis and FFmpeg. It works on the CPU by default. Give Docker access to the GPUs you want to use. Check the detected codecs and choose a GPU for each task in **Administration → Lightrays**.
 - **Games**. Open **Administration → Lightrays** to set a server name, session limits, STUN and TURN. Follow [Game containers](#game-containers) before launching containerized games.
@@ -134,7 +134,7 @@ PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILE
 
 If you enabled gaming in the guided tool, the override is already active. The following steps cover manual installations.
 
-The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking and passes the directories needed for game sessions. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
+The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking for `lightrays` and shares the session directories with `lightrays-runtime`. The latter stays offline. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
 
 1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
 2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.

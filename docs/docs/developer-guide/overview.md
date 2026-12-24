@@ -49,7 +49,7 @@ and import checks in `apps/server/tests/architecture/`. Run Alembic from
 
 ## Running the full stack
 
-`compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Its Lightrays service has Docker socket access. The Python API and worker send media tasks to Lightrays over the internal network. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
+`compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Only the networkless `lightrays-runtime` service has Docker socket access. The Python API and worker send media tasks to Lightrays over the internal network. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
 
 Run the following once at the repository root in a fresh shell. It creates private development credentials and paths in a new `.env`. It stops if the file already exists. Environment variables exported in your shell take precedence over this file, so keep deployment credentials out of the shell.
 
