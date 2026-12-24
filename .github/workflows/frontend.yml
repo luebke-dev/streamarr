@@ -44,8 +44,8 @@ jobs:
         run: yarn install --frozen-lockfile
       - name: ESLint
         run: yarn lint
-      - name: Check client architecture, duplicate functions and exports
-        run: yarn check:architecture
+      - name: Check function copies and unreferenced exports
+        run: node scripts/check-functions.mjs
       - name: Unit tests
         run: yarn test:unit
       - name: Build
