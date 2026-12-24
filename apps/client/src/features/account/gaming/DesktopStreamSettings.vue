@@ -209,58 +209,32 @@ import {
   shortcutMap,
   assignShortcut,
 } from 'src/features/gaming/controllers/gameShortcuts'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
+import { useGameDevicePreferences } from './useGameDevicePreferences'
 import { useI18n } from 'vue-i18n'
 import {
-  defaults,
-  gameProfile,
   gameResolutionOptions,
-  gameProfilePatch,
   pacingModes,
   displaySize,
   h264Size,
-  readPreferences,
   streamSize,
   videoRate,
-  writePreferences,
 } from 'src/features/gaming/sessions/gamePreferences'
 const { locale, t } = useI18n()
 const label = (de, en) => (locale.value.startsWith('de') ? de : en)
-const preferences = ref(readPreferences())
-const network = ref('default')
-const settings = computed(() =>
-  network.value === 'default'
-    ? preferences.value
-    : { ...preferences.value, ...gameProfile(preferences.value, network.value) },
-)
-function update(key, value) {
-  if (network.value !== 'default' && ['fps', 'bitrate', 'adaptive'].includes(key)) {
-    Object.assign(
-      preferences.value,
-      gameProfilePatch(preferences.value, network.value, {
-        ...gameProfile(preferences.value, network.value),
-        [key]: value,
-      }),
-    )
-  } else preferences.value[key] = value
+const { network, settings, update, reset: resetFields, error } = useGameDevicePreferences('default')
+function reset() {
+  resetFields([
+    ...fields.value.map(([key]) => key),
+    ...Object.values(toggles)
+      .flat()
+      .map(([key]) => key),
+    'controllers',
+    'bitrate',
+    'networkProfiles',
+    'shortcuts',
+  ])
 }
-const error = ref(false)
-const reset = () => {
-  preferences.value = { ...defaults }
-}
-watch(
-  preferences,
-  (value) => {
-    try {
-      const { mouseSpeed, deadzone, touchProfiles, gameQuality } = readPreferences()
-      writePreferences({ ...value, mouseSpeed, deadzone, touchProfiles, gameQuality })
-      error.value = false
-    } catch {
-      error.value = true
-    }
-  },
-  { deep: true },
-)
 const size = computed(() => streamSize(settings.value, displaySize()))
 const h264 = computed(() => h264Size(size.value))
 const rate = computed(() => videoRate(settings.value, size.value) / 1000)

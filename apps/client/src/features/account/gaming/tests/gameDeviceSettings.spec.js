@@ -120,3 +120,87 @@ it('keeps automatic bitrate and layout edits when changing vibration in the brow
   expect(readPreferences()).toMatchObject({ rumble: false, bitrate: 0, touchScale: 75 })
   view.unmount()
 })
+
+it('merges desktop profile changes with newer touch, audio and network settings', async () => {
+  android.mockReturnValue(false)
+  desktop.mockReturnValue(true)
+  const view = mount(DesktopStreamSettings)
+  await flushPromises()
+  const network = view.findComponent(QBtnToggle)
+  network.vm.$emit('update:modelValue', 'wifi')
+  await nextTick()
+  const wifi = { fps: 90, bitrate: 17, adaptive: false }
+  const cellular = { fps: 30, bitrate: 6, adaptive: true }
+  writePreferences({
+    ...readPreferences(),
+    touchScale: 68,
+    pipVideoVolume: 42,
+    networkProfiles: { wifi, cellular },
+  })
+  const field = view
+    .findAllComponents(QSelect)
+    .find((field) => field.props('options').some((option) => option.label === '120 FPS'))
+  field.vm.$emit('update:modelValue', 120)
+  await nextTick()
+  expect(readPreferences()).toMatchObject({
+    fps: 60,
+    touchScale: 68,
+    pipVideoVolume: 42,
+    networkProfiles: { wifi: { ...wifi, fps: 120 }, cellular },
+  })
+  view.unmount()
+})
+
+it('limits a desktop reset to its own controls and leaves other device and game layouts intact', async () => {
+  android.mockReturnValue(false)
+  desktop.mockReturnValue(true)
+  const other = {
+    touchScale: 81,
+    gameVolume: 38,
+    deadzone: 0.23,
+    mouseSpeed: 1.5,
+    gameQuality: { separate: { fps: 30 } },
+    touchLayout: { a: { x: 25 } },
+    custom: 'retained',
+  }
+  writePreferences({
+    ...other,
+    fps: 120,
+    fullscreen: false,
+    shortcuts: { mute: 'KeyW' },
+    networkProfiles: { wifi: { fps: 40 } },
+  })
+  const view = mount(DesktopStreamSettings)
+  await flushPromises()
+  await view
+    .findAll('button')
+    .find((button) => button.text() === 'common.reset')
+    .trigger('click')
+  expect(readPreferences()).toMatchObject({ ...other, fps: 60, fullscreen: true })
+  expect(readPreferences().shortcuts || {}).toEqual({})
+  expect(readPreferences().networkProfiles || {}).toEqual({})
+  view.unmount()
+})
+
+it('reports storage errors on Android and keeps showing only saved values', async () => {
+  const view = mountDevice()
+  await flushPromises()
+  const fps = view.findAllComponents(QSlider)[0]
+  const before = fps.props('modelValue')
+  const store = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+    throw new Error('Storage unavailable')
+  })
+  try {
+    fps.vm.$emit('update:modelValue', 45)
+    await nextTick()
+    expect(view.get('[role="alert"]').text()).toContain('settings.gameSaveError')
+    expect(fps.props('modelValue')).toBe(before)
+    fps.vm.$emit('update:modelValue', 50)
+    await nextTick()
+    expect(view.find('[role="alert"]').exists()).toBe(false)
+    expect(fps.props('modelValue')).toBe(50)
+  } finally {
+    store.mockRestore()
+    view.unmount()
+  }
+})
