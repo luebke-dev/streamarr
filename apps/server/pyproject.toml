@@ -1,6 +1,6 @@
 [project]
 name = "streamarr"
-version = "2026.12.0-beta.3"
+version = "2026.12.0-beta.4"
 description = "One server. Endless entertainment. Streamarr serves media, streams games and automates your library."
 readme = "README.md"
 license = "MIT"

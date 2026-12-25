@@ -5,23 +5,32 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
-## [Unreleased]
+## [2026.12.0-beta.4] - 2026-12-25
 
 ### Upgrade notes
 
-- Lightrays is now **Streamarr Coordinator**. Update the server, clients,
+- Finish active games and conversions. [Back up](docs/docs/administration/maintenance.md#backups)
+  the database, settings, signing keys and game directories before upgrading.
+  Compose applies eight migrations at startup.
+- Lightrays is now **Streamarr Coordinator**. Update the server, apps,
   runner hosts and custom proxy routes together. Older clients cannot open
-  game sessions through the new API. The migration keeps game launch settings,
-  host assignments and existing keys. Follow the [runner upgrade steps](docs/docs/administration/updates.md#upgrading-the-docker-runner)
-  before replacing any files.
-- Update [Compose and runner overrides](docs/docs/administration/updates.md#upgrading-the-docker-runner)
-  together. The streaming API no longer mounts the Docker socket. A networkless
-  service in the same image starts games and media jobs. Each game now has
-  a private audio server.
+  games through the new API. The `coordinator001` migration preserves
+  game profiles, GPU assignments and encrypted host credentials.
+- Follow the [runner upgrade steps](docs/docs/administration/updates.md#upgrading-the-docker-runner)
+  when replacing Compose files and overrides. Only the networkless runtime
+  service needs access to the Docker socket. Each game has a private audio server.
+- For NVIDIA gaming, check the [GPU device mappings](docs/docs/administration/coordinator.md#give-docker-access-to-a-gpu)
+  on both Coordinator services. Older overrides may need updating even if
+  the GPU appears in Administration.
 - The `launchers001` migration adds launcher profiles and a Games library
   section. Existing custom profiles keep their commands and storage. Review
   [launcher access](docs/docs/administration/game-streaming.md#show-launchers-on-games)
   before granting it to regular accounts. It starts disabled for them.
+- `reviews001` separates requests from reported problems and
+  `availability001` moves availability alerts into the request inbox.
+  `console001` adds console filters. `partyplay001` and `partyplay002`
+  track shared games and controller modes. `plays001` records repeat plays
+  and keeps a single resume point for each user and title.
 - Streamarr now supports only Streamarr Usenet and Streamarr Torrent.
   Finish any outstanding SABnzbd or Deluge jobs before updating. If you enabled
   the `sabnzbd` Compose profile, stop that service using the previous Compose
@@ -47,7 +56,11 @@ the matching Compose file, installation tools and signed clients.
 - Parties support shared game sessions. Members join as spectators and can
   take over a single controller or claim an available controller in multiplayer.
   Couch Play supports local controllers, phones, guest QR codes and separate
-  streams on one or more displays.
+  streams on one or more displays. Guests can
+  [use a phone as a controller](docs/docs/user-guide/watch-parties.md#use-a-phone-as-a-controller)
+  in a browser or in the app without signing in.
+- New console filters and [experimental emulator options](docs/docs/administration/game-streaming.md#experimental-standalone-emulators)
+  help organize game libraries. Supply your own games and required system files.
 - Each downloader can use its own WireGuard profile. With VPN protection on,
   transfers stop if the tunnel is unavailable. The downloader cards show
   connections, job counts and the VPN address, with controls to pause and
@@ -57,6 +70,9 @@ the matching Compose file, installation tools and signed clients.
   game access and is unavailable to regular accounts with an age limit.
 - MCP clients with game keyboard and mouse permission can type text into
   the focused game without submitting it or reading the clipboard.
+- [MCP](docs/docs/administration/mcp.md) keys with both Games and Activity
+  can see the title and position of picture-in-picture playback in their
+  own connected game sessions through `my_game_sessions`.
 - Personalize account colors in Settings. Scan a sign-in QR code from the
   profile card and open playback history from the same overview.
 
@@ -78,6 +94,10 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- The guided installer now gives the runtime service access to the selected
+  NVIDIA devices. This fixes an HTTP 502 error when starting games.
+- The Coordinator now uses upstream Vulkan image readback support from
+  a pinned revision of `gst-wayland-display`.
 - Music library pages no longer show film trailers from a shared layout.
 - Episode analysis fills in missing intro and credits markers without
   reprocessing markers already found.
@@ -91,7 +111,7 @@ the matching Compose file, installation tools and signed clients.
   authorities. HTTPS is still required.
 - Local administrators can opt in to remote administration over Streamarr
   Link per server. It stays off by default.
-- The [security policy](SECURITY.md) explains how to report a vulnerability
+- The [security policy](https://github.com/luebke-dev/streamarr/security/policy) explains how to report a vulnerability
   privately on GitHub.
 
 ## [2026.12.0-beta.3] - 2026-12-23

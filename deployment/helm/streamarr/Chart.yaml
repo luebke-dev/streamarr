@@ -3,7 +3,7 @@ name: streamarr
 description: One server. Endless entertainment. Deploy Streamarr for self-hosted media, game streaming and library automation.
 type: application
 version: 0.1.10
-appVersion: "2026.12.0-beta.3"
+appVersion: "2026.12.0-beta.4"
 home: https://streamarr.luebke.dev/
 sources:
   - https://github.com/luebke-dev/streamarr
