@@ -1,11 +1,13 @@
 <template>
   <q-card
     ref="card"
+    v-touch-hold="actionGuid ? openActions : undefined"
     :class="[cardClass, { 'couch-focused': couchFocused }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
     :data-couch-item="couchId || (clickable ? title : undefined)"
     :aria-label="title"
+    :aria-keyshortcuts="actionGuid ? 'Shift+F10' : undefined"
     :data-couch-decorative="couchDecorative ? 'true' : undefined"
     :aria-current="couchFocused ? 'true' : undefined"
     @click="handleClick"
@@ -20,7 +22,6 @@
       :style="{ '--cover-hue': coverHue }"
     >
       <q-icon :name="placeholderIcon" size="2.25em" />
-      <span v-if="type !== 'person'">{{ title }}</span>
     </div>
     <ArtworkImage
       v-else
@@ -31,11 +32,17 @@
       spinner
       spinner-color="primary"
     >
-      <div v-if="type !== 'person'" class="absolute-bottom poster-overlay">
-        <div class="text-subtitle2 text-weight-bold">{{ title }}</div>
-        <div class="text-caption">{{ subtitle }}</div>
-
-        <!-- Optional additional content slot -->
+      <div
+        v-if="
+          type !== 'person' &&
+          (status ||
+            platforms?.length ||
+            rating ||
+            friendWatchers?.length ||
+            $slots['overlay-content'])
+        "
+        class="absolute-bottom poster-overlay"
+      >
         <slot name="overlay-content" />
 
         <!-- Status chip for shows -->
@@ -93,27 +100,17 @@
       :value="badges.progress / 100"
       :aria-label="$t('common.posterProgress')"
     />
-    <button
-      v-if="actionGuid"
-      type="button"
-      class="poster-actions"
-      aria-haspopup="dialog"
-      :aria-label="$t('common.posterActions', { title })"
-      @click.stop="openActions"
-      @keydown.stop
-    >
-      <q-icon name="mdi-dots-horizontal" size="21px" />
-    </button>
     <PosterActions
-      v-if="actionsOpen && actionGuid"
+      v-if="actionsOpen !== null && actionGuid"
       :key="actionGuid"
+      v-model="actionsOpen"
       :guid="actionGuid"
       :media="media"
       :title="title"
       :image-url="imageUrl"
       :library="actionLibrary"
       @details="handleClick"
-      @close="actionsOpen = false"
+      @close="actionsOpen = null"
     >
       <slot name="actions" />
     </PosterActions>
@@ -121,6 +118,7 @@
 </template>
 
 <script>
+import { TouchHold } from 'quasar'
 import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
@@ -130,6 +128,7 @@ import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PosterCard',
+  directives: { TouchHold },
   components: {
     ArtworkImage,
     PosterActions: defineAsyncComponent(() => import('./PosterActions.vue')),
@@ -177,10 +176,6 @@ export default {
     },
 
     // Optional props
-    subtitle: {
-      type: String,
-      default: '',
-    },
     status: {
       type: String,
       default: null,
@@ -231,7 +226,9 @@ export default {
     const isMusic = computed(() => ['music', 'artist', 'album', 'song'].includes(props.type))
 
     const card = ref(null)
-    const actionsOpen = ref(false)
+    // Keep the dialog mounted during its closing transition (false) so another
+    // context action can reopen it. Null unloads the preview after @hide.
+    const actionsOpen = ref(null)
     const actionLibrary = computed(() => {
       const item = props.media
       return libraryForType(item?.media_type || item?.type || item?.item_type)
@@ -242,11 +239,11 @@ export default {
       return isMediaGuid(guid) ? guid : null
     })
     watch(actionGuid, () => {
-      actionsOpen.value = false
+      actionsOpen.value = null
     })
     function openActions(event) {
       if (!actionGuid.value) return
-      event.preventDefault()
+      event.preventDefault?.()
       actionsOpen.value = true
     }
     const badges = usePosterBadges(card, () => props.media)
@@ -393,7 +390,7 @@ export default {
 .file-badges {
   position: absolute;
   left: 7px;
-  max-width: calc(100% - 52px);
+  max-width: calc(100% - 14px);
   flex-wrap: wrap;
   bottom: 9px;
   display: flex;
@@ -407,30 +404,12 @@ export default {
   font-size: 11px;
   font-weight: 600;
 }
-.poster-card:is(:hover, :focus-visible, [data-tv-focus]) .file-badges {
+.poster-card:has(.poster-overlay):is(:hover, :focus-visible, [data-tv-focus]) .file-badges {
   bottom: auto;
   top: 8px;
   max-width: 62%;
   flex-wrap: wrap;
   row-gap: 2px;
-}
-.poster-actions {
-  position: absolute;
-  bottom: 7px;
-  right: 6px;
-  width: 36px;
-  height: 36px;
-  border: none;
-  color: white;
-  background: rgba(8, 11, 16, 0.86);
-  border-radius: 50%;
-  cursor: pointer;
-}
-@media (hover: hover) and (pointer: fine) {
-  .poster-card:not(:hover):not(:focus-within) .poster-actions {
-    opacity: 0;
-    pointer-events: none;
-  }
 }
 .age-badge {
   top: 8px;
@@ -455,7 +434,7 @@ export default {
   &[data-tv-focus] {
     transform: scale(1.025);
     z-index: 10;
-    box-shadow: 0 25px 50px rgba(0, 0, 0, 0.9);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
     background: rgba(255, 255, 255, 0);
 
     .poster-overlay {
@@ -577,10 +556,6 @@ export default {
 .poster-card--compact {
   .poster-overlay {
     padding: 8px;
-
-    .text-subtitle2 {
-      font-size: 0.8rem;
-    }
 
     .text-caption {
       font-size: 0.7rem;

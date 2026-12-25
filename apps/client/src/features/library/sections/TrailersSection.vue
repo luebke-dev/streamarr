@@ -12,11 +12,14 @@
         :type="getItemType(entry.media_item)"
         :title="entry.media_item.title"
         :image-url="getPosterUrl(entry.media_item)"
-        :subtitle="trailerSubtitle(entry)"
         :content-rating="entry.media_item.content_rating"
         :min-age="entry.media_item.min_age"
         class="genre-media-card"
         @click="$emit('navigate-to-item', entry.media_item)"
+      />
+      <PosterCaption
+        :item="entry.media_item"
+        :credit="t('trailersPage.trailerCount', entry.trailer_count)"
       />
     </template>
   </MediaRowSection>
@@ -28,6 +31,7 @@ import { useI18n } from 'vue-i18n'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/features/library/home/useSectionData'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
+import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
 import { useMediaHelpers } from 'src/features/library/details/useMediaHelpers'
 import { getItemType } from 'src/shared/composables/useMediaFormatters'
@@ -40,7 +44,7 @@ const props = defineProps({
 defineEmits(['navigate-to-item'])
 
 const { t } = useI18n()
-const { getPosterUrl, formatYear } = useMediaHelpers()
+const { getPosterUrl } = useMediaHelpers()
 
 const sectionTitle = computed(() => props.section.title || t('trailersPage.title'))
 const effectiveMediaType = computed(
@@ -48,12 +52,6 @@ const effectiveMediaType = computed(
 )
 const maxItems = computed(() => props.section.config?.max_items || 20)
 const searchTerm = computed(() => props.section.config?.search_term?.trim() || '')
-
-function trailerSubtitle(entry) {
-  const year = formatYear(entry.media_item.release_date)
-  const count = t('trailersPage.trailerCount', entry.trailer_count)
-  return year ? `${year} · ${count}` : count
-}
 
 function normalizeTrailerEntry(entry) {
   return {

@@ -1,5 +1,5 @@
 <template>
-  <q-layout view="lHh Lpr lFf" data-tv-shell>
+  <q-layout view="lHh Lpr lFf" data-tv-shell :data-tv-libraries="canBrowse || undefined">
     <q-header class="bg-dark">
       <q-toolbar class="stream-toolbar">
         <template v-if="!searchMode">
@@ -103,7 +103,6 @@
       <CouchSelectionBar v-if="route.name !== 'play'" />
     </q-header>
 
-    <CouchSearch v-model="tvSearch" />
     <q-page-container class="main-pages">
       <!-- Global Banners -->
       <GlobalBanners />
@@ -279,10 +278,8 @@ import { activeMobileTab } from 'src/shared/navigation/mobileNav'
 import { useHeaderSearch } from 'src/features/search/useHeaderSearch'
 
 import { useControllerActions, useCouchMode } from 'src/shared/navigation/useCouchMode'
-import CouchSearch from 'src/shared/navigation/CouchSearch.vue'
 
 const couch = useCouchMode()
-const tvSearch = ref(false)
 const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
@@ -333,6 +330,7 @@ const {
   closeSearch,
   updateSearch,
   submitSearch,
+  controllerSearch,
 } = useHeaderSearch(router)
 
 const libraryIcons = {
@@ -362,6 +360,11 @@ const isMobile = computed(() => isAndroidApp() || $q.screen.lt.md)
 const librarySheetOpen = ref(false)
 const listTypeFilter = ref('')
 const listFilterTabs = computed(() => linksList.value.filter((entry) => entry.name))
+const canBrowse = computed(() =>
+  Boolean(
+    !searchMode.value && linksList.value.length && (route.meta.isHome || route.params.mediaType),
+  ),
+)
 
 watch([() => route.fullPath, isMobile], () => {
   librarySheetOpen.value = false
@@ -369,13 +372,18 @@ watch([() => route.fullPath, isMobile], () => {
 })
 
 function openLayoutSearch() {
-  if (couch.navigating.value) tvSearch.value = true
+  if (couch.navigating.value) couch.keyboard.value = controllerSearch()
   else openSearch()
 }
 
 useControllerActions((action, exit) => {
   if (exit && searchMode.value) closeSearch()
-  else if (action === 'search') tvSearch.value = true
+  else if (canBrowse.value && (action === 'leftBumper' || action === 'rightBumper')) {
+    const tabs = ['/', ...linksList.value.map((item) => item.link)]
+    const step = action === 'leftBumper' ? -1 : 1
+    const index = Math.max(0, tabs.indexOf(route.path))
+    router.push(tabs[(index + step + tabs.length) % tabs.length])
+  } else if (action === 'search') couch.keyboard.value = controllerSearch()
   else if (action === 'menu' && authStore.isLoggedIn) librarySheetOpen.value = true
   else return false
   return true

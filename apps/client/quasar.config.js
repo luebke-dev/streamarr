@@ -10,6 +10,12 @@ const { version, description } = createRequire(import.meta.url)('./package.json'
 
 export default defineConfig((ctx) => {
   const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM)
+  // Only the local Vite proxy needs the backend origin. Keep it out of the bundle.
+  const remote = ctx.dev && process.env.STREAMARR_DEV_API
+  const devApi = new URL(remote || 'http://localhost:8000')
+  if (remote && (devApi.protocol !== 'https:' || devApi.username || devApi.password)) {
+    throw new Error('STREAMARR_DEV_API requires an HTTPS origin without credentials')
+  }
 
   // Packaged clients load their UI from a local origin. HTML audio and
   // video use the selected server directly, outside the Axios transport.
@@ -113,19 +119,19 @@ export default defineConfig((ctx) => {
     // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#devserver
     devServer: {
       // https: true,
-      open: !isTauri,
+      open: !isTauri && !process.env.CI,
+      ...(remote && { host: '127.0.0.1' }),
       port: 9000,
       strictPort: true,
       proxy: {
         '^/api/(coordinator-ws|ws)(/|[?]|$)': {
-          target: 'ws://localhost:8000',
+          target: devApi.origin.replace(/^http/, 'ws'),
           ws: true,
           changeOrigin: true,
         },
         '/api': {
-          target: 'http://localhost:8000',
+          target: devApi.origin,
           changeOrigin: true,
-          secure: false,
         },
       },
     },

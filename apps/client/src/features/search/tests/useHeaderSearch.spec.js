@@ -89,4 +89,17 @@ describe('header search', () => {
     await vi.runAllTimersAsync()
     expect(router.currentRoute.value.path).toBe('/')
   })
+
+  it('uses the same filters and history for controller search and cancels pending header edits', async () => {
+    await router.push('/search?q=dune&media_type=BOOKS')
+    search.openSearch()
+    search.updateSearch('edited')
+    const keyboard = search.controllerSearch()
+    expect(keyboard.query).toBe('edited')
+    expect(search.searchMode.value).toBe(false)
+    await keyboard.submit('  dune messiah ')
+    await vi.runAllTimersAsync()
+    expect(router.currentRoute.value.query).toEqual({ q: 'dune messiah', media_type: 'BOOKS' })
+    expect(search.controllerSearch().query).toBe('dune messiah')
+  })
 })

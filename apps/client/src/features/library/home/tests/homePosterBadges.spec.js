@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import ListSection from 'src/features/library/sections/ListSection.vue'
 import FavoritesSection from 'src/features/library/sections/FavoritesSection.vue'
+import TrailersSection from 'src/features/library/sections/TrailersSection.vue'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
@@ -19,6 +20,10 @@ const items = [
   { ...movie, guid: 'unknown' },
 ]
 const slot = { template: '<div><slot /></div>' }
+const posterOptions = {
+  mocks: { $t: (key) => key },
+  stubs: { QCard: slot, QBadge: slot, ArtworkImage: slot, QIcon: true },
+}
 
 it.each([
   [
@@ -43,16 +48,56 @@ it.each([
 ])('renders the shared poster badges in %s', async (_, component, section) => {
   const view = mount(component, {
     props: { section },
-    global: {
-      mocks: { $t: (key) => key },
-      stubs: { QCard: slot, QBadge: slot, ArtworkImage: slot, QIcon: true },
-    },
+    global: posterOptions,
   })
   await flushPromises()
+  for (const card of view.findAll('.media-item')) {
+    const poster = card.get('.poster-card')
+    await poster.trigger('mouseenter')
+    expect(card.get('.poster-caption strong').text()).toBe(movie.title)
+    expect(poster.text()).not.toContain(movie.title)
+    expect(poster.attributes('aria-label')).toBe(movie.title)
+    expect(poster.find('.poster-overlay').exists()).toBe(false)
+  }
   expect(view.findAll('.age-badge').map((badge) => badge.text())).toEqual(['FSK 12', '0+'])
   expect(view.get('.poster-image').attributes('src')).toContain(
     '/api/overlays/serve/movie?target=POSTER',
   )
+  view.unmount()
+})
+
+it('keeps trailer titles, years and counts visible below the artwork without hovering', async () => {
+  const entry = { media_item: { ...movie, release_date: '2021-01-03' }, trailer_count: 2 }
+  const view = mount(TrailersSection, {
+    props: { section: { rendered_items: [entry] } },
+    global: posterOptions,
+  })
+  await flushPromises()
+  expect(view.get('.poster-caption strong').text()).toBe(movie.title)
+  expect(view.get('.poster-caption .ellipsis').text()).toBe('2021 · trailersPage.trailerCount')
+  expect(view.get('.poster-card').text()).not.toContain(movie.title)
+  view.unmount()
+})
+
+it('keeps ratings and friends visible on focus without repeating the title or year', async () => {
+  const rated = {
+    ...movie,
+    rating: 88,
+    release_date: '2023-06-05',
+    friend_watchers: [{ display_name: 'Viewer' }],
+  }
+  const view = mount(FavoritesSection, {
+    props: { section: { rendered_items: [rated] } },
+    global: posterOptions,
+  })
+  await flushPromises()
+  const poster = view.get('.poster-card')
+  await poster.trigger('focus')
+  expect(poster.get('.poster-overlay').text()).toContain('88/100')
+  expect(poster.get('.friend-watchers').text()).toContain('recs.friends_watched_by')
+  expect(poster.text()).not.toContain(movie.title)
+  expect(poster.text()).not.toContain('2023')
+  expect(view.get('.poster-caption .ellipsis').text()).toBe('2023')
   view.unmount()
 })
 

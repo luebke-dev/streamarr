@@ -1,5 +1,5 @@
 <template>
-  <main class="controller-screen">
+  <main class="controller-screen" data-tv-shell>
     <PhoneGamepad
       v-if="seat"
       :player="seat.screen"

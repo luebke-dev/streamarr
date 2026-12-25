@@ -4,6 +4,12 @@
     <component :is="Component" v-else />
   </router-view>
   <DesktopUpdatePrompt v-if="desktop" />
+  <ControllerKeyboard
+    v-if="couch.keyboard.value"
+    :request="couch.keyboard.value"
+    @close="couch.keyboard.value = null"
+  />
+  <ControllerHints v-if="couch.hints.value" :hints="couch.hints.value" />
 </template>
 
 <script setup>
@@ -11,6 +17,8 @@ import { defineAsyncComponent, watch } from 'vue'
 import { isDesktopApp } from 'src/platform/runtime'
 import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
+import ControllerKeyboard from 'src/shared/navigation/ControllerKeyboard.vue'
+import ControllerHints from 'src/shared/navigation/ControllerHints.vue'
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useAppearanceStore } from 'src/features/account/appearance/appearance'

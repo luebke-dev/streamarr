@@ -15,10 +15,14 @@ export function useHeaderSearch(router) {
     delayedMusic.cancel()
   }
 
-  function openSearch() {
+  function currentQuery() {
     const { path, query } = router.currentRoute.value
+    return path === '/search' && typeof query.q === 'string' ? query.q : ''
+  }
+
+  function openSearch() {
     if (!searchMode.value) {
-      searchQuery.value = path === '/search' && typeof query.q === 'string' ? query.q : ''
+      searchQuery.value = currentQuery()
       searchMode.value = true
     }
     nextTick(() => searchInputRef.value?.focus())
@@ -41,7 +45,17 @@ export function useHeaderSearch(router) {
   function submitSearch() {
     cancelPending()
     if (!searchMode.value) return
-    const term = searchQuery.value.trim()
+    return navigate(searchQuery.value)
+  }
+
+  function controllerSearch() {
+    const query = searchMode.value ? searchQuery.value : currentQuery()
+    closeSearch()
+    return { query, submit: navigate }
+  }
+
+  function navigate(value) {
+    const term = value.trim()
     const { path, query } = router.currentRoute.value
     if (path !== '/search') {
       if (term.length >= 2) return router.push({ path: '/search', query: { q: term } })
@@ -68,5 +82,6 @@ export function useHeaderSearch(router) {
     closeSearch,
     updateSearch,
     submitSearch,
+    controllerSearch,
   }
 }

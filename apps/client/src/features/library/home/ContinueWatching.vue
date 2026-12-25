@@ -22,6 +22,7 @@
           v-for="(item, index) in group"
           :key="item.guid"
           :data-couch-item="item.guid"
+          data-tv-play
           @tv-play.stop="navigateToPlay(item)"
           :aria-label="
             isActive(item)

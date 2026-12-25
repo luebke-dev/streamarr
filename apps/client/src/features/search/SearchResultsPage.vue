@@ -178,7 +178,6 @@
                   :type="getCardType(item)"
                   :title="item.title"
                   :image-url="getPosterUrl(item)"
-                  :subtitle="getSubtitle(item)"
                   :rating="item.rating"
                   :platforms="item.platforms"
                   :couch-id="String(resultKey(item, idx))"

@@ -38,9 +38,9 @@
               :title="item.title"
               :couch-id="String(item.guid || getResultKey(item))"
               :friend-watchers="item.friend_watchers"
+              :data-tv-play="playableId(item) ? '' : undefined"
               @tv-play="play(item)"
               :image-url="getPosterUrl(item)"
-              :subtitle="getItemSubtitle(item)"
               :rating="item.rating"
               :platforms="item.platforms"
               :content-rating="item.content_rating"
@@ -76,7 +76,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['see-all', 'item-click', 'play-item'])
-function play(item) {
+function playableId(item) {
   const guid = item.guid || (item.in_library && item.id)
   if (!guid) return
   const type = (item.media_type || item.type || '').toUpperCase()
@@ -86,7 +86,11 @@ function play(item) {
     !['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type)
   )
     return
-  emit('play-item', item.guid ? item : { ...item, guid })
+  return guid
+}
+function play(item) {
+  const guid = playableId(item)
+  if (guid) emit('play-item', item.guid ? item : { ...item, guid })
 }
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()

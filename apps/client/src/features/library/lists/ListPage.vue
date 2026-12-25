@@ -143,7 +143,6 @@
               :title="getItemTitle(item)"
               :image-url="getItemPoster(item)"
               :type="cardType(item)"
-              :subtitle="getItemYear(item)"
               :platforms="item.platforms"
               :couch-id="couchIdFor(item)"
               :couch-focused="couch.focusId.value === couchIdFor(item)"

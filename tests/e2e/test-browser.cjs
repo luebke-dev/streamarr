@@ -1,5 +1,6 @@
 // Only run against a fresh, disposable local Compose project.
 const { chromium, request } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { checkControllerPages, checkPadFocus } = require('./controller.cjs')
 const { randomBytes } = require('node:crypto')
 const assert = require('node:assert/strict')
 const base = 'http://127.0.0.1:' + Number(process.env.FRONTEND_PORT || 3000)
@@ -154,28 +155,6 @@ async function checkRuntimeConfiguration(page) {
   console.log('Private downloaders, runner configuration and mobile profiles passed')
 }
 
-async function checkPadFocus(page, move = false) {
-  await page.locator('[data-tv-shell]').first().waitFor()
-  await page.evaluate(() => {
-    window.testPad = { index: 0, mapping: 'standard', buttons: [], axes: [0,0,0,0] }
-    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [window.testPad] })
-    window.testPad.buttons[13] = true
-  })
-  const focus = page.locator('[data-tv-focus]:visible').first()
-  await focus.waitFor()
-  if (move) {
-    const prior = await focus.elementHandle()
-    await page.evaluate(() => { window.testPad.buttons = []; window.testPad.buttons[15] = true })
-    await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
-    await focus.waitFor()
-  }
-  assert.equal(await page.locator('body.tv-mode').count(), 0)
-  assert.equal(await focus.evaluate(el => getComputedStyle(el).outlineStyle), 'solid')
-  await page.evaluate(() => { window.testPad = null })
-  await page.keyboard.press('Escape')
-  await focus.waitFor({state:'detached'})
-}
-
 async function checkController(page) {
   await checkPadFocus(page)
   await page.goto(base + '/')
@@ -185,6 +164,7 @@ async function checkController(page) {
   await lists.waitFor()
   assert.equal(await shell.locator('.q-drawer,.q-drawer__opener,.mdi-menu').count(), 0)
   await checkPadFocus(page, true)
+  await checkControllerPages(page, false)
   await page.keyboard.press('ContextMenu')
   await page.locator('.lists-dialog [data-tv-focus]').waitFor()
   await page.keyboard.press('Escape')
@@ -197,6 +177,7 @@ async function checkController(page) {
   await page.locator('.lists-dialog button:has(.mdi-close)').click()
   await page.locator('.lists-dialog').waitFor({state:'detached'})
   assert.equal(await sofa.getAttribute('aria-pressed'), 'true')
+  await checkControllerPages(page, true)
   await sofa.click()
   await page.locator('body.tv-mode').waitFor({state:'detached'})
   await page.context().setOffline(true)

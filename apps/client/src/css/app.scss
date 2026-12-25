@@ -101,6 +101,16 @@ body.streamarr-player-party {
 .media-scrollable-row:has([data-tv-focus]) {
   scroll-behavior: auto;
 }
+
+[role='slider'][data-tv-focus] {
+  outline-offset: 0;
+  border-radius: 6px;
+  &[data-tv-adjusting] {
+    outline-color: var(--q-primary) !important;
+    background: color-mix(in srgb, var(--q-primary) 18%, transparent);
+    box-shadow: none !important;
+  }
+}
 body.tv-mode {
   .q-drawer .q-item {
     min-height: 48px;

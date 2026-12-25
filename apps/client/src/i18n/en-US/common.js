@@ -2,7 +2,6 @@ export default {
   // Common
   common: {
     parked: 'Parked',
-    posterActions: 'Actions for {title}',
     posterDetails: 'View details',
     onServer: 'Available on the server',
     posterProgress: 'Playback progress',

@@ -15,7 +15,6 @@
           :image-url="item.cover"
           :type="item.type === 'episode' ? 'show' : item.type"
           :title="item.show_title || item.title"
-          :subtitle="item.show_title ? item.title : ''"
           :couch-id="item.guid"
           @click="play(item)"
         />

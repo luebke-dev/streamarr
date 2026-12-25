@@ -1,15 +1,58 @@
 import { describe, it, expect } from 'vitest'
-import { targets, neighbour, padReader, remoteAction } from 'src/shared/navigation/tvNavigation'
+import {
+  targets,
+  neighbour,
+  padReader,
+  remoteAction,
+  selectFilter,
+  textField,
+} from 'src/shared/navigation/tvNavigation'
 
 describe('TV navigation', () => {
   it('includes accessible settings but skips disabled and nested controls', () => {
     const root = document.createElement('main')
     root.innerHTML = `<div role="switch">Sound</div><div role="radio">Fit</div>
       <div role="checkbox" aria-disabled="true">Disabled</div>
-      <div class="q-field q-field--editable">Field<div role="checkbox"></div></div>
+      <label class="q-field q-input">Field<input type="email"></label>
+      <label class="q-field q-field--readonly">Protected<input readonly></label>
+      <div role="slider" aria-readonly="true">Read only</div>
+      <div role="slider" aria-label="Volume"></div>
+      <input type="file">
       <div inert><button>Hidden</button></div>`
     for (const el of root.querySelectorAll('*')) el.getBoundingClientRect = () => ({ width: 80 })
-    expect([...targets(root).keys()]).toEqual(['Sound', 'Fit', 'Field'])
+    expect([...targets(root).keys()]).toEqual(['Sound', 'Fit', 'Field', 'Volume'])
+  })
+  it('keeps combo boxes, file selectors and the keyboard itself out of text editing', () => {
+    const root = document.createElement('main')
+    root.innerHTML =
+      '<div class="q-field q-select"><input role="combobox"></div><input type="file"><div data-tv-keyboard><input></div>'
+    for (const element of root.querySelectorAll('input, .q-field'))
+      expect(textField(element)).toBeNull()
+  })
+  it('only offers filter input separately on searchable selects', () => {
+    const root = document.createElement('label')
+    root.className = 'q-select q-field'
+    root.innerHTML = '<input type="search" role="combobox">'
+    const input = root.firstChild
+    expect(textField(root)).toBeNull()
+    expect(selectFilter(root)).toBe(input)
+    expect(selectFilter(input)).toBe(input)
+    input.readOnly = true
+    expect(selectFilter(root)).toBeNull()
+    input.readOnly = false
+    root.classList.remove('q-select')
+    expect(selectFilter(root)).toBeNull()
+  })
+  it('distinguishes shoulder presses from physical media keys without key repeat', () => {
+    const read = padReader()
+    const pad = { index: 0, mapping: 'standard', axes: [], buttons: [] }
+    pad.buttons[5] = true
+    expect(read([pad], 0)).toEqual(['rightBumper'])
+    expect(read([pad], 500)).toEqual([])
+    pad.buttons[5] = false
+    pad.buttons[4] = true
+    expect(read([pad], 510)).toEqual(['leftBumper'])
+    expect(remoteAction({ key: 'MediaFastForward' })).toBe('forward')
   })
   it('uses physical positions and skips decorative items', () => {
     const grid = [
