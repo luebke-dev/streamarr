@@ -783,8 +783,8 @@ mod tests {
     fn the_player_gets_the_direct_url_for_a_direct_play() {
         let parsed = PlayResponse::parse(&response_fixture()).unwrap();
         let url = parsed.url_for_player("https://host").unwrap();
-        assert!(url.contains("/api/stream/file"), "{url}");
-        assert!(!url.contains("playlist.m3u8"), "{url}");
+        assert!(url.contains("/api/stream/file"));
+        assert!(!url.contains("playlist.m3u8"));
     }
 
     #[test]

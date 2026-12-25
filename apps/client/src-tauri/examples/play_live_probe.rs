@@ -10,6 +10,7 @@
 //! three live proofs are the one thing the closing report has to leave open when it
 //! cannot run them.
 //!
+//! Use a revocable key issued by the admin API (/api/api-keys).
 //! Run from `apps/client/src-tauri`:
 //!
 //! ```text
@@ -347,7 +348,7 @@ fn main() {
             timeout_ms: Some(15_000),
         };
         match rt.block_on(client.raw_request(&cleanup)) {
-            Ok(r) if r.status < 300 => println!("9. Sitzung {} freigegeben", &session[..8]),
+            Ok(r) if r.status < 300 => println!("9. Sitzung freigegeben"),
             Ok(r) => println!("9. Sitzung NICHT freigegeben: HTTP {}", r.status),
             Err(e) => println!("9. Sitzung NICHT freigegeben: {e}"),
         }

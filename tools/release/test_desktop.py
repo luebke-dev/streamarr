@@ -180,6 +180,7 @@ class DesktopReleaseTests(unittest.TestCase):
         handler = partial(http.server.SimpleHTTPRequestHandler, directory=self.output)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(cert, key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
             origin = f"https://127.0.0.1:{server.server_port}"

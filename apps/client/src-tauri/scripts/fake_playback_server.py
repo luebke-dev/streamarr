@@ -83,7 +83,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self._json({"detail": "unbekannt"}, 404)
 
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), H)
-c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(os.environ.get("FAKE_CERT", "/tmp/rt/b.pem"))
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+c.minimum_version = ssl.TLSVersion.TLSv1_2
+c.load_cert_chain(os.environ.get("FAKE_CERT", "/tmp/rt/b.pem"))
 s.socket = c.wrap_socket(s.socket, server_side=True)
 print("MOCK bereit auf 8443", flush=True)
 s.serve_forever()

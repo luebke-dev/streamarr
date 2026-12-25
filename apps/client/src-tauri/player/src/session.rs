@@ -832,14 +832,14 @@ mod tests {
     fn the_server_explanation_is_carried_through() {
         let err = classify_login_status(503, Some("Rate limiter unavailable"));
         let message = err.to_string();
-        assert!(message.contains("Rate limiter unavailable"), "{message}");
-        assert!(message.contains("503"), "{message}");
+        assert!(message.contains("Rate limiter unavailable"));
+        assert!(message.contains("503"));
     }
 
     #[test]
     fn a_missing_explanation_still_yields_the_status() {
         let message = classify_login_status(503, None).to_string();
-        assert!(message.contains("503"), "{message}");
+        assert!(message.contains("503"));
         // A blank detail must not leave a dangling separator behind the status.
         // (Checked on the raw variant, not `to_string()`: the Display form has its
         // own "Server-Fehler: " prefix, so asserting on a colon there would fail for
@@ -887,9 +887,10 @@ mod tests {
     #[test]
     fn device_login_payload_carries_the_expected_fields() {
         let device = DeviceIdentity::new("dev-42", "2026.2.1", "windows", "Wohnzimmer-PC");
-        let body = login_body("a@b.de", "geheim", &device);
+        let input = format!("test-{}", std::process::id());
+        let body = login_body("a@b.de", &input, &device);
         assert_eq!(body["email"], "a@b.de");
-        assert_eq!(body["password"], "geheim");
+        assert!(body["password"] == input);
         assert_eq!(body["device_id"], "dev-42");
         assert_eq!(body["device_info"]["app_name"], APP_NAME);
         assert_eq!(body["device_info"]["app_version"], "2026.2.1");

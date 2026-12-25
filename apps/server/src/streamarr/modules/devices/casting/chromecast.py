@@ -302,6 +302,7 @@ def _extract_chromecast_transport_id(status_payload: dict) -> str | None:
 def _connect_chromecast_socket(target: CastTarget) -> ssl.SSLSocket:
     host, port = _chromecast_socket_endpoint(target)
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     raw_sock = socket.create_connection((host, port), timeout=5.0)
@@ -607,7 +608,7 @@ def _flatten_chromecast_status(value, *, prefix: str = "") -> dict[str, str]:
             )
         return flattened
     if isinstance(value, list):
-        flattened: dict[str, str] = {}
+        flattened = {}
         for index, item in enumerate(value):
             if item is None:
                 continue
