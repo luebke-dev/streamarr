@@ -3,7 +3,9 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 use std::path::Path;
 use std::sync::Mutex;
-use streamarr_downloader_common::database::{counter, field, optional, sql_counter};
+use streamarr_downloader_common::database::{
+    self, counter, field, optional, sql_counter, JobFilter,
+};
 use uuid::Uuid;
 
 pub struct Database {
@@ -54,6 +56,7 @@ impl Database {
             )?;
         }
 
+        database::index_jobs(&conn)?;
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
@@ -101,7 +104,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_job(&self, job: &Job) -> Result<usize, rusqlite::Error> {
+    pub fn insert_job(&self, job: &Job, nzb_content: &str) -> Result<usize, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "INSERT INTO jobs (id, name, status, priority, category, destination,
@@ -114,7 +117,7 @@ impl Database {
                 job.priority,
                 job.category,
                 job.destination,
-                job.nzb_content,
+                nzb_content,
                 job.progress,
                 job.error,
                 job.created_at.to_rfc3339(),
@@ -179,59 +182,39 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_all_jobs(&self) -> Result<Vec<Job>, rusqlite::Error> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination,
-             '' AS nzb_content, progress, error, created_at, started_at, completed_at,
-             total_bytes, downloaded_bytes, speed_bps FROM jobs ORDER BY created_at DESC",
-        )?;
+    const SUMMARY: &'static str = "id, name, status, priority, category, destination,
+        progress, error, created_at, started_at, completed_at, total_bytes, downloaded_bytes, speed_bps";
 
-        let jobs = stmt
-            .query_map([], row_to_job)?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(jobs)
+    pub fn list_jobs(&self, filter: JobFilter) -> rusqlite::Result<Vec<Job>> {
+        let conn = database::lock(&self.conn)?;
+        database::list_jobs(&conn, Self::SUMMARY, filter, row_to_job)
     }
 
-    pub fn get_job(&self, id: &Uuid) -> Result<Option<Job>, rusqlite::Error> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination,
-             nzb_content, progress, error, created_at, started_at, completed_at,
-             total_bytes, downloaded_bytes, speed_bps FROM jobs WHERE id = ?1",
-        )?;
-
-        let mut rows = stmt.query_map(params![id.to_string()], row_to_job)?;
-        match rows.next() {
-            Some(Ok(job)) => Ok(Some(job)),
-            Some(Err(e)) => Err(e),
-            None => Ok(None),
-        }
+    pub fn get_job(&self, id: &Uuid) -> rusqlite::Result<Option<Job>> {
+        use rusqlite::OptionalExtension;
+        let conn = database::lock(&self.conn)?;
+        conn.query_row(
+            &format!("SELECT {} FROM jobs WHERE id=?1", Self::SUMMARY),
+            [id.to_string()],
+            row_to_job,
+        )
+        .optional()
     }
 
-    /// Load jobs that need to be re-queued after restart.
-    /// Resets `downloading` jobs back to `queued`.
-    pub fn load_pending_jobs(&self) -> Result<Vec<Job>, rusqlite::Error> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+    pub fn nzb_content(&self, id: Uuid) -> rusqlite::Result<String> {
+        let conn = database::lock(&self.conn)?;
+        conn.query_row(
+            "SELECT nzb_content FROM jobs WHERE id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+    }
 
-        // Reset downloading -> queued
-        conn.execute(
+    pub fn load_pending_jobs(&self) -> rusqlite::Result<Vec<Job>> {
+        let conn = database::lock(&self.conn)?;
+        database::restore(&conn,
             "UPDATE jobs SET status = 'queued', started_at = NULL, speed_bps = 0 WHERE status = 'downloading'",
-            [],
-        )?;
-
-        let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination,
-             nzb_content, progress, error, created_at, started_at, completed_at,
-             total_bytes, downloaded_bytes, speed_bps FROM jobs WHERE status = 'queued' ORDER BY priority DESC, created_at ASC",
-        )?;
-
-        let jobs = stmt
-            .query_map([], row_to_job)?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(jobs)
+            Self::SUMMARY, row_to_job)
     }
 
     pub async fn network(
@@ -254,15 +237,14 @@ fn row_to_job(row: &rusqlite::Row) -> Result<Job, rusqlite::Error> {
         priority: row.get::<_, u8>(3)?,
         category: row.get(4)?,
         destination: row.get(5)?,
-        nzb_content: row.get(6)?,
-        progress: row.get(7)?,
-        error: row.get(8)?,
-        created_at: field(row, 9)?,
-        started_at: optional(row, 10)?,
-        completed_at: optional(row, 11)?,
-        total_bytes: counter(row, 12)?,
-        downloaded_bytes: counter(row, 13)?,
-        speed_bps: counter(row, 14)?,
+        progress: row.get(6)?,
+        error: row.get(7)?,
+        created_at: field(row, 8)?,
+        started_at: optional(row, 9)?,
+        completed_at: optional(row, 10)?,
+        total_bytes: counter(row, 11)?,
+        downloaded_bytes: counter(row, 12)?,
+        speed_bps: counter(row, 13)?,
     })
 }
 
@@ -281,17 +263,55 @@ fn status_to_str(status: &JobStatus) -> &'static str {
 mod submission_tests {
     use super::*;
     #[test]
+    fn restart_preserves_priorities_and_pauses_without_loading_payloads() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let mut ids = Vec::new();
+        for status in [
+            JobStatus::Queued,
+            JobStatus::Downloading,
+            JobStatus::Paused,
+            JobStatus::Completed,
+        ] {
+            let req = serde_json::from_value(serde_json::json!({"name":"fixture"})).unwrap();
+            let job = Job::new(req);
+            db.insert_job(&job, &"a".repeat(256 * 1024)).unwrap();
+            db.update_job_status(&job.id, &status, None, None, None)
+                .unwrap();
+            ids.push(job.id);
+        }
+        let prefetch = streamarr_downloader_common::queue::PREFETCH;
+        let play = streamarr_downloader_common::queue::PLAY_NOW;
+        assert_eq!(db.promote(ids[0], prefetch).unwrap(), prefetch);
+        assert_eq!(db.promote(ids[1], prefetch).unwrap(), prefetch);
+        assert_eq!(db.promote(ids[1], play).unwrap(), play);
+        let jobs = db.load_pending_jobs().unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().all(|job| job.status == JobStatus::Queued));
+        assert_eq!(db.get_job(&ids[0]).unwrap().unwrap().priority, prefetch);
+        assert_eq!(db.get_job(&ids[1]).unwrap().unwrap().priority, play);
+        assert_eq!(
+            db.get_job(&ids[2]).unwrap().unwrap().status,
+            JobStatus::Paused
+        );
+        let live = db.list_jobs(JobFilter { active_only: true }).unwrap();
+        assert_eq!(live.len(), 3);
+        assert!(serde_json::to_string(&live).unwrap().len() < 2048);
+        assert_eq!(db.nzb_content(ids[1]).unwrap().len(), 256 * 1024);
+    }
+
+    #[test]
     fn replaying_a_submission_keeps_one_job_and_its_original_payload() {
         let db = Database::open(Path::new(":memory:")).unwrap();
         let id = Uuid::new_v4();
         for (index, label) in ["original", "other"].into_iter().enumerate() {
             let req: crate::models::job::CreateJobRequest =
                 serde_json::from_value(serde_json::json!({"job_id":id, "name": label})).unwrap();
-            let job = Job::new(req, "test".into());
+            let job = Job::new(req);
             assert_eq!(job.id, id);
-            assert_eq!(db.insert_job(&job).unwrap(), 1 - index);
+            assert_eq!(db.insert_job(&job, label).unwrap(), 1 - index);
         }
         let stored = db.get_job(&id).unwrap().unwrap();
         assert_eq!(stored.name, "original");
+        assert_eq!(db.nzb_content(id).unwrap(), "original");
     }
 }

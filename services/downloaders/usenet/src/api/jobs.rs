@@ -1,11 +1,12 @@
 use crate::api::AppState;
 use crate::error::AppError;
-use crate::models::job::{CreateJobRequest, Job, JobResponse, JobStatus, QueueEntry};
+use crate::models::job::{CreateJobRequest, Job, JobStatus, QueueEntry};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
 use chrono::Utc;
+use streamarr_downloader_common::database::JobFilter;
 use streamarr_downloader_common::queue::Promotion;
 use streamarr_downloader_common::vpn::DescriptorError;
 use uuid::Uuid;
@@ -13,7 +14,7 @@ use uuid::Uuid;
 pub async fn create_job(
     State(state): State<AppState>,
     Json(request): Json<CreateJobRequest>,
-) -> Result<(StatusCode, Json<JobResponse>), AppError> {
+) -> Result<(StatusCode, Json<Job>), AppError> {
     // A previous response may have been lost. The source URL may already have expired.
     if let Some(id) = request.job_id {
         if let Some(job) = state
@@ -45,8 +46,8 @@ pub async fn create_job(
         ));
     };
 
-    let job = Job::new(request, nzb_content);
-    let response = JobResponse::from(&job);
+    let job = Job::new(request);
+    let response = job.clone();
     let entry = QueueEntry {
         job_id: job.id,
         priority: job.priority,
@@ -56,7 +57,7 @@ pub async fn create_job(
     // Persist to DB
     if state
         .db
-        .insert_job(&job)
+        .insert_job(&job, &nzb_content)
         .map_err(|e| AppError::Download(format!("DB error: {}", e)))?
         == 0
     {
@@ -75,8 +76,8 @@ pub async fn create_job(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
-fn response(state: &AppState, job: &Job) -> JobResponse {
-    let mut row = JobResponse::from(job);
+fn response(state: &AppState, job: &Job) -> Job {
+    let mut row = job.clone();
     if job.status == JobStatus::Downloading && state.queue.is_preempted(job.id) {
         row.status = JobStatus::Queued;
         row.speed_bps = 0;
@@ -84,40 +85,35 @@ fn response(state: &AppState, job: &Job) -> JobResponse {
     row
 }
 
-pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> {
-    // Read from DB for complete history (includes completed/failed from previous runs)
-    match state.db.get_all_jobs() {
-        Ok(db_jobs) => {
-            // Merge with in-memory state for live progress of active jobs
-            let mem_jobs = state.jobs.read().await;
-            let mut responses: Vec<JobResponse> = db_jobs
-                .iter()
-                .map(|db_job| {
-                    if let Some(mem_job) = mem_jobs.get(&db_job.id) {
-                        response(&state, mem_job)
-                    } else {
-                        JobResponse::from(db_job)
-                    }
-                })
-                .collect();
-            responses.sort_by_key(|row| std::cmp::Reverse(row.created_at));
-            Json(responses)
+pub async fn list_jobs(
+    State(state): State<AppState>,
+    Query(filter): Query<JobFilter>,
+) -> Result<Json<Vec<Job>>, AppError> {
+    // A DB error is not an empty queue. Keep the last known state in the
+    // backend until the downloader can supply a complete snapshot.
+    let live_only = filter.active_only;
+    let mut jobs = state
+        .db
+        .list_jobs(filter)
+        .map_err(|e| AppError::Download(e.to_string()))?;
+    let current = state.jobs.read().await;
+    jobs.retain_mut(|job| {
+        if let Some(live) = current.get(&job.id) {
+            *job = response(&state, live);
         }
-        Err(_) => {
-            // Fallback to memory
-            let jobs = state.jobs.read().await;
-            let mut responses: Vec<JobResponse> =
-                jobs.values().map(|job| response(&state, job)).collect();
-            responses.sort_by_key(|row| std::cmp::Reverse(row.created_at));
-            Json(responses)
-        }
-    }
+        !live_only
+            || matches!(
+                job.status,
+                JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused
+            )
+    });
+    Ok(Json(jobs))
 }
 
 pub async fn get_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
+) -> Result<Json<Job>, AppError> {
     // Try memory first (has live progress)
     let jobs = state.jobs.read().await;
     if let Some(job) = jobs.get(&id) {
@@ -130,7 +126,7 @@ pub async fn get_job(
         .db
         .get_job(&id)
         .map_err(|e| AppError::Download(format!("DB error: {}", e)))?
-        .map(|job| Json(JobResponse::from(&job)))
+        .map(Json)
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))
 }
 
@@ -140,7 +136,7 @@ pub async fn promote_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(request): Query<Promotion>,
-) -> Result<Json<JobResponse>, AppError> {
+) -> Result<Json<Job>, AppError> {
     let priority = request.priority as u8;
     let mut jobs = state.jobs.write().await;
     let Some(job) = jobs.get_mut(&id) else {
@@ -162,7 +158,7 @@ pub async fn promote_job(
 pub async fn pause_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
+) -> Result<Json<Job>, AppError> {
     let mut jobs = state.jobs.write().await;
     let job = jobs
         .get_mut(&id)
@@ -188,13 +184,14 @@ pub async fn pause_job(
     Ok(Json(response(&state, job)))
 }
 
-/// Serialize both paths so concurrent requests cannot enqueue a restored job twice.
-pub async fn resume_job(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
-    let mut jobs = state.jobs.write().await;
-    let parked = jobs.get(&id).is_some_and(|job| job.started_at.is_some());
+/// Paused transfers are intentionally not enqueued on startup. Recover their
+/// metadata on demand for both resume and cancel. A previous process's start
+/// timestamp cannot represent a running worker in this process.
+fn restored_job<'a>(
+    state: &AppState,
+    jobs: &'a mut std::collections::HashMap<Uuid, Job>,
+    id: Uuid,
+) -> Result<Option<&'a mut Job>, AppError> {
     let job = match jobs.entry(id) {
         std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
         std::collections::hash_map::Entry::Vacant(e) => {
@@ -204,10 +201,24 @@ pub async fn resume_job(
                 .map_err(|e| AppError::Download(e.to_string()))?
                 .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
             if item.status != JobStatus::Paused {
-                return Ok(Json(JobResponse::from(&item)));
+                return Ok(None);
             }
             e.insert(item)
         }
+    };
+    Ok(Some(job))
+}
+
+/// Serialize both paths so concurrent requests cannot enqueue a restored job twice.
+pub async fn resume_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Job>, AppError> {
+    let mut jobs = state.jobs.write().await;
+    let parked = jobs.get(&id).is_some_and(|job| job.started_at.is_some());
+    let Some(job) = restored_job(&state, &mut jobs, id)? else {
+        drop(jobs);
+        return get_job(State(state), Path(id)).await;
     };
     if job.status == JobStatus::Paused {
         let status = if parked {
@@ -239,12 +250,12 @@ pub async fn resume_job(
 pub async fn cancel_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
+) -> Result<Json<Job>, AppError> {
     let mut jobs = state.jobs.write().await;
-    let job = jobs
-        .get_mut(&id)
-        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-
+    let Some(job) = restored_job(&state, &mut jobs, id)? else {
+        drop(jobs);
+        return get_job(State(state), Path(id)).await;
+    };
     match job.status {
         JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused => {
             state

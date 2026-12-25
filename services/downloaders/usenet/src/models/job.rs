@@ -22,7 +22,6 @@ pub struct Job {
     pub priority: u8,
     pub category: Option<String>,
     pub destination: Option<String>,
-    pub nzb_content: String,
     pub progress: f64,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -36,7 +35,7 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn new(request: CreateJobRequest, nzb_content: String) -> Self {
+    pub fn new(request: CreateJobRequest) -> Self {
         Self {
             id: request.job_id.unwrap_or_else(Uuid::new_v4),
             name: request.name,
@@ -44,7 +43,6 @@ impl Job {
             priority: request.priority.unwrap_or(5).clamp(1, 10),
             category: request.category,
             destination: request.destination,
-            nzb_content,
             progress: 0.0,
             error: None,
             created_at: Utc::now(),
@@ -69,43 +67,4 @@ pub struct CreateJobRequest {
     pub priority: Option<u8>,
     pub category: Option<String>,
     pub destination: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct JobResponse {
-    pub id: Uuid,
-    pub name: String,
-    pub status: JobStatus,
-    pub priority: u8,
-    pub category: Option<String>,
-    pub destination: Option<String>,
-    pub progress: f64,
-    pub error: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub total_bytes: u64,
-    pub downloaded_bytes: u64,
-    pub speed_bps: u64,
-}
-
-impl From<&Job> for JobResponse {
-    fn from(job: &Job) -> Self {
-        Self {
-            id: job.id,
-            name: job.name.clone(),
-            status: job.status.clone(),
-            priority: job.priority,
-            category: job.category.clone(),
-            destination: job.destination.clone(),
-            progress: job.progress,
-            error: job.error.clone(),
-            created_at: job.created_at,
-            started_at: job.started_at,
-            completed_at: job.completed_at,
-            total_bytes: job.total_bytes,
-            downloaded_bytes: job.downloaded_bytes,
-            speed_bps: job.speed_bps,
-        }
-    }
 }

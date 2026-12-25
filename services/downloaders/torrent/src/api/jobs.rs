@@ -6,6 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
+use streamarr_downloader_common::database::JobFilter;
 use streamarr_downloader_common::queue::Promotion;
 use streamarr_downloader_common::vpn::DescriptorError;
 use uuid::Uuid;
@@ -83,8 +84,11 @@ fn response(state: &AppState, job: &Job) -> JobResponse {
     row
 }
 
-pub async fn list_jobs(State(state): State<AppState>) -> Result<Json<Vec<JobResponse>>, AppError> {
-    let jobs = state.db.get_all_jobs()?;
+pub async fn list_jobs(
+    State(state): State<AppState>,
+    Query(filter): Query<JobFilter>,
+) -> Result<Json<Vec<JobResponse>>, AppError> {
+    let jobs = state.db.list_jobs(filter)?;
     Ok(Json(jobs.iter().map(|job| response(&state, job)).collect()))
 }
 

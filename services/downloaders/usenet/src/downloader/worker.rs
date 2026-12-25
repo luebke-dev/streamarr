@@ -280,7 +280,7 @@ impl DownloadWorker {
             tokio::time::sleep(Duration::from_secs(self.config.download.propagation_delay_secs)).await;
         }
 
-        let (nzb_content, raw_destination, job_name) = {
+        let (raw_destination, job_name) = {
             let mut jobs = self.jobs.write().await;
             let job = match jobs.get_mut(&job_id) {
                 Some(j) => j,
@@ -317,7 +317,7 @@ impl DownloadWorker {
             job.error = None;
             job.started_at = Some(started);
             job.speed_bps = 0;
-            (job.nzb_content.clone(), job.destination.clone(), job.name.clone())
+            (job.destination.clone(), job.name.clone())
         };
 
         let dest_dir = match destination::resolve(
@@ -332,9 +332,22 @@ impl DownloadWorker {
             }
         };
 
-        let nzb = match parse_nzb(&nzb_content) {
-            Ok(nzb) => nzb,
-            Err(e) => { self.fail_job(job_id, &format!("NZB parse error: {}", e)).await; return; }
+        // Keep large descriptors out of the scheduler and the async runtime.
+        // On retry read the original payload again, even if its URL has expired.
+        let db = self.db.clone();
+        let parsed = tokio::task::spawn_blocking(move || {
+            db.nzb_content(job_id).map(|xml| parse_nzb(&xml))
+        }).await;
+        let nzb = match parsed {
+            Ok(Ok(Ok(nzb))) => nzb,
+            Ok(Ok(Err(e))) => {
+                self.fail_job(job_id, &format!("NZB parse error: {e}")).await;
+                return;
+            }
+            Ok(Err(_)) | Err(_) => {
+                self.pause_storage(job_id, "Cannot load stored NZB").await;
+                return;
+            }
         };
 
         let publish_date: Option<DateTime<Utc>> = nzb.publish_date;

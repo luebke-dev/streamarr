@@ -2,7 +2,9 @@ use crate::models::job::Job;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
-use streamarr_downloader_common::database::{counter, field, optional, sql_counter};
+use streamarr_downloader_common::database::{
+    self, counter, field, optional, sql_counter, JobFilter,
+};
 use uuid::Uuid;
 
 pub struct Database {
@@ -38,6 +40,7 @@ impl Database {
             );",
         )?;
 
+        database::index_jobs(&conn)?;
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
@@ -129,23 +132,23 @@ impl Database {
         .optional()
     }
 
-    pub fn get_all_jobs(&self) -> rusqlite::Result<Vec<Job>> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, status, priority, category, destination,
-                        magnet_uri, torrent_content, info_hash, progress, error,
-                        created_at, started_at, completed_at,
-                        total_bytes, downloaded_bytes, uploaded_bytes,
-                        download_speed, upload_speed, peers_connected, seeds_connected
-                 FROM jobs ORDER BY created_at DESC",
-        )?;
-        let rows = stmt.query_map([], row_to_job)?;
-        rows.collect()
+    pub fn list_jobs(&self, filter: JobFilter) -> rusqlite::Result<Vec<Job>> {
+        let conn = database::lock(&self.conn)?;
+        // Descriptors and magnets belong only to the transfer worker.
+        database::list_jobs(
+            &conn,
+            "id, name, status, priority, category, destination,
+             NULL, NULL, info_hash, progress, error, created_at, started_at, completed_at,
+             total_bytes, downloaded_bytes, uploaded_bytes, download_speed, upload_speed,
+             peers_connected, seeds_connected",
+            filter,
+            row_to_job,
+        )
     }
 
     pub fn load_pending_jobs(&self) -> rusqlite::Result<Vec<crate::models::job::QueueEntry>> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        streamarr_downloader_common::database::restore(&conn,
+        database::restore_queue(&conn,
             "UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0, downloaded_bytes = 0 WHERE status = 'downloading'",
         )
     }
@@ -192,6 +195,28 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<Job> {
 mod tests {
     use super::*;
     #[test]
+    fn status_lists_do_not_load_or_expose_source_data() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let req = serde_json::from_value(
+            serde_json::json!({"name":"job","magnet_uri":"private", "torrent_content":"data"}),
+        )
+        .unwrap();
+        let mut job = Job::new(&req, "job".into(), None);
+        db.insert_job(&job).unwrap();
+        let live = || db.list_jobs(JobFilter { active_only: true }).unwrap();
+        let jobs = live();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].magnet_uri.is_none() && jobs[0].torrent_content.is_none());
+        let stored = db.get_job(job.id).unwrap().unwrap();
+        assert_eq!(stored.torrent_content.as_deref(), Some("data"));
+        assert_eq!(stored.magnet_uri.as_deref(), Some("private"));
+        job.status = crate::models::job::JobStatus::Completed;
+        db.update_job(&job).unwrap();
+        assert!(live().is_empty());
+        assert_eq!(db.list_jobs(JobFilter::default()).unwrap().len(), 1);
+    }
+
+    #[test]
     fn replaying_a_submission_keeps_one_job_and_its_original_payload() {
         let db = Database::open(Path::new(":memory:")).unwrap();
         let id = Uuid::new_v4();
@@ -211,13 +236,13 @@ mod tests {
         let db = Database::open(Path::new(":memory:")).unwrap();
         let id = Uuid::new_v4();
         assert!(db.get_job(id).unwrap().is_none());
-        assert!(db.get_all_jobs().unwrap().is_empty());
+        assert!(db.list_jobs(JobFilter::default()).unwrap().is_empty());
         db.conn
             .lock()
             .unwrap()
             .execute("DROP TABLE jobs", [])
             .unwrap();
         assert!(db.get_job(id).is_err());
-        assert!(db.get_all_jobs().is_err());
+        assert!(db.list_jobs(JobFilter::default()).is_err());
     }
 }

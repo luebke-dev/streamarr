@@ -3,6 +3,39 @@ use rusqlite::{Connection, Result};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+#[derive(Default, serde::Deserialize)]
+pub struct JobFilter {
+    #[serde(default)]
+    pub active_only: bool,
+}
+
+// Keep the index predicate and the live query identical. History grows
+// indefinitely, whereas the scheduler only needs these three states.
+const ACTIVE: &str = "WHERE status IN ('queued','downloading','paused')";
+
+pub fn index_jobs(conn: &Connection) -> Result<()> {
+    conn.execute(
+        &format!(
+            "CREATE INDEX IF NOT EXISTS jobs_active_created ON jobs(created_at DESC) {ACTIVE}"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
+pub fn list_jobs<T>(
+    conn: &Connection,
+    columns: &'static str,
+    filter: JobFilter,
+    map: fn(&rusqlite::Row) -> Result<T>,
+) -> Result<Vec<T>> {
+    let predicate = if filter.active_only { ACTIVE } else { "" };
+    let sql = format!("SELECT {columns} FROM jobs {predicate} ORDER BY created_at DESC");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], map)?;
+    rows.collect()
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
@@ -74,28 +107,63 @@ pub fn promote(conn: &Connection, id: uuid::Uuid, priority: u8) -> Result<u8> {
 
 /// Recover queue metadata before starting the API. Job payloads stay on disk
 /// until a worker picks a job. Do not persist a half-restored queue on error.
-pub fn restore(conn: &Connection, reset: &str) -> Result<Vec<crate::queue::QueueEntry>> {
+pub fn restore<T>(
+    conn: &Connection,
+    reset: &'static str,
+    columns: &'static str,
+    map: fn(&rusqlite::Row) -> Result<T>,
+) -> Result<Vec<T>> {
     let tx = conn.unchecked_transaction()?;
     tx.execute(reset, [])?;
     let entries = {
-        let mut stmt =
-            tx.prepare("SELECT id, priority, created_at FROM jobs WHERE status = 'queued'")?;
-        let rows = stmt.query_map([], |row| {
-            Ok(crate::queue::QueueEntry {
-                job_id: field(row, 0)?,
-                priority: row.get(1)?,
-                created_at: field(row, 2)?,
-            })
-        })?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT {columns} FROM jobs WHERE status = 'queued'"
+        ))?;
+        let rows = stmt.query_map([], map)?;
         rows.collect::<Result<Vec<_>>>()?
     };
     tx.commit()?;
     Ok(entries)
 }
 
+pub fn restore_queue(
+    conn: &Connection,
+    reset: &'static str,
+) -> Result<Vec<crate::queue::QueueEntry>> {
+    restore(conn, reset, "id, priority, created_at", |row| {
+        Ok(crate::queue::QueueEntry {
+            job_id: field(row, 0)?,
+            priority: row.get(1)?,
+            created_at: field(row, 2)?,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_snapshot_is_indexed_and_excludes_history() {
+        let db = open(Path::new(":memory:")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE jobs (status TEXT, created_at INTEGER);
+          INSERT INTO jobs VALUES ('queued',1),('downloading',2),('paused',3),
+            ('seeding',4),('failed',5),('completed',6),('cancelled',7);",
+        )
+        .unwrap();
+        index_jobs(&db).unwrap();
+        let statuses =
+            |filter| list_jobs(&db, "status", filter, |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(statuses(JobFilter::default()).len(), 7);
+        assert_eq!(
+            statuses(JobFilter { active_only: true }),
+            ["paused", "downloading", "queued"]
+        );
+        let query =
+            format!("EXPLAIN QUERY PLAN SELECT status FROM jobs {ACTIVE} ORDER BY created_at DESC");
+        let plan: String = db.query_row(&query, [], |row| row.get(3)).unwrap();
+        assert!(plan.contains("jobs_active_created"), "{plan}");
+    }
     #[test]
     fn rejects_invalid_ids_and_dates() {
         let db = open(Path::new(":memory:")).unwrap();
@@ -120,7 +188,7 @@ mod tests {
         )
         .unwrap();
         let reset = "UPDATE jobs SET status = 'queued' WHERE status = 'downloading'";
-        assert!(restore(&db, reset).is_err());
+        assert!(restore_queue(&db, reset).is_err());
         let id = uuid::Uuid::new_v4();
         assert_eq!(
             db.execute(
@@ -130,7 +198,7 @@ mod tests {
             .unwrap(),
             1
         );
-        assert_eq!(restore(&db, reset).unwrap()[0].job_id, id);
+        assert_eq!(restore_queue(&db, reset).unwrap()[0].job_id, id);
     }
     #[test]
     fn promotion_survives_restart_without_resuming_paused_jobs() {
@@ -165,7 +233,7 @@ mod tests {
                 assert!(result.is_err());
             }
         }
-        let jobs = restore(
+        let jobs = restore_queue(
             &db,
             "UPDATE jobs SET status = 'queued' WHERE status = 'downloading'",
         )
