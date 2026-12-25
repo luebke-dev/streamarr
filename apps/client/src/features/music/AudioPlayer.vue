@@ -142,20 +142,17 @@
           </q-btn>
         </header>
         <div class="now-body">
-          <div
+          <TrackCover
             class="sleeve"
-            :class="{ 'video-art': track?.video }"
-            v-track-swipe.horizontal.prevent="swipe"
-          >
-            <img
-              v-if="artwork"
-              :key="artwork"
-              :src="artwork"
-              :alt="track?.albumTitle || title"
-              draggable="false"
-            />
-            <q-icon v-else :name="placeholder" size="100px" />
-          </div>
+            :player="player"
+            :artwork="artwork"
+            :preview="preview"
+            :label="track?.albumTitle || title"
+            :placeholder="placeholder"
+            :video="track?.video"
+            @preview="previewStep"
+            @skip="skip"
+          />
           <div class="deck">
             <div class="track-heading">
               <TrackIdentity :track="track" :title="title" @details="details" />
@@ -261,12 +258,14 @@ import { useQuasar, TouchPan as vTrackSwipe } from 'quasar'
 import { useNowPlaying } from 'src/features/music/useNowPlaying'
 import { musicDeviceName } from 'src/features/music/musicPlayback'
 import { receivePlayback } from 'src/features/remote-control/mediaHandoff'
+import TrackCover from 'src/features/music/controls/TrackCover.vue'
+import { canSwipe, swipeStep } from 'src/features/music/controls/trackSwipe'
 import TrackIdentity from 'src/features/music/controls/TrackIdentity.vue'
 import PlayerVolume from 'src/features/music/controls/PlayerVolume.vue'
 import RemoteMessageDialog from 'src/features/music/controls/RemoteMessageDialog.vue'
 import { downloadLabelKey } from 'src/features/downloads/downloadPhase'
 import { useFavorite } from 'src/features/library/useFavorite'
-import { usePosterSource } from 'src/features/library/artwork/usePosterSource'
+import { useTrackCovers } from 'src/features/music/controls/useTrackCovers'
 import { useAudioSession } from 'src/features/playback/useMediaSession'
 import AddToListDialog from 'src/features/library/lists/AddToListDialog.vue'
 import AudioHandoff from 'src/features/music/controls/AudioHandoff.vue'
@@ -294,13 +293,7 @@ const deviceName = computed(() => (deviceKey.value ? musicDeviceName(remote.targ
 const title = computed(
   () => track.value?.title || t(deviceKey.value ? stateLabel.value : 'audioPlayer.noTrack'),
 )
-const localArtwork = usePosterSource(() => (local.currentTrack || local.requestedTrack)?.albumArt)
-const extraArtwork = usePosterSource(() =>
-  deviceKey.value || !local.currentTrack?.albumArt ? track.value?.albumArt : null,
-)
-const artwork = computed(() =>
-  deviceKey.value ? extraArtwork.value : localArtwork.value || extraArtwork.value,
-)
+const { artwork, localArtwork, preview, previewStep } = useTrackCovers(local, track, deviceKey)
 const volumeControl = computed(
   () => !player.value.remote || player.value.canChangeVolume || player.value.canMute,
 )
@@ -364,19 +357,16 @@ watch([() => player.value.isVisible, deviceKey], ([visible, target], [, previous
 useAudioSession(local, localArtwork)
 
 let ignoreClickUntil = 0
-function swipe({ evt, isFinal, offset, distance }) {
-  if (
-    !isFinal ||
-    evt.type === 'touchcancel' ||
-    evt.target?.closest?.('.q-slider, .volume, .timeline')
-  )
-    return
-  if (distance.x < 45 || distance.x < distance.y * 1.4) return
+function skip(step) {
+  if (step > 0) player.value.next()
+  else player.value.previous({ skip: true })
+}
+function swipe(gesture) {
+  if (!gesture.isFinal) return
+  const step = swipeStep(gesture)
+  if (!step || gesture.evt.target?.closest?.('.q-slider, .volume, .timeline')) return
   ignoreClickUntil = performance.now() + 350
-  const p = player.value
-  if (!track.value || p.isLoading) return
-  if (offset.x < 0 && p.hasNext) p.next()
-  else if (offset.x > 0 && (p.hasPreviousTrack ?? p.hasPrevious)) p.previous({ skip: true })
+  if (canSwipe(player.value, step)) skip(step)
 }
 function afterSwipe(event) {
   if (event.detail === 0 || performance.now() >= ignoreClickUntil) return
@@ -473,31 +463,27 @@ const actions = computed(() => {
   padding: 8px 18px;
   gap: 12px;
 }
-.mini,
-.sleeve {
+.mini {
   touch-action: pan-y;
   user-select: none;
 }
-.mini-cover,
-.sleeve {
+.mini-cover {
   aspect-ratio: 1;
   background: linear-gradient(135deg, #223145, #111723);
   display: grid;
   place-items: center;
   color: #aab9cd;
   overflow: hidden;
+  padding: 0;
+  border: none;
+  flex: 0 0 52px;
+  border-radius: 6px;
   img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-}
-.mini-cover {
-  padding: 0;
-  border: none;
-  flex: 0 0 52px;
-  border-radius: 6px;
 }
 .audio-identity {
   display: flex;
@@ -617,8 +603,6 @@ button:focus-visible {
 .sleeve {
   flex: none;
   width: min(100%, max(154px, calc(100dvh - 411px)));
-  border-radius: 12px;
-  box-shadow: 0 20px 58px rgba(0, 0, 0, 0.33);
 }
 .deck {
   width: 100%;
@@ -638,9 +622,6 @@ button:focus-visible {
 .secondary.remote {
   gap: 8px;
   justify-content: flex-end;
-}
-.sleeve.video-art img {
-  object-fit: contain;
 }
 .secondary {
   display: flex;
