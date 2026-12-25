@@ -149,6 +149,7 @@ class TestPlayMedia:
         tmp_path, method, params, prefetch,
     ):
         from streamarr.modules.acquisition.tasks import auto_download_media_item
+        from streamarr.modules.downloads.clients.base import PREFETCH
         from streamarr.modules.indexers.services.indexer import IndexerService
         from streamarr.modules.playback.services import session, video_preparation
 
@@ -195,7 +196,9 @@ class TestPlayMedia:
         assert result["playback_method"] == method
         trickplay.assert_awaited_once_with(str(path), result["session_id"] or f"direct-{file.guid}")
         if prefetch:
-            enqueue.assert_awaited_once_with(str(following.guid), None, str(test_user.guid))
+            enqueue.assert_awaited_once_with(
+                str(following.guid), None, str(test_user.guid), priority=PREFETCH
+            )
             search.assert_awaited_once()
             assert search.await_args.kwargs["query"] == "Test Series S01E02"
         else:
