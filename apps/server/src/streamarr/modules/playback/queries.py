@@ -15,15 +15,8 @@ from streamarr.modules.media.models.media import (
 )
 
 
-async def current_download(
-    db: AsyncSession, item_id: UUID, *, include_importing: bool = True
-) -> Download | None:
-    # Completed downloads are awaiting import. Only the player displays that phase.
-    excluded = (
-        DownloadStatus.TERMINAL
-        if include_importing
-        else DownloadStatus.ACTIVE_EXCLUSIONS
-    )
+async def current_download(db: AsyncSession, item_id: UUID) -> Download | None:
+    """Include completed downloads while they are awaiting import."""
     result = await db.execute(
         select(Download)
         .options(joinedload(Download.downloader))
@@ -34,7 +27,7 @@ async def current_download(
         .where(
             MediaRelease.media_item_guid == item_id,
             SUPPORTED_DOWNLOAD,
-            Download.status.notin_(excluded),
+            Download.status.notin_(DownloadStatus.TERMINAL),
             MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
         )
         .order_by(Download.created_at.desc().nullslast(), Download.guid)

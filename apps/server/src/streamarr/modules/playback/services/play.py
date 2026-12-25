@@ -360,8 +360,10 @@ async def prefetch_next_episode(
     3. Checks if the episode already has a file or download in progress
     4. Triggers search and download for the next episode
     """
+    from streamarr.infrastructure.http.rate_limiter import check_and_record
     from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.tasks import auto_download_media_item
+    from streamarr.modules.downloads.queries import has_active_download
     from streamarr.modules.media.services.media_access import can_read_media
     from streamarr.modules.users.models.user import User
     from streamarr.modules.users.services.permission import PermissionService
@@ -370,6 +372,7 @@ async def prefetch_next_episode(
         next_episode = await _prefetch_target(db, current_episode_id)
         if next_episode is None:
             return
+        permissions = None
         if user_guid:
             user = await db.get(User, user_guid)
             permissions = await PermissionService(db).resolve_user_permissions(user_guid)
@@ -383,14 +386,22 @@ async def prefetch_next_episode(
             logger.info("Next episode already has a file, skipping prefetch")
             return
 
-        # Check if download already in progress
-        existing_download = await current_download(db, next_episode.guid, include_importing=False)
-        if existing_download:
-            logger.info("Next episode already has a download in progress: %s", existing_download.status)
+        # A completed download still owns the episode until the importer finishes.
+        if await has_active_download(db, next_episode.guid, include_importing=True):
+            logger.info("Next episode already downloading or awaiting import")
+            return
+
+        if permissions and not await check_and_record(
+            permissions.user_id,
+            "prefetch",
+            permissions.prefetch_limit,
+            permissions.prefetch_period_minutes,
+        ):
             return
 
         # AutoDownloadService searches on cache miss before choosing a release.
         await auto_download_media_item.kiq(str(next_episode.guid), None, str(user_guid) if user_guid else None)
+        logger.info("Queued prefetch for next episode %s", next_episode.guid)
 
     except Exception as e:
         logger.error("Error prefetching next episode: %s", e, exc_info=True)

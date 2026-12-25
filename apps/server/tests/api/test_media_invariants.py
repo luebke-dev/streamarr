@@ -90,6 +90,56 @@ async def test_episode_search(db_session, test_user):
         assert await _maybe_trigger_search(db_session, item, test_user.guid)
 
 
+@pytest.mark.parametrize(
+    "reason",
+    ["disabled", "request", "local", "Downloading", "Paused", "Completed", "limit"],
+)
+async def test_prefetch_skips_ineligible_or_already_claimed_episode(
+    db_session, test_user, tmp_path, reason
+):
+    from streamarr.modules.acquisition.tasks import auto_download_media_item
+    from streamarr.modules.settings.services.store import SettingsService
+
+    from .test_downloads_api import (
+        _create_download,
+        _create_downloader,
+        _create_episode_with_release_link,
+    )
+
+    _, season, following, link = await _create_episode_with_release_link(db_session)
+    following.sequence_number = 2
+    current = await _create_media_item(
+        db_session,
+        media_type=MediaType.EPISODES,
+        parent_guid=season.guid,
+        sequence_number=1,
+    )
+    if reason in {"Downloading", "Paused", "Completed"}:
+        downloader = await _create_downloader(db_session)
+        await _create_download(
+            db_session,
+            downloader.guid,
+            status=reason,
+            media_release_link_guid=link.guid,
+        )
+    elif reason == "local":
+        path = tmp_path / "next.mp4"
+        path.write_bytes(b"already available")
+        db_session.add(MediaFile(media_item_guid=following.guid, file_path=str(path)))
+    elif reason == "limit":
+        test_user.prefetch_limit = 0
+    await db_session.commit()
+    await SettingsService(db_session).set_many(
+        {
+            "plugin.shows.enable_prefetch_downloads": reason != "disabled",
+            "plugin.shows.enable_on_demand_downloads": reason != "request",
+        }
+    )
+    with patch.object(auto_download_media_item, "kiq", new_callable=AsyncMock) as send:
+        await prefetch_next_episode(db_session, current.guid, user_guid=test_user.guid)
+        send.assert_not_awaited()
+
+
 async def test_failed_search(db_session, test_user):
     from streamarr.modules.playback.services.availability import _maybe_trigger_search
 

@@ -1,5 +1,6 @@
 """Tests for the Play API endpoints (/api/play/*)."""
 
+import asyncio
 import json
 import uuid
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -132,6 +133,75 @@ class _FakePlayAction:
 
 
 class TestPlayMedia:
+    @pytest.mark.parametrize(
+        ("method", "params", "prefetch"),
+        [
+            ("direct_play", {}, True),
+            ("direct_play", {"start_position": 60, "direct_file_seek": True}, True),
+            ("direct_stream", {"start_position": 60}, True),
+            ("transcode", {"client_max_bitrate": 4_000_000}, True),
+            ("direct_play", {"local_only": True}, False),
+            ("direct_stream", {"start_position": 60, "local_only": True}, False),
+        ],
+    )
+    async def test_episode_playback_prefetches_next_once(
+        self, client, db_session, test_db_engine, test_user, user_headers,
+        tmp_path, method, params, prefetch,
+    ):
+        from streamarr.modules.acquisition.tasks import auto_download_media_item
+        from streamarr.modules.indexers.services.indexer import IndexerService
+        from streamarr.modules.playback.services import session
+
+        await SettingsService(db_session).set_many({
+            "plugin.shows.enable_prefetch_downloads": True,
+            "plugin.shows.enable_on_demand_downloads": True,
+        })
+        show = await _create_media_item(db_session, media_type=MediaType.SHOWS, title="Test Series")
+        season = await _create_media_item(
+            db_session, media_type=MediaType.SEASONS, parent_guid=show.guid, sequence_number=1
+        )
+        current, following = [
+            await _create_media_item(
+                db_session, media_type=MediaType.EPISODES, parent_guid=season.guid, sequence_number=n
+            )
+            for n in (1, 2)
+        ]
+        path = tmp_path / "episode.mp4"
+        path.write_bytes(b"episode")
+        file = await _create_media_file(
+            db_session, current.guid, file_name=path.name, file_path=str(path), format="mp4"
+        )
+        # Run the queued worker inline, stopping at the indexer boundary.
+        tasks = set()
+        sessions = async_sessionmaker(test_db_engine, expire_on_commit=False)
+        with (
+            patch.object(session, "_background_tasks", tasks),
+            patch.object(session.sessionmanager, "session", sessions),
+            patch.object(session, "_enqueue_episode_analysis", new_callable=AsyncMock),
+            patch.object(session, "start_trickplay_container", new_callable=AsyncMock) as trickplay,
+            patch.object(session, "start_transcode_container", new_callable=AsyncMock),
+            patch.object(auto_download_media_item, "kiq", AsyncMock(wraps=auto_download_media_item)) as enqueue,
+            patch.object(IndexerService, "search_shows", return_value=[]) as search,
+        ):
+            response = await client.post(
+                f"/api/play/{current.guid}",
+                headers=user_headers,
+                params={"profile_id": "browser", **params},
+            )
+            await asyncio.gather(*tasks)
+
+        assert response.status_code == 200
+        result = response.json()
+        assert result["playback_method"] == method
+        trickplay.assert_awaited_once_with(str(path), result["session_id"] or f"direct-{file.guid}")
+        if prefetch:
+            enqueue.assert_awaited_once_with(str(following.guid), None, str(test_user.guid))
+            search.assert_awaited_once()
+            assert search.await_args.kwargs["query"] == "Test Series S01E02"
+        else:
+            enqueue.assert_not_awaited()
+            search.assert_not_awaited()
+
     async def test_complete_episode_markers_prevent_repeat_analysis(
         self, client, db_session, user_headers
     ):

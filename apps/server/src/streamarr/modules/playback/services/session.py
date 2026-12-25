@@ -23,6 +23,7 @@ from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_hierarchy import is_episode_candidate
 from streamarr.modules.music.services.tracks import replay_gain, track_tags
 from streamarr.modules.playback.schemas.media_marker import PlayerMarker
 from streamarr.modules.playback.schemas.play_token import PlayTokenCreate, PlayTokenRead
@@ -515,7 +516,9 @@ class PlaybackSessionService:
         )
 
         if result.get("status") == "ready":
-            schedule_episode_analysis(media_item, result.get("markers") or [])
+            self._start_playback_background_tasks(
+                media_item, file, current_user.guid, result, local_only=request.local_only
+            )
         return result
 
     async def _stream_playback_response(
@@ -865,11 +868,6 @@ class PlaybackSessionService:
             media_id=media_id,
             file=decision.file,
         )
-        _supervise_background_task(
-            start_trickplay_container(decision.file.file_path, f"direct-{decision.file.guid}"),
-            name="start_trickplay_container",
-            user_guid=str(current_user.guid),
-        )
         return {
             "status": "ready",
             "token": play_token.token,
@@ -978,7 +976,6 @@ class PlaybackSessionService:
         )
         play_token = await self._create_stream_play_token(request, session_id)
         await self._start_transcode_session(request, session_id, selection)
-        self._start_playback_background_tasks(request, session_id)
         return await self._stream_session_payload(
             request=request,
             play_token=play_token,
@@ -1089,27 +1086,27 @@ class PlaybackSessionService:
 
     @staticmethod
     def _start_playback_background_tasks(
-        request: StreamSessionRequest,
-        session_id: str,
+        item: MediaItem,
+        file: MediaFile,
+        user_guid: UUID,
+        result: dict,
+        *,
+        local_only: bool,
     ) -> None:
-        if not request.decision.audio_only:
+        """Run once per ready playback, including direct files without an HLS session."""
+        if not result["audio_only"]:
+            session_id = result["session_id"] or f"direct-{file.guid}"
             _supervise_background_task(
-                start_trickplay_container(request.file.file_path, session_id),
+                start_trickplay_container(file.file_path, session_id),
                 name="start_trickplay_container",
-                user_guid=str(request.current_user.guid),
+                user_guid=str(user_guid),
             )
-        from streamarr.modules.media.services.media_hierarchy import (
-            is_episode_candidate,
-        )
-
-        if is_episode_candidate(request.media_item):
+        schedule_episode_analysis(item, result.get("markers") or [])
+        if not local_only and is_episode_candidate(item):
             _supervise_background_task(
-                _prefetch_next_episode(
-                    request.media_id,
-                    user_guid=request.current_user.guid,
-                ),
+                _prefetch_next_episode(item.guid, user_guid=user_guid),
                 name="prefetch_next_episode",
-                user_guid=str(request.current_user.guid),
+                user_guid=str(user_guid),
             )
 
     async def _stream_session_payload(
