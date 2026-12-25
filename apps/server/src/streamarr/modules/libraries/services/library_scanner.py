@@ -293,7 +293,7 @@ class LibraryScanner:
         row.last_seen_scan_id = scan_id
         changed = self._update_file(row, file) or renamed
         if item:
-            info = await asyncio.to_thread(self._enrich_local, entry, resolved, library.type)
+            info = await asyncio.to_thread(self._enrich_local, entry, resolved, library.type, root)
             if library.type.upper() == "MUSIC" and item.media_type == MediaType.SONGS:
                 old_parent = item.parent_guid
                 before = item.title, item.sequence_number, load_extra_data(item)
@@ -322,7 +322,7 @@ class LibraryScanner:
 
     async def _register_file(self, library, root, scan_id, result, entry, file, resolved):
         path = str(resolved)
-        item = await self._resolve_item(library.type, entry, Path(path))
+        item = await self._resolve_item(library.type, entry, resolved, root=root)
 
         # One row per library, media item and path. `by_path` only holds rows this library already
         # claims, so a file that appeared while an import was still moving it
@@ -593,9 +593,9 @@ class LibraryScanner:
 
     @staticmethod
     def _enrich_local(
-        info: dict[str, Any], path: Path, library_type: str
+        info: dict[str, Any], path: Path, library_type: str, root: Path
     ) -> dict[str, Any]:
-        local = read_local_metadata(path, library_type)
+        local = read_local_metadata(path, library_type, root=root)
         return {
             **info,
             **local.values,
@@ -693,8 +693,10 @@ class LibraryScanner:
         )
         return song
 
-    async def _resolve_item(self, library_type: str, info: dict[str, Any], path: Path):
-        info = await asyncio.to_thread(self._enrich_local, info, path, library_type)
+    async def _resolve_item(
+        self, library_type: str, info: dict[str, Any], path: Path, *, root: Path
+    ):
+        info = await asyncio.to_thread(self._enrich_local, info, path, library_type, root)
         kind = library_type.upper()
         if kind == "SHOWS":
             show_title = str(info.get("show_name") or path.parent.parent.name)

@@ -463,7 +463,7 @@ async def test_movie_scan_reuses_translated_title_by_file_or_folder_id(
     ):
         path.write_bytes(b"movie")
         found = await scanner._resolve_item(
-            "MOVIES", {"title": "Original title", "year": 2018}, path
+            "MOVIES", {"title": "Original title", "year": 2018}, path, root=tmp_path
         )
         assert found.guid == film.guid
         assert found.title == "The translated title"

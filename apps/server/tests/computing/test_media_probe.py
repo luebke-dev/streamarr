@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from streamarr.infrastructure.storage.files import open_regular_file
 from streamarr.modules.computing.services import media_probe as media
 from streamarr.modules.computing.services import runners
 from tests.computing.fixtures import node
@@ -16,11 +17,11 @@ def test_regular_file_guard_rejects_pipe_directory_and_untrusted_symlink(tmp_pat
     link.symlink_to(path)
     fifo = tmp_path / "pipe"
     os.mkfifo(fifo)
-    with media.open_regular_file(path) as f:
+    with open_regular_file(path) as f:
         assert f.read() == b"file"
     for other in (link, fifo, tmp_path):
         with pytest.raises((OSError, ValueError)):
-            media.open_regular_file(other, follow_symlinks=False)
+            open_regular_file(other)
 
 
 @pytest.mark.asyncio

@@ -9,21 +9,8 @@ image-processing plumbing. ``image_format`` is a plain format string (e.g.
 from __future__ import annotations
 
 from io import BytesIO
-from pathlib import Path
 
 from fastapi import HTTPException
-
-
-def pil_format_for_image_format(image_format: str | None, storage_path: Path) -> str:
-    if image_format is None:
-        image_format = (
-            "jpg"
-            if storage_path.suffix.lower() in {".jpg", ".jpeg"}
-            else storage_path.suffix.lower().lstrip(".")
-        )
-    if image_format == "jpg":
-        image_format = "jpeg"
-    return image_format.upper()
 
 
 def pil_format_for_content_type(image_format: str | None, content_type: str) -> str:

@@ -14,6 +14,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import AsyncClient
@@ -181,7 +182,7 @@ class TestOverlayFallback:
         assert resp.status_code == 302
         location = resp.headers["location"]
         assert location.startswith("/api/media/images/proxy?url=")
-        assert "image.tmdb.org" in location
+        assert parse_qs(urlsplit(location).query)["url"] == ["https://image.tmdb.org/t/p/w780/abc123.jpg"]
         # No template is enabled in this test, so nothing renderable exists.
         assert queued == []
         assert resp.headers["x-overlay-render-queued"] == "false"
@@ -245,7 +246,7 @@ class TestArtworkCacheUrl:
         assert artwork_cache_url("/local/poster.jpg") == "/local/poster.jpg"
 
     def test_allowlist_is_the_same_set_the_proxy_enforces(self):
-        assert "image.tmdb.org" in _ARTWORK_PROXY_HOSTS
+        assert urlsplit(_TMDB_URL).hostname in frozenset(_ARTWORK_PROXY_HOSTS)
 
 
 class TestArtworkCacheKeyStability:

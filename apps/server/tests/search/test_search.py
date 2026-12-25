@@ -160,7 +160,7 @@ class TestTransformIgdbGame:
         assert hit["title"] == "Test Game"
         assert hit["type"] == SearchType.GAMES
         assert hit["source"] == "igdb"
-        assert "igdb.com" in hit["poster_path"]
+        assert hit["poster_path"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/abc123.jpg"
         assert "abc123" in hit["poster_path"]
         assert hit["release_date"] is not None
         assert hit["genres"] == ["Action", "RPG"]

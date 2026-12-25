@@ -5,7 +5,6 @@ transform-query building) with no request/router dependencies. Kept out of the
 large ``api/v1/media.py`` so that module carries endpoints, not cache plumbing.
 """
 
-from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException
@@ -13,7 +12,6 @@ from fastapi import HTTPException
 from streamarr.infrastructure.cache.control import (
     artwork_cache_enabled as _artwork_cache_enabled,  # noqa: F401 - re-export
 )
-from streamarr.modules.artwork.services.artwork_storage import artwork_storage_root
 from streamarr.modules.artwork.services.image_cache import (
     ARTWORK_PROXY_HOSTS as _ARTWORK_PROXY_HOSTS,
 )
@@ -75,7 +73,3 @@ def _artwork_headers(cache_key: str, cache_status: str) -> dict[str, str]:
         "ETag": f'"{cache_key}"',
         "X-Streamarr-Artwork-Cache": cache_status,
     }
-
-
-def _artwork_storage_root() -> Path:
-    return artwork_storage_root()

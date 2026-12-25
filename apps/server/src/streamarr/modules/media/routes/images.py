@@ -28,22 +28,9 @@ from streamarr.modules.artwork.routes._media_artwork import (
     _artwork_cache_enabled,
     _artwork_cache_key,
     _artwork_headers,
-    _artwork_storage_root,
     _validate_artwork_proxy_url,
 )
-from streamarr.modules.artwork.services import image_cache
-from streamarr.modules.artwork.services.artwork import (
-    apply_image_transform as _apply_image_transform,
-)
-from streamarr.modules.artwork.services.artwork import (
-    image_media_type_for_pil_format as _image_media_type_for_pil_format,
-)
-from streamarr.modules.artwork.services.artwork import (
-    pil_format_for_image_format as _pil_format_for_image_format,
-)
-from streamarr.modules.artwork.services.artwork import (
-    serialize_transformed_image as _serialize_transformed_image,
-)
+from streamarr.modules.artwork.services import artwork_storage, image_cache
 from streamarr.modules.artwork.services.artwork import (
     transform_image_bytes as _transform_image_bytes,
 )
@@ -137,15 +124,6 @@ def _decode_image_upload(payload: MediaImageUpload) -> tuple[bytes, str, str]:
     return image_bytes, content_type, extension
 
 
-def _stored_image_path(asset_name: str) -> Path:
-    if "/" in asset_name or "\\" in asset_name:
-        raise HTTPException(status_code=404, detail="Image not found")
-    path = (_artwork_storage_root() / asset_name).resolve()
-    if not path.is_relative_to(_artwork_storage_root()):
-        raise HTTPException(status_code=404, detail="Image not found")
-    return path
-
-
 def _stored_image_media_type(storage_path: Path) -> str:
     extension = storage_path.suffix.lower().lstrip(".")
     return {
@@ -189,47 +167,23 @@ def _transformed_image_bytes_response(
     )
 
 
-def _transformed_image_response(
-    storage_path: Path,
-    *,
-    width: int | None,
-    height: int | None,
-    max_width: int | None,
-    max_height: int | None,
-    quality: int | None,
-    image_format: ImageFormat | None,
-    fill_width: int | None,
-    fill_height: int | None,
-) -> Response:
+async def _selected_artwork(
+    item_guid: uuid.UUID,
+    image_type: ImageType,
+    asset_name: str,
+    selected_path: str | None,
+) -> tuple[bytes, str]:
     try:
-        from PIL import Image, UnidentifiedImageError
-    except ImportError:
-        raise HTTPException(
-            status_code=501,
-            detail="Image transform backend is not installed",
+        if selected_path != artwork_storage.asset_url(
+            item_guid, image_type, asset_name
+        ):
+            raise ValueError("Unselected artwork")
+        data = await asyncio.to_thread(
+            artwork_storage.read_asset, item_guid, image_type, asset_name
         )
-
-    try:
-        with Image.open(storage_path) as source_image:
-            image = source_image.convert("RGBA")
-    except UnidentifiedImageError:
-        raise HTTPException(status_code=415, detail="Stored image is not transformable")
-
-    image = _apply_image_transform(
-        image,
-        width=width,
-        height=height,
-        max_width=max_width,
-        max_height=max_height,
-        fill_width=fill_width,
-        fill_height=fill_height,
-    )
-
-    output_format = _pil_format_for_image_format(image_format, storage_path)
-    return Response(
-        content=_serialize_transformed_image(image, output_format, quality),
-        media_type=_image_media_type_for_pil_format(output_format),
-    )
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404, detail="Image not found") from None
+    return data, _stored_image_media_type(Path(asset_name))
 
 
 def _enforce_proxy_output_limit(
@@ -682,11 +636,9 @@ async def upload_media_image(
         raise HTTPException(status_code=404, detail="Media item not found")
 
     image_bytes, content_type, extension = _decode_image_upload(payload)
-    asset_name = f"{item_guid}-{image_type}-{uuid.uuid4().hex}.{extension}"
-    storage_path = _stored_image_path(asset_name)
-    storage_path.write_bytes(image_bytes)
-
-    stored_path = f"/api/media/{item_guid}/images/{image_type}/content/{asset_name}"
+    stored_path = await asyncio.to_thread(
+        artwork_storage.store_upload, item_guid, image_type, extension, image_bytes
+    )
     field_name = "poster_path" if image_type == "poster" else "backdrop_path"
     updated = await service.update_media_item(
         item_guid,
@@ -694,7 +646,9 @@ async def upload_media_image(
         **{field_name: stored_path},
     )
     if not updated:
-        storage_path.unlink(missing_ok=True)
+        await asyncio.to_thread(
+            artwork_storage.discard_upload, item_guid, image_type, stored_path
+        )
         raise HTTPException(status_code=404, detail="Media item not found")
 
     await ActivityLogService(db).create(
@@ -744,17 +698,12 @@ async def get_uploaded_media_image_content(
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
     )
-    expected_path = f"/api/media/{item_guid}/images/{image_type}/content/{asset_name}"
-    if selected_path != expected_path:
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    storage_path = _stored_image_path(asset_name)
-    if not storage_path.is_file():
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    return FileResponse(
-        storage_path,
-        media_type=_stored_image_media_type(storage_path),
+    data, content_type = await _selected_artwork(
+        item_guid, image_type, asset_name, selected_path
+    )
+    return Response(
+        content=data,
+        media_type=content_type,
         headers={"Cache-Control": "private, max-age=600", "Vary": "Authorization"},
     )
 
@@ -782,17 +731,13 @@ async def transform_uploaded_media_image_content(
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
     )
-    expected_path = f"/api/media/{item_guid}/images/{image_type}/content/{asset_name}"
-    if selected_path != expected_path:
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    storage_path = _stored_image_path(asset_name)
-    if not storage_path.is_file():
-        raise HTTPException(status_code=404, detail="Image not found")
-
+    data, content_type = await _selected_artwork(
+        item_guid, image_type, asset_name, selected_path
+    )
     return await asyncio.to_thread(
-        _transformed_image_response,
-        storage_path,
+        _transformed_image_bytes_response,
+        data,
+        content_type=content_type,
         width=width,
         height=height,
         max_width=max_width,

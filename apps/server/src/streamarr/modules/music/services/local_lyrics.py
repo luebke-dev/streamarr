@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.computing.services.media_probe import open_regular_file
+from streamarr.infrastructure.storage.files import open_regular_file
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library_paths import safe_library_child_path
 from streamarr.modules.media.models.media import MediaFile
@@ -32,9 +32,7 @@ def _sidecar(root: str | None, filename: str) -> str | None:
         song = safe_library_child_path(root, filename)
         if song is None or not song.is_file():
             return None
-        with open_regular_file(
-            song.with_suffix(".lrc"), follow_symlinks=False
-        ) as stream:
+        with open_regular_file(song.with_suffix(".lrc")) as stream:
             raw = stream.read(_MAX_BYTES + 1)
         if len(raw) <= _MAX_BYTES:
             return raw.decode("utf-8-sig").strip() or None

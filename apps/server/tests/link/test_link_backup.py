@@ -46,6 +46,34 @@ async def test_incomplete_or_reordered_dump_never_published(monkeypatch, tmp_pat
         assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.asyncio
+async def test_recovery_requires_a_uuid_and_never_replaces_a_dump(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("STREAMARR_BACKUP_DIR", str(tmp_path))
+    key = cloud.encode(os.urandom(32))
+    uid = str(uuid4())
+    nonce = os.urandom(12)
+    data = b"PGDMPtest"
+    raw = nonce + link_backup.cipher(key).encrypt(
+        nonce, data, link_backup.aad(uid, 0, 1)
+    )
+    request = AsyncMock(return_value={"parts": 1, "payload": cloud.encode(raw)})
+    monkeypatch.setattr(cloud, "request", request)
+    with pytest.raises(ValueError):
+        await link_backup.recover(None, key, "../file")
+    request.assert_not_called()
+    result = await link_backup.recover(None, key, uid)
+    file = tmp_path / f"streamarr-recovered-{uid}.dump"
+    assert result == {"file": str(file)}
+    assert file.read_bytes() == data
+    file.write_bytes(b"retain")
+    with pytest.raises(FileExistsError):
+        await link_backup.recover(None, key, uid)
+    assert file.read_bytes() == b"retain"
+    assert list(tmp_path.iterdir()) == [file]
+
+
 def test_remote_policy_even_behind_local_gateway():
     from types import SimpleNamespace
 

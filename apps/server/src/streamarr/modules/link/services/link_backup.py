@@ -7,12 +7,13 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from streamarr.infrastructure.storage.files import pinned_directory
 from streamarr.modules.link.services import cloud
 from streamarr.modules.storage.jobs.backup import backup_dir, run_pg_dump_backup
 
@@ -110,10 +111,11 @@ async def create(private, key):
 
 async def recover(private, key, uid):
     """Stage an authenticated archive for pg_restore. Never overwrite the live DB."""
+    uid = str(UUID(str(uid)))
     aes = cipher(key)
     root = backup_dir()
     root.mkdir(exist_ok=True, parents=True)
-    file = root / f"streamarr-recovered-{uid}.dump"
+    filename = f"streamarr-recovered-{uid}.dump"
     async with cloud.client(60) as client:
         with tempfile.NamedTemporaryFile(dir=root) as tmp:
             index = 0
@@ -144,8 +146,19 @@ async def recover(private, key, uid):
                 index += 1
             tmp.flush()
             await asyncio.to_thread(os.fsync, tmp.fileno())
-            os.link(tmp.name, file)
-    return {"file": str(file)}
+            with pinned_directory(root) as directory:
+                source = Path(tmp.name).name
+                actual = os.stat(source, dir_fd=directory, follow_symlinks=False)
+                if not os.path.samestat(os.fstat(tmp.fileno()), actual):
+                    raise ValueError("Temporary archive replaced")
+                os.link(
+                    source,
+                    filename,
+                    src_dir_fd=directory,
+                    dst_dir_fd=directory,
+                    follow_symlinks=False,
+                )
+    return {"file": str(root / filename)}
 
 
 async def nightly(file):
@@ -176,7 +189,6 @@ async def recover_offline():
     choice = await asyncio.to_thread(input, "Choose a dump number (Enter to cancel) ")
     if choice not in {str(i) for i in range(1, len(items) + 1)}:
         return
-    from uuid import UUID
 
     uid = str(UUID(items[int(choice) - 1]["id"]))
     recovery_key = await asyncio.to_thread(getpass, "Recovery key: ")
