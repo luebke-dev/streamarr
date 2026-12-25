@@ -6,7 +6,7 @@ import math
 import re
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from streamarr.shared.extra_data import load_extra_data
 
@@ -71,9 +71,13 @@ def same_recording_without_guest(item, info: dict) -> bool:
     title = song_title_key(catalog)
     if not title or title != song_title_key(tagged):
         return False
+    catalog_ms = load_extra_data(item).get("duration_ms")
+    tagged_ms = info.get("duration_ms")
+    if catalog_ms is None or tagged_ms is None:
+        return False
     try:
-        expected = int(load_extra_data(item).get("duration_ms"))
-        actual = int(info.get("duration_ms"))
+        expected = int(catalog_ms)
+        actual = int(tagged_ms)
     except (TypeError, ValueError, OverflowError):
         return False
     return min(expected, actual) > 0 and abs(expected - actual) <= 2000
@@ -142,6 +146,11 @@ def track_tags(probe: dict | None) -> dict[str, str]:
     return tags
 
 
+def _is_level(value: object) -> TypeGuard[float]:
+    # Stored JSON may also contain booleans, which are int subclasses.
+    return type(value) in (int, float)
+
+
 def validated_gain(values: object) -> dict[str, float]:
     """Only propagate supported levels and their corresponding linear peaks."""
     if not isinstance(values, dict):
@@ -149,11 +158,11 @@ def validated_gain(values: object) -> dict[str, float]:
     result = {}
     for kind in ("track", "album"):
         gain = values.get(f"{kind}_db")
-        if type(gain) not in (int, float) or not -60 <= gain <= 30:
+        if not _is_level(gain) or not -60 <= gain <= 30:
             continue
         result[f"{kind}_db"] = gain
         peak = values.get(f"{kind}_peak")
-        if type(peak) in (int, float) and 0 < peak <= 16:
+        if _is_level(peak) and 0 < peak <= 16:
             result[f"{kind}_peak"] = peak
     return result
 
