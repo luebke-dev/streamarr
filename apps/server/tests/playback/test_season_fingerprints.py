@@ -52,12 +52,6 @@ async def test_extract_full_prefix_from_a_typed_analysis():
     assert await service._extract_fingerprint(provider, path, 600) is None
 
 
-def test_outro_uses_end_card_cluster_not_last_second():
-    events = [(150, 151, 1), (261, 269, 8), (271, 273, 2), (275, 278, 3), (299, 300, 1)]
-    assert ChromaprintService._outro_transition(events, 2350, 2650) == 2611
-    assert ChromaprintService._outro_transition(events[-1:], 2350, 2650) is None
-
-
 @pytest.mark.asyncio
 async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monkeypatch):
     from streamarr.modules.playback import tasks as worker

@@ -1,4 +1,4 @@
-"""Chromaprint-based audio fingerprinting for intro/outro detection."""
+"""Detect intros by audio fingerprint and closing credits from video transitions."""
 
 import asyncio
 import logging
@@ -17,16 +17,16 @@ from streamarr.modules.computing.services.computing import (
 from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.modules.playback.models.media_marker import MarkerSource, MarkerType
 from streamarr.modules.playback.schemas.media_marker import MediaMarkerCreate
+from streamarr.modules.playback.services.chapters import read_chapters
 from streamarr.modules.playback.services.media_marker import (
     MediaMarkerService,
     missing_episode_markers,
 )
+from streamarr.modules.playback.services.outro import ANALYSIS_SECONDS, detect_outro
 
 logger = logging.getLogger(__name__)
 
 INTRO_ANALYSIS_DURATION = 600  # First 10 minutes
-OUTRO_ANALYSIS_DURATION = 300  # Last 5 minutes
-CREDITS_ANALYSIS_DURATION = 900  # Last 15 minutes
 MIN_CONFIDENCE = 0.7
 
 
@@ -131,7 +131,7 @@ class ChromaprintService:
         self, season_guid: uuid.UUID, *, include_outros: bool = True, target: uuid.UUID | None = None
     ) -> dict:
         """
-        Detect intros (chromaprint) and outros (black frame + silence) for all
+        Detect intros (chromaprint) and outros (chapters and black frames) for all
         episodes in a season.
         """
         # Get all episodes for this season with their files
@@ -252,7 +252,6 @@ class ChromaprintService:
         return None
 
     async def _outro_markers(self, episodes, target, marker_service) -> int:
-        # --- Outro detection via black frames + silence ---
         outro_stored = 0
         async with ComputingService(self.db) as computing:
             for ep in episodes:
@@ -261,19 +260,22 @@ class ChromaprintService:
                 if not ep.files:
                     continue
                 file = ep.files[0]
-                if not file.duration or file.duration < OUTRO_ANALYSIS_DURATION:
+                if not file.duration or file.duration < ANALYSIS_SECONDS:
                     continue
                 try:
-                    outro_start = await self._detect_outro(
-                        computing, file.file_path, file.duration
+                    outro_start = await detect_outro(
+                        computing,
+                        file.file_path,
+                        file.duration,
+                        episode_chapters=read_chapters(ep, probe_data=file.probe_data),
                     )
                     if outro_start is not None:
                         await marker_service.create_marker(
                             ep.guid,
                             MediaMarkerCreate(
                                 marker_type=MarkerType.OUTRO,
-                                start_seconds=round(outro_start, 1),
-                                end_seconds=round(file.duration, 1),
+                                start_seconds=round(outro_start, 3),
+                                end_seconds=file.duration,
                                 source=MarkerSource.SILENCE,
                                 confidence=0.8,
                             ),
@@ -290,12 +292,7 @@ class ChromaprintService:
         return outro_stored
 
     async def detect_credits_for_movie(self, media_item_guid: uuid.UUID) -> dict | None:
-        """
-        Detect credits in a movie using black frame detection.
-
-        Analyzes the last 15 minutes of the movie for black frame transitions
-        that typically indicate the start of credits.
-        """
+        """Detect movie credits from the closing black frame sequence."""
         result = await self.db.execute(
             select(MediaItem)
             .where(MediaItem.guid == media_item_guid)
@@ -310,7 +307,7 @@ class ChromaprintService:
             return None
 
         async with ComputingService(self.db) as computing:
-            credits_start = await self._detect_outro(
+            credits_start = await detect_outro(
                 computing, file.file_path, file.duration
             )
 
@@ -375,61 +372,3 @@ class ChromaprintService:
             if segments:
                 result[guid] = segments
         return result
-
-    async def _detect_outro(
-        self, computing: ComputingService, file_path: str, duration: float
-    ) -> float | None:
-        """
-        Detect outro/credits start using black frame detection on the last
-        few minutes of an episode. Most TV episodes transition to credits
-        with a brief black frame sequence.
-
-        Returns the timestamp of the outro start, or None.
-        """
-        import re
-
-        analysis_start = max(0, duration - OUTRO_ANALYSIS_DURATION)
-
-        try:
-            output = (
-                await computing.analyze(
-                    file_path,
-                    "blackdetect",
-                    start=int(analysis_start),
-                    duration=max(1, int(duration - analysis_start)),
-                )
-            ).decode(errors="replace")
-            if not output:
-                return None
-
-            # Parse blackdetect output:
-            # [blackdetect @ ...] black_start:1234.5 black_end:1235.0 black_duration:0.5
-            black_events = re.findall(
-                r"black_start:\s*([\d.]+)\s+black_end:\s*([\d.]+)\s+black_duration:\s*([\d.]+)",
-                output,
-            )
-
-            if not black_events:
-                return None
-
-            return self._outro_transition(black_events, analysis_start, duration)
-        except Exception as e:
-            logger.error("Black frame detection error: %s", e)
-            return None
-
-
-    @staticmethod
-    def _outro_transition(events, offset, duration):
-        # Ignore the final fade to black. Consecutive fades around end cards
-        # belong together, so offer the skip from the start of that sequence.
-        start = None
-        for begin, end, length in reversed(events):
-            candidate = offset + float(begin)
-            if duration - candidate < 10 or float(length) < 0.2:
-                continue
-            if duration - candidate > 180:
-                break
-            if start is not None and start - (offset + float(end)) > 5:
-                break
-            start = candidate
-        return start

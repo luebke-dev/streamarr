@@ -70,16 +70,20 @@ def cache_key(file_path: str, *, require_source: bool = False) -> str:
 def chapters_from_probe(probe_data: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Normalize chapters produced by the canonical ffprobe pipeline."""
     chapters: list[dict[str, Any]] = []
-    for index, chapter in enumerate((probe_data or {}).get("chapters") or []):
+    raw = (probe_data or {}).get("chapters")
+    if not isinstance(raw, list):
+        return []
+    for index, chapter in enumerate(raw):
         try:
             start = float(chapter.get("start_time", 0))
             end = float(chapter["end_time"]) if chapter.get("end_time") else None
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
-        tags = chapter.get("tags") or {}
+        tags = chapter.get("tags")
+        title = tags.get("title") if isinstance(tags, dict) else None
         chapters.append(
             {
-                "title": tags.get("title") or f"Chapter {index + 1}",
+                "title": title or f"Chapter {index + 1}",
                 "start_seconds": start,
                 "end_seconds": end,
             }

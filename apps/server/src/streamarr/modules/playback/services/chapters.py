@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 
 from pydantic import BaseModel, Field
@@ -11,9 +12,10 @@ from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
+from streamarr.modules.playback.services.trickplay import chapters_from_probe
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
-from streamarr.shared.extra_data import load_extra_data
+from streamarr.shared.extra_data import load_extra_data, load_json_object
 
 
 class ChapterRead(BaseModel):
@@ -23,8 +25,15 @@ class ChapterRead(BaseModel):
     image_path: str | None = None
 
 
-def read_chapters(media_item: MediaItem) -> list[ChapterRead]:
-    return _parse_chapters(load_extra_data(media_item))
+def read_chapters(
+    media_item: MediaItem, *, probe_data: str | None = None
+) -> list[ChapterRead]:
+    # Respect edits (including clearing the chapters). Some library scans only
+    # store ffprobe chapters on the file, with timestamps in start_time/end_time.
+    extra = load_extra_data(media_item)
+    if probe_data and "chapters" not in extra and "chapter_points" not in extra:
+        extra = {"chapters": chapters_from_probe(load_json_object(probe_data))}
+    return _parse_chapters(extra)
 
 
 def _parse_chapters(extra_data: dict) -> list[ChapterRead]:
@@ -47,6 +56,8 @@ def _parse_chapters(extra_data: dict) -> list[ChapterRead]:
             start_seconds = float(start)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(start_seconds) or start_seconds < 0:
+            continue
 
         end = (
             raw.get("end_seconds")
@@ -57,6 +68,10 @@ def _parse_chapters(extra_data: dict) -> list[ChapterRead]:
             end_seconds = float(end) if end is not None else None
         except (TypeError, ValueError):
             end_seconds = None
+        if end_seconds is not None and (
+            not math.isfinite(end_seconds) or end_seconds < start_seconds
+        ):
+            continue
 
         title = raw.get("title") or raw.get("name") or raw.get("label")
         chapters.append(
