@@ -30,7 +30,13 @@ from streamarr.modules.gaming.services.game_input import (
     UnsupportedGameText,
 )
 from streamarr.modules.mcp.access import Account, account
-from streamarr.modules.mcp.tools.devices import Seconds, Volume, own_device, send
+from streamarr.modules.mcp.tools.devices import (
+    Seconds,
+    Volume,
+    own_device,
+    playback_titles,
+    send,
+)
 from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 from streamarr.modules.playback.services.source_selection import local_source
 from streamarr.shared.remote_control import (
@@ -40,14 +46,43 @@ from streamarr.shared.remote_control import (
     PlayGame,
 )
 
+COMPANION_TYPES = {
+    "movie": MediaType.MOVIES,
+    "episode": MediaType.EPISODES,
+    "song": MediaType.SONGS,
+}
 
-async def _owned_games(a: Account):
+
+def _active_companions(cards: list[dict]) -> dict[str, tuple[UUID, dict]]:
+    reported = {}
+    for card in cards:
+        if not card.get("devices") or card.get("parked"):
+            continue
+        context = card.get("context") or {}
+        media = context.get("media") or {}
+        if not coordinator.active_companion(
+            media, context.get("media_age_seconds", -1)
+        ):
+            continue
+        try:
+            guid = UUID(str(media["guid"]))
+        except ValueError:
+            continue
+        reported[card["session_id"]] = (guid, media)
+    return reported
+
+
+async def _owned_games(a: Account, *, include_activity: bool = False):
     cards = await session_updates.personal_session_cards(
         a.user, a.permissions, a.db, previews=False
     )
-    media = await a.visible_many(
-        [UUID(c["media_id"]) for c in cards if c.get("media_id")]
-    )
+    # Input and snapshot keys can list sessions even without the Games grant.
+    companions = {}
+    if include_activity and {McpPermission.GAMES, McpPermission.ACTIVITY} <= a.grants:
+        companions = _active_companions(cards)
+    ids = [UUID(c["media_id"]) for c in cards if c.get("media_id")]
+    ids.extend(guid for guid, _ in companions.values())
+    media = await a.visible_many(ids)
     result = {}
     for card in cards:
         game = media.get(UUID(card["media_id"])) if card.get("media_id") else None
@@ -60,6 +95,21 @@ async def _owned_games(a: Account):
                 "resolution": (card.get("context") or {}).get("resolution") or None,
                 "idle_seconds": card.get("input_idle_seconds"),
             }
+    if companions:
+        titles = await playback_titles(a, media)
+        for sid, (guid, report) in companions.items():
+            title = titles.get(guid)
+            if (
+                sid in result
+                and title
+                and title["media_type"] == COMPANION_TYPES.get(report["kind"])
+            ):
+                result[sid]["companion"] = {
+                    **title,
+                    "state": "playing",
+                    "position_seconds": report.get("position"),
+                    "duration_seconds": report.get("duration"),
+                }
     return result
 
 
@@ -71,8 +121,11 @@ async def _owned_game(a: Account, session_id: str):
 
 
 async def my_game_sessions(ctx: Context) -> dict[str, Any]:
-    """List my running or parked games without connection tickets or private session metadata."""
-    return {"items": list((await _owned_games(account(ctx))).values())}
+    """List my running or parked games. With Games and Activity, companion shows
+    the movie, episode or song currently playing alongside a connected game.
+    """
+    games = await _owned_games(account(ctx), include_activity=True)
+    return {"items": list(games.values())}
 
 
 async def game_snapshot(ctx: Context, session_id: str) -> CallToolResult:
@@ -279,11 +332,9 @@ async def game_media(
     payload = body.model_dump(mode="json", exclude_none=True)
     if item_guid:
         item = await a.visible(item_guid)
-        if item.media_type not in {
-            MediaType.MOVIES,
-            MediaType.EPISODES,
-            MediaType.SONGS,
-        } or not await local_source(a.db, item_guid):
+        if item.media_type not in COMPANION_TYPES.values() or not await local_source(
+            a.db, item_guid
+        ):
             raise ToolError("Choose a local movie, episode or song.")
     return await send(a, target, "game_media", payload)
 

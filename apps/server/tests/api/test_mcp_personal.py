@@ -290,6 +290,131 @@ async def connected_game(test_superuser, db_session, monkeypatch):
     return card, gestures
 
 
+async def test_game_companion_requires_games_and_activity(
+    assistant, test_superuser, db_session, connected_game
+):
+    from streamarr.modules.media.models.media import MediaType
+
+    show = await _create_media_item(
+        db_session, title="Series", media_type=MediaType.SHOWS
+    )
+    season = await _create_media_item(
+        db_session,
+        media_type=MediaType.SEASONS,
+        parent_guid=show.guid,
+        sequence_number=2,
+    )
+    episode = await _create_media_item(
+        db_session,
+        title="Pilot",
+        media_type=MediaType.EPISODES,
+        parent_guid=season.guid,
+        sequence_number=4,
+    )
+    card, _ = connected_game
+    card["context"] = {
+        "resolution": "1920x1080",
+        "media_age_seconds": 2,
+        "media": {
+            "guid": str(episode.guid),
+            "kind": "episode",
+            "paused": False,
+            "position": 776.5,
+            "duration": 2300,
+            "show": "Untrusted title",
+            "episode": 99,
+            "playback_id": "private",
+            "encoder_ref": "private",
+        },
+    }
+    for grants in (
+        ("games", "control"),
+        ("game_input", "activity"),
+        ("game_keyboard_mouse", "activity"),
+        ("game_images", "activity"),
+    ):
+        async with assistant(test_superuser, *grants) as session:
+            (game,) = (await call(session, "my_game_sessions"))["items"]
+            assert game["title"] == "Private game"
+            assert "companion" not in game and str(episode.guid) not in str(game)
+
+    async with assistant(test_superuser, "games", "activity") as session:
+        (game,) = (await call(session, "my_game_sessions"))["items"]
+        assert game["companion"] == {
+            "media_guid": str(episode.guid),
+            "media_type": "EPISODES",
+            "title": "Pilot",
+            "show_title": "Series",
+            "season": 2,
+            "episode": 4,
+            "state": "playing",
+            "position_seconds": 776.5,
+            "duration_seconds": 2300,
+        }
+        assert "context" not in game and "private" not in str(game)
+
+
+async def test_game_companion_follows_current_playback_and_access(
+    assistant, test_user, test_user2, db_session, monkeypatch
+):
+    from streamarr.modules.gaming.services import coordinator
+    from streamarr.modules.media.models.media import MediaType
+
+    test_user.parental_max_age = 12
+    test_user.allowed_libraries = ["games", "movies", "music"]
+    game = await _create_media_item(db_session, media_type=MediaType.GAMES, min_age=6)
+    movie = await _create_media_item(db_session, min_age=6)
+    blocked = await _create_media_item(db_session, min_age=16)
+    song = await _create_media_item(db_session, media_type=MediaType.SONGS)
+    card = {
+        "session_id": "mine",
+        "runner_id": "default",
+        "title": game.title,
+        "devices": 1,
+    }
+    media = {"guid": str(movie.guid), "kind": "movie", "paused": False, "position": 9}
+
+    async def snapshots(owner, scope):
+        assert owner == str(test_user.guid) and scope == "coordinator:list"
+        return [card, card | {"session_id": "other"}], {}, set()
+
+    monkeypatch.setattr(coordinator, "_game_snapshots", snapshots)
+    for sid, owner in (("mine", test_user), ("other", test_user2)):
+        await coordinator.record_session(
+            user_id=str(owner.guid), session_id=sid, media_id=str(game.guid)
+        )
+        await coordinator.update_session_context(sid, {"media": media})
+    async with assistant(test_user, "games", "activity") as session:
+
+        async def current(**updates):
+            await coordinator.update_session_context("mine", updates)
+            (row,) = (await call(session, "my_game_sessions"))["items"]
+            assert row["session_id"] == "mine"
+            return row.get("companion")
+
+        assert (await current())["media_guid"] == str(movie.guid)
+        track = await current(media=media | {"guid": str(song.guid), "kind": "song"})
+        assert track["media_type"] == "SONGS" and track["duration_seconds"] is None
+        assert await current(media_updated_at=1) is None
+        assert await current(media=None) is None
+        for change in (
+            {"guid": str(blocked.guid)},
+            {"guid": "invalid"},
+            {"kind": "episode"},
+            {"parked": True},
+            {"paused": True},
+        ):
+            assert await current(media=media | change) is None
+        card["parked"] = True
+        assert await current(media=media) is None
+        card.update(parked=False, devices=0)
+        assert await current() is None
+        card["devices"] = 1
+        test_user.allowed_libraries = ["games"]
+        await db_session.commit()
+        assert await current(media=media) is None
+
+
 async def test_game_image_and_input_are_independent_scoped_permissions(
     assistant, test_superuser, connected_game, monkeypatch
 ):

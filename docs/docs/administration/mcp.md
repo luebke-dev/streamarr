@@ -34,7 +34,7 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Organize | Use `set_media_state` to update favorites, reactions or watched status. Use `create_playlist`, `add_to_playlist`, `remove_from_playlist` and `remove_history_entry` for personal data. |
 | Requests | Follow your own threads with `my_requests` and `my_issues`. Use `update_request` or `update_issue` to comment or withdraw. Automatic approval of `request_media` can start a download using the library rules. |
 | Downloads | Use `download_on_demand` for an eligible title under the user's existing limits. |
-| Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Controlling media alongside a game with `game_media` also requires Control. |
+| Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Add Activity to see what is playing alongside the game. Add Control to use `game_media`. |
 | Game images | Read `my_game_sessions` and request a single JPEG with `game_snapshot`. The client may send this image to its model provider. |
 | Game input | Read `my_game_sessions` and use `send_game_input` for short button combinations and stick movements in a connected game. |
 | Game keyboard and mouse | Read `my_game_sessions`, type with `send_game_text` and use `send_game_keyboard_mouse` for key combinations, aiming, clicks, drags and scrolling in a connected game. |
@@ -51,6 +51,10 @@ Give your assistant **Activity** and **Games**. Add **Control** to switch from a
 2. Call `play_game` with `device_guid` and `game_guid`. The default `resolution` is `auto`, which fits the target display. An explicit size such as `2560x1440` applies to this launch only. A running session keeps its size. If multiple versions are installed, choose one on the target.
 3. Streamarr saves a paused video before switching. If the video is playing, approve the change on the target device. A group session stays open. Remote game launches skip automatic public broadcasts.
 4. Check `my_game_sessions` for the connected device count and the latest reported resolution. A `sent` response confirms delivery to the connection only.
+
+Use `active_playbacks` for the main player. For picture-in-picture or music during a game, check the game's `companion` field in `my_game_sessions`. It requires both **Games** and **Activity**. It includes the library title, `position_seconds`, and the duration if known. Episodes can also include the series title, season and episode number. Streamarr checks access to each title.
+
+The field disappears when the player reports a pause or stop, the game is parked, or the last playback update is more than 12 seconds old. A missing field alone cannot confirm that a stop command succeeded.
 
 **Game images** and **Game input** are separate opt-in permissions. Each call to `game_snapshot` captures the latest game frame at its original resolution, before stream scaling. For example, a 5120 × 1440 game returns a 5120 × 1440 JPEG even if the player receives a smaller video stream. The small previews on Continue remain separate.
 

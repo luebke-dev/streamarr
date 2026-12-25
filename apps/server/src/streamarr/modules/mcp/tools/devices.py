@@ -17,7 +17,7 @@ from streamarr.modules.devices.services.commands import send_device_command_by_d
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.mcp.access import Account, Limit, Page, account
 from streamarr.modules.mcp.tools.personal_lists import owned_list
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.services import history_views as viewing_history
 from streamarr.modules.playback.services.source_selection import available_local_items
 from streamarr.shared.remote_control import (
@@ -102,18 +102,14 @@ async def my_devices(ctx: Context, page: Page = 1, limit: Limit = 20) -> dict[st
     return {"items": result, "total": rows.total, "page": page}
 
 
-async def active_playbacks(ctx: Context) -> dict[str, Any]:
-    """List my connected players with current title, episode, position and duration. Games use my_game_sessions."""
-    a = account(ctx)
-    sessions = await devices.list_my_active_device_sessions(a.user, a.db)
-    active = [
-        s
-        for s in sessions.items
-        if s.current_media_guid and s.playback_state in {"playing", "paused"}
-    ]
-    items = await a.visible_many([s.current_media_guid for s in active])
+async def playback_titles(
+    a: Account, items: dict[UUID, MediaItem]
+) -> dict[UUID, dict[str, Any]]:
+    """Resolve visible playback titles and episode parents from the catalog in batches."""
     parents = await a.visible_many(
-        [item.parent_guid for item in items.values() if item.parent_guid]
+        item.parent_guid
+        for item in items.values()
+        if item.media_type == MediaType.EPISODES and item.parent_guid
     )
     shows = await a.visible_many(
         [
@@ -122,10 +118,9 @@ async def active_playbacks(ctx: Context) -> dict[str, Any]:
             if item.media_type == MediaType.SEASONS and item.parent_guid
         ]
     )
-    result = []
-    for session in active:
-        item = items.get(session.current_media_guid)
-        if not item or item.media_type == MediaType.GAMES:
+    titles = {}
+    for item in items.values():
+        if item.media_type == MediaType.GAMES:
             continue
         parent = parents.get(item.parent_guid) if item.parent_guid else None
         show = (
@@ -133,25 +128,44 @@ async def active_playbacks(ctx: Context) -> dict[str, Any]:
             if parent and parent.parent_guid and parent.media_type == MediaType.SEASONS
             else parent
         )
-        result.append(
-            {
-                **_item(item),
-                "device_guid": str(session.device_guid),
-                "device_name": session.device_name,
-                "state": session.playback_state,
-                "position_seconds": session.current_playback_position,
-                "duration_seconds": session.current_playback_duration,
-                "show_title": show.title
-                if show and show.media_type == MediaType.SHOWS
-                else None,
-                "episode": item.sequence_number
-                if item.media_type == MediaType.EPISODES
-                else None,
-                "season": parent.sequence_number
-                if parent and parent.media_type == MediaType.SEASONS
-                else None,
-            }
-        )
+        titles[item.guid] = {
+            **_item(item),
+            "show_title": show.title
+            if show and show.media_type == MediaType.SHOWS
+            else None,
+            "episode": item.sequence_number
+            if item.media_type == MediaType.EPISODES
+            else None,
+            "season": parent.sequence_number
+            if parent and parent.media_type == MediaType.SEASONS
+            else None,
+        }
+    return titles
+
+
+async def active_playbacks(ctx: Context) -> dict[str, Any]:
+    """List my primary players with title, episode, position and duration. For games and their companion media, use my_game_sessions."""
+    a = account(ctx)
+    sessions = await devices.list_my_active_device_sessions(a.user, a.db)
+    active = [
+        s
+        for s in sessions.items
+        if s.current_media_guid and s.playback_state in {"playing", "paused"}
+    ]
+    items = await a.visible_many(s.current_media_guid for s in active)
+    titles = await playback_titles(a, items)
+    result = [
+        {
+            **titles[s.current_media_guid],
+            "device_guid": str(s.device_guid),
+            "device_name": s.device_name,
+            "state": s.playback_state,
+            "position_seconds": s.current_playback_position,
+            "duration_seconds": s.current_playback_duration,
+        }
+        for s in active
+        if s.current_media_guid in titles
+    ]
     return {"items": result}
 
 
