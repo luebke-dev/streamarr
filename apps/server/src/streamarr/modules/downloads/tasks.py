@@ -2,7 +2,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from streamarr.core.database import sessionmanager
@@ -17,11 +17,7 @@ from streamarr.modules.downloads.services.import_delivery import resume_imports
 from streamarr.modules.libraries.types import get_plugin_instance
 
 # Unified media models
-from streamarr.modules.media.models.media import (
-    MediaFile,
-    MediaItem,
-    MediaReleaseLink,
-)
+from streamarr.modules.media.models.media import MediaReleaseLink
 
 logger = logging.getLogger(__name__)
 
@@ -113,71 +109,23 @@ async def add_music_download(release_guid: str, user_guid: str | None = None) ->
     await _add_download_impl(release_guid, "music", user_guid)
 
 
-async def _maybe_trigger_intro_detection(db, result: dict) -> None:
-    """Auto-trigger intro detection after a TV episode is imported."""
-    from streamarr.modules.playback.tasks import detect_intro_outro_season
+async def _prepare_imported_video(db, result: dict) -> None:
+    """An unavailable analysis host must not turn a good import into a retry."""
+    from streamarr.modules.playback.services.video_preparation import (
+        prepare_imported_video,
+    )
 
+    # Only fresh video imports carry a preparation policy. A normal import
+    # keeps the existing marker scan without preloading the seek bar.
+    if "prepare_playback" not in result:
+        return
+    media_id = result["media_item_guid"]
     try:
-        media_item_guid = result.get("media_item_guid")
-        if not media_item_guid:
-            return
-
-        item_result = await db.execute(
-            select(MediaItem).where(MediaItem.guid == uuid.UUID(media_item_guid))
+        await prepare_imported_video(
+            db, uuid.UUID(media_id), preload=result["prepare_playback"]
         )
-        media_item = item_result.scalar_one_or_none()
-        if not media_item or not media_item.parent_guid:
-            return
-
-        # Check this is an episode (has season parent which has show parent)
-        season_result = await db.execute(
-            select(MediaItem).where(MediaItem.guid == media_item.parent_guid)
-        )
-        season = season_result.scalar_one_or_none()
-        if not season or not season.parent_guid:
-            return
-
-        # Fingerprint is now extracted during episode import in shows.py.
-        # Just check if enough episodes have fingerprints to trigger detection.
-
-        # Count episodes with fingerprints in this season
-        ep_count = await db.scalar(
-            select(func.count(func.distinct(MediaItem.guid)))
-            .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
-            .where(
-                MediaItem.parent_guid == season.guid,
-                MediaFile.chromaprint_raw.isnot(None),
-            )
-        )
-
-        if (ep_count or 0) >= 2:
-            logger.info(
-                "Auto-triggering intro detection for season %s (%d episodes with fingerprints)",
-                season.guid,
-                ep_count,
-            )
-            await detect_intro_outro_season.kiq(str(season.guid))
-    except Exception as e:
-        logger.warning("Failed to auto-trigger intro detection: %s", e)
-
-
-async def _maybe_trigger_credits_detection(result: dict) -> None:
-    """Auto-trigger credits detection after a movie is imported."""
-    from streamarr.modules.playback.tasks import detect_credits_movie
-
-    try:
-        media_item_guid = result.get("media_item_guid")
-        # Only trigger for movies (result has movie_title, not season_number)
-        if not media_item_guid or "movie_title" not in result:
-            return
-
-        logger.info(
-            "Auto-triggering credits detection for movie %s",
-            result.get("movie_title", media_item_guid),
-        )
-        await detect_credits_movie.kiq(media_item_guid)
-    except Exception as e:
-        logger.warning("Failed to auto-trigger credits detection: %s", e)
+    except Exception as exc:
+        logger.warning("Failed to prepare imported video %s: %s", media_id, exc)
 
 
 @broker.task(task_name="streamarr.worker:promote_favorite_to_library")
@@ -257,11 +205,7 @@ async def handle_completed_download(
                     result.get("files_imported", 0),
                 )
 
-                # Auto-trigger intro detection for TV show episodes
-                await _maybe_trigger_intro_detection(db, result)
-
-                # Auto-trigger credits detection for movies
-                await _maybe_trigger_credits_detection(result)
+                await _prepare_imported_video(db, result)
             else:
                 logger.error(
                     "Failed to handle completed download %s: %s",

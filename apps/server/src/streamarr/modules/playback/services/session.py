@@ -37,10 +37,7 @@ from streamarr.modules.playback.services.decision import (
     direct_file_eligible,
     parse_probe_data,
 )
-from streamarr.modules.playback.services.media_marker import (
-    MediaMarkerService,
-    missing_episode_markers,
-)
+from streamarr.modules.playback.services.media_marker import MediaMarkerService
 from streamarr.modules.playback.services.play import (
     apply_audio_quality_restrictions,
     apply_quality_restrictions,
@@ -51,9 +48,9 @@ from streamarr.modules.playback.services.play import (
     resolve_play_action,
     select_streams_for_user,
     start_transcode_container,
-    start_trickplay_container,
 )
 from streamarr.modules.playback.services.tokens import get_play_token_service
+from streamarr.modules.playback.services.video_preparation import video_jobs
 from streamarr.modules.settings.services.sections import SettingsSections
 from streamarr.modules.transcoding.formats import (
     TranscodingDisallowedError,
@@ -353,29 +350,19 @@ def _is_hdr_video(probe: dict | None) -> bool:
     return video.get("color_transfer") in ("smpte2084", "arib-std-b67")
 
 
-async def _enqueue_episode_analysis(season_id: UUID, episode_id: UUID) -> None:
-    from streamarr.modules.playback.tasks import detect_intro_outro_season
-
-    redis = await _get_redis()
-    key = f"markers:on-demand:{episode_id}"
-    if not await redis.set(key, "1", nx=True, ex=3600):
-        return
-    try:
-        await detect_intro_outro_season.kiq(str(season_id), str(episode_id))
-    except Exception:
-        await redis.delete(key)
-        raise
-
-
-def schedule_episode_analysis(item, markers: list[PlayerMarker]) -> None:
-    if item.media_type != MediaType.EPISODES or not item.parent_guid:
-        return
-    if not missing_episode_markers(markers):
-        return
-    _supervise_background_task(
-        _enqueue_episode_analysis(item.parent_guid, item.guid),
-        name="episode_marker_analysis",
-    )
+def schedule_video_preparation(
+    item: MediaItem,
+    markers: list[PlayerMarker],
+    *,
+    source: MediaFile | None = None,
+    session_id: str | None = None,
+    user_guid: UUID | None = None,
+) -> None:
+    jobs = video_jobs(item, markers, source=source, session_id=session_id)
+    for name, job in jobs.items():
+        _supervise_background_task(
+            job, name=name, user_guid=str(user_guid) if user_guid else None
+        )
 
 
 def _select_playback_streams(
@@ -1094,14 +1081,13 @@ class PlaybackSessionService:
         local_only: bool,
     ) -> None:
         """Run once per ready playback, including direct files without an HLS session."""
-        if not result["audio_only"]:
-            session_id = result["session_id"] or f"direct-{file.guid}"
-            _supervise_background_task(
-                start_trickplay_container(file.file_path, session_id),
-                name="start_trickplay_container",
-                user_guid=str(user_guid),
-            )
-        schedule_episode_analysis(item, result.get("markers") or [])
+        schedule_video_preparation(
+            item,
+            result.get("markers") or [],
+            source=None if result["audio_only"] else file,
+            session_id=result["session_id"],
+            user_guid=user_guid,
+        )
         if not local_only and is_episode_candidate(item):
             _supervise_background_task(
                 _prefetch_next_episode(item.guid, user_guid=user_guid),

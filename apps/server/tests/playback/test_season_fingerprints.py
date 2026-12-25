@@ -55,19 +55,19 @@ async def test_extract_full_prefix_from_a_typed_analysis():
 @pytest.mark.asyncio
 async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monkeypatch):
     from streamarr.modules.playback import tasks as worker
-    from streamarr.modules.playback.services import session as playback
+    from streamarr.modules.playback.services import video_preparation as playback
 
     redis = AsyncMock()
     redis.set.side_effect = [True, False, True]
     job = AsyncMock(side_effect=[None, RuntimeError("offline")])
-    monkeypatch.setattr(playback, "_get_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(playback, "get_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(worker.detect_intro_outro_season, "kiq", job)
     season, episode = uuid4(), uuid4()
-    await playback._enqueue_episode_analysis(season, episode)
-    await playback._enqueue_episode_analysis(season, episode)
+    await playback.enqueue_marker_analysis(episode, season_id=season)
+    await playback.enqueue_marker_analysis(episode, season_id=season)
     job.assert_awaited_once_with(str(season), str(episode))
     with pytest.raises(RuntimeError):
-        await playback._enqueue_episode_analysis(season, episode)
+        await playback.enqueue_marker_analysis(episode, season_id=season)
     redis.delete.assert_awaited_once_with(f"markers:on-demand:{episode}")
 
 

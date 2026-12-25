@@ -36,10 +36,10 @@ async def get_markers_for_player(
     if analyze:
         # A local download bypasses the normal play request.
         from streamarr.modules.playback.services.session import (
-            schedule_episode_analysis,
+            schedule_video_preparation,
         )
 
-        schedule_episode_analysis(item, markers)
+        schedule_video_preparation(item, markers)
     return markers
 
 

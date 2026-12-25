@@ -50,7 +50,6 @@ from streamarr.modules.transcoding.services.transcode_lifecycle import (  # noqa
     probe_video_full,
     probe_video_metadata,
     start_transcode_container,
-    start_trickplay_container,
 )
 
 logger = logging.getLogger(__name__)

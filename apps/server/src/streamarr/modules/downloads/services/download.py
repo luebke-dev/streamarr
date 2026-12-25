@@ -22,7 +22,7 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
-from streamarr.modules.downloads.clients.base import PLAY_NOW
+from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
@@ -1083,7 +1083,40 @@ class DownloadService:
             logger.error("Downloader with ID %s not found.", download.downloader_id)
             return {"success": False, "error": "Downloader not found"}
 
-        return await self._import_from_storage(download, path, expected_files)
+        result = await self._import_from_storage(download, path, expected_files)
+        kind = result.get("media_type")
+        if (
+            result.get("success")
+            and result.get("files_imported")
+            and result.get("media_item_guid")
+            and kind in (MediaType.EPISODES, MediaType.SHOWS, MediaType.MOVIES)
+        ):
+            priority = await self._completed_priority(
+                downloader, external_id, result["media_item_guid"]
+            )
+            result["prepare_playback"] = priority == PLAY_NOW or (
+                priority == PREFETCH and kind != MediaType.MOVIES
+            )
+        return result
+
+    async def _completed_priority(
+        self, downloader: Downloader, external_id: str, media_id: str
+    ) -> int | None:
+        # The downloader persists the priority, including promotions. The
+        # dispatch hint in Redis can expire long before a transfer completes.
+        try:
+            job_id = str(uuid.UUID(external_id))
+            client = self.get_downloader_client(downloader)
+            try:
+                async with asyncio.timeout(2):
+                    job = await client.get_job(job_id)
+                if job.get("id") == job_id and isinstance(job.get("priority"), int):
+                    return job["priority"]
+            finally:
+                await client.close()
+        except Exception:
+            logger.debug("Could not read completed video priority", exc_info=True)
+        return await requested_priority(media_id)
 
     async def _import_from_storage(
         self, download: Download, path: str, expected_files: list[str] | None

@@ -150,7 +150,7 @@ class TestPlayMedia:
     ):
         from streamarr.modules.acquisition.tasks import auto_download_media_item
         from streamarr.modules.indexers.services.indexer import IndexerService
-        from streamarr.modules.playback.services import session
+        from streamarr.modules.playback.services import session, video_preparation
 
         await SettingsService(db_session).set_many({
             "plugin.shows.enable_prefetch_downloads": True,
@@ -177,8 +177,8 @@ class TestPlayMedia:
         with (
             patch.object(session, "_background_tasks", tasks),
             patch.object(session.sessionmanager, "session", sessions),
-            patch.object(session, "_enqueue_episode_analysis", new_callable=AsyncMock),
-            patch.object(session, "start_trickplay_container", new_callable=AsyncMock) as trickplay,
+            patch.object(video_preparation, "enqueue_marker_analysis", new_callable=AsyncMock),
+            patch.object(video_preparation, "start_trickplay_container", new_callable=AsyncMock) as trickplay,
             patch.object(session, "start_transcode_container", new_callable=AsyncMock),
             patch.object(auto_download_media_item, "kiq", AsyncMock(wraps=auto_download_media_item)) as enqueue,
             patch.object(IndexerService, "search_shows", return_value=[]) as search,

@@ -110,6 +110,8 @@ Each built-in downloader gives all available download slots to the highest activ
 
 Lower priorities yield at the next checkpoint and resume automatically. Pressing Play for a queued or running episode raises its priority in place. Explicit pauses and speed limits stay in effect. Browsing a library or checking availability leaves priorities unchanged.
 
+For movies and episodes requested with **Play now** and episodes fetched with **Next episode**, Streamarr starts generating seek previews as soon as the import finishes. It checks for missing credits and compares episodes in the same season to find missing intros. Playback can start while the previews are still being generated. For background downloads, preview generation starts at playback.
+
 If a Usenet provider temporarily stops responding, the downloader keeps the same jobs and their saved progress. It retries when the provider is available again. Check the provider settings if the queue stays idle.
 
 **Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** refreshes automatically. The cards show active transfers first, ordered by progress. Filter by state or search by title, release, downloader or user. The link under the total rate opens **Downloaders**.

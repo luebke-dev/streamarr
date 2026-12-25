@@ -20,7 +20,7 @@ from streamarr.modules.playback.schemas.media_marker import MediaMarkerCreate
 from streamarr.modules.playback.services.chapters import read_chapters
 from streamarr.modules.playback.services.media_marker import (
     MediaMarkerService,
-    missing_episode_markers,
+    missing_video_markers,
 )
 from streamarr.modules.playback.services.outro import detect_outro
 
@@ -149,7 +149,9 @@ class ChromaprintService:
             current = next((ep for ep in episodes if ep.guid == target and ep.files), None)
             if current is None:
                 return {"detected": 0, "skipped": "missing_episode"}
-            missing = missing_episode_markers(await marker_service.get_effective_markers(target))
+            missing = missing_video_markers(
+                await marker_service.get_effective_markers(target), episode=True
+            )
             need_intro = MarkerType.INTRO in missing
             include_outros = include_outros and MarkerType.OUTRO in missing
             # A playback request must not launch a full season scan. Reuse nearby
