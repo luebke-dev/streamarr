@@ -7,7 +7,7 @@ import { getMediaItem, invalidateMediaCache } from 'src/features/library/mediaAp
 export async function resolveMediaSelection(item) {
   if (item?.guid) return item.guid
   if (item?.in_library && item.id) return item.id
-  const key = ['openlibrary_id', 'igdb_id', 'musicbrainz_id', 'spotify_id', 'tmdb_id'].find(
+  const key = ['openlibrary_id', 'igdb_id', 'musicbrainz_id', 'tmdb_id'].find(
     (field) => item?.[field],
   )
   if (!key) return null
@@ -17,7 +17,9 @@ export async function resolveMediaSelection(item) {
     payload.album_mbid = item.album_mbid
     payload.release_mbid = item.release_mbid
   }
-  const { data } = await api.post('/api/search/get-or-import', payload)
+  // Artist resolution can include a rate-limited catalog lookup and a biography.
+  const options = type === 'ARTISTS' ? { timeout: 30000 } : undefined
+  const { data } = await api.post('/api/search/get-or-import', payload, options)
   return data.guid
 }
 

@@ -107,30 +107,8 @@ async def _fake_session_ctx(session):
 
 
 # ---------------------------------------------------------------------------
-# _parse_spotify_date
+# parse_partial_date
 # ---------------------------------------------------------------------------
-
-
-class TestParseSpotifyDate:
-    def test_yyyy(self):
-        from streamarr.shared.dates import parse_spotify_date as _parse_spotify_date
-        assert _parse_spotify_date("2024") == date(2024, 1, 1)
-
-    def test_yyyy_mm(self):
-        from streamarr.shared.dates import parse_spotify_date as _parse_spotify_date
-        assert _parse_spotify_date("2024-06") == date(2024, 6, 1)
-
-    def test_yyyy_mm_dd(self):
-        from streamarr.shared.dates import parse_spotify_date as _parse_spotify_date
-        assert _parse_spotify_date("2024-06-15") == date(2024, 6, 15)
-
-    def test_none(self):
-        from streamarr.shared.dates import parse_spotify_date as _parse_spotify_date
-        assert _parse_spotify_date(None) is None
-
-    def test_invalid(self):
-        from streamarr.shared.dates import parse_spotify_date as _parse_spotify_date
-        assert _parse_spotify_date("not-a-date") is None
 
 
 # ---------------------------------------------------------------------------
@@ -252,54 +230,6 @@ async def test_import_provider(kind, task, provider, scenario, monkeypatch):
     else:
         notify.assert_not_awaited()
         service.create_media_item.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["artist", "album"])
-@pytest.mark.parametrize("scenario", ["duplicate", "disabled", "no_client", "missing", "error", "ok"])
-async def test_music_import(kind, scenario, monkeypatch):
-    from streamarr.modules.metadata import tasks as worker
-    from streamarr.integrations.spotify.music_import import SpotifyMusicImportService
-
-    db = _mock_session()
-    service = SpotifyMusicImportService(db)
-    service.collection.media = AsyncMock()
-    service.collection.reference = AsyncMock(return_value=_make_media_item())
-    service.collection.select_album = AsyncMock()
-    service._import_track = AsyncMock()
-    service.media_service.get_by_external_id.return_value = _make_media_item() if scenario == "duplicate" else None
-    service.media_service.create_media_item.return_value = _make_media_item()
-    service._ensure_music_library = AsyncMock(return_value=scenario != "disabled")
-    client = AsyncMock()
-    details = getattr(client, f"get_{kind}_details")
-    details.return_value = None if scenario == "missing" else {"name": "Sample", "artists": [], "tracks": {"items": []}}
-    if scenario == "error":
-        details.side_effect = RuntimeError("offline")
-    client.get_album_tracks.return_value = [{"name":"Example","id":"recording"}]
-    client.get_artist_albums.return_value = [{"id":"a"}, {}, {"id":"b"}]
-    service._get_spotify_client = AsyncMock(return_value=None if scenario == "no_client" else client)
-    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
-    monkeypatch.setattr("streamarr.integrations.spotify.music_import.SpotifyMusicImportService", lambda db: service)
-    queue = AsyncMock()
-    monkeypatch.setattr(worker.import_album, "kiq", queue)
-    if scenario == "error":
-        with pytest.raises(RuntimeError, match="offline"):
-            await getattr(worker, f"import_{kind}")("track")
-    else:
-        await getattr(worker, f"import_{kind}")("track")
-    if scenario in {"duplicate","disabled","no_client"}:
-        details.assert_not_awaited()
-    else:
-        client.close.assert_awaited_once()
-    if scenario == "ok":
-        service.collection.reference.assert_awaited_once()
-        db.commit.assert_awaited_once()
-        if kind == "album":
-            client.get_album_tracks.assert_awaited_once_with("track")
-            service._import_track.assert_awaited_once()
-    else:
-        service.collection.reference.assert_not_awaited()
-    assert [call.args[0] for call in queue.await_args_list] == (["a","b"] if kind == "artist" and scenario == "ok" else [])
 
 
 class TestSearchMediaItemReleases:
@@ -545,7 +475,7 @@ class TestSearchMediaItemReleases:
             media_type=MediaType.SONGS,
             description="Test Artist",
         )
-        song.external_ids = [_make_ext_id("spotify", "spotify123")]
+        song.external_ids = [_make_ext_id("musicbrainz_recording", "recording123")]
         song.releases = []
 
         result_mock = MagicMock()
@@ -581,12 +511,12 @@ class TestSearchMediaItemReleases:
             mock_indexer_service.search_music_releases.assert_awaited()
 
     @pytest.mark.asyncio
-    async def test_no_spotify_id_for_song(self):
+    async def test_no_recording_id_for_song(self):
         from streamarr.modules.acquisition.tasks import search_media_item_releases
 
         session = _mock_session()
         song = _make_media_item(media_type=MediaType.SONGS)
-        song.external_ids = []  # No Spotify ID
+        song.external_ids = []  # No recording ID
         song.releases = []
 
         result_mock = MagicMock()
@@ -2298,7 +2228,7 @@ class TestSearchReleasesEdgeCases:
 
     @pytest.mark.asyncio
     async def test_song_uses_catalogue_names_with_an_optional_metadata_id(self):
-        """An optional Spotify metadata ID must not replace the artist and song query."""
+        """An optional recording ID must not replace the artist and song query."""
         from streamarr.modules.acquisition.tasks import search_media_item_releases
 
         session = _mock_session()
@@ -2308,7 +2238,7 @@ class TestSearchReleasesEdgeCases:
             media_type=MediaType.SONGS,
             description="Test Artist",
         )
-        song.external_ids = [_make_ext_id("spotify", "spotify123")]
+        song.external_ids = [_make_ext_id("musicbrainz_recording", "recording123")]
         song.releases = []
 
         result_mock = MagicMock()

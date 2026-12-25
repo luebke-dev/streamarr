@@ -171,12 +171,6 @@ class SettingsSections:
             "igdb_client_secret": await self._settings_service.get(
                 "plugin.igdb.client_secret"
             ),
-            "spotify_client_id": await self._settings_service.get(
-                "plugin.spotify.client_id"
-            ),
-            "spotify_client_secret": await self._settings_service.get(
-                "plugin.spotify.client_secret"
-            ),
             "locale": await self._settings_service.get("system.locale", "de-DE"),
         }
 
@@ -185,8 +179,6 @@ class SettingsSections:
         tmdb_api_key: str | None = None,
         igdb_client_id: str | None = None,
         igdb_client_secret: str | None = None,
-        spotify_client_id: str | None = None,
-        spotify_client_secret: str | None = None,
         locale: str | None = None,
     ) -> dict[str, Any]:
         """Update metadata provider settings."""
@@ -198,14 +190,6 @@ class SettingsSections:
         if igdb_client_secret is not None:
             await self._settings_service.set(
                 "plugin.igdb.client_secret", igdb_client_secret
-            )
-        if spotify_client_id is not None:
-            await self._settings_service.set(
-                "plugin.spotify.client_id", spotify_client_id
-            )
-        if spotify_client_secret is not None:
-            await self._settings_service.set(
-                "plugin.spotify.client_secret", spotify_client_secret
             )
         if locale is not None:
             await self._settings_service.set("system.locale", locale)

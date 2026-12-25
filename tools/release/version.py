@@ -106,7 +106,6 @@ INTERNAL = [
     ROOT / "services/coordinator" / "Cargo.toml",
     ROOT / "services/downloaders" / "torrent" / "Cargo.toml",
     ROOT / "services/downloaders" / "usenet" / "Cargo.toml",
-    ROOT / "services/downloaders" / "spotify" / "Cargo.toml",
 ]
 
 

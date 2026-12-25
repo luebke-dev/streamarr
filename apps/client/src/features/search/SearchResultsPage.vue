@@ -96,8 +96,12 @@
             />
           </div>
 
+          <div v-if="loadingMusic && !loading" class="row items-center q-gutter-sm q-mb-sm text-grey-4" role="status">
+            <q-spinner size="18px" />
+            <span>{{ $t('searchResultsPage.loadingMusic') }}</span>
+          </div>
           <q-banner
-            v-if="incompleteMusic && !loading"
+            v-else-if="incompleteMusic && !loading"
             rounded
             :inline-actions="$q.screen.gt.xs"
             class="bg-transparent q-mb-sm text-grey-4"
@@ -180,8 +184,13 @@
                   :couch-id="String(resultKey(item, idx))"
                   @focusin="selected = item"
                   @mouseenter="selected = item"
+                  :aria-busy="openingResult === item"
                   @click="navigateToResult(item)"
                 />
+                <div v-if="openingResult === item" class="opening-result" role="status">
+                  <q-spinner size="24px" />
+                  <span class="q-sr-only">{{ $t('common.loading') }}</span>
+                </div>
                 <PosterCaption :item="item" :subtitle="getSubtitle(item)" />
               </div>
             </SearchGrid>
@@ -290,8 +299,11 @@ const {
   contentRatingOptions,
   performSearch,
   incompleteMusic,
+  loadingMusic,
+  cancelSearch,
   retrySearch,
   loadMore,
+  openingResult,
   navigateToResult,
   filterGenreOptions,
   filterPersonOptions,
@@ -342,7 +354,7 @@ onQueryChange((q, activeFilters) => {
   restore = null
   if (q || Object.keys(activeFilters).length > 0) {
     performSearch(q || null, activeFilters)
-  }
+  } else cancelSearch()
 })
 
 const searchQuery = computed(() => urlSearchQuery.value)
@@ -359,7 +371,7 @@ const hasSearchContext = computed(() => Boolean(searchQuery.value || isBrowseMod
 const people = usePersonResults(searchQuery, computed(() => !!filters.value.media_type || activeFilterCount.value > 0))
 const hasNoResults = computed(
   () =>
-    hasSearchContext.value && searchResults.value.length === 0 && listResults.value.length === 0 && !people.value.length,
+    !loadingMusic.value && !incompleteMusic.value && hasSearchContext.value && searchResults.value.length === 0 && listResults.value.length === 0 && !people.value.length,
 )
 const resultSummary = computed(() =>
   t('searchResultsPage.resultsFound', { count: totalResults.value + people.value.length }),
@@ -456,7 +468,19 @@ function onSentinel(entry) {
 }
 
 .search-item {
+  position: relative;
   min-width: 0;
+}
+.opening-result {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  display: grid;
+  padding: 6px;
+  color: white;
+  background: rgb(0 0 0 / 75%);
+  border-radius: 50%;
+  pointer-events: none;
 }
 .search-preview {
   display: flex;

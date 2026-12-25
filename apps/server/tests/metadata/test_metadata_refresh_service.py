@@ -326,7 +326,6 @@ async def test_refresh_worker_closes_provider_on_error():
 @pytest.mark.parametrize("domain, config", [
     ("tmdb", {"api_key": "key"}),
     ("tvdb", {"api_key": "key"}),
-    ("spotify", {"client_id": "id", "client_secret": "secret"}),
     ("igdb", {"client_id": "id", "client_secret": "secret"}),
 ])
 async def test_registered_metadata_provider_requires_all_credentials(domain, config, db_session):

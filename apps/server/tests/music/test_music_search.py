@@ -47,7 +47,6 @@ async def test_music_with_no_provider_and_artist_album_track_result_types(db_ses
     artist, album, song = await seed(db_session)
     service = SearchService(db_session)
     service._active_library_types = {"MUSIC"}
-    service._get_spotify_client = AsyncMock(return_value=None)
     service._get_musicbrainz_client = AsyncMock(return_value=None)
     request = SearchRequest(
         query="Echo", search_type=SearchType.MUSIC, with_facets=True
@@ -91,7 +90,6 @@ async def test_artist_and_title_search_keeps_types_facets_and_age_scope(db_sessi
     await db_session.flush()
     service = SearchService(db_session)
     service._active_library_types = {"MUSIC"}
-    service._get_spotify_client = AsyncMock(return_value=None)
     service._get_musicbrainz_client = AsyncMock(return_value=None)
     matches = await service.search(
         SearchRequest(query="Window - Morning Choir", search_type=SearchType.MUSIC),

@@ -30,13 +30,13 @@
       </div>
 
       <div v-else class="media-scrollable-row">
-        <div v-for="item in items" :key="item.guid || item.id" class="media-item">
+        <div v-for="item in items" :key="item.guid || getResultKey(item)" class="media-item">
           <slot name="item" :item="item">
             <PosterCard
               :media="item"
               :type="getItemType(item)"
               :title="item.title"
-              :couch-id="String(item.guid || item.id || item.title)"
+              :couch-id="String(item.guid || getResultKey(item))"
               :friend-watchers="item.friend_watchers"
               @tv-play="play(item)"
               :image-url="getPosterUrl(item)"
@@ -62,6 +62,7 @@
 import { computed } from 'vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
+import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 
@@ -89,6 +90,7 @@ function play(item) {
 }
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
+const { getResultKey } = useMediaTypeMapping()
 
 // Hide entirely when there is no content and no placeholder configured
 const visible = computed(() => props.loading || props.items.length > 0 || !!props.emptyText)

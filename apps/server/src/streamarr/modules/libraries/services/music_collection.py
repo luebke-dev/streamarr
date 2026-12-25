@@ -24,6 +24,7 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.music.services.tracks import (
+    catalog_spellings,
     disc_number,
     name_key,
     probe_track,
@@ -124,7 +125,7 @@ class MusicCollection:
                 .where(
                     MediaItem.media_type == kind,
                     MediaItem.parent_guid == (parent.guid if parent else None),
-                    MediaItem.title == title,
+                    MediaItem.title.in_(catalog_spellings(title)),
                 )
                 .limit(2)
             )

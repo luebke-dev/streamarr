@@ -219,8 +219,6 @@ class TestMetadataSettings:
         assert result["tmdb_api_key"] is None
         assert result["igdb_client_id"] is None
         assert result["igdb_client_secret"] is None
-        assert result["spotify_client_id"] is None
-        assert result["spotify_client_secret"] is None
         assert result["locale"] == "de-DE"
 
     @pytest.mark.asyncio
@@ -240,7 +238,6 @@ class TestMetadataSettings:
         assert result["igdb_client_secret"] == "igdb-secret"
         assert result["locale"] == "en-US"
         # Unchanged
-        assert result["spotify_client_id"] is None
 
 
 class TestEmailSettings:

@@ -3847,7 +3847,7 @@ class TestReprobeAllMediaFiles:
     [
         ("TMDB-ID", MediaType.SHOWS, "42", "TMDB", "https://www.themoviedb.org/tv/42"),
         ("tmdb_movie", MediaType.SHOWS, "9", "TMDB", "https://www.themoviedb.org/movie/9"),
-        ("spotify", MediaType.ALBUMS, "a/b", "Spotify", "https://open.spotify.com/album/a%2Fb"),
+        ("musicbrainz_album", MediaType.ALBUMS, "a/b", "MusicBrainz", "https://musicbrainz.org/release-group/a%2Fb"),
         ("openlibrary_id", MediaType.BOOKS, "/works/OL1W", "Open Library", "https://openlibrary.org/works/OL1W"),
     ],
 )

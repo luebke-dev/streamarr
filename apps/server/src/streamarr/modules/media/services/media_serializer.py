@@ -14,7 +14,6 @@ _PROVIDERS = {
     "tmdb_movie": ("TMDB", "https://www.themoviedb.org/movie/{id}"),
     "tmdb_tv": ("TMDB", "https://www.themoviedb.org/tv/{id}"),
     "igdb": ("IGDB", "https://www.igdb.com/games/{id}"),
-    "spotify": ("Spotify", "https://open.spotify.com/{kind}/{id}"),
     "musicbrainz_recording": ("MusicBrainz", "https://musicbrainz.org/recording/{id}"),
     "musicbrainz_artist": ("MusicBrainz", "https://musicbrainz.org/artist/{id}"),
     "musicbrainz_album": ("MusicBrainz", "https://musicbrainz.org/release-group/{id}"),
@@ -29,7 +28,6 @@ _ALIASES = {
     "openlibrary_id": "openlibrary",
     "musicbrainz": "musicbrainz_recording",
 }
-_SPOTIFY_KINDS = {MediaType.ARTISTS: "artist", MediaType.ALBUMS: "album"}
 
 
 def _provider_key(provider: str) -> str:
@@ -46,7 +44,7 @@ def _external_link(provider: str, provider_id: str, media_type: MediaType) -> Me
     if key == "openlibrary" and provider_id.startswith("/"):
         url = f"https://openlibrary.org{provider_id}"
     else:
-        url = template.format(id=quote(provider_id, safe=""), kind=_SPOTIFY_KINDS.get(media_type, "track"))
+        url = template.format(id=quote(provider_id, safe=""))
     return MediaExternalLinkRead(
         provider=provider, provider_id=provider_id, display_name=display_name, url=url
     )

@@ -18,16 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 # The single canonical fallback locale, used when ``system.locale`` is unset.
-# Every module that needs a default locale/country reads it from here (or the
-# ``get_locale``/``get_country`` helpers) instead of hardcoding "de-DE"/"DE".
 DEFAULT_LOCALE = "de-DE"
-
-
-def locale_to_country(locale: str | None) -> str:
-    """Derive an ISO-3166 country code from a locale string (``de-DE`` → ``DE``)."""
-    if locale and "-" in locale:
-        return locale.rsplit("-", 1)[-1].upper()
-    return DEFAULT_LOCALE.rsplit("-", 1)[-1]
 
 
 # ── Process-global setting cache ────────────────────────────────────────────
@@ -296,19 +287,9 @@ class SettingsService:
         client_secret = await self.get("plugin.igdb.client_secret")
         return client_id, client_secret
 
-    async def get_spotify_credentials(self) -> tuple[str | None, str | None]:
-        """Get Spotify client ID and secret."""
-        client_id = await self.get("plugin.spotify.client_id")
-        client_secret = await self.get("plugin.spotify.client_secret")
-        return client_id, client_secret
-
     async def get_locale(self) -> str:
         """Get the configured system locale (falls back to ``DEFAULT_LOCALE``)."""
         return await self.get("system.locale") or DEFAULT_LOCALE
-
-    async def get_country(self) -> str:
-        """Get the ISO country code derived from the configured locale."""
-        return locale_to_country(await self.get_locale())
 
     # Library settings (plugin-based)
     async def get_library_settings(self, library: str) -> dict[str, Any]:
@@ -395,21 +376,10 @@ async def get_igdb_credentials(session: AsyncSession) -> tuple[str | None, str |
     return await service.get_igdb_credentials()
 
 
-async def get_spotify_credentials(session: AsyncSession) -> tuple[str | None, str | None]:
-    """Standalone helper to get Spotify credentials."""
-    service = SettingsService(session)
-    return await service.get_spotify_credentials()
-
-
 async def get_locale(session: AsyncSession) -> str:
     """Standalone helper to get locale."""
     service = SettingsService(session)
     return await service.get_locale()
-
-
-async def get_country(session: AsyncSession) -> str:
-    """Standalone helper to get the country code derived from the locale."""
-    return await SettingsService(session).get_country()
 
 
 async def get_setting(

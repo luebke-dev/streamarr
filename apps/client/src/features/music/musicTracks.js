@@ -11,32 +11,6 @@ export function musicTags(track) {
   }
 }
 
-/** Local albums take precedence. Keep distinct editions and namesakes separate. */
-export function artistAlbums(artist, albums, canImport) {
-  if (!canImport) return albums
-  const groups = musicTags(artist).release_groups
-  if (!Array.isArray(groups)) return albums
-  const title = (album) => album.title?.trim().toLowerCase()
-  const year = (album) => album.release_date?.slice(0, 4)
-  const key = (item) =>
-    item?.musicbrainz_id ||
-    item?.spotify_id ||
-    musicTags(item).musicbrainz_album ||
-    musicTags(item).spotify_album
-  const local = new Set(albums.map(key))
-  const extra = groups.filter((group) => {
-    const id = key(group)
-    if (!id || !group.title || local.has(id)) return false
-    local.add(id)
-    return !albums.some(
-      (album) =>
-        title(album) === title(group) &&
-        (!year(album) || !year(group) || year(album) === year(group)),
-    )
-  })
-  return albums.concat(extra)
-}
-
 function position(number) {
   const value = Number(number)
   return Number.isSafeInteger(value) && value > 0 ? value : null

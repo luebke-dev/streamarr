@@ -522,7 +522,7 @@ class LibraryBase(ABC):
         Get the preferred metadata provider for this media type.
 
         Returns:
-            str | None: Provider name (e.g., 'tmdb', 'igdb', 'spotify') or None
+            str | None: Provider name (e.g., 'tmdb', 'igdb', 'musicbrainz') or None
         """
         return None
 

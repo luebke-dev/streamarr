@@ -8,7 +8,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 
 from streamarr.integrations.igdb.provider import IGDB
-from streamarr.integrations.spotify.provider import Spotify
 from streamarr.integrations.tmdb.provider import TMDB
 from streamarr.modules.collections.models.list import (
     List,
@@ -24,9 +23,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.settings.services.store import (
-    get_country,
     get_igdb_credentials,
-    get_spotify_credentials,
     get_tmdb_api_key,
 )
 
@@ -58,14 +55,6 @@ class TrendingService:
                 raise ValueError("IGDB credentials not configured")
             self._igdb = IGDB(client_id=client_id, client_secret=client_secret)
         return self._igdb
-
-    async def _get_spotify(self) -> Spotify:
-        if not hasattr(self, "_spotify") or self._spotify is None:
-            client_id, client_secret = await get_spotify_credentials(self.db)
-            if not client_id or not client_secret:
-                raise ValueError("Spotify credentials not configured")
-            self._spotify = Spotify(client_id=client_id, client_secret=client_secret)
-        return self._spotify
 
     async def _get_or_create_system_list(
         self,
@@ -160,95 +149,9 @@ class TrendingService:
 
         return new_ids
 
-    async def get_new_trending_music_ids(self) -> list[str]:
-        """Return Spotify album IDs from the charts that are not yet in the database."""
-        spotify = await self._get_spotify()
-        trending_albums = await spotify.get_trending_albums(limit=50, country=await get_country(self.db))
-        new_ids: list[str] = []
-
-        for album in trending_albums:
-            spotify_id = album.get("id")
-            if not spotify_id:
-                continue
-            result = await self.db.execute(
-                select(MediaItem)
-                .join(MediaExternalId)
-                .where(MediaExternalId.external_id == spotify_id)
-                .where(MediaExternalId.provider == "spotify")
-                .where(MediaItem.media_type == MediaType.ALBUMS)
-                .limit(1)
-            )
-            if result.scalar_one_or_none() is None:
-                new_ids.append(spotify_id)
-                logger.info("Queuing import for trending album Spotify ID %s (%s)", spotify_id, album.get("name"))
-            else:
-                logger.debug("Trending album Spotify ID %s already in database", spotify_id)
-
-        await spotify.close()
-        return new_ids
-
     # ------------------------------------------------------------------
     # Public API – list management
     # ------------------------------------------------------------------
-
-    async def update_trending_music_list(self) -> None:
-        """Update (or create) the trending music list using Spotify charts."""
-        try:
-            trending_list = await self._get_or_create_system_list(
-                update_source="trending_music",
-                name="Trending Music",
-                description="Currently trending albums from Spotify Charts",
-            )
-
-            # Get trending albums from Spotify
-            spotify = await self._get_spotify()
-            trending_albums = await spotify.get_trending_albums(limit=50, country=await get_country(self.db))
-            trending_spotify_ids = [a["id"] for a in trending_albums if a.get("id")]
-            await spotify.close()
-
-            # Find matching albums in DB
-            albums = []
-            for spotify_id in trending_spotify_ids:
-                result = await self.db.execute(
-                    select(MediaItem)
-                    .join(MediaExternalId)
-                    .where(MediaExternalId.provider == "spotify")
-                    .where(MediaExternalId.external_id == spotify_id)
-                    .where(MediaItem.media_type == MediaType.ALBUMS)
-                    .limit(1)
-                )
-                album = result.scalar_one_or_none()
-                if album:
-                    albums.append(album)
-
-            # Clear existing list items
-            existing = await self.db.execute(
-                select(ListItem).where(ListItem.list_guid == trending_list.guid)
-            )
-            for item in existing.scalars().all():
-                await self.db.delete(item)
-
-            for i, album in enumerate(albums[:20]):
-                self.db.add(
-                    ListItem(
-                        list_guid=trending_list.guid,
-                        item_type=ListItemType.MUSIC,
-                        item_guid=album.guid,
-                        order_index=i,
-                    )
-                )
-
-            trending_list.item_count = len(albums[:20])
-            trending_list.last_auto_update = datetime.now(UTC)
-            await self.db.commit()
-            logger.info(
-                "Updated trending music list: %s items (from %s Spotify trending)",
-                len(albums[:20]), len(trending_spotify_ids),
-            )
-
-        except Exception as e:
-            logger.error("Failed to update trending music list: %s", e)
-            raise
 
     async def update_trending_movies_list(self) -> None:
         """Update (or create) the trending movies list using actual TMDB trending data."""

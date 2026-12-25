@@ -261,6 +261,7 @@
               <p class="text-grey-3 text-body1 line-height-lg">
                 {{ mediaItem.description }}
               </p>
+              <ArtistBiographySource v-if="isArtist" :artist="mediaItem" />
             </div>
 
 
@@ -389,6 +390,7 @@ import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
 import MediaAdminPanel from 'src/features/admin/media/MediaAdminPanel.vue'
 import SimilarMediaRow from 'src/features/library/details/SimilarMediaRow.vue'
 import MediaCastRow from 'src/features/library/details/MediaCastRow.vue'
+import ArtistBiographySource from 'src/features/music/ArtistBiographySource.vue'
 import MediaChildrenSection from 'src/features/library/details/MediaChildrenSection.vue'
 import MediaExternalLinks from 'src/features/library/details/MediaExternalLinks.vue'
 
@@ -409,6 +411,7 @@ export default {
     SimilarMediaRow,
     MediaCastRow,
     MediaChildrenSection,
+    ArtistBiographySource,
     MusicQueueButton,
     MediaExternalLinks,
   },
@@ -809,7 +812,7 @@ export default {
     async function viewChild(child) {
       if (!child || !mediaItem.value || resolvingChild) return
       if (child.guid) return router.push('/media/' + child.guid)
-      if (!authStore.isSuperuser || !(child.musicbrainz_id || child.spotify_id)) return
+      if (!authStore.isSuperuser || !child.musicbrainz_id) return
       const parent = mediaItem.value.guid
       resolvingChild = true
       try {

@@ -1,5 +1,6 @@
 import { nextTick, onScopeDispose, ref, watch } from 'vue'
 import { debounce } from 'quasar'
+import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 
 /** The header edits the URL. SearchResultsPage owns all result requests. */
 export function useHeaderSearch(router) {
@@ -7,6 +8,12 @@ export function useHeaderSearch(router) {
   const searchQuery = ref('')
   const searchInputRef = ref(null)
   const delayedSubmit = debounce(submitSearch, 200)
+  const delayedMusic = debounce(submitSearch, 500)
+
+  function cancelPending() {
+    delayedSubmit.cancel()
+    delayedMusic.cancel()
+  }
 
   function openSearch() {
     const { path, query } = router.currentRoute.value
@@ -18,19 +25,21 @@ export function useHeaderSearch(router) {
   }
 
   function closeSearch() {
-    delayedSubmit.cancel()
+    cancelPending()
     searchMode.value = false
     searchQuery.value = ''
   }
 
   function updateSearch(value) {
+    cancelPending()
     searchQuery.value = value
     if (value.trim().length < 2) submitSearch()
+    else if (libraryForType(router.currentRoute.value.query.media_type) === 'MUSIC') delayedMusic()
     else delayedSubmit()
   }
 
   function submitSearch() {
-    delayedSubmit.cancel()
+    cancelPending()
     if (!searchMode.value) return
     const term = searchQuery.value.trim()
     const { path, query } = router.currentRoute.value
@@ -49,7 +58,7 @@ export function useHeaderSearch(router) {
       if (path !== '/search') closeSearch()
     },
   )
-  onScopeDispose(delayedSubmit.cancel)
+  onScopeDispose(cancelPending)
 
   return {
     searchMode,

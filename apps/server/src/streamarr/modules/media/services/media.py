@@ -23,6 +23,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.playback.services import trickplay
+from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
@@ -671,6 +672,20 @@ class MediaService:
 
     # ==================== UPDATE ====================
 
+    @staticmethod
+    def mark_artist_description_edit(item: MediaItem) -> None:
+        """Keep a custom bio across catalog refreshes and discard stale attribution."""
+        if item.media_type != MediaType.ARTISTS:
+            return
+        extra = dict(load_extra_data(item))
+        provenance = dict(extra.get("metadata_provenance") or {})
+        if item.description:
+            provenance["description"] = "manual"
+        else:
+            provenance.pop("description", None)
+        extra.pop("artist_biography", None)
+        item.extra_data = {**extra, "metadata_provenance": provenance}
+
     async def update(
         self,
         guid: uuid.UUID,
@@ -682,9 +697,12 @@ class MediaService:
         if not media_item:
             return None
 
+        edit_description = "description" in kwargs and kwargs["description"] != media_item.description
         for key, value in kwargs.items():
             if hasattr(media_item, key):
                 setattr(media_item, key, value)
+        if edit_description:
+            self.mark_artist_description_edit(media_item)
 
         media_item.updated_at = datetime.now(UTC)
 

@@ -92,8 +92,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "plugin.tmdb.api_key": None,
     "plugin.igdb.client_id": None,
     "plugin.igdb.client_secret": None,
-    "plugin.spotify.client_id": None,
-    "plugin.spotify.client_secret": None,
     # System Settings
     "system.locale": "de-DE",
     "system.site_name": "Streamarr",

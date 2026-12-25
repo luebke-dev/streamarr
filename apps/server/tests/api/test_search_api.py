@@ -489,7 +489,7 @@ class TestGetOrImport:
         assert resp.status_code == 400
         assert "igdb_id" in resp.json()["detail"]
 
-    async def test_music_without_spotify_id(
+    async def test_music_without_musicbrainz_id(
         self,
         client: AsyncClient,
         test_user: User,
@@ -501,9 +501,9 @@ class TestGetOrImport:
             headers=admin_headers,
         )
         assert resp.status_code == 400
-        assert "spotify_id" in resp.json()["detail"]
+        assert "musicbrainz_id" in resp.json()["detail"]
 
-    async def test_artists_without_spotify_id(
+    async def test_artists_without_musicbrainz_id(
         self,
         client: AsyncClient,
         test_user: User,
@@ -515,7 +515,7 @@ class TestGetOrImport:
             headers=admin_headers,
         )
         assert resp.status_code == 400
-        assert "spotify_id" in resp.json()["detail"]
+        assert "musicbrainz_id" in resp.json()["detail"]
 
     async def test_movies_without_tmdb_id(
         self,
@@ -613,7 +613,7 @@ class TestGetOrImport:
 
         resp = await client.post(
             "/api/search/get-or-import",
-            json={"media_type": "MUSIC", "spotify_id": "spotify:track:abc"},
+            json={"media_type": "MUSIC", "musicbrainz_id": "aa34fc23-0e91-4bc8-b865-e7d741954dc3"},
             headers=admin_headers,
         )
         assert resp.status_code == 200

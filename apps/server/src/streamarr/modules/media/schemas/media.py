@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -182,6 +183,20 @@ class MediaItemSummary(BaseSchema):
     min_age: int | None = None
     genres: list[GenreRead] = []
     platforms: list[PlatformRead] = []
+
+
+class ArtistTrack(MediaItemBase):
+    """Locally playable song. No file paths or release links are exposed."""
+
+    guid: uuid.UUID
+    media_type: MediaType
+    parent_guid: uuid.UUID
+    availability_status: AvailabilityStatus
+
+
+class ArtistTopTracks(BaseSchema):
+    source: Literal["listenbrainz", "personal"]
+    tracks: list[ArtistTrack]
 
 
 class MediaItemRead(MediaItemBase):

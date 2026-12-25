@@ -153,3 +153,21 @@ it('ignores a stale selection and never resumes the wrong song after an album ed
     0,
   )
 })
+
+it('uses the supplied artist ranking and resolves the right album for each song', async () => {
+  const artist = { guid: 'artist', title: 'Blue', media_type: 'ARTISTS' }
+  const artistTracks = ['b', 'a'].map((id) => ({
+    parent_guid: id,
+    guid: 'song-' + id,
+    title: 'Track ' + id,
+    availability_status: 'available',
+    media_type: 'SONGS',
+  }))
+  const queue = await resolveMusicSelection(artist, {
+    children: ['a', 'b'].map((guid) => ({ guid, title: 'Album ' + guid })),
+    artistTracks,
+    selected: artistTracks[1],
+  })
+  expect(queue.map((song) => song.albumTitle)).toEqual(['Album b', 'Album a'])
+  expect(children).not.toHaveBeenCalled()
+})

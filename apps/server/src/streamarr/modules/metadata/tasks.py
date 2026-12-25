@@ -264,19 +264,6 @@ async def import_trending_games() -> None:
     )
 
 
-@broker.task(
-    task_name="streamarr.worker:import_trending_music",
-    schedule=[{"cron": "0 */6 * * *"}],
-)  # Every 6 hours
-async def import_trending_music() -> None:
-    await _import_trending(
-        "music",
-        import_album,
-        lambda service: service.get_new_trending_music_ids(),
-        lambda service: service.update_trending_music_list(),
-    )
-
-
 @broker.task(task_name="streamarr.worker:import_show", retry_on_error=True, delay=30)
 async def import_show(tmdb_id: int) -> None:
     await _import_tmdb(tmdb_id, MediaType.SHOWS)
@@ -340,59 +327,6 @@ async def import_book(openlibrary_id: str) -> None:
 
     except Exception as e:
         logger.error("Failed to import book %s: %s", openlibrary_id, e)
-        raise
-
-
-@broker.task(task_name="streamarr.worker:import_artist", retry_on_error=True, delay=30)
-async def import_artist(spotify_id: str) -> None:
-    """Import a music artist and their albums by Spotify ID.
-
-    Creates the artist entity, then queues import_album for each of
-    the artist's albums (which will create the full hierarchy).
-    """
-    try:
-        async with sessionmanager.session() as db:
-            from streamarr.integrations.spotify.music_import import (
-                SpotifyMusicImportService,
-            )
-
-            service = SpotifyMusicImportService(db)
-            result = await service.import_artist(spotify_id)
-
-            if result:
-                queued = 0
-                for album_id in result["album_ids"]:
-                    await import_album.kiq(album_id)
-                    queued += 1
-                logger.info(
-                    "Queued %s album imports for artist %s",
-                    queued,
-                    result["artist_title"],
-                )
-
-    except Exception as e:
-        logger.error("Failed to import artist %s: %s", spotify_id, e)
-        raise
-
-
-@broker.task(task_name="streamarr.worker:import_album", retry_on_error=True, delay=30)
-async def import_album(spotify_id: str) -> None:
-    """Import a music album by its Spotify ID using unified media architecture.
-
-    Creates the full hierarchy: Artist -> Album -> Songs, with Spotify external IDs
-    for each entity. Artists and albums are deduplicated by external ID.
-    """
-    try:
-        async with sessionmanager.session() as db:
-            from streamarr.integrations.spotify.music_import import (
-                SpotifyMusicImportService,
-            )
-
-            service = SpotifyMusicImportService(db)
-            await service.import_album(spotify_id)
-
-    except Exception as e:
-        logger.error("Failed to import album %s: %s", spotify_id, e)
         raise
 
 

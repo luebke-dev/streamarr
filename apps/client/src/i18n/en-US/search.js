@@ -1,7 +1,8 @@
 export default {
   // Search Results Page
   searchResultsPage: {
-    incompleteMusic: 'Some music sources are unavailable. You can still play local tracks.',
+    loadingMusic: 'Loading more music…',
+    incompleteMusic: 'MusicBrainz could not return all results.',
     retryMusic: 'Search again',
     people: 'People',
     // Header
@@ -98,6 +99,7 @@ export default {
     searchError: 'Search Error',
     cannotNavigate: 'Cannot navigate - no valid ID found',
     importingItem: 'Importing metadata...',
+    artistUnavailable: 'Artist details are currently unavailable. Please try again later.',
     importFailed: 'Import failed',
 
     // Tabs & Sortierung

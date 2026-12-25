@@ -1,6 +1,6 @@
 """Shared retry helper for outbound HTTP calls to metadata providers.
 
-Each metadata provider (TMDB, TVDB, IGDB, Spotify, MusicBrainz) used to
+Each metadata provider (TMDB, TVDB, IGDB, MusicBrainz) used to
 roll its own ``_request`` with retry/backoff/rate-limit handling. They had
 drifted enough over time that one of them lost its 429 handling entirely.
 This helper standardises the retry kernel — providers only have to supply

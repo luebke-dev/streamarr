@@ -15,7 +15,7 @@
           :key="provider.domain"
           :icon="provider.icon"
           :label="provider.name"
-          :caption="provider.description"
+          :caption="providerDescription(provider)"
           group="providers"
           @show="loadProviderConfig(provider.domain)"
         >
@@ -49,8 +49,8 @@
                 <q-input
                   v-if="field.type === 'string'"
                   v-model="providerConfigs[provider.domain][fieldName]"
-                  :label="field.label"
-                  :hint="field.hint"
+                  :label="fieldText(provider.domain, fieldName, field, 'label')"
+                  :hint="fieldText(provider.domain, fieldName, field, 'hint')"
                   :placeholder="field.placeholder"
                   :required="field.required"
                   outlined
@@ -60,8 +60,8 @@
                 <q-input
                   v-else-if="field.type === 'password'"
                   v-model="providerConfigs[provider.domain][fieldName]"
-                  :label="field.label"
-                  :hint="field.hint"
+                  :label="fieldText(provider.domain, fieldName, field, 'label')"
+                  :hint="fieldText(provider.domain, fieldName, field, 'hint')"
                   :placeholder="field.placeholder"
                   :required="field.required"
                   :type="passwordVisible[provider.domain + '.' + fieldName] ? 'text' : 'password'"
@@ -87,8 +87,8 @@
                 <q-input
                   v-else-if="field.type === 'number'"
                   v-model.number="providerConfigs[provider.domain][fieldName]"
-                  :label="field.label"
-                  :hint="field.hint"
+                  :label="fieldText(provider.domain, fieldName, field, 'label')"
+                  :hint="fieldText(provider.domain, fieldName, field, 'hint')"
                   type="number"
                   :min="field.min"
                   :max="field.max"
@@ -99,7 +99,7 @@
                 <q-checkbox
                   v-else-if="field.type === 'boolean'"
                   v-model="providerConfigs[provider.domain][fieldName]"
-                  :label="field.label"
+                  :label="fieldText(provider.domain, fieldName, field, 'label')"
                   class="q-mb-md"
                 />
 
@@ -109,7 +109,7 @@
                   no-margin
                   class="q-mb-md"
                 >
-                  {{ field.info_text }}
+                  {{ fieldText(provider.domain, fieldName, field, 'info_text') }}
                   <a
                     :href="field.info_link"
                     target="_blank"
@@ -181,7 +181,17 @@ import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
 import FormBanner from 'src/shared/components/FormBanner.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+
+function providerDescription({ domain, description }) {
+  const key = 'admin.metadata.providers.' + domain + '.description'
+  return te(key) ? t(key) : description
+}
+
+function fieldText(domain, name, field, property) {
+  const key = ['admin.metadata.providers', domain, name, property].join('.')
+  return te(key) ? t(key) : field[property]
+}
 
 const loading = ref(true)
 const providers = ref([])
@@ -211,7 +221,7 @@ const loadProviderConfig = async (domain) => {
     const data = await getMetadataProviderConfig(domain)
     providerConfigs[domain] = data.config || {}
   } catch (error) {
-    logger.error(`Failed to load config for ${domain}:`, error)
+    logger.error(`Failed to load config for ${domain}:`, error.response?.status)
   } finally {
     providerLoading[domain] = false
   }
@@ -226,14 +236,24 @@ const saveConfig = async (domain) => {
     providerSuccess[domain] = t('admin.metadata.saveSuccess')
     // Update configured status
     const provider = providers.value.find((p) => p.domain === domain)
-    if (provider) provider.configured = true
+    if (provider) {
+      const fields = Object.entries(provider.config_schema || {})
+      if (fields.some(([, field]) => field.write_only)) {
+        providerConfigs[domain] = {}
+        for (const [key] of fields) passwordVisible[domain + '.' + key] = false
+        await loadProviderConfig(domain)
+      }
+      provider.configured = fields.every(
+        ([key, field]) => !field.required || !!providerConfigs[domain]?.[key],
+      )
+    }
     setTimeout(() => {
       providerSuccess[domain] = null
     }, 3000)
   } catch (error) {
-    logger.error(`Failed to save config for ${domain}:`, error)
+    logger.error(`Failed to save config for ${domain}:`, error.response?.status)
     const detail = error.response?.data?.detail
-    if (typeof detail === 'object' && detail.errors) {
+    if (detail?.errors) {
       providerErrors[domain] = detail.errors.join(', ')
     } else if (typeof detail === 'string') {
       providerErrors[domain] = detail
@@ -264,7 +284,7 @@ const testConnection = async (domain) => {
         data.error || data.errors?.join(', ') || t('admin.metadata.testFailed')
     }
   } catch (error) {
-    logger.error(`Failed to test connection for ${domain}:`, error)
+    logger.error(`Failed to test connection for ${domain}:`, error.response?.status)
     providerErrors[domain] = error.response?.data?.detail || t('admin.metadata.testFailed')
   } finally {
     providerTesting[domain] = false

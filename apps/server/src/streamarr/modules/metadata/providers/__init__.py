@@ -1,4 +1,4 @@
-"""Metadata providers for Streamarr (TMDB, IGDB, Spotify, etc.)."""
+"""Metadata providers for Streamarr (TMDB, IGDB, MusicBrainz, etc.)."""
 
 from streamarr.modules.metadata.providers.base import MetadataBase
 

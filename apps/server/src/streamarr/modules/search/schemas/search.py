@@ -202,7 +202,6 @@ class SearchHit(BaseSchema):
     )
     tmdb_id: int | None = Field(default=None, description="TMDB id")
     igdb_id: int | None = Field(default=None, description="IGDB id")
-    spotify_id: str | None = Field(default=None, description="Spotify id")
     musicbrainz_id: uuid.UUID | None = None
     album_mbid: uuid.UUID | None = None
     release_mbid: uuid.UUID | None = None

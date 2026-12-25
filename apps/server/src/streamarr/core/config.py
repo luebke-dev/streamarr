@@ -131,8 +131,6 @@ class MetadataConfig:
     tmdb_api_key: str | None = None
     igdb_client_id: str | None = None
     igdb_client_secret: str | None = None
-    spotify_client_id: str | None = None
-    spotify_client_secret: str | None = None
     locale: str = "de-DE"
 
 
@@ -328,8 +326,6 @@ def _apply_database_settings(values: dict) -> None:
         "plugin.tmdb.api_key": "tmdb_api_key",
         "plugin.igdb.client_id": "igdb_client_id",
         "plugin.igdb.client_secret": "igdb_client_secret",
-        "plugin.spotify.client_id": "spotify_client_id",
-        "plugin.spotify.client_secret": "spotify_client_secret",
         "system.locale": "locale",
     }
     for key, attr in metadata_keys.items():

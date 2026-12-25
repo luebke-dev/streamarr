@@ -194,10 +194,17 @@ export function useMediaAdminActions({
 
   function ensureDiscography() {
     const item = mediaItem.value
-    if (item?.media_type !== 'ARTISTS' || musicTags(item).release_groups?.length) return
+    if (item?.media_type !== 'ARTISTS') return
+    const groups = musicTags(item).release_groups
+    // Older MusicBrainz rows dropped all secondary types. An empty array
+    // means the release was already checked and has no qualifiers.
     if (
-      item.external_ids?.some((link) => ['spotify', 'musicbrainz_artist'].includes(link.provider))
+      Array.isArray(groups) &&
+      groups.length &&
+      !groups.some((group) => group?.musicbrainz_id && !Array.isArray(group.secondary_types))
     )
+      return
+    if (item.external_ids?.some((link) => link.provider === 'musicbrainz_artist'))
       return refreshMetadata(true)
   }
 

@@ -3,7 +3,7 @@ Provider search transforms and per-provider search methods.
 
 This module extracts the *provider* responsibility out of the search God
 module (``streamarr.modules.search.services.search``): turning raw provider payloads (TMDB,
-IGDB, Spotify, Open Library) into the unified search-hit format and running
+IGDB, Open Library) into the unified search-hit format and running
 the per-provider search calls.
 
 The behaviour is intentionally identical to the original ``SearchService``
@@ -18,7 +18,6 @@ from typing import Any
 import httpx
 
 from streamarr.integrations.igdb.provider import IGDB
-from streamarr.integrations.spotify.provider import Spotify
 from streamarr.integrations.tmdb.provider import TMDB
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
@@ -58,7 +57,6 @@ class ProviderSearchMixin:
             "id": None,
             "tmdb_id": None,
             "igdb_id": None,
-            "spotify_id": None,
             "type": SearchType.MOVIES,
             "score": 0.0,
             "title": "",
@@ -286,86 +284,3 @@ class ProviderSearchMixin:
         except TRANSIENT_SEARCH_ERRORS as e:
             logger.error("Open Library book search error: %s", e)
             return {"hits": [], "total": 0, "error": str(e)}
-
-    # ── Spotify ──────────────────────────────────────────────────────────
-
-    async def _search_spotify_albums(
-        self, spotify: Spotify, request: SearchRequest
-    ) -> dict[str, Any]:
-        return await self._search_flat_results(
-            request, spotify.search_albums, self._transform_spotify_album, 20
-        )
-
-    @staticmethod
-    def _spotify_image_url(images: list[dict]) -> str | None:
-        """Return the URL of the first (largest) Spotify image, or None."""
-        return images[0].get("url") if images else None
-
-    @staticmethod
-    def _artist_names_str(artists: list[dict]) -> str | None:
-        """Join artist names into a comma-separated string."""
-        names = [name for a in artists if isinstance(name := a.get("name"), str) and name]
-        return ", ".join(names) if names else None
-
-    def _transform_spotify_album(self, album: dict, index: int) -> dict[str, Any]:
-        """Transform Spotify album result to unified search hit format."""
-        return self._build_search_hit(overrides={
-            "spotify_id": album.get("id"),
-            "music_type": "album",
-            "type": SearchType.MUSIC,
-            "score": self._relevance_score(album.get("popularity", 0), index),
-            "title": album.get("name", ""),
-            "description": self._artist_names_str(album.get("artists", [])),
-            "poster_path": self._spotify_image_url(album.get("images", [])),
-            "release_date": album.get("release_date"),
-            "status": album.get("album_type"),
-            "number_of_episodes": album.get("total_tracks"),
-            "popularity": album.get("popularity"),
-            "source": "spotify",
-        })
-
-    async def _search_spotify_artists(
-        self, spotify: Spotify, request: SearchRequest
-    ) -> dict[str, Any]:
-        return await self._search_flat_results(
-            request, spotify.search_artists, self._transform_spotify_artist, 10
-        )
-
-    def _transform_spotify_artist(self, artist: dict, index: int) -> dict[str, Any]:
-        """Transform Spotify artist result to unified search hit format."""
-        return self._build_search_hit(overrides={
-            "spotify_id": artist.get("id"),
-            "type": SearchType.MUSIC,
-            "music_type": "artist",
-            "score": self._relevance_score(artist.get("popularity", 0), index),
-            "title": artist.get("name", ""),
-            "poster_path": self._spotify_image_url(artist.get("images", [])),
-            "genres": artist.get("genres", []),
-            "popularity": artist.get("popularity"),
-            "source": "spotify",
-        })
-
-    async def _search_spotify_tracks(
-        self, spotify: Spotify, request: SearchRequest
-    ) -> dict[str, Any]:
-        return await self._search_flat_results(
-            request, spotify.search_tracks, self._transform_spotify_track, 10
-        )
-
-    def _transform_spotify_track(self, track: dict, index: int) -> dict[str, Any]:
-        """Transform Spotify track result to unified search hit format."""
-        album = track.get("album", {})
-
-        return self._build_search_hit(overrides={
-            "spotify_id": track.get("id"),
-            "album_spotify_id": album.get("id"),
-            "type": SearchType.MUSIC,
-            "music_type": "track",
-            "score": self._relevance_score(track.get("popularity", 0), index),
-            "title": track.get("name", ""),
-            "description": self._artist_names_str(track.get("artists", [])),
-            "poster_path": self._spotify_image_url(album.get("images", [])),
-            "release_date": album.get("release_date"),
-            "popularity": track.get("popularity"),
-            "source": "spotify",
-        })

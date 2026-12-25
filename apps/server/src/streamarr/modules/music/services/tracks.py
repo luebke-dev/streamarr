@@ -41,6 +41,12 @@ def disc_number(item) -> int:
     return positive_number(load_extra_data(item).get("disc_number")) or 1
 
 
+def catalog_spellings(title: str) -> set[str]:
+    """Look up common MusicBrainz hyphens with exact indexed comparisons."""
+    plain = title.replace("‐", "-").replace("‑", "-")
+    return {title, plain, plain.replace("-", "‐"), plain.replace("-", "‑")}
+
+
 def name_key(title: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", title).casefold().split())
 
@@ -52,13 +58,18 @@ def music_key(value: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", folded).split())
 
 
+def song_title_key(title: str) -> str:
+    """Keep version names but ignore optional parenthesized guest credits."""
+    return music_key(_GUEST_CREDIT.sub(" ", title))
+
+
 def same_recording_without_guest(item, info: dict) -> bool:
     """Compare two titles at the same album position when one omits a guest."""
     catalog, tagged = item.title, info["title"]
     if bool(_GUEST_CREDIT.search(catalog)) == bool(_GUEST_CREDIT.search(tagged)):
         return False
-    title = music_key(_GUEST_CREDIT.sub(" ", catalog))
-    if not title or title != music_key(_GUEST_CREDIT.sub(" ", tagged)):
+    title = song_title_key(catalog)
+    if not title or title != song_title_key(tagged):
         return False
     try:
         expected = int(load_extra_data(item).get("duration_ms"))

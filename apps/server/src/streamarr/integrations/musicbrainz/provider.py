@@ -10,7 +10,6 @@ Cover art is fetched from the Cover Art Archive (coverartarchive.org).
 
 import asyncio
 import logging
-import re
 import time
 from typing import Any
 from uuid import UUID
@@ -20,15 +19,17 @@ from redis.exceptions import RedisError
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import make_async_client
+from streamarr.integrations.musicbrainz.biography import artist_biography, linked_entity
 from streamarr.modules.metadata.providers.base import MetadataBase
 from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.modules.music.services.tracks import music_key, music_query_words
 
 logger = logging.getLogger(__name__)
 
-_RATE_LIMIT_DELAY = 1.1
+_RATE_LIMIT_DELAY = 1.2
+_RATE_KEY = "metadata:musicbrainz:rate"
 _USER_AGENT = "Streamarr/1.0 (https://github.com/luebke-dev/streamarr)"
-_last_request_time = 0.0
+_next_request_time = 0.0
 _response_cache = CatalogCache()
 
 
@@ -72,25 +73,76 @@ def valid_mbid(value: object) -> str | None:
 
 
 async def _reserve_request() -> bool:
-    """Share the public service's quota across API processes and workers."""
-    global _last_request_time
-    deadline = time.monotonic() + 6
-    while time.monotonic() < deadline:
-        delay = _last_request_time + _RATE_LIMIT_DELAY - time.monotonic()
-        if delay > 0:
-            await asyncio.sleep(delay)
+    """Share a request budget across API processes, workers and search sections."""
+    global _next_request_time
+    deadline = time.monotonic() + 7
+    while (now := time.monotonic()) < deadline:
+        if _next_request_time > deadline:
+            return False
+        if _next_request_time > now:
+            await asyncio.sleep(_next_request_time - now)
             continue
         try:
             redis = await get_redis()
-            if not await redis.set("metadata:musicbrainz:rate", "1", nx=True, px=1100):
-                await asyncio.sleep(0.25)
+            if not await redis.set(
+                _RATE_KEY, "1", nx=True, px=int(_RATE_LIMIT_DELAY * 1000)
+            ):
+                remaining = await redis.pttl(_RATE_KEY) / 1000
+                if time.monotonic() + remaining > deadline:
+                    return False
+                await asyncio.sleep(max(0.05, remaining))
                 continue
         except (RedisError, OSError):
-            if time.monotonic() - _last_request_time < _RATE_LIMIT_DELAY:
+            if time.monotonic() < _next_request_time:
                 continue
-        _last_request_time = time.monotonic()
+        _next_request_time = time.monotonic() + _RATE_LIMIT_DELAY
         return True
     return False
+
+
+async def _defer_requests(retry_after: str, attempt: int) -> bool:
+    """Back off the whole catalog on overload, never shortening a longer pause."""
+    global _next_request_time
+    seconds = (
+        int(retry_after) if retry_after.isdecimal() and len(retry_after) <= 6 else 0
+    )
+    delay = max(2 * (attempt + 1), seconds)
+    _next_request_time = max(_next_request_time, time.monotonic() + delay)
+    try:
+        redis = await get_redis()
+        if not await redis.set(_RATE_KEY, "1", nx=True, ex=delay):
+            await redis.expire(_RATE_KEY, delay, gt=True)
+    except (RedisError, OSError):
+        pass  # The in-process deadline still applies while Redis is unavailable.
+    return delay <= 4
+
+
+def _artist_summary(row: dict) -> str:
+    """A brief catalog description without treating a country code as a bio."""
+    area = row.get("begin-area") or row.get("area") or {}
+    start = (row.get("life-span") or {}).get("begin") or ""
+    genres = [
+        genre
+        for genre in row.get("genres") or ()
+        if isinstance(genre, dict) and genre.get("name") and genre.get("count", 0) > 0
+    ]
+    genre = max(genres, key=lambda g: g["count"])["name"] if genres else None
+    parts = [row.get("disambiguation") or genre, area.get("name"), start[:4]]
+    return " · ".join(dict.fromkeys(part for part in parts if part))
+
+
+def _release_group(row: dict) -> dict[str, Any]:
+    """Preserve both the format and the qualifiers for a catalog or local album."""
+    secondary = row.get("secondary-types")
+    return {
+        "title": row.get("title", ""),
+        "mbid": row.get("id", ""),
+        "primary_type": row.get("primary-type") or "",
+        "secondary_types": [t for t in secondary if isinstance(t, str) and t]
+        if isinstance(secondary, list)
+        else [],
+        "first_release_date": row.get("first-release-date", ""),
+    }
 
 
 def _credit(row: dict) -> str:
@@ -109,9 +161,12 @@ class MusicBrainz(MetadataBase):
         *,
         disabled: bool = False,
         include_global_search: bool = False,
+        artist_biographies: bool = False,
+        preferred_language: str = "en",
     ) -> None:
         self.disabled = disabled
         self.include_global_search = include_global_search
+        self.biography_language = preferred_language if artist_biographies else None
         self.base_url = "https://musicbrainz.org/ws/2"
         self.client = client or make_async_client()
 
@@ -123,6 +178,11 @@ class MusicBrainz(MetadataBase):
             "disabled": {
                 "type": "boolean",
                 "label": "Disable MusicBrainz lookups",
+                "required": False,
+            },
+            "artist_biographies": {
+                "type": "boolean",
+                "label": "Load artist biographies from linked Wikipedia articles",
                 "required": False,
             },
             "include_global_search": {
@@ -140,9 +200,17 @@ class MusicBrainz(MetadataBase):
         key = _response_cache.key(endpoint, params)
         if not refresh and (cached := _response_cache.get(key)):
             return cached
-        for attempt in range(2):
+        # Browsing hundreds of releases happens in the worker. Retry a busy
+        # page there without holding up interactive search or starting over.
+        attempts = (
+            3 if endpoint == "release-group" and params and "artist" in params else 2
+        )
+        for attempt in range(attempts):
             if not await _reserve_request():
                 return {}
+            # A concurrent request may have populated the cache while we waited.
+            if not refresh and (cached := _response_cache.get(key)):
+                return cached
             try:
                 response = await self.client.get(
                     f"{self.base_url}/{endpoint}",
@@ -150,11 +218,12 @@ class MusicBrainz(MetadataBase):
                     headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
                     timeout=6.0,
                 )
-                if not attempt and response.status_code in {429, 503}:
-                    wait = response.headers.get("Retry-After", "2")
-                    if not wait.isdecimal() or len(wait) > 2 or int(wait) > 4:
+                if response.status_code in {429, 503}:
+                    retry = await _defer_requests(
+                        response.headers.get("Retry-After", ""), attempt
+                    )
+                    if not retry or attempt + 1 == attempts:
                         return {}
-                    await asyncio.sleep(max(1, int(wait)))
                     continue
                 response.raise_for_status()
                 result = response.json()
@@ -192,6 +261,7 @@ class MusicBrainz(MetadataBase):
                 "type": a.get("type", ""),
                 "country": a.get("country", ""),
                 "disambiguation": a.get("disambiguation", ""),
+                "summary": _artist_summary(a),
                 "score": a.get("score", 0),
                 "tags": [t.get("name") for t in a.get("tags", [])],
             }
@@ -207,10 +277,7 @@ class MusicBrainz(MetadataBase):
         )
         return [
             {
-                "title": rg.get("title", ""),
-                "mbid": rg.get("id", ""),
-                "primary_type": rg.get("primary-type", ""),
-                "first_release_date": rg.get("first-release-date", ""),
+                **_release_group(rg),
                 "artist_name": _credit(rg),
                 "artist_mbid": (
                     (rg.get("artist-credit") or [{}])[0].get("artist") or {}
@@ -275,25 +342,6 @@ class MusicBrainz(MetadataBase):
 
     # ==================== Details ====================
 
-    async def artist_for_spotify(self, spotify_id: str) -> str | None:
-        """Only trust a unique, current link, never a similar artist name."""
-        if not re.fullmatch(r"[a-zA-Z0-9]{22}", spotify_id):
-            return None
-        result = await self._request(
-            "url",
-            {
-                "resource": f"https://open.spotify.com/artist/{spotify_id}",
-                "inc": "artist-rels",
-            },
-        )
-        artists = {
-            artist_id
-            for relation in result.get("relations") or []
-            if not relation.get("ended")
-            and (artist_id := valid_mbid((relation.get("artist") or {}).get("id")))
-        }
-        return artists.pop() if len(artists) == 1 else None
-
     async def _artist_groups(self, mbid: str, *, refresh: bool) -> list[dict] | None:
         """Browse all pages. Never publish a partial page set on provider failure."""
         groups: dict[str, dict] = {}
@@ -304,7 +352,6 @@ class MusicBrainz(MetadataBase):
                 "release-group",
                 {
                     "artist": mbid,
-                    "type": "album|ep|single",
                     "release-group-status": "website-default",
                     "limit": 100,
                     "offset": offset,
@@ -337,12 +384,15 @@ class MusicBrainz(MetadataBase):
                 return list(groups.values())
 
     async def get_artist_details(
-        self, mbid: str, *, refresh: bool = False
+        self, mbid: str, *, refresh: bool = False, defer_large: bool = False
     ) -> dict[str, Any]:
-        """Get detailed artist information by MBID."""
+        """Return a verified profile. Interactive callers can defer large catalogs."""
         result = await self._request(
             f"artist/{mbid}",
-            params={"inc": "tags release-groups"},
+            params={
+                "inc": "tags genres release-groups"
+                + (" url-rels" if self.biography_language else "")
+            },
             refresh=refresh,
         )
         if not result or result.get("id") != mbid:
@@ -351,11 +401,14 @@ class MusicBrainz(MetadataBase):
         # MusicBrainz limits entities embedded via inc= to 25, even if the
         # artist has hundreds of releases. Small lookups need only one call.
         groups = result.get("release-groups") or []
-        if (
-            refresh
-            or len(groups) >= 25
-            or result.get("release-group-count", 0) > len(groups)
-        ):
+        needs_browse = len(groups) >= 25 or result.get("release-group-count", 0) > len(
+            groups
+        )
+        deferred = defer_large and not refresh and needs_browse
+        if deferred:
+            # Never mistake the first embedded page for a complete discography.
+            groups = []
+        elif refresh or needs_browse:
             groups = await self._artist_groups(mbid, refresh=refresh)
             if groups is None:
                 return {}
@@ -375,20 +428,28 @@ class MusicBrainz(MetadataBase):
             "type": result.get("type", ""),
             "country": result.get("country", ""),
             "disambiguation": result.get("disambiguation", ""),
+            "summary": _artist_summary(result),
+            "wikidata": linked_entity(result),
             "begin_date": result.get("life-span", {}).get("begin"),
             "end_date": result.get("life-span", {}).get("end"),
             "tags": [t.get("name") for t in result.get("tags", [])],
-            "release_groups": [
-                {
-                    "title": rg.get("title", ""),
-                    "mbid": rg.get("id", ""),
-                    "primary_type": rg.get("primary-type", ""),
-                    "first_release_date": rg.get("first-release-date", ""),
-                }
-                for rg in groups
-                if rg.get("primary-type") in {"Album", "EP", "Single"}
-            ],
+            "release_groups": [_release_group(rg) for rg in groups],
+            "discography_deferred": deferred,
         }
+
+    async def get_artist_biography(
+        self, entity: str, *, refresh: bool = False
+    ) -> dict[str, Any] | None:
+        if self.disabled or not self.biography_language:
+            return None
+        return await artist_biography(
+            self.client,
+            _response_cache,
+            _USER_AGENT,
+            entity,
+            self.biography_language,
+            refresh=refresh,
+        )
 
     async def get_album_details(self, mbid: str) -> dict[str, Any]:
         """Get detailed album (release-group) information by MBID.
@@ -420,10 +481,7 @@ class MusicBrainz(MetadataBase):
         )
 
         return {
-            "title": result.get("title", ""),
-            "mbid": result.get("id", ""),
-            "primary_type": result.get("primary-type", ""),
-            "first_release_date": result.get("first-release-date", ""),
+            **_release_group(result),
             "artists": artist_names,
             "artist_mbid": artists[0]["artist"]["id"]
             if artists and artists[0].get("artist")

@@ -73,7 +73,7 @@ class TestTransformTmdbMovie:
         assert hit["source"] == "tmdb"
         assert hit["in_library"] is False
         assert hit["igdb_id"] is None
-        assert hit["spotify_id"] is None
+        assert hit.get("musicbrainz_id") is None
         assert hit["genre_ids"] == [28, 12]
 
     def test_score_decreases_with_index(self):
@@ -195,118 +195,6 @@ class TestTransformIgdbGame:
         svc = SearchService(db)
         hit = svc._transform_igdb_game({"genres": [{"other": "x"}]}, 0)
         assert hit["genres"] == []
-
-
-class TestTransformSpotifyAlbum:
-    """Test _transform_spotify_album."""
-
-    def test_basic_album_transform(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        album = {
-            "id": "album123",
-            "name": "Test Album",
-            "popularity": 75,
-            "images": [{"url": "https://img.spotify.com/album.jpg"}],
-            "artists": [{"name": "Artist 1"}, {"name": "Artist 2"}],
-            "release_date": "2023-06-15",
-            "album_type": "album",
-            "total_tracks": 12,
-        }
-        hit = svc._transform_spotify_album(album, 0)
-        assert hit["spotify_id"] == "album123"
-        assert hit["title"] == "Test Album"
-        assert hit["type"] == SearchType.MUSIC
-        assert hit["source"] == "spotify"
-        assert hit["poster_path"] == "https://img.spotify.com/album.jpg"
-        assert hit["description"] == "Artist 1, Artist 2"
-        assert hit["status"] == "album"
-        assert hit["number_of_episodes"] == 12
-
-    def test_no_images(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_album({"images": []}, 0)
-        assert hit["poster_path"] is None
-
-    def test_no_artists(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_album({"artists": []}, 0)
-        assert hit["description"] is None
-
-    def test_null_popularity(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_album({"popularity": None}, 0)
-        assert hit["score"] >= 0
-
-
-class TestTransformSpotifyArtist:
-    """Test _transform_spotify_artist."""
-
-    def test_basic_artist_transform(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        artist = {
-            "id": "artist456",
-            "name": "Famous Artist",
-            "popularity": 90,
-            "images": [{"url": "https://img.spotify.com/artist.jpg"}],
-            "genres": ["pop", "rock"],
-        }
-        hit = svc._transform_spotify_artist(artist, 0)
-        assert hit["spotify_id"] == "artist456"
-        assert hit["title"] == "Famous Artist"
-        assert hit["type"] == SearchType.MUSIC
-        assert hit["music_type"] == "artist"
-        assert hit["genres"] == ["pop", "rock"]
-        assert hit["poster_path"] == "https://img.spotify.com/artist.jpg"
-
-    def test_no_images(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_artist({"images": []}, 0)
-        assert hit["poster_path"] is None
-
-
-class TestTransformSpotifyTrack:
-    """Test _transform_spotify_track."""
-
-    def test_basic_track_transform(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        track = {
-            "id": "track789",
-            "name": "Test Song",
-            "popularity": 60,
-            "artists": [{"name": "Singer"}],
-            "album": {
-                "id": "album_parent",
-                "release_date": "2022-03-01",
-                "images": [{"url": "https://img.spotify.com/track_album.jpg"}],
-            },
-        }
-        hit = svc._transform_spotify_track(track, 0)
-        assert hit["spotify_id"] == "track789"
-        assert hit["album_spotify_id"] == "album_parent"
-        assert hit["title"] == "Test Song"
-        assert hit["type"] == SearchType.MUSIC
-        assert hit["music_type"] == "track"
-        assert hit["description"] == "Singer"
-        assert hit["poster_path"] == "https://img.spotify.com/track_album.jpg"
-
-    def test_no_album_images(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_track({"album": {"images": []}}, 0)
-        assert hit["poster_path"] is None
-
-    def test_no_album(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        hit = svc._transform_spotify_track({}, 0)
-        assert hit["album_spotify_id"] is None
 
 
 # ============================================================================
@@ -431,7 +319,7 @@ class TestShouldSearchMethods:
 
 
 class TestClientInit:
-    """Test _get_tmdb_client, _get_igdb_client, _get_spotify_client."""
+    """Test _get_tmdb_client, _get_igdb_client, _get_musicbrainz_client."""
 
     @pytest.mark.asyncio
     async def test_get_tmdb_client_no_api_key(self):
@@ -488,34 +376,6 @@ class TestClientInit:
         svc._igdb = mock_igdb
         result = await svc._get_igdb_client()
         assert result is mock_igdb
-
-    @pytest.mark.asyncio
-    async def test_get_spotify_client_no_credentials(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=(None, None))
-        result = await svc._get_spotify_client()
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_get_spotify_client_with_credentials(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=("client_id", "client_secret"))
-        result = await svc._get_spotify_client()
-        assert result is not None
-
-    @pytest.mark.asyncio
-    async def test_get_spotify_client_cached(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        mock_spotify = MagicMock()
-        svc._spotify = mock_spotify
-        result = await svc._get_spotify_client()
-        assert result is mock_spotify
-
 
 # ============================================================================
 # SearchService — _search_tmdb_movies / _search_tmdb_shows
@@ -690,128 +550,7 @@ class TestSearchIgdbGames:
 
 
 # ============================================================================
-# SearchService — _search_spotify_artists / _search_spotify_albums / _search_spotify_tracks
 # ============================================================================
-
-
-class TestSearchSpotifyArtists:
-    """Test _search_spotify_artists."""
-
-    @pytest.mark.asyncio
-    async def test_success(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_artists = AsyncMock(return_value=[
-            {"id": "a1", "name": "Artist1", "popularity": 90, "images": [], "genres": ["pop"]},
-        ])
-        req = _search_request("artist", SearchType.MUSIC)
-        result = await svc._search_spotify_artists(spotify, req)
-        assert len(result["hits"]) == 1
-        assert result["hits"][0]["music_type"] == "artist"
-
-    @pytest.mark.asyncio
-    async def test_empty_results(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_artists = AsyncMock(return_value=[])
-        req = _search_request("artist", SearchType.MUSIC)
-        result = await svc._search_spotify_artists(spotify, req)
-        assert result["hits"] == []
-
-    @pytest.mark.asyncio
-    async def test_none_results(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_artists = AsyncMock(return_value=None)
-        req = _search_request("artist", SearchType.MUSIC)
-        result = await svc._search_spotify_artists(spotify, req)
-        assert result["hits"] == []
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_artists = AsyncMock(side_effect=ConnectionError("Spotify Error"))
-        req = _search_request("artist", SearchType.MUSIC)
-        result = await svc._search_spotify_artists(spotify, req)
-        assert result["hits"] == []
-
-
-class TestSearchSpotifyAlbums:
-    """Test _search_spotify_albums."""
-
-    @pytest.mark.asyncio
-    async def test_success(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_albums = AsyncMock(return_value=[
-            {"id": "al1", "name": "Album1", "popularity": 80, "images": [], "artists": [{"name": "A"}]},
-        ])
-        req = _search_request("album", SearchType.MUSIC)
-        result = await svc._search_spotify_albums(spotify, req)
-        assert len(result["hits"]) == 1
-
-    @pytest.mark.asyncio
-    async def test_none_results(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_albums = AsyncMock(return_value=None)
-        req = _search_request("album", SearchType.MUSIC)
-        result = await svc._search_spotify_albums(spotify, req)
-        assert result["hits"] == []
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_albums = AsyncMock(side_effect=ConnectionError("err"))
-        req = _search_request("album", SearchType.MUSIC)
-        result = await svc._search_spotify_albums(spotify, req)
-        assert result["hits"] == []
-
-
-class TestSearchSpotifyTracks:
-    """Test _search_spotify_tracks."""
-
-    @pytest.mark.asyncio
-    async def test_success(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_tracks = AsyncMock(return_value=[
-            {"id": "t1", "name": "Track1", "popularity": 70, "artists": [{"name": "A"}], "album": {"id": "al1", "images": [], "release_date": "2023-01-01"}},
-        ])
-        req = _search_request("track", SearchType.MUSIC)
-        result = await svc._search_spotify_tracks(spotify, req)
-        assert len(result["hits"]) == 1
-        assert result["hits"][0]["music_type"] == "track"
-
-    @pytest.mark.asyncio
-    async def test_none_results(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_tracks = AsyncMock(return_value=None)
-        req = _search_request("track", SearchType.MUSIC)
-        result = await svc._search_spotify_tracks(spotify, req)
-        assert result["hits"] == []
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        db = MagicMock()
-        svc = SearchService(db)
-        spotify = AsyncMock()
-        spotify.search_tracks = AsyncMock(side_effect=ConnectionError("err"))
-        req = _search_request("track", SearchType.MUSIC)
-        result = await svc._search_spotify_tracks(spotify, req)
-        assert result["hits"] == []
 
 
 # ============================================================================
@@ -887,16 +626,15 @@ class TestSearchProvider:
         db.scalars = AsyncMock(return_value=[])
         svc = SearchService(db)
         svc._active_library_types = {"MUSIC"}
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=("id", "secret"))
-
-        svc._search_spotify_albums = AsyncMock(return_value={"hits": []})
-        svc._search_spotify_tracks = AsyncMock(return_value={"hits": []})
-        with patch.object(svc, "_search_spotify_artists", new_callable=AsyncMock) as mock_artists:
-            mock_artists.return_value = {"hits": [{"title": "A1", "score": 5}], "total": 1}
-            req = _search_request("artist", SearchType.MUSIC)
-            result = await svc._search_provider(req)
-            assert len(result["hits"]) == 1
+        brainz = AsyncMock()
+        brainz.search_artists.return_value = [{"name": "A1", "mbid": "c637e49e-8e71-4a04-b29e-fd4984db47c1"}]
+        svc._get_musicbrainz_client = AsyncMock(return_value=brainz)
+        request = _search_request("artist", SearchType.MUSIC)
+        request.media_type = "ARTISTS"
+        result = await svc._search_provider(request)
+        assert [hit["title"] for hit in result["hits"]] == ["A1"]
+        brainz.search_albums.assert_not_awaited()
+        brainz.search_tracks.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_no_provider_clients_returns_none(self):
@@ -1073,13 +811,13 @@ class TestSearchServiceClose:
         svc = SearchService(db)
         svc._tmdb = AsyncMock()
         svc._igdb = AsyncMock()
-        svc._spotify = AsyncMock()
+        svc._musicbrainz = AsyncMock()
         svc._redis = AsyncMock()
         await svc.close()
-        svc._tmdb is None
-        svc._igdb is None
-        svc._spotify is None
-        svc._redis is None
+        assert svc._tmdb is None
+        assert svc._igdb is None
+        assert svc._musicbrainz is None
+        assert svc._redis is None
 
     @pytest.mark.asyncio
     async def test_close_no_clients(self):
@@ -1097,7 +835,7 @@ class TestSearchServiceClose:
 async def test_local_game_in_unified_search_before_pagination():
     svc = SearchService(MagicMock())
     svc._active_library_types = {"GAMES"}
-    svc._provider_clients = AsyncMock(return_value=(None, None, None))
+    svc._provider_clients = AsyncMock(return_value=(None, None))
     svc._installed_games = AsyncMock(return_value=[
         dict(id="game", type="games", source="local", title="Red Dead Redemption", in_library=True)
     ])

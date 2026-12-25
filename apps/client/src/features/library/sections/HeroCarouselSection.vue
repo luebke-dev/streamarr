@@ -166,7 +166,6 @@ const trendingTypes = {
   trending_movies: 'movie',
   trending_shows: 'show',
   trending_games: 'game',
-  trending_music: 'music',
 }
 
 async function loadFromTrending(mediaType) {

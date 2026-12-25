@@ -34,7 +34,7 @@ class NormalizedMetadata:
 
 
 class MetadataBase(ABC):
-    """Abstract base class for metadata providers (TMDB, IGDB, Spotify, etc.)."""
+    """Abstract base class for metadata providers (TMDB, IGDB, MusicBrainz, etc.)."""
 
     @abstractmethod
     async def search(self, query: str, **kwargs) -> list[dict[str, Any]]:

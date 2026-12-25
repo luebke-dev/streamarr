@@ -274,6 +274,22 @@ export default {
   // Admin Metadata Providers Page
   admin: {
     metadata: {
+      providers: {
+        listenbrainz: {
+          description: 'Beliebte Titel nach den Hörzahlen von ListenBrainz',
+          user_token: {
+            label: 'ListenBrainz-Token',
+            hint: 'Zum Entfernen das Feld leeren und speichern.',
+            info_text:
+              'Du findest dein Token in den ListenBrainz-Einstellungen. Streamarr fragt nur die MusicBrainz-ID des Künstlers ab. Dein Hörverlauf bleibt auf deinem Server.',
+          },
+        },
+        musicbrainz: {
+          disabled: { label: 'MusicBrainz deaktivieren' },
+          include_global_search: { label: 'Auch allgemeine Suchanfragen an MusicBrainz senden' },
+          artist_biographies: { label: 'Biografien aus verknüpften Wikipedia-Artikeln laden' },
+        },
+      },
       title: 'Metadaten-Anbieter',
       description: 'Konfiguriere Metadaten-Quellen für Filme, Serien, Spiele und Musik',
       configured: 'Konfiguriert',
@@ -331,9 +347,6 @@ export default {
     categoryLibrary: 'Bibliotheken',
     scan_media_libraries_name: 'Bibliotheken durchsuchen',
     scan_media_libraries_desc: 'Dateien in allen aktiven Bibliotheken mit dem Katalog abgleichen.',
-    import_trending_music_name: 'Beliebte Alben aktualisieren',
-    import_trending_music_desc:
-      'Aktuelle Alben abrufen und die Liste der Musiktrends aktualisieren.',
     retry_stuck_downloads_name: 'Ausstehende Downloads erneut starten',
     retry_stuck_downloads_desc:
       'Aufträge erneut übergeben, die der Downloader noch nicht angenommen hat.',

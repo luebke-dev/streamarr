@@ -32,10 +32,11 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
     return seconds ? formatTime(Math.floor(seconds)) : ''
   }
 
-  async function musicSelection(selected) {
+  async function musicSelection(selected, artistTracks) {
     const item = mediaItem.value
     const tracks = await resolveMusicSelection(item, {
       selected,
+      artistTracks,
       children: children.value,
       albumDiscs: groupedTracks.value,
       parent: parentItem.value,
@@ -45,9 +46,9 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
     return mediaItem.value?.guid === item.guid ? tracks : null
   }
 
-  async function playTrack(selected) {
+  async function playTrack(selected, artistTracks) {
     try {
-      const tracks = await musicSelection(selected)
+      const tracks = await musicSelection(selected, artistTracks)
       if (!tracks) return
       if (!tracks.length) {
         $q.notify({ type: 'warning', message: t('audioPlayer.unavailable') })
@@ -65,9 +66,10 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
 
   async function queueMusic(next, song) {
     try {
-      const tracks = song
-        ? [playerTrack(song, { artist: parentItem.value, album: mediaItem.value, getPosterUrl })]
-        : await musicSelection()
+      const tracks =
+        song && mediaItem.value.media_type === 'ALBUMS'
+          ? [playerTrack(song, { artist: parentItem.value, album: mediaItem.value, getPosterUrl })]
+          : await musicSelection(song, song ? [song] : undefined)
       if (!tracks || !canQueue.value) return
       if (!tracks.length) throw new Error('Empty music queue')
       player.addToQueue(tracks, next)

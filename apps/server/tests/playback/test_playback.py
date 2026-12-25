@@ -681,7 +681,7 @@ class TestEnrichWithLibraryStatus:
         mock_result.first.return_value = None
         db.execute = AsyncMock(return_value=mock_result)
         svc = SearchService(db)
-        hits = [{"type": SearchType.MUSIC, "spotify_id": "s1", "music_type": "artist", "in_library": False}]
+        hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "s1", "music_type": "artist", "in_library": False}]
         result = await svc.enrich_with_library_status(hits)
         assert result[0]["in_library"] is False
 
@@ -692,7 +692,7 @@ class TestEnrichWithLibraryStatus:
         mock_result.first.return_value = None
         db.execute = AsyncMock(return_value=mock_result)
         svc = SearchService(db)
-        hits = [{"type": SearchType.MUSIC, "spotify_id": "s1", "music_type": "track", "in_library": False}]
+        hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "s1", "music_type": "track", "in_library": False}]
         result = await svc.enrich_with_library_status(hits)
         assert result[0]["in_library"] is False
 
@@ -783,7 +783,7 @@ class TestQueueImports:
         mock_result.scalar_one_or_none.return_value = None
         db.execute = AsyncMock(return_value=mock_result)
 
-        hits = [{"type": SearchType.MUSIC, "spotify_id": "art1", "music_type": "artist"}]
+        hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "art1", "music_type": "artist"}]
         await svc._queue_imports(hits, SearchType.MUSIC)
 
     @pytest.mark.asyncio
@@ -798,7 +798,7 @@ class TestQueueImports:
         mock_result.scalar_one_or_none.return_value = None
         db.execute = AsyncMock(return_value=mock_result)
 
-        hits = [{"type": SearchType.MUSIC, "spotify_id": "track1", "album_spotify_id": "album1", "music_type": "track"}]
+        hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "track1", "album_mbid": "album1", "music_type": "track"}]
         await svc._queue_imports(hits, SearchType.MUSIC)
 
     @pytest.mark.asyncio
@@ -813,7 +813,7 @@ class TestQueueImports:
         mock_result.scalar_one_or_none.return_value = None
         db.execute = AsyncMock(return_value=mock_result)
 
-        hits = [{"type": SearchType.MUSIC, "spotify_id": "al1", "music_type": "album"}]
+        hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "al1", "music_type": "album"}]
         await svc._queue_imports(hits, SearchType.MUSIC)
 
     @pytest.mark.asyncio
@@ -924,7 +924,7 @@ class TestGetOrImportItem:
         mock_result.first.return_value = (test_guid, test_lib)
         db.execute = AsyncMock(return_value=mock_result)
 
-        result = await svc.get_or_import_item(spotify_id="sp1", media_type_str="MUSIC")
+        result = await svc.get_or_import_item(musicbrainz_id="sp1", media_type_str="MUSIC")
         assert result["guid"] == str(test_guid)
 
     @pytest.mark.asyncio
@@ -936,7 +936,7 @@ class TestGetOrImportItem:
         mock_result.first.return_value = (test_guid, None)
         db.execute = AsyncMock(return_value=mock_result)
 
-        result = await svc.get_or_import_item(spotify_id="art1", media_type_str="ARTISTS")
+        result = await svc.get_or_import_item(musicbrainz_id="art1", media_type_str="ARTISTS")
         assert result is not None
 
     @pytest.mark.asyncio
@@ -948,7 +948,7 @@ class TestGetOrImportItem:
         mock_result.first.return_value = (test_guid, None)
         db.execute = AsyncMock(return_value=mock_result)
 
-        result = await svc.get_or_import_item(spotify_id="song1", media_type_str="SONGS")
+        result = await svc.get_or_import_item(musicbrainz_id="song1", media_type_str="SONGS")
         assert result is not None
 
     @pytest.mark.asyncio
@@ -991,122 +991,6 @@ class TestGetOrImportItem:
         with patch.object(svc, "_active_library_exists", return_value=True):
             result = await svc.get_or_import_item(igdb_id=100, media_type_str="GAMES")
         svc._igdb.get_normalized_details.assert_awaited_once()
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_album_no_spotify_client(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=(None, None))
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="sp1", media_type_str="MUSIC")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_album_no_details(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        mock_spotify = AsyncMock()
-        mock_spotify.get_album_details = AsyncMock(return_value=None)
-        svc._spotify = mock_spotify
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="sp1", media_type_str="MUSIC")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_artist_no_spotify_client(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=(None, None))
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="art1", media_type_str="ARTISTS")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_artist_no_details(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        mock_spotify = AsyncMock()
-        mock_spotify.get_artist_details = AsyncMock(return_value=None)
-        svc._spotify = mock_spotify
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="art1", media_type_str="ARTISTS")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_song_no_spotify_client(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        svc._settings_service = MagicMock()
-        svc._settings_service.get_spotify_credentials = AsyncMock(return_value=(None, None))
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="song1", media_type_str="SONGS")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_song_no_track_details(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        mock_spotify = AsyncMock()
-        mock_spotify.get_track_details = AsyncMock(return_value=None)
-        svc._spotify = mock_spotify
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="song1", media_type_str="SONGS")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_import_song_no_album_id(self):
-        db = AsyncMock()
-        svc = SearchService(db)
-        mock_spotify = AsyncMock()
-        mock_spotify.get_track_details = AsyncMock(return_value={"album": {}})
-        svc._spotify = mock_spotify
-
-        mock_result1 = MagicMock()
-        mock_result1.first.return_value = None
-        mock_result2 = MagicMock()
-        mock_result2.scalar_one_or_none.return_value = uuid.uuid4()
-        db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
-
-        result = await svc.get_or_import_item(spotify_id="song1", media_type_str="SONGS")
         assert result is None
 
     @pytest.mark.asyncio
@@ -1275,63 +1159,6 @@ class TestGetOrImportItem:
             assert game.release_date.year == 2021
         finally:
             await svc.close()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("date_str", ["2023", "2023-06", "2023-06-15"])
-    async def test_import_album_success(self, db_session, tmp_path, date_str):
-        from streamarr.modules.media.models.media import MediaItem
-        from streamarr.modules.media.services.media import MediaService
-        from streamarr.shared.extra_data import load_extra_data
-        from tests.music.test_local_collection import collection
-
-        await collection(db_session, tmp_path)
-        svc = SearchService(db_session)
-        client = svc._spotify = AsyncMock()
-        client.get_album_details.return_value = {
-            "name": "Test Album", "release_date": date_str, "images": [{"url": "https://i.scdn.co/album.jpg"}],
-            "artists": [{"name": "Artist", "id": "art1"}], "genres": [],
-        }
-        client.get_artist_details.return_value = {"name": "Artist", "genres": ["pop", "rock"]}
-        client.get_album_tracks.return_value = [{
-            "name": "Song", "track_number": 1, "id": "song1", "disc_number": 2, "duration_ms": 150000
-        }]
-        result = await svc.get_or_import_item(spotify_id="al1", media_type_str="MUSIC")
-        album = await db_session.get(MediaItem, uuid.UUID(result["guid"]))
-        assert album.title == "Test Album"
-        assert album.release_date.isoformat().startswith(date_str)
-        assert album.poster_path == "https://i.scdn.co/album.jpg"
-        songs = await MediaService(db_session).get_children(album.guid)
-        assert len(songs) == 1
-        song = songs[0]
-        assert load_extra_data(song)["disc_number"] == 2
-        assert load_extra_data(song)["artist"] == "Artist"
-        assert load_extra_data(song)["duration_ms"] == 150000
-        again = await svc.get_or_import_item(spotify_id="song1", media_type_str="SONGS")
-        assert again["guid"] == str(song.guid)
-        client.get_album_tracks.assert_awaited_once()
-        client.close.assert_not_awaited()
-        await svc.close()
-        client.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_import_artist_offers_albums_without_importing_all(self, db_session, tmp_path):
-        from streamarr.modules.media.models.media import MediaItem
-        from streamarr.shared.extra_data import load_extra_data
-        from tests.music.test_local_collection import collection
-
-        await collection(db_session, tmp_path)
-        svc = SearchService(db_session)
-        client = svc._spotify = AsyncMock()
-        client.get_artist_details.return_value = {
-            "name": "Famous Artist", "images": [{"url": "https://i.scdn.co/artist.jpg"}], "genres": ["rock"],
-        }
-        client.get_artist_albums.return_value = [
-            {"id": "al1", "name": "First"}, {"id": "al2", "name": "Second"},
-        ]
-        result = await svc.get_or_import_item(spotify_id="art1", media_type_str="ARTISTS")
-        artist = await db_session.get(MediaItem, uuid.UUID(result["guid"]))
-        assert [album["spotify_id"] for album in load_extra_data(artist)["release_groups"]] == ["al1", "al2"]
-        client.get_album_details.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_import_exception_rolls_back(self):

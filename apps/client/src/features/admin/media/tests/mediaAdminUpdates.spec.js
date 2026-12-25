@@ -71,7 +71,7 @@ it('ignores a late file update after navigating to a different title', async () 
 const artist = {
   guid: 'artist',
   media_type: 'ARTISTS',
-  external_ids: [{ provider: 'spotify', external_id: 'known' }],
+  external_ids: [{ provider: 'musicbrainz_artist', external_id: 'known' }],
 }
 const updated = {
   ...artist,
@@ -172,4 +172,21 @@ it('only starts an admin release download once while it is pending', async () =>
   await Promise.all([first, second])
   expect(mediaService.downloadMediaRelease).toHaveBeenCalledExactlyOnceWith('movie', 'download')
   expect(actions.downloadingReleaseId.value).toBeNull()
+})
+
+it('upgrades untyped MusicBrainz suggestions once and leaves classified groups alone', async () => {
+  vi.useFakeTimers()
+  const { actions, mediaItem } = setup()
+  const release = { title: 'Release', musicbrainz_id: 'a', release_type: 'Album' }
+  const profile = { ...artist, extra_data: { release_groups: [release] } }
+  mediaItem.value = profile
+  await actions.ensureDiscography()
+  expect(mediaService.refreshMetadata).toHaveBeenCalledTimes(1)
+  mediaService.reloadMediaItem.mockResolvedValue({
+    ...profile,
+    extra_data: { release_groups: [{ ...release, secondary_types: [] }] },
+  })
+  await actions.reloadArtist(true)
+  await actions.ensureDiscography()
+  expect(mediaService.refreshMetadata).toHaveBeenCalledTimes(1)
 })

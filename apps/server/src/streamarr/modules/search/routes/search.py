@@ -171,7 +171,6 @@ class GetOrImportRequest(BaseModel):
 
     tmdb_id: int | None = None
     igdb_id: int | None = None
-    spotify_id: str | None = None
     musicbrainz_id: UUID | None = None
     album_mbid: UUID | None = None
     release_mbid: UUID | None = None
@@ -227,14 +226,13 @@ async def get_or_import_media_item(
 
     music_ids = {}
     if request.media_type.upper() in ("MUSIC", "ARTISTS", "ALBUMS", "SONGS"):
-        if bool(request.spotify_id) == bool(request.musicbrainz_id):
-            raise HTTPException(status_code=400, detail="Provide either musicbrainz_id or spotify_id for music")
-        if request.musicbrainz_id:
-            music_ids["musicbrainz_id"] = str(request.musicbrainz_id)
-            if request.media_type.upper() == "SONGS":
-                if not request.album_mbid or not request.release_mbid:
-                    raise HTTPException(status_code=400, detail="A recording requires its release group and release")
-                music_ids.update(album_mbid=str(request.album_mbid), release_mbid=str(request.release_mbid))
+        if not request.musicbrainz_id:
+            raise HTTPException(status_code=400, detail="musicbrainz_id is required for music")
+        music_ids["musicbrainz_id"] = str(request.musicbrainz_id)
+        if request.media_type.upper() == "SONGS":
+            if not request.album_mbid or not request.release_mbid:
+                raise HTTPException(status_code=400, detail="A recording requires its release group and release")
+            music_ids.update(album_mbid=str(request.album_mbid), release_mbid=str(request.release_mbid))
     elif request.musicbrainz_id:
         raise HTTPException(status_code=400, detail="Expected a music media type")
 
@@ -249,7 +247,6 @@ async def get_or_import_media_item(
         result = await search_service.get_or_import_item(
             tmdb_id=request.tmdb_id,
             igdb_id=request.igdb_id,
-            spotify_id=request.spotify_id,
             openlibrary_id=request.openlibrary_id,
             media_type_str=request.media_type.upper(),
             **music_ids,

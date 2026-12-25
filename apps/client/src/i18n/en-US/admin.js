@@ -269,6 +269,22 @@ export default {
   // Admin Metadata Providers Page
   admin: {
     metadata: {
+      providers: {
+        listenbrainz: {
+          description: 'Popular tracks ranked by ListenBrainz listens',
+          user_token: {
+            label: 'ListenBrainz user token',
+            hint: 'Clear the field and save to remove the token.',
+            info_text:
+              'Get your token in ListenBrainz settings. Streamarr looks up artists by MusicBrainz ID. Your listening history stays on your server.',
+          },
+        },
+        musicbrainz: {
+          disabled: { label: 'Disable MusicBrainz lookups' },
+          include_global_search: { label: 'Also send general searches to MusicBrainz' },
+          artist_biographies: { label: 'Load artist biographies from linked Wikipedia articles' },
+        },
+      },
       title: 'Metadata Providers',
       description: 'Configure metadata sources for movies, TV shows, games, and music',
       configured: 'Configured',
@@ -326,8 +342,6 @@ export default {
     categoryLibrary: 'Libraries',
     scan_media_libraries_name: 'Scan media libraries',
     scan_media_libraries_desc: 'Check the catalog against the files in all enabled libraries.',
-    import_trending_music_name: 'Refresh trending albums',
-    import_trending_music_desc: 'Fetch current albums and refresh the list of trending music.',
     retry_stuck_downloads_name: 'Retry pending downloads',
     retry_stuck_downloads_desc: 'Resubmit jobs that the downloader has not yet accepted.',
     cleanup_trickplay_cache_name: 'Clean up preview thumbnails',

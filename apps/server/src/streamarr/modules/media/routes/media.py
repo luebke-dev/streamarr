@@ -10,7 +10,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.exc import MultipleResultsFound
 
@@ -42,6 +42,7 @@ from streamarr.modules.media.routes.media_filters import (
 )
 from streamarr.modules.media.schemas.media import (
     AlbumWithTracks,
+    ArtistTopTracks,
     MediaItemCreate,
     MediaItemDetail,
     MediaItemRead,
@@ -89,6 +90,7 @@ from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.metadata.services.metadata import MetadataService
 from streamarr.modules.metadata.services.translation import TranslationService
 from streamarr.modules.metadata.tasks import refresh_media_item_metadata
+from streamarr.modules.music.services.popularity import top_tracks
 from streamarr.modules.playback.services import availability as availability_service
 from streamarr.modules.playback.services.media_streams import MediaStreamOptionsService
 from streamarr.modules.recommendations.services.recommendation import (
@@ -467,6 +469,9 @@ async def update_media_item_manual_metadata(
         if getattr(media_item, field_name) != value:
             setattr(media_item, field_name, value)
             changed_fields.append(field_name)
+
+    if "description" in changed_fields:
+        MediaService.mark_artist_description_edit(media_item)
 
     if custom_metadata is not None:
         extra_data = dict(load_extra_data(media_item))
@@ -924,6 +929,27 @@ async def get_show_hierarchy(
         )
 
     return hierarchy
+
+
+@router.get("/artists/{artist_guid}/top-tracks", response_model=ArtistTopTracks)
+async def get_artist_top_tracks(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    artist_guid: uuid.UUID,
+    response: Response,
+):
+    """Public rankings mapped to permitted local songs, or this listener's own plays."""
+    response.headers["Cache-Control"] = "private, no-store"
+    library = LibraryService(db)
+    artist = await library.get_media_item(artist_guid, load_external_ids=True)
+    if not artist or artist.media_type != MediaType.ARTISTS:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    require_media_read_access(current_user, permissions, artist, hide_age_denials=True)
+    songs = await library.get_music_tracks_bulk(
+        [artist], current_user, permissions, order_by_sequence=False, local_only=True
+    )
+    return await top_tracks(db, current_user.guid, artist, songs.get(artist_guid, []))
 
 
 @router.get("/albums/{album_guid}/tracks", response_model=AlbumWithTracks)

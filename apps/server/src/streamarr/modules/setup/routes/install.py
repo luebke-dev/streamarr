@@ -216,7 +216,6 @@ async def get_install_wizard_status(
             "plugin.tmdb.api_key",
             "plugin.tvdb.api_key",
             "plugin.igdb.client_id",
-            "plugin.spotify.client_id",
         ]
     )
     configured_metadata = sorted(

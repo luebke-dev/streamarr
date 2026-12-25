@@ -159,6 +159,12 @@ export async function searchMediaItems(query, options = {}) {
   return response.data
 }
 
+// Rankings may be personal. Do not share the public metadata cache.
+export async function getArtistTopTracks(guid, signal) {
+  const { data } = await api.get('/api/media/artists/' + guid + '/top-tracks', { signal })
+  return data
+}
+
 /**
  * Get child media items (seasons, episodes, tracks)
  * @param {string} itemGuid - Parent media item GUID

@@ -738,41 +738,41 @@ class TestShowPluginSuggestFileName:
 # ==========================================================================
 
 
-class TestWorkerParseSpotifyDate:
+class TestWorkerParsePartialDate:
     def test_parse_full_date(self):
-        from streamarr.shared.dates import parse_spotify_date
+        from streamarr.shared.dates import parse_partial_date
 
-        result = parse_spotify_date("2020-05-15")
+        result = parse_partial_date("2020-05-15")
         assert result is not None
         assert result.year == 2020
         assert result.month == 5
         assert result.day == 15
 
     def test_parse_year_month(self):
-        from streamarr.shared.dates import parse_spotify_date
+        from streamarr.shared.dates import parse_partial_date
 
-        result = parse_spotify_date("2020-05")
+        result = parse_partial_date("2020-05")
         assert result is not None
         assert result.year == 2020
         assert result.month == 5
 
     def test_parse_year_only(self):
-        from streamarr.shared.dates import parse_spotify_date
+        from streamarr.shared.dates import parse_partial_date
 
-        result = parse_spotify_date("2020")
+        result = parse_partial_date("2020")
         assert result is not None
         assert result.year == 2020
 
     def test_parse_none(self):
-        from streamarr.shared.dates import parse_spotify_date
+        from streamarr.shared.dates import parse_partial_date
 
-        result = parse_spotify_date(None)
+        result = parse_partial_date(None)
         assert result is None
 
     def test_parse_invalid(self):
-        from streamarr.shared.dates import parse_spotify_date
+        from streamarr.shared.dates import parse_partial_date
 
-        result = parse_spotify_date("not-a-date")
+        result = parse_partial_date("not-a-date")
         assert result is None
 
 

@@ -280,7 +280,7 @@ MediaItem.inherited_min_age = column_property(_series_age(), expire_on_flush=Fal
 
 
 class MediaExternalId(Base):
-    """Unified table for external IDs (TMDB, IGDB, Spotify, etc.)."""
+    """Unified table for external IDs (TMDB, IGDB, MusicBrainz, etc.)."""
 
     __tablename__ = "media_external_id"
 
@@ -299,7 +299,7 @@ class MediaExternalId(Base):
 
     provider: Mapped[str] = mapped_column(
         index=True, nullable=False
-    )  # "tmdb", "igdb", "spotify", etc.
+    )  # "tmdb", "igdb", "musicbrainz", etc.
     external_id: Mapped[str] = mapped_column(index=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))

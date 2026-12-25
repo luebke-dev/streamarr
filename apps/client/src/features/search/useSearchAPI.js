@@ -1,6 +1,7 @@
 import { mergeSearchHits } from 'src/features/search/mergeSearchHits'
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { getFilters, searchMedia } from './searchApi'
+import { computed, ref, shallowRef, onMounted, onUnmounted } from 'vue'
+import { getFilters } from './searchApi'
+import { isMusicCategory, missingMusic, recoverMusic, searchWithPreview } from './musicSearch'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
@@ -32,11 +33,13 @@ export function useSearchAPI(router) {
   const { subscribe, unsubscribe } = useWebSocket()
 
   // Search results state
+  const openingResult = shallowRef(null)
   const searchResults = ref([])
   const listResults = ref([])
   const totalResults = ref(0)
   const searchSource = ref(null)
   const incompleteMusic = ref(false)
+  const loadingMusic = ref(false)
   const loading = ref(false)
 
   // Pagination / facets
@@ -62,6 +65,8 @@ export function useSearchAPI(router) {
     return Object.fromEntries(Object.entries(pagination).map(([key, state]) => [key, state.value]))
   }
   function resume(saved, query, filters) {
+    searchAbortController?.abort()
+    loadingMusic.value = false
     for (const [key, state] of Object.entries(pagination)) state.value = saved[key]
     lastSearch = { query, filters }
   }
@@ -91,6 +96,19 @@ export function useSearchAPI(router) {
     })
   }
 
+  function addMusic(hits) {
+    const merged = mergeSearchHits(searchResults.value, hits)
+    const added = merged.length - searchResults.value.length
+    searchResults.value = merged
+    totalResults.value += added
+    if (added && typeCounts.value.music != null) typeCounts.value.music += added
+  }
+
+  function cancelSearch() {
+    searchAbortController?.abort()
+    loadingMusic.value = loadingMore.value = loading.value = false
+  }
+
   /**
    * Run a search.
    *
@@ -102,10 +120,12 @@ export function useSearchAPI(router) {
    *                                       instead of replacing them.
    */
   async function performSearch(query, filters = {}, { page = 1, append = false } = {}) {
-    if (searchAbortController) searchAbortController.abort()
+    if (!append) openingResult.value = null
+    cancelSearch()
     searchAbortController = new AbortController()
     const signal = searchAbortController.signal
 
+    let preview = false
     lastSearch = { query, filters }
     if (append) loadingMore.value = true
     else {
@@ -122,18 +142,41 @@ export function useSearchAPI(router) {
         withFacets: true,
       })
 
-      const response = await searchMedia(payload, { signal })
+      const response = await searchWithPreview(payload, signal, (local) => {
+        preview = true
+        searchResults.value = local.hits
+        totalResults.value = local.total ?? local.hits.length
+        currentPage.value = 1
+        totalPages.value = 0
+        listResults.value = local.list_hits || []
+        typeCounts.value = {}
+        searchSource.value = local.source || 'local'
+        loading.value = false
+        loadingMusic.value = true
+      })
       const hits = response?.hits || []
       if (signal.aborted) return
-      searchResults.value = mergeSearchHits(append ? searchResults.value : [], hits)
-      totalResults.value = response?.total ?? hits.length
+      const keepLocal = preview && response?.partial && !(response.total_pages > 1)
+      searchResults.value = mergeSearchHits(append || keepLocal ? searchResults.value : [], hits)
+      totalResults.value = keepLocal ? searchResults.value.length : (response?.total ?? hits.length)
       currentPage.value = response?.page ?? page
       totalPages.value = response?.total_pages ?? 0
       searchSource.value = response?.source || null
-      incompleteMusic.value = !!(
-        response?.partial &&
-        response.errors?.some((source) => /^(musicbrainz|spotify)_/.test(source))
+      const missing = missingMusic(response)
+      incompleteMusic.value = missing.length > 0
+      loadingMusic.value = Boolean(
+        missing.length &&
+        payload.query &&
+        !append &&
+        totalPages.value <= 1 &&
+        isMusicCategory(payload.media_type),
       )
+      if (loadingMusic.value) {
+        recoverMusic(payload, missing, signal, addMusic, (incomplete) => {
+          loadingMusic.value = false
+          incompleteMusic.value = incomplete
+        })
+      }
 
       // Facets come back only from paths that can count exactly. When they are
       // absent the tabs simply render without counts rather than guessing.
@@ -159,7 +202,10 @@ export function useSearchAPI(router) {
         }
       }
     } catch (error) {
-      if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError') {
+      if (signal.aborted || error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return
+      if (preview) {
+        loadingMusic.value = false
+        incompleteMusic.value = true
         return
       }
       notifyError('searchResultsPage.searchFailed', error)
@@ -190,11 +236,22 @@ export function useSearchAPI(router) {
   }
 
   async function navigateToResult(result) {
+    // A second tap must not compete for the same import lock. A different
+    // selection, search or navigation supersedes the pending destination.
+    if (openingResult.value === result) return
+    openingResult.value = result
     try {
       const guid = await resolveMediaSelection(result)
-      if (guid) router.push('/media/' + guid)
+      if (guid && openingResult.value === result) await router.push('/media/' + guid)
     } catch (error) {
-      notifyError('searchResultsPage.importFailed', error)
+      if (openingResult.value !== result) return
+      const artist = result.music_type === 'artist' && error.response?.status !== 403
+      notifyError(
+        artist ? 'searchResultsPage.artistUnavailable' : 'searchResultsPage.importFailed',
+        error,
+      )
+    } finally {
+      if (openingResult.value === result) openingResult.value = null
     }
   }
 
@@ -302,6 +359,7 @@ export function useSearchAPI(router) {
   })
 
   onUnmounted(() => {
+    openingResult.value = null
     if (wsHandler) {
       unsubscribe('search', 'imports', wsHandler)
       wsHandler = null
@@ -314,11 +372,14 @@ export function useSearchAPI(router) {
 
   return {
     // state
+    openingResult,
     searchResults,
     listResults,
     totalResults,
     searchSource,
     incompleteMusic,
+    loadingMusic,
+    cancelSearch,
     loading,
     loadingMore,
     hasMore,

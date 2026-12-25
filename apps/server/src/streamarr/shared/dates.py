@@ -22,10 +22,6 @@ def parse_partial_date(date_str: str | None) -> date | None:
         return None
 
 
-# Compatibility for existing integrations.
-parse_spotify_date = parse_partial_date
-
-
 def release_timestamp(value: object) -> datetime | None:
     """Normalize indexer ISO/RFC dates and database timestamps to UTC."""
     try:

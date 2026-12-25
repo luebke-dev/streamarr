@@ -758,7 +758,8 @@ class LibraryService:
         )
 
     async def get_music_tracks_bulk(
-        self, items: list[MediaItem], user, permissions, *, order_by_sequence: bool = True
+        self, items: list[MediaItem], user, permissions, *,
+        order_by_sequence: bool = True, local_only: bool = False,
     ) -> dict[uuid.UUID, list[MediaItem]]:
         """Resolve albums and artists in two bulk lookups, including visibility at every level."""
         from streamarr.modules.media.services.media_access import can_read_media
@@ -782,7 +783,9 @@ class LibraryService:
             albums.update(album.guid for album in ordered)
 
         tracks = {item.guid: [item] for item in visible if item.media_type == MediaType.SONGS}
-        children_by_album = await self.get_children_bulk(list(albums), order_by_sequence=False)
+        children_by_album = await self.get_children_bulk(
+            list(albums), order_by_sequence=False, local_only=local_only
+        )
         for album, songs in children_by_album.items():
             tracks[album] = [
                 song for song in songs if song.media_type == MediaType.SONGS
@@ -798,15 +801,17 @@ class LibraryService:
         self,
         parent_guids: list[uuid.UUID],
         order_by_sequence: bool = True,
+        *,
+        local_only: bool = False,
     ) -> dict[uuid.UUID, list[MediaItem]]:
         """Fetch children for multiple parents in one query, grouped by parent_guid."""
         if not parent_guids:
             return {}
-        query = (
-            select(MediaItem)
-            .options(*_MEDIA_ITEM_LOAD_OPTIONS)
-            .where(MediaItem.parent_guid.in_(parent_guids))
-        )
+        query = select(MediaItem).where(MediaItem.parent_guid.in_(parent_guids))
+        if local_only:
+            query = query.where(MediaItem.files.any()).options(selectinload(MediaItem.external_ids))
+        else:
+            query = query.options(*_MEDIA_ITEM_LOAD_OPTIONS)
         if order_by_sequence:
             query = query.order_by(MediaItem.parent_guid, MediaItem.sequence_number)
 

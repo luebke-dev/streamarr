@@ -79,7 +79,6 @@ class TestMetadataConfig:
         cfg = MetadataConfig()
         assert cfg.tmdb_api_key is None
         assert cfg.igdb_client_id is None
-        assert cfg.spotify_client_id is None
         assert cfg.locale == "de-DE"
 
 
@@ -190,8 +189,6 @@ class TestLoadSettingsFromDatabase:
             "plugin.tmdb.api_key": "tmdb-key",
             "plugin.igdb.client_id": "igdb-id",
             "plugin.igdb.client_secret": "igdb-secret",
-            "plugin.spotify.client_id": "spotify-id",
-            "plugin.spotify.client_secret": "spotify-secret",
             "system.locale": "en-US",
             "system.cors_allowed_origins": ["http://example.com"],
             "plugin.movies.library_path": "/custom/movies",
@@ -222,8 +219,6 @@ class TestLoadSettingsFromDatabase:
         assert settings.metadata.tmdb_api_key == "tmdb-key"
         assert settings.metadata.igdb_client_id == "igdb-id"
         assert settings.metadata.igdb_client_secret == "igdb-secret"
-        assert settings.metadata.spotify_client_id == "spotify-id"
-        assert settings.metadata.spotify_client_secret == "spotify-secret"
         assert settings.metadata.locale == "en-US"
         assert settings.cors_allowed_origins == ["http://example.com"]
         assert settings.movies.library_path == "/custom/movies"

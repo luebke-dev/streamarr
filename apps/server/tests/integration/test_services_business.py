@@ -4,7 +4,7 @@ Targets coverage gaps identified in:
 - system_settings.py (naming, metadata, email, transcoding, storage, invite, coordinator, system)
 - trending.py (_get_tmdb/_get_igdb init, error handling, no-API-key paths)
 - library.py (rescore_releases, initialize_default_libraries edge cases)
-- settings.py (convenience helpers: get_spotify_credentials, get_oidc_settings, get_tvdb_api_key)
+- settings.py (convenience helpers: get_oidc_settings, get_tvdb_api_key)
 - genre.py (get_or_create ON CONFLICT logic)
 - storage_cleanup.py (error handling paths, DB exception paths)
 - play_token.py (_get_redis init, token parse errors)
@@ -610,27 +610,6 @@ class TestSettingsConvenienceHelpersMissing:
     """Cover helpers not tested in test_settings_service.py."""
 
     @pytest.mark.asyncio
-    async def test_get_spotify_credentials(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import SettingsService
-
-        svc = SettingsService(db_session)
-        await svc.set("plugin.spotify.client_id", "sp-id")
-        await svc.set("plugin.spotify.client_secret", "sp-sec")
-
-        cid, csec = await svc.get_spotify_credentials()
-        assert cid == "sp-id"
-        assert csec == "sp-sec"
-
-    @pytest.mark.asyncio
-    async def test_get_spotify_credentials_none(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import SettingsService
-
-        svc = SettingsService(db_session)
-        cid, csec = await svc.get_spotify_credentials()
-        assert cid is None
-        assert csec is None
-
-    @pytest.mark.asyncio
     async def test_get_tvdb_api_key(self, db_session: AsyncSession):
         from streamarr.modules.settings.services.store import SettingsService
 
@@ -704,20 +683,6 @@ class TestSettingsConvenienceHelpersMissing:
 
 class TestSettingsStandaloneHelpers:
     """Cover standalone helper functions in settings module."""
-
-    @pytest.mark.asyncio
-    async def test_standalone_get_spotify_credentials(
-        self, db_session: AsyncSession
-    ):
-        from streamarr.modules.settings.services.store import SettingsService, get_spotify_credentials
-
-        svc = SettingsService(db_session)
-        await svc.set("plugin.spotify.client_id", "sp-id")
-        await svc.set("plugin.spotify.client_secret", "sp-sec")
-
-        cid, csec = await get_spotify_credentials(db_session)
-        assert cid == "sp-id"
-        assert csec == "sp-sec"
 
     @pytest.mark.asyncio
     async def test_standalone_get_setting(self, db_session: AsyncSession):
@@ -1509,11 +1474,11 @@ class TestSystemSettingsUpdateNoneValues:
 
     @pytest.mark.asyncio
     async def test_update_metadata_settings_partial(self, svc):
-        """Only update spotify credentials, leave others unchanged."""
+        """Only update igdb credentials, leave others unchanged."""
         result = await svc.update_metadata_settings(
-            spotify_client_id="sp-id",
-            spotify_client_secret="sp-sec",
+            igdb_client_id="ig-id",
+            igdb_client_secret="ig-sec",
         )
-        assert result["spotify_client_id"] == "sp-id"
-        assert result["spotify_client_secret"] == "sp-sec"
+        assert result["igdb_client_id"] == "ig-id"
+        assert result["igdb_client_secret"] == "ig-sec"
         assert result["tmdb_api_key"] is None

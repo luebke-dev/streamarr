@@ -1,7 +1,8 @@
 export default {
   // Search Results Page
   searchResultsPage: {
-    incompleteMusic: 'Die Musiksuche ist gerade unvollständig. Lokale Titel bleiben verfügbar.',
+    loadingMusic: 'Weitere Musiktitel werden geladen …',
+    incompleteMusic: 'MusicBrainz hat nur einen Teil der Ergebnisse geliefert.',
     retryMusic: 'Erneut suchen',
     people: 'Personen',
     // Header
@@ -99,6 +100,8 @@ export default {
     searchError: 'Fehler bei der Suche',
     cannotNavigate: 'Kann nicht navigieren - keine gültige ID gefunden',
     importingItem: 'Metadaten werden importiert...',
+    artistUnavailable:
+      'Künstlerdaten sind momentan nicht verfügbar. Versuch es bitte später noch einmal.',
     importFailed: 'Import fehlgeschlagen',
 
     // Tabs & Sortierung

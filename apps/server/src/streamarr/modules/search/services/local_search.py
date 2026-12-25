@@ -236,7 +236,7 @@ class LocalSearchService:
             MediaType.BOOKS: SearchType.BOOKS,
         }
         hit_type = type_map.get(item.media_type, SearchType.MOVIES)
-        tmdb_id, igdb_id, spotify_id = extract_external_ids(item.external_ids)
+        tmdb_id, igdb_id = extract_external_ids(item.external_ids)
         mbid = None
         if item.media_type in MUSIC_KINDS:
             mbid = next((ext.external_id for ext in item.external_ids
@@ -248,7 +248,6 @@ class LocalSearchService:
             "id": str(item.guid),
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
-            "spotify_id": spotify_id,
             "musicbrainz_id": valid_mbid(mbid) if mbid else None,
             "type": hit_type.value,
             "music_type": MUSIC_KINDS.get(item.media_type),

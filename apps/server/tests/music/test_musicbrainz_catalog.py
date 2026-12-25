@@ -171,7 +171,6 @@ async def test_refresh_adds_verified_discography_to_the_same_artist_without_impo
     search, db_session
 ):
     service, calls, docs = search
-    spotify = "A" * 22
     artist = MediaItem(
         title="Local name",
         media_type=MediaType.ARTISTS,
@@ -185,24 +184,20 @@ async def test_refresh_adds_verified_discography_to_the_same_artist_without_impo
     db_session.add(artist)
     await db_session.flush()
     db_session.add(
-        MediaExternalId(media_item=artist, provider="spotify", external_id=spotify)
+        MediaExternalId(
+            media_item=artist, provider="musicbrainz_artist", external_id=ARTIST
+        )
     )
     await db_session.commit()
-    docs["url"] = {
-        "relations": [
-            {"artist": {"id": ARTIST}},
-            {"artist": {"id": OTHER}, "ended": True},
-        ]
-    }
     docs["release-group"]["release-group-count"] = 1
     docs[f"artist/{ARTIST}"]["country"] = "DE"
     original = await load_refresh_item(db_session, artist.guid)
     service._dispatch_import = AsyncMock()
     assert await service.refresh_artist(original)
-    assert calls == ["url", f"artist/{ARTIST}", "release-group"]
+    assert calls == [f"artist/{ARTIST}", "release-group"]
     assert list(await db_session.scalars(select(MediaItem))) == [artist]
     await db_session.refresh(artist, ["external_ids"])
-    assert {e.external_id for e in artist.external_ids} == {spotify, ARTIST}
+    assert {e.external_id for e in artist.external_ids} == {ARTIST}
     assert artist.title == "Local name" and not artist.description
     assert artist.last_metadata_updated_at
     group = load_extra_data(artist)["release_groups"][0]
@@ -259,51 +254,9 @@ async def test_worker_updates_the_existing_artist_and_announces_only_a_result(
 
 
 @pytest.mark.asyncio
-async def test_spotify_fallback_refreshes_only_suggestions_for_the_linked_artist(
-    db_session, search, monkeypatch
-):
-    service, _, _ = search
-    artist = MediaItem(title="Local name", media_type=MediaType.ARTISTS)
-    key = "S" * 22
-    db_session.add(
-        MediaExternalId(media_item=artist, provider="spotify", external_id=key)
-    )
-    await db_session.commit()
-    linked = await load_refresh_item(db_session, artist.guid)
-    spotify = AsyncMock()
-    spotify.get_artist_details.return_value = {"id": key, "name": "Orchid"}
-    spotify.get_artist_albums.return_value = [
-        {
-            "id": str(n),
-            "name": f"Release {n}",
-            "album_type": "single" if n < 20 else "album",
-        }
-        for n in range(28)
-    ]
-    monkeypatch.setattr(
-        service, "_get_musicbrainz_client", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(service, "_get_spotify_client", AsyncMock(return_value=spotify))
-    assert await service.refresh_artist(linked)
-    spotify.get_artist_albums.assert_awaited_once_with(
-        key, limit=None, include_groups="album,single,compilation", refresh=True
-    )
-    groups = load_extra_data(artist)["release_groups"]
-    assert len(groups) == 28 and groups[0]["release_type"] == "Album"
-    assert artist.title == "Local name"
-    assert list(await db_session.scalars(select(MediaItem))) == [artist]
-    spotify.get_album_details.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_artist_refresh_rejects_ambiguous_identifiers_and_other_owners(
-    search, db_session
-):
+async def test_artist_refresh_rejects_other_owners(search, db_session):
     service, _, docs = search
     brainz = await service._get_musicbrainz_client()
-    docs["url"] = {"relations": [{"artist": {"id": ARTIST}}, {"artist": {"id": OTHER}}]}
-    assert await brainz.artist_for_spotify("A" * 22) is None
-    assert await brainz.artist_for_spotify("not-an-id") is None
     docs["release-group"]["release-group-count"] = 1
     first = MediaItem(title="One", media_type=MediaType.ARTISTS)
     second = MediaItem(title="Two", media_type=MediaType.ARTISTS)
@@ -415,6 +368,9 @@ async def test_general_search_requires_opt_in_and_explicit_disable_wins(db_sessi
 async def test_busy_service_respects_long_retry_after_and_does_not_hold_search(
     monkeypatch,
 ):
+    redis = AsyncMock()
+    monkeypatch.setattr(provider, "_next_request_time", 0.0)
+    monkeypatch.setattr(provider, "get_redis", AsyncMock(return_value=redis))
     provider._response_cache.clear()
     monkeypatch.setattr(provider, "_reserve_request", AsyncMock(return_value=True))
     async with httpx.AsyncClient(
@@ -426,6 +382,7 @@ async def test_busy_service_respects_long_retry_after_and_does_not_hold_search(
         with pytest.raises(ConnectionError, match="MusicBrainz"):
             await client.search_artists("Orchid")
         assert provider._reserve_request.await_count == 1
+        redis.set.assert_awaited_once_with(provider._RATE_KEY, "1", nx=True, ex=100)
 
 
 @pytest.mark.asyncio
@@ -500,13 +457,8 @@ def test_catalog_queries_quote_operator_text_and_limit_expansion():
 
 
 @pytest.mark.asyncio
-async def test_busy_spotify_only_falls_back_to_matching_musicbrainz_section(
-    search, monkeypatch
-):
+async def test_only_requested_musicbrainz_section_is_queried(search):
     service, calls, _ = search
-    spotify = AsyncMock()
-    spotify.search_albums.return_value = []
-    monkeypatch.setattr(service, "_get_spotify_client", AsyncMock(return_value=spotify))
     result = await service.search(
         SearchRequest(
             query="Orchid", media_type="ALBUMS", search_type=SearchType.MUSIC
@@ -515,9 +467,6 @@ async def test_busy_spotify_only_falls_back_to_matching_musicbrainz_section(
     )
     assert calls == ["release-group"]
     assert {row["source"] for row in result["hits"]} == {"musicbrainz"}
-    spotify.search_albums.assert_awaited_once()
-    spotify.search_tracks.assert_not_called()
-    spotify.search_artists.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -600,3 +549,287 @@ def test_catalog_cache_does_not_share_mutable_results_or_store_failures_and_over
     cache.put(key, {"artists": ["a"]})
     cache.get(key)["artists"].append("b")
     assert cache.get(key) == {"artists": ["a"]}
+
+
+@pytest.mark.asyncio
+async def test_every_format_and_qualifier_survives_metadata_refresh_and_import(
+    search, db_session
+):
+    service, calls, docs = search
+    primary = {"primary-type": "Album", "secondary-types": ["Live", "Compilation"]}
+    docs[f"release-group/{GROUP}"].update(primary)
+    docs[f"artist/{ARTIST}"]["release-groups"][0].update(primary)
+    docs[f"artist/{ARTIST}"]["release-groups"].extend(
+        [
+            {
+                "id": OTHER,
+                "title": "Radio",
+                "primary-type": "Broadcast",
+                "secondary-types": [],
+            },
+            {
+                "id": TRACK,
+                "title": "Unclassified",
+                "primary-type": None,
+                "secondary-types": None,
+            },
+        ]
+    )
+    catalog = MusicCatalog(db_session, await service._get_musicbrainz_client())
+    artist = await catalog.artist(ARTIST)
+    releases = load_extra_data(artist)["release_groups"]
+    assert [(r["release_type"], r["secondary_types"]) for r in releases] == [
+        ("Album", ["Live", "Compilation"]),
+        ("Broadcast", []),
+        (None, []),
+    ]
+    album = await catalog.album(GROUP)
+    assert load_extra_data(album)["secondary_types"] == ["Live", "Compilation"]
+    assert load_extra_data(album)["release_type"] == "Album"
+    assert calls == [f"artist/{ARTIST}", f"release-group/{GROUP}", f"release/{EDITION}"]
+
+
+@pytest.mark.asyncio
+async def test_artist_country_placeholder_becomes_profile_then_verified_article(
+    search, db_session
+):
+    service, _, docs = search
+    profile = docs[f"artist/{ARTIST}"]
+    profile.update(
+        {
+            "country": "US",
+            "begin-area": {"name": "First City"},
+            "life-span": {"begin": "1992-02-01"},
+            "genres": [{"name": "pop", "count": 1}, {"name": "hip hop", "count": 10}],
+            "relations": [
+                {
+                    "type": "wikidata",
+                    "url": {"resource": "https://www.wikidata.org/wiki/Q72"},
+                }
+            ],
+        }
+    )
+    docs["release-group"]["release-group-count"] = 1
+    brainz = await service._get_musicbrainz_client()
+    catalog = MusicCatalog(db_session, brainz)
+    artist = MediaItem(
+        title="Orchid",
+        description="US",
+        media_type=MediaType.ARTISTS,
+        extra_data={"kept": True},
+    )
+    db_session.add(artist)
+    await db_session.flush()
+    assert await catalog.artist(ARTIST) is artist
+    assert artist.description == "hip hop · First City · 1992"
+    assert load_extra_data(artist)["kept"]
+    brainz.get_artist_biography = AsyncMock(
+        return_value={
+            "text": "Example description.",
+            "language": "de",
+            "page_id": 99,
+        }
+    )
+    assert await service.refresh_artist(
+        await load_refresh_item(db_session, artist.guid)
+    )
+    assert artist.description == "Example description."
+    assert load_extra_data(artist)["artist_biography"] == {
+        "language": "de",
+        "page_id": 99,
+    }
+    brainz.get_artist_biography.assert_awaited_once_with("Q72", refresh=True)
+    brainz.get_artist_biography.return_value = None
+    assert await service.refresh_artist(artist)
+    assert artist.description == "Example description."
+    assert load_extra_data(artist)["metadata_provenance"]["description"] == "wikipedia"
+    await catalog.media.update(artist.guid, description="Hand written.", commit=False)
+    assert "artist_biography" not in load_extra_data(artist)
+    brainz.get_artist_biography.reset_mock()
+    assert await service.refresh_artist(
+        await load_refresh_item(db_session, artist.guid)
+    )
+    assert artist.description == "Hand written."
+    brainz.get_artist_biography.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_catalog_hyphen_variants_link_only_one_unambiguous_name(db_session):
+    existing = MediaItem(title="North-South", media_type=MediaType.ARTISTS)
+    db_session.add(existing)
+    await db_session.flush()
+    collection = music_collection.MusicCollection(db_session)
+    assert (
+        await collection.reference(
+            MediaType.ARTISTS, "musicbrainz_artist", ARTIST, "North‐South"
+        )
+        is existing
+    )
+    second = MediaItem(title="North‑South", media_type=MediaType.ARTISTS)
+    db_session.add(second)
+    await db_session.flush()
+    candidate = await collection.reference(
+        MediaType.ARTISTS, "musicbrainz_artist", OTHER, "North‐South"
+    )
+    assert candidate.guid not in {existing.guid, second.guid}
+    assert existing.title == "North-South"
+
+
+@pytest.mark.asyncio
+async def test_open_large_artist_before_discography_without_saving_partial_pages(
+    search, db_session, monkeypatch
+):
+    service, calls, docs = search
+    group = docs["release-group"]["release-groups"][0]
+    docs[f"artist/{ARTIST}"]["release-groups"] = [
+        dict(group, id=str(UUID(int=i))) for i in range(1, 26)
+    ]
+
+    async def queue(guid):
+        # A fast worker must be able to acquire the artist lock immediately.
+        assert await service._acquire_import_lock("ARTISTS", ARTIST)
+        await service._release_import_lock("ARTISTS", ARTIST)
+        assert await db_session.get(MediaItem, UUID(guid))
+
+    task = AsyncMock(side_effect=queue)
+    monkeypatch.setattr(tasks.refresh_media_item_metadata, "kiq", task)
+    imported = await service.get_or_import_item(
+        media_type_str="ARTISTS", musicbrainz_id=ARTIST
+    )
+    assert imported
+    assert calls == [f"artist/{ARTIST}"]
+    task.assert_awaited_once_with(imported["guid"])
+    item = await load_refresh_item(db_session, UUID(imported["guid"]))
+    assert item.title == "Orchid"
+    assert "release_groups" not in load_extra_data(item)
+    # A missing page never replaces the artist with an empty or partial catalog.
+    docs["release-group"] = {}
+    assert await service.refresh_artist(item) is False
+    assert "release_groups" not in load_extra_data(item)
+    docs["release-group"] = {"release-group-count": 1, "release-groups": [group]}
+    assert await service.refresh_artist(item) is True
+    assert load_extra_data(item)["release_groups"][0]["title"] == "Dawn"
+    assert list(await db_session.scalars(select(MediaItem))) == [item]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["MUSIC", "ARTISTS", "ALBUMS", "SONGS"])
+async def test_selection_respects_disabled_catalog(
+    search, db_session, monkeypatch, kind
+):
+    service, calls, _ = search
+    monkeypatch.setattr(
+        service, "_get_musicbrainz_client", AsyncMock(return_value=None)
+    )
+    result = await service.get_or_import_item(
+        media_type_str=kind,
+        musicbrainz_id=ARTIST,
+        album_mbid=GROUP,
+        release_mbid=EDITION,
+    )
+    assert result is None
+    assert not calls and not list(await db_session.scalars(select(MediaItem)))
+
+
+@pytest.mark.asyncio
+async def test_partial_or_mismatched_artist_cannot_create_catalog_entries(
+    search, db_session
+):
+    service, _, docs = search
+    for wrong in ({}, {"id": OTHER, "name": "Orchid"}):
+        docs[f"artist/{ARTIST}"] = wrong
+        provider._response_cache.clear()
+        assert (
+            await service.get_or_import_item(
+                media_type_str="ARTISTS", musicbrainz_id=ARTIST
+            )
+            is None
+        )
+        assert not list(await db_session.scalars(select(MediaItem)))
+
+
+@pytest.mark.asyncio
+async def test_album_notifies_the_artist_and_album_once_after_commit(
+    search, db_session, monkeypatch
+):
+    service, _, _ = search
+    events = AsyncMock()
+    monkeypatch.setattr(music_collection, "get_redis_event_service", lambda: events)
+    original = db_session.commit
+    committed = AsyncMock(wraps=original)
+    monkeypatch.setattr(db_session, "commit", committed)
+
+    async def verify(*_args):
+        committed.assert_awaited_once()
+
+    events.publish_media_item_updated.side_effect = verify
+    response = await service.get_or_import_item(
+        media_type_str="ALBUMS", musicbrainz_id=GROUP
+    )
+    album = await db_session.get(MediaItem, UUID(response["guid"]))
+    assert [
+        call.args for call in events.publish_media_item_updated.await_args_list
+    ] == [
+        (album.parent_guid, "children_updated", {}),
+        (album.guid, "children_updated", {}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_busy_catalog_slows_all_sections_and_allows_recovery(monkeypatch):
+    redis = AsyncMock()
+    redis.set.side_effect = [True, False, True]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    now = [25.0]
+    waits = []
+
+    async def advance(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(provider, "_next_request_time", 0.0)
+    monkeypatch.setattr(provider, "get_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(provider, "time", clock)
+    monkeypatch.setattr(provider, "asyncio", SimpleNamespace(sleep=advance))
+    replies = iter(
+        [
+            httpx.Response(503, headers={"Retry-After": "1"}),
+            httpx.Response(200, json={"artists": []}),
+        ]
+    )
+    provider._response_cache.clear()
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: next(replies))
+    ) as http:
+        client = provider.MusicBrainz(client=http)
+        assert await client.search_artists("Sunlight") == []
+        assert await client.search_artists("Sunlight") == []
+    assert waits == [2]
+    redis.expire.assert_awaited_once_with(provider._RATE_KEY, 2, gt=True)
+
+
+@pytest.mark.asyncio
+async def test_other_worker_cooldown_does_not_hold_interactive_search(monkeypatch):
+    redis = AsyncMock()
+    redis.set.return_value = False
+    redis.pttl.return_value = 120000
+    monkeypatch.setattr(provider, "get_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(provider, "_next_request_time", 0.0)
+    assert not await provider._reserve_request()
+    redis.pttl.assert_awaited_once_with(provider._RATE_KEY)
+
+
+@pytest.mark.asyncio
+async def test_queued_music_lookup_reuses_response_completed_while_waiting(monkeypatch):
+    provider._response_cache.clear()
+
+    async def fill_cache():
+        key = provider._response_cache.key("artist", {"query": '"Elk"', "limit": 20})
+        provider._response_cache.put(key, {"artists": [{"name": "Elk"}]})
+        return True
+
+    monkeypatch.setattr(provider, "_reserve_request", fill_cache)
+    http = AsyncMock()
+    client = provider.MusicBrainz(client=http)
+    assert (await client.search_artists("Elk"))[0]["name"] == "Elk"
+    http.get.assert_not_awaited()

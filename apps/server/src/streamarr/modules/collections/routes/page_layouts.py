@@ -463,13 +463,12 @@ async def _render_trending_items(
     media_type: str | None,
     current_user,
 ) -> list[dict[str, Any]]:
-    sources = ["trending_movies", "trending_shows", "trending_games", "trending_music"]
+    sources = ["trending_movies", "trending_shows", "trending_games"]
     if media_type:
         source_by_type = {
             "MOVIES": "trending_movies",
             "SHOWS": "trending_shows",
             "GAMES": "trending_games",
-            "MUSIC": "trending_music",
         }
         sources = [source_by_type[media_type.upper()]] if media_type.upper() in source_by_type else []
 

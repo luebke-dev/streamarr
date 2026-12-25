@@ -45,7 +45,7 @@ async function chooseTarget(remote, target) {
  */
 export async function resolveMusicSelection(
   item,
-  { selected, children, albumDiscs, parent, grandparent, getPosterUrl } = {},
+  { selected, children, albumDiscs, parent, grandparent, getPosterUrl, artistTracks } = {},
 ) {
   if (item.media_type === 'SONGS') {
     return [playerTrack(item, { album: parent, artist: grandparent, getPosterUrl })]
@@ -56,7 +56,8 @@ export async function resolveMusicSelection(
   const albums = artistPage ? children || [] : [item]
   let songs
   if (artistPage) {
-    songs = await getMediaItemChildren(item.guid, true, undefined, { tracksOnly: true })
+    songs =
+      artistTracks ?? (await getMediaItemChildren(item.guid, true, undefined, { tracksOnly: true }))
   } else {
     const discs =
       albumDiscs || groupAlbumTracks(children || (await getMediaItemChildren(item.guid)))

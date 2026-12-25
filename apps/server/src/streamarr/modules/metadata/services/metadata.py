@@ -1,13 +1,36 @@
 """Metadata service for managing metadata provider configurations."""
 
+import base64
 import logging
+import os
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.credentials import credential_cipher
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
+
+_SAVED = "••••••••"
+
+
+def _seal_field(key: str, token: str) -> str:
+    nonce = os.urandom(12)
+    encrypted = credential_cipher(b"streamarr/metadata/v1").encrypt(nonce, token.encode(), key.encode())
+    return base64.urlsafe_b64encode(nonce + encrypted).decode("ascii")
+
+
+def _open_field(key: str, value: str) -> str | None:
+    try:
+        data = base64.urlsafe_b64decode(value)
+        cipher = credential_cipher(b"streamarr/metadata/v1")
+        return cipher.decrypt(data[:12], data[12:], key.encode()).decode()
+    except (TypeError, ValueError, InvalidTag):
+        logger.warning("Could not read the configured metadata credential for %s", key)
+        return None
+
 
 # Registry of all metadata providers
 METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
@@ -79,21 +102,18 @@ METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
             "audio_identification": False,
         },
     },
-    "spotify": {
-        "name": "Spotify",
-        "description": "Spotify — metadata for music, albums, and artists",
-        "icon": "mdi-spotify",
-        "module": "streamarr.integrations.spotify.provider",
-        "class_name": "Spotify",
+    "listenbrainz": {
+        "name": "ListenBrainz",
+        "description": "Most listened-to recordings by artist. No scrobbling.",
+        "icon": "mdi-chart-bar",
+        "module": "streamarr.integrations.listenbrainz.provider",
+        "class_name": "ListenBrainz",
         "media_types": ["music"],
         "capabilities": {
-            "search": True,
-            "details": True,
-            "identify": True,
-            "remote_images": True,
-            "translations": False,
-            "trending": False,
-            "audio_identification": False,
+            "search": False,
+            "details": False,
+            "identify": False,
+            "artist_popularity": True,
         },
     },
     "musicbrainz": {
@@ -201,11 +221,35 @@ class MetadataService:
         """Get current config for a provider from Settings table."""
         schema = self.get_provider_schema(domain)
         config = {}
-        for key in schema:
+        for key, field in schema.items():
             value = await self.settings.get(f"plugin.{domain}.{key}")
             if value is not None:
-                config[key] = value
+                config[key] = _SAVED if field.get("write_only") else value
         return config
+
+    async def _resolved_config(self, domain: str, config: dict) -> dict:
+        schema = self.get_provider_schema(domain)
+        resolved = {key: value for key, value in config.items() if key in schema}
+        for key, field in schema.items():
+            if field.get("write_only") and resolved.get(key) == _SAVED:
+                setting = f"plugin.{domain}.{key}"
+                value = await self.settings.get(setting)
+                resolved[key] = _open_field(setting, value) if value else None
+        return resolved
+
+    async def artist_popularity(self, mbid: str) -> list[dict]:
+        """Only resolve the token server-side and never transmit local song data."""
+        config = await self.get_provider_config("listenbrainz")
+        if not config:
+            return []
+        provider = _get_provider_instance(
+            "listenbrainz", await self._resolved_config("listenbrainz", config)
+        )
+        try:
+            result = await provider.get_details(mbid)
+            return result.get("recordings", [])
+        finally:
+            await provider.close()
 
     async def is_configured(self, domain: str) -> bool:
         """Check if a provider has all required config fields set."""
@@ -223,13 +267,31 @@ class MetadataService:
 
         schema = self.get_provider_schema(domain)
         for key, value in config.items():
-            if key in schema:
-                await self.settings.set(f"plugin.{domain}.{key}", value)
+            if key not in schema:
+                continue
+            setting = f"plugin.{domain}.{key}"
+            if schema[key].get("write_only"):
+                if value == _SAVED:
+                    continue
+                if not value:
+                    await self.settings.delete(setting)
+                    continue
+                value = _seal_field(setting, value.strip())
+            await self.settings.set(setting, value)
 
     async def validate_provider_config(
         self, domain: str, config: dict[str, Any]
     ) -> dict[str, Any]:
         """Validate config for a provider."""
+        schema = self.get_provider_schema(domain)
+        # An explicit empty credential removes it. A connection test still
+        # requires a working credential, even when the form is empty.
+        if config and all(
+            schema.get(key, {}).get("write_only") and value in ("", None)
+            for key, value in config.items()
+        ):
+            return {"valid": True, "errors": []}
+        config = await self._resolved_config(domain, config)
         provider = _get_provider_instance(domain, config)
         try:
             result = await provider.validate_config(config)
@@ -247,6 +309,7 @@ class MetadataService:
         if not config:
             return {"success": False, "error": "No configuration found"}
 
+        config = await self._resolved_config(domain, config)
         provider = _get_provider_instance(domain, config)
         try:
             result = await provider.validate_config(config)

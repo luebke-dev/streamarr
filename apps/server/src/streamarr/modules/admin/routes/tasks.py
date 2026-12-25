@@ -121,12 +121,6 @@ AVAILABLE_TASKS: list[TaskInfo] = [
         category="metadata",
     ),
     TaskInfo(
-        id="import_trending_music",
-        name="Trending Music Refresh",
-        description="Fetch the latest trending albums from Spotify Charts and update the trending list.",
-        category="metadata",
-    ),
-    TaskInfo(
         id="cleanup_expired_invites",
         name="Delete expired invitations",
         description="Delete expired invitations across all accounts. Valid links remain available.",
@@ -432,7 +426,6 @@ async def run_task(
             "import_trending_movies": metadata_tasks.import_trending_movies,
             "import_trending_shows": metadata_tasks.import_trending_shows,
             "import_trending_games": metadata_tasks.import_trending_games,
-            "import_trending_music": metadata_tasks.import_trending_music,
             "cleanup_orphaned_temp_files": storage_tasks.cleanup_orphaned_temp_files,
             "cleanup_expired_invites": users_tasks.cleanup_expired_invites,
             "retry_stuck_downloads": downloads_tasks.retry_stuck_downloads,

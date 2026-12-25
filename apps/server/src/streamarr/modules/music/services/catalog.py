@@ -37,6 +37,13 @@ def _cover(group: str | None) -> str | None:
     return MusicBrainz.cover_url(group) if group else None
 
 
+def _release_types(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "release_type": data.get("primary_type") or None,
+        "secondary_types": data.get("secondary_types") or [],
+    }
+
+
 def _entry(raw: dict[str, Any], kind: str) -> dict[str, Any] | None:
     """A provider hit is metadata, never a playable source."""
     mbid = valid_mbid(raw.get("mbid"))
@@ -54,7 +61,7 @@ def _entry(raw: dict[str, Any], kind: str) -> dict[str, Any] | None:
     if kind == "track" and (not group or not edition):
         return None
     description = (
-        raw.get("artist_name") or raw.get("disambiguation") or raw.get("country")
+        raw.get("artist_name") or raw.get("summary") or raw.get("disambiguation")
     )
     if kind == "track" and raw.get("album"):
         description = " · ".join(
@@ -86,7 +93,8 @@ async def search_music(
         "album": client.search_albums,
         "track": client.search_tracks,
     }
-    async with asyncio.timeout(5):
+    # Leave room for all three staggered requests and one short backoff.
+    async with asyncio.timeout(7):
         results = await search[kind](query, limit=12)
     # Several editions can present the exact same track in a release group.
     # Collapse only indistinguishable search rows, never catalog recordings.
@@ -115,15 +123,19 @@ class MusicCatalog:
         self.media = self.collection.media
 
     async def artist(
-        self, artist_id: str, *, existing: MediaItem | None = None
+        self,
+        artist_id: str,
+        *,
+        existing: MediaItem | None = None,
+        defer_large: bool = False,
     ) -> MediaItem | None:
         data = await self.client.get_artist_details(
-            artist_id, refresh=existing is not None
+            artist_id, refresh=existing is not None, defer_large=defer_large
         )
         if not data.get("name") or data.get("mbid") != artist_id:
             return None
         groups = [
-            {**row, "release_type": group.get("primary_type")}
+            {**row, **_release_types(group)}
             for group in data.get("release_groups", [])
             if (row := _entry(group, "album"))
         ]
@@ -156,12 +168,60 @@ class MusicCatalog:
             for group in groups:
                 if cover := previous.get(group["musicbrainz_id"]):
                     group["poster_path"] = cover
-        if not item.description and "description" not in (
-            load_extra_data(item).get("locked_fields") or ()
-        ):
-            item.description = data.get("disambiguation") or data.get("country") or None
-        await self.collection.save_discography(item, groups)
+        await self._artist_description(item, data, refresh=existing is not None)
+        if data.get("discography_deferred"):
+            # Publish the artist's identity before the worker starts. Preserve
+            # any previously complete discography until every page is available.
+            await self.db.commit()
+        else:
+            await self.collection.save_discography(item, groups)
         return item
+
+    async def _artist_description(
+        self, item: MediaItem, data: dict, *, refresh: bool
+    ) -> None:
+        extra = load_extra_data(item)
+        provenance = dict(extra.get("metadata_provenance") or {})
+        source = provenance.get("description")
+        if "description" in (extra.get("locked_fields") or ()) or source in {
+            "manual",
+            "local",
+        }:
+            return
+        # Older imports used just the disambiguation or even the country code.
+        current = (item.description or "").strip()
+        if (
+            current
+            and source not in {"musicbrainz", "wikipedia"}
+            and current not in (data.get("country"), data.get("disambiguation"))
+        ):
+            return
+        summary = data.get("summary") or data.get("disambiguation")
+        entity = data.get("wikidata")
+        bio = (
+            await self.client.get_artist_biography(entity, refresh=refresh)
+            if entity
+            else None
+        )
+        if bio:
+            item.description = bio["text"]
+            provenance["description"] = "wikipedia"
+            extra = {
+                **extra,
+                "artist_biography": {
+                    "language": bio["language"],
+                    "page_id": bio["page_id"],
+                },
+            }
+        elif current and source == "wikipedia":
+            # Never downgrade a known article when Wikimedia is unavailable.
+            return
+        elif summary or (current and current == data.get("country")):
+            item.description = summary or None
+            provenance["description"] = "musicbrainz"
+        else:
+            return
+        item.extra_data = {**extra, "metadata_provenance": provenance}
 
     async def album(
         self, group_id: str, *, recording: str | None = None, edition: str | None = None
@@ -214,7 +274,12 @@ class MusicCatalog:
                 if recording
                 else album
             )
-        album.extra_data = {**extra, ALBUM: group_id, "musicbrainz_release": edition}
+        album.extra_data = {
+            **extra,
+            ALBUM: group_id,
+            "musicbrainz_release": edition,
+            **_release_types(data),
+        }
         if not album.poster_path:
             album.poster_path = _cover(group_id)
         if not album.description:
