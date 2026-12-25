@@ -82,6 +82,28 @@ async def test_two_recurring_sections_store_one_supported_intro(monkeypatch):
     assert (marker.start_seconds, marker.end_seconds) == (50, 80)
 
 
+@pytest.mark.parametrize("theme_length", [45, 240])
+def test_still_audio_cannot_extend_a_match_or_turn_a_short_ident_into_an_intro(
+    theme_length,
+):
+    rng = random.Random(434)
+    theme = [rng.getrandbits(32) for _ in range(theme_length)]
+    episodes = {
+        str(i): "FINGERPRINT="
+        + ",".join(map(str, [158] * (110 + i) + theme + [451] * 370))
+        for i in range(3)
+    }
+    matches = ChromaprintService._find_common_segments(episodes)
+    if theme_length == 45:
+        assert not matches
+        return
+    step = 1365 / 11025
+    for i in range(3):
+        [(start, end, _)] = matches[str(i)]
+        assert start == pytest.approx((110 + i) * step, abs=1)
+        assert end - start == pytest.approx(theme_length * step, abs=1)
+
+
 @pytest.mark.asyncio
 async def test_extract_full_prefix_from_a_typed_analysis():
     provider = AsyncMock()

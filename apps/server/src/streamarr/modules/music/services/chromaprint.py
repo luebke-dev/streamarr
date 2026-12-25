@@ -63,7 +63,14 @@ def _fingerprint_indices(parsed):
 
 def _dense_runs(left, right, x, y, length):
     """Match contiguous runs without rescanning the 20-sample window for every hash."""
-    hits = ((left[x + i] ^ right[y + i]).bit_count() <= 8 for i in range(length))
+    # Repeated constant hashes (notably silence) provide no new evidence.
+    # Otherwise a short shared jingle followed by a quiet scene can look
+    # like a full-length intro.
+    hits = (
+        (left[x + i] ^ right[y + i]).bit_count() <= 8
+        and (i == 0 or left[x + i] != left[x + i - 1] or right[y + i] != right[y + i - 1])
+        for i in range(length)
+    )
     counts = list(accumulate(hits, initial=0))
     start = None
     for i in range(19, length + 1):
