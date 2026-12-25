@@ -20,33 +20,19 @@
       />
     </div>
 
-    <section
+    <TrackCover
+      :key="deviceKey"
       class="mini"
       :aria-label="$t('audioPlayer.nowPlaying')"
-      :key="deviceKey"
-      v-track-swipe.horizontal.prevent="swipe"
-      @click.capture="afterSwipe"
+      v-bind="cover"
+      compact
+      :active="!expanded"
+      :device="deviceName"
+      @open="expanded = true"
+      @details="details"
+      @preview="previewStep"
+      @skip="skip"
     >
-      <div class="audio-identity">
-        <button
-          type="button"
-          class="mini-cover"
-          :aria-label="$t('audioPlayer.open') + ' · ' + title"
-          :disabled="!track && !player.remote"
-          @click="expanded = true"
-        >
-          <img v-if="artwork" :src="artwork" alt="" draggable="false" />
-          <q-icon v-else :name="placeholder" size="24px" />
-        </button>
-        <TrackIdentity
-          compact
-          :track="track"
-          :title="title"
-          :device="deviceName"
-          @details="details"
-        />
-      </div>
-
       <AudioTransport :player="player" compact />
 
       <div class="mini-utilities">
@@ -98,7 +84,7 @@
         />
       </div>
       <AudioTimeline v-if="!player.remote || player.duration" compact :player="player" />
-    </section>
+    </TrackCover>
 
     <q-dialog v-model="expanded" maximized transition-show="slide-up" transition-hide="slide-down">
       <div class="now-playing" role="region" :aria-label="$t('audioPlayer.nowPlaying')">
@@ -144,12 +130,8 @@
         <div class="now-body">
           <TrackCover
             class="sleeve"
-            :player="player"
-            :artwork="artwork"
-            :preview="preview"
-            :label="track?.albumTitle || title"
-            :placeholder="placeholder"
-            :video="track?.video"
+            v-bind="cover"
+            :active="expanded"
             @preview="previewStep"
             @skip="skip"
           />
@@ -254,12 +236,11 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useQuasar, TouchPan as vTrackSwipe } from 'quasar'
+import { useQuasar } from 'quasar'
 import { useNowPlaying } from 'src/features/music/useNowPlaying'
 import { musicDeviceName } from 'src/features/music/musicPlayback'
 import { receivePlayback } from 'src/features/remote-control/mediaHandoff'
 import TrackCover from 'src/features/music/controls/TrackCover.vue'
-import { canSwipe, swipeStep } from 'src/features/music/controls/trackSwipe'
 import TrackIdentity from 'src/features/music/controls/TrackIdentity.vue'
 import PlayerVolume from 'src/features/music/controls/PlayerVolume.vue'
 import RemoteMessageDialog from 'src/features/music/controls/RemoteMessageDialog.vue'
@@ -310,6 +291,14 @@ const placeholder = computed(() =>
         ? 'mdi-cast'
         : 'mdi-album',
 )
+const cover = computed(() => ({
+  player: player.value,
+  track: track.value,
+  title: title.value,
+  artwork: artwork.value,
+  preview: preview.value,
+  placeholder: placeholder.value,
+}))
 const contextTitle = computed(
   () => deviceName.value || track.value?.playlistTitle || track.value?.albumTitle,
 )
@@ -356,22 +345,9 @@ watch([() => player.value.isVisible, deviceKey], ([visible, target], [, previous
 
 useAudioSession(local, localArtwork)
 
-let ignoreClickUntil = 0
 function skip(step) {
   if (step > 0) player.value.next()
   else player.value.previous({ skip: true })
-}
-function swipe(gesture) {
-  if (!gesture.isFinal) return
-  const step = swipeStep(gesture)
-  if (!step || gesture.evt.target?.closest?.('.q-slider, .volume, .timeline')) return
-  ignoreClickUntil = performance.now() + 350
-  if (canSwipe(player.value, step)) skip(step)
-}
-function afterSwipe(event) {
-  if (event.detail === 0 || performance.now() >= ignoreClickUntil) return
-  event.preventDefault()
-  event.stopPropagation()
 }
 
 async function receive() {
@@ -462,40 +438,6 @@ const actions = computed(() => {
   min-height: 78px;
   padding: 8px 18px;
   gap: 12px;
-}
-.mini {
-  touch-action: pan-y;
-  user-select: none;
-}
-.mini-cover {
-  aspect-ratio: 1;
-  background: linear-gradient(135deg, #223145, #111723);
-  display: grid;
-  place-items: center;
-  color: #aab9cd;
-  overflow: hidden;
-  padding: 0;
-  border: none;
-  flex: 0 0 52px;
-  border-radius: 6px;
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-}
-.audio-identity {
-  display: flex;
-  padding: 0;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  text-align: left;
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
 }
 button {
   cursor: pointer;
@@ -695,12 +637,6 @@ button:focus-visible {
   .mini-utilities {
     grid-area: 1 / 2;
     gap: 3px;
-  }
-  .mini-cover {
-    flex-basis: 44px;
-  }
-  .audio-identity {
-    gap: 10px;
   }
 }
 @media (max-width: 359px) {

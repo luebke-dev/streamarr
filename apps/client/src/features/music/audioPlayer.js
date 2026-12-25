@@ -27,6 +27,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     // Queue
     queue: [],
     queueIndex: -1,
+    queueStep: 1, // Index order cannot express direction across shuffle or repeat.
     // Shuffle back-history: indices of tracks played, so Previous can retrace
     // the shuffled order instead of walking the queue linearly
     _shuffleHistory: [],
@@ -176,7 +177,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
 
       this._resetShuffle(track)
-      await this._loadAndPlay(track, start, initialUrl)
+      await this._loadAndPlay(track, { start, initialUrl })
     },
 
     async playBook(bookGuid, playback, saved) {
@@ -232,7 +233,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     /**
      * Internal: load a track's audio source and start playback
      */
-    async _loadAndPlay(track, start = 0, initialUrl = null) {
+    async _loadAndPlay(track, { start = 0, initialUrl = null, step = 1 } = {}) {
+      this.queueStep = step
       this._recovery?.cancel()
       this._flushProgress()
       const loadId = ++this._loadId
@@ -420,7 +422,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
     retry() {
       const track = this.requestedTrack || this.currentTrack
-      if (track) return this._loadAndPlay(track, this.requestedTrack ? this._requestedStart : this.currentTime)
+      if (track) return this._loadAndPlay(track, { start: this.requestedTrack ? this._requestedStart : this.currentTime })
     },
 
     togglePlay() {
@@ -482,31 +484,17 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         return
       }
 
-      if (this.shuffle && !this.currentTrack?.bookGuid) {
-        // Retrace the shuffled play order via history
-        if (this._shuffleHistory.length > 0) {
-          const prevIndex = this._shuffleHistory.pop()
-          this._upcoming.unshift(this.queueIndex)
-          this.queueIndex = prevIndex
-          await this._loadAndPlay(this.queue[prevIndex])
-        } else {
-          this.seek(0)
-        }
+      if (!this.hasPreviousTrack) {
+        this.seek(0)
         return
       }
-
-      let prevIndex = this.queueIndex - 1
-      if (prevIndex < 0) {
-        if (this.repeat === 'all' && !this.currentTrack?.bookGuid) {
-          prevIndex = this.queue.length - 1
-        } else {
-          this.seek(0)
-          return
-        }
+      if (this.shuffle && !this.currentTrack?.bookGuid) {
+        this._upcoming.unshift(this.queueIndex)
+        this.queueIndex = this._shuffleHistory.pop()
+      } else {
+        this.queueIndex = this.queueIndex > 0 ? this.queueIndex - 1 : this.queue.length - 1
       }
-
-      this.queueIndex = prevIndex
-      await this._loadAndPlay(this.queue[prevIndex])
+      await this._loadAndPlay(this.queue[this.queueIndex], { step: -1 })
     },
 
     seek(time) {

@@ -119,7 +119,16 @@ export function useNowPlaying() {
   )
   const toggle = computed(() => (playing.value ? 'pause' : 'resume'))
   const can = (command) => ready.value && supported(command)
+  async function navigate(step) {
+    const command = step > 0 ? 'next' : 'previous'
+    if (!can(command)) return false
+    receiver.queueStep = step
+    const sent = await send(command)
+    if (!sent) receiver.queueStep = 1
+    return sent
+  }
   const receiver = reactive({
+    queueStep: 1,
     isVisible: true,
     remote: true,
     currentTrack: remoteTrack,
@@ -151,8 +160,8 @@ export function useNowPlaying() {
         ['movie', 'episode', 'music', 'audio'].includes(status.value?.media_type) &&
         online.value,
     ),
-    next: () => can('next') && send('next'),
-    previous: () => can('previous') && send('previous'),
+    next: () => navigate(1),
+    previous: () => navigate(-1),
     rewind: () => can('skip_backward') && send('skip_backward', { seconds: 10 }),
     forward: () => can('skip_forward') && send('skip_forward', { seconds: 10 }),
     togglePlay: () => can(toggle.value) && send(toggle.value),
@@ -164,6 +173,15 @@ export function useNowPlaying() {
     stop: () => can('stop') && send('stop'),
     close: () => remote.clearTargetDevice(),
   })
+  // Only the next confirmed change uses the requested direction. A later
+  // automatic advance on the receiver must always move forward.
+  watch(
+    [key, () => remoteTrack.value?.guid || remoteTrack.value?.title],
+    () => {
+      receiver.queueStep = 1
+    },
+    { flush: 'post' },
+  )
   const player = computed(() => (key.value ? receiver : local))
   const source = computed(() => player.value.currentTrack || player.value.requestedTrack)
   const track = useTrackDetails(source, key)

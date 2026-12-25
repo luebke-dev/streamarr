@@ -243,3 +243,20 @@ it.each([true, false])(
     wrapper.unmount()
   },
 )
+
+it('uses the direction of a remote previous command only until the receiver changes tracks', async () => {
+  const response = session()
+  response.data.capabilities.supported_commands.push('previous')
+  api.get.mockResolvedValue(response)
+  const { remote, player } = setup()
+  remote.setTargetDevice(pc)
+  await flushPromises()
+  const [, update] = ws.onGlobalEvent.mock.calls[0]
+  await player.value.previous()
+  update({ ...track, position_seconds: 45 })
+  await nextTick()
+  expect(player.value.queueStep).toBe(-1)
+  update({ ...track, media_guid: id(2), media_title: 'Other' })
+  await nextTick()
+  expect(player.value.queueStep).toBe(1)
+})

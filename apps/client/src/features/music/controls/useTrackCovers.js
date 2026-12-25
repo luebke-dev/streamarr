@@ -5,7 +5,8 @@ import { usePosterSource } from 'src/features/library/artwork/usePosterSource'
 // cover. In particular, do not revoke and refetch an authenticated blob.
 export function useTrackCovers(local, track, deviceKey) {
   const active = computed(() => (local.currentTrack || local.requestedTrack)?.albumArt)
-  const previewSource = ref(null)
+  const neighbor = ref(null)
+  const previewSource = computed(() => neighbor.value?.albumArt)
   const sources = [ref(null), ref(null)]
   const images = sources.map((source) => usePosterSource(source))
   const front = ref(0)
@@ -27,22 +28,24 @@ export function useTrackCovers(local, track, deviceKey) {
     deviceKey.value ? extra.value : localArtwork.value || extra.value,
   )
   const preview = computed(() => {
-    if (!previewSource.value || deviceKey.value) return null
-    return previewSource.value === active.value ? artwork.value : images[1 - front.value].value
+    if (!neighbor.value || deviceKey.value) return null
+    return {
+      track: neighbor.value,
+      artwork: previewSource.value === active.value ? artwork.value : images[1 - front.value].value,
+    }
   })
 
   function previewStep(step) {
     // Use the queue panel's order. A remote receiver and a new shuffle
     // cycle cannot predict their next song without actually advancing.
-    if (!step || deviceKey.value) {
-      previewSource.value = null
+    if (!step || deviceKey.value || !local.queue.length) {
+      neighbor.value = null
       return
     }
     const order = local.playOrder
     const index = order.indexOf(local.queueIndex) + step
     const wrapped = (index + order.length) % order.length
-    const next = local.queue[order[local.shuffle ? index : wrapped]]
-    previewSource.value = next?.albumArt || null
+    neighbor.value = local.queue[order[local.shuffle ? index : wrapped]] || null
   }
 
   return { artwork, localArtwork, preview, previewStep }

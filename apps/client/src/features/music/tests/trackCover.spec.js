@@ -38,24 +38,31 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function open() {
-  root = mount({
-    setup() {
-      const track = computed(() => player.currentTrack)
-      const { artwork, preview, previewStep } = useTrackCovers(player, track, ref(null))
-      return () =>
-        h(TrackCover, {
-          player,
-          artwork: artwork.value,
-          label: 'Current',
-          placeholder: 'mdi-album',
-          preview: preview.value,
-          onPreview: previewStep,
-        })
+function open({ compact = false, active = ref(true), onSkip } = {}) {
+  root = mount(
+    {
+      setup() {
+        const track = computed(() => player.currentTrack || player.requestedTrack)
+        const { artwork, preview, previewStep } = useTrackCovers(player, track, ref(null))
+        return () =>
+          h(TrackCover, {
+            player,
+            artwork: artwork.value,
+            track: track.value,
+            title: track.value?.title,
+            compact,
+            active: active.value,
+            onSkip,
+            placeholder: 'mdi-album',
+            preview: preview.value,
+            onPreview: previewStep,
+          })
+      },
     },
-  })
+    { global: { mocks: { $t: (key) => key } } },
+  )
   view = root.getComponent(TrackCover)
-  Object.defineProperty(view.element, 'clientWidth', { value: 300 })
+  Object.defineProperty(view.get('.cover-stage').element, 'clientWidth', { value: 300 })
   rail = view.get('.cover-rail')
   animate = vi.spyOn(rail.element, 'animate').mockImplementation(() => ({ cancel: vi.fn() }))
 }
@@ -227,4 +234,104 @@ it('cancels the previous animation when a new gesture starts and on close', asyn
   root.unmount()
   root = null
   expect(second.cancel).toHaveBeenCalledOnce()
+})
+
+function stubPlayback() {
+  player._audio = {
+    pause: vi.fn(),
+    play: vi.fn(() => {
+      player.isLoading = false
+    }),
+    load: vi.fn(),
+    removeAttribute: vi.fn(),
+    currentTime: 0,
+  }
+  vi.spyOn(player, '_getAudioUrl').mockResolvedValue('test-source')
+}
+
+it.each([true, false])(
+  'slides once per automatic advance, including shared art (compact %s)',
+  async (compact) => {
+    stubPlayback()
+    player.queue[2].albumArt = tracks[1].albumArt
+    open({ compact })
+    player._onTrackEnded()
+    await flushPromises()
+    expect(animate).toHaveBeenCalledOnce()
+    expect(animate.mock.calls[0][0][1].transform).toContain('-105%')
+    if (compact)
+      expect(rail.findAll('.track-title').map((el) => el.text())).toEqual(['two', 'three'])
+    animate.mock.results[0].value.onfinish()
+    await nextTick()
+    if (compact) expect(rail.get('.track-title').text()).toBe('three')
+    player.repeat = 'one'
+    player._onTrackEnded()
+    await flushPromises()
+    expect(animate).toHaveBeenCalledOnce()
+  },
+)
+
+it('only slides backwards on a real previous command, even when it wraps to the last track', async () => {
+  stubPlayback()
+  player.$patch({ queueIndex: 0, currentTrack: tracks[0], currentTime: 20, repeat: 'all' })
+  open()
+  await player.previous()
+  expect(player.currentTime).toBe(0)
+  expect(animate).not.toHaveBeenCalled()
+  await player.previous()
+  expect(player.queueIndex).toBe(2)
+  expect(animate.mock.calls[0][0][1].transform).toContain('(105%')
+  await player.next()
+  expect(player.queueIndex).toBe(0)
+  expect(animate.mock.calls[1][0][1].transform).toContain('(-105%')
+  expect(animate.mock.results[0].value.cancel).toHaveBeenCalledOnce()
+  expect(animate).toHaveBeenCalledTimes(2)
+})
+
+it('moves the mini title with its cover and promotes both without a second transition', async () => {
+  stubPlayback()
+  open({ compact: true, onSkip: () => player.next() })
+  await touch('start', 0)
+  await touch('move', -105)
+  expect(rail.get('[aria-hidden] .track-title').text()).toBe('three')
+  const arriving = rail.get('[aria-hidden] .mini-cover').element
+  expect(rail.get('[aria-hidden]').attributes()).toHaveProperty('inert')
+  await touch('end', -105)
+  await flushPromises()
+  expect(player._getAudioUrl).toHaveBeenCalledOnce()
+  expect(animate).toHaveBeenCalledOnce()
+  animate.mock.results[0].value.onfinish()
+  await nextTick()
+  expect(rail.get('.mini-cover').element).toBe(arriving)
+  expect(rail.get('.track-title').text()).toBe('three')
+  await rail.get('.track-title').trigger('click')
+  expect(view.emitted('details')).toEqual([['three']])
+})
+
+it('does not replay motion on an inactive mini player, a retry, an artwork change or a queue edit', async () => {
+  stubPlayback()
+  const active = ref(false)
+  open({ compact: true, active })
+  await player.next()
+  active.value = true
+  await nextTick()
+  player.currentTrack.albumArt = '/icons/updated.svg'
+  player.removeFromQueue(0)
+  await nextTick()
+  await player.retry()
+  await flushPromises()
+  expect(animate).not.toHaveBeenCalled()
+  expect(rail.get('img').attributes('src')).toBe('/icons/updated.svg')
+  expect(rail.get('.track-title').text()).toBe('three')
+})
+
+it('does not animate buttons or an automatic change with reduced motion', async () => {
+  vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true })
+  stubPlayback()
+  open({ compact: true })
+  await player.previous()
+  player._onTrackEnded()
+  await flushPromises()
+  expect(animate).not.toHaveBeenCalled()
+  expect(rail.get('.track-title').text()).toBe('two')
 })
