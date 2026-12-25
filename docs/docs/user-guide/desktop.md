@@ -130,11 +130,22 @@ Use the same **Ctrl + Alt + Shift** modifiers while companion media is open.
 
 ### Gamepads
 
-Connect a controller and focus Streamarr. The native client uses SDL2 controller mappings. Try the D-pad in the library, then enter a game and check the sticks and triggers. Use the game toolbar to switch mouse mode. The gamepad menu button remains available to the game.
+Connect a controller and focus Streamarr. The desktop client uses SDL2 controller mappings. You can navigate at either interface size.
+
+| Button | While browsing |
+| --- | --- |
+| D-pad or left stick | Move the highlight. |
+| **A** | Open the highlighted item. |
+| **B** | Close a dialog or go back. |
+| **X** | Start playback on a supported title. |
+| **Y** | Open the on-screen search keyboard. |
+| **Menu** | Open [My Lists](lists.md). |
+
+During a game, the controller belongs to the game, including the Menu button. Use the game toolbar to switch mouse mode.
 
 ### Couch mode
 
-Choose the sofa icon in the toolbar when available. **A** opens the focused item, **B** goes back, **X** starts playback and **Y** opens search. Use the D-pad to move focus. Press **Esc** to leave couch mode.
+Choose the sofa icon in the toolbar to enlarge text, artwork and controls. Choose it again to return to the original size. The window stays in its current fullscreen or windowed state. Press **Esc** to clear the controller highlight.
 
 ### GStreamer checks
 

@@ -154,7 +154,7 @@
                 </q-btn>
               </div>
             </section>
-            <aside v-if="tvActive && preview" class="search-preview">
+            <aside v-if="navigating && preview" class="search-preview">
               <ArtworkImage
                 v-if="getPosterUrl(preview)"
                 :src="getPosterUrl(preview)"
@@ -263,7 +263,7 @@ import {
   PANEL_FILTER_KEYS,
 } from 'src/features/search/searchOptions'
 
-const { active: tvActive } = useCouchMode()
+const { navigating } = useCouchMode()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()

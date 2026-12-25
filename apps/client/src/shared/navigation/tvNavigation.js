@@ -24,7 +24,7 @@ export function navigationRoot() {
     [...document.querySelectorAll('.q-dialog__inner, .q-menu')]
       .reverse()
       .find((el) => el.getClientRects().length && !el.closest('[aria-hidden="true"]')) ||
-    document.querySelector('[data-tv-drawer="true"],.q-drawer--mobile [data-tv-drawer="inline"]') ||
+    document.querySelector('.q-drawer--mobile [data-tv-drawer="inline"]') ||
     document
   )
 }

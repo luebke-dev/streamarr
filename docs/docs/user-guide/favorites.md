@@ -26,7 +26,7 @@ Streamarr currently builds personalized recommendations for movies and shows. It
 
 ## Find your favorites
 
-Open the side menu, or **Library** on your phone, and find your favorites under **My Lists**. The `/favorites` shortcut opens your account’s favorites list when it exists. Switch between grid and list views. Remove a favorite with the heart on its detail page.
+Select **My Lists** in the toolbar to find your favorites. On your phone, open **Library** and look under **My Lists**. The `/favorites` shortcut opens your account’s favorites list when it exists. Switch between grid and list views. Remove a favorite with the heart on its detail page.
 
 A **My Favorites** row can also appear on [Home](dashboard.md). In [Search](search.md), use the favorites filter to narrow the results.
 

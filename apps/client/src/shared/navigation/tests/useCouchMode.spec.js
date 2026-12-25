@@ -17,7 +17,8 @@ async function freshModule() {
 }
 
 function grid() {
-  document.body.innerHTML = '<button data-couch-item="a"></button><button data-couch-item="b"></button><button data-couch-item="c"></button>'
+  document.body.innerHTML =
+    '<div data-tv-shell><button data-couch-item="a"></button><button data-couch-item="b"></button><button data-couch-item="c"></button></div>'
   document.querySelectorAll('button').forEach((el, i) => {
     el.getBoundingClientRect = () => ({ left: i * 120, top: i * 120, width: 100, height: 100 })
   })
@@ -65,9 +66,6 @@ describe('useCouchMode', () => {
       if (command === 'set_couch_mode') {
         return { focus: 'a', active: Boolean(args?.active), pads: 0 }
       }
-      if (command === 'couch_set_fullscreen') {
-        return { kind: 'applied', fullscreen: Boolean(args?.fullscreen) }
-      }
       return undefined
     })
   })
@@ -80,30 +78,35 @@ describe('useCouchMode', () => {
     // otherwise appear in the next one's layout.
     if (typeof document !== 'undefined') document.body.innerHTML = ''
     vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
-  it.each([[412, 915, false], [915, 412, false], [1024, 768, true]])(
-    'selects touch navigation for %dx%d screens',
-    async (width, height, supported) => {
-      desktop = false
-      vi.stubGlobal('screen', { width, height })
-      vi.stubGlobal('navigator', { maxTouchPoints: 5, getGamepads: () => [] })
-      try {
-        const { useCouchMode } = await freshModule()
-        const { api } = await mountComposable(useCouchMode)
-        expect(api.isSupported.value).toBe(supported)
-      } finally {
-        vi.unstubAllGlobals()
-      }
-    },
-  )
+  it.each([
+    [412, 915, false],
+    [915, 412, false],
+    [1024, 768, true],
+  ])('selects touch navigation for %dx%d screens', async (width, height, supported) => {
+    desktop = false
+    vi.stubGlobal('screen', { width, height })
+    vi.stubGlobal('navigator', { maxTouchPoints: 5, getGamepads: () => [] })
+    try {
+      const { useCouchMode } = await freshModule()
+      const { api } = await mountComposable(useCouchMode)
+      expect(api.isSupported.value).toBe(supported)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
-  it('keeps the window usable when the desktop shell is unavailable', async () => {
+  it('uses SDL even if the desktop cannot restore the last size', async () => {
     invoke.mockRejectedValueOnce(new Error('unavailable'))
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     expect(invoke).toHaveBeenCalledWith('couch_state')
-    expect(api.isSupported.value).toBe(false)
+    expect(invoke).toHaveBeenCalledWith('couch_pads')
+    expect(api.active.value).toBe(false)
+    expect(api.isSupported.value).toBe(true)
   })
 
   it('supports browser navigation without calling the Tauri bridge', async () => {
@@ -174,7 +177,7 @@ describe('useCouchMode', () => {
 
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    const items = (await api.reportLayout())
+    const items = await api.reportLayout()
     expect(items.length).toBe(2)
     expect(items.map((i) => i.id).sort()).toEqual(['a', 'b'])
     expect(items.find((i) => i.id === 'b').decorative).toBe(true)
@@ -225,7 +228,7 @@ describe('useCouchMode', () => {
       click: vi.fn(),
     }
     api.registerElement('header', element)
-    const items = (await api.reportLayout())
+    const items = await api.reportLayout()
     // Present for the geometry — otherwise the focus jumps across the gap it
     // leaves — but marked so the UI will not focus it.
     expect(items[0].decorative).toBe(true)
@@ -235,7 +238,6 @@ describe('useCouchMode', () => {
     grid()
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    api.active.value = true
     invoke.mockClear()
     await api.move('right', 2)
     expect(api.focusId.value).toBe('c')
@@ -250,8 +252,6 @@ describe('useCouchMode', () => {
     })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    api.active.value = true
-
     const element = {
       isConnected: true,
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
@@ -274,8 +274,6 @@ describe('useCouchMode', () => {
     })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    api.active.value = true
-
     const element = {
       isConnected: true,
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
@@ -290,52 +288,56 @@ describe('useCouchMode', () => {
     expect(element.click).toHaveBeenCalled()
   })
 
-  it('ignores an action while couch mode is off', async () => {
+  it('moves and activates at normal size without triggering the sofa setting', async () => {
+    grid()
+    const clicked = vi.fn()
+    document.querySelector('[data-couch-item="b"]').addEventListener('click', clicked)
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    api.active.value = false
+    expect(api.focusId.value).toBeNull()
     await api.move('right')
     await api.activate()
-    expect(api.focusId.value).toBeNull()
+    expect(clicked).toHaveBeenCalledOnce()
+    expect(api.active.value).toBe(false)
+    expect(api.navigating.value).toBe(true)
+    expect(document.body.classList.contains('tv-mode')).toBe(false)
+    expect(invoke).not.toHaveBeenCalledWith('set_couch_mode', expect.anything())
   })
 
-  it('drives the same path from an arrow key as from the controller', async () => {
-    const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    api.active.value = true
-
+  it('navigates with arrow keys in either size, without capturing text editing', async () => {
     grid()
-    const dispatched = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })
-    document.dispatchEvent(dispatched)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(api.focusId.value).toBe('b')
-    expect(dispatched.defaultPrevented).toBe(true)
-  })
-
-  it('leaves the arrow keys alone while couch mode is off', async () => {
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    // Explicitly off *after* mount: the previous test pressed Escape, and the
-    // composable is per-instance but the mock call log is not.
-    api.active.value = false
-    invoke.mockClear()
-    const dispatched = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })
-    document.dispatchEvent(dispatched)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    // Otherwise an arrow key would be swallowed in the ordinary interface, where
-    // it scrolls a page.
-    expect(dispatched.defaultPrevented).toBe(false)
-    expect(api.focusId.value).toBeNull()
+    const right = (target) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      )
+    expect(right(document.body)).toBe(false)
+    await vi.waitFor(() => expect(api.focusId.value).toBe('b'))
+    expect(api.active.value).toBe(false)
+    await api.setActive(true)
+    expect(right(document.activeElement)).toBe(false)
+    await vi.waitFor(() => expect(api.focusId.value).toBe('c'))
+    const input = document.body.appendChild(document.createElement('input'))
+    input.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    input.focus()
+    expect(right(input)).toBe(true)
+    expect(api.navigating.value).toBe(false)
+    expect(document.querySelector('[data-tv-focus]')).toBeNull()
+    expect(api.active.value).toBe(true)
   })
 
-  it('closes couch mode on Escape', async () => {
+  it('releases focus on Escape without changing the user-selected size', async () => {
+    grid()
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    api.active.value = true
+    await api.setActive(true)
+    await api.move('right')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(invoke).toHaveBeenCalledWith('set_couch_mode', { active: false })
+    await vi.waitFor(() => expect(api.navigating.value).toBe(false))
+    expect(api.active.value).toBe(true)
+    expect(api.focusId.value).toBeNull()
+    expect(document.body.classList.contains('tv-mode')).toBe(true)
   })
 
   it('shares one state between two components that both use it', async () => {
@@ -379,65 +381,38 @@ describe('useCouchMode', () => {
     void second
   })
 
-  it('asks the shell for the window to go fullscreen, not an element', async () => {
+  it('only resizes the interface when toggled, preserving focus and window state', async () => {
+    grid()
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    await api.setActive(true)
-
-    // The WebView's own Fullscreen API would make an element fill the page; the
-    // couch interface needs the *window* to leave the desktop, which only the
-    // shell can ask the window manager for.
-    expect(invoke).toHaveBeenCalledWith('couch_set_fullscreen', { fullscreen: true })
-    expect(api.fullscreen.value).toBe(true)
-    await api.setActive(false)
-  })
-
-  it('gives the desktop back when couch mode is left', async () => {
-    const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    await api.setActive(true)
     invoke.mockClear()
-    invoke.mockImplementation(async (command) => {
-      if (command === 'couch_set_fullscreen') return { kind: 'applied', fullscreen: false }
-      return undefined
-    })
-    await api.setActive(false)
-    expect(invoke).toHaveBeenCalledWith('couch_set_fullscreen', { fullscreen: false })
-    expect(api.fullscreen.value).toBe(false)
+    await api.toggle()
+    expect(document.body.classList.contains('tv-mode')).toBe(true)
+    expect(api.navigating.value).toBe(false)
+    await api.move('right')
+    await api.toggle()
+    expect(document.body.classList.contains('tv-mode')).toBe(false)
+    expect(api.focusId.value).toBe('b')
+    expect(invoke.mock.calls).toEqual([
+      ['set_couch_mode', { active: true }],
+      ['set_couch_mode', { active: false }],
+    ])
   })
 
-  it('keeps working when the window manager refuses fullscreen', async () => {
+  it('keeps the pad active on a phone even without the size toggle', async () => {
+    desktop = false
+    grid()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.stubGlobal('screen', { width: 393, height: 852 })
+    const pad = { index: 0, mapping: 'standard', axes: [0, 0], buttons: [] }
+    vi.stubGlobal('navigator', { maxTouchPoints: 5, getGamepads: () => [pad] })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    invoke.mockImplementation(async (command) => {
-      if (command === 'couch_set_fullscreen') {
-        return { kind: 'failed', reason: 'kein Fenstermanager' }
-      }
-      if (command === 'set_couch_mode') return { focus: null, active: true, pads: 0 }
-      return undefined
-    })
-    await api.setActive(true)
-    // The mode is still on and the pad poll still runs: a failed fullscreen
-    // request must not take the feature down with it.
-    expect(api.active.value).toBe(true)
-    expect(api.fullscreen.value).toBe(false)
-    await api.setActive(false)
-  })
-
-  it('stops polling when couch mode is switched off', async () => {
-    const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    vi.useFakeTimers()
-    await api.setActive(true)
-    await vi.advanceTimersByTimeAsync(200)
-    const before = invoke.mock.calls.filter(([c]) => c === 'couch_pads').length
-
-    await api.setActive(false)
-    await vi.advanceTimersByTimeAsync(500)
-    const after = invoke.mock.calls.filter(([c]) => c === 'couch_pads').length
-    // Without this the shell's device queue is drained forever in the
-    // background, which costs CPU and hides input meant for a game.
-    expect(after).toBe(before)
+    expect(api.isSupported.value).toBe(false)
+    pad.buttons[15] = true
+    await vi.waitFor(() => expect(api.focusId.value).toBe('b'))
+    expect(document.body.classList.contains('tv-mode')).toBe(false)
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('uses only SDL on desktop and clears held inputs on disconnect', async () => {
@@ -453,19 +428,16 @@ describe('useCouchMode', () => {
     })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    vi.useFakeTimers()
-    await api.setActive(true)
-    await vi.advanceTimersByTimeAsync(120)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    await vi.waitFor(() => expect(api.focusId.value).toBe('b'))
 
     expect(api.focusId.value).toBe('b')
     expect(browser).not.toHaveBeenCalled()
     connected = false
-    await vi.advanceTimersByTimeAsync(80)
-    expect(api.pads.value).toBe(0)
+    await vi.waitFor(() => expect(api.pads.value).toBe(0))
     connected = true
-    await vi.advanceTimersByTimeAsync(80)
+    await vi.waitFor(() => expect(api.focusId.value).toBe('c'))
     expect(api.pads.value).toBe(1)
-    expect(api.focusId.value).toBe('c')
-    await api.setActive(false)
+    expect(api.active.value).toBe(false)
   })
 })

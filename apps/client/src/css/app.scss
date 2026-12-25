@@ -91,17 +91,17 @@ body.streamarr-player-party {
 }
 
 // Keep remote focus visible through clipped horizontal rows and the fixed toolbar.
+[data-tv-focus] {
+  outline: 3px solid white !important;
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px var(--q-primary) !important;
+  scroll-margin: 90px 20px;
+  z-index: 2;
+}
+.media-scrollable-row:has([data-tv-focus]) {
+  scroll-behavior: auto;
+}
 body.tv-mode {
-  [data-tv-focus] {
-    outline: 3px solid white !important;
-    outline-offset: -3px;
-    box-shadow: 0 0 0 2px var(--q-primary) !important;
-    scroll-margin: 90px 20px;
-    z-index: 2;
-  }
-  .media-scrollable-row {
-    scroll-behavior: auto;
-  }
   .q-drawer .q-item {
     min-height: 48px;
     font-size: 1.1rem;
@@ -110,7 +110,7 @@ body.tv-mode {
 
 @media (min-width: 960px) {
   body.tv-mode {
-    .library-nav a,
+    .library-nav :is(a, .lists-link),
     .section-title,
     .continue-watching-card .poster-caption {
       font-size: clamp(1.15rem, 1.35vw, 1.75rem);

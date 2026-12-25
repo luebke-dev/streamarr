@@ -349,7 +349,6 @@ pub fn run() {
             commands::couch::set_couch_mode,
             commands::couch::couch_state,
             commands::controller::couch_pads,
-            commands::couch::couch_set_fullscreen,
         ])
         .run(context)
         .expect("error while running streamarr.media desktop app");

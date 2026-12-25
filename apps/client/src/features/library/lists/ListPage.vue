@@ -146,7 +146,7 @@
               :subtitle="getItemYear(item)"
               :platforms="item.platforms"
               :couch-id="couchIdFor(item)"
-              :couch-focused="couch.active.value && couch.focusId.value === couchIdFor(item)"
+              :couch-focused="couch.focusId.value === couchIdFor(item)"
               @click="navigateToItem(item)"
             >
               <template v-if="canEditList" #actions>

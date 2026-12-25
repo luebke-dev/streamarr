@@ -17,6 +17,5 @@ export function desktopNavigation() {
     state: () => invoke('couch_state'),
     pads: () => invoke('couch_pads').catch(() => []),
     setActive: (active) => invoke('set_couch_mode', { active }),
-    fullscreen: (fullscreen) => invoke('couch_set_fullscreen', { fullscreen }).catch(() => null),
   }
 }

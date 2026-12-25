@@ -29,10 +29,10 @@ Lists maintained automatically by the server:
 
 ## Creating a List
 
-=== "From the side menu"
+=== "From My Lists"
 
-    1. Open the side menu
-    2. Next to the **My Lists** header, click the **+** button (*Create new list*)
+    1. Select **My Lists** in the toolbar or **Library** on your phone.
+    2. Select **+** next to **My Lists**.
     3. Enter a name and confirm
     4. The list is created as a **private** user list and opens immediately
 
@@ -59,7 +59,7 @@ To remove a title, open its poster menu and choose **Remove from list**. In list
 
 ## Viewing Your Lists
 
-Find **My Lists** in the side menu or open **Library** on your phone. In the side menu, use **All** or a media icon to filter lists by type.
+Select **My Lists** in the toolbar or press **Menu** on your controller. Use **All** or a media icon to filter lists by type. On your phone, open **Library** to find your lists.
 
 The header shows the collection's cover, visibility and any tags. Public lists also show the owner when available.
 
