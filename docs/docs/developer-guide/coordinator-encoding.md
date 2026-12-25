@@ -80,7 +80,9 @@ Coordinator probes H.264, HEVC and AV1 by encoding frames at launch. It also che
 
 One receiver at the original size can send NV12 images from the compositor to the encoder on the same Vulkan device without a round trip through system memory. This path supports 8-bit SDR, dynamic bitrate and frame pacing. It uses a fixed frame size. An explicit size change rebuilds the receiving pipeline with scaling. Additional and scaled receivers, unsupported codec combinations and broadcasts share one CPU readback per frame. Previews request a readback only when needed. Vulkan AV1 uses a single tile with a maximum width of 4096 pixels. For wider output, use HEVC or another encoder.
 
-Build both the runner and its plugins with `docker build -f Containerfile .` from `services/coordinator`. Use `--target gst-wl-builder` for the plugins alone. The build pins the compositor revision and applies its GStreamer patch series to the Vulkan library and plugin. The local patches in `wayland/build-wayland.sh` cover initial window size, pacing, timing, CUDA NV12 and Vulkan image readback.
+Build both the runner and its plugins with `docker build -f Containerfile .` from `services/coordinator`. Use `--target gst-wl-builder` for the plugins alone. Renovate tracks the compositor's `stable` branch. The build pins a specific commit and applies its GStreamer patches to the Vulkan library and plugin. The local patches in `wayland/build-wayland.sh` cover initial window size, pacing, timing and CUDA NV12.
+
+The upstream compositor requests readable Vulkan images and can fall back to encode-only images on some drivers. When updating the pin, test preview readback as well as encoding on the target GPU. The image build checks plugin registration without a GPU.
 
 To check an isolated GPU runner, use the test binary built with `cargo test --locked --no-run` inside a disposable container with the same plugins, `gst-launch-1.0`, video decoders and an empty runtime directory. Substitute the host render node. The test uses a synthetic Wayland client and loops RTP back through a decoder. It starts no game and needs no network access.
 

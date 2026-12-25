@@ -23,7 +23,7 @@ RUN curl --proto '=https' --tlsv1.2 --retry 4 -sSf https://sh.rustup.rs \
 FROM gst-wl-deps AS gst-wl-builder
 # Pin upstream so the local patches keep applying cleanly. Bump the SHA
 # when you pull in new upstream fixes and re-verify the patches.
-ARG GST_WAYLAND_DISPLAY_REV=a4148c13a450388e5185fdbd3cb63275c85c1282
+ARG GST_WAYLAND_DISPLAY_REV=bad0b4db9c7ebb5f1bea71ddae7edd26c7691561
 RUN git clone https://github.com/games-on-whales/gst-wayland-display.git \
         /build/gst-wayland-display \
     && git -C /build/gst-wayland-display checkout "$GST_WAYLAND_DISPLAY_REV"
@@ -103,6 +103,7 @@ RUN ldconfig \
     && ldd /usr/local/lib/gstreamer-1.0/libgstvulkan.so | grep -Fq '=> /usr/local/lib/libgstvulkan-1.0.so.0 ' \
     && export GST_REGISTRY=/tmp/coordinator-build-registry.bin \
     && gst-inspect-1.0 waylanddisplaysrc | grep -q 'memory:VulkanImage' \
+    && gst-inspect-1.0 vulkanscale | grep -q 'memory:VulkanImage' \
     && gst-inspect-1.0 vulkandownload | grep -q '/usr/local/lib/gstreamer-1.0/libgstvulkan.so' \
     && gst-inspect-1.0 rtpav1pay >/dev/null \
     && gst-inspect-1.0 rtpgccbwe >/dev/null \

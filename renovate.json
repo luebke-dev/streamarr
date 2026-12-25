@@ -219,7 +219,7 @@
       "matchStrings": [
         "ARG GST_WAYLAND_DISPLAY_REV=(?<currentDigest>[a-f0-9]{7,40})\\s"
       ],
-      "currentValueTemplate": "master",
+      "currentValueTemplate": "stable",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "games-on-whales/gst-wayland-display",
       "packageNameTemplate": "https://github.com/games-on-whales/gst-wayland-display.git"
