@@ -38,6 +38,50 @@ def test_bad_cache_and_silence():
     )
 
 
+def test_an_intro_does_not_make_silence_elsewhere_a_match():
+    rng = random.Random(2731)
+
+    def noise(n):
+        return [rng.getrandbits(32) for _ in range(n)]
+
+    theme = noise(200)
+    episodes = {
+        str(i): "FINGERPRINT="
+        + ",".join(map(str, noise(110 + 35 * i) + theme + noise(180) + [913] * 900))
+        for i in range(3)
+    }
+    matches = ChromaprintService._find_common_segments(episodes)
+    for i in range(3):
+        [(start, end, _)] = matches[str(i)]
+        assert start == pytest.approx((110 + 35 * i) * 1365 / 11025, abs=1)
+        assert end - start == pytest.approx(25, abs=2)
+
+
+@pytest.mark.asyncio
+async def test_two_recurring_sections_store_one_supported_intro(monkeypatch):
+    service = ChromaprintService(AsyncMock())
+    target, peer = uuid4(), uuid4()
+    markers = AsyncMock()
+    monkeypatch.setattr(
+        service, "_fingerprints", AsyncMock(return_value={target: "", peer: ""})
+    )
+    monkeypatch.setattr(
+        service,
+        "_find_common_segments",
+        lambda _: {
+            str(target): [(3, 18, 0.75), (50, 80, 1.0), (101, 140, 1.0)],
+            str(peer): [(45, 75, 1.0)],
+        },
+    )
+    result = await service._intro_markers([], target, markers)
+    assert result == {"detected": 1, "segments": 1}
+    markers.create_marker.assert_awaited_once()
+    guid, marker = markers.create_marker.await_args.args
+    assert guid == target
+    assert (marker.marker_type, marker.source) == ("intro", "chromaprint")
+    assert (marker.start_seconds, marker.end_seconds) == (50, 80)
+
+
 @pytest.mark.asyncio
 async def test_extract_full_prefix_from_a_typed_analysis():
     provider = AsyncMock()

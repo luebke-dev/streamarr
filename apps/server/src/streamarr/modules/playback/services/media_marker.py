@@ -29,7 +29,7 @@ SOURCE_PRIORITY = case(
     else_=3,
 )
 
-# Marker types that are unique per media item (only best source kept)
+# Marker types that are unique per media item and source
 UNIQUE_MARKER_TYPES = (MarkerType.INTRO, MarkerType.OUTRO, MarkerType.CREDITS)
 
 
@@ -148,46 +148,6 @@ class MediaMarkerService:
         await self.db.commit()
         await self.db.refresh(marker)
         return marker
-
-    async def replace_markers(
-        self,
-        media_item_guid: uuid.UUID,
-        marker_type: MarkerType,
-        source: MarkerSource,
-        markers: list[MediaMarkerCreate],
-    ) -> list[MediaMarker]:
-        """Delete all existing markers of this type+source and create new ones.
-
-        Used when a detection pass finds multiple segments (e.g. multiple intros).
-        """
-        # Delete existing
-        result = await self.db.execute(
-            select(MediaMarker).where(
-                MediaMarker.media_item_guid == media_item_guid,
-                MediaMarker.marker_type == marker_type,
-                MediaMarker.source == source,
-            )
-        )
-        for old in result.scalars().all():
-            await self.db.delete(old)
-
-        # Create new
-        created = []
-        for data in markers:
-            marker = MediaMarker(
-                media_item_guid=media_item_guid,
-                marker_type=data.marker_type,
-                source=data.source,
-                start_seconds=data.start_seconds,
-                end_seconds=data.end_seconds,
-                confidence=data.confidence,
-                label=data.label,
-            )
-            self.db.add(marker)
-            created.append(marker)
-
-        await self.db.commit()
-        return created
 
     async def update_marker(
         self, marker_guid: uuid.UUID, data: MediaMarkerUpdate

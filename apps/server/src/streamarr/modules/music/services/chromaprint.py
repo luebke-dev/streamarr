@@ -3,8 +3,9 @@
 import asyncio
 import logging
 import uuid
-from collections import Counter, defaultdict
-from itertools import accumulate, combinations
+from collections import defaultdict
+from heapq import nlargest
+from itertools import accumulate, combinations, product
 from statistics import median
 
 from sqlalchemy import select
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 INTRO_ANALYSIS_DURATION = 600  # First 10 minutes
 MIN_CONFIDENCE = 0.7
+MIN_ALIGNMENT_VOTES = 14
 
 
 def _parse_fingerprints(fingerprints: dict[str, str]) -> dict[str, list[int]]:
@@ -75,23 +77,29 @@ def _dense_runs(left, right, x, y, length):
             start = None
 
 
+def _candidate_offsets(left, right):
+    # Keep the location of each vote. A strong match in one part of a recording
+    # cannot establish that a different, silent run is also a shared theme.
+    votes = defaultdict(list)
+    for key in left.keys() & right.keys():
+        for i, j in product(left[key], right[key]):
+            votes[i - j].append(i)
+    return nlargest(4, votes.items(), key=lambda pair: len(pair[1]))
+
+
 def _align_fingerprints(parsed):
     indices = _fingerprint_indices(parsed)
     matches = defaultdict(list)
     for a, b in combinations(parsed, 2):
         left, right = indices[a], indices[b]
-        votes = Counter(
-            i - j
-            for value in left.keys() & right.keys()
-            for i in left[value]
-            for j in right[value]
-        )
-        for offset, count in votes.most_common(4):
-            if count < 14:
+        for offset, anchors in _candidate_offsets(left, right):
+            if len(anchors) < MIN_ALIGNMENT_VOTES:
                 break
             x, y = max(offset, 0), max(-offset, 0)
             length = min(len(parsed[a]) - x, len(parsed[b]) - y)
             for start, end in _dense_runs(parsed[a], parsed[b], x, y, length):
+                if sum(x + start <= i < x + end for i in anchors) < MIN_ALIGNMENT_VOTES:
+                    continue
                 matches[a].append((start + x, end + x, b))
                 matches[b].append((start + y, end + y, a))
     return matches
@@ -230,28 +238,22 @@ class ChromaprintService:
         if target is not None:
             by_episode = {k: v for k, v in by_episode.items() if k == str(target)}
         for guid, segments in by_episode.items():
-            markers = [
+            # One intro per detector and episode. Prefer the strongest agreement
+            # across peers, then the earliest section. Never skip the story
+            # between two recurring sections.
+            start, end, confidence = max(segments, key=lambda row: (row[2], -row[0]))
+            await marker_service.create_marker(
+                uuid.UUID(guid),
                 MediaMarkerCreate(
                     marker_type=MarkerType.INTRO,
                     start_seconds=start,
                     end_seconds=end,
                     source=MarkerSource.CHROMAPRINT,
                     confidence=confidence,
-                    label=f"Intro {i + 1}" if len(segments) > 1 else None,
-                )
-                for i, (start, end, confidence) in enumerate(segments)
-            ]
-            await marker_service.replace_markers(
-                uuid.UUID(guid),
-                MarkerType.INTRO,
-                MarkerSource.CHROMAPRINT,
-                markers,
+                ),
             )
         if by_episode:
-            return {
-                "detected": len(by_episode),
-                "segments": sum(map(len, by_episode.values())),
-            }
+            return {"detected": len(by_episode), "segments": len(by_episode)}
         return None
 
     async def _outro_markers(self, episodes, target, marker_service) -> int:
