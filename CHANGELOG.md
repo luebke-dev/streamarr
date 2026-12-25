@@ -34,6 +34,20 @@ the matching Compose file, installation tools and signed clients.
 
 ### Added
 
+- Music can preload the next song, crossfade for up to 12 seconds, read
+  ReplayGain tags and continue a queue with similar tracks. Find the new
+  [music playback settings](docs/docs/user-guide/music.md#music-playback-settings)
+  under Playback. Preloading is on by default.
+- Daily mix, On repeat, Rediscover and Explore use your own library and play
+  history. Artist radio can also use related artists from ListenBrainz.
+  MusicBrainz provides artist pages and release types.
+- Resume a saved music queue on another signed-in device, including shuffle
+  order and repeat. Save available tracks from an album or playlist for
+  offline listening in the Android and desktop apps.
+- Parties support shared game sessions. Members join as spectators and can
+  take over a single controller or claim an available controller in multiplayer.
+  Couch Play supports local controllers, phones, guest QR codes and separate
+  streams on one or more displays.
 - Each downloader can use its own WireGuard profile. With VPN protection on,
   transfers stop if the tunnel is unavailable. The downloader cards show
   connections, job counts and the VPN address, with controls to pause and
@@ -48,6 +62,14 @@ the matching Compose file, installation tools and signed clients.
 
 ### Changed
 
+- The Downloads page groups transfer information and actions on cards.
+  Set speed limits independently in **Administration → Downloaders**.
+  Update the API and both downloaders together.
+- Requests, problems and missing media have separate administration pages.
+  Availability alerts can notify you of indexer results without starting a
+  download. Automatic RSS downloads and upgrades apply to favorites.
+- The music catalog no longer uses Spotify. Playback history records
+  separate listens and repeat viewings.
 - Administration uses searchable lists for accounts and groups, with shared
   cards for indexers, downloaders and host monitoring. Friends and invitations
   use the same layout. Page titles now stay on one line in the toolbar.
@@ -56,6 +78,7 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- Music library pages no longer show film trailers from a shared layout.
 - Episode analysis fills in missing intro and credits markers without
   reprocessing markers already found.
 - User and group filters and sorting apply before pagination.

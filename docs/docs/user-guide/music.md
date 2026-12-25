@@ -16,6 +16,19 @@ Open **Music** to browse the albums on your server. Tap a cover to see the track
 - MusicBrainz supplies artists, releases and tracklists. When a lookup takes longer, the Music search shows playable local results first. If part of the catalog is unavailable, Streamarr tries the missing sections again. You can also select **Search again**.
 - An administrator can import a selected result. Opening an artist saves their profile. Large discographies load in the background. Select a release to import its tracklist.
 
+## Mixes and artist radio
+
+Open a mix below the featured album. Start with any song or add individual tracks to your current queue. Each mix contains up to 30 available songs. The selection updates when you open it.
+
+| Mix | How Streamarr selects songs |
+| --- | --- |
+| **Daily mix** | Rotates picks each day, alternating artists and favoring ones you listen to often. |
+| **On repeat** | Ranks songs by the number of times you finished them. |
+| **Rediscover** | Starts with songs you last finished at least two weeks ago. |
+| **Explore** | Picks songs you have never played to the end. |
+
+Select **Artist radio** on an artist or song page. Streamarr looks for matching artists and genres in your library. If your administrator has enabled [ListenBrainz](../administration/plugins.md#music), similar artists can join the selection. Radio, mixes and preloading use files already on the server. They never start a download from an indexer.
+
 ## Artist pages
 
 Browse albums, EPs, singles and other releases by type. An administrator can select **Refresh Metadata** to update the discography. If the lookup fails, the previous list stays available. [Metadata settings](../administration/plugins.md#music) also let an administrator enable biographies from linked Wikipedia articles.
@@ -49,11 +62,28 @@ You can mix songs, albums and artists in a music playlist. When you press **Play
 
 To move a playing song, open the player’s device menu and choose another connected Streamarr client signed in to your account. The sending player pauses once the other device confirms playback of the same song at the expected position.
 
-In the current app, **Continue Listening** groups tracks by album. A track without an album is grouped under its artist. Select the cover to open the album or artist. Use the play button to continue the most recent track at its saved position. If the song belongs to an album, Streamarr rebuilds the queue from available tracks.
+**Continue Listening** groups tracks by album. A track without an album is grouped under its artist. Select the cover to open the album or artist. Use the play button to continue the most recent track at its saved position. Streamarr restores the last queue reported for that song on your signed-in devices, including shuffle order, repeat and intentional duplicates. Your current permissions and file availability apply. Without a saved queue, the player falls back to the available album tracks.
 
 To keep your current queue as you switch devices, use [remote control](devices.md#remote-control). On [Android](android.md), check the system media controls for play, pause and track changes.
 
 If your connection drops during a song, the player tries to reconnect at the last playback position. Pausing, closing the player or starting another track cancels the retries.
+
+### Music playback settings
+
+Open **Settings → Playback → Music playback**. These options belong to your account.
+
+- **Preload the next track** prepares one song near the end of the current one. It is on by default. The precise timing depends on the device and audio format.
+- **Crossfade** overlaps the end of one song with the start of the next. Choose up to 12 seconds or leave it off. Short tracks use a shorter overlap. Turn on preloading to use this option.
+- **Volume normalization (ReplayGain)** uses tags already in your files. Match individual songs or preserve differences between songs on an album. Album mode falls back to track gain. Files without suitable tags keep their original level.
+- **Play similar music** continues a finished queue with tracks from your library. It is off by default. Select **Artist radio** to start a station explicitly.
+
+These settings leave audiobook speed and chapter playback unchanged.
+
+### Save an album or playlist
+
+In the Android or desktop app, open an album or music playlist and select the download icon. Your account needs offline access. Streamarr saves available songs once per device and preserves the order of the list, even if a song appears more than once. Open your saved music on that device to listen offline. Desktop offline playback supports files up to 192 MiB per song.
+
+Select the stop button to finish the current file and pause the batch. Select download again to save any missing songs. Changes to the server playlist take effect the next time you save it. A song can become unavailable if your offline access expires or the server revokes it.
 
 ### On a phone
 

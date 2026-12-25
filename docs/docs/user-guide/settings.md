@@ -50,6 +50,8 @@ Set **Skip Intro** and **Skip Credits** separately. The credits setting covers s
 
 The controls need timing markers for the video. A missing marker can explain why a particular episode plays through.
 
+Under **[Music playback](music.md#music-playback-settings)**, adjust preloading, crossfade, volume normalization and autoplay.
+
 On Android, accounts with offline access can also [prepare upcoming episodes](devices.md#automatically-download-the-next-episode-on-android) here.
 
 ## Cloud Gaming
