@@ -1,6 +1,7 @@
-"""Loopback integration test. The downloader stub only fetches the generated fixture."""
+"""Exercise acquisition with generated media, a loopback indexer and local NNTP."""
 
 import asyncio
+import base64
 import json
 import os
 import shutil
@@ -29,6 +30,7 @@ from streamarr.modules.acquisition.routes import acquisition
 from streamarr.modules.acquisition.tasks import acquire_request
 from streamarr.modules.downloads import service_auth
 from streamarr.modules.downloads import tasks as worker
+from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.routes import webhooks
@@ -142,6 +144,29 @@ def native_downloader(src, dest, transfers, base):
                 t.join()
 
 
+def use_inline_nzb(monkeypatch, fixture_url, src, dest):
+    """Keep the native downloader's public HTTPS policy intact in local tests."""
+    nzb = (
+        '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">'
+        f'<file poster="test" date="{int(time.time())}" '
+        f'subject="&quot;{dest.name}&quot; yEnc (1/1)">'
+        "<groups><group>test</group></groups><segments>"
+        f'<segment bytes="{src.stat().st_size}" number="1">video@test</segment>'
+        "</segments></file></nzb>"
+    )
+    create_job = UsenetDownloader._create_job
+
+    async def submit_fixture(self, payload, options):
+        # Replace only the generated indexer link, before the real client signs
+        # and submits the job. Keep its ID, priority and the full NNTP transfer.
+        url = payload.pop("nzb_url")
+        assert url == fixture_url
+        payload["nzb_content"] = base64.b64encode(nzb.encode()).decode("ascii")
+        return await create_job(self, payload, options)
+
+    monkeypatch.setattr(UsenetDownloader, "_create_job", submit_fixture)
+
+
 @pytest.fixture
 def local_transfer(tmp_path, scenario, monkeypatch):
     monkeypatch.setattr(
@@ -150,6 +175,7 @@ def local_transfer(tmp_path, scenario, monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg required")
     audio = scenario == "music"
+    native = scenario in ("native", "music")
     src = tmp_path / ("source.flac" if audio else "source.mkv")
     source = (
         [
@@ -205,13 +231,10 @@ def local_transfer(tmp_path, scenario, monkeypatch):
                     ).encode()
                 )
                 return
-            if path.path != "/fixture":
+            if path.path != "/fixture" or native:
                 self.send_error(404)
                 return
-            data = src.read_bytes()
-            if scenario in ("native", "music"):
-                data = f'<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="test" date="{int(time.time())}" subject="&quot;{dest.name}&quot; yEnc (1/1)"><groups><group>test</group></groups><segments><segment bytes="{len(data)}" number="1">video@test</segment></segments></file></nzb>'.encode()
-            self.reply(data)
+            self.reply(src.read_bytes())
 
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
@@ -249,18 +272,37 @@ def local_transfer(tmp_path, scenario, monkeypatch):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         base = f"http://127.0.0.1:{server.server_port}"
+        if native:
+            use_inline_nzb(monkeypatch, base + "/fixture", src, dest)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             with (
                 native_downloader(src, dest, transfers, base)
-                if scenario in ("native", "music")
+                if native
                 else nullcontext(base) as host
             ):
                 yield base, src, dest, transfers, rejected, host, callbacks
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("scenario", ["native"])
+async def test_native_rejects_loopback_descriptors(local_transfer):
+    base, _, _, transfers, _, host, callbacks = local_transfer
+    async with httpx.AsyncClient(
+        base_url=host, auth=service_auth.DownloaderAuth("usenet"), trust_env=False
+    ) as client:
+        for origin in (base, base.replace("http://", "https://")):
+            response = await client.post(
+                "/api/jobs",
+                json={"name": "Blocked", "nzb_url": origin + "/fixture"},
+            )
+            assert response.status_code == 400
+            assert "public HTTPS" in response.json()["error"]
+        assert (await client.get("/api/jobs")).json() == []
+    assert not transfers and not callbacks
 
 
 @pytest.mark.parametrize("scenario", ["direct", "retry", "expired", "native"])
