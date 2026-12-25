@@ -433,7 +433,8 @@ class TestReindexStatusEndpoint:
 
         assert result["elasticsearch_available"] is False
         assert result["cluster_status"] == "error"
-        assert "connection refused" in result["error"]
+        assert result["error"] == "Search health check failed"
+        assert "connection refused" not in str(result)
 
     @pytest.mark.asyncio
     async def test_es_init_then_available(self):

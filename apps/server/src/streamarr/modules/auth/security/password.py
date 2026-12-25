@@ -28,10 +28,7 @@ def validate_password_strength(password: str) -> None:
         logger.info("Password policy rejection: empty")
         raise ValueError("weak_password")
     if len(password) < _settings.oidc.min_password_length:
-        logger.info(
-            "Password policy rejection: length %d < min %d",
-            len(password), _settings.oidc.min_password_length,
-        )
+        logger.info("Password policy rejection: minimum length")
         raise ValueError("weak_password")
     if _settings.oidc.require_password_complexity and not _COMPLEXITY_RE.match(password):
         logger.info("Password policy rejection: missing required complexity")

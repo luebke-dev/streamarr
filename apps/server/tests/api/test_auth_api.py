@@ -476,6 +476,29 @@ class TestOIDCLogin:
 # GET /api/auth/callback (OIDC)
 # ---------------------------------------------------------------------------
 class TestOIDCCallback:
+    async def test_callback_returns_known_error_without_provider_text(self, client):
+        with (
+            patch("streamarr.modules.auth.routes.auth.require_oidc_enabled"),
+            patch("streamarr.modules.auth.routes.auth.get_app_url", return_value="https://app.example"),
+        ):
+            for code, expected in (
+                ("access_denied", "access_denied"),
+                ("provider_specific", "authentication_failed"),
+            ):
+                resp = await client.get(
+                    "/api/auth/callback",
+                    params={"error": code, "error_description": "Provider detail"},
+                    follow_redirects=False,
+                )
+                assert resp.headers["location"] == f"https://app.example/auth/callback?error={expected}"
+
+    def test_return_to_keeps_only_app_paths(self):
+        from streamarr.modules.auth.routes.auth import _safe_return_to
+
+        assert _safe_return_to("/music/album?tab=tracks") == "/music/album?tab=tracks"
+        for value in (None, "/\\other", "//other", "/\tother", "https://other.example/"):
+            assert _safe_return_to(value) == "/"
+
     async def test_callback_invalid_state(self, client: AsyncClient):
         """Invalid signed state is rejected without requiring SessionMiddleware."""
         with patch("streamarr.modules.auth.routes.auth.require_oidc_enabled"):

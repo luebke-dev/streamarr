@@ -121,7 +121,13 @@ def _token_response(
 
 
 def _safe_return_to(value: str | None) -> str:
-    if not value or not value.startswith("/") or value.startswith("//"):
+    if (
+        not isinstance(value, str)
+        or not value.startswith("/")
+        or value.startswith("//")
+        or "\\" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
         return "/"
     return value
 
@@ -234,7 +240,6 @@ async def auth_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-    error_description: str | None = None,
     session: AsyncSession = Depends(get_db_session),
 ):
     """OIDC Callback Handler"""
@@ -244,8 +249,10 @@ async def auth_callback(
     callback_url = f"{frontend_url}/auth/callback"
 
     if error:
-        error_query = quote(error_description or error, safe="")
-        return RedirectResponse(url=f"{callback_url}?error={error_query}")
+        # Do not reflect arbitrary IdP error descriptions into an app redirect.
+        if error == "access_denied":
+            return RedirectResponse(url=f"{callback_url}?error=access_denied")
+        return RedirectResponse(url=f"{callback_url}?error=authentication_failed")
 
     state_payload = _verify_oidc_state(state)
     stored_nonce = state_payload["nonce"]
@@ -300,7 +307,7 @@ async def auth_callback(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("OIDC callback failed: %s", e, exc_info=True)
+        logger.error("OIDC callback failed (%s)", type(e).__name__)
         error_url = f"{callback_url}?error=authentication_failed"
         return RedirectResponse(url=error_url)
 

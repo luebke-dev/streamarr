@@ -181,14 +181,12 @@ async def get_reindex_status(current_user: CurrentSuperuser):
                 "active_shards": 0,
             }
 
-    except Exception as e:
-        # Log the full detail server-side; the response stays intentionally
-        # generic so infrastructure detail isn't disclosed to the client.
-        logger.error("Failed to read Elasticsearch cluster status: %s", e)
+    except Exception as exc:
+        logger.error("Elasticsearch health check failed (%s)", type(exc).__name__)
         return {
             "elasticsearch_available": False,
             "cluster_status": "error",
-            "error": str(e),
+            "error": "Search health check failed",
             "number_of_nodes": 0,
             "active_shards": 0,
         }

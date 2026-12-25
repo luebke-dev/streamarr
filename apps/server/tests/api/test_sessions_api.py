@@ -289,6 +289,8 @@ class TestTerminateAllSessions:
         assert data["terminated_count"] == 1
         assert len(data["errors"]) == 1
         assert data["errors"][0]["session_id"] == s2.session_id
+        assert data["errors"][0]["error"] == "Termination failed"
+        assert "container stuck" not in resp.text
 
     async def test_terminate_all_forbidden(
         self, client: AsyncClient, test_user: User, user_headers

@@ -131,8 +131,9 @@ async def terminate_all_sessions(
         try:
             await service.terminate_session(session.session_id)
             terminated_count += 1
-        except Exception as e:
-            errors.append({"session_id": session.session_id, "error": str(e)})
+        except Exception as exc:
+            logger.warning("Session termination failed (%s)", type(exc).__name__)
+            errors.append({"session_id": session.session_id, "error": "Termination failed"})
 
     logger.info("Admin %s terminated all sessions (%d terminated)", current_user.guid, terminated_count)
 

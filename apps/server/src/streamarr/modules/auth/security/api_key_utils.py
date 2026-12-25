@@ -26,7 +26,11 @@ def generate_api_key(*, mcp: bool = False) -> str:
 
 
 def hash_api_key(raw_key: str) -> str:
-    """Return the stored hash for a raw API key."""
+    """Deterministic lookup digest for a server-generated 256-bit random token.
+
+    The token table is indexed by this digest. User-chosen passwords must go
+    through the password hashing service, which uses its own salts and KDF.
+    """
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
