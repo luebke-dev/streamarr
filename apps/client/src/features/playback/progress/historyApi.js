@@ -45,7 +45,7 @@ export async function getPositionHistory(guid, contentType, { localOnly, signal,
   let result
   try {
     result = await getViewingHistory(
-      { content_guid: guid, content_type: contentType, per_page: 1 },
+      { content_guid: guid, content_type: contentType, current_only: true, per_page: 1 },
       signal,
     )
   } catch (error) {

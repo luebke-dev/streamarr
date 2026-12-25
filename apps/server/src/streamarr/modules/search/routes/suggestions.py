@@ -235,6 +235,7 @@ async def get_suggestions(
         conditions.append(MediaItem.guid.notin_(seed_item_guids))
     if not include_played:
         completed = select(ViewingHistory.media_item_guid).where(
+            ViewingHistory.is_current.is_(True),
             ViewingHistory.user_guid == current_user.guid,
             ViewingHistory.is_completed.is_(True),
         )

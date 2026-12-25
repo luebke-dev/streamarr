@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint, func, text, types
+from sqlalchemy import ForeignKey, Index, func, text, true, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
@@ -12,8 +12,18 @@ class ViewingHistory(Base):
     __table_args__ = (
         Index("ix_viewing_history_user_watched", "user_guid", "last_watched_at"),
         Index("ix_viewing_history_user_updated", "user_guid", "updated_at"),
-        UniqueConstraint(
-            "user_guid", "media_item_guid", name="uq_viewing_history_user_item"
+        Index(
+            "uq_viewing_history_current",
+            "user_guid",
+            "media_item_guid",
+            unique=True,
+            postgresql_where=text("is_current"),
+            sqlite_where=text("is_current"),
+        ),
+        Index(
+            "uq_viewing_history_play",
+            "user_guid", "media_item_guid", "playback_id",
+            unique=True,
         ),
     )
 
@@ -36,6 +46,11 @@ class ViewingHistory(Base):
     media_item_guid: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
     )
+
+    # Each new run retains the previous history row. Only the current run
+    # supplies a resume point, even when the previous one ended mid-title.
+    is_current: Mapped[bool] = mapped_column(default=True, server_default=true())
+    playback_id: Mapped[uuid.UUID | None] = mapped_column(types.Uuid)
 
     # Progress tracking
     progress_seconds: Mapped[int] = mapped_column(

@@ -5,7 +5,6 @@ from datetime import datetime
 
 from fastapi import BackgroundTasks
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache import control
@@ -19,7 +18,7 @@ from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
-from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.services.playthroughs import PlaybackEvent
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.playback.services.viewing_history import (
     get_playback_preferences as _get_playback_preferences,
@@ -69,20 +68,6 @@ class MediaUserDataUpdate(BaseModel):
     selected_subtitle_language: str | None = Field(default=None, max_length=16)
 
 
-async def _get_history(
-    db: AsyncSession,
-    user_guid: uuid.UUID,
-    media_item_guid: uuid.UUID,
-) -> ViewingHistory | None:
-    result = await db.execute(
-        select(ViewingHistory).where(
-            ViewingHistory.user_guid == user_guid,
-            ViewingHistory.media_item_guid == media_item_guid,
-        )
-    )
-    return result.scalar_one_or_none()
-
-
 async def _build_user_data(
     db: AsyncSession,
     current_user: User,
@@ -90,7 +75,9 @@ async def _build_user_data(
     favorite: FavoriteStatusResponse | None = None,
 ) -> MediaUserData:
     list_service = ListService(db)
-    history = await _get_history(db, current_user.guid, media_item.guid)
+    history = await ViewingHistoryService(db).get_history_entry(
+        current_user.guid, media_item.guid
+    )
     if favorite is None:
         favorite = await FavoriteService(db).status_for_item(
             media_item, current_user.guid
@@ -161,7 +148,9 @@ async def apply_media_user_data_update(
     if should_update_history:
         progress_seconds = body.playback_position_seconds
         if progress_seconds is None:
-            existing = await _get_history(db, current_user.guid, media_item.guid)
+            existing = await ViewingHistoryService(db).get_history_entry(
+                current_user.guid, media_item.guid
+            )
             progress_seconds = existing.progress_seconds if existing else 0
 
         progress_percentage = body.progress_percentage
@@ -176,6 +165,7 @@ async def apply_media_user_data_update(
             progress_seconds=progress_seconds,
             duration_seconds=body.duration_seconds,
             progress_percentage=progress_percentage,
+            event=PlaybackEvent(kind="manual"),
         )
 
     fields_set = body.model_fields_set
@@ -185,12 +175,10 @@ async def apply_media_user_data_update(
             for body_field, preference_key in _PLAYBACK_PREFERENCE_FIELD_MAP.items()
             if body_field in fields_set
         }
-        history = await _get_history(db, current_user.guid, media_item.guid)
         await ViewingHistoryService(db).update_playback_preferences(
             user_guid=current_user.guid,
             media_item_guid=media_item.guid,
             preference_updates=preference_updates,
-            history=history,
         )
 
     return await _build_user_data(db, current_user, media_item, favorite)

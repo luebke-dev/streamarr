@@ -116,6 +116,7 @@ async def poster_badges(db, user, permissions, guids):
             .label("rank"),
         )
         .join(ViewingHistory, ViewingHistory.media_item_guid == members.c.member)
+        .where(ViewingHistory.is_current.is_(True))
         .where(ViewingHistory.user_guid == user.guid)
         .subquery()
     )

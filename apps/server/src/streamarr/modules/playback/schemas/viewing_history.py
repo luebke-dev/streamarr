@@ -18,6 +18,8 @@ class ViewingHistoryBase(BaseSchema):
 
 
 class ViewingHistoryCreate(BaseSchema):
+    playback_id: uuid.UUID | None = None
+    from_start: bool = False
     content_type: str
     content_guid: uuid.UUID | None = None  # Universal: works for any media type
     movie_guid: uuid.UUID | None = None
@@ -48,6 +50,8 @@ class ViewingHistoryRead(ViewingHistoryBase):
 
 
 class ViewingHistoryWithContent(ViewingHistoryRead):
+    play_number: int = 1
+    play_count: int = 1
     reading_cfi: str | None = None
     reading_marks: list[dict[str, str]] | None = None
     media_item: "MediaItemRead | None" = None

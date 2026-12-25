@@ -335,7 +335,14 @@ it('does not undo a completed song when advancing or closing', async () => {
   expect(api.post.mock.calls.filter(([url]) => url === '/api/viewing-history')).toEqual([
     [
       '/api/viewing-history',
-      { content_type: 'music', song_guid: 'one', progress_seconds: 210, duration_seconds: 210 },
+      {
+        content_type: 'music',
+        song_guid: 'one',
+        progress_seconds: 210,
+        duration_seconds: 210,
+        playback_id: expect.any(String),
+        from_start: true,
+      },
     ],
   ])
 })
@@ -466,4 +473,24 @@ it('continues read-only availability checks after a network interruption', async
   await pending
   expect(player.currentTrack.guid).toBe('one')
   expect(api.post).toHaveBeenCalledTimes(2)
+})
+
+it('preserves a listen through seeking but starts a fresh one on repeat-one', async () => {
+  const player = setup()
+  await player.playAlbum(tracks)
+  player.repeat = 'one'
+  player._audio.duration = 210
+  player.seek(34)
+  player.seek(110)
+  player._onTrackEnded()
+  await vi.runAllTimersAsync()
+  player.seek(34)
+  const reports = api.post.mock.calls
+    .filter(([url]) => url === '/api/viewing-history')
+    .map(([, row]) => row)
+  expect(reports.map((row) => row.progress_seconds)).toEqual([34, 110, 210, 34])
+  expect(new Set(reports.slice(0, 3).map((row) => row.playback_id)).size).toBe(1)
+  expect(reports[3].playback_id).not.toEqual(reports[0].playback_id)
+  expect(reports.every((row) => row.from_start)).toBe(true)
+  player.close()
 })

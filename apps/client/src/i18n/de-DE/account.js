@@ -9,6 +9,8 @@ export default {
   },
   // Viewing History
   viewingHistory: {
+    playNumber: 'Wiedergabe {n} von {total}',
+    gameNumber: 'Sitzung {n} von {total}',
     today: 'Heute',
     allMedia: 'Alle Medien',
     mediaFilter: 'Medientyp',

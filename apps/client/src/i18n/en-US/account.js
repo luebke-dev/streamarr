@@ -9,6 +9,8 @@ export default {
   },
   // Viewing History
   viewingHistory: {
+    playNumber: 'Play {n} of {total}',
+    gameNumber: 'Session {n} of {total}',
     today: 'Today',
     allMedia: 'All media',
     mediaFilter: 'Media type',

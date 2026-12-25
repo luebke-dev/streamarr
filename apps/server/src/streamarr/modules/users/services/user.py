@@ -18,8 +18,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.auth.security.password import validate_password_strength
 from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
-from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.user import UserCreate, UserUpdate
 from streamarr.modules.users.services.avatar import encode_avatar
@@ -237,67 +236,5 @@ class UserService:
         return user
 
     async def get_user_stats(self, user_guid: uuid.UUID) -> dict:
-        """Calculate viewing statistics for a user.
-
-        Returns a dict with keys matching UserViewingStats fields.
-        """
-        total_query = select(func.count(ViewingHistory.guid)).where(
-            ViewingHistory.user_guid == user_guid
-        )
-        total_watched = await self.db.scalar(total_query) or 0
-
-        movies_query = (
-            select(func.count(ViewingHistory.guid))
-            .join(MediaItem)
-            .where(
-                ViewingHistory.user_guid == user_guid,
-                MediaItem.media_type == MediaType.MOVIES,
-                ViewingHistory.is_completed == True,  # noqa: E712
-            )
-        )
-        total_movies_watched = await self.db.scalar(movies_query) or 0
-
-        episodes_query = (
-            select(func.count(ViewingHistory.guid))
-            .join(MediaItem)
-            .where(
-                ViewingHistory.user_guid == user_guid,
-                MediaItem.media_type == MediaType.SHOWS,
-                MediaItem.parent_guid.isnot(None),
-                ViewingHistory.is_completed == True,  # noqa: E712
-            )
-        )
-        total_episodes_watched = await self.db.scalar(episodes_query) or 0
-
-        watch_time_query = select(func.sum(ViewingHistory.progress_seconds)).where(
-            ViewingHistory.user_guid == user_guid
-        )
-        total_watch_time_seconds = await self.db.scalar(watch_time_query) or 0
-        total_watch_time_hours = round(total_watch_time_seconds / 3600, 2)
-
-        completed_query = select(func.count(ViewingHistory.guid)).where(
-            ViewingHistory.user_guid == user_guid,
-            ViewingHistory.is_completed == True,  # noqa: E712
-        )
-        completed_content = await self.db.scalar(completed_query) or 0
-
-        in_progress_query = select(func.count(ViewingHistory.guid)).where(
-            ViewingHistory.user_guid == user_guid,
-            ViewingHistory.is_completed == False,  # noqa: E712
-            ViewingHistory.progress_seconds > 0,
-        )
-        in_progress_content = await self.db.scalar(in_progress_query) or 0
-
-        logger.debug(
-            "User %s stats: %d watched, %.2f hours",
-            user_guid, total_watched, total_watch_time_hours,
-        )
-        return {
-            "total_watched": total_watched,
-            "total_movies_watched": total_movies_watched,
-            "total_episodes_watched": total_episodes_watched,
-            "total_watch_time_seconds": total_watch_time_seconds,
-            "total_watch_time_hours": total_watch_time_hours,
-            "completed_content": completed_content,
-            "in_progress_content": in_progress_content,
-        }
+        """Use the same playback and episode definitions as the personal history."""
+        return await ViewingHistoryService(self.db).get_stats(user_guid)

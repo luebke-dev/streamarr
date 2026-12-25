@@ -386,7 +386,7 @@ export default defineComponent({
       for (const guid of live.keys()) {
         if (known.has(guid) || extra.value.has(guid) || pendingRows.has(guid)) continue
         pendingRows.add(guid)
-        getViewingHistory({ content_guid: guid, per_page: 1 })
+        getViewingHistory({ content_guid: guid, current_only: true, per_page: 1 })
           .then(({ items }) => {
             const row = items?.[0]
             if (

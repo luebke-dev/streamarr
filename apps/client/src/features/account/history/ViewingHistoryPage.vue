@@ -70,7 +70,9 @@
               class="watch"
               :data-couch-item="entry.row.guid"
               :aria-label="
-                [entry.action, entry.accessibleTitle, entry.gameTime].filter(Boolean).join(' · ')
+                [entry.action, entry.accessibleTitle, entry.run, entry.gameTime]
+                  .filter(Boolean)
+                  .join(' · ')
               "
               @click="navigateToPlay(entry.row)"
               @tv-play.stop="navigateToPlay(entry.row)"
@@ -91,6 +93,7 @@
                 <span v-if="entry.subtitle" class="secondary">{{ entry.subtitle }}</span>
                 <span class="meta"
                   ><time :datetime="entry.row.last_watched_at">{{ entry.time }}</time>
+                  <span v-if="entry.run" class="play-number">{{ entry.run }}</span>
                   <span v-if="entry.gameTime" class="game-time">
                     <q-icon name="mdi-timer-outline" size="15px" aria-hidden="true" />
                     {{ entry.gameTime }}
@@ -291,6 +294,13 @@ function describe(row, time) {
     time,
     title,
     accessibleTitle,
+    run:
+      row.play_count > 1
+        ? t('viewingHistory.' + (type === 'game' ? 'gameNumber' : 'playNumber'), {
+            n: row.play_number,
+            total: row.play_count,
+          })
+        : '',
     subtitle,
     completed,
     gameTime,

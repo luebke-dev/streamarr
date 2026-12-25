@@ -38,6 +38,7 @@ from streamarr.modules.playback.services.history_views import (
     NextUpItem,
     playlist_context,
 )
+from streamarr.modules.playback.services.playthroughs import PlaybackEvent, playback_key
 from streamarr.modules.playback.services.viewing_history import (
     ViewingHistoryService,
     _extract_episode_hierarchy,
@@ -385,6 +386,7 @@ async def list_viewing_history(
     content_type: str | None = Query(None, description="Filter by content type"),
     status: Literal["completed", "in_progress"] | None = None,
     content_guid: uuid.UUID | None = Query(None, description="Filter by content GUID"),
+    current_only: bool = False,
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
 ):
@@ -398,6 +400,7 @@ async def list_viewing_history(
         content_guid,
         page,
         per_page,
+        current_only=current_only,
     )
 
 
@@ -409,6 +412,11 @@ async def _save_history(
     percentage: float | None,
     extra_data,
 ) -> ViewingHistory:
+    event = (
+        PlaybackEvent(playback_key(data.client_session_id), data.event_name)
+        if isinstance(data, PlaystateReport)
+        else PlaybackEvent(data.playback_id, from_start=data.from_start)
+    )
     try:
         return await ViewingHistoryService(db).create_or_update(
             user_guid=user.guid,
@@ -417,6 +425,7 @@ async def _save_history(
             duration_seconds=data.duration_seconds,
             progress_percentage=percentage,
             extra_data=extra_data,
+            event=event,
         )
     except ValueError as exc:
         if str(exc) == "media_item_not_found":
@@ -545,7 +554,7 @@ async def _record_playstate(
     )
 
     updated_device_guid = None
-    if device:
+    if device and item.is_current:
         updated_device_guid = await _update_playstate_device(
             db,
             current_user,

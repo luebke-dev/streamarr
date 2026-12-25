@@ -303,7 +303,7 @@ it('discovers a remote episode even when the initial resume list is empty', asyn
   update(event)
   await flushPromises()
   expect(wrapper.get('[data-couch-item="entry"]').classes()).toContain('live-frame')
-  expect(lookup).toHaveBeenCalledWith({ content_guid: 'ep', per_page: 1 })
+  expect(lookup).toHaveBeenCalledWith({ content_guid: 'ep', current_only: true, per_page: 1 })
   update({ ...event, position_seconds: 45 })
   await flushPromises()
   expect(lookup).toHaveBeenCalledTimes(1)

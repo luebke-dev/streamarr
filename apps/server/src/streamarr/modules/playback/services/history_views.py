@@ -81,7 +81,9 @@ def _media_item_read_shallow(item: MediaItem) -> MediaItemRead:
     )
 
 
-def _history_to_content(item) -> ViewingHistoryWithContent:
+def _history_to_content(
+    item, play: tuple[int, int] = (1, 1)
+) -> ViewingHistoryWithContent:
     """Convert a ViewingHistory model to ViewingHistoryWithContent schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
     media_item_data = (
@@ -94,6 +96,8 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
     marks = extra.get("marks") if is_book else None
 
     return ViewingHistoryWithContent(
+        play_number=play[0],
+        play_count=play[1],
         reading_cfi=cfi if isinstance(cfi, str) else None,
         reading_marks=[
             {"position": mark["position"], "label": mark["label"][:120]}
@@ -167,6 +171,7 @@ async def list_viewing_history(
     content_guid: uuid.UUID | None,
     page: int,
     per_page: int,
+    current_only: bool = False,
 ):
     service = ViewingHistoryService(db)
     result = await service.get_paginated(
@@ -177,10 +182,14 @@ async def list_viewing_history(
         status=status,
         page=page,
         per_page=per_page,
+        current_only=current_only,
     )
 
     return PaginatedViewingHistoryResponse(
-        items=[_history_to_content(item) for item in result["items"]],
+        items=[
+            _history_to_content(item, result["plays"].get(item.guid, (1, 1)))
+            for item in result["items"]
+        ],
         total=result["total"],
         page=result["page"],
         per_page=result["per_page"],

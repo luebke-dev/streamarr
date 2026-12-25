@@ -257,6 +257,7 @@ def _user_history(query, filters: MediaFilters):
         from streamarr.modules.playback.models.viewing_history import ViewingHistory
 
         played_items = select(ViewingHistory.media_item_guid).where(
+            ViewingHistory.is_current.is_(True),
             ViewingHistory.user_guid == user_guid,
             ViewingHistory.is_completed.is_(True),
         )

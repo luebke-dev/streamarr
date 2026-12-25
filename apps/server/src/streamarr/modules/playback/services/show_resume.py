@@ -111,6 +111,7 @@ async def find_next_episode(
     history_result = await db.execute(
         select(ViewingHistory)
         .where(
+            ViewingHistory.is_current.is_(True),
             ViewingHistory.user_guid == user_guid,
             ViewingHistory.media_item_guid.in_(by_guid),
         )

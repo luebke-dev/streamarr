@@ -223,3 +223,22 @@ it('fills the page after removing an entry and only removes after confirmation',
   expect(wrapper.findAll('.watch')).toHaveLength(21)
   expect(wrapper.find('.secondary').text()).toContain('S01E02')
 })
+
+it('shows two plays of the same episode in the same minute as separate rows', async () => {
+  const row = { ...sample(), play_count: 2 }
+  getViewingHistory.mockResolvedValueOnce({
+    items: [
+      { ...row, play_number: 2, guid: 'latest' },
+      { ...row, play_number: 1, is_completed: true, guid: 'earlier' },
+    ],
+    total: 2,
+  })
+  mountPage()
+  await flushPromises()
+  expect(wrapper.findAll('.watch').map((button) => button.attributes('data-couch-item'))).toEqual([
+    'latest',
+    'earlier',
+  ])
+  expect(wrapper.findAll('.play-number')).toHaveLength(2)
+  expect(wrapper.findAll('.completed')).toHaveLength(1)
+})

@@ -1169,6 +1169,7 @@ function report(position, duration) {
   saveViewingHistory({
     content_type: current.item.movie_guid ? 'movie' : 'episode',
     content_guid: current.guid,
+    playback_id: current.playbackId,
     progress_seconds: Math.floor(position),
     duration_seconds: Math.floor(duration),
     progress_percentage: Math.min(100, (position * 100) / duration),
@@ -1309,6 +1310,7 @@ async function play(item, paused = false, recovering = false) {
   busy.value = true
   const id = ++generation
   const guid = item.episode_guid || item.movie_guid
+  const playbackId = current?.guid === guid ? current.playbackId : crypto.randomUUID()
   tracks.value = null
   movie.value = Boolean(item.movie_guid)
   try {
@@ -1329,7 +1331,7 @@ async function play(item, paused = false, recovering = false) {
       startingDesktop = true
       const summary = await player.start(guid, item.progress_seconds ?? 0)
       if (id !== generation) return
-      current = { guid, item }
+      current = { guid, item, playbackId }
       if (player.state.value.active === false) return fail()
       emit('game-volume', levels.value.pipGameVolume / 100)
       await player.setTrackProperty('volume', levels.value.pipVideoVolume)
@@ -1355,7 +1357,7 @@ async function play(item, paused = false, recovering = false) {
       endSession(stream)
       return fail()
     }
-    current = { guid, stream, item }
+    current = { guid, stream, item, playbackId }
     emit('game-volume', levels.value.pipGameVolume / 100)
     await player.open({
       ...(props.browser

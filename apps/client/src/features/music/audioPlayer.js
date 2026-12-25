@@ -48,6 +48,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     _audio: null,
     _recovery: null,
     _loadId: 0,
+    _playbackId: null,
+    _fromStart: false,
     _lastProgressReport: null,
     _reportedSecond: null,
     _requestedStart: 0,
@@ -279,8 +281,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         if (Boolean(this.currentTrack?.bookGuid) !== Boolean(track.bookGuid)) this.setSleepTimer(0)
         this.currentTrack = track
         this.duration = track.duration || 0
-        this._lastProgressReport = this._reportedSecond = null
         this.currentTime = Number.isFinite(start) && start > 0 ? start : 0
+        this._beginListen()
         this._audio.src = audioUrl
         this._audio.playbackRate = track.bookGuid ? this.bookSpeed : 1
         if (this.currentTime) this._audio.currentTime = this.currentTime
@@ -593,6 +595,12 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
+    _beginListen() {
+      this._lastProgressReport = this._reportedSecond = null
+      this._playbackId = this.currentTrack?.bookGuid ? null : crypto.randomUUID()
+      this._fromStart = this.currentTime === 0
+    },
+
     _onTrackEnded() {
       // Report completion before moving on
       this._reportProgress(true)
@@ -603,6 +611,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
       if (this.repeat === 'one' && !this.currentTrack?.bookGuid) {
         this.seek(0)
+        this._beginListen()
         void this.resume()
         return
       }
@@ -634,6 +643,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       const dur = this._audio?.duration
       if (!dur || !isFinite(dur)) return
       const load = this._loadId
+      const playbackId = this._playbackId
       const second = Math.floor(this.currentTime)
       this._lastProgressReport = Date.now()
       this._reportedSecond = second
@@ -655,11 +665,13 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         await saveViewingHistory({
           content_type: 'music',
           song_guid: this.currentTrack.guid,
+          playback_id: this._playbackId,
+          from_start: this._fromStart,
           progress_seconds: Math.floor(completed ? dur : this.currentTime),
           duration_seconds: Math.floor(dur),
         })
       } catch (err) {
-        if (this._loadId === load && this._reportedSecond === second) {
+        if (this._loadId === load && this._playbackId === playbackId && this._reportedSecond === second) {
           this._reportedSecond = null
         }
         logger.debug('Failed to report playback progress:', err)

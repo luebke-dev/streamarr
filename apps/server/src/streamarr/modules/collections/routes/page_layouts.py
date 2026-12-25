@@ -667,6 +667,7 @@ async def _client_section_will_be_empty(
         stmt = (
             select(ViewingHistory.guid)
             .join(MediaItem, MediaItem.guid == ViewingHistory.media_item_guid)
+            .where(ViewingHistory.is_current.is_(True))
             .where(ViewingHistory.user_guid == current_user.guid)
             .where(ViewingHistory.is_completed.is_(False))
             .where(ViewingHistory.progress_seconds > 0)
