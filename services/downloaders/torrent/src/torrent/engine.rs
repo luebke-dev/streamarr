@@ -91,6 +91,30 @@ impl TorrentEngine {
         Err(AppError::Unavailable)
     }
 
+    /// One limit for all peers and torrents. Attach before admitting any
+    /// job, including after a WireGuard profile replaces the runtime.
+    pub fn follow_limit(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        mut rate: tokio::sync::watch::Receiver<u64>,
+    ) {
+        let apply = |session: &Session, kib: u64| {
+            session
+                .ratelimits
+                .set_download_bps(std::num::NonZeroU32::new((kib * 1024) as u32));
+        };
+        apply(&self.session, *rate.borrow_and_update());
+        let session = Arc::downgrade(&self.session);
+        runtime.spawn(async move {
+            while rate.changed().await.is_ok() {
+                let Some(session) = session.upgrade() else {
+                    break;
+                };
+                apply(&session, *rate.borrow_and_update());
+            }
+        });
+    }
+
     pub fn live_peers(&self) -> usize {
         self.session.stats_snapshot().peers.live as usize
     }
@@ -217,5 +241,56 @@ impl TorrentEngine {
             .await
             .map_err(|e| AppError::Engine(format!("Failed to cancel torrent: {}", e)))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{num::NonZeroU32, time::Duration};
+
+    #[tokio::test]
+    async fn applies_rate_before_jobs_and_updates_the_running_session() {
+        // No listeners, discovery, torrents or peers are needed to exercise
+        // the actual session-wide limiter.
+        let session = Session::new_with_opts(
+            std::env::temp_dir(),
+            SessionOptions {
+                listen: None,
+                dht: None,
+                disable_local_service_discovery: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let engine = TorrentEngine {
+            session,
+            discovery: None,
+        };
+        let (tx, rx) = tokio::sync::watch::channel(16);
+        let limits = &engine.session.ratelimits;
+        let rate = || limits.get_download_bps().map(NonZeroU32::get).unwrap_or(0);
+        engine.follow_limit(&tokio::runtime::Handle::current(), rx);
+        assert_eq!(rate(), 16 * 1024);
+        let chunk = NonZeroU32::new(16 * 1024).unwrap();
+        limits.prepare_for_download(chunk).await.unwrap();
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            limits.prepare_for_download(chunk)
+        )
+        .await
+        .is_err());
+        for kib in [1024, 0] {
+            tx.send_replace(kib);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while u64::from(rate()) != kib * 1024 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(limits.get_upload_bps().is_none());
+        }
     }
 }

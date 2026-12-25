@@ -15,12 +15,6 @@ impl NzbFile {
         lower.contains(".vol") && lower.ends_with(".par2")
     }
 
-    /// Check if this file is the base PAR2 file (not a volume).
-    pub fn is_par2_base(&self) -> bool {
-        let lower = self.filename.to_lowercase();
-        lower.ends_with(".par2") && !lower.contains(".vol")
-    }
-
     /// Check if this file is any PAR2 file.
     pub fn is_par2(&self) -> bool {
         self.filename.to_lowercase().ends_with(".par2")
@@ -80,15 +74,5 @@ impl ParsedNzb {
     /// Check if any file is a PAR2 file.
     pub fn has_par2(&self) -> bool {
         self.files.iter().any(|f| f.is_par2())
-    }
-
-    /// Get total bytes for data files only (excluding PAR2 volumes).
-    pub fn data_bytes(&self) -> u64 {
-        self.files
-            .iter()
-            .filter(|f| !f.is_par2_volume())
-            .flat_map(|f| &f.segments)
-            .map(|s| s.bytes)
-            .sum()
     }
 }

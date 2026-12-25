@@ -306,6 +306,7 @@ class DownloadService:
                         and download.media_release_link.release
                         else None
                     ),
+                    "downloader_guid": download.downloader_id,
                     "downloader_name": download.downloader.label if download.downloader else None,
                     "downloader_type": download.downloader.type if download.downloader else None,
                     "user_guid": str(download.user_guid) if download.user_guid else None,

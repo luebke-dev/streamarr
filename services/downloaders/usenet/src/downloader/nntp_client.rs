@@ -168,7 +168,11 @@ impl NntpClient {
             let mut root_store = rustls::RootCertStore::empty();
             root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-            let tls_config = rustls::ClientConfig::builder()
+            let tls_config = rustls::ClientConfig::builder_with_provider(
+                Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+            )
+                .with_safe_default_protocol_versions()
+                .map_err(|e| AppError::Nntp(format!("TLS configuration error: {e}")))?
                 .with_root_certificates(root_store)
                 .with_no_client_auth();
 
@@ -347,46 +351,6 @@ impl NntpClient {
         }
     }
 
-    pub async fn article(&mut self, message_id: &str) -> Result<Vec<u8>, AppError> {
-        let cmd = format!("ARTICLE <{}>", nntp_args::message_id(message_id)?);
-
-        self.send_command(&cmd).await?;
-        let response = self.read_line_timeout().await?;
-
-        if !response.starts_with("220") {
-            return Err(AppError::Nntp(format!(
-                "ARTICLE failed for {}: {}",
-                message_id,
-                response.trim()
-            )));
-        }
-
-        // Skip headers, read body only
-        let mut body = Vec::new();
-        let mut past_headers = false;
-        loop {
-            let line = self.read_raw_line_timeout().await?;
-            if line == b".\r\n" || line == b".\n" {
-                break;
-            }
-
-            if !past_headers {
-                if line == b"\r\n" || line == b"\n" {
-                    past_headers = true;
-                }
-                continue;
-            }
-
-            if line.starts_with(b"..") {
-                body.extend_from_slice(&line[1..]);
-            } else {
-                body.extend_from_slice(&line);
-            }
-        }
-
-        Ok(body)
-    }
-
     pub async fn keepalive(&mut self) -> Result<(), AppError> {
         self.send_command("DATE").await?;
         let response = self.read_line_timeout().await?;
@@ -398,12 +362,6 @@ impl NntpClient {
                 response.trim()
             )))
         }
-    }
-
-    pub async fn quit(&mut self) -> Result<(), AppError> {
-        self.send_command("QUIT").await?;
-        let _ = self.read_line_timeout().await;
-        Ok(())
     }
 
     /// Read a multi-line NNTP body response (dot-stuffed, terminated by ".\r\n").
@@ -939,11 +897,6 @@ impl NntpPool {
     pub fn with_pipeline_depth(mut self, depth: usize) -> Self {
         self.pipeline_depth = depth.max(1);
         self
-    }
-
-    /// Acquire a connection from the primary pool.
-    pub async fn acquire(&self) -> Result<NntpPoolGuard<'_>, AppError> {
-        self.primary.acquire().await
     }
 
     /// Number of server pools (primary + backups).

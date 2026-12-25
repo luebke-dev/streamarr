@@ -64,33 +64,31 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                     }
                     b"groups" => in_groups = true,
                     b"segments" => in_segments = true,
-                    b"segment" => {
-                        if in_segments {
-                            let mut number = 0u32;
-                            let mut bytes = 0u64;
-                            for attr in e.attributes().flatten() {
-                                match attr.key.as_ref() {
-                                    b"number" => {
-                                        number = String::from_utf8_lossy(&attr.value)
-                                            .parse()
-                                            .unwrap_or(0);
-                                    }
-                                    b"bytes" => {
-                                        bytes = String::from_utf8_lossy(&attr.value)
-                                            .parse()
-                                            .unwrap_or(0);
-                                    }
-                                    _ => {}
+                    b"segment" if in_segments => {
+                        let mut number = 0u32;
+                        let mut bytes = 0u64;
+                        for attr in e.attributes().flatten() {
+                            match attr.key.as_ref() {
+                                b"number" => {
+                                    number = String::from_utf8_lossy(&attr.value)
+                                        .parse()
+                                        .unwrap_or(0);
                                 }
+                                b"bytes" => {
+                                    bytes = String::from_utf8_lossy(&attr.value)
+                                        .parse()
+                                        .unwrap_or(0);
+                                }
+                                _ => {}
                             }
-                            // The message-id is the text content, read in Text event
-                            if let Some(ref mut file) = current_file {
-                                file.segments.push(NzbSegment {
-                                    message_id: String::new(), // filled on End event
-                                    number,
-                                    bytes,
-                                });
-                            }
+                        }
+                        // The message-id is the text content, read in Text event
+                        if let Some(ref mut file) = current_file {
+                            file.segments.push(NzbSegment {
+                                message_id: String::new(), // filled on End event
+                                number,
+                                bytes,
+                            });
                         }
                     }
                     _ => {}

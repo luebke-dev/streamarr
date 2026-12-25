@@ -21,9 +21,6 @@ pub enum AppError {
     #[error("Download error: {0}")]
     Download(String),
 
-    #[error("Webhook error: {0}")]
-    Webhook(String),
-
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 

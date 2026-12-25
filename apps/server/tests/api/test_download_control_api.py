@@ -270,33 +270,77 @@ class TestQueueControl:
         assert stub_downloader.calls == ["pause", "resume"]
         assert stub_downloader.paused is False
 
-    async def test_speed_limit_is_applied_and_cleared(
-        self, client: AsyncClient, admin_headers, stub_downloader
+    async def test_speed_limit_only_changes_the_selected_service(
+        self, client, admin_headers, db_session, stub_downloader, monkeypatch
     ):
-        resp = await client.post(
+        torrent = Downloader(
+            guid=uuid.uuid4(),
+            label="Torrent",
+            type="torrent_downloader",
+            host="http://torrent:3000",
+            ssl=False,
+            verify_ssl=True,
+        )
+        db_session.add(torrent)
+        await db_session.commit()
+        other = StubClient(paused=True)
+        services = {stub_downloader.guid: stub_downloader, torrent.guid: other}
+        monkeypatch.setattr(
+            DownloaderService, "get_client", staticmethod(lambda d: services[d.guid])
+        )
+        url = f"/api/downloaders/{torrent.guid}/speed-limit"
+        for value in (5000, 16, 0):
+            response = await client.put(
+                url, headers=admin_headers, json={"kbps": value}
+            )
+            assert response.status_code == 200
+            assert response.json() == {"speed_limit_kbps": value}
+            assert other.limit == value and other.paused
+        assert other.closed and stub_downloader.calls == []
+        for body in (
+            {"kbps": -1},
+            {"kbps": "42"},
+            {"kbps": False},
+            {"kbps": 15},
+            {"kbps": 976563},
+            {"kbps": None},
+            {},
+        ):
+            assert (
+                await client.put(url, headers=admin_headers, json=body)
+            ).status_code == 422
+        assert other.calls == ["limit:5000", "limit:16", "limit:0"]
+        usenet = f"/api/downloaders/{stub_downloader.guid}/speed-limit"
+        assert (
+            await client.put(usenet, headers=admin_headers, json={"kbps": 1})
+        ).status_code == 200
+        assert stub_downloader.calls == ["limit:1"]
+        # The old endpoint may not update a second downloader by mistake.
+        response = await client.post(
             "/api/downloads/control/speedlimit",
             headers=admin_headers,
-            json={"kbps": 5000},
+            json={"kbps": 50},
         )
-        assert resp.status_code == 200
-        assert resp.json()["speed_limit_kbps"] == 5000
-        assert stub_downloader.limit == 5000
+        assert response.status_code in (404, 405, 422)
+        assert other.limit == 0 and stub_downloader.limit == 1
 
-        # 0 clears the cap instead of meaning "0 bytes per second".
-        resp = await client.post(
-            "/api/downloads/control/speedlimit",
-            headers=admin_headers,
-            json={"kbps": 0},
-        )
-        assert resp.status_code == 200
-        assert resp.json()["speed_limit_kbps"] is None
-        assert stub_downloader.limit is None
-
-    async def test_speed_limit_is_admin_only(self, client: AsyncClient, user_headers):
-        resp = await client.post(
-            "/api/downloads/control/speedlimit", headers=user_headers, json={"kbps": 1}
-        )
-        assert resp.status_code in (401, 403)
+    async def test_speed_limit_is_admin_only(
+        self, client, user_headers, admin_headers, stub_downloader
+    ):
+        url = f"/api/downloaders/{stub_downloader.guid}/speed-limit"
+        assert (
+            await client.put(url, headers=user_headers, json={"kbps": 100})
+        ).status_code in (401, 403)
+        unknown = f"/api/downloaders/{uuid.uuid4()}/speed-limit"
+        assert (
+            await client.put(unknown, headers=admin_headers, json={"kbps": 100})
+        ).status_code == 404
+        assert not stub_downloader.calls
+        stub_downloader.set_speedlimit = AsyncMock(side_effect=TimeoutError)
+        assert (
+            await client.put(url, headers=admin_headers, json={"kbps": 100})
+        ).status_code == 503
+        assert stub_downloader.closed
 
 
 async def test_paused_queue_preview_keeps_identity_and_full_counts(

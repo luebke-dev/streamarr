@@ -53,10 +53,5 @@ class UsenetDownloader(HttpDownloader):
     async def resume_job(self, download_id: str) -> Any:
         return await self._request("POST", f"/api/jobs/{download_id}/resume")
 
-    async def set_speedlimit(self, limit_kbps: int | None) -> Any:
-        # 0 is the downloader's "no limit" marker.
-        payload = {"kbps": int(limit_kbps or 0)}
-        return await self._request("POST", "/api/control/speedlimit", json=payload)
-
 
 PLUGIN_CLASS = UsenetDownloader

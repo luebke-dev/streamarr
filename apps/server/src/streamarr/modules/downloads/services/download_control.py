@@ -199,7 +199,7 @@ class DownloadControlService:
                             "downloaded_bytes": int(job.get("downloaded_bytes") or 0),
                             "total_bytes": int(job.get("total_bytes") or 0),
                             "downloader": downloader.label,
-                            "_client": downloader.guid,
+                            "downloader_guid": downloader.guid,
                         }
                     )
             except Exception as exc:  # noqa: BLE001
@@ -239,7 +239,7 @@ class DownloadControlService:
         ]
         titles = await DownloadService(self.db).queue_titles(ids) if ids else {}
         for row in preview:
-            key = (row.pop("_client"), row["id"])
+            key = (row["downloader_guid"], row["id"])
             row["name"] = titles.get(key) or row["name"]
         return {
             "counts": counts,
@@ -316,25 +316,14 @@ class DownloadControlService:
             results.append(entry)
         return {"action": action, "downloaders": results}
 
-    async def set_speed_limit(self, kbps: int | None) -> dict[str, Any]:
-        limit = None if not kbps or kbps <= 0 else int(kbps)
-        results: list[dict[str, Any]] = []
-        for downloader, client in await self._clients():
-            entry: dict[str, Any] = {"label": downloader.label, "ok": False}
-            try:
-                if limit is None:
-                    await client.set_speedlimit(None)
-                else:
-                    await client.set_speedlimit(limit)
-                entry["ok"] = True
-            except NotImplementedError:
-                entry["error"] = "downloader does not support a rate cap"
-            except Exception as exc:  # noqa: BLE001
-                entry["error"] = str(exc)[:200]
-                logger.warning("Speed limit failed for %s: %s", downloader.label, exc)
-            results.append(entry)
+    @staticmethod
+    async def set_speed_limit(downloader: Downloader, kbps: int) -> None:
+        client = DownloaderService.get_client(downloader)
+        try:
+            async with asyncio.timeout(5):
+                await client.set_speedlimit(kbps)
+        finally:
             await _close(client)
-        return {"speed_limit_kbps": limit, "downloaders": results}
 
 
 async def _close(client: Any) -> None:

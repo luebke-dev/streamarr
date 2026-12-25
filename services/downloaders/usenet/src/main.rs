@@ -23,7 +23,7 @@ use tracing::info;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| "Failed to install rustls crypto provider")?;
 
@@ -64,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?);
     let control = Arc::new(DownloadControl::open(
         db.conn.clone(),
-        Some(config.download.speed_limit_kbps),
+        streamarr_downloader_common::control::RatePolicy::Usenet(config.download.speed_limit_kbps),
     )?);
     tokio::spawn(webhook_client.clone().redelivery_loop());
 

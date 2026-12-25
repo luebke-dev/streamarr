@@ -49,6 +49,7 @@ impl Sessions {
         &self,
         config: &Config,
         access: &Access<Self>,
+        control: &streamarr_downloader_common::control::DownloadControl,
     ) -> Result<(Handle, Arc<TorrentEngine>), AppError> {
         let proxy = access.proxy()?.cloned();
         let rt = self
@@ -69,10 +70,12 @@ impl Sessions {
                     config.torrent.clone(),
                     proxy,
                 );
-                rt.spawn(job)
+                let engine = rt
+                    .spawn(job)
                     .await
-                    .map_err(|_| AppError::Engine("Torrent runtime unavailable".into()))?
-                    .map(Arc::new)
+                    .map_err(|_| AppError::Engine("Torrent runtime unavailable".into()))??;
+                engine.follow_limit(rt.handle(), control.rate_updates());
+                Ok::<_, AppError>(Arc::new(engine))
             })
             .await?;
         Ok((rt.handle().clone(), engine.clone()))

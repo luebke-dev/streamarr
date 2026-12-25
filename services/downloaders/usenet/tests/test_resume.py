@@ -179,6 +179,21 @@ class Restart(unittest.TestCase):
             "priority": 5,
         }
 
+    def test_limit_survives_restart_and_leaves_paused_queue_alone(self):
+        with self.server() as ctx:
+            *_, api, _, running = ctx
+            with running():
+                self.assertEqual(api("status")["speed_limit_kbps"], 64)
+                self.assertTrue(api("control/pause", {})["paused"])
+                self.assertEqual(api("control/speedlimit", {"kbps": 2048})["speed_limit_kbps"], 2048)
+            with running():
+                self.assertEqual(api("status")["speed_limit_kbps"], 2048)
+                self.assertTrue(api("control")["paused"])
+                self.assertEqual(api("control/speedlimit", {"kbps": 0})["speed_limit_kbps"], 0)
+            with running():
+                self.assertEqual(api("status")["speed_limit_kbps"], 0)
+                self.assertTrue(api("status")["paused"])
+
     @unittest.skipUnless(shutil.which("7z"), "needs the 7z archive reader")
     def test_archive_budget_and_nested_output(self):
         with self.server(PATH=os.environ["PATH"]) as ctx:

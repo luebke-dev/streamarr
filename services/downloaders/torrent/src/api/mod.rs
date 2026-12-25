@@ -2,7 +2,6 @@ use streamarr_downloader_common::control::DownloadControl;
 pub mod health;
 pub mod jobs;
 
-use crate::config::Config;
 use crate::db::Database;
 use crate::queue::priority_queue::PriorityQueue;
 use axum::routing::{delete, get, post};
@@ -18,7 +17,6 @@ pub struct AppState {
     pub control: Arc<DownloadControl>,
     pub db: Arc<Database>,
     pub queue: Arc<PriorityQueue>,
-    pub config: Config,
     pub network: DownloadNetwork,
 }
 

@@ -484,7 +484,7 @@ impl DownloadWorker {
                 } else { break; }
                 drop(jobs);
                 db_tick += 1;
-                if db_tick % 10 == 0 {
+                if db_tick.is_multiple_of(10) {
                     if let Err(e) = progress_db.update_job_progress(
                         &job_id,
                         progress,
@@ -628,7 +628,7 @@ impl DownloadWorker {
                     if pipeline_depth > 1 && segments.len() > 1 {
                         let mids: Vec<String> = chunk.iter().map(|s| s.message_id.clone()).collect();
                         let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date).await;
-                        for (seg, (_, result)) in chunk.iter().zip(results.into_iter()) {
+                        for (seg, (_, result)) in chunk.iter().zip(results) {
                             let decoded = match result {
                                 Ok(body) if is_dmca_content(&body) => {
                                     Err(SegmentFailure::Missing(format!("Takedown for segment {}", seg.number)))

@@ -39,6 +39,7 @@ class DownloadResponse(BaseModel):
     season_number: int | None
     episode_number: int | None
     # Downloader info
+    downloader_guid: uuid.UUID | None = None
     downloader_name: str | None
     downloader_type: str | None
     # User who started the download
@@ -66,13 +67,8 @@ async def list_downloads(
 
 
 # ---------------------------------------------------------------------------
-# Queue control (operator-facing "pause everything" / "cap the rate")
+# Queue overview and pause controls
 # ---------------------------------------------------------------------------
-
-
-class QueueSpeedLimitRequest(BaseModel):
-    # Kilobytes per second; 0 or null removes the cap.
-    kbps: int | None = None
 
 
 @router.get("/overview")
@@ -137,20 +133,6 @@ async def control_downloader(
     except (TimeoutError, httpx.HTTPError, ValueError):
         raise HTTPException(503, "Downloader control unavailable") from None
     return {"paused": action == "pause"}
-
-
-@router.post("/control/speedlimit")
-async def set_download_speed_limit(
-    payload: QueueSpeedLimitRequest,
-    db: DatabaseSession,
-    current_user: CurrentSuperuser,
-):
-    """Cap the queue's download rate (kB/s); null or 0 removes the cap."""
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
-
-    return await DownloadControlService(db).set_speed_limit(payload.kbps)
 
 
 @router.delete("/{download_id}")

@@ -50,7 +50,7 @@ class HttpDownloader(ABC):
             raise ValueError("Invalid downloader control state")
         return {
             "paused": data["paused"],
-            "speed_limit_kbps": data.get("speed_limit_kbps") or None,
+            "speed_limit_kbps": data.get("speed_limit_kbps"),
         }
 
     async def get_status(self) -> dict[str, Any]:
@@ -59,9 +59,14 @@ class HttpDownloader(ABC):
             raise ValueError("Invalid downloader status")
         return data
 
-    async def set_speedlimit(self, limit_kbps: int | None) -> Any:
-        """Cap the queue's download rate. ``None`` removes the cap."""
-        raise NotImplementedError
+    async def set_speedlimit(self, limit_kbps: int) -> None:
+        """Both services accept KiB/s. Zero explicitly removes a cap."""
+        result = await self._request(
+            "POST", "/api/control/speedlimit", json={"kbps": limit_kbps}
+        )
+        saved = result.get("speed_limit_kbps") if isinstance(result, dict) else None
+        if type(saved) is not int or saved != limit_kbps:
+            raise ValueError("Downloader did not acknowledge the speed limit")
 
     mount: str
     statuses = {

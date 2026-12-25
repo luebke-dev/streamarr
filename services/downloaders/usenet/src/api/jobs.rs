@@ -100,7 +100,7 @@ pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> 
                     }
                 })
                 .collect();
-            responses.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            responses.sort_by_key(|row| std::cmp::Reverse(row.created_at));
             Json(responses)
         }
         Err(_) => {
@@ -108,7 +108,7 @@ pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> 
             let jobs = state.jobs.read().await;
             let mut responses: Vec<JobResponse> =
                 jobs.values().map(|job| response(&state, job)).collect();
-            responses.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            responses.sort_by_key(|row| std::cmp::Reverse(row.created_at));
             Json(responses)
         }
     }

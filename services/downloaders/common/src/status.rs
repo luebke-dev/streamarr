@@ -29,7 +29,7 @@ struct Counts {
 #[derive(Serialize)]
 struct Control {
     paused: bool,
-    speed_limit_kbps: Option<u64>,
+    speed_limit_kbps: u64,
 }
 
 #[derive(Serialize)]
@@ -45,7 +45,7 @@ impl DownloadControl {
     fn snapshot(&self) -> Control {
         Control {
             paused: self.is_paused(),
-            speed_limit_kbps: self.supports_rate_limit.then(|| self.speed_limit_kbps()),
+            speed_limit_kbps: self.speed_limit_kbps(),
         }
     }
 
@@ -97,13 +97,11 @@ pub fn routes<R: Resources>(
     queue: Arc<PriorityQueue>,
     network: Network<R>,
 ) -> Router {
-    let mut router = Router::new()
+    let router = Router::new()
         .route("/api/control", get(current))
         .route("/api/control/pause", post(|State(ctl)| change(ctl, true)))
-        .route("/api/control/resume", post(|State(ctl)| change(ctl, false)));
-    if control.supports_rate_limit {
-        router = router.route("/api/control/speedlimit", post(rate));
-    }
+        .route("/api/control/resume", post(|State(ctl)| change(ctl, false)))
+        .route("/api/control/speedlimit", post(rate));
     let status = Router::new()
         .route("/api/status", get(overview::<R>))
         .with_state(Arc::new(Service {
@@ -158,9 +156,16 @@ struct SpeedLimitRequest {
 async fn rate(
     State(control): State<Arc<DownloadControl>>,
     Json(req): Json<SpeedLimitRequest>,
-) -> Json<Control> {
-    control.set_speed_limit_kbps(req.kbps);
-    Json(control.snapshot())
+) -> Result<Json<Control>, StatusCode> {
+    tokio::task::spawn_blocking(move || {
+        control.persist_rate(req.kbps).map_err(|err| match err {
+            crate::control::RateError::UnsupportedRate => StatusCode::UNPROCESSABLE_ENTITY,
+            crate::control::RateError::Storage(_) => StatusCode::SERVICE_UNAVAILABLE,
+        })?;
+        Ok(Json(control.snapshot()))
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
 }
 
 #[cfg(test)]
@@ -190,7 +195,11 @@ mod tests {
             )
             .unwrap();
         }
-        let control = DownloadControl::open(Arc::new(Mutex::new(db)), None).unwrap();
+        let control = DownloadControl::open(
+            Arc::new(Mutex::new(db)),
+            crate::control::RatePolicy::Torrent,
+        )
+        .unwrap();
         let queue = PriorityQueue::new();
         let mut expected = Counts {
             active: 1,

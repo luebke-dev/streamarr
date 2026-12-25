@@ -220,6 +220,32 @@ async def downloader_status(
         raise HTTPException(503, "Downloader status unavailable") from None
 
 
+class DownloaderSpeedLimit(BaseModel):
+    # KiB/s, with an explicit zero for unlimited. Reject missing or coerced
+    # values rather than accidentally removing the configured safety limit.
+    kbps: int = Field(strict=True, ge=0, le=976562)
+
+
+@router.put("/{downloader_id}/speed-limit")
+async def update_downloader_limit(
+    downloader_id: uuid.UUID,
+    payload: DownloaderSpeedLimit,
+    current_user: CurrentSuperuser,
+    db: DatabaseSession,
+):
+    """Update just this service. A paused queue stays paused."""
+    downloader = await DownloaderService(db).get_model_by_id(downloader_id)
+    if downloader is None:
+        raise HTTPException(404, "Downloader not found")
+    if downloader.type == WEBHOOK_DOWNLOADERS["torrent"] and 0 < payload.kbps < 16:
+        raise HTTPException(422, "Torrent limits start at 16 KiB/s")
+    try:
+        await DownloadControlService.set_speed_limit(downloader, payload.kbps)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Downloader did not confirm the speed limit") from None
+    return {"speed_limit_kbps": payload.kbps}
+
+
 @router.get("/{downloader_id}", response_model=DownloaderRead)
 async def get_downloader(
     downloader_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser

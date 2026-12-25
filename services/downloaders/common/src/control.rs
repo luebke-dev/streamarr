@@ -1,22 +1,56 @@
-//! Process-wide pause, persisted independently of per-job state. Only the
-//! Usenet worker supports a rate limit.
+//! Per-downloader pause and aggregate download rate, independent of job state.
 
 use crate::database;
 use rusqlite::Connection;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
+
+#[derive(Clone, Copy)]
+pub enum RatePolicy {
+    Usenet(u64),
+    Torrent,
+}
+
+impl RatePolicy {
+    fn default_kib(self) -> u64 {
+        match self {
+            Self::Usenet(value) => value,
+            Self::Torrent => 0,
+        }
+    }
+
+    fn accepts(self, kbps: u64) -> bool {
+        // rqbit reserves one full 16 KiB block at a time, and governor
+        // uses a nanosecond clock with at most 10^9 permits per second.
+        kbps == 0
+            || match self {
+                Self::Torrent => (16..=1_000_000_000 / 1024).contains(&kbps),
+                Self::Usenet(_) => kbps <= i64::MAX as u64 / 1024,
+            }
+    }
+}
+
+#[derive(Debug)]
+pub enum RateError {
+    UnsupportedRate,
+    Storage(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for RateError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error)
+    }
+}
 
 pub struct DownloadControl {
     pub(crate) db: Arc<Mutex<Connection>>,
     paused: watch::Sender<bool>,
-    pub(crate) supports_rate_limit: bool,
+    policy: RatePolicy,
     pause_change: Mutex<()>,
-    rate_changed: Notify,
-    /// Speed cap in bytes/sec; 0 = unlimited.
-    limit_bps: AtomicU64,
+    /// Kibibytes per second across all jobs of this process. Zero is unlimited.
+    rate: watch::Sender<u64>,
     bucket: Mutex<TokenBucket>,
 }
 
@@ -26,27 +60,37 @@ struct TokenBucket {
 }
 
 impl DownloadControl {
-    pub fn open(db: Arc<Mutex<Connection>>, rate: Option<u64>) -> rusqlite::Result<Self> {
-        let paused = {
+    pub fn open(db: Arc<Mutex<Connection>>, policy: RatePolicy) -> rusqlite::Result<Self> {
+        let (paused, rate) = {
             let conn = database::lock(&db)?;
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS queue_control (
                     id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL
                 );
                 INSERT OR IGNORE INTO queue_control VALUES(1,0);
+                CREATE TABLE IF NOT EXISTS queue_rate_limit (
+                    id INTEGER PRIMARY KEY CHECK(id=1), kib_per_second INTEGER NOT NULL CHECK(kib_per_second>=0)
+                );
                 CREATE INDEX IF NOT EXISTS ix_jobs_status ON jobs(status);",
             )?;
-            conn.query_row("SELECT paused FROM queue_control WHERE id=1", [], |row| {
-                row.get::<_, bool>(0)
-            })?
+            conn.query_row(
+                "SELECT paused, kib_per_second FROM queue_control LEFT JOIN queue_rate_limit USING (id) WHERE id=1",
+                [],
+                |row| {
+                    let rate = row.get::<_, Option<i64>>(1)?;
+                    Ok((row.get::<_, bool>(0)?, rate.map_or_else(||policy.default_kib(), |v| v as u64)))
+                },
+            )?
         };
+        if !policy.accepts(rate) {
+            return Err(rusqlite::Error::IntegralValueOutOfRange(1, rate as i64));
+        }
         Ok(Self {
             db,
             paused: watch::channel(paused).0,
-            supports_rate_limit: rate.is_some(),
+            policy,
             pause_change: Mutex::new(()),
-            rate_changed: Notify::new(),
-            limit_bps: AtomicU64::new(rate.unwrap_or_default().saturating_mul(1024)),
+            rate: watch::channel(rate).0,
             bucket: Mutex::new(TokenBucket {
                 tokens: 0.0,
                 last: Instant::now(),
@@ -98,28 +142,46 @@ impl DownloadControl {
 
     /// KiB/s, 0 = unlimited.
     pub fn speed_limit_kbps(&self) -> u64 {
-        self.limit_bps.load(Ordering::Relaxed) / 1024
+        *self.rate.borrow()
     }
 
-    pub fn set_speed_limit_kbps(&self, kbps: u64) {
-        let mut bucket = self.bucket.lock().unwrap();
-        let limit = kbps.saturating_mul(1024);
-        if self.limit_bps.swap(limit, Ordering::AcqRel) != limit {
+    pub fn rate_updates(&self) -> watch::Receiver<u64> {
+        self.rate.subscribe()
+    }
+
+    pub fn persist_rate(&self, kbps: u64) -> Result<(), RateError> {
+        if !self.policy.accepts(kbps) {
+            return Err(RateError::UnsupportedRate);
+        }
+        // Keep writes serialized until the workers have been notified. An
+        // explicit zero must override a nonzero bootstrap value after restart.
+        let conn = database::lock(&self.db)?;
+        conn.execute(
+            "INSERT INTO queue_rate_limit(id,kib_per_second) VALUES(1,?1)
+             ON CONFLICT(id) DO UPDATE SET kib_per_second=?1 WHERE kib_per_second<>?1",
+            [kbps as i64],
+        )?;
+        let mut bucket = self.bucket.lock().unwrap_or_else(|e| e.into_inner());
+        if self.speed_limit_kbps() != kbps {
             bucket.tokens = 0.0;
             bucket.last = Instant::now();
-            self.rate_changed.notify_waiters();
+            self.rate.send_replace(kbps);
         }
+        Ok(())
     }
 
     /// Block long enough to keep the average throughput at or below the
     /// configured limit. No-op when unlimited. The sleep duration is computed
     /// under the lock and the lock dropped before awaiting.
     pub async fn throttle(&self, bytes: u64) {
+        if self.speed_limit_kbps() == 0 {
+            return;
+        }
+        let mut updates = self.rate_updates();
         loop {
-            let changed = self.rate_changed.notified();
             let delay = {
                 let mut b = self.bucket.lock().unwrap();
-                let rate = self.limit_bps.load(Ordering::Acquire) as f64;
+                let rate = (*updates.borrow_and_update() * 1024) as f64;
                 if rate == 0.0 {
                     return;
                 }
@@ -134,7 +196,7 @@ impl DownloadControl {
             };
             tokio::select! {
                 _=tokio::time::sleep(delay)=>return,
-                _=changed=>continue,
+                _=updates.changed()=>continue,
             }
         }
     }
@@ -148,7 +210,41 @@ mod tests {
         let db = database::open(path).unwrap();
         db.execute_batch("CREATE TABLE IF NOT EXISTS jobs(id TEXT, status TEXT);")
             .unwrap();
-        DownloadControl::open(Arc::new(Mutex::new(db)), Some(rate)).unwrap()
+        DownloadControl::open(Arc::new(Mutex::new(db)), RatePolicy::Usenet(rate)).unwrap()
+    }
+
+    #[test]
+    fn each_queue_remembers_its_limit_including_explicit_unlimited() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = dir.path().join("one.db");
+        let two = dir.path().join("two.db");
+        let a = control(&one, 123);
+        let b = control(&two, 0);
+        assert_eq!(a.speed_limit_kbps(), 123);
+        let mut updates = a.rate_updates();
+        a.persist_rate(50).unwrap();
+        assert_eq!(*updates.borrow_and_update(), 50);
+        b.persist_rate(30).unwrap();
+        a.persist_pause(true).unwrap();
+        drop((a, b));
+        let a = control(&one, 123);
+        assert!(a.is_paused());
+        assert_eq!(a.speed_limit_kbps(), 50);
+        assert_eq!(control(&two, 0).speed_limit_kbps(), 30);
+        a.persist_rate(0).unwrap();
+        drop(a);
+        assert_eq!(control(&one, 123).speed_limit_kbps(), 0);
+    }
+
+    #[test]
+    fn torrent_limits_respect_blocks_and_the_rate_clock() {
+        for rate in [0, 16, 1024, 976562] {
+            assert!(RatePolicy::Torrent.accepts(rate));
+        }
+        for rate in [1, 15, 976563, u64::MAX] {
+            assert!(!RatePolicy::Torrent.accepts(rate));
+        }
+        assert!(RatePolicy::Usenet(0).accepts(1));
     }
 
     #[test]
@@ -228,7 +324,7 @@ mod tests {
         let transfer = tokio::spawn(async move { other.throttle(1024 * 1024).await });
         tokio::time::sleep(Duration::from_millis(25)).await;
         assert!(!transfer.is_finished());
-        control.set_speed_limit_kbps(0);
+        control.persist_rate(0).unwrap();
         tokio::time::timeout(Duration::from_secs(1), transfer)
             .await
             .unwrap()

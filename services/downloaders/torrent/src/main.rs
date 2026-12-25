@@ -1,4 +1,4 @@
-use streamarr_downloader_common::control::DownloadControl;
+use streamarr_downloader_common::control::{DownloadControl, RatePolicy};
 mod api;
 mod config;
 mod db;
@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Database opened at {}", config.download.db_path.display());
     let network = db.network(&auth).await?;
 
-    let control = Arc::new(DownloadControl::open(db.conn.clone(), None)?);
+    let control = Arc::new(DownloadControl::open(db.conn.clone(), RatePolicy::Torrent)?);
     let queue = Arc::new(PriorityQueue::new());
     for entry in db.load_pending_jobs()? {
         queue.push(entry);
@@ -79,7 +79,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         control,
         db,
         queue,
-        config: config.clone(),
         network,
     };
 

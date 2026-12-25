@@ -143,12 +143,6 @@ impl Database {
         rows.collect()
     }
 
-    pub fn delete_job(&self, id: Uuid) -> rusqlite::Result<bool> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        let rows = conn.execute("DELETE FROM jobs WHERE id = ?1", params![id.to_string()])?;
-        Ok(rows > 0)
-    }
-
     pub fn load_pending_jobs(&self) -> rusqlite::Result<Vec<crate::models::job::QueueEntry>> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         streamarr_downloader_common::database::restore(&conn,

@@ -48,7 +48,11 @@ impl DownloadWorker {
             let access = self.network.acquire().await;
             let pending = !self.queue.is_empty();
             if pending && access.ready() && !self.control.is_paused() {
-                let (runtime, engine) = match access.resources.get(&self.config, &access).await {
+                let (runtime, engine) = match access
+                    .resources
+                    .get(&self.config, &access, &self.control)
+                    .await
+                {
                     Ok(engine) => engine,
                     Err(err) => {
                         warn!("Torrent engine unavailable, leaving jobs queued: {err}");
