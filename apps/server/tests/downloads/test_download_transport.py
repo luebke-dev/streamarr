@@ -64,6 +64,9 @@ async def test_job_mapping(client_class, job, expected, monkeypatch):
     try:
         plugin._request = AsyncMock(return_value=[{"id": "job", **job}])
         (row,) = await plugin.get_downloads()
+        plugin._request.assert_awaited_once_with(
+            "GET", "/api/jobs", params={"active_only": "true"}
+        )
         assert row["external_id"] == "job"
         assert expected.items() <= row.items()
     finally:

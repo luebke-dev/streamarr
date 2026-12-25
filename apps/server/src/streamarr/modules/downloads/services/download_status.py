@@ -6,48 +6,31 @@ import asyncio
 import logging
 
 from streamarr.infrastructure.cache.redis_client import get_redis
-from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 
 logger = logging.getLogger(__name__)
 
-# Playback, release search and link retries can run in separate processes.
-# Remember only the requested item, never the user or a source URL. Once a
-# downloader has accepted it, its own queue persists the actual priority.
+# This short-lived hint only affects the loading indicator while a search runs.
+# The task and then Download.priority carry the scheduling decision.
 _PLAY_KEY = "download:play-now:"
 
 
-async def note_playback_request(media_id, *, priority: int = PLAY_NOW) -> None:
+async def note_playback_request(media_id) -> None:
     try:
         async with asyncio.timeout(0.3):
             redis = await get_redis()
-            # A concurrent Play always wins, regardless of which worker writes first.
-            await redis.set(
-                _PLAY_KEY + str(media_id),
-                str(priority),
-                ex=15 * 60,
-                nx=priority == PREFETCH,
-            )
+            await redis.set(_PLAY_KEY + str(media_id), "1", ex=15 * 60)
     except Exception:
-        logger.debug("Could not save playback priority", exc_info=True)
-
-
-async def requested_priority(media_id) -> int | None:
-    try:
-        async with asyncio.timeout(0.3):
-            redis = await get_redis()
-            value = await redis.get(_PLAY_KEY + str(media_id))
-            if value == str(PREFETCH):
-                return PREFETCH
-            if value in ("1", str(PLAY_NOW)):
-                return PLAY_NOW
-    except Exception:
-        logger.debug("Playback priority unavailable", exc_info=True)
-    return None
+        logger.debug("Could not save playback state", exc_info=True)
 
 
 async def playback_requested(media_id) -> bool:
-    """Only explicit Play puts a client into the waiting-for-playback state."""
-    return await requested_priority(media_id) == PLAY_NOW
+    try:
+        async with asyncio.timeout(0.3):
+            redis = await get_redis()
+            return await redis.get(_PLAY_KEY + str(media_id)) == "1"
+    except Exception:
+        logger.debug("Playback state unavailable", exc_info=True)
+        return False
 
 
 def download_status_value(status: object | None) -> str | None:
@@ -72,27 +55,21 @@ def download_phase(status: object | None) -> str | None:
 
 
 def poll_snapshot(rows: list[dict]) -> dict[str, dict]:
-    """History wins when the same job also appears in the queue."""
+    """Accept only live states. A terminal row suppresses any stale duplicate."""
     items: dict[str, dict] = {}
+    finished: set[str] = set()
     for item in rows:
         if not isinstance(item, dict):
             continue
-        key, status = item.get("external_id"), item.get("status")
-        if (
-            not isinstance(key, str)
-            or not key
-            or not isinstance(status, str)
-            or not status
-        ):
+        key = item.get("external_id")
+        if not isinstance(key, str) or not key or key in finished:
             continue
-        normalized = download_status_value(status)
-        if normalized == "imported":
-            # Only Streamarr's own import can set this state.
-            continue
-        if normalized in ("completed", "failed"):
-            items[key] = {**item, "status": normalized.capitalize()}
-        elif key not in items:
-            items[key] = item
+        status = download_status_value(item.get("status"))
+        if status in ("queued", "downloading", "paused"):
+            items[key] = {**item, "status": status.capitalize()}
+        elif status in ("completed", "failed", "cancelled", "imported", "seeding"):
+            finished.add(key)
+            items.pop(key, None)
     return items
 
 

@@ -203,7 +203,9 @@ async def _fail_download(
             "%s webhook: no alternative links, retrying media item %s with next release",
             downloader_name, media_item_guid,
         )
-        await auto_download_media_item.kiq(str(media_item_guid), None, user_guid)
+        await auto_download_media_item.kiq(
+            str(media_item_guid), None, user_guid, priority=download.priority
+        )
         await note_retry(download.guid, "search")
         record_download_retry_event("next_release_queued")
 

@@ -219,7 +219,10 @@ async def handle_completed_download(
                 )
                 if retry_info:
                     await auto_download_media_item.kiq(
-                        retry_info["media_item_guid"], None, retry_info["user_guid"]
+                        retry_info["media_item_guid"],
+                        None,
+                        retry_info["user_guid"],
+                        priority=retry_info["priority"],
                     )
                     await note_retry(download_guid, "search")
 
@@ -231,18 +234,11 @@ async def handle_completed_download(
 @broker.task(task_name="streamarr.worker:refresh_downloader")
 async def refresh_downloader(downloader_id: str) -> None:
     """Refresh a specific downloader by its ID."""
-    from streamarr.modules.acquisition.tasks import auto_download_media_item
-
-    await DownloadRefreshWorker(DownloaderService, DownloadService).refresh_downloader(
-        downloader_id,
-        handle_completed_download_task=handle_completed_download,
-        auto_download_media_item_task=auto_download_media_item,
-    )
+    worker = DownloadRefreshWorker(DownloaderService, DownloadService)
+    await worker.refresh_downloader(downloader_id)
 
 
 _STUCK_DOWNLOAD_MIN_AGE_MINUTES = 10
-
-
 _STUCK_DOWNLOAD_MAX_AGE_HOURS = 6
 
 
@@ -254,11 +250,8 @@ async def retry_stuck_downloads() -> dict:
     """
     Re-dispatch downloads that were never handed to a downloader.
 
-    A download is created as `pending` and only gets its `external_id` once a
-    downloader accepts it. When that hand-off failed — a timeout, a dead
-    indexer host — the row stayed pending with no job behind it and nothing
-    ever looked at it again: it sat in the queue forever, looking like it was
-    still working.
+    Pending transfers retain a stable external ID across ambiguous responses.
+    Retry only against the originally selected service once dispatch has begun.
     """
     from datetime import timedelta
 

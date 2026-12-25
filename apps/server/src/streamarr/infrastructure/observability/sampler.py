@@ -32,6 +32,7 @@ from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOADER
+from streamarr.modules.downloads.schemas.downloader import DownloaderStatus
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     download_status_value,
@@ -157,7 +158,7 @@ async def _sample_downloader_clients(db):
         client = None
         try:
             client = service.get_client(downloader)
-            jobs = await client.get_downloads()
+            status = DownloaderStatus.model_validate(await client.get_status())
         except Exception:
             clients.append({"name": downloader_label, "ok": False})
             record_downloader_client_poll(
@@ -178,11 +179,8 @@ async def _sample_downloader_clients(db):
             )
         else:
             clients.append({"name": downloader_label, "ok": True})
-            status_counts: dict[str, int] = defaultdict(int)
-            for job in jobs:
-                status_counts[
-                    download_status_value(job.get("status")) or "unknown"
-                ] += 1
+            status_counts = status.counts.model_dump()
+            status_counts["downloading"] = status_counts.pop("active")
             set_downloader_client_health(
                 downloader_type=downloader_type,
                 downloader_label=downloader_label,
@@ -191,7 +189,7 @@ async def _sample_downloader_clients(db):
             set_downloader_client_jobs(
                 downloader_type=downloader_type,
                 downloader_label=downloader_label,
-                statuses=dict(status_counts),
+                statuses=status_counts,
             )
             record_downloader_client_poll(
                 downloader_type=downloader_type,

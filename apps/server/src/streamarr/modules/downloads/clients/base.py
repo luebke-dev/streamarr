@@ -9,6 +9,7 @@ from streamarr.infrastructure.storage.download_paths import map_download_path
 from streamarr.modules.downloads.service_auth import DownloaderAuth
 
 # Reserved by the shared Rust scheduler above normal priorities (1–8).
+NORMAL = 5
 PREFETCH = 9
 PLAY_NOW = 10
 
@@ -146,10 +147,11 @@ class HttpDownloader(ABC):
         )
 
     async def get_downloads(self) -> list[dict[str, Any]]:
-        jobs = await self._request("GET", "/api/jobs")
-        if not isinstance(jobs, list):
-            return []
-        return [self._download(job) for job in jobs if isinstance(job, dict)]
+        """Fetch current work only. The status route carries aggregate history."""
+        jobs = await self._request("GET", "/api/jobs", params={"active_only": "true"})
+        if not isinstance(jobs, list) or not all(isinstance(job, dict) for job in jobs):
+            raise ValueError("Invalid downloader queue")
+        return [self._download(job) for job in jobs]
 
     def _download(self, job: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -157,6 +159,7 @@ class HttpDownloader(ABC):
             "name": job.get("name") or job.get("track_id") or "",
             "total_bytes": job.get("total_bytes", 0),
             "downloaded_bytes": job.get("downloaded_bytes", 0),
+            "priority": job.get("priority"),
             "status": self._map_status(job.get("status", "unknown")),
             "progress": job.get("progress", 0),
             "timeleft": 0,

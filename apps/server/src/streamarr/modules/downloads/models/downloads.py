@@ -15,11 +15,13 @@ class DownloadStatus:
 
     PENDING = "pending"
     QUEUED = "queued"
+    PAUSED = "Paused"
     DOWNLOADING = "Downloading"
     COMPLETED = "Completed"
     IMPORTED = "Imported"
     FAILED = "Failed"
 
+    PROMOTABLE = (PENDING, QUEUED, DOWNLOADING.lower(), "in_progress")
     TERMINAL = ("Imported", "Failed")
     ACTIVE_EXCLUSIONS = ("Failed", "Imported", "Completed")
 
@@ -59,6 +61,9 @@ class Download(Base):
         index=True,
     )
     status: Mapped[str] = mapped_column(index=True)
+    priority: Mapped[int] = mapped_column(
+        types.SmallInteger, default=5, server_default=text("5")
+    )
     dispatch_started_at: Mapped[datetime | None] = mapped_column(
         types.DateTime(timezone=False), nullable=True
     )

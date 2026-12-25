@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from streamarr.modules.acquisition import tasks
@@ -12,6 +13,7 @@ from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services import download_control, download_status
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.downloader import DownloaderService
@@ -32,6 +34,96 @@ def priority_cache(monkeypatch):
     redis = SimpleNamespace(set=put, get=AsyncMock(side_effect=keys.get))
     monkeypatch.setattr(download_status, "get_redis", AsyncMock(return_value=redis))
     return keys
+
+
+async def saved_job(db, *, status="Queued", kind="usenet_downloader", priority=5):
+    target = Downloader(
+        guid=uuid4(),
+        type=kind,
+        label=kind,
+        host="http://example.test",
+        ssl=False,
+        verify_ssl=True,
+    )
+    job = Download(
+        guid=uuid4(),
+        downloader=target,
+        status=status,
+        title="Test",
+        type="movie",
+        priority=priority,
+    )
+    if status != "pending":
+        job.external_id = str(job.guid)
+    db.add(job)
+    await db.commit()
+    return job
+
+
+async def test_retry_reads_priority_from_database_without_cache(
+    db_session, priority_cache
+):
+    job = await saved_job(db_session, status="pending", priority=PREFETCH)
+    client = AsyncMock()
+    client.add_by_url.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await DownloadService._submit(client, "test", job)
+    priority_cache.clear()
+    await db_session.refresh(job)
+    client.add_by_url.side_effect = None
+    client.add_by_url.return_value = {"job_id": str(job.guid)}
+    await DownloadService._submit(client, "test", job)
+    assert client.add_by_url.await_count == 2
+    for call in client.add_by_url.await_args_list:
+        assert call.kwargs == {"priority": PREFETCH, "job_id": str(job.guid)}
+
+
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize("code", [400, 413, 422, 429, 503, None])
+async def test_definitive_rejection_and_ambiguous_retry(monkeypatch, replay, code):
+
+    db = AsyncMock()
+    service = DownloadService(db)
+    first = Downloader(type="usenet_downloader", guid=uuid4())
+    second = Downloader(type="usenet_downloader", guid=uuid4())
+    identifier = uuid4()
+    job = Download(guid=identifier, status="pending", downloader_id=first.guid)
+    if replay:
+        from datetime import UTC, datetime
+
+        job.dispatch_started_at = datetime.now(UTC).replace(tzinfo=None)
+        job.external_id = str(identifier)
+    db.scalar.return_value = job
+    client = AsyncMock()
+    link = SimpleNamespace(
+        link="test", release=SimpleNamespace(media_item_guid=uuid4())
+    )
+    if code is None:
+        error = httpx.ConnectError("unavailable")
+    else:
+        request = httpx.Request("POST", "https://example.test")
+        error = httpx.HTTPStatusError(
+            "refused", request=request, response=httpx.Response(code)
+        )
+    submit = AsyncMock(side_effect=error)
+    reject = AsyncMock()
+    monkeypatch.setattr(service, "_submit", submit)
+    monkeypatch.setattr(service, "get_downloader_client", lambda target: client)
+    monkeypatch.setattr(service, "mark_as_failed", reject)
+    await service._dispatch_pending(job, link, [first, second])
+    assert (
+        submit.await_count
+        == client.close.await_count
+        == (2 if code is None and not replay else 1)
+    )
+    assert reject.await_count == int(not replay and code in {400, 413, 422})
+    if replay or code is not None:
+        assert job.downloader_id == first.guid
+        assert job.external_id == str(identifier)
+        assert job.dispatch_started_at is not None
+    else:
+        assert job.dispatch_started_at is None
+        assert job.external_id is None
 
 
 @pytest.mark.parametrize("linked", [True, False])
@@ -55,72 +147,95 @@ async def test_play_precedes_search_and_only_boosts_the_requested_item(
     assert action.status == ("downloading" if linked else "searching")
     enqueue.assert_awaited_once()
     assert len(priority_cache) == 1
-    job_id = uuid4()
-    client = AsyncMock()
-    client.add_by_url.return_value = {"job_id": str(job_id)}
-    await DownloadService._submit(client, "background", uuid4(), job_id)
-    client.add_by_url.assert_awaited_once_with("background", job_id=str(job_id))
-    for link in ("first", "replacement"):
-        await DownloadService._submit(client, link, media, job_id)
-        client.add_by_url.assert_awaited_with(
-            link, job_id=str(job_id), priority=PLAY_NOW
-        )
+    if linked:
+        assert enqueue.await_args.kwargs["priority"] == PLAY_NOW
+    else:
+        assert "priority" not in enqueue.await_args.kwargs
     priority_cache.clear()
     assert not await download_status.playback_requested(media)
 
 
-async def test_existing_job_is_promoted_once_and_never_resubmitted(
-    monkeypatch, priority_cache
+@pytest.mark.parametrize("kind", ["usenet_downloader", "torrent_downloader"])
+async def test_promotions_only_move_up_and_never_resubmit(
+    db_session, monkeypatch, kind
 ):
+    job = await saved_job(db_session, kind=kind)
     client = AsyncMock()
     client.get_control.return_value = {"paused": False}
-    client.promote_job.return_value = True
     monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
-    media = uuid4()
-    job = SimpleNamespace(
-        status="Queued",
-        external_id=str(uuid4()),
-        downloader=Downloader(type="usenet_downloader", guid=uuid4()),
-    )
     assert await download_control.playback_download_phase(job) == "queued"
-    assert not priority_cache
-    client.promote_job.assert_not_called()
-    for _ in range(3):
-        await download_control.prioritize_playback(media, job)
-    client.promote_job.assert_awaited_once_with(job.external_id, priority=PLAY_NOW)
+    for level in (PREFETCH, PREFETCH, PLAY_NOW, PREFETCH, PLAY_NOW):
+        await download_control.prioritize_playback(db_session, job, priority=level)
+    assert [c.kwargs["priority"] for c in client.promote_job.await_args_list] == [9, 10]
+    await db_session.refresh(job)
+    assert job.priority == PLAY_NOW
     client.add_by_url.assert_not_called()
     client.resume_job.assert_not_called()
-    assert await download_status.playback_requested(media)
 
 
 @pytest.mark.parametrize("status", ["Paused", "Failed", "Imported", "Completed"])
-async def test_manual_pauses_and_terminal_states_are_untouched(priority_cache, status):
-    await download_control.prioritize_playback(uuid4(), SimpleNamespace(status=status))
-    assert not priority_cache
+async def test_manual_pauses_and_terminal_states_are_untouched(db_session, status):
+    job = await saved_job(db_session, status=status)
+    await download_control.prioritize_playback(db_session, job)
+    await db_session.refresh(job)
+    assert job.priority == 5
 
 
-async def test_pending_and_unreachable_downloaders_are_safe(
-    monkeypatch, priority_cache
-):
-    assert not priority_cache
-    job = SimpleNamespace(
-        status="pending",
-        external_id=None,
-        downloader=Downloader(type="torrent_downloader", guid=uuid4()),
-    )
-    media = uuid4()
+async def test_manual_pause_is_effective_before_the_next_poll(db_session, monkeypatch):
+    job = await saved_job(db_session, status="Downloading", priority=PREFETCH)
+    job.speed_bps = 100
     client = AsyncMock()
-    client.promote_job.side_effect = TimeoutError
     monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
-    await download_control.prioritize_playback(media, job)
+    service = DownloadService(db_session)
+    await service.pause(job.guid)
+    await download_control.prioritize_playback(db_session, job)
+    assert (job.status, job.speed_bps, job.priority) == ("Paused", 0, PREFETCH)
     client.promote_job.assert_not_called()
-    assert await download_status.playback_requested(media)
-    job.external_id = str(uuid4())
-    job.status = "Downloading"
-    await download_control.prioritize_playback(media, job)
-    client.close.assert_awaited_once()
-    client.add_by_url.assert_not_called()
+    client.resume_job.assert_not_called()
+    await service.resume(job.guid)
+    assert job.status == "queued"
+    await download_control.prioritize_playback(db_session, job)
     client.promote_job.assert_awaited_once_with(job.external_id, priority=PLAY_NOW)
+
+
+async def test_pending_promoted_before_submission(db_session, monkeypatch):
+    job = await saved_job(db_session, status="pending", priority=PREFETCH)
+    client = AsyncMock()
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    await download_control.prioritize_playback(db_session, job)
+    client.promote_job.assert_not_called()
+    await db_session.refresh(job)
+    assert job.priority == PLAY_NOW
+    client.add_by_url.return_value = {"job_id": str(job.guid)}
+    await DownloadService._submit(client, "test", job)
+    client.add_by_url.assert_awaited_once_with(
+        "test", job_id=str(job.guid), priority=PLAY_NOW
+    )
+
+
+async def test_missed_promotion_is_retried_on_live_poll(db_session, monkeypatch):
+    job = await saved_job(db_session, kind="torrent_downloader", priority=PREFETCH)
+    target = job.downloader
+    client = AsyncMock()
+    client.promote_job.side_effect = [TimeoutError, True]
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    await download_control.prioritize_playback(db_session, job)
+    await db_session.refresh(job)
+    assert job.priority == PLAY_NOW
+    service = DownloadService(db_session)
+    for status, actual in [
+        ("Paused", PREFETCH),
+        ("Queued", PREFETCH),
+        ("Downloading", PLAY_NOW),
+    ]:
+        client.get_downloads.return_value = [
+            {"external_id": job.external_id, "status": status, "priority": actual}
+        ]
+        await service.update_downloads_from_client(target, client)
+    assert client.promote_job.await_count == 2
+    client.promote_job.assert_awaited_with(job.external_id, priority=PLAY_NOW)
+    client.add_by_url.assert_not_called()
+    client.resume_job.assert_not_called()
 
 
 @pytest.mark.parametrize("cls", [UsenetDownloader, TorrentDownloader])
@@ -150,54 +265,6 @@ async def test_internal_priority_payloads(monkeypatch, cls):
         assert request.await_count == 3
     finally:
         await client.close()
-
-
-@pytest.mark.parametrize("kind", ["usenet_downloader", "torrent_downloader"])
-@pytest.mark.usefixtures("priority_cache")
-async def test_existing_prefetch_can_be_promoted_to_play_once(monkeypatch, kind):
-    media = uuid4()
-    job = SimpleNamespace(
-        status="Queued",
-        external_id=str(uuid4()),
-        downloader=Downloader(type=kind, guid=uuid4()),
-    )
-    client = AsyncMock()
-    client.promote_job.return_value = True
-    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
-    for level in (PREFETCH, PREFETCH, PLAY_NOW, PREFETCH, PLAY_NOW):
-        await download_control.prioritize_playback(media, job, priority=level)
-    assert [c.kwargs["priority"] for c in client.promote_job.await_args_list] == [9, 10]
-    client.add_by_url.assert_not_called()
-    assert await download_status.playback_requested(media)
-
-
-@pytest.mark.usefixtures("priority_cache")
-async def test_prefetch_does_not_overwrite_pending_play():
-    media = uuid4()
-    await download_control.prioritize_playback(media)
-    await download_control.prioritize_playback(media, priority=PREFETCH)
-    assert await download_status.requested_priority(media) == PLAY_NOW
-    assert await download_status.requested_priority(uuid4()) is None
-
-
-@pytest.mark.parametrize("promotion_times_out", [False, True])
-@pytest.mark.usefixtures("priority_cache")
-async def test_play_during_prefetch_submission_keeps_one_job(promotion_times_out):
-    media, job = uuid4(), uuid4()
-    await download_control.prioritize_playback(media, priority=PREFETCH)
-
-    async def accept(_link, **kwargs):
-        assert kwargs["priority"] == PREFETCH
-        await download_control.prioritize_playback(media)
-        return {"job_id": str(job)}
-
-    client = AsyncMock()
-    client.add_by_url.side_effect = accept
-    if promotion_times_out:
-        client.promote_job.side_effect = TimeoutError
-    assert await DownloadService._submit(client, "test", media, job) == str(job)
-    client.add_by_url.assert_awaited_once()
-    client.promote_job.assert_awaited_once_with(str(job), priority=PLAY_NOW)
 
 
 @pytest.mark.parametrize("cls", [UsenetDownloader, TorrentDownloader])

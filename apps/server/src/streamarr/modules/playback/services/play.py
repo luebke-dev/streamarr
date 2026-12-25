@@ -4,11 +4,13 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.services.download_control import (
     needs_promotion,
     playback_download_phase,
     prioritize_playback,
 )
+from streamarr.modules.downloads.services.download_status import note_playback_request
 from streamarr.modules.media.models.media import MediaFile
 from streamarr.modules.playback.queries import (
     current_download,
@@ -268,7 +270,7 @@ async def resolve_play_action(
     download = await current_download(db, media_id)
     if download:
         if await instant(db, media_item):
-            await prioritize_playback(media_id, download)
+            await prioritize_playback(db, download)
         return await _download_action(download)
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
@@ -280,9 +282,11 @@ async def resolve_play_action(
     error = await _limit_error(db, user_guid, has_links)
     if error:
         return error
-    await prioritize_playback(media_id)
+    await note_playback_request(media_id)
     if has_links:
-        await auto_download_media_item.kiq(str(media_id), None, str(user_guid) if user_guid else None)
+        await auto_download_media_item.kiq(
+            str(media_id), None, str(user_guid) if user_guid else None, priority=PLAY_NOW
+        )
         return PlayAction(
             status="downloading",
             message="Preparing download...",
@@ -363,7 +367,6 @@ async def prefetch_next_episode(
     from streamarr.infrastructure.http.rate_limiter import check_and_record
     from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.tasks import auto_download_media_item
-    from streamarr.modules.downloads.clients.base import PREFETCH
     from streamarr.modules.media.services.media_access import can_read_media
     from streamarr.modules.users.models.user import User
     from streamarr.modules.users.services.permission import PermissionService
@@ -397,12 +400,14 @@ async def prefetch_next_episode(
         ):
             return
 
-        await prioritize_playback(next_episode.guid, existing, priority=PREFETCH)
         if existing:
+            await prioritize_playback(db, existing, priority=PREFETCH)
             return
 
         # AutoDownloadService searches on cache miss before choosing a release.
-        await auto_download_media_item.kiq(str(next_episode.guid), None, str(user_guid) if user_guid else None)
+        await auto_download_media_item.kiq(
+            str(next_episode.guid), None, str(user_guid) if user_guid else None, priority=PREFETCH
+        )
         logger.info("Queued prefetch for next episode %s", next_episode.guid)
 
     except Exception as e:

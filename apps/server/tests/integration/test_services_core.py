@@ -866,7 +866,7 @@ class TestUpdateDownloadsFromClient:
 
         stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats.updated == 1
+        assert stats == 1
         await db_session.refresh(download_record)
         assert download_record.status == "Downloading"
         assert download_record.progress == 42.5
@@ -898,7 +898,7 @@ class TestUpdateDownloadsFromClient:
 
         stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats.updated == 0
+        assert stats == 0
 
     @pytest.mark.asyncio
     async def test_empty_downloads(
@@ -910,10 +910,10 @@ class TestUpdateDownloadsFromClient:
 
         stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats.updated == 0 and not stats.completed and not stats.failed
+        assert stats == 0
 
     @pytest.mark.asyncio
-    async def test_completed_count(
+    async def test_poll_cannot_complete_a_torrent(
         self,
         db_session: AsyncSession,
         download_record: Download,
@@ -934,7 +934,8 @@ class TestUpdateDownloadsFromClient:
 
         stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert len(stats.completed) == 1
+        assert stats == 0
+        assert download_record.status != "Completed"
 
 
 # ===========================================================================
@@ -1608,17 +1609,19 @@ async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, 
     ]
     report = await service.update_downloads_from_client(downloader, client)
     client.get_downloads.assert_awaited_once()
-    assert report.completed == [(download_record, "/downloads/movie")]
-    again = await service.update_downloads_from_client(downloader, client)
-    assert not again.completed
-    assert not again.updated
-    assert report.updated == 1
-    assert download_record.progress == 100 and download_record.speed_bps == 0
+    # Terminal and duplicate rows must wait for the real manifest.
+    assert report == 0
+    assert download_record.import_receipt is None
+    client.get_downloads.return_value = [{"external_id": key, "status": "Downloading", "progress": 85}]
+    assert await service.update_downloads_from_client(downloader, client) == 1
+    assert await service.update_downloads_from_client(downloader, client) == 0
+    assert download_record.progress == 85
     assert await service.get_by_external_id(key, download_guid=str(download_record.guid)) is download_record
     await db_session.refresh(duplicate)
     assert duplicate.status == "queued"
-    client.get_downloads.return_value = [{"external_id": key, "status": "Downloading"}]
-    assert (await service.update_downloads_from_client(downloader, client)).updated == 0
+    download_record.status = "Completed"
+    await db_session.commit()
+    assert await service.update_downloads_from_client(downloader, client) == 0
     assert download_record.status == "Completed"
 
 
@@ -1632,17 +1635,21 @@ async def test_bad_progress_does_not_abort_poll_or_lose_progress(db_session, dow
              "progress": "NaN", "speed_bps": "unavailable"},
     ]
     report = await service.update_downloads_from_client(downloader, client)
-    assert report.updated == 1
+    assert report == 1
     assert download_record.progress == 42.5 and download_record.speed_bps == 0
     client.get_downloads.return_value = [
         {"external_id": download_record.external_id, "status": "Failed", "error": "disk full"},
     ]
     report = await service.update_downloads_from_client(downloader, client)
-    assert report.failed == [download_record]
-    assert download_record.error_reason == "disk full"
+    assert report == 0
+    assert download_record.status == "Downloading"
+    # Failure classification is made on terminal delivery, not polling.
+    download_record.status = "Failed"
+    download_record.error_reason = "disk full"
+    await db_session.commit()
     assert await service.retry_after_failure(download_record) is None
     await db_session.refresh(download_record, ["media_release_link"])
     link = download_record.media_release_link
     await db_session.refresh(link, ["release"])
     assert link.release.blacklisted_reason is None
-    assert not (await service.update_downloads_from_client(downloader, client)).failed
+    assert await service.update_downloads_from_client(downloader, client) == 0

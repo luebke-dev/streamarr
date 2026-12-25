@@ -1,5 +1,7 @@
 """Serialize manual, automatic and retry grabs before contacting a client."""
 
+import asyncio
+import logging
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -8,8 +10,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
-from streamarr.modules.downloads.services.downloader import WEBHOOK_DOWNLOADERS
+from streamarr.modules.downloads.services.downloader import (
+    WEBHOOK_DOWNLOADERS,
+    DownloaderClient,
+)
 from streamarr.modules.media.models.media import MediaReleaseLink
+
+
+async def promote_existing(
+    client: DownloaderClient, job_id: str, priority: int
+) -> None:
+    """The live poll will reconcile a missed promotion with the durable request."""
+    try:
+        async with asyncio.timeout(1):
+            await client.promote_job(job_id, priority=priority)
+    except Exception:
+        logging.getLogger(__name__).debug("Downloader promotion deferred")
 
 
 async def reserve_download(db: AsyncSession, candidate: Download) -> Download | None:
@@ -38,7 +54,11 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download | 
         existing, supported = row
         # The unique release claim may still be held by a retired client.
         # Never move that job, acknowledge it as active or start a duplicate.
-        return existing if supported else None
+        if not supported:
+            return None
+        if existing.status.lower() in DownloadStatus.PROMOTABLE:
+            existing.priority = max(existing.priority, candidate.priority)
+        return existing
     db.add(candidate)
     return candidate
 

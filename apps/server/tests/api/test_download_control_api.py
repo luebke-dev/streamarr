@@ -1,5 +1,6 @@
 """Tests for the queue-level download control (/api/downloads/overview, /control/*)."""
 
+import asyncio
 import uuid
 from unittest.mock import AsyncMock
 
@@ -163,6 +164,83 @@ class TestPlaybackQueueState:
 
 
 class TestDownloadOverview:
+    async def test_parallel_snapshot_can_recover_one_missing_queue(
+        self, db_session, monkeypatch, stub_downloader
+    ):
+        torrent = Downloader(
+            guid=uuid.uuid4(),
+            label="Torrent",
+            host="http://torrent:3000",
+            type="torrent_downloader",
+            ssl=False,
+            verify_ssl=True,
+        )
+        db_session.add(torrent)
+        await db_session.flush()
+        # Ignore the stale count of a healthy queue, even during a partial outage.
+        for owner in [torrent.guid, stub_downloader.guid]:
+            db_session.add(
+                Download(
+                    guid=uuid.uuid4(),
+                    title="Persisted",
+                    type="movie",
+                    downloader_id=owner,
+                    status="Paused",
+                    external_id=str(uuid.uuid4()),
+                )
+            )
+        await db_session.commit()
+        other = StubClient()
+        monkeypatch.setattr(
+            DownloaderService,
+            "get_client",
+            staticmethod(
+                lambda row: other if row.guid == torrent.guid else stub_downloader
+            ),
+        )
+        started = asyncio.Event()
+        original = stub_downloader.get_downloads
+
+        async def first():
+            await started.wait()
+            return await original()
+
+        async def offline():
+            started.set()
+            raise TimeoutError("private endpoint")
+
+        stub_downloader.get_downloads = first
+        other.get_downloads = offline
+        service = DownloadControlService(db_session)
+        async with asyncio.timeout(2):
+            overview = await service.overview()
+        assert overview["counts"] == {"downloading": 1, "queued": 1, "paused": 1}
+        assert overview["speed_bps"] == 3_000_000
+        assert len(overview["jobs"]) == 2
+        assert other.closed and stub_downloader.closed
+        assert "private endpoint" not in str(overview)
+        other.get_downloads = AsyncMock(return_value=[])
+        recovered = await service.overview()
+        assert recovered["counts"] == {"downloading": 1, "queued": 1, "paused": 0}
+        assert not any(d["error"] for d in recovered["downloaders"])
+
+    async def test_cancellation_releases_the_http_client(
+        self, db_session, stub_downloader
+    ):
+        started = asyncio.Event()
+
+        async def offline():
+            started.set()
+            await asyncio.Event().wait()
+
+        stub_downloader.get_downloads = offline
+        task = asyncio.create_task(DownloadControlService(db_session).overview())
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert stub_downloader.closed
+
     async def test_running_jobs_sorted_by_progress_before_limit(
         self, client, admin_headers, stub_downloader
     ):
@@ -252,7 +330,7 @@ class TestDownloadOverview:
         assert resp.status_code == 200
         entry = resp.json()["downloaders"][0]
         assert entry["reachable"] is False
-        assert "connection refused" in entry["error"]
+        assert entry["error"] == "Queue status unavailable"
 
 
 class TestQueueControl:

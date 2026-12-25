@@ -21,6 +21,7 @@ class DownloadResponse(BaseModel):
     display_title: str
     type: str
     status: str
+    priority: int
     status_phase: str | None = None
     status_detail: str | None = None
     retry_action: str | None = None

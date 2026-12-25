@@ -141,11 +141,9 @@ class TestRefreshDownloads:
 
             await refresh_downloads()
 
-            # Only Usenet needs live progress polling.
-            assert mock_refresh.kiq.await_count == 6
-            assert all(
-                call.args == (str(usenet.guid),) for call in mock_refresh.kiq.await_args_list
-            )
+            assert [call.args for call in mock_refresh.kiq.await_args_list] == [
+                (str(usenet.guid),), (str(torrent.guid),)
+            ] * 6
             # sleep called 5 times (not after last iteration)
             assert mock_sleep.await_count == 5
 
@@ -1431,56 +1429,19 @@ class TestTrendingTasks:
 
 class TestRefreshDownloader:
     @pytest.mark.asyncio
-    async def test_happy_path_with_completed_and_failed(self):
+    async def test_task_uses_live_worker_without_enqueuing_imports(self):
         from streamarr.modules.downloads.tasks import refresh_downloader
 
-        session = _mock_session()
-
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
-
-        mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
-
-        mock_dl_service = AsyncMock()
-
-        # Client mock
-        mock_client = AsyncMock()
-        completed_download = MagicMock()
-        completed_download.status = "Completed"
-        completed_download.external_id = "ext-1"
-
-        failed_download = MagicMock()
-        failed_download.status = "Failed"
-        failed_download.external_id = "ext-2"
-        failed_download.title = "Failed Item"
-        failed_download.user_guid = uuid.uuid4()
-
-        mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-
-        mock_dl_service.retry_after_failure = AsyncMock(return_value=uuid.uuid4())
-
-        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
-            updated=2, completed=[(completed_download, "/downloads/movie.mkv")], failed=[failed_download],
-        ))
+        downloader_id = str(uuid.uuid4())
         with (
-            patch("streamarr.modules.downloads.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.downloads.tasks.DownloaderService", return_value=mock_dlr_service),
-            patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
-            patch("streamarr.modules.downloads.tasks.handle_completed_download") as mock_handle,
-            patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
+            patch("streamarr.modules.downloads.tasks.DownloadRefreshWorker.refresh_downloader", new_callable=AsyncMock) as worker,
+            patch("streamarr.modules.downloads.tasks.handle_completed_download") as handle,
+            patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as retry,
         ):
-            sm.session.return_value = _fake_session_ctx(session)
-            mock_handle.kiq = AsyncMock()
-            mock_auto_dl.kiq = AsyncMock()
-
-            await refresh_downloader(str(mock_downloader.guid))
-
-            mock_handle.kiq.assert_awaited_once_with(
-                "ext-1", "/downloads/movie.mkv", None, str(completed_download.guid)
-            )
-            mock_client.get_downloads.assert_not_called()
-            mock_client.close.assert_awaited_once()
+            await refresh_downloader(downloader_id)
+            worker.assert_awaited_once_with(downloader_id)
+            handle.kiq.assert_not_called()
+            retry.kiq.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1615,128 +1576,6 @@ class TestCleanupTasks:
 # ---------------------------------------------------------------------------
 # Additional tests targeting uncovered lines
 # ---------------------------------------------------------------------------
-
-
-class TestRefreshDownloaderNoPath:
-    """Cover lines 215-227: completed download with no path, job detail fallback."""
-
-    @pytest.mark.asyncio
-    async def test_completed_download_no_path_job_detail_fallback(self):
-        """When completed download has no path, try get_job for path."""
-        from streamarr.modules.downloads.tasks import refresh_downloader
-
-        session = _mock_session()
-
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
-
-        mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
-
-        mock_dl_service = AsyncMock()
-
-        mock_client = AsyncMock()
-        mock_client.get_job = AsyncMock(return_value={"path": "/downloads/movie.mkv"})
-        mock_client._map_path = MagicMock(side_effect=lambda p: p)
-
-        completed_download = MagicMock()
-        completed_download.status = "Completed"
-        completed_download.external_id = "ext-1"
-
-        mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-
-        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
-            updated=1, completed=[(completed_download, None)], failed=[],
-        ))
-        with (
-            patch("streamarr.modules.downloads.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.downloads.tasks.DownloaderService", return_value=mock_dlr_service),
-            patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
-            patch("streamarr.modules.downloads.tasks.handle_completed_download") as mock_handle,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            mock_handle.kiq = AsyncMock()
-
-            await refresh_downloader(str(mock_downloader.guid))
-            mock_handle.kiq.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_completed_download_no_path_job_detail_exception(self):
-        """Cover line 220-221: get_job raises exception (silently caught)."""
-        from streamarr.modules.downloads.tasks import refresh_downloader
-
-        session = _mock_session()
-
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
-
-        mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
-
-        mock_dl_service = AsyncMock()
-
-        mock_client = AsyncMock()
-        mock_client.get_job = AsyncMock(side_effect=Exception("job detail error"))
-
-        completed_download = MagicMock()
-        completed_download.status = "Completed"
-        completed_download.external_id = "ext-1"
-
-        mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-
-        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
-            updated=1, completed=[(completed_download, None)], failed=[],
-        ))
-        with (
-            patch("streamarr.modules.downloads.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.downloads.tasks.DownloaderService", return_value=mock_dlr_service),
-            patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
-            patch("streamarr.modules.downloads.tasks.handle_completed_download") as mock_handle,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            mock_handle.kiq = AsyncMock()
-
-            await refresh_downloader(str(mock_downloader.guid))
-            # No path => skipped (line 223-227)
-            mock_handle.kiq.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_failed_download_does_not_remove_history(self):
-        """Retain the original job after a failed transfer."""
-        from streamarr.modules.downloads.tasks import refresh_downloader
-
-        session = _mock_session()
-
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
-
-        mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
-
-        mock_dl_service = AsyncMock()
-
-        mock_client = AsyncMock()
-
-        failed_download = MagicMock()
-        failed_download.status = "Failed"
-        failed_download.external_id = "ext-2"
-        failed_download.title = "Failed Item"
-        failed_download.user_guid = None
-
-        mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_dl_service.retry_after_failure = AsyncMock(return_value=None)
-        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
-            updated=1, completed=[], failed=[failed_download],
-        ))
-        with (
-            patch("streamarr.modules.downloads.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.downloads.tasks.DownloaderService", return_value=mock_dlr_service),
-            patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_downloader(str(mock_downloader.guid))
-            mock_client.remove.assert_not_called()
-            mock_dl_service.retry_after_failure.assert_awaited_once_with(failed_download)
 
 
 class TestImportTrendingErrors:

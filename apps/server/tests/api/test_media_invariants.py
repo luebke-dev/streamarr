@@ -181,7 +181,6 @@ async def test_failed_search(db_session, test_user):
 async def test_prefetch_across_seasons_respects_the_current_user(
     db_session, test_superuser, legacy
 ):
-    from streamarr.modules.downloads.services.download import DownloadService
     from streamarr.modules.downloads.services.download_status import playback_requested
 
     show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
@@ -219,15 +218,10 @@ async def test_prefetch_across_seasons_respects_the_current_user(
             db_session, episodes[0].guid, user_guid=test_superuser.guid
         )
         send.assert_awaited_once_with(
-            str(episodes[1].guid), None, str(test_superuser.guid)
+            str(episodes[1].guid), None, str(test_superuser.guid), priority=9
         )
     # Dispatch runs in another worker, after release selection. A prefetch
     # must not make an availability check claim the user pressed Play.
     following = episodes[1].guid
     assert not await playback_requested(following)
-    client = AsyncMock()
-    client.add_by_url.return_value = {"job_id": "queued"}
-    await DownloadService._submit(client, "test", following, following)
-    client.add_by_url.assert_awaited_once_with(
-        "test", job_id=str(following), priority=9
-    )
+    assert send.await_args.kwargs["priority"] == 9

@@ -8,6 +8,7 @@ from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.modules.acquisition.jobs.rss_sync import rss_sync_impl
 from streamarr.modules.acquisition.jobs.upgrade_scan import tick_upgrade_scan_impl
+from streamarr.modules.downloads.clients.base import NORMAL
 
 # Unified media models
 from streamarr.modules.media.models.media import (
@@ -60,6 +61,7 @@ async def auto_download_media_item(
     upgrade: bool = False,
     replace_media_file_guid: str | None = None,
     platform: str | None = None,
+    priority: int = NORMAL,
 ) -> None:
     """
     Automatically download the best available release for a media item.
@@ -88,6 +90,7 @@ async def auto_download_media_item(
                 replace_media_file_guid=replace_media_file_guid,
                 backfill=backfill,
                 platform=platform,
+                priority=priority,
             )
     except Exception as e:
         logger.error("Failed to auto-download media item %s: %s", media_item_guid, e)

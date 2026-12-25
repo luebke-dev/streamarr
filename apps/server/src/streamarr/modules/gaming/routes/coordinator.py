@@ -330,18 +330,20 @@ async def _request_rom(db, media_item, current_user, dl_platform):
         dl_platform = retro[0] if retro else None
     try:
         from streamarr.modules.acquisition.tasks import auto_download_media_item
+        from streamarr.modules.downloads.clients.base import PLAY_NOW
         from streamarr.modules.downloads.services.download_control import (
             prioritize_playback,
         )
         from streamarr.modules.playback.queries import current_download
 
-        await prioritize_playback(media_item.guid, await current_download(db, media_item.guid))
-        await auto_download_media_item.kiq(
-            str(media_item.guid),
-            None,
-            str(current_user.guid),
-            platform=dl_platform,
-        )
+        existing = await current_download(db, media_item.guid)
+        if existing:
+            await prioritize_playback(db, existing)
+        else:
+            await auto_download_media_item.kiq(
+                str(media_item.guid), None, str(current_user.guid),
+                platform=dl_platform, priority=PLAY_NOW,
+            )
     except Exception as exc:
         logger.warning("Failed to enqueue game download for %s: %s", media_item.guid, exc)
     raise HTTPException(

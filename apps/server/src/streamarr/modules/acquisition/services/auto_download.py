@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from streamarr.modules.acquisition.models.media_watch import MediaIssue
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.downloads.clients.base import NORMAL
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD, has_active_download
 from streamarr.modules.downloads.services.dispatch import reserve_download
@@ -51,6 +52,7 @@ class AutoDownloadService:
         user_preferences: dict[str, Any] | None = None,
         user_guid: str | None = None,
         *,
+        priority: int = NORMAL,
         upgrade: bool = False,
         replace_media_file_guid: str | None = None,
         backfill: bool = False,
@@ -82,6 +84,16 @@ class AutoDownloadService:
 
         # Check eligibility
         if not await self._is_eligible(media_item, upgrade=upgrade):
+            # A different worker may have claimed this item since Play.
+            if priority > NORMAL:
+                from streamarr.modules.downloads.services.download_control import (
+                    prioritize_playback,
+                )
+                from streamarr.modules.playback.queries import current_download
+
+                existing = await current_download(self.db, media_item.guid)
+                if existing:
+                    await prioritize_playback(self.db, existing, priority=priority)
             return None
 
         plan = await self.plan_release(
@@ -92,6 +104,7 @@ class AutoDownloadService:
         download = await self.queue_plan(
             plan,
             user_guid,
+            priority=priority,
             upgrade=upgrade,
             backfill=backfill,
             replace_media_file_guid=replace_media_file_guid,
@@ -145,6 +158,7 @@ class AutoDownloadService:
         plan: ReleasePlan,
         user_guid: str | None,
         *,
+        priority: int = NORMAL,
         upgrade: bool = False,
         backfill: bool = False,
         replace_media_file_guid: str | None = None,
@@ -164,6 +178,7 @@ class AutoDownloadService:
             best_link,
             downloader,
             user_guid,
+            priority=priority,
             is_upgrade=upgrade,
             replace_media_file_guid=replace_media_file_guid,
             issue=issue,
@@ -548,6 +563,7 @@ class AutoDownloadService:
         downloader: Any,
         user_guid: str | None,
         *,
+        priority: int = NORMAL,
         is_upgrade: bool = False,
         replace_media_file_guid: str | None = None,
         issue: MediaIssue | None = None,
@@ -566,6 +582,7 @@ class AutoDownloadService:
             title=best_release.title,
             type=media_item.media_type.value,
             status="pending",
+            priority=priority,
             media_release_link_guid=best_link.guid,
             user_guid=uuid.UUID(user_guid) if user_guid else None,
             is_upgrade=is_upgrade,

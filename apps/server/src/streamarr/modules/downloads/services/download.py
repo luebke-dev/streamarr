@@ -10,7 +10,6 @@ import logging
 import math
 import re
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -22,28 +21,26 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
-from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
+from streamarr.modules.downloads.clients.base import NORMAL, PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.schemas.downloader import DOWNLOADER_TYPES
 from streamarr.modules.downloads.services.dispatch import (
     lock_submission,
+    promote_existing,
     reserve_download,
 )
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     note_retry,
     poll_snapshot,
-    requested_priority,
 )
 from streamarr.modules.downloads.services.downloader import (
-    WEBHOOK_DOWNLOADERS,
     DownloaderClient,
     DownloaderService,
 )
 from streamarr.modules.downloads.services.import_delivery import (
-    claim_import,
     clear_import,
     defer_import,
 )
@@ -121,15 +118,6 @@ def _is_transient_error(reason: str | None) -> bool:
     return any(fragment in lowered for fragment in _TRANSIENT_ERROR_FRAGMENTS)
 
 
-@dataclass
-class DownloadRefresh:
-    """Actions from one client snapshot, scoped to one downloader."""
-
-    updated: int = 0
-    completed: list[tuple[Download, str | None]] = field(default_factory=list)
-    failed: list[Download] = field(default_factory=list)
-
-
 def _poll_number(value, fallback):
     try:
         number = float(value)
@@ -141,17 +129,12 @@ def _poll_number(value, fallback):
 def _apply_poll_item(download: Download, item: dict) -> bool:
     previous = download.status, download.progress, download.speed_bps
     status = item["status"]
-    terminal = status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED)
     progress = _poll_number(item.get("progress"), download.progress)
     speed = _poll_number(item.get("speed_bps"), 0)
     download.status = status
-    if status == DownloadStatus.COMPLETED:
-        download.progress = 100.0
-    elif progress is not None:
+    if progress is not None:
         download.progress = min(progress, 100.0)
-    download.speed_bps = 0 if terminal else min(int(speed), 2**63 - 1)
-    if status == DownloadStatus.FAILED:
-        download.error_reason = item.get("error") or "Download failed in downloader client"
+    download.speed_bps = min(int(speed), 2**63 - 1) if status == DownloadStatus.DOWNLOADING else 0
     if previous[0] != status:
         record_download_transition(previous[0], status, "poll")
     return previous != (download.status, download.progress, download.speed_bps)
@@ -298,6 +281,7 @@ class DownloadService:
                     # job (speed/progress/bytes) onto this row instead of
                     # matching by release name.
                     "external_id": download.external_id,
+                    "priority": download.priority,
                     # Total size lives on the release; the UI needs it for
                     # "1.2 / 3.4 GB" and the ETA.
                     "size_bytes": (
@@ -406,9 +390,8 @@ class DownloadService:
             if client is not None:
                 await client.close()
 
-        download.status = DownloadStatus.QUEUED
-        if not paused:
-            download.speed_bps = 0
+        download.status = DownloadStatus.PAUSED if paused else DownloadStatus.QUEUED
+        download.speed_bps = 0
         self.db.add(download)
         await self.db.commit()
         return download
@@ -424,50 +407,41 @@ class DownloadService:
         return DownloaderService.get_client(downloader)
 
     @staticmethod
-    async def _submit(
-        client: DownloaderClient, link: str, media_id: uuid.UUID, job_id: uuid.UUID
-    ) -> str:
-        options: dict[str, int | str] = {"job_id": str(job_id)}
-        priority = await requested_priority(media_id)
-        if priority is not None:
-            options["priority"] = priority
-        response = await client.add_by_url(link, **options)
+    async def _submit(client: DownloaderClient, link: str, job: Download) -> str:
+        response = await client.add_by_url(link, job_id=str(job.guid), priority=job.priority)
         external_id = response.get("job_id")
         if not external_id:
             raise ValueError("Missing job acknowledgement")
-        # A Play click can arrive while the downloader is still fetching the
-        # descriptor. The first promotion then has no job to address yet.
-        if priority != PLAY_NOW:
-            latest = await requested_priority(media_id)
-            if latest and latest > (priority or 0):
-                try:
-                    async with asyncio.timeout(1):
-                        await client.promote_job(external_id, priority=latest)
-                except Exception:
-                    # The accepted job must never be resubmitted on timeout.
-                    logger.debug("Promotion after download acknowledgement failed")
         return external_id
 
     async def _dispatch_pending(
         self, job: Download, link: MediaReleaseLink, targets: list[Downloader]
     ) -> Download | None:
         for target in targets:
+            replay = job.dispatch_started_at is not None
             if not await lock_submission(self.db, job, target):
                 if job.status != DownloadStatus.PENDING:
                     return job
                 continue
             client = self.get_downloader_client(target)
             try:
-                external_id = await self._submit(
-                    client, link.link, link.release.media_item_guid, job.guid
-                )
+                external_id = await self._submit(client, link.link, job)
             except Exception as exc:
                 job.error_reason = type(exc).__name__
                 logger.warning(
                     "Downloader %s submission for %s failed (%s)",
                     target.guid, job.guid, job.error_reason,
                 )
-                if not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+                if (
+                    not replay
+                    and isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code in {400, 413, 422}
+                ):
+                    # A definitive refusal is not an ambiguous transfer. Do not
+                    # blacklist a release based on a client validation response.
+                    await self.mark_as_failed(job, "Downloader rejected the download descriptor")
+                    return None
+                if replay or not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
                     # Ambiguous acceptance. Only replay on this very same
                     # internal service, with the original idempotency key.
                     break
@@ -491,6 +465,8 @@ class DownloadService:
         downloaders: list[Downloader],
         media_type: str,
         user_guid: uuid.UUID | None = None,
+        *,
+        priority: int = NORMAL,
     ) -> Download | None:
         """Add a media download to the first available downloader.
 
@@ -532,6 +508,7 @@ class DownloadService:
                 title=media_item.title,
                 type=getattr(media_item.media_type, "value", media_type),
                 status=DownloadStatus.PENDING,
+                priority=priority,
                 media_release_link_guid=release_link_guid,
                 user_guid=user_guid,
             ),
@@ -546,55 +523,50 @@ class DownloadService:
 
     async def update_downloads_from_client(
         self, downloader: Downloader, client: DownloaderClient
-    ) -> DownloadRefresh:
-        """Use the same snapshot for state, import paths and failure handling."""
-        report = DownloadRefresh()
-        items = poll_snapshot(await client.get_downloads())
-        if str(getattr(downloader, "type", "")).lower() == WEBHOOK_DOWNLOADERS["usenet"]:
-            # The webhook carries the exact import manifest and failure classification.
-            # Never enqueue either side effect a second time from a polling result.
-            items = {
-                key: item
-                for key, item in items.items()
-                if item["status"] in ("Queued", "Downloading", "Paused")
-            }
-        if not items:
-            return report
-        result = await self.db.execute(
-            select(Download).where(
-                Download.downloader_id == downloader.guid,
-                Download.external_id.in_(items.keys()),
-                Download.status.not_in(DownloadStatus.TERMINAL),
-            ).with_for_update()
-        )
-        for download in result.scalars().all():
-            if download.external_id is None or download.status in DownloadStatus.TERMINAL:
-                continue
-            item = items[download.external_id]
-            if download.status == DownloadStatus.COMPLETED and (
-                item["status"] != DownloadStatus.COMPLETED or download.import_receipt is not None
-            ):
-                continue
-            if _apply_poll_item(download, item):
-                report.updated += 1
-            if download.status == DownloadStatus.COMPLETED:
-                path = item.get("path")
-                if not path or claim_import(download, path):
-                    report.completed.append((download, path))
-            elif download.status == DownloadStatus.FAILED:
-                report.failed.append(download)
-        await self.db.commit()
-        return report
+    ) -> int:
+        """Synchronize live progress without replaying terminal side effects.
 
-    async def claim_resolved_path(self, job: Download, path: str) -> bool:
-        if not job.external_id:
-            return False
-        locked = await self.get_by_external_id(
-            job.external_id, lock=True, download_guid=str(job.guid)
+        Only the signed webhook carries the exact import manifest and failure
+        classification. Skip rows held by a webhook or user action until the
+        next poll, and never let a stale snapshot undo a finished transfer.
+        """
+        items = poll_snapshot(await client.get_downloads())
+        if not items:
+            return 0
+        result = await self.db.execute(
+            select(Download)
+            .where(
+                Download.downloader_id == downloader.guid,
+                Download.external_id.in_(items),
+                Download.status.not_in(DownloadStatus.ACTIVE_EXCLUSIONS),
+            )
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
         )
-        claimed = bool(locked and claim_import(locked, path))
+        updated = 0
+        promotions: list[tuple[str, int]] = []
+        for download in result.scalars().all():
+            job_id = download.external_id
+            if not job_id:
+                continue
+            item = items[job_id]
+            actual = item.get("priority")
+            if isinstance(actual, int) and 1 <= actual <= PLAY_NOW:
+                if actual > download.priority:
+                    # Preserve a boost accepted before the server update.
+                    download.priority = actual
+                elif (
+                    actual < download.priority
+                    and download.priority in (PREFETCH, PLAY_NOW)
+                    and item["status"] != DownloadStatus.PAUSED
+                ):
+                    promotions.append((job_id, download.priority))
+            if _apply_poll_item(download, item):
+                updated += 1
         await self.db.commit()
-        return claimed
+        for job_id, priority in promotions:
+            await promote_existing(client, job_id, priority)
+        return updated
 
     VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
 
@@ -939,7 +911,8 @@ class DownloadService:
                 return None
 
             replacement = await self.add_media_download(
-                alt_link.guid, [downloader], download.type, download.user_guid
+                alt_link.guid, [downloader], download.type, download.user_guid,
+                priority=download.priority,
             )
             if replacement is None:
                 return None
@@ -1024,7 +997,11 @@ class DownloadService:
             media_item_guid,
         )
         record_download_retry_event("next_release_retry_prepared")
-        return {"media_item_guid": media_item_guid, "user_guid": user_guid}
+        return {
+            "media_item_guid": media_item_guid,
+            "user_guid": user_guid,
+            "priority": download.priority if download else NORMAL,
+        }
 
     async def handle_completed_download(
         self,
@@ -1091,32 +1068,11 @@ class DownloadService:
             and result.get("media_item_guid")
             and kind in (MediaType.EPISODES, MediaType.SHOWS, MediaType.MOVIES)
         ):
-            priority = await self._completed_priority(
-                downloader, external_id, result["media_item_guid"]
-            )
+            priority = download.priority
             result["prepare_playback"] = priority == PLAY_NOW or (
                 priority == PREFETCH and kind != MediaType.MOVIES
             )
         return result
-
-    async def _completed_priority(
-        self, downloader: Downloader, external_id: str, media_id: str
-    ) -> int | None:
-        # The downloader persists the priority, including promotions. The
-        # dispatch hint in Redis can expire long before a transfer completes.
-        try:
-            job_id = str(uuid.UUID(external_id))
-            client = self.get_downloader_client(downloader)
-            try:
-                async with asyncio.timeout(2):
-                    job = await client.get_job(job_id)
-                if job.get("id") == job_id and isinstance(job.get("priority"), int):
-                    return job["priority"]
-            finally:
-                await client.close()
-        except Exception:
-            logger.debug("Could not read completed video priority", exc_info=True)
-        return await requested_priority(media_id)
 
     async def _import_from_storage(
         self, download: Download, path: str, expected_files: list[str] | None

@@ -16,34 +16,25 @@ from streamarr.modules.playback.services import video_preparation
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("priority", "hint", "preload_episode", "preload_movie"),
-    [
-        (PREFETCH, None, True, False),
-        (PLAY_NOW, PREFETCH, True, True),
-        (None, PLAY_NOW, True, True),
-        (5, PREFETCH, False, False),
-        (None, PREFETCH, True, False),
-        (None, None, False, False),
-    ],
+    ("priority", "preload_episode", "preload_movie"),
+    [(PREFETCH, True, False), (PLAY_NOW, True, True), (5, False, False)],
 )
 @pytest.mark.parametrize("kind", [MediaType.EPISODES, MediaType.MOVIES])
 async def test_import_uses_the_completed_jobs_priority(
-    monkeypatch, priority, hint, preload_episode, preload_movie, kind
+    monkeypatch, priority, preload_episode, preload_movie, kind
 ):
     db = AsyncMock()
     service = downloads.DownloadService(db)
     external_id = str(uuid4())
     job = SimpleNamespace(
-        status=DownloadStatus.COMPLETED, external_id=external_id, downloader_id=uuid4()
+        status=DownloadStatus.COMPLETED,
+        external_id=external_id,
+        downloader_id=uuid4(),
+        priority=priority,
     )
-    client = AsyncMock()
-    if priority is None:
-        client.get_job.side_effect = TimeoutError()
-    else:
-        client.get_job.return_value = {"id": external_id, "priority": priority}
     monkeypatch.setattr(service, "get_by_external_id", AsyncMock(return_value=job))
-    monkeypatch.setattr(service, "get_downloader_client", Mock(return_value=client))
-    monkeypatch.setattr(downloads, "requested_priority", AsyncMock(return_value=hint))
+    client = Mock()
+    monkeypatch.setattr(service, "get_downloader_client", client)
     result = {
         "success": True,
         "files_imported": 1,
@@ -55,10 +46,7 @@ async def test_import_uses_the_completed_jobs_priority(
     assert imported["success"]
     expected = preload_movie if kind == MediaType.MOVIES else preload_episode
     assert imported["prepare_playback"] is expected
-    client.get_job.assert_awaited_once_with(external_id)
-    client.close.assert_awaited_once()
-    if priority is not None:
-        downloads.requested_priority.assert_not_awaited()
+    client.assert_not_called()
 
 
 @pytest.mark.asyncio

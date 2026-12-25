@@ -19,19 +19,19 @@ from typing import Any, Literal
 from uuid import UUID
 
 from cachetools import TTLCache
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
-from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.schemas.downloader import DownloaderStatus
+from streamarr.modules.downloads.services.dispatch import promote_existing
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     download_status_value,
-    note_playback_request,
 )
 from streamarr.modules.downloads.services.downloader import (
     WEBHOOK_DOWNLOADERS,
@@ -46,52 +46,52 @@ _QUEUE_STATUSES = ("queued", "downloading", "paused")
 _QUEUE_ALIASES = {"pending": "queued", "in_progress": "downloading"}
 _ACTIVE_STATUSES = (*_QUEUE_STATUSES, *_QUEUE_ALIASES)
 _queue_paused: TTLCache[UUID, bool] = TTLCache(maxsize=128, ttl=3)
-_promoted: TTLCache[tuple[UUID, str], int] = TTLCache(maxsize=2048, ttl=900)
 
 
 def needs_promotion(download: Download, priority: int) -> bool:
-    """Skip paused, importing, terminal and already promoted jobs before charging quota."""
-    if download_phase(download.status) not in {
-        "queued",
-        "pending",
-        "downloading",
-        "in_progress",
-    }:
-        return False
-    downloader = getattr(download, "downloader", None)
-    if (
-        not isinstance(downloader, Downloader)
-        or (downloader.type or "").lower() not in WEBHOOK_DOWNLOADERS.values()
-    ):
-        return False
-    job = download.external_id
-    return not job or _promoted.get((downloader.guid, job), 0) < priority
+    """Manual pauses and higher priorities take precedence over a new request."""
+    return (
+        download_phase(download.status) in DownloadStatus.PROMOTABLE
+        and isinstance(getattr(download, "downloader", None), Downloader)
+        and download.downloader.type.lower() in WEBHOOK_DOWNLOADERS.values()
+        and download.priority < priority
+    )
 
 
 async def prioritize_playback(
-    media_id: UUID, download: Download | None = None, *, priority: int = PLAY_NOW
+    db: AsyncSession, download: Download, *, priority: int = PLAY_NOW
 ) -> None:
-    """Raise an existing job in place, or mark the item before async dispatch."""
-    if download is not None and not needs_promotion(download, priority):
+    """Raise the stored priority first, including during an interrupted dispatch."""
+    if not needs_promotion(download, priority):
         return
-    await note_playback_request(media_id, priority=priority)
-    if download is None or not download.external_id:
+    result = await db.execute(
+        update(Download)
+        .where(
+            Download.guid == download.guid,
+            Download.priority < priority,
+            func.lower(Download.status).in_(DownloadStatus.PROMOTABLE),
+        )
+        .values(priority=priority)
+        .returning(Download.downloader_id, Download.external_id)
+        .execution_options(synchronize_session="fetch")
+    )
+    changed = result.first()
+    await db.commit()
+    if (
+        not changed
+        or not changed.external_id
+        or changed.downloader_id != download.downloader.guid
+    ):
         return
-    downloader = download.downloader
-    job = download.external_id
-    client = None
     try:
-        client = DownloaderService.get_client(downloader)
-        async with asyncio.timeout(1):
-            if await client.promote_job(job, priority=priority):
-                key = (downloader.guid, job)
-                _promoted[key] = max(priority, _promoted.get(key, 0))
-    except Exception:
-        # Older/offline downloaders still own the transfer. Never re-submit it.
-        logger.debug("Could not promote job on downloader %s", downloader.guid)
+        client = DownloaderService.get_client(download.downloader)
+    except (ValueError, RuntimeError):
+        logger.debug("Promotion pending until downloader configuration is available")
+        return
+    try:
+        await promote_existing(client, changed.external_id, priority)
     finally:
-        if client is not None:
-            await _close(client)
+        await _close(client)
 
 
 async def playback_download_phase(download: Download) -> str | None:
@@ -136,88 +136,108 @@ class DownloadControlService:
             except Exception as exc:  # noqa: BLE001 - one broken client must not hide the rest
                 logger.warning(
                     "Queue control: cannot build client for %s: %s",
-                    downloader.label,
-                    exc,
+                    downloader.guid,
+                    type(exc).__name__,
                 )
         return clients
 
-    async def _status_counts(self) -> dict[str, int]:
+    async def _status_counts(
+        self, unavailable: set[UUID] | None = None
+    ) -> dict[str, int]:
         status = func.lower(Download.status)
-        rows = await self.db.execute(
-            select(status, func.count())
-            .where(SUPPORTED_DOWNLOAD, status.in_(_ACTIVE_STATUSES))
-            .group_by(status)
+        query = select(status, func.count()).where(
+            SUPPORTED_DOWNLOAD, status.in_(_ACTIVE_STATUSES)
         )
+        if unavailable:
+            query = query.where(Download.downloader_id.in_(unavailable))
+        rows = await self.db.execute(query.group_by(status))
         counts = dict.fromkeys(_QUEUE_STATUSES, 0)
         for state, count in rows.tuples():
             counts[_QUEUE_ALIASES.get(state, state)] += count
         return counts
+
+    @staticmethod
+    async def _snapshot(
+        downloader: Downloader, client: DownloaderClient
+    ) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+        # Only the independent HTTP requests run in parallel. Never share
+        # the database session between tasks or include endpoint URLs in errors.
+        try:
+            control, jobs = await asyncio.gather(
+                asyncio.wait_for(client.get_control(), timeout=3),
+                asyncio.wait_for(client.get_downloads(), timeout=3),
+                return_exceptions=True,
+            )
+        finally:
+            await _close(client)
+        reachable = isinstance(control, dict)
+        paused = control.get("paused") if isinstance(control, dict) else None
+        if isinstance(paused, bool):
+            _queue_paused[downloader.guid] = paused
+        available = isinstance(jobs, list)
+        return {
+            "label": downloader.label,
+            "type": downloader.type,
+            "paused": paused,
+            "speed_limit_kbps": control.get("speed_limit_kbps")
+            if isinstance(control, dict)
+            else None,
+            "reachable": reachable,
+            "error": None if reachable and available else "Queue status unavailable",
+        }, jobs if isinstance(jobs, list) else None
 
     async def overview(self, limit: int | None = None) -> dict[str, Any]:
         """Queue state plus live job figures, ready for the UI."""
         downloaders: list[dict[str, Any]] = []
         active: list[dict[str, Any]] = []
         speed_total = 0
-
-        for downloader, client in await self._clients():
-            entry: dict[str, Any] = {
-                "label": downloader.label,
-                "type": downloader.type,
-                "paused": None,
-                "speed_limit_kbps": None,
-                "reachable": False,
-                "error": None,
-            }
-            try:
-                control = await client.get_control()
-                entry["reachable"] = True
-                if control:
-                    entry["paused"] = control.get("paused")
-                    if isinstance(entry["paused"], bool):
-                        _queue_paused[downloader.guid] = entry["paused"]
-                    entry["speed_limit_kbps"] = control.get("speed_limit_kbps")
-            except Exception as exc:  # noqa: BLE001 - report, don't fail the page
-                entry["error"] = str(exc)[:200]
-                logger.debug("Queue control: %s unreachable: %s", downloader.label, exc)
-
-            try:
-                for job in await client.get_downloads():
-                    state = download_status_value(job.get("status")) or ""
-                    status = _QUEUE_ALIASES.get(state, state)
-                    if status not in _QUEUE_STATUSES:
-                        continue
-                    if entry["paused"] and status == "downloading":
-                        status = "paused"
+        unavailable: set[UUID] = set()
+        clients = await self._clients()
+        snapshots = await asyncio.gather(
+            *(self._snapshot(downloader, client) for downloader, client in clients)
+        )
+        for (downloader, _), (entry, jobs) in zip(clients, snapshots, strict=True):
+            downloaders.append(entry)
+            if jobs is None:
+                unavailable.add(downloader.guid)
+                continue
+            for job in jobs:
+                state = download_status_value(job.get("status")) or ""
+                status = _QUEUE_ALIASES.get(state, state)
+                if status not in _QUEUE_STATUSES:
+                    continue
+                if entry["paused"] and status == "downloading":
+                    status = "paused"
+                try:
                     speed = (
                         int(job.get("speed_bps") or 0) if status == "downloading" else 0
                     )
-                    speed_total += speed
-                    active.append(
-                        {
-                            "id": str(
-                                job.get("external_id")
-                                or job.get("id")
-                                or job.get("guid")
-                                or ""
-                            ),
-                            "name": job.get("name") or job.get("title") or "",
-                            "status": status,
-                            "progress": float(job.get("progress") or 0),
-                            "speed_bps": speed,
-                            "downloaded_bytes": int(job.get("downloaded_bytes") or 0),
-                            "total_bytes": int(job.get("total_bytes") or 0),
-                            "downloader": downloader.label,
-                            "downloader_guid": downloader.guid,
-                        }
-                    )
-            except Exception as exc:  # noqa: BLE001
-                entry["error"] = str(exc)[:200]
-                logger.debug(
-                    "Queue control: list failed for %s: %s", downloader.label, exc
+                    progress = float(job.get("progress") or 0)
+                    downloaded = int(job.get("downloaded_bytes") or 0)
+                    total = int(job.get("total_bytes") or 0)
+                except (ValueError, TypeError, OverflowError):
+                    continue
+                if not 0 <= progress <= 100 or min(downloaded, total, speed) < 0:
+                    continue
+                speed_total += speed
+                active.append(
+                    {
+                        "id": str(
+                            job.get("external_id")
+                            or job.get("id")
+                            or job.get("guid")
+                            or ""
+                        ),
+                        "name": job.get("name") or job.get("title") or "",
+                        "status": status,
+                        "progress": progress,
+                        "speed_bps": speed,
+                        "downloaded_bytes": downloaded,
+                        "total_bytes": total,
+                        "downloader": downloader.label,
+                        "downloader_guid": downloader.guid,
+                    }
                 )
-
-            downloaders.append(entry)
-            await _close(client)
 
         controllable = [d for d in downloaders if d["paused"] is not None]
         active.sort(
@@ -231,13 +251,12 @@ class DownloadControlService:
         # A stopped client can report frozen transfers as "downloading".
         # Keep the badges and the visible rows on the same live snapshot.
         counts = (
-            {
-                status: sum(job["status"] == status for job in active)
-                for status in _QUEUE_STATUSES
-            }
-            if any(not entry["error"] for entry in downloaders)
-            else await self._status_counts()
+            await self._status_counts(unavailable)
+            if unavailable or not clients
+            else dict.fromkeys(_QUEUE_STATUSES, 0)
         )
+        for job in active:
+            counts[job["status"]] += 1
         preview = active[:limit]
         # The dashboard requests the full queue but only displays running jobs.
         ids = [
@@ -317,9 +336,12 @@ class DownloadControlService:
                 await self._change(downloader, client, action)
                 entry["ok"] = True
             except Exception as exc:  # noqa: BLE001
-                entry["error"] = str(exc)[:200]
+                entry["error"] = "Queue control unavailable"
                 logger.warning(
-                    "Queue %s failed for %s: %s", action, downloader.label, exc
+                    "Queue %s failed for %s: %s",
+                    action,
+                    downloader.guid,
+                    type(exc).__name__,
                 )
             results.append(entry)
         return {"action": action, "downloaders": results}

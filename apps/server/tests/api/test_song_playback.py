@@ -134,7 +134,10 @@ async def test_song_acquisition_pause_and_direct_audio(
     acquire = tasks.auto_download_media_item.kiq
     acquire.assert_awaited_once()
     await db.refresh(song, ["releases"])
-    assert await AutoDownloadService(db).auto_download(*acquire.await_args.args)
+    assert acquire.await_args.kwargs["priority"] == 10
+    assert await AutoDownloadService(db).auto_download(
+        *acquire.await_args.args, **acquire.await_args.kwargs
+    )
     job = await current_download(db, song_id)
     add_music_download.kiq.assert_awaited_once()
     assert add_music_download.kiq.await_args.args[0] == str(job.media_release_link_guid)
@@ -150,7 +153,8 @@ async def test_song_acquisition_pause_and_direct_audio(
         "https://newznab.example/pack.nzb", job_id=str(job.guid), priority=10
     )
     assert (await play())["download_phase"] == "paused"
-    queue.promote_job.assert_awaited_once_with(submitted.external_id, priority=10)
+    assert submitted.priority == 10
+    queue.promote_job.assert_not_awaited()
     queue.add_by_url.assert_awaited_once()
     assert not queue.calls
 
