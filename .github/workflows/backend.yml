@@ -195,7 +195,7 @@ jobs:
         run: uv run pytest -q --cov=streamarr --cov-precision=2 --cov-report=xml --cov-fail-under=80
       - name: Upload backend coverage to Codecov
         if: github.repository == 'luebke-dev/streamarr'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           files: apps/server/coverage.xml
