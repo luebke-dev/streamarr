@@ -3,6 +3,7 @@ import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import {
   getDownloaderStatus,
   setDownloaderPaused,
+  setDownloaderSpeedLimit,
   saveDownloaderWireGuard,
 } from 'src/features/admin/acquisition/acquisitionAdminService'
 
@@ -23,6 +24,7 @@ function createMonitor(target, visible) {
     refresh,
     apply,
     change,
+    setLimit,
     stop,
   })
   function stop() {
@@ -61,17 +63,26 @@ function createMonitor(target, visible) {
     }
   }
 
-  async function change(guid, paused) {
-    if (!guid || monitor.changing || monitor.saving || !monitor.snapshot) return
+  function change(guid, paused) {
+    return control(guid, 'paused', paused, setDownloaderPaused)
+  }
+  function setLimit(guid, kbps) {
+    return control(guid, 'speed_limit_kbps', kbps, setDownloaderSpeedLimit)
+  }
+
+  async function control(guid, field, value, send) {
+    if (!guid || monitor.changing || monitor.saving || !monitor.snapshot) return false
     stop()
     monitor.changing = true
     monitor.error = null
     try {
-      const response = await setDownloaderPaused(guid, paused)
-      if (response.paused !== paused) throw new Error('Queue state not confirmed')
-      monitor.snapshot.paused = paused
+      const response = await send(guid, value)
+      if (response[field] !== value) throw new Error('Queue state not confirmed')
+      monitor.snapshot[field] = value
+      return true
     } catch (error) {
       monitor.error = error.response?.status === 409 ? 'storage' : 'controlFailed'
+      return false
     } finally {
       monitor.changing = false
       await refresh()

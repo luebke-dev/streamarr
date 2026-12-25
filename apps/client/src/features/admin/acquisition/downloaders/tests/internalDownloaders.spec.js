@@ -12,6 +12,7 @@ const svc = vi.hoisted(() => ({
   saveUsenetProvider: vi.fn(),
   getDownloaderStatus: vi.fn(),
   setDownloaderPaused: vi.fn(),
+  setDownloaderSpeedLimit: vi.fn(),
   saveDownloaderWireGuard: vi.fn(),
   listDownloaders: vi.fn(),
   getDownloaderTypes: vi.fn(),
@@ -50,6 +51,7 @@ function snapshot(wireguard, paused = false) {
   return {
     paused,
     connections: 5,
+    speed_limit_kbps: 0,
     counts: {
       active: paused ? 0 : 3,
       paused: paused ? 4 : 1,
@@ -846,6 +848,59 @@ it('only changes one registered downloader and keeps the editor separate', async
   const panel = await open(page)
   expect(panel.find('.job-stats').exists()).toBe(false)
   expect(panel.find('.queue-action').exists()).toBe(false)
+  page.unmount()
+})
+
+it('edits just the selected service, keeps pause state and validates the torrent minimum', async () => {
+  const limits = { usenet: 512, torrent: 0 }
+  svc.getDownloaderStatus.mockImplementation(async (name) => ({
+    ...snapshot(direct, true),
+    speed_limit_kbps: limits[name],
+  }))
+  svc.setDownloaderSpeedLimit.mockImplementation(async (guid, kbps) => {
+    limits.torrent = kbps
+    return { speed_limit_kbps: kbps }
+  })
+  svc.listDownloaders.mockResolvedValue([client, { ...torrent, guid: 'second' }])
+  const page = await list(false)
+  const rates = page.findAll('button.rate')
+  expect(rates[0].text()).toContain('512 KiB/s')
+  expect(rates[1].text()).toContain('limit.unlimited')
+  await rates[1].trigger('click')
+  const input = page.get('input[type="number"]')
+  for (const invalid of ['', '2', '1.1', '976563', '-1']) {
+    await input.setValue(invalid)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(svc.setDownloaderSpeedLimit).not.toHaveBeenCalled()
+  }
+  await input.setValue('1024')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.setDownloaderSpeedLimit).toHaveBeenCalledExactlyOnceWith('second', 1024)
+  expect(rates[0].text()).toContain('512 KiB/s')
+  expect(rates[1].text()).toContain('1 MiB/s')
+  expect(page.findAll('.queue-action')[1].text()).toContain('activity.resume')
+  expect(svc.setDownloaderPaused).not.toHaveBeenCalled()
+  expect(svc.updateDownloader).not.toHaveBeenCalled()
+  await rates[1].trigger('click')
+  await page.get('.presets button').trigger('click')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.setDownloaderSpeedLimit).toHaveBeenLastCalledWith('second', 0)
+  page.unmount()
+})
+
+it('rejects a mismatched acknowledgement and keeps the editor open for retry', async () => {
+  svc.setDownloaderSpeedLimit.mockResolvedValue({ speed_limit_kbps: 0 })
+  const page = await list(false)
+  await page.get('button.rate').trigger('click')
+  await page.get('input[type="number"]').setValue('1')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.setDownloaderSpeedLimit).toHaveBeenCalledExactlyOnceWith('registered', 1)
+  expect(page.get('form').text()).toContain('activity.controlFailed')
+  expect(page.get('button.rate').text()).toContain('limit.unlimited')
   page.unmount()
 })
 

@@ -1,0 +1,87 @@
+import { computed, ref, shallowRef } from 'vue'
+import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
+import {
+  getDownloadOverview,
+  listDownloads,
+  pauseDownloadQueue,
+  resumeDownloadQueue,
+  setDownloadPaused,
+  deleteDownload,
+} from './acquisitionAdminService'
+import { downloadRows } from './downloadRows'
+
+export function useDownloadQueue() {
+  const overview = shallowRef(null)
+  const history = shallowRef([])
+  const loading = ref(true)
+  const stale = ref(false)
+  const error = ref('')
+  const busy = ref(null)
+  const rows = computed(() => downloadRows(history.value, overview.value?.jobs ?? []))
+  let revision = 0
+  let nextHistoryRead = 0
+
+  async function refresh(force = false) {
+    const current = ++revision
+    const readHistory = force || nextHistoryRead <= Date.now()
+    const [live, list] = await Promise.allSettled([
+      getDownloadOverview(),
+      readHistory ? listDownloads() : null,
+    ])
+    if (revision !== current) return
+    overview.value = live.status === 'fulfilled' ? live.value : null
+    if (list.status === 'fulfilled' && readHistory) {
+      history.value = list.value
+      nextHistoryRead = Date.now() + 30000
+    }
+    stale.value = !overview.value || list.status === 'rejected'
+    loading.value = false
+  }
+
+  usePageRefresh(() => refresh(), 5000, {
+    immediate: true,
+    onShow: () => refresh(true),
+    enabled: () => !busy.value,
+  })
+
+  async function change(key, run) {
+    if (busy.value) return
+    ++revision
+    busy.value = key
+    error.value = ''
+    try {
+      await run()
+    } catch (e) {
+      error.value =
+        key === 'delete'
+          ? 'adminDownloads.deleteError'
+          : e.response?.status === 409
+            ? 'adminDownloaders.activity.storage'
+            : 'adminDownloaders.activity.controlFailed'
+    } finally {
+      nextHistoryRead = 0
+      await refresh(true)
+      busy.value = null
+    }
+  }
+
+  function toggleQueue() {
+    if (overview.value?.paused == null) return
+    const send = overview.value.paused ? resumeDownloadQueue : pauseDownloadQueue
+    return change('queue', async () => {
+      const result = await send()
+      if (result.downloaders.some((entry) => !entry.ok))
+        error.value = 'adminDownloads.queue.partial'
+    })
+  }
+  function toggle(row) {
+    return change(row.guid, () => setDownloadPaused(row.guid, row.status !== 'paused'))
+  }
+  function remove(guids) {
+    return change('delete', async () => {
+      for (const guid of guids) await deleteDownload(guid)
+    })
+  }
+
+  return { overview, loading, stale, busy, error, rows, toggle, toggleQueue, remove }
+}

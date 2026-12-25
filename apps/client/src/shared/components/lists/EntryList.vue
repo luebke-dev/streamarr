@@ -34,7 +34,11 @@
       error
     }}</q-banner>
     <section :aria-label="title" :aria-busy="loading">
-      <div v-if="sortFields.length && (remote || rows.length > 3 || filter)" class="tools">
+      <slot name="header" />
+      <div
+        v-if="sortFields.length && (remote || alwaysShowTools || rows.length > 3 || filter)"
+        class="tools"
+      >
         <q-input
           v-model="filter"
           :debounce="remote ? 250 : 0"
@@ -113,6 +117,7 @@ const props = defineProps({
   adding: Boolean,
   pageSize: { type: Number, default: 0 },
   remote: Boolean,
+  alwaysShowTools: Boolean,
   title: { type: String, required: true },
   addLabel: String,
   disableAdd: Boolean,

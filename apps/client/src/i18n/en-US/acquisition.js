@@ -176,6 +176,9 @@ export default {
   },
   // Admin Downloads Page
   adminDownloads: {
+    sort: 'Sort downloads',
+    selected: 'Total downloads selected {count}',
+    unavailable: '{names} unavailable',
     remaining: 'about {time} left',
     failureDetails: 'Error details',
     retry: {
@@ -184,21 +187,18 @@ export default {
       unknown: 'No automatic retry confirmed in the last seven days.',
     },
     title: 'Downloads',
-    subtitle: 'Manage and monitor active downloads',
     filterByStatus: 'Filter by status',
 
     // Queue-wide control
     queue: {
+      partial: 'Some downloaders did not confirm the change.',
       pauseAll: 'Pause all',
       resumeAll: 'Resume all',
       paused: 'Queue paused',
       running: 'Queue running',
       active: 'active',
       queued: 'queued',
-      speedLimit: 'Limit (KB/s)',
-      speedLimitHint: '0 = unlimited',
       idle: 'No active downloads',
-      applyLimit: 'Apply limit',
     },
 
     // Page furniture
@@ -234,7 +234,7 @@ export default {
       books: 'Book',
     },
 
-    // Table columns
+    // Sort fields
     columns: {
       type: 'Type',
       title: 'Title',
@@ -248,8 +248,10 @@ export default {
       eta: 'Remaining',
     },
 
-    // Quick filters above the table
+    // Quick filters
     tabs: {
+      paused: 'Paused',
+      completed: 'Finished',
       all: 'All',
       active: 'Active',
       queued: 'Queued',
@@ -259,6 +261,11 @@ export default {
 
     // Status values
     statuses: {
+      in_progress: 'Downloading',
+      importing: 'Importing',
+      searching: 'Searching',
+      preparing: 'Preparing',
+      retrying_release: 'Retrying',
       pending: 'Pending',
       queued: 'Queued',
       downloading: 'Downloading',
@@ -288,6 +295,13 @@ export default {
   },
   // Admin Downloaders Page
   adminDownloaders: {
+    limit: {
+      title: 'Download speed limit',
+      input: 'Limit for this downloader',
+      range: 'Enter 0 or a whole number from {min} to 976562.',
+      hint: 'Shared by all downloads on this service. Set to 0 for no limit.',
+      unlimited: 'Unlimited',
+    },
     empty: 'No downloaders yet.',
     activity: {
       connections: 'Active connections',

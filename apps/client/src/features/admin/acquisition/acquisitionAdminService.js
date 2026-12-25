@@ -22,13 +22,6 @@ export async function resumeDownloadQueue() {
   return response.data
 }
 
-export async function setDownloadSpeedLimit(kbps) {
-  const response = await api.post('/api/downloads/control/speedlimit', {
-    kbps: kbps || null,
-  })
-  return response.data
-}
-
 export async function setDownloadPaused(guid, pause) {
   const response = await api.post(`/api/downloads/${guid}/${pause ? 'pause' : 'resume'}`)
   return response.data
@@ -40,6 +33,13 @@ export async function deleteDownload(guid) {
 }
 
 // --- Downloaders ---
+
+export async function setDownloaderSpeedLimit(guid, kbps) {
+  const response = await api.put('/api/downloaders/' + encodeURIComponent(guid) + '/speed-limit', {
+    kbps,
+  })
+  return response.data
+}
 
 export async function listDownloaders() {
   const response = await api.get('/api/downloaders')

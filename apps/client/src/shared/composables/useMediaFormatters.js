@@ -226,21 +226,23 @@ export function formatYear(dateString) {
 /**
  * Format relative time (e.g., "2 hours ago", "3 days ago").
  */
-export function formatRelativeTime(dateString) {
+export function formatRelativeTime(dateString, locale = 'en-US', style = 'long') {
   if (!dateString) return ''
-  const date = new Date(dateString)
-  const now = new Date()
-  const diffMs = now - date
-  if (diffMs < 0) return formatRelativeDate(dateString)
-  const diffMins = Math.round(diffMs / 60000)
-  const diffHours = Math.round(diffMs / 3600000)
-  const diffDays = Math.round(diffMs / 86400000)
-
-  if (diffMins < 1) return 'just now'
-  if (diffMins < 60) return `${diffMins} minute${diffMins !== 1 ? 's' : ''} ago`
-  if (diffHours < 24) return `${diffHours} hour${diffHours !== 1 ? 's' : ''} ago`
-  if (diffDays < 7) return `${diffDays} day${diffDays !== 1 ? 's' : ''} ago`
-  return formatAirDate(dateString)
+  const diff = Date.now() - new Date(dateString).getTime()
+  if (!Number.isFinite(diff)) return ''
+  if (diff < 0) return formatRelativeDate(dateString, locale)
+  const minutes = Math.round(diff / 60000)
+  const hours = Math.round(diff / 3600000)
+  const days = Math.round(diff / 86400000)
+  if (days >= 7) return formatAirDate(dateString, locale)
+  if (!minutes) {
+    if (/^en\b/i.test(locale)) return 'just now'
+    return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'second')
+  }
+  const fmt = new Intl.RelativeTimeFormat(locale, { style })
+  if (minutes < 60) return fmt.format(-minutes, 'minute')
+  if (hours < 24) return fmt.format(-hours, 'hour')
+  return fmt.format(-days, 'day')
 }
 
 /**
@@ -253,7 +255,7 @@ export function formatRelativeDate(dateString, locale = 'en') {
   const day = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
   const days = (day(target) - day(new Date())) / 86400000
   const fmt = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-  if (days < 0) return formatRelativeTime(dateString)
+  if (days < 0) return formatRelativeTime(dateString, locale)
   if (days <= 7) return fmt.format(days, 'day')
   if (days <= 28) return fmt.format(Math.ceil(days / 7), 'week')
   return new Intl.RelativeTimeFormat(locale).format(Math.ceil(days / 30), 'month')

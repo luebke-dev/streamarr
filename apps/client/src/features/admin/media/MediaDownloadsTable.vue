@@ -90,6 +90,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import { downloadDetail, downloadStatusColor as statusColor } from '../dashboard/downloadStatus'
 import { useI18n } from 'vue-i18n'
 
 defineProps({
@@ -150,32 +151,7 @@ const pagination = ref({
   rowsPerPage: 5,
 })
 
-const STATUS_COLORS = {
-  queued: 'grey',
-  pending: 'grey',
-  downloading: 'blue',
-  paused: 'orange',
-  completed: 'positive',
-  failed: 'negative',
-  imported: 'teal',
-}
-const statusColor = (status) => STATUS_COLORS[(status || '').toLowerCase()] || 'grey'
-
-const STATUS_DETAIL_KEYS = {
-  preparing: 'adminDownloads.statusDetails.preparing',
-  searching: 'adminDownloads.statusDetails.searching',
-  retrying_release: 'adminDownloads.statusDetails.retryingRelease',
-  importing: 'adminDownloads.statusDetails.importing',
-}
-
-const statusDetail = (download) => {
-  const explicitDetail = download?.status_detail || download?.error_reason
-  if (explicitDetail) return explicitDetail
-
-  const phase = (download?.status_phase || '').toLowerCase()
-  const key = STATUS_DETAIL_KEYS[phase]
-  return key ? t(key) : ''
-}
+const statusDetail = (row) => downloadDetail(row, t)
 
 // Locale-specific date formatter (de-DE, dash fallback) — matches the
 // formatDate variant the page used before extraction.

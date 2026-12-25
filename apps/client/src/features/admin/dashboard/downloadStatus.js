@@ -23,6 +23,7 @@ export const DOWNLOAD_STATUS_KEYS = [
 ]
 
 export const DOWNLOAD_STATUS_COLORS = {
+  pending: 'grey-7',
   queued: 'grey-7',
   downloading: 'info',
   in_progress: 'info',
@@ -35,6 +36,7 @@ export const DOWNLOAD_STATUS_COLORS = {
 }
 
 export const DOWNLOAD_STATUS_ICONS = {
+  pending: 'mdi-timer-sand',
   queued: 'mdi-clock-outline',
   downloading: 'mdi-download',
   in_progress: 'mdi-progress-download',
@@ -54,6 +56,23 @@ export const downloadStatusIcon = (status) =>
   DOWNLOAD_STATUS_ICONS[normalize(status)] || 'mdi-progress-question'
 
 export const isKnownStatus = (status) => DOWNLOAD_STATUS_KEYS.includes(normalize(status))
+
+const phases = {
+  preparing: 'preparing',
+  searching: 'searching',
+  retrying_release: 'retryingRelease',
+  importing: 'importing',
+}
+
+export function downloadDetail(row, t) {
+  const state = normalize(row.status)
+  if (state === 'failed' || state === 'cancelled')
+    return row.error_reason || row.status_detail || ''
+  // Some clients keep the last importing phase even after a successful import.
+  if (['completed', 'imported', 'inactive', 'paused'].includes(state)) return ''
+  const phase = phases[normalize(row.status_phase || state)]
+  return row.status_detail || (phase ? t('adminDownloads.statusDetails.' + phase) : '')
+}
 
 export function downloadEta(job) {
   const { total_bytes: total, speed_bps: speed, downloaded_bytes: done } = job

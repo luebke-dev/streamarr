@@ -94,17 +94,23 @@ Open **Administration → Downloaders**. Choose **Use service** for a detected i
 
 Each instance must use the same signing key as the server and make completed files available to the worker. If the bundled service is configured, Streamarr uses it exclusively for that protocol, including retries. This keeps downloads on the configured VPN path.
 
+### Set a speed limit per downloader
+
+Select the speedometer on a registered downloader card. Choose a preset or enter a whole number in **KiB/s**, then select **Save**. The limit covers all downloads on that service and survives restarts. A change leaves the other downloaders and the pause state alone.
+
+Select **Unlimited** or enter `0` to remove the limit. Usenet accepts limits starting at 1 KiB/s. Torrent needs at least 16 KiB/s for a full block. For example, limit background torrents to 1 MiB/s and leave Usenet unrestricted.
+
 ## Monitoring the download queue
 
 When someone presses **Play** for a missing title, the built-in downloader gives that request priority. It can promote a queued or running job in place. Background transfers on that downloader yield at the next checkpoint and resume automatically once playback downloads finish. Explicit pauses and speed limits stay in effect. Browsing a library or checking availability leaves priorities unchanged.
 
 If a Usenet provider temporarily stops responding, the downloader keeps the same jobs and their saved progress. It retries when the provider is available again. Check the provider settings if the queue stays idle.
 
-**Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** shows the queue and refreshes it regularly. Check the title, progress, speed and error before retrying.
+**Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** refreshes automatically. The cards show active transfers first, ordered by progress. Filter by state or search by title, release, downloader or user. The link under the total rate opens **Downloaders**.
 
 - **Pause all** and **Resume all** affect the configured queue across clients.
-- **Limit (KB/s)** sets a rate limit on clients that support it. Use `0` to remove the cap.
-- For a single job, use the available actions on its row. Check what will happen to the files before removing a transfer.
+- Use the pause or resume action on a card to control a single transfer.
+- The **Failed** filter includes cancelled jobs. Review the error details before removing entries. The confirmation shows how many jobs will be removed. Clearing the history leaves imported files in the library.
 
 ## Recovering an interrupted import
 

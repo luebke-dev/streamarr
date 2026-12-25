@@ -6,6 +6,12 @@
         {{ label(torrent ? 'peers' : 'connections') }}
         <strong>{{ count(snapshot.connections) }}</strong>
       </span>
+      <DownloaderLimit
+        v-if="entry && snapshot.speed_limit_kbps != null"
+        :monitor="monitor"
+        :entry="entry"
+        :torrent="torrent"
+      />
       <q-btn
         v-if="entry"
         class="queue-action"
@@ -37,6 +43,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import EntryMetrics from 'src/shared/components/lists/EntryMetrics.vue'
 import DownloaderTunnelStats from './DownloaderTunnelStats.vue'
+import DownloaderLimit from './DownloaderLimit.vue'
 
 const props = defineProps({
   monitor: { type: Object, required: true },
@@ -84,6 +91,7 @@ const metrics = computed(() =>
   margin-bottom: 12px;
 }
 .connections {
+  margin-right: auto;
   color: #b3bbc6;
   font-size: 13px;
   strong {
@@ -97,6 +105,11 @@ const metrics = computed(() =>
 }
 .queue-error {
   margin: 0 0 12px;
+}
+@container services (max-width: 480px) {
+  .connections {
+    flex-basis: 100%;
+  }
 }
 @container services (min-width: 700px) {
   .downloader-activity,

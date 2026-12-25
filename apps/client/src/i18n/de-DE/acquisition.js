@@ -177,6 +177,9 @@ export default {
   },
   // Admin Downloads Page
   adminDownloads: {
+    sort: 'Downloads sortieren',
+    selected: '{count} Downloads ausgewählt',
+    unavailable: '{names} nicht erreichbar',
     remaining: 'noch ca. {time}',
     failureDetails: 'Fehlerdetails',
     retry: {
@@ -185,21 +188,18 @@ export default {
       unknown: 'Kein automatischer Folgeversuch in den letzten sieben Tagen bestätigt.',
     },
     title: 'Downloads',
-    subtitle: 'Aktive Downloads verwalten und überwachen',
     filterByStatus: 'Nach Status filtern',
 
     // Queue-wide control
     queue: {
+      partial: 'Nicht alle Downloader haben die Änderung bestätigt.',
       pauseAll: 'Alle pausieren',
       resumeAll: 'Alle fortsetzen',
       paused: 'Warteschlange pausiert',
       running: 'Warteschlange läuft',
       active: 'aktiv',
       queued: 'in Warteschlange',
-      speedLimit: 'Limit (KB/s)',
-      speedLimitHint: '0 = unbegrenzt',
       idle: 'Keine aktiven Downloads',
-      applyLimit: 'Limit übernehmen',
     },
 
     // Page furniture
@@ -235,7 +235,7 @@ export default {
       books: 'Buch',
     },
 
-    // Table columns
+    // Sort fields
     columns: {
       type: 'Typ',
       title: 'Titel',
@@ -249,17 +249,24 @@ export default {
       eta: 'Restzeit',
     },
 
-    // Quick filters above the table
+    // Quick filters
     tabs: {
+      paused: 'Pausiert',
+      completed: 'Fertig',
       all: 'Alle',
       active: 'Aktiv',
       queued: 'Wartend',
-      failed: 'Fehlgeschlagen',
+      failed: 'Fehler',
       imported: 'Importiert',
     },
 
     // Status values
     statuses: {
+      in_progress: 'Wird heruntergeladen',
+      importing: 'Import',
+      searching: 'Suche',
+      preparing: 'Vorbereitung',
+      retrying_release: 'Neuer Versuch',
       pending: 'Ausstehend',
       queued: 'In Warteschlange',
       downloading: 'Wird heruntergeladen',
@@ -289,6 +296,13 @@ export default {
   },
   // Admin Downloaders Page
   adminDownloaders: {
+    limit: {
+      title: 'Downloadgeschwindigkeit',
+      input: 'Limit für diesen Downloader',
+      range: 'Gib 0 oder eine ganze Zahl von {min} bis 976562 ein.',
+      hint: 'Gilt für alle gleichzeitigen Downloads dieses Dienstes. 0 hebt das Limit auf.',
+      unlimited: 'Unbegrenzt',
+    },
     empty: 'Noch keine Downloader vorhanden.',
     activity: {
       connections: 'Aktive Verbindungen',
