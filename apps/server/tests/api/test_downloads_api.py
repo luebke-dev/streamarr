@@ -272,6 +272,7 @@ class TestListDownloads:
         mock_dl.progress = 100.0
         mock_dl.speed_bps = 0
         mock_dl.error_reason = None
+        mock_dl.downloader_id = uuid.uuid4()
         mock_dl.downloader = None
         mock_dl.user_guid = None
         mock_dl.started_by = None
@@ -300,6 +301,7 @@ class TestListDownloads:
         assert len(data) == 1
         assert data[0]["title"] == "Fallback.Title"
         assert data[0]["display_title"] == "Fallback.Title"
+        assert data[0]["downloader_guid"] == str(mock_dl.downloader_id)
 
 
 # ---------------------------------------------------------------------------
