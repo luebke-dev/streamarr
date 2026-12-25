@@ -92,7 +92,16 @@ async def test_episode_search(db_session, test_user):
 
 @pytest.mark.parametrize(
     "reason",
-    ["disabled", "request", "local", "Downloading", "Paused", "Completed", "limit"],
+    [
+        "disabled",
+        "request",
+        "local",
+        "queued",
+        "Downloading",
+        "Paused",
+        "Completed",
+        "limit",
+    ],
 )
 async def test_prefetch_skips_ineligible_or_already_claimed_episode(
     db_session, test_user, tmp_path, reason
@@ -114,14 +123,15 @@ async def test_prefetch_skips_ineligible_or_already_claimed_episode(
         parent_guid=season.guid,
         sequence_number=1,
     )
-    if reason in {"Downloading", "Paused", "Completed"}:
+    if reason in {"queued", "Downloading", "Paused", "Completed"}:
         downloader = await _create_downloader(db_session)
-        await _create_download(
+        job = await _create_download(
             db_session,
             downloader.guid,
             status=reason,
             media_release_link_guid=link.guid,
         )
+        job.external_id = str(job.guid)
     elif reason == "local":
         path = tmp_path / "next.mp4"
         path.write_bytes(b"already available")
@@ -135,9 +145,22 @@ async def test_prefetch_skips_ineligible_or_already_claimed_episode(
             "plugin.shows.enable_on_demand_downloads": reason != "request",
         }
     )
-    with patch.object(auto_download_media_item, "kiq", new_callable=AsyncMock) as send:
+    client = AsyncMock()
+    client.promote_job.return_value = True
+    with (
+        patch.object(auto_download_media_item, "kiq", new_callable=AsyncMock) as send,
+        patch(
+            "streamarr.modules.downloads.services.downloader.DownloaderService.get_client",
+            return_value=client,
+        ),
+    ):
         await prefetch_next_episode(db_session, current.guid, user_guid=test_user.guid)
         send.assert_not_awaited()
+    if reason in {"queued", "Downloading"}:
+        client.promote_job.assert_awaited_once_with(job.external_id, priority=9)
+    else:
+        client.promote_job.assert_not_called()
+    client.resume_job.assert_not_called()
 
 
 async def test_failed_search(db_session, test_user):
@@ -158,6 +181,9 @@ async def test_failed_search(db_session, test_user):
 async def test_prefetch_across_seasons_respects_the_current_user(
     db_session, test_superuser, legacy
 ):
+    from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.downloads.services.download_status import playback_requested
+
     show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
     episodes = []
     for number in [1, 2]:
@@ -195,3 +221,13 @@ async def test_prefetch_across_seasons_respects_the_current_user(
         send.assert_awaited_once_with(
             str(episodes[1].guid), None, str(test_superuser.guid)
         )
+    # Dispatch runs in another worker, after release selection. A prefetch
+    # must not make an availability check claim the user pressed Play.
+    following = episodes[1].guid
+    assert not await playback_requested(following)
+    client = AsyncMock()
+    client.add_by_url.return_value = {"job_id": "queued"}
+    await DownloadService._submit(client, "test", following, following)
+    client.add_by_url.assert_awaited_once_with(
+        "test", job_id=str(following), priority=9
+    )

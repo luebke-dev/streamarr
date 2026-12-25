@@ -62,7 +62,7 @@ Choose one torrent source.
 The following fields are optional.
 
 - `name` — Display name (auto-detected from magnet/torrent if omitted)
-- `priority` — 1-10, default 5 (higher = processed first)
+- `priority` ranges from 1 to 10. Normal jobs use 1–8 and default to 5. Next-episode prefetch uses 9 and immediate playback uses 10. Each of the two higher tiers temporarily preempts lower tiers.
 - `category` — Category tag (e.g. `movies`, `tv`)
 - `destination` — Output directory under the download mount
 
@@ -83,7 +83,7 @@ Example fields from a `201 Created` response
 
 - `GET /api/jobs` lists jobs.
 - `GET /api/jobs/{id}` returns the current status.
-- `POST /api/jobs/{id}/promote` raises the priority for playback.
+- `POST /api/jobs/{id}/promote` raises a queued or running job to immediate playback. Add `?priority=prefetch` for the next episode. Promotion never lowers priority or resumes a paused job.
 - `DELETE /api/jobs/{id}` cancels the job.
 
 ### Health check

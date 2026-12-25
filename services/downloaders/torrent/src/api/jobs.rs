@@ -2,11 +2,11 @@ use crate::api::AppState;
 use crate::error::AppError;
 use crate::models::job::{CreateJobRequest, Job, JobResponse, JobStatus, QueueEntry};
 use crate::torrent::parser;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
-use streamarr_downloader_common::queue::PLAY_NOW;
+use streamarr_downloader_common::queue::Promotion;
 use uuid::Uuid;
 
 pub async fn create_job(
@@ -102,15 +102,16 @@ pub async fn get_job(
 pub async fn promote_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(request): Query<Promotion>,
 ) -> Result<Json<JobResponse>, AppError> {
+    let priority = request.priority as u8;
     let mut job = state
         .db
         .get_job(id)?
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    if job.priority < PLAY_NOW && matches!(job.status, JobStatus::Queued | JobStatus::Downloading) {
-        state.db.promote(id)?;
-        job.priority = PLAY_NOW;
-        state.queue.promote(id);
+    if job.priority < priority && matches!(job.status, JobStatus::Queued | JobStatus::Downloading) {
+        job.priority = state.db.promote(id, priority)?;
+        state.queue.promote(id, job.priority);
     }
     Ok(Json(response(&state, &job)))
 }

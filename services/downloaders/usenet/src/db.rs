@@ -127,9 +127,9 @@ impl Database {
         )
     }
 
-    pub fn promote(&self, id: &Uuid) -> rusqlite::Result<()> {
+    pub fn promote(&self, id: Uuid, priority: u8) -> rusqlite::Result<u8> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        streamarr_downloader_common::database::promote(&conn, *id)
+        streamarr_downloader_common::database::promote(&conn, id, priority)
     }
 
     pub fn update_job_status(

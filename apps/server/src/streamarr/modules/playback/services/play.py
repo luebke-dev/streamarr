@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.services.download_control import (
+    needs_promotion,
     playback_download_phase,
     prioritize_playback,
 )
@@ -363,7 +364,7 @@ async def prefetch_next_episode(
     from streamarr.infrastructure.http.rate_limiter import check_and_record
     from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.tasks import auto_download_media_item
-    from streamarr.modules.downloads.queries import has_active_download
+    from streamarr.modules.downloads.clients.base import PREFETCH
     from streamarr.modules.media.services.media_access import can_read_media
     from streamarr.modules.users.models.user import User
     from streamarr.modules.users.services.permission import PermissionService
@@ -386,17 +387,19 @@ async def prefetch_next_episode(
             logger.info("Next episode already has a file, skipping prefetch")
             return
 
-        # A completed download still owns the episode until the importer finishes.
-        if await has_active_download(db, next_episode.guid, include_importing=True):
-            logger.info("Next episode already downloading or awaiting import")
+        existing = await current_download(db, next_episode.guid)
+        if existing and not needs_promotion(existing, PREFETCH):
             return
-
         if permissions and not await check_and_record(
             permissions.user_id,
             "prefetch",
             permissions.prefetch_limit,
             permissions.prefetch_period_minutes,
         ):
+            return
+
+        await prioritize_playback(next_episode.guid, existing, priority=PREFETCH)
+        if existing:
             return
 
         # AutoDownloadService searches on cache miss before choosing a release.

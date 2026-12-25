@@ -22,6 +22,7 @@ from cachetools import TTLCache
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
@@ -45,39 +46,46 @@ _QUEUE_STATUSES = ("queued", "downloading", "paused")
 _QUEUE_ALIASES = {"pending": "queued", "in_progress": "downloading"}
 _ACTIVE_STATUSES = (*_QUEUE_STATUSES, *_QUEUE_ALIASES)
 _queue_paused: TTLCache[UUID, bool] = TTLCache(maxsize=128, ttl=3)
-_promoted: TTLCache[tuple[UUID, str], bool] = TTLCache(maxsize=2048, ttl=900)
+_promoted: TTLCache[tuple[UUID, str], int] = TTLCache(maxsize=2048, ttl=900)
 
 
-async def prioritize_playback(media_id: UUID, download: Download | None = None) -> None:
-    """Only Play may preempt background jobs. Availability checks never do."""
-    if download is None:
-        await note_playback_request(media_id)
-        return
+def needs_promotion(download: Download, priority: int) -> bool:
+    """Skip paused, importing, terminal and already promoted jobs before charging quota."""
     if download_phase(download.status) not in {
         "queued",
         "pending",
         "downloading",
         "in_progress",
     }:
-        return
+        return False
     downloader = getattr(download, "downloader", None)
     if (
         not isinstance(downloader, Downloader)
         or (downloader.type or "").lower() not in WEBHOOK_DOWNLOADERS.values()
     ):
-        return
+        return False
     job = download.external_id
-    if job and (downloader.guid, job) in _promoted:
+    return not job or _promoted.get((downloader.guid, job), 0) < priority
+
+
+async def prioritize_playback(
+    media_id: UUID, download: Download | None = None, *, priority: int = PLAY_NOW
+) -> None:
+    """Raise an existing job in place, or mark the item before async dispatch."""
+    if download is not None and not needs_promotion(download, priority):
         return
-    await note_playback_request(media_id)
-    if not job:
+    await note_playback_request(media_id, priority=priority)
+    if download is None or not download.external_id:
         return
+    downloader = download.downloader
+    job = download.external_id
     client = None
     try:
         client = DownloaderService.get_client(downloader)
         async with asyncio.timeout(1):
-            if await client.promote_job(job):
-                _promoted[downloader.guid, job] = True
+            if await client.promote_job(job, priority=priority):
+                key = (downloader.guid, job)
+                _promoted[key] = max(priority, _promoted.get(key, 0))
     except Exception:
         # Older/offline downloaders still own the transfer. Never re-submit it.
         logger.debug("Could not promote job on downloader %s", downloader.guid)

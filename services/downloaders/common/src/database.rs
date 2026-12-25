@@ -63,15 +63,13 @@ pub fn lock(conn: &Mutex<Connection>) -> Result<MutexGuard<'_, Connection>> {
 }
 
 /// Both downloaders persist the scheduling decision before waking the queue.
-pub fn promote(conn: &Connection, id: uuid::Uuid) -> Result<()> {
-    let updated = conn.execute(
-        "UPDATE jobs SET priority=?1 WHERE id=?2 AND status IN ('queued','downloading')",
-        rusqlite::params![crate::queue::PLAY_NOW, id.to_string()],
-    )?;
-    if updated == 0 {
-        return Err(rusqlite::Error::QueryReturnedNoRows);
-    }
-    Ok(())
+pub fn promote(conn: &Connection, id: uuid::Uuid, priority: u8) -> Result<u8> {
+    conn.query_row(
+        "UPDATE jobs SET priority=MAX(priority, ?1)
+         WHERE id=?2 AND status IN ('queued','downloading') RETURNING priority",
+        rusqlite::params![priority, id.to_string()],
+        |row| row.get(0),
+    )
 }
 
 /// Recover queue metadata before starting the API. Job payloads stay on disk
@@ -155,10 +153,17 @@ mod tests {
                 [id.to_string(), status.to_string()],
             )
             .unwrap();
-            assert_eq!(
-                promote(&db, id).is_ok(),
-                matches!(status, "queued" | "downloading")
-            );
+            let result = promote(&db, id, crate::queue::PREFETCH);
+            if matches!(status, "queued" | "downloading") {
+                assert_eq!(result.unwrap(), crate::queue::PREFETCH);
+                if status == "downloading" {
+                    let now = crate::queue::PLAY_NOW;
+                    assert_eq!(promote(&db, id, now).unwrap(), now);
+                    assert_eq!(promote(&db, id, crate::queue::PREFETCH).unwrap(), now);
+                }
+            } else {
+                assert!(result.is_err());
+            }
         }
         let jobs = restore(
             &db,
@@ -166,9 +171,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(jobs.len(), 2);
-        assert!(jobs
-            .iter()
-            .all(|job| job.priority == crate::queue::PLAY_NOW));
+        let mut priorities = jobs.iter().map(|job| job.priority).collect::<Vec<_>>();
+        priorities.sort_unstable();
+        assert_eq!(priorities, [crate::queue::PREFETCH, crate::queue::PLAY_NOW]);
     }
 
     #[test]

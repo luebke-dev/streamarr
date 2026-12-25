@@ -300,6 +300,35 @@ class Restart(unittest.TestCase):
                 self.assertEqual(server.requests[0], 101 + count)
                 self.assertEqual((root / "first/test.bin").stat().st_size, 80 * 4096)
 
+    def test_play_then_prefetch_then_background_on_one_slot(self):
+        with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="1") as ctx:
+            _, _, server, api, wait, running = ctx
+            with running():
+                def add(start, priority=5):
+                    return api("jobs", self.job(str(start), start, 80, priority))["id"]
+
+                def status(job):
+                    return api(f"jobs/{job}")["status"]
+
+                regular = add(101)
+                wait(lambda: api(f"jobs/{regular}")["downloaded_bytes"] > 0)
+                following = add(201)
+                promote = f"jobs/{following}/promote?priority=prefetch"
+                self.assertEqual(api(promote, {})["priority"], 9)
+                wait(lambda: api(f"jobs/{following}")["downloaded_bytes"] > 0)
+                self.assertEqual(status(regular), "queued")
+                now = add(301, 10)
+                wait(lambda: api(f"jobs/{now}")["downloaded_bytes"] > 0)
+                self.assertEqual(status(following), "queued")
+                self.assertEqual(status(regular), "queued")
+                self.assertEqual(api(f"jobs/{now}/promote?priority=prefetch", {})["priority"], 10)
+                api("control/speedlimit", {"kbps": 0})
+                wait(lambda: status(regular) == "completed")
+                self.assertEqual(status(now), "completed")
+                self.assertEqual(status(following), "completed")
+                self.assertLess(server.requests.index(380), server.requests.index(280))
+                self.assertLess(server.requests.index(280), server.requests.index(180))
+
     def test_playback_preempts_full_slots_and_preserves_manual_pause(self):
         with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="3") as ctx:
             root, _, server, api, wait, running = ctx

@@ -34,8 +34,8 @@ from streamarr.modules.downloads.services.dispatch import (
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     note_retry,
-    playback_requested,
     poll_snapshot,
+    requested_priority,
 )
 from streamarr.modules.downloads.services.downloader import (
     WEBHOOK_DOWNLOADERS,
@@ -428,12 +428,24 @@ class DownloadService:
         client: DownloaderClient, link: str, media_id: uuid.UUID, job_id: uuid.UUID
     ) -> str:
         options: dict[str, int | str] = {"job_id": str(job_id)}
-        if await playback_requested(media_id):
-            options["priority"] = PLAY_NOW
+        priority = await requested_priority(media_id)
+        if priority is not None:
+            options["priority"] = priority
         response = await client.add_by_url(link, **options)
         external_id = response.get("job_id")
         if not external_id:
             raise ValueError("Missing job acknowledgement")
+        # A Play click can arrive while the downloader is still fetching the
+        # descriptor. The first promotion then has no job to address yet.
+        if priority != PLAY_NOW:
+            latest = await requested_priority(media_id)
+            if latest and latest > (priority or 0):
+                try:
+                    async with asyncio.timeout(1):
+                        await client.promote_job(external_id, priority=latest)
+                except Exception:
+                    # The accepted job must never be resubmitted on timeout.
+                    logger.debug("Promotion after download acknowledgement failed")
         return external_id
 
     async def _dispatch_pending(

@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -7,6 +8,25 @@ use uuid::Uuid;
 
 /// Reserved for downloads needed by a user who pressed Play.
 pub const PLAY_NOW: u8 = 10;
+/// The next episode yields to explicit Play requests but takes precedence
+/// over all ordinary downloads (priorities 1 through 8).
+pub const PREFETCH: u8 = 9;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Promotion {
+    #[serde(default)]
+    pub priority: PlaybackPriority,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum PlaybackPriority {
+    #[default]
+    PlayNow = PLAY_NOW,
+    Prefetch = PREFETCH,
+}
 
 #[derive(Default)]
 pub struct PriorityQueue {
@@ -58,17 +78,20 @@ impl PriorityQueue {
         self.changed.notify_one();
     }
 
-    pub fn promote(&self, job_id: Uuid) {
+    pub fn promote(&self, job_id: Uuid, priority: u8) {
         let mut state = self.state();
         if let Some(transfer) = state.running.get_mut(&job_id) {
-            transfer.entry.priority = PLAY_NOW;
+            // A late promotion must not promote seeding or downgrade a Play.
+            if transfer.entry.priority != 0 {
+                transfer.entry.priority = transfer.entry.priority.max(priority);
+            }
         }
         // A provider retry can already be queued while its old task exits.
         if state.pending.iter().any(|e| e.job_id == job_id) {
             let mut entries = std::mem::take(&mut state.pending).into_vec();
             for entry in &mut entries {
                 if entry.job_id == job_id {
-                    entry.priority = PLAY_NOW;
+                    entry.priority = entry.priority.max(priority);
                 }
             }
             state.pending = BinaryHeap::from(entries);
@@ -103,7 +126,29 @@ impl PriorityQueue {
     pub fn next(self: &Arc<Self>, limit: usize, ready: bool) -> Option<Slot> {
         let mut state = self.state();
         let limit = limit.max(1);
-        let pending = state.pending.peek().is_some_and(|e| e.priority >= PLAY_NOW);
+        // A preempted task keeps its resources until resumed. Bound the total
+        // by one set per tier, reserving room for Play even with one slot.
+        // Do not park seeders or other tasks if a full set of handles would
+        // prevent the pending job from ever starting.
+        let pending_priority = state.pending.peek().and_then(|next| {
+            let tiers = match next.priority {
+                PLAY_NOW.. => 3,
+                PREFETCH => 2,
+                _ => 1,
+            };
+            (state.running.len() < limit.saturating_mul(tiers)
+                && !state.running.contains_key(&next.job_id))
+            .then_some(next.priority)
+        });
+        let minimum = state
+            .running
+            .values()
+            .filter(|t| !t.manual_pause)
+            .map(|t| t.entry.priority)
+            .chain(pending_priority)
+            .filter(|&p| p >= PREFETCH)
+            .max()
+            .unwrap_or_default();
         let mut active: Vec<_> = state.running.values_mut().collect();
         active.sort_by_key(|t| {
             (
@@ -112,29 +157,14 @@ impl PriorityQueue {
                 t.entry.job_id,
             )
         });
-        let playback = pending
-            || active
-                .iter()
-                .any(|t| !t.manual_pause && t.entry.priority >= PLAY_NOW);
         let mut transferring = 0;
         for t in active {
-            t.preempted = (playback && t.entry.priority < PLAY_NOW) || transferring >= limit;
+            t.preempted = t.entry.priority < minimum || transferring >= limit;
             if !t.preempted && !t.manual_pause {
                 transferring += 1;
             }
         }
-        // Reserve one additional set of slots exclusively for playback.
-        // Individually paused workers must not grow without bound.
-        let budget = if playback {
-            limit.saturating_mul(2)
-        } else {
-            limit
-        };
-        if !ready || transferring >= limit || state.running.len() >= budget {
-            return None;
-        }
-        let next = state.pending.peek()?;
-        if (playback && next.priority < PLAY_NOW) || state.running.contains_key(&next.job_id) {
+        if !ready || transferring >= limit || pending_priority? < minimum {
             return None;
         }
         let entry = state.pending.pop()?;
@@ -219,6 +249,65 @@ mod tests {
     }
 
     #[test]
+    fn a_full_set_of_parked_handles_keeps_making_progress() {
+        let q = Arc::new(PriorityQueue::new());
+        let regular = enqueue(&q, 5, 1);
+        let slot = q.next(1, true).unwrap();
+        let seed = enqueue(&q, PREFETCH, 2);
+        let _seeder = q.next(1, true).unwrap();
+        q.seeding(seed);
+        let next = enqueue(&q, PREFETCH, 3);
+        assert!(q.next(1, true).is_none());
+        assert!(!q.is_preempted(regular));
+        let play = enqueue(&q, PLAY_NOW, 4);
+        let immediate = q.next(1, true).unwrap();
+        assert_eq!(immediate.job_id, play);
+        drop(immediate);
+        drop(slot);
+        assert_eq!(q.next(1, true).unwrap().job_id, next);
+    }
+
+    #[test]
+    fn playback_then_prefetch_then_background_even_with_only_one_slot() {
+        let q = Arc::new(PriorityQueue::new());
+        let regular = enqueue(&q, 5, 1);
+        let _regular = q.next(1, true).unwrap();
+        let next = enqueue(&q, PREFETCH, 2);
+        let prefetch = q.next(1, true).expect("prefetch must preempt background");
+        assert_eq!(prefetch.job_id, next);
+        assert!(q.is_preempted(regular));
+        let now = enqueue(&q, PLAY_NOW, 3);
+        let play = q.next(1, true).expect("play must preempt prefetch");
+        assert_eq!(play.job_id, now);
+        assert!(q.is_preempted(regular) && q.is_preempted(next));
+        drop(play);
+        assert!(q.next(1, true).is_none());
+        assert!(!q.is_preempted(next) && q.is_preempted(regular));
+        drop(prefetch);
+        assert!(q.next(1, true).is_none());
+        assert!(!q.is_preempted(regular));
+    }
+
+    #[test]
+    fn prefetch_parks_all_lower_priorities_and_honors_manual_pauses() {
+        let q = Arc::new(PriorityQueue::new());
+        let regular = enqueue(&q, 5, 1);
+        let _regular = q.next(2, true).unwrap();
+        let next = enqueue(&q, PREFETCH, 2);
+        let _prefetch = q.next(2, true).unwrap();
+        assert!(q.is_preempted(regular));
+        q.set_paused(next, true);
+        assert!(q.next(2, true).is_none());
+        assert!(!q.is_preempted(regular));
+        q.set_paused(next, false);
+        assert!(q.next(2, true).is_none());
+        assert!(q.is_preempted(regular));
+        q.seeding(next);
+        assert!(q.next(2, true).is_none());
+        assert!(!q.is_preempted(regular));
+    }
+
+    #[test]
     fn playback_preempts_every_background_transfer_until_last_request_finishes() {
         let q = Arc::new(PriorityQueue::new());
         let first = enqueue(&q, 5, 1);
@@ -226,8 +315,8 @@ mod tests {
         let third = enqueue(&q, 5, 3);
         let background = [q.next(2, true).unwrap(), q.next(2, true).unwrap()];
         let album = enqueue(&q, 5, 4);
-        q.promote(album);
-        q.promote(album);
+        q.promote(album, PLAY_NOW);
+        q.promote(album, PREFETCH);
         assert!(q.next(2, false).is_none());
         let a = q.next(2, true).unwrap();
         assert_eq!(a.job_id, album);
@@ -253,7 +342,7 @@ mod tests {
         let first = enqueue(&q, 5, 1);
         let second = enqueue(&q, 5, 2);
         let _background = [q.next(2, true).unwrap(), q.next(2, true).unwrap()];
-        q.promote(second);
+        q.promote(second, PLAY_NOW);
         assert!(q.next(2, true).is_none());
         assert!(q.is_preempted(first));
         assert!(!q.is_preempted(second));
@@ -282,7 +371,7 @@ mod tests {
             priority: 5,
             created_at: Utc::now(),
         });
-        q.promote(regular);
+        q.promote(regular, PLAY_NOW);
         assert!(q.next(1, true).is_none());
         drop(task);
         assert!(q.next(1, false).is_none());

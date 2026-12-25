@@ -8,7 +8,8 @@ from streamarr.infrastructure.http.http import make_async_client
 from streamarr.infrastructure.storage.download_paths import map_download_path
 from streamarr.modules.downloads.service_auth import DownloaderAuth
 
-# Reserved by the internal downloaders for user-initiated playback.
+# Reserved by the shared Rust scheduler above normal priorities (1–8).
+PREFETCH = 9
 PLAY_NOW = 10
 
 
@@ -132,10 +133,17 @@ class HttpDownloader(ABC):
             raise ValueError("Invalid job details")
         return job
 
-    async def promote_job(self, job_id: str) -> bool:
+    async def promote_job(self, job_id: str, *, priority: int = PLAY_NOW) -> bool:
         """Boost the existing transfer without resuming paused jobs."""
-        job = await self._request("POST", f"/api/jobs/{UUID(str(job_id))}/promote")
-        return isinstance(job, dict) and job.get("priority") == PLAY_NOW
+        level = {PREFETCH: "prefetch", PLAY_NOW: "play_now"}[priority]
+        job = await self._request(
+            "POST", f"/api/jobs/{UUID(str(job_id))}/promote", params={"priority": level}
+        )
+        return (
+            isinstance(job, dict)
+            and isinstance(job.get("priority"), int)
+            and job["priority"] >= priority
+        )
 
     async def get_downloads(self) -> list[dict[str, Any]]:
         jobs = await self._request("GET", "/api/jobs")
