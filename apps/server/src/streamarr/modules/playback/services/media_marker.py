@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import case, select
+from sqlalchemy import bindparam, case, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +30,7 @@ SOURCE_PRIORITY = case(
 )
 
 # Marker types that are unique per media item (only best source kept)
-UNIQUE_MARKER_TYPES = {MarkerType.INTRO, MarkerType.OUTRO, MarkerType.CREDITS}
+UNIQUE_MARKER_TYPES = (MarkerType.INTRO, MarkerType.OUTRO, MarkerType.CREDITS)
 
 
 def missing_episode_markers(markers: list[PlayerMarker]) -> set[MarkerType]:
@@ -105,7 +105,16 @@ class MediaMarkerService:
                 )
                 .on_conflict_do_update(
                     index_elements=["media_item_guid", "marker_type", "source"],
-                    index_where=MediaMarker.marker_type.in_(UNIQUE_MARKER_TYPES),
+                    # The partial index predicate must be visible to PostgreSQL
+                    # even when asyncpg switches to a generic prepared plan.
+                    index_where=MediaMarker.marker_type.in_(
+                        bindparam(
+                            "unique_types",
+                            UNIQUE_MARKER_TYPES,
+                            expanding=True,
+                            literal_execute=True,
+                        )
+                    ),
                     set_={
                         "start_seconds": data.start_seconds,
                         "end_seconds": data.end_seconds,
