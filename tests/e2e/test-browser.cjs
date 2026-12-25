@@ -188,6 +188,17 @@ async function checkController(page) {
   await home.waitFor()
   assert.equal(await home.getAttribute('aria-current'), 'page')
   assert.notEqual(await home.innerText(), await page.locator('.stream-toolbar .page-title').innerText())
+  const movies = page.locator('.library-nav a[href="/movies"]')
+  await movies.waitFor()
+  const libraryOrder = () => page.locator('.library-nav a').evaluateAll(links => links.map(link => link.pathname))
+  const before = await libraryOrder()
+  await movies.click()
+  await page.waitForURL(base + '/movies')
+  await page.locator('.library-nav a[href="/movies"][aria-current="page"]').waitFor()
+  assert.deepEqual(await libraryOrder(), before)
+  await home.click()
+  await page.waitForURL(base + '/')
+  assert.deepEqual(await libraryOrder(), before)
 }
 
 async function checkMobileHistory(page) {

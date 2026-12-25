@@ -21,7 +21,7 @@
           />
           <nav v-if="!isMobile" class="library-nav" :aria-label="t('drawer.libraries')">
             <router-link to="/">{{ t('home') }}</router-link>
-            <router-link v-for="entry in otherLibraries" :key="entry.link" :to="entry.link">
+            <router-link v-for="entry in linksList" :key="entry.link" :to="entry.link">
               {{ entry.title }}
             </router-link>
           </nav>
@@ -403,12 +403,6 @@ const linksList = computed(() => {
   logger.debug('[MainLayout] No configured libraries, showing empty navigation')
   // Return empty array if no libraries configured
   return []
-})
-
-// The current library already appears beside the logo.
-const otherLibraries = computed(() => {
-  const path = route.path.toLowerCase().replace(/\/$/, '')
-  return linksList.value.filter((item) => item.link !== path)
 })
 
 const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer(tvAction)
