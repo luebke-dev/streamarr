@@ -52,6 +52,16 @@ fake_gpu 03 0x10de 2
 fake_gpu 04 0x10de 3
 fake_gpu 05 0x8086 4
 fake_gpu 06 0x8086
+# NVIDIA device minors need not match either the DRM node or the PCI order.
+fake_nvidia() {
+    local path="$sys/proc/driver/nvidia/gpus/0000:$1:00.0"
+    mkdir -p "$path"
+    printf 'GPU UUID: %s\nDevice Minor: \t %s\n' "$2" "$3" >"$path/information"
+    ln -s /dev/null "$sys/dev/nvidia$3"
+}
+fake_nvidia 03 GPU-abc1 5
+fake_nvidia 04 GPU-def2 7
+ln -s /dev/null "$sys/dev/nvidiactl"
 lspci() { :; }
 nvidia-smi() { printf '%s\n' '00000000:03:00.0, GPU-abc1, Test card one' '00000000:04:00.0, GPU-def2, Test card two'; }
 docker() { [[ $1 == info ]] && echo '{"nvidia":{}}'; }
@@ -68,6 +78,21 @@ select_gpus "$sys" <<< $'y\nn\ny\ny' >"$base/gpus" 2>&1
 [[ ${#gpu_names[@]} == 3 && ${#nvidia[@]} == 1 && ${nvidia[0]} == GPU-def2 ]]
 [[ ${gpu_devices[*]} == "/dev/dri/renderD129 GPU-def2 /dev/dri/renderD132" ]]
 grep -q 'Unavailable' "$base/gpus"
+(
+    select_gpus "$sys" <<< $'n\ny\ny\nn' >"$base/two-nvidia" 2>&1
+    [[ $(printf '%s\n' "${nodes[@]}" | grep -cx /dev/nvidiactl) == 1 ]]
+    [[ " ${nodes[*]} " == *' /dev/nvidia5 '* && " ${nodes[*]} " == *' /dev/nvidia7 '* ]]
+    select_gpus "$sys" <<< $'y\nn\nn\nn' >"$base/just-amd" 2>&1
+    [[ ${nodes[*]} != *nvidia* ]]
+    # A missing or mismatched driver record must never grant the wrong card.
+    add_nvidia_devices "$sys" 0000:03:00.0 GPU-def2 >"$base/wrong-card"
+    add_nvidia_devices "$sys" 0000:09:00.0 GPU-def2 >"$base/missing-card"
+    [[ ${nodes[*]} != *nvidia* ]]
+    GAMING=false
+    select_gpus "$sys" <<< $'n\nn\ny\nn' >"$base/transcode-only" 2>&1
+    [[ ${nodes[*]} == /dev/dri/renderD131 && ${nvidia[*]} == GPU-def2 ]]
+    if grep -Fq 'runtime: nvidia' <<<"$(write_gpu_grants)"; then exit 1; fi
+)
 (
     nvidia-smi() { return 1; }
     select_gpus "$sys" <<< $'n\nn' >"$base/no-driver" 2>&1
@@ -215,9 +240,11 @@ for mode in ('local', 'external', 'auto', 'own'):
     engine=services['coordinator-runtime']
     assert engine['devices']==coordinator['devices'] and engine['deploy']==coordinator['deploy']
     assert engine['environment']['NVIDIA_DRIVER_CAPABILITIES']=='utility'
-    assert coordinator['runtime']=='nvidia'
+    assert engine['runtime']==coordinator['runtime']=='nvidia'
     assert coordinator['environment']['NVIDIA_DRIVER_CAPABILITIES']=='compute,video,utility,graphics'
-    assert {d['source'] for d in coordinator['devices']}=={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}
+    drm={'/dev/dri/'+n for n in ('card1','card3','card4','renderD129','renderD131','renderD132')}
+    assert {d['source'] for d in coordinator['devices']}==drm|{'/dev/nvidia7','/dev/nvidiactl'}
+    assert all(d['permissions']=='rw' and d['source']==d['target'] for d in coordinator['devices'])
     assert coordinator['deploy']['resources']['reservations']['devices'][0]['device_ids']==['GPU-def2']
     assert services['frontend']['ports'][0]['host_ip']=='127.0.0.1'
     gw=services['link-gateway']

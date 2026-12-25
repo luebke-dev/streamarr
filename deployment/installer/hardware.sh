@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
 add_device() {
-    local dev=$1 gid
-    [[ -c $dev ]] || return 0
-    nodes+=("/dev/dri/${dev##*/}")
-    gid=$(stat -Lc %g -- "$dev")
+    local root=$1 dev=$2 gid
+    [[ -c $root$dev && " ${nodes[*]} " != *" $dev "* ]] || return 0
+    nodes+=("$dev")
+    gid=$(stat -Lc %g -- "$root$dev")
     if [[ $gid != 0 && " ${groups[*]} " != *" $gid "* ]]; then groups+=("$gid"); fi
+}
+
+# A driver hook alone can lose its device permissions on a cgroup update.
+# Resolve the selected UUID by PCI address, never by enumeration order.
+add_nvidia_devices() {
+    local root=$1 info="$1/proc/driver/nvidia/gpus/$2/information" uuid=$3
+    local field value actual= minor=
+    if [[ -r $info ]]; then
+        while IFS=: read -r field value; do
+            case $field in
+                'GPU UUID') actual=${value//[[:space:]]/} ;;
+                'Device Minor') minor=${value//[[:space:]]/} ;;
+            esac
+        done <"$info"
+    fi
+    if [[ $actual == "$uuid" && $minor =~ ^[0-9]+$ && -c "$root/dev/nvidia$minor" && -c "$root/dev/nvidiactl" ]]; then
+        add_device "$root" "/dev/nvidia$minor"
+        add_device "$root" /dev/nvidiactl
+    else
+        info "Could not verify the NVIDIA device nodes for $2. Docker will use the selected UUID only."
+    fi
 }
 
 check_nvidia_gaming() {
@@ -79,16 +100,19 @@ select_gpus() {
         if yes_no "$prompt"; then
             gpu_names+=("$name ($address)")
             if [[ $label == NVIDIA ]]; then
-                if $GAMING; then check_nvidia_gaming "$render" "$root/sys/module/nvidia_drm/parameters/modeset"; fi
+                if $GAMING; then
+                    check_nvidia_gaming "$render" "$root/sys/module/nvidia_drm/parameters/modeset"
+                    add_nvidia_devices "$root" "$address" "${uuids[$address]}"
+                fi
                 nvidia+=("${uuids[$address]}")
                 gpu_devices+=("${uuids[$address]}")
             else
                 gpu_devices+=("/dev/dri/${render##*/}")
             fi
-            if [[ -n $render ]]; then add_device "$render"; fi
+            if [[ -n $render ]]; then add_device "$root" "/dev/dri/${render##*/}"; fi
             if $GAMING; then
                 for node in "$pci"/drm/card*; do
-                    if [[ ${node##*/} =~ ^card[0-9]+$ ]]; then add_device "$root/dev/dri/${node##*/}"; fi
+                    if [[ ${node##*/} =~ ^card[0-9]+$ ]]; then add_device "$root" "/dev/dri/${node##*/}"; fi
                 done
             fi
         fi

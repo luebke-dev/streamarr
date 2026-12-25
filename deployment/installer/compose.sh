@@ -89,23 +89,23 @@ write_override() {
         printf '  %s:\n' "$service"
         if [[ -n ${volumes[$service]:-} ]]; then printf '    volumes:\n%s' "${volumes[$service]}"; fi
         if [[ -n ${envs[$service]:-} ]]; then printf '    environment:\n%s' "${envs[$service]}"; fi
-        if [[ $service == coordinator* ]]; then write_gpu_grants "$service"; fi
+        if [[ $service == coordinator* ]]; then write_gpu_grants; fi
     done
     if managed_proxy; then write_proxy; fi
 }
 
 # Both sides resolve the same selected GPUs. Only the coordinator needs
-# graphics libraries. The broker reads device metadata.
+# graphics libraries. The broker opens the device nodes to validate each job.
 write_gpu_grants() {
     if ((${#nodes[@]})); then
         printf '    devices:\n'
         local node
-        for node in "${nodes[@]}"; do printf '      - %s:%s\n' "$node" "$node"; done
+        for node in "${nodes[@]}"; do printf '      - %s:%s:rw\n' "$node" "$node"; done
     fi
     if ((${#groups[@]})); then printf "    group_add:\n"; printf "      - '%s'\n" "${groups[@]}"; fi
     if ((${#nvidia[@]})); then
         # A plain GPU request can provide NVENC without the Vulkan driver manifest.
-        if $GAMING && [[ $1 == coordinator ]]; then printf '    runtime: nvidia\n'; fi
+        if $GAMING; then printf '    runtime: nvidia\n'; fi
         cat <<'YAML'
     deploy:
       resources:

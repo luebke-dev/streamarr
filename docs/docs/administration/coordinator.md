@@ -83,7 +83,18 @@ For a manual installation, grant the same selected GPU to `coordinator` and `coo
         deploy: *gpu
     ```
 
-    For **gaming**, add `runtime: nvidia` under `coordinator` at the same indentation as `environment`. Add the matching DRM device list to both services as in the AMD example. Docker can expose NVENC even when Vulkan is missing its driver manifest. Check that `docker info` lists the `nvidia` runtime.
+    For **gaming**, check that `docker info` lists the `nvidia` runtime. Add the following settings under **both** `coordinator` and `coordinator-runtime`, alongside `environment`. Replace the example paths with those of the selected card. The runtime validates GPU access before it launches each game.
+
+    ```yaml
+    runtime: nvidia
+    devices:
+      - /dev/dri/card1:/dev/dri/card1:rw
+      - /dev/dri/renderD129:/dev/dri/renderD129:rw
+      - /dev/nvidia0:/dev/nvidia0:rw
+      - /dev/nvidiactl:/dev/nvidiactl:rw
+    ```
+
+    Match the GPU UUID and `Device Minor` in `/proc/driver/nvidia/gpus/*/information`. A minor of `0` maps to `/dev/nvidia0`. Use the same PCI address to find the DRM nodes in `/sys/bus/pci/devices/<address>/drm/`. Recheck the mapping after hardware changes. [Explicit device mappings](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/troubleshooting.html#containers-losing-access-to-gpus-with-error-failed-to-initialize-nvml-unknown-error) help preserve access when Docker updates a container.
 
 Include the override on every update. For example, set `COMPOSE_FILE=compose.yaml:gpu.yaml` in the project's `.env`. Keep the [game container](../getting-started/installation.md#game-containers) override if you use it.
 
