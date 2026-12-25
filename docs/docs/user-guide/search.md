@@ -61,7 +61,7 @@ Select a matching person or choose a cast member on a detail page. The profile g
 
 ## Finding Media You Don't Have Yet
 
-Search can return local items alongside catalog matches from TMDB for movies and shows, IGDB for games and Open Library for books. The **Music** filter includes local artists, albums and songs. MusicBrainz can supply additional results. Spotify is an optional metadata source.
+Search can return local items alongside catalog matches from TMDB for movies and shows, IGDB for games and Open Library for books. The **Music** filter includes local artists, albums and songs. MusicBrainz can supply additional results. When the catalog is busy, the [music search](music.md#find-music) keeps local results available and retries the missing sections.
 
 For music, an administrator can select the artist, album or song to import. Other newly discovered items can be queued for import automatically, and the results update live as soon as an item has been added to the library. Clicking a result that is already in the library opens its detail page right away.
 

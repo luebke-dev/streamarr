@@ -13,10 +13,14 @@ Open **Music** to browse the albums on your server. Tap a cover to see the track
 **Albums**, **Artists** and **Songs** narrow the results. Try an artist and a title together, in either order. For example, `Morning Choir Open Window` and `Open Window - Morning Choir` both find the same local track. **Favorites** shows your saved music. You can save a song, its album and the artist separately.
 
 - Local search works without a streaming account. Streamarr reads audio tags and uses folder and file names when tags are missing.
-- MusicBrainz can supply artists, release groups and tracklists. An administrator can import a selected result. Opening an artist does not import their entire discography. If a provider is busy, your local results remain available. Use **Search again** to check the missing source.
-- Spotify is an optional metadata source. Playback uses files on your server.
+- MusicBrainz supplies artists, releases and tracklists. When a lookup takes longer, the Music search shows playable local results first. If part of the catalog is unavailable, Streamarr tries the missing sections again. You can also select **Search again**.
+- An administrator can import a selected result. Opening an artist saves their profile. Large discographies load in the background. Select a release to import its tracklist.
 
-If albums are missing, an administrator can use **Refresh Metadata** on the artist page. Streamarr looks up the linked artist and updates the list of albums, EPs and singles. A failed lookup leaves the existing list intact. Select a release to import its tracklist.
+## Artist pages
+
+Browse albums, EPs, singles and other releases by type. An administrator can select **Refresh Metadata** to update the discography. If the lookup fails, the previous list stays available. [Metadata settings](../administration/plugins.md#music) also let an administrator enable biographies from linked Wikipedia articles.
+
+**Popular tracks** shows songs from your server ranked by ListenBrainz. The list includes tracks where the artist has the first credit. Select **Show all** to expand the first five results to as many as 19. If ListenBrainz is unavailable or has no matching tracks, **Your most played** uses completed plays in your own [viewing history](history.md). The section stays hidden until there are results.
 
 If an album is split across several entries, ask the server administrator to [check its artist and disc tags](../administration/libraries.md#music){ #organize-files }.
 

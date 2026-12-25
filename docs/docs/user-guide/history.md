@@ -14,6 +14,8 @@ Streamarr groups your activity by day. Scroll down to load earlier days automati
 - Switch between **All**, **In Progress** and **Completed** to narrow the results.
 - Look for the show name and episode number to find a particular episode. Game entries show the session duration when Streamarr has recorded one.
 
+Playing a song again or restarting a movie or episode can create another entry. The counter shows which play you are looking at. Pausing, seeking and resuming the same playback update the existing entry. Earlier versions kept only the latest progress for each title, so counts include only the records available on your server.
+
 For the next episode or an active session, use [Continue on Home](dashboard.md#continue). An entry in history can remain after a game has ended.
 
 ## Remove an entry

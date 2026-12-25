@@ -15,10 +15,16 @@ Open **Administration → Metadata** or use **Metadata** during setup. These ser
 | TheTVDB | Series information | API key and a subscriber PIN if applicable |
 | IGDB | Games, platforms and artwork | Twitch developer client ID and secret |
 | MusicBrainz | Artists, albums, recordings and release tracklists | No credentials |
-| Spotify | Optional artist, album and track metadata | Client ID and secret |
+| ListenBrainz | Optional popularity rankings for songs in your library | User token |
 | Shazam | Music identification from video audio | No credentials |
 
-[Books](../user-guide/books.md) also use Open Library and local book metadata. Open Library is integrated into the book search flow. Spotify does not supply audio files for the music player. For local albums, start with [file organization](../user-guide/music.md#organize-files).
+[Books](../user-guide/books.md) also use Open Library and local book metadata. Open Library is integrated into the book search flow. For local albums, start with [file organization](../user-guide/music.md#organize-files).
+
+## Music
+
+MusicBrainz works without an account. By default, Streamarr sends music-specific searches to MusicBrainz. Enable **Also send general searches to MusicBrainz** to include the catalog in unfiltered searches. Enable **Load artist biographies from linked Wikipedia articles** to look up linked articles through Wikidata. Refresh an artist to apply this to an existing profile.
+
+To enable **Popular tracks**, copy your user token from [ListenBrainz settings](https://listenbrainz.org/settings/) into the ListenBrainz provider, save it and select **Test Connection**. Streamarr sends the artist's MusicBrainz ID to request rankings. Your playback history stays on your server. To switch back to personal play counts, clear the token and save.
 
 ## Configure and test
 

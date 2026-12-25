@@ -36,7 +36,7 @@ API (FastAPI)
 
 Worker (Taskiq)
   ├── Library scanning    Scheduled reconciliation, safe removals, probe queueing
-  ├── Metadata import    TMDB, IGDB, Open Library, MusicBrainz and optional Spotify
+  ├── Metadata import    TMDB, IGDB, Open Library, MusicBrainz and optional ListenBrainz rankings
   ├── Release search     Sonarr-inspired matching, quality scoring, language filtering
   ├── Download handling  Queue, monitor, import completed downloads
   ├── Trending           Periodic list updates with release availability checks

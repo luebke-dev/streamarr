@@ -61,8 +61,8 @@ Lightrays is now **Streamarr Coordinator**. Schedule a single maintenance window
 
 1. Keep the existing Compose project name, PostgreSQL 16, storage paths, keys and credentials. Take the backup with the old configuration. Keep a separate copy of the downloader state, game saves and user files.
 2. Check for duplicate file records using the read-only query below. Resolve any conflicts before updating. A single video shared by two different episodes is valid.
-3. Finish active playback and imports. If the optional Spotify downloader is running, stop `spotdl` with the old Compose file. Existing music stays in your library.
-4. [Verify the release files](../getting-started/installation.md#verify-a-release). Replace the Compose file and management script together. Update any additional runners. Remove the Beta 2 `IMAGE_TAG` override and the `spotify`, `gaming`, `link`, `usenet` and `torrent` profile names. Keep any unrelated profiles.
+3. Finish active playback and imports.
+4. [Verify the release files](../getting-started/installation.md#verify-a-release). Replace the Compose file and management script together. Update any additional runners. Remove the Beta 2 `IMAGE_TAG` override and the `gaming`, `link`, `usenet` and `torrent` profile names. Keep any unrelated profiles.
 5. Review the Docker socket grant on the trusted Coordinator host. Move GPU access to [the two Coordinator services](coordinator.md#give-docker-access-to-a-gpu) and use the matching `gaming.yaml` for Docker games. Check any custom library, cache, download and provider mounts with `docker compose config -q`.
 6. Start the new stack together. Verify `init` and `migrate` exited successfully with `docker compose ps -a`. Check sign-in, a local title, **Administration → Downloaders** and the tasks assigned to each Coordinator host. Use HTTPS for native clients and install the new desktop package once by hand.
 
