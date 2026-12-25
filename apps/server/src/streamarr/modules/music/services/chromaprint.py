@@ -22,7 +22,7 @@ from streamarr.modules.playback.services.media_marker import (
     MediaMarkerService,
     missing_episode_markers,
 )
-from streamarr.modules.playback.services.outro import ANALYSIS_SECONDS, detect_outro
+from streamarr.modules.playback.services.outro import detect_outro
 
 logger = logging.getLogger(__name__)
 
@@ -157,9 +157,10 @@ class ChromaprintService:
             peers = [ep for ep in episodes if ep.guid != target and ep.files]
             peers.sort(key=lambda ep: abs((ep.sequence_number or 0) - (current.sequence_number or 0)))
             episodes = [current, *peers[:2]]
-        if len(episodes) < 2 and target is None:
+        # Only the intro comparison requires another episode.
+        if target is None and len(episodes) < (1 if include_outros else 2):
             logger.info(
-                "Season %s has fewer than 2 episodes, skipping detection", season_guid
+                "Season %s has too few episodes for this analysis", season_guid
             )
             return {"detected": 0, "skipped": "too_few_episodes"}
 
@@ -260,22 +261,22 @@ class ChromaprintService:
                 if not ep.files:
                     continue
                 file = ep.files[0]
-                if not file.duration or file.duration < ANALYSIS_SECONDS:
+                if not file.duration:
                     continue
                 try:
-                    outro_start = await detect_outro(
+                    outro = await detect_outro(
                         computing,
                         file.file_path,
                         file.duration,
                         episode_chapters=read_chapters(ep, probe_data=file.probe_data),
                     )
-                    if outro_start is not None:
+                    if outro is not None:
                         await marker_service.create_marker(
                             ep.guid,
                             MediaMarkerCreate(
                                 marker_type=MarkerType.OUTRO,
-                                start_seconds=round(outro_start, 3),
-                                end_seconds=file.duration,
+                                start_seconds=round(outro.start, 3),
+                                end_seconds=outro.end,
                                 source=MarkerSource.SILENCE,
                                 confidence=0.8,
                             ),
@@ -284,7 +285,7 @@ class ChromaprintService:
                         logger.info(
                             "Detected outro for %s at %.1fs",
                             ep.title,
-                            outro_start,
+                            outro.start,
                         )
                 except Exception as e:
                     logger.warning("Outro detection failed for %s: %s", ep.guid, e)
@@ -307,11 +308,11 @@ class ChromaprintService:
             return None
 
         async with ComputingService(self.db) as computing:
-            credits_start = await detect_outro(
+            credits = await detect_outro(
                 computing, file.file_path, file.duration
             )
 
-        if credits_start is None:
+        if credits is None:
             return {"detected": False}
 
         marker_service = MediaMarkerService(self.db)
@@ -319,14 +320,14 @@ class ChromaprintService:
             media_item_guid,
             MediaMarkerCreate(
                 marker_type=MarkerType.CREDITS,
-                start_seconds=credits_start,
-                end_seconds=file.duration,
+                start_seconds=credits.start,
+                end_seconds=credits.end,
                 source=MarkerSource.SILENCE,
                 confidence=0.8,
             ),
         )
 
-        return {"detected": True, "credits_start": credits_start}
+        return {"detected": True, "credits_start": credits.start}
 
     async def _extract_fingerprint(
         self, computing: ComputingService, file_path: str, duration: float
