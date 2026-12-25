@@ -1,5 +1,5 @@
 // Only run against a fresh, disposable local Compose project.
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { chromium, request } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const { randomBytes } = require('node:crypto')
 const assert = require('node:assert/strict')
 const base = 'http://127.0.0.1:' + Number(process.env.FRONTEND_PORT || 3000)
@@ -243,6 +243,62 @@ async function checkRemotePlayback(page, email, password, title) {
   } finally { await phone.close() }
 }
 
+// Activate music after the movie scan. Setup shows only five recent items.
+async function checkMusic(page, email, password) {
+  const other = await request.newContext({ baseURL: base + '/api/', maxRedirects: 0 })
+  try {
+    const auth = await other.post('auth/local/login', { data: { email, password } })
+    assert.ok(auth.ok())
+    const headers = { Authorization: 'Bearer ' + (await auth.json()).access_token }
+    const activation = await other.put('libraries/music/config', {
+      headers, data: { enable_library: true, enable_on_demand_downloads: false },
+    })
+    assert.ok(activation.ok())
+    const libraries = await (await other.get('libraries', { headers })).json()
+    const library = (libraries.items || libraries).find(lib => lib.type === 'MUSIC')
+    const scan = await other.post('libraries/' + library.guid + '/scan', { headers, data: {} })
+    assert.ok(scan.ok())
+    const tracks = await listenToMix(page)
+    // An independent sign-in should recover the precise queue via the API.
+    const snapshot = await other.get('music/queue/' + tracks[1].guid, { headers })
+    assert.ok(snapshot.ok())
+    const queue = await snapshot.json()
+    assert.equal(queue.index, 1)
+    assert.deepEqual(queue.tracks.map(row => row.guid), tracks.map(row => row.guid))
+    console.log('Music scan, mix, local preload, automatic advance, history and queue passed')
+  } finally { await other.dispose() }
+}
+
+// Uses the two generated FLAC signals on a fresh instance. Never log signed URLs.
+async function listenToMix(page) {
+  await page.goto(base + '/music')
+  const [mix] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/music/mixes'),
+    page.locator('.music-mix').first().click(),
+  ])
+  assert.equal(mix.status(), 200)
+  const { tracks } = await mix.json()
+  assert.deepEqual(tracks.map(track => track.title).sort(), ['Signal 1', 'Signal 2'])
+  assert.ok(tracks.every(track => track.extra_data.replay_gain?.track_db === -6))
+  const mini = page.locator('.audio-player .mini')
+  const file = page.waitForResponse(r => new URL(r.url()).pathname === '/api/stream/audio/file')
+  const preload = page.waitForRequest(r =>
+    new URL(r.url()).pathname === '/api/play/' + tracks[1].guid)
+  const completion = page.waitForResponse(r => {
+    if (new URL(r.url()).pathname !== '/api/viewing-history' || r.request().method() !== 'POST') return false
+    const saved = r.request().postDataJSON()
+    return saved.song_guid === tracks[0].guid && saved.progress_seconds >= 7
+  })
+  await page.locator('.mix-dialog').getByRole('button', { name: /^(Anhören|Listen)$/i }).click()
+  assert.ok([200, 206].includes((await file).status()))
+  await mini.getByText(tracks[0].title, { exact: true }).first().waitFor()
+  assert.equal(new URL((await preload).url()).searchParams.get('local_only'), 'true')
+  await mini.getByText(tracks[1].title, { exact: true }).first().waitFor()
+  assert.ok((await completion).ok())
+  await mini.getByRole('button', { name: /^(Pause|Pausieren)$/ }).click()
+  return tracks
+}
+
 async function checkFirstPlayback(page, email, password) {
   const scan = page.url()
   const open = async (title) => {
@@ -431,6 +487,7 @@ async function main() {
     }
     await checkController(page)
     await checkMobileHistory(page)
+    if (process.env.CHECK_FIRST_PLAYBACK) await checkMusic(page, email, password)
     console.log('Gamepad hotplug, offline recovery, login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
     const redact = text => text.replaceAll(password, '[redacted]').replaceAll(key || password, '[redacted]')

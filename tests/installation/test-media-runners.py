@@ -278,6 +278,55 @@ async def test_job(api, owner, node_id, expected_gpu="auto"):
     print("Playlist, segment, byte ranges, denied and hidden routes OK", flush=True)
 
 
+async def check_party(host):
+    """Two independent accounts on the disposable stack, no real game required."""
+    from streamarr.modules.users.schemas.user import UserCreate
+    from streamarr.modules.users.services.user import UserService
+
+    # As with the first admin, this local fixture has no mail service.
+    password = uuid.uuid4().hex + "Aa1!"
+    email = f"viewer-{uuid.uuid4().hex}@example.org"
+    async with sessionmanager.session() as db:
+        viewer = await UserService(db).create_user(
+            UserCreate(first_name="Test", last_name="Viewer", email=email, password=password)
+        )
+        viewer.email_verified = True
+        await db.commit()
+    async with httpx.AsyncClient(base_url=ORIGIN, trust_env=False, timeout=15) as guest:
+        auth = check(
+            await guest.post("auth/local/login", json={"email": email, "password": password})
+        ).json()
+        guest.headers["Authorization"] = "Bearer " + auth["access_token"]
+        party = check(await host.post("parties", json={"name": "Game night"}), 201).json()
+        path = "parties/" + party["guid"]
+        try:
+            assert party["game_mode"] == "single"
+            rooms = check(await guest.get("parties")).json()["parties"]
+            entry = next(row for row in rooms if row["guid"] == party["guid"])
+            assert not entry["is_member"] and "party_code" not in entry
+            joined = check(
+                await guest.post("parties/join", json={"party_id": party["guid"]})
+            ).json()
+            assert len(joined["members"]) == 2
+            assert all(member["controller"] is None for member in joined["members"])
+            mode = {"game_mode": "multi"}
+            check(await guest.patch(path, json=mode), 403)
+            check(await host.patch(path, json=mode))
+            assert check(await guest.get(path)).json()["game_mode"] == "multi"
+            check(await guest.delete(path + "/leave"), 204)
+            members = check(await host.get(path)).json()["members"]
+            # Keep disconnected seats for rejoining, but never count them as playing.
+            assert [m["is_host"] for m in members if m["is_connected"]] == [True]
+            rejoined = check(
+                await guest.post("parties/join", json={"party_code": party["party_code"]})
+            ).json()
+            assert len(rejoined["members"]) == 2
+            assert all(member["is_connected"] for member in rejoined["members"])
+        finally:
+            check(await host.delete(path), 204)
+    print("Two accounts, spectator join, host-only game mode and departure passed", flush=True)
+
+
 async def main():
     assert not any(shutil.which(x) for x in ("ffmpeg", "ffprobe"))
     assert not Path("/var/run/docker.sock").exists()
@@ -318,6 +367,7 @@ async def main():
             assert len(check(await api.get(HOSTS)).json()) == 1
             print("Offline host skipped and host removal OK", flush=True)
             return
+        await check_party(api)
         assert len(before) == 1 and before[0]["id"] == "default"
         assert set(before[0]["capabilities"]["roles"]) == {"files", "video", "analysis"}
         key = Path("/fixture/secondary").read_text().strip()
