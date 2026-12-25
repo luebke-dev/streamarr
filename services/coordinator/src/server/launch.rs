@@ -408,7 +408,7 @@ pub(super) async fn handle_launch(
             }
             Err(e) => {
                 timer.observe_duration();
-                log::error!("Workload failed for session {}: {e:#}", session_id);
+                log::error!("Game workload failed to start");
                 metrics::LAUNCH_ERRORS_TOTAL
                     .with_label_values(&["container"])
                     .inc();
@@ -419,7 +419,7 @@ pub(super) async fn handle_launch(
                 return (
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({
-                        "error": format!("Workload failed: {e:#}")
+                        "error": "Game workload failed to start"
                     })),
                 )
                     .into_response();
@@ -514,9 +514,7 @@ pub(super) async fn handle_launch(
     metrics::SESSIONS_ACTIVE.inc();
 
     log::info!(
-        "App '{}' launched → session {} ({}x{}@{}fps)",
-        launch.title,
-        session_id,
+        "Game launched ({}x{}@{}fps)",
         launch.width,
         launch.height,
         launch.fps

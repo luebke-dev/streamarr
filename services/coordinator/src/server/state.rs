@@ -324,9 +324,9 @@ impl Peers {
 pub async fn stop_all_sessions(state: &AppState) {
     let sessions: HashMap<String, Arc<Session>> =
         { std::mem::take(&mut *state.sessions.lock().await) };
-    for (session_id, session) in sessions {
+    for session in sessions.into_values() {
         cleanup_session(&session, state.runtime.as_deref()).await;
-        log::info!("Session {} stopped", session_id);
+        log::info!("Game session stopped");
     }
 }
 
@@ -335,7 +335,7 @@ pub async fn stop_session(state: &AppState, session_id: &str) {
     let session = { state.sessions.lock().await.remove(session_id) };
     if let Some(session) = session {
         cleanup_session(&session, state.runtime.as_deref()).await;
-        log::info!("Session {} stopped", session_id);
+        log::info!("Game session stopped");
     }
 }
 

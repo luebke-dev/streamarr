@@ -156,7 +156,7 @@ async fn handle_websocket(
         return;
     };
     let mut compositor_error = session.compositor_error.clone();
-    log::info!("WebSocket connected for session {}", session_id);
+    log::info!("Game WebSocket connected");
     if session
         .had_first_connect
         .swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -361,7 +361,7 @@ async fn handle_websocket(
             _ = container_dead_rx.changed() => {
                 let exit_code = *container_dead_rx.borrow_and_update();
                 if let Some(code) = exit_code {
-                    log::info!("Container died for session {} (exit code {}) — notifying client", session_id, code);
+                    log::info!("Game container exited (code {code}), notifying client");
                     let json = serde_json::json!({
                         "type": "container_died",
                         "exit_code": code,
@@ -372,7 +372,7 @@ async fn handle_websocket(
             }
             _ = pipeline_error_rx.changed() => {
                 if *pipeline_error_rx.borrow_and_update() {
-                    log::warn!("Pipeline error for session {} — tearing down", session_id);
+                    log::warn!("Pipeline error, stopping stream");
                     let json = serde_json::json!({ "type": "pipeline_error" }).to_string();
                     let _ = ws_tx.send(Message::Text(json)).await;
                     exit = encoder_failure;
@@ -388,7 +388,7 @@ async fn handle_websocket(
     }
 
     metrics::WEBRTC_CONNECTIONS_ACTIVE.dec();
-    log::info!("WebSocket closed for session {}", session_id);
+    log::info!("Game WebSocket closed");
     finish_peer(state, session, session_id, id, peer, exit, limits).await;
 }
 

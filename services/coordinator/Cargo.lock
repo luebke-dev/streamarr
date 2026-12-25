@@ -416,6 +416,7 @@ dependencies = [
  "libc",
  "libloading",
  "log",
+ "nix",
  "parking_lot",
  "percent-encoding",
  "prometheus",

@@ -7,10 +7,14 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use nix::fcntl::{openat2, OFlag, OpenHow, ResolveFlag};
 use serde::Deserialize;
 use std::{
     fs::File,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::OpenOptionsExt,
+    },
     path::{Component, Path},
     time::{Duration, Instant},
 };
@@ -69,21 +73,43 @@ fn output_path(path: &Path) -> bool {
             .is_some_and(numbered)
 }
 
-/// Pin the opened inode before handing it to FFmpeg or Tower. Resolve through
-/// procfs after open to reject swapped parents and links out of the media tree.
+/// Resolve the entire path under a trusted mount in one kernel operation.
+/// A symlink in a parent must be rejected before opening even a transient file.
+fn open_beneath(root: &Path, relative: &Path) -> Result<File, StatusCode> {
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let how = OpenHow::new()
+        .flags(OFlag::O_RDONLY | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW)
+        .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
+    let fd = openat2(dir.as_raw_fd(), relative, how).map_err(|_| StatusCode::NOT_FOUND)?;
+    // SAFETY: openat2 returned a new, owned descriptor on success.
+    let file = unsafe { File::from_raw_fd(fd) };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(file)
+}
+
+/// Keep the opened inode pinned through the handoff to FFmpeg or Tower.
 pub(super) fn open_input(path: &Path, allow_output: bool) -> Result<File, StatusCode> {
     let allowed = |p: &Path| input_path(p) || (allow_output && output_path(p));
     if !allowed(path) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let file = File::options()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|_| StatusCode::NOT_FOUND)?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(StatusCode::NOT_FOUND);
-    }
+    let (root, relative) = INPUTS
+        .iter()
+        .copied()
+        .chain(["/temp", "/cache"])
+        .find_map(|root| {
+            path.strip_prefix(root)
+                .ok()
+                .map(|relative| (Path::new(root), relative))
+        })
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let file = open_beneath(root, relative)?;
     let actual = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
         .map_err(|_| StatusCode::NOT_FOUND)?;
     if actual != path || !allowed(&actual) {
@@ -211,6 +237,27 @@ pub(super) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pinned_media_files_never_follow_nested_links() {
+        use std::{fs, io::Read, os::unix::fs::symlink};
+        let fixture = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let root = fixture.join("library");
+        fs::create_dir_all(root.join("folder")).unwrap();
+        fs::write(root.join("folder/clip"), b"original").unwrap();
+        symlink("folder", root.join("alias")).unwrap();
+        symlink("folder/clip", root.join("link")).unwrap();
+        for invalid in ["folder", "alias/clip", "link", "../library/folder/clip"] {
+            assert!(open_beneath(&root, Path::new(invalid)).is_err());
+        }
+        let mut pinned = open_beneath(&root, Path::new("folder/clip")).unwrap();
+        fs::rename(root.join("folder/clip"), root.join("old")).unwrap();
+        fs::write(root.join("folder/clip"), b"replacement").unwrap();
+        let mut content = String::new();
+        pinned.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "original");
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
     #[test]
     fn restrict_sources_and_generated_assets() {
         for valid in [

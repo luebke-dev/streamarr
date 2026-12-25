@@ -329,10 +329,10 @@ impl Runtime for KubernetesRunner {
         pods.create(&PostParams::default(), &pod)
             .await
             .with_context(|| format!("create pod {name}"))?;
-        log::info!("Created session pod: {}/{}", self.namespace, name);
+        log::info!("Created game pod");
 
         self.wait_for_running(&name).await?;
-        log::info!("Session pod Running: {}/{}", self.namespace, name);
+        log::info!("Game pod running");
         Ok(name)
     }
 
@@ -370,8 +370,8 @@ impl Runtime for KubernetesRunner {
                     // GC). Treat as a SIGKILL exit.
                     return 137;
                 }
-                Err(e) => {
-                    log::warn!("wait_for_exit poll error for {}: {}", name, e);
+                Err(_) => {
+                    log::warn!("Failed to poll game pod exit status");
                 }
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -386,11 +386,11 @@ impl Runtime for KubernetesRunner {
         match self.pods().logs(name, &params).await {
             Ok(body) => {
                 for line in body.lines() {
-                    log::warn!("[{name}] {}", line);
+                    log::warn!("Game pod: {}", super::docker::redact_log_line(line));
                 }
             }
-            Err(e) => {
-                log::warn!("Failed to dump logs for {}: {}", name, e);
+            Err(_) => {
+                log::warn!("Failed to read game pod logs");
             }
         }
     }
@@ -399,7 +399,7 @@ impl Runtime for KubernetesRunner {
         let params = DeleteParams::default().grace_period(10);
         match self.pods().delete(name, &params).await {
             Ok(_) => {
-                log::info!("Deleted session pod: {}/{}", self.namespace, name);
+                log::info!("Deleted game pod");
                 Ok(())
             }
             Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),

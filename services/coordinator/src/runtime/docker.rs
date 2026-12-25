@@ -258,11 +258,7 @@ impl DockerRunner {
     ) -> Result<String> {
         let container_name = format!("{}{}", container_prefix(), session.session_id);
 
-        log::info!(
-            "Starting container: {} (image: {})",
-            container_name,
-            app.image
-        );
+        log::info!("Starting game container");
 
         ensure_image(&self.docker, &app.image, true).await?;
         // Both socket links were created by the coordinator before this call.
@@ -296,10 +292,9 @@ impl DockerRunner {
             binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
         }
         let devices = build_device_mappings(&session.pad_devices, app.gpu.as_ref());
-        log::debug!("Container '{}' binds: {:?}", container_name, binds);
         log::debug!(
-            "Container '{}' devices: {} entries",
-            container_name,
+            "Game container has {} mounts and {} devices",
+            binds.len(),
             devices.len()
         );
 
@@ -391,9 +386,12 @@ impl DockerRunner {
                 config,
             )
             .await
-            .map_err(|e| {
-                log::error!("Docker create_container '{}' error: {e}", container_name);
-                e
+            .inspect_err(|e| {
+                if let bollard::errors::Error::DockerResponseServerError { status_code, .. } = e {
+                    log::error!("Docker rejected game container creation (HTTP {status_code})");
+                } else {
+                    log::error!("Could not create game container");
+                }
             })
             .context("Failed to create container")?;
 
@@ -406,7 +404,7 @@ impl DockerRunner {
             return Err(e).context("Failed to start container");
         }
 
-        log::info!("Container started: {}", container_name);
+        log::info!("Game container started");
 
         Ok(container_name)
     }
@@ -417,27 +415,16 @@ impl DockerRunner {
         if let Some(result) = stream.next().await {
             match result {
                 Ok(r) => {
-                    log::info!(
-                        "Container {} exited with code {}",
-                        container_name,
-                        r.status_code
-                    );
+                    log::info!("Game container exited with code {}", r.status_code);
                     r.status_code
                 }
-                Err(e) => {
-                    log::warn!(
-                        "wait_container error for {}: {} (container may have been removed)",
-                        container_name,
-                        e
-                    );
+                Err(_) => {
+                    log::warn!("Failed to wait for game container exit");
                     -1
                 }
             }
         } else {
-            log::warn!(
-                "wait_container stream ended without result for {}",
-                container_name
-            );
+            log::warn!("Game container exit stream ended without a result");
             -1
         }
     }
@@ -451,37 +438,22 @@ impl DockerRunner {
             ..Default::default()
         };
         let mut stream = self.docker.logs(container_name, Some(options));
-        let mut lines = Vec::new();
         while let Some(Ok(chunk)) = stream.next().await {
-            lines.push(chunk.to_string());
-        }
-        if lines.is_empty() {
-            log::warn!("Container {} produced no logs", container_name);
-        } else {
-            log::warn!(
-                "=== Last {} log lines from container {} ===",
-                lines.len(),
-                container_name
-            );
-            for line in &lines {
-                log::warn!("  {}: {}", container_name, redact_log_line(line.trim_end()));
+            for line in chunk.to_string().lines() {
+                log::warn!("Game container: {}", redact_log_line(line));
             }
-            log::warn!("=== End container logs ===");
         }
     }
 
     /// Stop and remove a container.
     pub async fn stop_container(&self, container_name: &str) -> Result<()> {
-        if let Err(e) = self
+        if self
             .docker
             .stop_container(container_name, Some(StopContainerOptions { t: 10 }))
             .await
+            .is_err()
         {
-            log::warn!(
-                "Failed to stop container {}: {} (may already be stopped)",
-                container_name,
-                e
-            );
+            log::warn!("Failed to stop game container (may already be stopped)");
         }
         if let Err(e) = self
             .docker
@@ -504,7 +476,7 @@ impl DockerRunner {
                 return Err(e).context("Failed to remove game container");
             }
         }
-        log::info!("Container stopped: {}", container_name);
+        log::info!("Game container stopped");
         Ok(())
     }
 
@@ -693,11 +665,12 @@ impl DockerRunner {
     }
 }
 
-fn redact_log_line(line: &str) -> String {
+pub(super) fn redact_log_line(line: &str) -> String {
     let mut redacted = Vec::new();
     for token in line.split_whitespace() {
         let upper = token.to_ascii_uppercase();
-        if upper.contains("PASSWORD=")
+        if upper.contains("SESSION_ID=")
+            || upper.contains("PASSWORD=")
             || upper.contains("TOKEN=")
             || upper.contains("SECRET=")
             || upper.contains("CREDENTIAL=")
