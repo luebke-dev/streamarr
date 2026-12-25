@@ -72,6 +72,7 @@ from streamarr.modules.media.routes.releases import router as media_releases_rou
 from streamarr.modules.metadata.routes.localization import router as localization_router
 from streamarr.modules.metadata.routes.metadata import router as metadata_router
 from streamarr.modules.metadata.routes.subtitles import router as subtitles_router
+from streamarr.modules.music.routes.listening import router as listening_router
 from streamarr.modules.music.routes.lyrics import router as lyrics_router
 from streamarr.modules.notifications.routes.notifications import (
     router as notifications_router,
@@ -149,6 +150,7 @@ router.include_router(media_markers_router, prefix="/media", tags=["media-marker
 router.include_router(attachments_router, prefix="/media", tags=["attachments"])
 router.include_router(chapters_router, prefix="/media", tags=["chapters"])
 router.include_router(lyrics_router, prefix="/media", tags=["lyrics"])
+router.include_router(listening_router, prefix="/music", tags=["music"])
 router.include_router(subtitles_router, prefix="/media", tags=["subtitles"])
 router.include_router(user_data_router, prefix="/media", tags=["user-data"])
 router.include_router(play_router, prefix="/play", tags=["play"])

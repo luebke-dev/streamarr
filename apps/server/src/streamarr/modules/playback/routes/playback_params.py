@@ -71,6 +71,7 @@ class PlayMediaQuery:
         audio_bitrate: str = Query(
             "128k", description="Audio bitrate (e.g., '128k', '192k', '320k')"
         ),
+        local_only: bool = Query(False, description="Only open an existing file without starting acquisition"),
         direct_file_seek: bool = Query(False, description="Client can seek locally in direct files"),
         start_position: float | None = Query(
             None, description="Start position in seconds for seek transcoding"
@@ -127,6 +128,7 @@ class PlayMediaQuery:
         self.audio_codec = audio_codec
         self.video_bitrate = video_bitrate
         self.audio_bitrate = audio_bitrate
+        self.local_only = local_only
         self.direct_file_seek = direct_file_seek
         self.start_position = start_position
         self.resolution = resolution
@@ -148,6 +150,7 @@ class PlayMediaQuery:
             "video_bitrate": self.video_bitrate,
             "audio_bitrate": self.audio_bitrate,
             "direct_file_seek": self.direct_file_seek,
+            "local_only": self.local_only,
             "start_position": self.start_position,
             "resolution": self.resolution,
             "supported_video_codecs": self.supported_video_codecs,

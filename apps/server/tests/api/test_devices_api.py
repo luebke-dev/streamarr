@@ -494,10 +494,17 @@ class TestDeviceCommands:
             "media_type": "audio",
             "play_command": "play_now",
             "replace_media_id": str(uuid.uuid4()),
+            "music": {"order": [0], "repeat": "all", "local_only": True},
         }
         response = await client.post(endpoint, json=data, headers=user_headers)
         assert response.status_code == 200
         assert manager.calls[0]["payload"] == data
+        assert websocket.WebSocketManager()._playlist_payload(data) == data
+        malformed = data | {"music": {"order": [1]}}
+        with pytest.raises(websocket.RemoteControlError):
+            websocket.WebSocketManager()._playlist_payload(malformed)
+        invalid_music = await client.post(endpoint, json=malformed, headers=user_headers)
+        assert invalid_music.status_code == 422
         invalid = await client.post(endpoint, json=data | {"replace_media_id": "*"}, headers=user_headers)
         assert invalid.status_code == 422
         assert len(manager.calls) == 1

@@ -318,6 +318,8 @@ class MusicCollection:
             return
         if not song.description or song.description == extra.get("artist"):
             song.description = info["artist"]
+        # A retagged file may have lost ReplayGain entirely.
+        extra.pop("replay_gain", None)
         song.extra_data = {
             **extra,
             **{
@@ -329,6 +331,7 @@ class MusicCollection:
                     "disc_number",
                     "duration_ms",
                     "genre",
+                    "replay_gain",
                 )
                 if info.get(k) is not None
             },

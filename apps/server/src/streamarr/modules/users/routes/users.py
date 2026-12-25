@@ -407,13 +407,9 @@ async def update_my_codec_settings(
 async def get_my_playback_preferences(
     current_user: CurrentUser,
 ) -> UserPlaybackPreferences:
-    """Get the current user's playback preferences (skip behavior)."""
+    """Get the current user's playback preferences."""
     prefs = current_user.playback_preferences or {}
-    return UserPlaybackPreferences(
-        skip_intro_mode=prefs.get("skip_intro_mode", "button"),
-        skip_outro_mode=prefs.get("skip_outro_mode", "button"),
-        skip_credits_mode=prefs.get("skip_credits_mode", "button"),
-    )
+    return UserPlaybackPreferences.model_validate(prefs)
 
 
 @router.put("/me/playback-preferences", response_model=UserPlaybackPreferences)
@@ -422,17 +418,13 @@ async def update_my_playback_preferences(
     db: DatabaseSession,
     current_user: CurrentUser,
 ) -> UserPlaybackPreferences:
-    """Update the current user's playback preferences (skip behavior)."""
+    """Update the current user's playback preferences."""
     service = UserService(db)
     updated_user = await service.update_playback_preferences(
-        current_user, prefs.model_dump()
+        current_user, prefs.model_dump(exclude_unset=True)
     )
     p = updated_user.playback_preferences or {}
-    return UserPlaybackPreferences(
-        skip_intro_mode=p.get("skip_intro_mode", "button"),
-        skip_outro_mode=p.get("skip_outro_mode", "button"),
-        skip_credits_mode=p.get("skip_credits_mode", "button"),
-    )
+    return UserPlaybackPreferences.model_validate(p)
 
 
 def _gaming_prefs_from(user) -> UserGamingPreferences:
@@ -593,11 +585,7 @@ async def get_user_playback_preferences(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
     prefs = user.playback_preferences or {}
-    return UserPlaybackPreferences(
-        skip_intro_mode=prefs.get("skip_intro_mode", "button"),
-        skip_outro_mode=prefs.get("skip_outro_mode", "button"),
-        skip_credits_mode=prefs.get("skip_credits_mode", "button"),
-    )
+    return UserPlaybackPreferences.model_validate(prefs)
 
 
 @router.put("/{user_guid}/playback-preferences", response_model=UserPlaybackPreferences)
@@ -615,14 +603,10 @@ async def update_user_playback_preferences(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
     updated_user = await service.update_playback_preferences(
-        user, prefs.model_dump()
+        user, prefs.model_dump(exclude_unset=True)
     )
     p = updated_user.playback_preferences or {}
-    return UserPlaybackPreferences(
-        skip_intro_mode=p.get("skip_intro_mode", "button"),
-        skip_outro_mode=p.get("skip_outro_mode", "button"),
-        skip_credits_mode=p.get("skip_credits_mode", "button"),
-    )
+    return UserPlaybackPreferences.model_validate(p)
 
 
 @router.get(

@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from streamarr.core.database import get_db_session
 from streamarr.modules.admin.schemas.activity_log import (
@@ -29,8 +30,9 @@ from streamarr.modules.devices.services.access import (
     get_device_permission_context,
 )
 from streamarr.modules.devices.services.device import DeviceService
-from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media_access import require_media_offline_access
+from streamarr.modules.music.services.tracks import validated_gain
 from streamarr.modules.users.models.user import User
 from streamarr.shared.extra_data import load_extra_data
 
@@ -49,19 +51,12 @@ def _get_offline_items(device) -> list[dict]:
     return [item for item in raw_items if isinstance(item, dict)]
 
 
-def _media_extra_data(media_item: MediaItem) -> dict:
-    return load_extra_data(media_item)
-
-
 def _offline_manifest_subtitles(
     media_guid: UUID,
     media_item: MediaItem,
 ) -> list[DeviceOfflineManifestSubtitle]:
-    raw_subtitles = (
-        _media_extra_data(media_item).get("subtitles")
-        or _media_extra_data(media_item).get("subtitle_tracks")
-        or []
-    )
+    extra = load_extra_data(media_item)
+    raw_subtitles = extra.get("subtitles") or extra.get("subtitle_tracks") or []
     if not isinstance(raw_subtitles, list):
         return []
 
@@ -96,75 +91,59 @@ def _offline_manifest_subtitles(
     return subtitles
 
 
-async def _offline_item_read(
-    session: AsyncSession,
-    item: dict,
-) -> DeviceOfflineItemRead | None:
-    try:
-        offline_item = DeviceOfflineItemRead(**item)
-    except Exception:
-        return None
-    media_item = await session.get(MediaItem, offline_item.media_guid)
-    if media_item:
-        offline_item.media_title = media_item.title
-        offline_item.media_type = media_item.media_type.value
-    return offline_item
+def _offline_records(device: Device) -> list[DeviceOfflineItemRead]:
+    records = []
+    for raw_item in _get_offline_items(device):
+        try:
+            records.append(DeviceOfflineItemRead.model_validate(raw_item))
+        except ValueError:
+            continue
+    return sorted(records, key=lambda record: record.updated_at, reverse=True)
 
 
 async def _offline_items_response(
     session: AsyncSession,
-    device,
+    device: Device,
 ) -> DeviceOfflineItemsResponse:
-    items: list[DeviceOfflineItemRead] = []
-    for raw_item in _get_offline_items(device):
-        item = await _offline_item_read(session, raw_item)
-        if item is not None:
-            items.append(item)
-    items.sort(key=lambda item: item.updated_at, reverse=True)
+    items = _offline_records(device)
+    if items:
+        rows = await session.execute(
+            select(MediaItem.guid, MediaItem.title, MediaItem.media_type).where(
+                MediaItem.guid.in_([item.media_guid for item in items])
+            )
+        )
+        labels = {row.guid: row for row in rows}
+        for item in items:
+            if row := labels.get(item.media_guid):
+                item.media_title = row.title
+                item.media_type = row.media_type.value
     return DeviceOfflineItemsResponse(items=items, total=len(items))
 
 
-async def _offline_manifest_item(
-    session: AsyncSession,
-    raw_item: dict,
-    user: User,
-    permissions,
-) -> DeviceOfflineManifestItem | None:
-    offline_item = await _offline_item_read(session, raw_item)
-    if offline_item is None or offline_item.status in {"removed", "failed"}:
-        return None
+async def _offline_media(
+    session: AsyncSession, guids: list[UUID]
+) -> dict[UUID, MediaItem]:
+    if not guids:
+        return {}
+    rows = await session.scalars(select(MediaItem).where(MediaItem.guid.in_(guids)))
+    return {row.guid: row for row in rows}
 
-    media_item = await session.get(MediaItem, offline_item.media_guid)
-    if not media_item:
-        return None
 
-    try:
-        require_media_offline_access(user, permissions, media_item)
-    except HTTPException as error:
-        if error.status_code not in (403, 404):
-            raise
-        return None
-
-    media_file = None
-    if offline_item.file_guid is not None:
-        media_file = await session.get(MediaFile, offline_item.file_guid)
-        if media_file and media_file.media_item_guid != media_item.guid:
-            media_file = None
-    if media_file is None:
-        media_file = await session.scalar(
-            select(MediaFile)
-            .where(MediaFile.media_item_guid == media_item.guid)
-            .order_by(
-                MediaFile.file_size.desc().nullslast(), MediaFile.created_at.asc()
-            )
-        )
-
+def _offline_manifest_item(
+    offline_item: DeviceOfflineItemRead,
+    media_item: MediaItem,
+    media_file: MediaFile | None,
+) -> DeviceOfflineManifestItem:
     download_url = None
     if media_file:
         download_url = f"/api/media/{media_item.guid}/files/{media_file.guid}/download"
 
+    gain = None
+    if media_item.media_type == MediaType.SONGS:
+        gain = validated_gain(load_extra_data(media_item).get("replay_gain")) or None
     return DeviceOfflineManifestItem(
         media_guid=media_item.guid,
+        replay_gain=gain,
         media_title=media_item.title,
         media_type=media_item.media_type.value,
         status=offline_item.status,
@@ -187,12 +166,52 @@ async def _offline_manifest_response(
     user: User,
     permissions,
 ) -> DeviceOfflineManifestResponse:
-    items: list[DeviceOfflineManifestItem] = []
-    for raw_item in _get_offline_items(device):
-        item = await _offline_manifest_item(session, raw_item, user, permissions)
-        if item is not None:
-            items.append(item)
-    items.sort(key=lambda item: item.updated_at, reverse=True)
+    records = [
+        item
+        for item in _offline_records(device)
+        if item.status not in {"removed", "failed"}
+    ]
+    media = await _offline_media(session, [item.media_guid for item in records])
+    for key, entry in tuple(media.items()):
+        try:
+            require_media_offline_access(user, permissions, entry)
+        except HTTPException as error:
+            if error.status_code not in (403, 404):
+                raise
+            del media[key]
+
+    # One ordered file query per manifest, regardless of album size. A source
+    # requested for a different title can never win the per-media selection.
+    preferred = {item.media_guid: item.file_guid for item in records if item.file_guid}
+    files: dict[UUID, MediaFile] = {}
+    if media:
+        rows = await session.scalars(
+            select(MediaFile)
+            .options(
+                load_only(
+                    MediaFile.media_item_guid,
+                    MediaFile.guid,
+                    MediaFile.file_name,
+                    MediaFile.file_size,
+                    MediaFile.duration,
+                )
+            )
+            .where(MediaFile.media_item_guid.in_(list(media)))
+            .order_by(
+                MediaFile.file_size.desc().nullslast(),
+                MediaFile.created_at,
+                MediaFile.guid,
+            )
+        )
+        for row in rows:
+            key = row.media_item_guid
+            if key not in files or preferred.get(key) == row.guid:
+                files[key] = row
+    items = [
+        _offline_manifest_item(item, media[item.media_guid], files.get(item.media_guid))
+        for item in records
+        if item.media_guid in media
+    ]
     return DeviceOfflineManifestResponse(
         device_guid=device.guid,
         device_id=device.device_id,
@@ -299,6 +318,9 @@ async def upsert_device_offline_item(
         current_user,
         device,
     )
+    # Device status and download events share a JSON document. Re-read it
+    # under the same row lock as the playback heartbeat before merging.
+    await session.refresh(device, with_for_update=True)
     if body.status not in {"removed", "failed"}:
         require_media_offline_access(permission_user, permissions, media_item)
         await _check_offline_limit(
@@ -316,6 +338,18 @@ async def upsert_device_offline_item(
         if str(item.get("media_guid")) != str(body.media_guid)
     ]
     item_data = body.model_dump(mode="json", exclude_none=True)
+    # Reporting progress must not remove the expiry or change a selected file.
+    previous = next(
+        (
+            entry
+            for entry in _get_offline_items(device)
+            if str(entry.get("media_guid")) == str(body.media_guid)
+        ),
+        {},
+    )
+    for field in ("file_guid", "expires_at"):
+        if field in previous:
+            item_data.setdefault(field, previous[field])
     item_data["updated_at"] = datetime.now(UTC).isoformat()
     items.append(item_data)
     device_info["offline_items"] = items
@@ -352,16 +386,11 @@ async def request_device_offline_sync(
         device,
     )
 
+    requested_media_guids = list(dict.fromkeys(body.media_guids))
+    media = await _offline_media(session, requested_media_guids)
     media_items: list[MediaItem] = []
-    requested_media_guids: list[UUID] = []
-    seen_requested_media_guids: set[str] = set()
-    for media_guid in body.media_guids:
-        media_guid_key = str(media_guid)
-        if media_guid_key in seen_requested_media_guids:
-            continue
-        seen_requested_media_guids.add(media_guid_key)
-        requested_media_guids.append(media_guid)
-        media_item = await session.get(MediaItem, media_guid)
+    for media_guid in requested_media_guids:
+        media_item = media.get(media_guid)
         if not media_item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -370,6 +399,7 @@ async def request_device_offline_sync(
         require_media_offline_access(permission_user, permissions, media_item)
         media_items.append(media_item)
 
+    await session.refresh(device, with_for_update=True)
     await _check_offline_limit(
         session, device, permission_user.guid, permissions, requested_media_guids
     )
@@ -445,6 +475,7 @@ async def remove_device_offline_item(
     """Remove offline sync state for a media item on a device."""
     service = DeviceService(session)
     device = await get_controllable_device(service, device_guid, current_user)
+    await session.refresh(device, with_for_update=True)
     device_info = (
         dict(device.device_info) if isinstance(device.device_info, dict) else {}
     )

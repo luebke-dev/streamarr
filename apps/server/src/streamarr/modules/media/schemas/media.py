@@ -194,6 +194,15 @@ class ArtistTrack(MediaItemBase):
     availability_status: AvailabilityStatus
 
 
+class ListeningTrack(ArtistTrack):
+    """A local track with the navigable album and artist for the shared player."""
+
+    artist_guid: uuid.UUID
+    artist: str
+    album_title: str
+    sequence_number: int | None = None
+
+
 class ArtistTopTracks(BaseSchema):
     source: Literal["listenbrainz", "personal"]
     tracks: list[ArtistTrack]

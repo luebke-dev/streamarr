@@ -87,11 +87,15 @@ class UserCodecSettings(BaseSchema):
 
 
 class UserPlaybackPreferences(BaseSchema):
-    """Schema for user playback preferences (skip behavior)."""
+    """Account-wide playback preferences for videos and music."""
 
     skip_intro_mode: Literal["button", "auto", "disabled"] = "button"
     skip_outro_mode: Literal["button", "auto", "disabled"] = "button"
     skip_credits_mode: Literal["button", "auto", "disabled"] = "button"
+    music_gapless: bool = True
+    music_crossfade_seconds: int = Field(default=0, ge=0, le=12, strict=True)
+    music_replaygain: Literal["off", "track", "album"] = "off"
+    music_autoplay: bool = False
 
 
 class UserParentalControl(BaseSchema):

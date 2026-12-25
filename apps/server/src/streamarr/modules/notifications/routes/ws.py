@@ -78,6 +78,9 @@ def _update_client_info(device: Device, status_data: dict) -> None:
             changes["playback_volume"] = status_data["volume"]
         if "queue_state" in status_data:
             changes["queue_state"] = status_data["queue_state"]
+            # Rank queues by their own clock. A later sign-in, video or heartbeat
+            # from an old device must not take precedence over a new music queue.
+            changes["queue_saved_at"] = datetime.now(UTC).isoformat()
         if any(info.get(k) != v for k, v in changes.items()):
             device.device_info = {**info, **changes}
 

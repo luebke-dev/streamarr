@@ -44,6 +44,52 @@ MAX_PLAY_QUEUE_ITEMS = 500
 MAX_PLAY_MEDIA_TITLE = 200
 
 
+class MusicQueueOptions(BaseModel, extra="forbid"):
+    """Playback hints for an ordered set of songs, never file paths or URLs."""
+
+    order: list[Annotated[int, Field(strict=True)]] | None = Field(
+        default=None, max_length=MAX_PLAY_QUEUE_ITEMS
+    )
+    repeat: Literal["off", "one", "all"] | None = None
+    radio_seed: uuid.UUID | None = None
+
+    local_only: bool = Field(default=False, strict=True)
+
+    def validate_order(self, count: int) -> None:
+        if self.order is not None and sorted(self.order) != list(range(count)):
+            raise ValueError("Shuffle must list each queue slot exactly once")
+
+
+class MusicQueueSnapshot(MusicQueueOptions):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_PLAY_QUEUE_ITEMS)
+    index: int = Field(ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def check_slots(self) -> MusicQueueSnapshot:
+        if self.index >= len(self.ids):
+            raise ValueError("Current queue index is out of bounds")
+        self.validate_order(len(self.ids))
+        return self
+
+    def device_state(self, current: str) -> dict | None:
+        if str(self.ids[self.index]) != current:
+            return None
+        state = {
+            "items": [{"media_guid": str(guid)} for guid in self.ids],
+            "current_index": self.index,
+        }
+        if self.repeat is not None:
+            state["repeat_mode"] = self.repeat
+            state["shuffle"] = self.order is not None
+        if self.order is not None:
+            state["order"] = self.order
+        if self.radio_seed:
+            state["radio_seed"] = str(self.radio_seed)
+        if self.local_only:
+            state["local_only"] = True
+        return state
+
+
 class PlaybackOptions(BaseModel, extra="forbid"):
     """Provider-independent options shared by remote clients and personal tools."""
 

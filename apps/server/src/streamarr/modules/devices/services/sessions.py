@@ -212,6 +212,9 @@ def queue_state_for_device(device: Device) -> DeviceSessionQueueState:
         repeat_mode=raw_queue.get("repeat_mode")
         if isinstance(raw_queue.get("repeat_mode"), str)
         else None,
+        order=raw_queue.get("order"),
+        radio_seed=raw_queue.get("radio_seed"),
+        local_only=raw_queue.get("local_only") is True,
         shuffle=raw_queue.get("shuffle")
         if isinstance(raw_queue.get("shuffle"), bool)
         else None,
@@ -239,12 +242,18 @@ async def send_device_session_play_command(
     if start_position_seconds is None and body.start_position_ticks is not None:
         start_position_seconds = body.start_position_ticks // 10_000_000
 
-    payload = {
+    payload: dict[str, object] = {
         "item_ids": [str(item_id) for item_id in body.item_ids],
         "play_command": body.play_command,
     }
     if body.media_type:
         payload["media_type"] = body.media_type
+    if body.media_type == "audio" and body.music is not None:
+        try:
+            body.music.validate_order(len(body.item_ids))
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid music order") from exc
+        payload["music"] = body.music.model_dump(mode="json", exclude_defaults=True)
     if (
         body.replace_media_id
         and body.media_type == "audio"

@@ -107,6 +107,7 @@ class PlaylistQueueItem(BaseModel):
     artist: str | None = None
     album_title: str | None = None
     parent_guid: UUID | None = None
+    availability_status: str | None = None
     is_current: bool = False
 
 
@@ -224,6 +225,9 @@ def _playlist_queue_row(item, media, index):
         artist=artist,
         album_title=album if isinstance(album, str) else None,
         parent_guid=media.parent_guid if song else None,
+        availability_status=media.availability_status.value
+        if song and media.availability_status
+        else None,
     )
 
 

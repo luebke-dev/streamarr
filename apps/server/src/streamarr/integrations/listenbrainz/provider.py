@@ -49,6 +49,24 @@ def _recordings(rows: list, artist_id: str) -> list[dict]:
     return sorted(by_recording.values(), key=lambda row: -row["listens"])
 
 
+def _radio_artists(grouped: dict, seed: str) -> list[str]:
+    """Use only the public artist IDs from LB Radio. No remote playback URLs."""
+    artists = []
+    for key, rows in grouped.items():
+        mbid = valid_mbid(key)
+        if (
+            mbid
+            and mbid != seed
+            and isinstance(rows, list)
+            and any(
+                isinstance(row, dict) and row.get("similar_artist_mbid") == mbid
+                for row in rows
+            )
+        ):
+            artists.append(mbid)
+    return artists[:30]
+
+
 class ListenBrainz(MetadataBase):
     def __init__(
         self, user_token: str | None = None, *, client: httpx.AsyncClient | None = None
@@ -103,16 +121,26 @@ class ListenBrainz(MetadataBase):
         artist_id = valid_mbid(media_id)
         if not self._token or not artist_id:
             return {}
-        key = _CACHE.key("top-recordings", {"artist": artist_id})
+        radio = kwargs.get("radio") is True
+        key = _CACHE.key("radio" if radio else "top-recordings", {"artist": artist_id})
         if cached := _CACHE.get(key):
             return cached
         if _BACKOFF.get(key):
             return {}
-        rows = await self._get(f"popularity/top-recordings-for-artist/{artist_id}")
-        if not isinstance(rows, list):
+        path = (
+            f"lb-radio/artist/{artist_id}?mode=medium&max_similar_artists=30"
+            "&max_recordings_per_artist=2&pop_begin=0&pop_end=100"
+            if radio
+            else f"popularity/top-recordings-for-artist/{artist_id}"
+        )
+        rows = await self._get(path)
+        if radio and isinstance(rows, dict):
+            result: dict[str, Any] = {"artists": _radio_artists(rows, artist_id)}
+        elif not radio and isinstance(rows, list):
+            result = {"recordings": _recordings(rows, artist_id)}
+        else:
             _BACKOFF.put(key, {"failed": True})
             return {}
-        result = {"recordings": _recordings(rows, artist_id)}
         _CACHE.put(key, result)
         return result
 

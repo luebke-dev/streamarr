@@ -489,6 +489,27 @@ async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_u
     assert not await empty("MOVIES")
 
 
+async def test_music_layout_never_falls_back_to_unfiltered_trailers(
+    db_session, test_superuser, monkeypatch
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from streamarr.modules.collections.routes import page_layouts
+
+    trailers = AsyncMock(return_value=SimpleNamespace(items=[]))
+    monkeypatch.setattr(page_layouts, "browse_trailers", trailers)
+    section = SimpleNamespace(config={})
+    assert await page_layouts._render_trailer_items(
+        db_session, section, "music", test_superuser, None
+    ) == []
+    trailers.assert_not_awaited()
+    await page_layouts._render_trailer_items(
+        db_session, section, None, test_superuser, None
+    )
+    trailers.assert_awaited_once()
+
+
 async def test_music_layout_keeps_continue_row_for_song_history(db_session, test_user):
     from types import SimpleNamespace
 

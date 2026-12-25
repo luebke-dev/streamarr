@@ -23,6 +23,7 @@ from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.music.services.tracks import replay_gain, track_tags
 from streamarr.modules.playback.schemas.media_marker import PlayerMarker
 from streamarr.modules.playback.schemas.play_token import PlayTokenCreate, PlayTokenRead
 from streamarr.modules.playback.services.decision import (
@@ -98,6 +99,7 @@ class PlayMediaRequest:
     audio_track: int | None
     requested_subtitle_stream_index: int | None
     direct_file_seek: bool = False
+    local_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -467,6 +469,7 @@ class PlaybackSessionService:
             media_id,
             user_guid=current_user.guid,
             media_source_id=request.media_source_id,
+            local_only=request.local_only,
         )
         if action.status != "ready":
             return _play_action_payload(action)
@@ -493,7 +496,13 @@ class PlaybackSessionService:
                 return response
             return await self._direct_book_response(current_user, content_type, media_id, file)
         if media_item.media_type == MediaType.SONGS:
-            return await self._direct_audio_response(current_user, content_type, media_id, file)
+            response = await self._direct_audio_response(current_user, content_type, media_id, file)
+            # Use the selected source's measurements, including files scanned before
+            # ReplayGain was shown in catalog responses. Never probe during playback.
+            gain = replay_gain(track_tags(parse_probe_data(file.probe_data)))
+            if gain:
+                response["replay_gain"] = gain
+            return response
 
         result = await self._stream_playback_response(
             media_item=media_item,

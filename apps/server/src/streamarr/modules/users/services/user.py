@@ -189,8 +189,8 @@ class UserService:
     async def update_playback_preferences(
         self, user: User, prefs_data: dict
     ) -> User:
-        """Replace playback_preferences on the user and persist."""
-        user.playback_preferences = prefs_data
+        """Keep independent music and video settings when either editor saves."""
+        user.playback_preferences = {**(user.playback_preferences or {}), **prefs_data}
         await self.db.commit()
         await self.db.refresh(user)
         logger.info("Updated playback preferences for user %s", user.guid)

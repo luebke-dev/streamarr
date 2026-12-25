@@ -28,6 +28,8 @@ from streamarr.shared.remote_control import (
     PLAYER_ACTIONS,
     DeviceSessionPlayCommand,
     DeviceSessionPlayQueueCreate,
+    MusicQueueOptions,
+    MusicQueueSnapshot,
     RemoteControlCommand,
 )
 
@@ -702,17 +704,12 @@ class WebSocketManager:
 
         queue = message.get("music_queue")
         if status_data["media_type"] == "audio" and isinstance(queue, dict):
-            ids, index = queue.get("ids"), queue.get("index")
-            if (
-                isinstance(ids, list) and 0 < len(ids) <= 500
-                and type(index) is int and 0 <= index < len(ids)
-                and ids[index] == status_data["media_guid"]
-            ):
-                try:
-                    items = [{"media_guid": str(UUID(str(guid)))} for guid in ids]
-                    status_data["queue_state"] = {"items": items, "current_index": index}
-                except ValueError:
-                    pass
+            try:
+                snapshot = MusicQueueSnapshot.model_validate(queue)
+                if state := snapshot.device_state(status_data["media_guid"]):
+                    status_data["queue_state"] = state
+            except ValueError:
+                pass  # A malformed queue must not discard the playback heartbeat.
 
         # Call the registered callback to update device in database
         callback = get_device_status_callback()
@@ -812,6 +809,22 @@ class WebSocketManager:
             )
         return sanitized_payload
 
+    @staticmethod
+    def _audio_queue_options(payload, result):
+        result["media_type"] = "audio"
+        try:
+            if payload.get("music") is not None:
+                options = MusicQueueOptions.model_validate(payload["music"])
+                options.validate_order(len(result["item_ids"]))
+                result["music"] = options.model_dump(mode="json", exclude_defaults=True)
+        except ValueError as exc:
+            raise RemoteControlError("Invalid music options") from exc
+        if result["play_command"] == "play_now" and payload.get("replace_media_id") is not None:
+            try:
+                result["replace_media_id"] = str(UUID(str(payload["replace_media_id"])))
+            except ValueError as exc:
+                raise RemoteControlError("Invalid replace_media_id") from exc
+
     def _playlist_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         sanitized_payload: dict[str, Any] = {}
         item_ids = payload.get("item_ids")
@@ -831,12 +844,7 @@ class WebSocketManager:
             raise RemoteControlError(f"Invalid play_command: {play_command}")
         sanitized_payload["play_command"] = play_command
         if payload.get("media_type") == "audio":
-            sanitized_payload["media_type"] = "audio"
-            if play_command == "play_now" and payload.get("replace_media_id") is not None:
-                try:
-                    sanitized_payload["replace_media_id"] = str(UUID(str(payload["replace_media_id"])))
-                except ValueError as exc:
-                    raise RemoteControlError("Invalid replace_media_id") from exc
+            self._audio_queue_options(payload, sanitized_payload)
         start_index = payload.get("start_index")
         if isinstance(start_index, int):
             if start_index < 0 or start_index >= len(sanitized_payload["item_ids"]):

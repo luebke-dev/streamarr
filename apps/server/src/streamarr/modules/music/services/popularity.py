@@ -27,7 +27,7 @@ def _mbid(item: MediaItem, provider: str) -> str | None:
     return valid_mbid(load_extra_data(item).get(provider))
 
 
-def _primary(track: MediaItem, artist: str) -> bool:
+def primary_artist(track: MediaItem, artist: str) -> bool:
     tags = load_extra_data(track)
     credit = tags.get("artist") or tags.get("album_artist")
     # Untagged tracks inherit their artist from the library hierarchy.
@@ -122,7 +122,7 @@ async def top_tracks(
     db: AsyncSession, user_guid: UUID, artist: MediaItem, songs: list[MediaItem]
 ) -> ArtistTopTracks:
     name = music_key(artist.title)
-    local = [song for song in songs if _primary(song, name)]
+    local = [song for song in songs if primary_artist(song, name)]
     if not local:
         return ArtistTopTracks(source="personal", tracks=[])
     if mbid := _mbid(artist, ARTIST):

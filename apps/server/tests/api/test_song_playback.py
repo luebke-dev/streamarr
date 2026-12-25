@@ -98,8 +98,10 @@ async def test_song_acquisition_pause_and_direct_audio(
         "streamarr.modules.playback.routes.stream._ALLOWED_MEDIA_ROOTS", (tmp_path,)
     )
 
-    async def play():
-        result = await client.post(f"/api/play/{song_id}", headers=user_headers)
+    async def play(**params):
+        result = await client.post(
+            f"/api/play/{song_id}", headers=user_headers, params=params
+        )
         assert result.status_code == 200
         return result.json()
 
@@ -116,6 +118,9 @@ async def test_song_acquisition_pause_and_direct_audio(
         )
         assert response.status_code == 200
         assert response.json()["status"] == "downloadable"
+    assert (await play(local_only=True))["status"] == "unavailable"
+    tasks.search_media_item_releases.kiq.assert_not_awaited()
+    tasks.auto_download_media_item.kiq.assert_not_awaited()
     assert not await playback_requested(song_id)
     assert (await play())["status"] == "searching"
     assert await playback_requested(song_id)
@@ -154,6 +159,7 @@ async def test_song_acquisition_pause_and_direct_audio(
     )
     assert (await import_files(db, song, [path]))["success"]
     assert (await availability())["status"] == "available"
+    assert (await play(local_only=True))["status"] == "ready"
     ready = await play()
     assert ready["status"] == "ready" and ready["audio_only"]
     response = await client.get(

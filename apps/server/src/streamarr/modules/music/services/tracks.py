@@ -142,6 +142,35 @@ def track_tags(probe: dict | None) -> dict[str, str]:
     return tags
 
 
+def validated_gain(values: object) -> dict[str, float]:
+    """Only propagate supported levels and their corresponding linear peaks."""
+    if not isinstance(values, dict):
+        return {}
+    result = {}
+    for kind in ("track", "album"):
+        gain = values.get(f"{kind}_db")
+        if type(gain) not in (int, float) or not -60 <= gain <= 30:
+            continue
+        result[f"{kind}_db"] = gain
+        peak = values.get(f"{kind}_peak")
+        if type(peak) in (int, float) and 0 < peak <= 16:
+            result[f"{kind}_peak"] = peak
+    return result
+
+
+def replay_gain(tags: dict[str, str]) -> dict[str, float]:
+    """Read dB gains and linear peaks from normalized ReplayGain tags."""
+    values = {}
+    for kind in ("track", "album"):
+        raw = tags.get(f"replaygain{kind}gain", "")
+        try:
+            values[f"{kind}_db"] = float(raw.casefold().removesuffix("db").strip())
+            values[f"{kind}_peak"] = float(tags.get(f"replaygain{kind}peak", ""))
+        except (ValueError, OverflowError):
+            continue
+    return validated_gain(values)
+
+
 def tagged_track(fallback: dict, probe: dict | None) -> dict:
     tags = track_tags(probe)
     fmt = (probe or {}).get("format") or {}
@@ -164,6 +193,8 @@ def tagged_track(fallback: dict, probe: dict | None) -> dict:
     date = tags.get("date") or tags.get("year") or ""
     if re.match(r"[1-9]\d{3}(?:\D|$)", date):
         info["year"] = int(date[:4])
+    if gain := replay_gain(tags):
+        info["replay_gain"] = gain
     if tags.get("genre"):
         info["genre"] = tags["genre"]
     try:

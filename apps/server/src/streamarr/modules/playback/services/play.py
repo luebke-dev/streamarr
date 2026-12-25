@@ -246,6 +246,8 @@ async def resolve_play_action(
     media_id: UUID,
     user_guid: UUID | None = None,
     media_source_id: UUID | None = None,
+    *,
+    local_only: bool = False,
 ) -> PlayAction:
     """Resolve local playback before initiating any user-requested acquisition."""
     from streamarr.modules.acquisition.services.acquisition import instant
@@ -254,13 +256,15 @@ async def resolve_play_action(
         search_media_item_releases,
     )
 
-    file = await local_source(db, media_id, media_source_id, retries=3)
+    file = await local_source(db, media_id, media_source_id, retries=1 if local_only else 3)
     if file:
         from streamarr.modules.media.models.media import MediaType
 
         if getattr(media_item, "media_type", None) == MediaType.BOOKS:
             return PlayAction(status="ready", message="Ready to read", file=file, file_path=file.file_path)
         return await _local_play_action(file)
+    if local_only:
+        return PlayAction(status="unavailable", message="No local file available")
     download = await current_download(db, media_id)
     if download:
         if await instant(db, media_item):

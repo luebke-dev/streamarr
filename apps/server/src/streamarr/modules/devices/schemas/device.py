@@ -11,6 +11,7 @@ from streamarr.shared.remote_control import (
     MAX_PLAY_QUEUE_ITEMS,
     DeviceSessionPlayCommand,
     GameResolution,
+    MusicQueueOptions,
     RemoteControlCommand,
 )
 from streamarr.shared.remote_control import (
@@ -122,6 +123,7 @@ class DeviceSessionPlayCommandCreate(BaseModel):
     """Compatible play instruction for a connected device session."""
 
     media_type: Literal["audio"] | None = None
+    music: MusicQueueOptions | None = None
     replace_media_id: uuid.UUID | None = None
     item_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_PLAY_QUEUE_ITEMS)
     play_command: DeviceSessionPlayCommand = "play_now"
@@ -229,6 +231,9 @@ class DeviceSessionQueueState(BaseModel):
     start_index: int = 0
     current_index: int | None = None
     repeat_mode: str | None = None
+    order: list[int] | None = None
+    radio_seed: uuid.UUID | None = None
+    local_only: bool = False
     shuffle: bool | None = None
     updated_at: datetime | None = None
 
@@ -317,6 +322,7 @@ class DeviceOfflineManifestItem(BaseModel):
     file_size: int | None = None
     duration: float | None = None
     download_url: str | None = None
+    replay_gain: dict[str, float] | None = None
     subtitles: list[DeviceOfflineManifestSubtitle] = []
     expires_at: datetime | None = None
     updated_at: datetime

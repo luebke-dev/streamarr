@@ -114,6 +114,7 @@ METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
             "details": False,
             "identify": False,
             "artist_popularity": True,
+            "artist_radio": True,
         },
     },
     "musicbrainz": {
@@ -238,6 +239,12 @@ class MetadataService:
         return resolved
 
     async def artist_popularity(self, mbid: str) -> list[dict]:
+        return await self._artist_chart(mbid, radio=False)
+
+    async def radio_artists(self, mbid: str) -> list[str]:
+        return await self._artist_chart(mbid, radio=True)
+
+    async def _artist_chart(self, mbid: str, *, radio: bool) -> list:
         """Only resolve the token server-side and never transmit local song data."""
         config = await self.get_provider_config("listenbrainz")
         if not config:
@@ -246,8 +253,8 @@ class MetadataService:
             "listenbrainz", await self._resolved_config("listenbrainz", config)
         )
         try:
-            result = await provider.get_details(mbid)
-            return result.get("recordings", [])
+            result = await provider.get_details(mbid, radio=radio)
+            return result.get("artists" if radio else "recordings", [])
         finally:
             await provider.close()
 

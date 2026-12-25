@@ -421,6 +421,10 @@ async def _render_trailer_items(
     permissions,
 ) -> list[dict[str, Any]]:
     config = section.config or {}
+    if (media_type or "").upper() == "MUSIC":
+        # MUSIC groups artists, albums and songs. It has no matching MediaType
+        # and a None filter would return trailers from every other library.
+        return []
     response = await browse_trailers(
         db,
         current_user,

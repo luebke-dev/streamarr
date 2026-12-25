@@ -12,6 +12,32 @@ from streamarr.modules.music.services.popularity import match_recordings
 ARTIST, OTHER, SONG, TRACK = (str(UUID(int=n)) for n in range(1, 5))
 
 
+async def test_radio_only_exposes_neighbor_ids_and_uses_its_own_cache():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        assert request.url.path == f"/1/lb-radio/artist/{ARTIST}"
+        assert request.url.params["mode"] == "medium"
+        assert not request.content
+        return httpx.Response(
+            200,
+            json={
+                ARTIST: [{"similar_artist_mbid": ARTIST}],
+                OTHER: [{"similar_artist_mbid": OTHER, "recording_name": "Example"}],
+                TRACK: [{"similar_artist_mbid": OTHER}],
+                "invalid": [None],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        service = ListenBrainz("demo", client=http)
+        for _ in range(2):
+            assert await service.get_details(ARTIST, radio=True) == {"artists": [OTHER]}
+        assert await ListenBrainz(client=http).get_details(ARTIST, radio=True) == {}
+    assert len(calls) == 1
+
+
 def _response(**changes):
     return {
         "artist_mbids": [ARTIST],
