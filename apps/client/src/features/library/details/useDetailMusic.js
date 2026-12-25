@@ -5,7 +5,12 @@ import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { resolveMusicSelection, playTracks } from 'src/features/music/musicPlayback'
 import { formatTime } from 'src/shared/composables/useMediaFormatters'
-import { groupAlbumTracks, playerTrack, trackSeconds } from 'src/features/music/musicTracks'
+import {
+  formatTrackDuration,
+  groupAlbumTracks,
+  playerTrack,
+  trackSeconds,
+} from 'src/features/music/musicTracks'
 import { logger } from 'src/shared/utils/logger'
 
 export function useDetailMusic({ mediaItem, parentItem, showItem, children, getPosterUrl }) {
@@ -27,15 +32,11 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
   )
   const activeSong = computed(() => (player.isPlaying ? player.currentTrack?.guid : null))
 
-  function formatTrackDuration(item) {
-    const seconds = trackSeconds(item)
-    return seconds ? formatTime(Math.floor(seconds)) : ''
-  }
-
-  async function musicSelection(selected, artistTracks) {
+  async function musicSelection(selected, artistTracks, localOnly = false) {
     const item = mediaItem.value
     const tracks = await resolveMusicSelection(item, {
       selected,
+      localOnly,
       artistTracks,
       children: children.value,
       albumDiscs: groupedTracks.value,
@@ -87,13 +88,13 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
 
   return {
     groupedTracks,
+    offlineAlbum: () => musicSelection(null, undefined, true),
     albumLength,
     isMultiDisc,
     canQueue,
     activeSong,
     formatTrackDuration,
     playTrack,
-    playTracks,
     queueMusic,
   }
 }

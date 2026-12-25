@@ -23,6 +23,12 @@ import { synchronizeDesktopConnection } from 'src/platform/desktop/desktopConnec
 export const useAuthStore = defineStore('auth', () => {
   // State
   const user = ref(null)
+  const playbackSettings = ref(null)
+  let playbackRevision = 0
+  const playbackPreferences = computed(() => {
+    const saved = playbackSettings.value
+    return saved?.owner && saved.owner === user.value?.guid ? saved.value : null
+  })
   const accessToken = ref(null)
   const refreshToken = ref(null)
   const deviceId = ref(getOrCreateDeviceId())
@@ -434,8 +440,13 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function fetchPlaybackPreferences() {
+    const owner = user.value?.guid
+    const revision = ++playbackRevision
     try {
       const response = await api.get('/api/users/me/playback-preferences')
+      if (revision === playbackRevision && user.value?.guid === owner) {
+        playbackSettings.value = { owner, value: response.data }
+      }
       return response.data
     } catch (error) {
       logger.error('Failed to fetch playback preferences:', error)
@@ -444,8 +455,13 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updatePlaybackPreferences(prefs) {
+    const owner = user.value?.guid
     try {
       const response = await api.put('/api/users/me/playback-preferences', prefs)
+      if (user.value?.guid === owner) {
+        playbackRevision++
+        playbackSettings.value = { owner, value: response.data }
+      }
       return response.data
     } catch (error) {
       logger.error('Failed to update playback preferences:', error)
@@ -514,6 +530,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialize,
     updateLanguageSettings,
     fetchLanguageSettings,
+    playbackPreferences,
     fetchPlaybackPreferences,
     updatePlaybackPreferences,
     fetchGamingPreferences,

@@ -18,11 +18,13 @@
 import { computed, ref } from 'vue'
 import DesktopHandoff from 'src/features/remote-control/DesktopHandoff.vue'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
-import { remoteMusicQueue } from 'src/features/music/musicTracks'
+import { remoteMusicQueue, queueOptions } from 'src/features/music/musicTracks'
 
 const player = useAudioPlayerStore()
 const open = ref(false)
-const queue = computed(() => remoteMusicQueue(player.queue, player.queueIndex))
+const queue = computed(() =>
+  remoteMusicQueue(player.queue, player.queueIndex, queueOptions(player)),
+)
 function onSent() {
   open.value = false
   player.pause()

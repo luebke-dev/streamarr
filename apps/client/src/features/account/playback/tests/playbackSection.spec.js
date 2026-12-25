@@ -11,7 +11,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }))
 
 it('preserves a mixed legacy choice on intro changes and writes both modes on credits changes', async () => {
   const mixed = { skip_intro_mode: 'button', skip_outro_mode: 'auto', skip_credits_mode: 'disabled' }
-  store.fetchPlaybackPreferences.mockResolvedValue(mixed)
+  store.fetchPlaybackPreferences.mockResolvedValue({ ...mixed, music_replaygain: 'track' })
   const card = { template: '<div><slot /></div>' }
   const select = { name: 'QSelect', props: ['modelValue', 'displayValue'], template: '<select />' }
   const view = mount(PlaybackSection, {
@@ -21,7 +21,7 @@ it('preserves a mixed legacy choice on intro changes and writes both modes on cr
     },
   })
   await flushPromises()
-  const fields = view.findAllComponents(select)
+  const fields = view.getComponent({ name: 'PlaybackSkipFields' }).findAllComponents(select)
   expect(fields).toHaveLength(2)
   expect(fields[1].props('displayValue')).toBe('settings.skipMixed')
   fields[0].vm.$emit('update:modelValue', 'auto')
@@ -32,6 +32,11 @@ it('preserves a mixed legacy choice on intro changes and writes both modes on cr
   expect(store.updatePlaybackPreferences).toHaveBeenLastCalledWith({
     skip_intro_mode: 'auto', skip_outro_mode: 'button', skip_credits_mode: 'button',
   })
+  expect(fields[1].props('modelValue')).toBe('button')
+  const music = view.getComponent({ name: 'MusicPlaybackFields' })
+  music.getComponent(select).vm.$emit('update:modelValue', 'album')
+  await flushPromises()
+  expect(store.updatePlaybackPreferences).toHaveBeenLastCalledWith({ music_replaygain: 'album' })
   expect(fields[1].props('modelValue')).toBe('button')
   view.unmount()
 })

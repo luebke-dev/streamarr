@@ -365,6 +365,7 @@ export function createRemoteControl() {
     const payload = {
       item_ids: itemIds,
       ...(options.mediaType ? { media_type: options.mediaType } : {}),
+      ...(options.music && { music: options.music }),
       ...(options.replaceMediaId ? { replace_media_id: options.replaceMediaId } : {}),
       play_command: options.playCommand || options.play_command || 'play_now',
       start_index: options.startIndex ?? options.start_index,

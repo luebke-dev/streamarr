@@ -14,7 +14,10 @@ export async function sendPlayback(remote, device, guid, position, signal, queue
   const options = { startPositionSeconds: start }
   if (queue) {
     if (queue.ids[queue.index] !== guid || queue.ids.length > MAX_REMOTE_TRACKS) return false
+    const { order, repeat, radio_seed, local_only } = queue
+    const music = { order, repeat, radio_seed, local_only }
     Object.assign(options, { startIndex: queue.index, mediaType: 'audio' })
+    if (Object.values(music).some(Boolean)) options.music = music
   }
   const before = await nowPlaying(device)
   if (signal.aborted) return false
@@ -66,9 +69,12 @@ export async function receivePlayback(device, router, expectedGuid = null) {
       if (transfer !== pending) return false
       const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
       const index = data.queue_state?.current_index
+      const { order, repeat_mode, radio_seed, local_only } = data.queue_state || {}
+      const music = { order, repeat: repeat_mode, radio_seed, local_only }
+      const settings = Object.values(music).some(Boolean) ? [undefined, 'play_now', music] : []
       ok =
         ids[index] === guid
-          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start)
+          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start, ...settings)
           : await playMusicQueue(useAudioPlayerStore(), [guid], 0, start)
     } else {
       ok = !(await router.push({

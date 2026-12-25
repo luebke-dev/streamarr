@@ -4,12 +4,14 @@ import { createPlaybackRetry, transportFailure } from 'src/features/playback/use
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { saveViewingHistory } from 'src/features/playback/progress/historyApi'
-import { getMediaAvailability } from 'src/features/library/mediaService'
-import { requestPlayback as requestMedia, getAudioFileUrl, getPlaylistUrl } from 'src/features/playback/usePlay'
+import { getAudioFileUrl } from 'src/features/playback/usePlay'
 import { formatTime } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
-import { readDownloadPhase, readDownloadProgress } from 'src/features/downloads/downloadPhase'
-import { groupAlbumTracks, localSong, playerTrack } from 'src/features/music/musicTracks'
+import { bindAudio, musicLevels, playbackVolume, releaseAudioUrl, unloadAudio } from './audioElements'
+import { createTransitions } from './audioTransitions'
+import { resolveAudioUrl } from './audioSource'
+import { fetchMix } from './listening'
+import { groupAlbumTracks, localSong, playerTrack, MAX_REMOTE_TRACKS } from 'src/features/music/musicTracks'
 
 export const useAudioPlayerStore = defineStore('audioPlayer', {
   state: () => ({
@@ -46,6 +48,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     lyricsStatus: 'idle',
     // Audio element reference (managed outside Vue reactivity)
     _audio: null,
+    _transitions: null,
+    listening: musicLevels(),
+    radioSeed: null,
+    _radio: null,
     _recovery: null,
     _loadId: 0,
     _playbackId: null,
@@ -64,6 +70,13 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       return state.repeat === 'all' || (state.shuffle
         ? state._upcoming.length > 0
         : state.queueIndex < state.queue.length - 1)
+    },
+    nextSongIndex(state) {
+      if (!state.currentTrack || state.currentTrack.bookGuid || !state.queue.length) return null
+      if (state.repeat === 'one') return state.queueIndex
+      if (state.shuffle) return state._upcoming[0] ?? null
+      if (state.queueIndex + 1 < state.queue.length) return state.queueIndex + 1
+      return state.repeat === 'all' ? 0 : null
     },
     hasPrevious: (state) => state.currentTime > 3 || state.hasPreviousTrack,
     hasPreviousTrack: (state) => (state.currentTrack?.bookGuid
@@ -85,43 +98,22 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     init() {
       if (this._audio) return
       this._recovery = markRaw(createPlaybackRetry())
-      const audio = new Audio()
-      audio.volume = this.volume
+      this._audio = markRaw(new Audio())
+      this._audio.volume = this.volume
+      this._transitions = markRaw(createTransitions(this))
+      bindAudio(this, this._audio)
+    },
 
-      audio.addEventListener('timeupdate', () => {
-        if (!this.currentTrack || audio.error || this.statusMessage === 'reconnecting') return
-        this.currentTime = audio.currentTime
-        if (!audio.ended) this._maybeReportProgress()
-      })
-      audio.addEventListener('durationchange', () => {
-        if (this.currentTrack && Number.isFinite(audio.duration)) this.duration = audio.duration
-      })
-      audio.addEventListener('ended', () => {
-        if (this.currentTrack && audio.ended && !audio.error && this.statusMessage !== 'reconnecting') this._onTrackEnded()
-      })
-      audio.addEventListener('playing', () => {
-        if (!this.currentTrack || audio.paused) return
-        this.statusMessage = null
-        this.isPlaying = true
-        this.isLoading = false
-      })
-      audio.addEventListener('pause', () => {
-        if (!audio.paused || audio.error || this.statusMessage === 'reconnecting') return
-        this._flushProgress()
-        this.isPlaying = false
-      })
-      audio.addEventListener('waiting', () => {
-        if (this.currentTrack && !audio.paused) this.isLoading = true
-      })
-      audio.addEventListener('error', () => {
-        if (!this.isVisible || !audio.getAttribute('src')) return
-        this._handleAudioError()
-      })
-
-      this._audio = audio
+    configureMusic(prefs) {
+      this.listening = musicLevels(prefs)
+      if (!this.listening.continuous) this._transitions?.reset()
+      if (!this.listening.autoplay && !this.radioSeed) this._cancelRadio()
+      this._transitions?.adjustVolume()
+      this._transitions?.tick()
     },
 
     _handleAudioError() {
+      this._transitions?.reset()
       const reconnecting = this.statusMessage === 'reconnecting'
       const network = transportFailure({ code: this._audio.error?.code })
       if (this.currentTrack && this.isPlaying && (network || reconnecting)) {
@@ -159,7 +151,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
      * @param {Object} track - Track info: { guid, title, artist, albumTitle, albumArt, duration }
      * @param {Array} [albumTracks] - Optional: full album track list for queueing
      */
-    async play(track, albumTracks = null, start = 0, index = null, initialUrl = null) {
+    async play(track, albumTracks = null, start = 0, index = null, options = {}) {
       this.init()
       this._flushProgress()
       this.error = null
@@ -178,8 +170,23 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         this.queueIndex = 0
       }
 
-      this._resetShuffle(track)
-      await this._loadAndPlay(track, { start, initialUrl })
+      this.radioSeed = options.radio_seed || null
+      const { order, repeat } = options
+      const valid = Array.isArray(order) && order.length === this.queue.length &&
+        order.every(i => Number.isInteger(i) && this.queue[i]) && new Set(order).size === order.length
+      if (['all', 'off', 'one'].includes(repeat)) {
+        this.repeat = repeat
+        this.shuffle = valid
+      }
+      if (valid) {
+        this.shuffle = true
+        const current = order.indexOf(this.queueIndex)
+        this._shuffleHistory = order.slice(0, current)
+        this._upcoming = order.slice(current + 1)
+      } else {
+        this._resetShuffle(track)
+      }
+      await this._loadAndPlay(track, { start, initialUrl: options.initialUrl })
     },
 
     async playBook(bookGuid, playback, saved) {
@@ -192,7 +199,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       const track = tracks[Math.max(0, index)]
       if (!track) return
       const url = playback.media_source_id === track.guid ? getAudioFileUrl(playback.token) : null
-      await this.play(track, tracks, index < 0 ? 0 : Number(resume[2]), Math.max(0, index), url)
+      await this.play(track, tracks, index < 0 ? 0 : Number(resume[2]), Math.max(0, index), { initialUrl: url })
     },
 
     setBookSpeed(speed) {
@@ -221,6 +228,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       if (!this.currentTrack || this.currentTrack.bookGuid) return
       const items = (Array.isArray(tracks) ? tracks : [tracks]).filter((item) => item?.guid && !item.bookGuid)
       if (!items.length) return
+      if (next) this._transitions?.invalidate()
       const at = next ? this.queueIndex + 1 : this.queue.length
       this.queue.splice(at, 0, ...items)
       if (this.shuffle) {
@@ -236,6 +244,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
      * Internal: load a track's audio source and start playback
      */
     async _loadAndPlay(track, { start = 0, initialUrl = null, step = 1 } = {}) {
+      this._transitions?.reset()
+      this._cancelRadio()
       this.queueStep = step
       this._recovery?.cancel()
       this._flushProgress()
@@ -245,10 +255,9 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       // A new selection owns the queue immediately. Never play or report
       // the previous title while waiting for the selected download.
       if (this.currentTrack) {
+        if (Boolean(this.currentTrack.bookGuid) !== Boolean(track.bookGuid)) this.setSleepTimer(0)
         this.currentTrack = null
-        this._audio.pause()
-        this._audio.removeAttribute?.('src')
-        this._audio.load?.()
+        unloadAudio(this._audio)
       }
       this.isPlaying = false
       this.currentTime = this.duration = 0
@@ -260,15 +269,11 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this.isVisible = true
 
       try {
-        // Get the audio source URL — may poll while downloading
-        if (track.needsTitle) {
-          const { getMediaItem } = await import('src/features/library/mediaApi')
-          const item = await getMediaItem(track.guid, { load_files:false, load_releases:false, load_external_ids:false })
-          if (loadId !== this._loadId) return
-          Object.assign(track, playerTrack({ ...item, guid: track.guid }), { needsTitle:false })
+        const audioUrl = initialUrl || await this._getAudioUrl(track, loadId)
+        if (loadId !== this._loadId) {
+          releaseAudioUrl(audioUrl)
+          return
         }
-        const audioUrl = initialUrl || await this._getAudioUrl(track.bookGuid || track.guid, loadId, track.bookGuid ? track.guid : undefined)
-        if (loadId !== this._loadId) return
         if (!audioUrl) {
           this.error ||= 'unavailable'
           this.statusMessage = null
@@ -278,11 +283,11 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
         // Now switch to the new track
         this.requestedTrack = null
-        if (Boolean(this.currentTrack?.bookGuid) !== Boolean(track.bookGuid)) this.setSleepTimer(0)
         this.currentTrack = track
         this.duration = track.duration || 0
         this.currentTime = Number.isFinite(start) && start > 0 ? start : 0
         this._beginListen()
+        this._audio.volume = playbackVolume(this)
         this._audio.src = audioUrl
         this._audio.playbackRate = track.bookGuid ? this.bookSpeed : 1
         if (this.currentTime) this._audio.currentTime = this.currentTime
@@ -319,86 +324,41 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
-    /** Poll for a playable audio source while the requested file is downloading. */
-    async _getAudioUrl(mediaGuid, loadId, sourceId) {
-      const maxAttempts = 120 // ~10 min at 5s intervals
-      const pollInterval = 5000
+    _getAudioUrl(track, loadId, prefetch = false) {
+      return resolveAudioUrl(this, track, loadId, prefetch)
+    },
 
-      const requestPlayback = () => requestMedia(mediaGuid, {
-        ...(sourceId && { media_source_id: sourceId }),
-        supported_audio_codecs: 'aac,mp3,opus,flac,vorbis',
-      })
+    _cancelRadio() {
+      if (this._audio?.ended) this.isPlaying = false
+      this._radio?.abort()
+      this._radio = null
+    },
 
-      try {
-        let playback = await requestPlayback()
-        if (loadId !== this._loadId) return null
-        // Search and acquisition have independent permissions and rate limits.
-        // Confirm this one user-initiated play once its release search has finished.
-        let awaitingRelease = playback.status === 'searching'
-
-        for (let attempt = 0; playback.status && playback.status !== 'ready'; attempt++) {
-          if (attempt >= maxAttempts || loadId !== this._loadId) return null
-          const phase = readDownloadPhase(playback)
-          if (playback.status === 'request') {
-            this.error = 'request'
-            return null
-          }
-          if (['unavailable', 'failed', 'error'].includes(playback.status) ||
-              ['failed', 'error', 'cancelled', 'canceled', 'probe_failed'].includes(phase)) {
-            this.error = 'unavailable'
-            return null
-          }
-          if (phase === 'paused') {
-            // Only a new user action may resume waiting after a deliberate pause.
-            this.error = 'paused'
-            return null
-          }
-          this.statusMessage = phase || 'preparing'
-          this.downloadProgress = readDownloadProgress(playback.download_progress)
-          await new Promise((resolve) => setTimeout(resolve, pollInterval))
-          if (loadId !== this._loadId) return null
-
-          let state
-          try {
-            state = await getMediaAvailability(mediaGuid)
-          } catch (error) {
-            if (transportFailure(error)) continue
-            throw error
-          }
-          if (loadId !== this._loadId) return null
-          const readyToAcquire = awaitingRelease && (
-            state?.status === 'downloadable' ||
-            (state?.status === 'downloading' && readDownloadPhase(state) === 'preparing')
-          )
-          if (readyToAcquire || state?.status === 'available') {
-            awaitingRelease = false
-            playback = await requestPlayback()
-            if (loadId !== this._loadId) return null
-          } else {
-            playback = state || playback
-          }
-        }
-
-        if (loadId !== this._loadId) return null
-
-        this.error = null
-        this.statusMessage = null
-        const { token, audio_only, session_id } = playback
-
-        if (audio_only && token) {
-          return getAudioFileUrl(token)
-        }
-
-        if (session_id && token) {
-          return getPlaylistUrl(session_id, token)
-        }
-      } catch (err) {
-        logger.warn('Could not get audio stream:', err.message)
-      }
-      return null
+    _extendRadio() {
+      const current = this.currentTrack
+      if (!current || current.bookGuid || current.deviceOnly || this.hasNext || this.repeat !== 'off' ||
+          (!this.radioSeed && !this.listening.autoplay) || this.queue.length >= MAX_REMOTE_TRACKS) return
+      if (this._radio) return this._radio.result
+      const controller = markRaw(new AbortController())
+      this._radio = controller
+      const id = this._loadId
+      const seed = this.radioSeed || current.guid
+      controller.result = fetchMix('radio', {
+        seed, exclude: this.queue.map(t => t.guid), signal: controller.signal,
+      }).then(({ tracks }) => {
+        if (id !== this._loadId || controller.signal.aborted || this.hasNext ||
+            this.repeat !== 'off' || (!this.radioSeed && !this.listening.autoplay)) return
+        const next = tracks.slice(0, MAX_REMOTE_TRACKS - this.queue.length)
+        if (!next.length) return
+        this.addToQueue(next)
+        this._transitions?.tick()
+      }).catch(() => {}) // Empty or offline radio never interrupts a playing song.
+      return controller.result
     },
 
     pause() {
+      this._cancelRadio()
+      this._transitions?.pause()
       if (this.statusMessage === 'reconnecting') {
         this._recovery.cancel()
         this.statusMessage = null
@@ -454,14 +414,18 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this._upcoming = order
     },
 
-    async selectQueueIndex(index) {
-      if (!Number.isInteger(index) || !this.queue[index]) return
+    _selectSlot(index) {
       if (this.shuffle && !this.currentTrack?.bookGuid && index !== this.queueIndex) {
         this._shuffleHistory = this._shuffleHistory.filter((i) => i !== index)
         this._upcoming = this._upcoming.filter((i) => i !== index)
         if (this.queueIndex >= 0) this._shuffleHistory.push(this.queueIndex)
       }
       this.queueIndex = index
+    },
+
+    async selectQueueIndex(index) {
+      if (!Number.isInteger(index) || !this.queue[index]) return
+      this._selectSlot(index)
       await this._loadAndPlay(this.queue[index])
     },
 
@@ -502,6 +466,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     seek(time) {
       if (this._audio && this.currentTrack && Number.isFinite(time)) {
         const offset = Math.max(0, Math.min(time, this.duration || Infinity))
+        this._transitions?.reset()
         this._audio.currentTime = offset
         this.currentTime = offset
         // The slider commits on release. Also save explicit jumps (including
@@ -523,7 +488,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
     setVolume(vol, persist = true) {
       this.volume = Math.max(0, Math.min(1, vol))
-      if (this._audio) this._audio.volume = this.volume
+      if (this._audio) this._audio.volume = playbackVolume(this)
+      this._transitions?.adjustVolume()
       if (persist) LocalStorage.set('audio-player-volume', this.volume)
     },
 
@@ -535,17 +501,22 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
     setRepeat(mode) {
       if (!['off', 'all', 'one'].includes(mode)) return
+      this._transitions?.invalidate()
       this.repeat = mode
       LocalStorage.set('audio-player-repeat', this.repeat)
     },
 
     toggleShuffle() {
+      this._transitions?.invalidate()
       this.shuffle = !this.shuffle
       this._resetShuffle()
       LocalStorage.set('audio-player-shuffle', this.shuffle)
     },
 
     clearQueue() {
+      this._transitions?.reset()
+      this._cancelRadio()
+      this.radioSeed = null
       this.queue = []
       this.queueIndex = -1
       this._shuffleHistory = []
@@ -558,11 +529,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       if (report) this._flushProgress()
       this.currentTrack = this.requestedTrack = null
       this._loadId++
-      if (this._audio) {
-        this._audio.pause()
-        this._audio.removeAttribute?.('src')
-        this._audio.load?.()
-      }
+      unloadAudio(this._audio)
       this.isLoading = false
       this.isPlaying = false
       this.isVisible = false
@@ -601,7 +568,28 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this._fromStart = this.currentTime === 0
     },
 
+    _acceptPreparedTrack(index, audio) {
+      void this._reportProgress(true)
+      this._loadId++
+      this._recovery?.cancel()
+      this._cancelRadio()
+      this._selectSlot(index)
+      this.queueStep = 1
+      this.currentTrack = this.queue[index]
+      this._audio = audio
+      bindAudio(this, audio)
+      this.lyrics = null
+      this.lyricsStatus = 'idle'
+      this.isLoading = audio.paused
+      this.isPlaying = !audio.paused
+      this.currentTime = audio.currentTime || 0
+      this.duration = Number.isFinite(audio.duration) ? audio.duration : this.currentTrack.duration || 0
+      this._beginListen()
+      this._fromStart = true
+    },
+
     _onTrackEnded() {
+      if (this._transitions?.advance()) return
       // Report completion before moving on
       this._reportProgress(true)
       if (this.requestedTrack) {
@@ -615,7 +603,16 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         void this.resume()
         return
       }
-      this.next()
+      const pending = this._extendRadio()
+      if (pending) {
+        // Pinia wraps action promises. The controller identifies the original request.
+        const radio = this._radio
+        void pending.then(() => {
+          if (this._radio === radio && this._audio?.ended) void this.next()
+        })
+      } else {
+        void this.next()
+      }
     },
 
     /**
@@ -680,6 +677,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
     removeFromQueue(index) {
       if (!Number.isInteger(index) || index < 0 || index >= this.queue.length || this.currentTrack?.bookGuid) return
+      this._transitions?.invalidate()
       this.queue.splice(index, 1)
       const adjust = (values) => values.filter((i) => i !== index).map((i) => i > index ? i - 1 : i)
       this._shuffleHistory = adjust(this._shuffleHistory)

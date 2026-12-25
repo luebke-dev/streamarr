@@ -139,8 +139,8 @@ export function onNativeDownloadEvent(handler) {
   }
 }
 
-export async function localBookUrl(key, localUrl) {
+export async function localContentUrl(key, localUrl, type = '') {
   if (!isDesktopApp()) return window.Capacitor?.convertFileSrc(localUrl)
-  const data = await invoke('offline_book', { key })
-  return URL.createObjectURL(new Blob([data]))
+  const data = await invoke('offline_content', { key })
+  return URL.createObjectURL(new Blob([data], { type }))
 }

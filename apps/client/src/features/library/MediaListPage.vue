@@ -15,6 +15,7 @@
 
     <!-- Render sections from layout config -->
     <template v-else-if="displaySections.length > 0">
+      <MusicMixCards v-if="showStandaloneMusicLinks" />
       <div v-if="showStandaloneMusicLinks" class="section-container">
         <MusicLibraryLinks />
       </div>
@@ -150,6 +151,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { searchGamesIgdb } from 'src/features/gaming/gameCatalog'
 import LibraryEmptyState from 'src/features/library/LibraryEmptyState.vue'
+import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from 'src/features/library/sections/MusicLibraryLinks.vue'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { MediaTypes } from 'src/features/library/mediaApi'
@@ -202,6 +204,8 @@ const displaySections = computed(() => {
     const visible = arrangeHome(layoutSections.value, homePrefs.value)
     return visible.length ? visible : layoutSections.value
   }
+  if (mediaType.value === MediaTypes.MUSIC)
+    return layoutSections.value.filter((row) => row.section_type !== 'trailers')
   return layoutSections.value
 })
 const launcherSection = computed(() =>

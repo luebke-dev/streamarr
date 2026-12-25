@@ -5,7 +5,8 @@ import {
   resolveMusicSelection,
 } from 'src/features/music/musicPlayback'
 
-const { play, cast, target, load, children, dialog } = vi.hoisted(() => ({
+const { play, cast, target, load, children, dialog, saved } = vi.hoisted(() => ({
+  saved: vi.fn(),
   play: vi.fn(),
   cast: vi.fn(),
   target: {
@@ -18,6 +19,7 @@ const { play, cast, target, load, children, dialog } = vi.hoisted(() => ({
   load: vi.fn(),
   children: vi.fn(),
 }))
+vi.mock('src/shared/api/client', () => ({ api: { get: saved } }))
 vi.mock('quasar', () => ({ Dialog: { create: dialog } }))
 vi.mock('src/features/music/MusicTargetDialog.vue', () => ({ default: {} }))
 vi.mock('src/features/music/audioPlayer', () => ({ useAudioPlayerStore: () => ({ play }) }))
@@ -42,6 +44,7 @@ const album = [1, 2, 3, 4].map((number) => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  saved.mockResolvedValue({ data: null })
   load.mockResolvedValue(album[2])
   children.mockResolvedValue([...album].reverse())
   target.hasRemoteTarget = false
@@ -51,6 +54,43 @@ beforeEach(() => {
     target.targetDevice = null
   })
   cast.mockResolvedValue(true)
+})
+
+it('resumes the last queue from another device at the correct repeated slot', async () => {
+  const options = { repeat: 'all', order: [1, 2, 0], radio_seed: 'artist' }
+  saved.mockResolvedValue({
+    data: { tracks: [album[2], album[0], album[2]], index: 2, ...options },
+  })
+  await playLibraryMusic({ guid: '3' }, { resumeAt: 38 })
+  expect(saved).toHaveBeenCalledWith('/api/music/queue/3', expect.any(Object))
+  expect(children).not.toHaveBeenCalled()
+  const [track, tracks, seconds, index, state] = play.mock.calls[0]
+  expect(track).toBe(tracks[2])
+  expect(tracks.map((entry) => entry.guid)).toEqual(['3', '1', '3'])
+  expect(tracks.every((entry) => entry.localOnly)).toBe(true)
+  expect({ seconds, index }).toEqual({ seconds: 38, index: 2 })
+  expect(state).toEqual({ ...options, local_only: true })
+})
+
+it('ignores a mismatched snapshot and a slow resume that lost to a later selection', async () => {
+  saved.mockResolvedValue({ data: { tracks: album, index: 0 } })
+  await playLibraryMusic({ guid: '3' }, { resumeAt: 0 })
+  expect(children).toHaveBeenCalledOnce()
+  expect(play.mock.calls[0][0].guid).toBe('3')
+  let resolve
+  saved.mockImplementationOnce(
+    () =>
+      new Promise((ok) => {
+        resolve = ok
+      }),
+  )
+  const first = playLibraryMusic({ guid: '3' }, { resumeAt: 20 })
+  await vi.waitFor(() => expect(resolve).toBeDefined())
+  load.mockResolvedValue(album[0])
+  await playLibraryMusic({ guid: '1' })
+  resolve({ data: { tracks: album, index: 2 } })
+  await first
+  expect(play.mock.calls.map(([track]) => track.guid)).toEqual(['3', '1'])
 })
 
 function selectRemote(answer, mediaType = 'episode') {

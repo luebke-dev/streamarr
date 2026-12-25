@@ -145,7 +145,7 @@
             :show-add-to-list="true"
             :show-favorite="feedbackSupported"
             :show-played="!isGame && !isContainerType && !isUnavailable"
-            :show-instant-mix="!isGame && !isContainerType && !isUnavailable"
+            :show-instant-mix="!isGame && !isMusicType && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
             :show-admin="showAdminTools"
             @admin="adminOpen = true"
@@ -192,6 +192,17 @@
               />
             </template>
             <template #custom-actions>
+              <q-btn
+                v-if="(isArtist || isSong) && mediaItem.guid"
+                outline color="grey-7" icon="mdi-radio-tower" size="md"
+                :aria-label="$t('audioPlayer.mix.radio')" @click="openMusicMix('radio', mediaItem.guid)"
+              >
+                <q-tooltip>{{ $t('audioPlayer.mix.radio') }}</q-tooltip>
+              </q-btn>
+              <MusicDownloadButton
+                v-if="isAlbum && mediaItem.guid" :key="mediaItem.guid"
+                kind="album" :guid="mediaItem.guid" :title="mediaItem.title" :prepare="offlineAlbum"
+              />
               <MusicQueueButton
                 v-if="canQueue && isMusicType && !isUnavailable"
                 @queue="queueMusic"
@@ -357,8 +368,9 @@ import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useDetailMusic } from 'src/features/library/details/useDetailMusic'
-import { playerTrack } from 'src/features/music/musicTracks'
+import { openMusicMix } from 'src/features/music/musicPlayback'
 import { musicDeviceName } from 'src/features/music/musicPlayback'
+import MusicDownloadButton from 'src/features/music/MusicDownloadButton.vue'
 import MusicQueueButton from 'src/features/music/MusicQueueButton.vue'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { useDetailData } from './useDetailData'
@@ -413,6 +425,7 @@ export default {
     MediaChildrenSection,
     ArtistBiographySource,
     MusicQueueButton,
+    MusicDownloadButton,
     MediaExternalLinks,
   },
   setup() {
@@ -543,7 +556,8 @@ export default {
     })
 
     const showOffline = computed(() =>
-      canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value),
+      canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value ||
+        (isSong.value && (files.value.length > 0 || availability.value?.status === 'available'))),
     )
 
     const heroTitle = computed(() => {
@@ -607,7 +621,7 @@ export default {
     })
 
     const {
-      groupedTracks, albumLength, isMultiDisc, activeSong, canQueue, playTrack, playTracks, queueMusic, formatTrackDuration,
+      groupedTracks, offlineAlbum, albumLength, isMultiDisc, activeSong, canQueue, playTrack, queueMusic, formatTrackDuration,
     } = useDetailMusic({ mediaItem, parentItem, showItem, children, getPosterUrl })
 
     // Dynamic labels and routes based on media type
@@ -835,10 +849,6 @@ export default {
         if (items.length === 0) return
         const itemIds = items.map((item) => item.guid).filter(Boolean)
 
-        if (isMusicType.value) {
-          await playTracks(items.map((item) => playerTrack(item, { getPosterUrl })))
-          return
-        }
         if (await playSelectedRemoteInstantMix(itemIds)) return
 
         const first = items[0]
@@ -994,8 +1004,10 @@ export default {
       toggleFavorite,
       togglePlayed,
       playInstantMix,
+      openMusicMix,
       formatTrackDuration,
       groupedTracks,
+      offlineAlbum,
       albumLength,
       isMultiDisc,
       activeSong,

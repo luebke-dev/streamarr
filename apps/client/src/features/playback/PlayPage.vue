@@ -346,7 +346,7 @@ import {
 import { getNativePlayer } from 'src/platform/nativePlayer'
 import { offlineItem, describeDownload } from 'src/features/downloads/offlineLibrary'
 import { getPlaybackResume, getPositionHistory } from 'src/features/playback/progress/historyApi'
-import { localBookUrl } from 'src/platform/nativeOffline'
+import { localContentUrl } from 'src/platform/nativeOffline'
 import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.vue'
@@ -537,7 +537,9 @@ let localOpening = false
 async function openDownload(response) {
   const id = uuid.value
   if (response.book) {
-    const url = await localBookUrl(response.offlineKey, response.direct_file_url).catch(() => null)
+    const url = await localContentUrl(response.offlineKey, response.direct_file_url).catch(
+      () => null,
+    )
     if (!url) return false
     if (id !== uuid.value || offlineItem(id)?.key !== response.offlineKey) {
       if (url.startsWith('blob:')) URL.revokeObjectURL(url)

@@ -3,7 +3,7 @@
     <q-card flat bordered>
       <q-card-section>
         <div class="q-gutter-md">
-          <PlaybackSkipFields :prefs="prefs" :busy="updating" @change="save" />
+          <PlaybackSkipFields :prefs="prefs" :busy="updating" @change="saveSkip" />
         </div>
         <section v-if="isAndroidApp() && owner && permitted" class="q-mt-lg">
           <q-toggle
@@ -39,6 +39,7 @@
         </section>
       </q-card-section>
     </q-card>
+    <MusicPlaybackFields class="q-mt-md" :prefs="prefs" :busy="updating" @change="save" />
   </div>
 </template>
 
@@ -46,6 +47,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
+import MusicPlaybackFields from './MusicPlaybackFields.vue'
 import PlaybackSkipFields from 'src/features/playback/markers/PlaybackSkipFields.vue'
 import { logger } from 'src/shared/utils/logger'
 
@@ -85,6 +87,7 @@ async function load() {
   try {
     const response = await authStore.fetchPlaybackPreferences()
     prefs.value = {
+      ...response,
       skip_intro_mode: response.skip_intro_mode || 'button',
       skip_outro_mode: response.skip_outro_mode || 'button',
       skip_credits_mode: response.skip_credits_mode || 'button',
@@ -97,10 +100,15 @@ async function load() {
   }
 }
 
-async function save(updated) {
+function saveSkip({ skip_intro_mode, skip_outro_mode, skip_credits_mode }) {
+  return save({ skip_intro_mode, skip_outro_mode, skip_credits_mode })
+}
+
+async function save(changes) {
   updating.value = true
   try {
-    prefs.value = await authStore.updatePlaybackPreferences(updated)
+    const result = await authStore.updatePlaybackPreferences(changes)
+    prefs.value = { ...prefs.value, ...result }
   } catch (error) {
     logger.error('Failed to update playback preferences:', error)
   } finally {

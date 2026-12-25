@@ -143,7 +143,7 @@ export default boot(({ router, app }) => {
           if (usePartyStore().isInParty) return false
           const failure = await router.replace({ path: `/media/${replacement}` })
           return !failure && owner === authStore.user?.guid
-        }, payload.play_command)
+        }, payload.play_command, payload.music)
       } catch (error) {
         logger.warn('[RemoteControl] Music queue unavailable', error)
       }

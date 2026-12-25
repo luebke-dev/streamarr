@@ -56,7 +56,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
   let revision = 0
   const canDownload = canDownloadNatively()
   const allowed = ref(false)
-  if (canDownload) {
+  if (canDownload && !options.prepared) {
     watch(
       guid,
       async (id, _, invalidate) => {
@@ -120,7 +120,12 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
 
     try {
       const scope = offlineScope()
-      if (!scope || !(await checkDownloads()) || navigator.onLine === false) {
+      const prepared = options.prepared
+      if (
+        !scope ||
+        (prepared ? prepared.scope !== scope : !(await checkDownloads())) ||
+        navigator.onLine === false
+      ) {
         throw new Error('Offline-Downloads nicht verfügbar.')
       }
       if (request !== revision || scope !== offlineScope()) return
@@ -136,12 +141,15 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
         }
         if (scope !== offlineScope() || request !== revision) return
       }
-      await store.requestOfflineSync([guid()])
-      if (request !== revision) return
+      // Album/playlist transfers already have an authorized entry from a
+      // batched sync request. Use the same native events and progress reports.
+      if (!prepared) {
+        await store.requestOfflineSync([guid()])
+        if (request !== revision || scope !== offlineScope()) return
+        await report({ status: 'queued', progress: 0 })
+      }
       queued = true
-      await report({ status: 'queued', progress: 0 })
-
-      const item = await waitForDownloadUrl(request)
+      const item = prepared ? prepared.entry : await waitForDownloadUrl(request)
       if (request !== revision) return
       if (!item) {
         status.value = 'failed'
@@ -151,11 +159,17 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       }
 
       if (scope !== offlineScope()) return
-      const key = rememberDownload(guid(), item, options.wifiOnly, options.playbackData?.value)
+      const key = rememberDownload(
+        guid(),
+        item,
+        options.wifiOnly,
+        options.playbackData?.value,
+        prepared?.track,
+      )
       // Events first: the plugin can report progress before `download()` resolves.
       unsubscribe?.()
       unsubscribe = onNativeDownloadEvent((eventName, payload) => {
-        if (payload?.mediaGuid !== key || scope !== offlineScope()) return
+        if (payload?.mediaGuid !== key || scope !== offlineScope() || revision !== request) return
 
         if (eventName === 'download:progress') {
           status.value = 'downloading'

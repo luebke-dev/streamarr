@@ -15,6 +15,7 @@
       @primary-action="$emit('play-item', $event)"
       @secondary-action="$emit('navigate-to-item', $event)"
     />
+    <MusicMixCards v-if="isMusic && !loading" />
     <MediaRowSection
       v-if="isMusic && items.length > 1"
       :title="section.title || t('audioPlayer.yourCollection')"
@@ -33,6 +34,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
+import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
 import { searchMedia } from 'src/features/search/searchApi'

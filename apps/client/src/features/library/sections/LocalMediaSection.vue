@@ -7,8 +7,9 @@
     </div>
     <q-spinner v-if="loading" />
     <p v-else-if="!items.length">{{ t('mediaDetail.emptyDownloads') }}</p>
-    <div v-else class="local-posters">
-      <div v-for="item in items" :key="item.guid">
+    <OfflineMusicGroups v-else :items="items" :owner="owner" @remove="remove" />
+    <div v-if="posters.length" class="local-posters">
+      <div v-for="item in posters" :key="item.guid">
         <PosterCard
           :media="item"
           :image-url="item.cover"
@@ -50,7 +51,8 @@
 import { useRouter } from 'vue-router'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import { offlineCover } from 'src/shared/api/apiCacheStorage'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import OfflineMusicGroups from 'src/features/music/OfflineMusicGroups.vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useOfflineStore } from 'src/features/downloads/offline'
@@ -74,6 +76,7 @@ function retry() {
   window.location.reload()
 }
 const items = ref([])
+const posters = computed(() => items.value.filter((item) => item.type !== 'music'))
 const loading = ref(true)
 const store = useOfflineStore()
 const q = useQuasar()
@@ -105,6 +108,7 @@ onMounted(async () => {
     if (disposed || owner !== offlineScope()) return
     items.value = rows.map(({ blob, ...item }) => ({
       ...item,
+      ...(item.type === 'music' && { blob }),
       cover: blob && URL.createObjectURL(blob),
     }))
   } catch {

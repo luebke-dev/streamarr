@@ -101,6 +101,11 @@ function positionPayload(item, position) {
     progress_seconds: position.progress_seconds || 0,
     duration_seconds: position.duration_seconds || 0,
   }
+  if (item.type === 'music') {
+    payload.song_guid = item.guid
+    payload.playback_id = position.playback_id
+    payload.from_start = position.from_start
+  }
   if (item.type === 'book') {
     payload.progress_percentage = position.progress_percentage
     payload.extra_data = JSON.stringify({
@@ -150,6 +155,23 @@ export async function syncOfflinePositions(signal) {
 }
 
 export async function saveViewingHistory(payload) {
+  if (payload.content_type === 'music' && payload.song_guid) {
+    const item = offlineItem(payload.song_guid)
+    if (item?.type === 'music') {
+      const { progress_seconds, duration_seconds, playback_id, from_start } = payload
+      rememberPosition(item.guid, item.key, {
+        progress_seconds,
+        duration_seconds,
+        playback_id,
+        from_start,
+        is_completed: progress_seconds >= duration_seconds,
+        last_watched_at: new Date().toISOString(),
+        pending: crypto.randomUUID(),
+      })
+      if (!navigator.onLine) return
+      return uploadPosition(offlineItem(item.guid))
+    }
+  }
   if (payload.content_type === 'book' && payload.extra_data) {
     const guid = payload.content_guid
     const item = offlineItem(guid)

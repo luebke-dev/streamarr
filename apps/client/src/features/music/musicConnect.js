@@ -1,7 +1,12 @@
 import { computed, watch } from 'vue'
 import { getMediaItem } from 'src/features/library/mediaApi'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
-import { MAX_REMOTE_TRACKS, playerTrack, remoteMusicQueue } from 'src/features/music/musicTracks'
+import {
+  MAX_REMOTE_TRACKS,
+  playerTrack,
+  queueOptions,
+  remoteMusicQueue,
+} from 'src/features/music/musicTracks'
 
 // The session and playlist APIs describe an ordered queue in different shapes.
 export function musicQueueIds(command, payload) {
@@ -17,7 +22,15 @@ export function musicQueueIds(command, payload) {
 
 // Queue metadata is reconstructed locally. Only IDs travel between devices.
 let loading = 0
-export async function playMusicQueue(player, ids, index, seconds, beforePlay, mode = 'play_now') {
+export async function playMusicQueue(
+  player,
+  ids,
+  index,
+  seconds,
+  beforePlay,
+  mode = 'play_now',
+  options,
+) {
   if (
     !Array.isArray(ids) ||
     !Number.isInteger(index) ||
@@ -28,7 +41,8 @@ export async function playMusicQueue(player, ids, index, seconds, beforePlay, mo
     return false
   const request = ++loading
   const previous = player._loadId
-  const queue = ids.map((guid) => ({ guid, title: '…', needsTitle: true }))
+  const source = options?.local_only ? { localOnly: true } : {}
+  const queue = ids.map((guid) => ({ guid, title: '…', needsTitle: true, ...source }))
   const guid = ids[index]
   const item = await getMediaItem(guid, {
     load_releases: false,
@@ -37,7 +51,7 @@ export async function playMusicQueue(player, ids, index, seconds, beforePlay, mo
   })
   const current = () => request === loading && previous === player._loadId
   if (!current() || !item?.title || item.media_type !== 'SONGS') return false
-  queue[index] = playerTrack({ ...item, guid })
+  queue[index] = { ...playerTrack({ ...item, guid }), ...source }
   if (beforePlay && (!(await beforePlay(item)) || !current())) return false
   if (mode === 'play_next' || mode === 'play_last') {
     if (!player.currentTrack || player.currentTrack.bookGuid) return false
@@ -45,7 +59,7 @@ export async function playMusicQueue(player, ids, index, seconds, beforePlay, mo
     return true
   }
   if (mode === 'play_shuffle' && !player.shuffle) player.toggleShuffle()
-  await player.play(queue[index], queue, seconds, index)
+  await player.play(queue[index], queue, seconds, index, ...(options ? [options] : []))
   return player.currentTrack?.guid === guid && !player.error
 }
 
@@ -72,8 +86,24 @@ export function syncMusic(player, ws, route, auth) {
     },
     { flush: 'sync' },
   )
+  const stopOptions = watch(
+    [() => auth?.user?.guid, () => auth?.playbackPreferences],
+    ([owner, prefs]) => player.configureMusic?.(owner ? prefs : null),
+    { immediate: true },
+  )
+  const stopLoad = watch(
+    () => player.isVisible && auth?.user?.guid,
+    (owner) => {
+      if (owner && !auth.playbackPreferences) void auth.fetchPlaybackPreferences?.().catch(() => {})
+    },
+    { immediate: true },
+  )
   const path = () => route?.value?.path || ''
-  const currentQueue = computed(() => remoteMusicQueue(player.queue, player.queueIndex))
+  const currentQueue = computed(() =>
+    player.currentTrack?.bookGuid
+      ? null
+      : remoteMusicQueue(player.queue, player.queueIndex, queueOptions(player)),
+  )
   let lastQueue = null
   const stopStatus = watch(
     [
@@ -125,6 +155,8 @@ export function syncMusic(player, ws, route, auth) {
   )
   return () => {
     stopOwner()
+    stopOptions()
+    stopLoad()
     stopStatus()
   }
 }

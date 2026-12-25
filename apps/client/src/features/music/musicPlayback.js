@@ -9,6 +9,12 @@ import { playRemoteMusicQueue } from 'src/features/remote-control/useMediaCastPl
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { Dialog } from 'quasar'
+import { savedMusicQueue } from './listening'
+
+export async function openMusicMix(mode, seed) {
+  const { default: component } = await import('./MusicMixDialog.vue')
+  return Dialog.create({ component, componentProps: { mode, seed } })
+}
 
 export function musicDeviceName(target) {
   return target?.name || target?.browser || target?.platform || 'Streamarr'
@@ -45,7 +51,16 @@ async function chooseTarget(remote, target) {
  */
 export async function resolveMusicSelection(
   item,
-  { selected, children, albumDiscs, parent, grandparent, getPosterUrl, artistTracks } = {},
+  {
+    selected,
+    children,
+    albumDiscs,
+    parent,
+    grandparent,
+    getPosterUrl,
+    artistTracks,
+    localOnly = false,
+  } = {},
 ) {
   if (item.media_type === 'SONGS') {
     return [playerTrack(item, { album: parent, artist: grandparent, getPosterUrl })]
@@ -64,10 +79,8 @@ export async function resolveMusicSelection(
     songs = discs.flatMap((disc) => disc.tracks)
   }
   const byId = new Map(albums.map((album) => [album.guid, album]))
-  const queue = listeningQueue(
-    songs.filter((song) => song.media_type === 'SONGS'),
-    selected,
-  )
+  const entries = songs.filter((song) => song.media_type === 'SONGS')
+  const queue = localOnly ? entries.filter(localSong) : listeningQueue(entries, selected)
   const tracks = queue.map((song) =>
     playerTrack(song, { album: byId.get(song.parent_guid), artist, getPosterUrl }),
   )
@@ -77,8 +90,9 @@ export async function resolveMusicSelection(
   return tracks
 }
 
-export async function playTracks(tracks, index = 0, seconds = 0, onSent) {
+export async function playTracks(tracks, index = 0, seconds = 0, onSent, options) {
   if (!tracks?.[index]) return false
+  const settings = options ? [options] : []
   const remote = useRemoteControlStore()
   const target = remote.targetDevice
   let replacement
@@ -89,11 +103,11 @@ export async function playTracks(tracks, index = 0, seconds = 0, onSent) {
     else if (choice !== 'remote') replacement = choice
   }
   if (remote.hasRemoteTarget) {
-    if (!(await playRemoteMusicQueue(remote, tracks, index, seconds, replacement)))
+    if (!(await playRemoteMusicQueue(remote, tracks, index, seconds, replacement, ...settings)))
       throw new Error('Remote playback failed')
     onSent?.(musicDeviceName(target))
   } else {
-    await useAudioPlayerStore().play(tracks[index], tracks, seconds, index)
+    await useAudioPlayerStore().play(tracks[index], tracks, seconds, index, ...settings)
   }
   return true
 }
@@ -104,9 +118,11 @@ export async function playLibraryMusic(summary, { resumeAt, current = () => true
   const player = useAudioPlayerStore()
   const playback = player._loadId
   const item = await getMediaItem(summary.guid, { load_releases: false, load_external_ids: false })
-  let tracks = await resolveMusicSelection(item)
-  let index = 0
-  if (resumeAt != null && item.media_type === 'SONGS' && item.parent_guid) {
+  const resumeSong = resumeAt != null && item.media_type === 'SONGS'
+  const saved = resumeSong ? await savedMusicQueue(item.guid) : null
+  let tracks = saved?.tracks ?? (await resolveMusicSelection(item))
+  let index = saved?.index ?? 0
+  if (!saved && resumeSong && item.parent_guid) {
     // Restore the album queue if the selected song still belongs to it.
     const songs = await getMediaItemChildren(item.parent_guid)
     const ordered = groupAlbumTracks(songs).flatMap((disc) => disc.tracks)
@@ -119,5 +135,11 @@ export async function playLibraryMusic(summary, { resumeAt, current = () => true
   }
   // A later click takes precedence over a delayed album response.
   if (request !== selection || playback !== player._loadId || !current()) return true
-  return playTracks(tracks, index, Number.isFinite(resumeAt) && resumeAt > 0 ? resumeAt : 0)
+  return playTracks(
+    tracks,
+    index,
+    Number.isFinite(resumeAt) && resumeAt > 0 ? resumeAt : 0,
+    undefined,
+    saved?.options,
+  )
 }

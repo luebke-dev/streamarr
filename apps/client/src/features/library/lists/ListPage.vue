@@ -53,6 +53,14 @@
             :loading="playingPlaylist"
             @click="playPlaylist"
           />
+          <MusicDownloadButton
+            v-if="canSaveMusic"
+            :key="list.guid"
+            kind="playlist"
+            :guid="list.guid"
+            :title="getListName(list)"
+            :prepare="offlinePlaylist"
+          />
           <template v-if="canEditList">
             <q-btn
               unelevated
@@ -257,7 +265,8 @@ import { useAuthStore } from 'src/shared/session/auth'
 import { useListsStore } from 'src/features/library/lists/lists'
 import ListItemPicker from 'src/features/library/lists/ListItemPicker.vue'
 import { playTracks } from 'src/features/music/musicPlayback'
-import { playerTrack } from 'src/features/music/musicTracks'
+import MusicDownloadButton from 'src/features/music/MusicDownloadButton.vue'
+import { playerTrack, localSong } from 'src/features/music/musicTracks'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import { logger } from 'src/shared/utils/logger'
@@ -329,6 +338,10 @@ const owner = computed(() => {
 })
 const itemCount = computed(() => list.value?.item_count ?? listItems.value.length)
 const canPlay = computed(() => isPlaylist.value && itemCount.value > 0)
+const isMusicEntry = (item) => item.item_type?.toLowerCase() === 'music'
+const canSaveMusic = computed(
+  () => canPlay.value && listItems.value.length && listItems.value.every(isMusicEntry),
+)
 const liked = computed(
   () =>
     list.value?.user_interactions?.some(
@@ -401,6 +414,13 @@ function queueItemToAudioTrack(item) {
   })
 }
 
+async function offlinePlaylist() {
+  const id = list.value.guid
+  const queue = await listsStore.fetchPlaylistQueue(id)
+  if (list.value?.guid !== id || !queue?.items?.every(isMusicEntry)) return []
+  return queue.items.filter(localSong).map(queueItemToAudioTrack)
+}
+
 async function playPlaylist() {
   if (!list.value || playingPlaylist.value) return
 
@@ -412,8 +432,7 @@ async function playPlaylist() {
       return
     }
 
-    const audioItems = queue.items.filter((item) => item.item_type?.toLowerCase() === 'music')
-    if (audioItems.length === queue.items.length) {
+    if (queue.items.every(isMusicEntry)) {
       const tracks = queue.items.map(queueItemToAudioTrack)
       const startIndex = Math.min(queue.start_index || 0, tracks.length - 1)
       await playTracks(tracks, startIndex)

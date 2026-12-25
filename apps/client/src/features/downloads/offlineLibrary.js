@@ -104,7 +104,7 @@ function videoPosition(seconds, duration, watchedAt, isCompleted = false) {
   }
 }
 
-export function rememberDownload(guid, item, automatic = false, userData) {
+export function rememberDownload(guid, item, automatic = false, userData, track) {
   const scope = offlineScope()
   const data = scope && read(scope)
   if (!data?.allowed) throw new Error('Offline-Downloads nicht erlaubt.')
@@ -136,13 +136,22 @@ export function rememberDownload(guid, item, automatic = false, userData) {
     expires: item.expires_at,
     type,
     ...(isVideo(type) && { playback }),
+    ...(type === 'music' && {
+      playback,
+      artist: track?.artist,
+      albumTitle: track?.albumTitle,
+      albumGuid: track?.albumGuid,
+      artistGuid: track?.artistGuid,
+      replayGain: item.replay_gain ?? track?.replayGain ?? previous?.replayGain,
+      format: item.file_name?.split('.').pop().toLowerCase(),
+    }),
     ...(type === 'book' && {
       reading: previous?.reading,
       format: item.file_name?.split('.').pop().toLowerCase(),
     }),
   }
   localStorage.setItem(scope, JSON.stringify({ ...data, items }))
-  void pinOfflineArtwork().catch(() => {})
+  if (!track) void pinOfflineArtwork().catch(() => {})
   return key
 }
 
@@ -160,6 +169,10 @@ export function forgetDownload(guid) {
 export async function describeDownload(item) {
   const owner = offlineScope()
   const scope = owner && localStorage.getItem(owner + ':catalog')
+  if (item.type === 'music') {
+    // Music artwork belongs to the album. Never give it TV season labels.
+    return { ...item, artworkGuid: item.albumGuid || item.guid }
+  }
   if (!scope) return item
   const media = await catalogEntry(scope, item.guid)
   if (!media || media.guid !== item.guid) return item
@@ -220,7 +233,7 @@ export function downloadPosition(item) {
 export function rememberPosition(guid, key, position) {
   const scope = offlineScope()
   const item = offlineItem(guid)
-  if (!scope || !key || item?.key !== key || !(item.type === 'book' || isVideo(item.type)))
+  if (!scope || !key || item?.key !== key || !(item.type === 'book' || item.type === 'music' || isVideo(item.type)))
     return false
   const data = read(scope)
   data.items[guid][item.type === 'book' ? 'reading' : 'playback'] = position

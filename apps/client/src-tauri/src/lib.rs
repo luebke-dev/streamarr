@@ -310,7 +310,7 @@ pub fn run() {
             commands::playback::play_media,
             commands::playback::cancel_preload,
             commands::offline::offline_files,
-            commands::offline::offline_book,
+            commands::offline::offline_content,
             commands::offline::offline_download,
             commands::offline::offline_delete,
             commands::playback::player_state,

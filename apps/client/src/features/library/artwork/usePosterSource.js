@@ -50,6 +50,12 @@ export function usePosterSource(source, onError) {
   watch(
     () => toValue(source),
     async (sourceUrl, _, onCleanup) => {
+      if (sourceUrl instanceof Blob) {
+        const url = URL.createObjectURL(sourceUrl)
+        src.value = url
+        onCleanup(() => URL.revokeObjectURL(url))
+        return
+      }
       const base = getServerUrl().replace(/\/+$/, '')
       // Native API responses may contain a fully qualified URL for this same server.
       const source =
@@ -89,12 +95,15 @@ export function usePosterSource(source, onError) {
 export async function notificationArtwork(url) {
   if (!url) return null
   const base = getServerUrl().replace(/\/+$/, '')
-  const path = base && url.startsWith(base + '/api/') ? url.slice(base.length) : url
+  const path =
+    base && typeof url === 'string' && url.startsWith(base + '/api/') ? url.slice(base.length) : url
   let entry
   let bitmap
   try {
     let blob
-    if (path.startsWith('/api/')) {
+    if (path instanceof Blob) {
+      blob = path
+    } else if (path.startsWith('/api/')) {
       entry = acquire(path)
       blob = await entry.result
     } else if (path.startsWith('https://')) {

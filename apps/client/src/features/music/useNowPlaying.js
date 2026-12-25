@@ -45,7 +45,7 @@ function useTrackDetails(source, target) {
     async ([device, guid], _, cleanup) => {
       details.value = null
       const base = source.value
-      if (!isMediaGuid(guid) || base.bookGuid) return
+      if (!isMediaGuid(guid) || base.bookGuid || base.deviceOnly) return
       if (!device && base.albumGuid && base.artistGuid && base.artist && base.albumTitle) return
       let current = true
       cleanup(() => {
