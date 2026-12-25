@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
 use streamarr_downloader_common::queue::Promotion;
+use streamarr_downloader_common::vpn::DescriptorError;
 use uuid::Uuid;
 
 pub async fn create_job(
@@ -30,11 +31,10 @@ pub async fn create_job(
                 .unwrap_or_else(|| parsed.info_hash.clone());
             (name, Some(parsed.info_hash), Some(magnet.clone()), None)
         } else if let Some(ref url) = request.torrent_url {
-            let bytes = state
-                .network
-                .fetch(url)
-                .await
-                .map_err(|_| AppError::Unavailable)?;
+            let bytes = state.network.fetch(url).await.map_err(|err| match err {
+                DescriptorError::Invalid(reason) => AppError::InvalidTorrent(reason.into()),
+                DescriptorError::Unavailable => AppError::Unavailable,
+            })?;
             let parsed = parser::parse_torrent_file(&bytes)?;
             let name = request.name.clone().unwrap_or(parsed.name);
             let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);

@@ -7,6 +7,7 @@ use axum::Json;
 use base64::Engine;
 use chrono::Utc;
 use streamarr_downloader_common::queue::Promotion;
+use streamarr_downloader_common::vpn::DescriptorError;
 use uuid::Uuid;
 
 pub async fn create_job(
@@ -33,11 +34,10 @@ pub async fn create_job(
         String::from_utf8(decoded)
             .map_err(|e| AppError::InvalidNzb(format!("Invalid UTF-8 in NZB: {}", e)))?
     } else if let Some(ref url) = request.nzb_url {
-        let data = state
-            .network
-            .fetch(url)
-            .await
-            .map_err(|_| AppError::Unavailable)?;
+        let data = state.network.fetch(url).await.map_err(|err| match err {
+            DescriptorError::Invalid(reason) => AppError::InvalidNzb(reason.into()),
+            DescriptorError::Unavailable => AppError::Unavailable,
+        })?;
         String::from_utf8(data).map_err(|_| AppError::InvalidNzb("Invalid UTF-8 in NZB".into()))?
     } else {
         return Err(AppError::InvalidNzb(

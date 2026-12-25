@@ -20,6 +20,7 @@ use tokio_util::task::AbortOnDropHandle;
 use uuid::Uuid;
 
 const USER: &str = "streamarr";
+const WEB: &str = "descriptor";
 const HANDSHAKE: Duration = Duration::from_secs(8);
 
 // A torrent session can provide an in-process HTTP adapter for protocols
@@ -61,6 +62,9 @@ impl Proxy {
 
     pub fn url(&self) -> String {
         format!("socks5h://{USER}:{}@{}", self.password, self.address)
+    }
+    pub(super) fn web_url(&self) -> String {
+        format!("socks5h://{WEB}:{}@{}", self.password, self.address)
     }
     pub fn tunnel(&self) -> Arc<Tunnel> {
         self.tunnel.clone()
@@ -128,16 +132,17 @@ async fn open(
     tunnel: Arc<Tunnel>,
     service: LocalService,
 ) -> io::Result<Option<(ProxyStream, tokio_smoltcp::TcpStream)>> {
-    let (proto, _, target) = timeout(HANDSHAKE, async {
-        let (proto, _) =
-            Socks5ServerProtocol::accept_password_auth(socket, |u, p| u == USER && p == *secret)
-                .await?;
+    let (proto, public_only, target) = timeout(HANDSHAKE, async {
+        let (proto, mode) = Socks5ServerProtocol::accept_password_auth(socket, |u, p| {
+            (p == *secret && (u == USER || u == WEB)).then_some(u == WEB)
+        })
+        .await?;
         let (proto, command, target) = proto.read_command().await?;
         if !matches!(command, Socks5Command::TCPConnect) {
             proto.reply_error(&ReplyError::CommandNotSupported).await?;
             return Err(fast_socks5::server::SocksServerError::AuthenticationRejected);
         }
-        Ok((proto, command, target))
+        Ok((proto, mode == Some(true), target))
     })
     .await?
     .map_err(|_| offline())?;
@@ -146,7 +151,7 @@ async fn open(
         TargetAddr::Ip(a) => (a.ip().to_string(), a.port()),
         TargetAddr::Domain(h, p) => (h, p),
     };
-    if host.ends_with(".invalid") && port == 80 {
+    if !public_only && host.ends_with(".invalid") && port == 80 {
         let tx = service
             .lock()
             .map_err(|_| offline())?
@@ -163,6 +168,10 @@ async fn open(
     }
 
     let peers = tunnel.resolve(&host, port).await?;
+    if public_only && super::web::check_peers(&peers).is_err() {
+        let _ = proto.reply_error(&ReplyError::ConnectionNotAllowed).await;
+        return Err(offline());
+    }
     // One unresponsive provider address must not consume the whole budget.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(18);
     for (index, &addr) in peers.iter().enumerate() {

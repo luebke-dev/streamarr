@@ -11,6 +11,7 @@ mod profile;
 mod proxy;
 mod store;
 mod tunnel;
+mod web;
 
 use crate::auth::ServiceAuth;
 pub use proxy::{Proxy, ProxyStream};
@@ -29,6 +30,24 @@ use tokio::{
 };
 use tunnel::offline;
 pub use tunnel::Tunnel;
+use web::fetch;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DescriptorError {
+    Invalid(&'static str),
+    Unavailable,
+}
+
+impl From<io::Error> for DescriptorError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::InvalidInput => Self::Invalid("Expected a public HTTPS download URL"),
+            io::ErrorKind::InvalidData => Self::Invalid("Descriptor exceeds the size limit"),
+            io::ErrorKind::NotFound => Self::Invalid("Descriptor no longer available"),
+            _ => Self::Unavailable,
+        }
+    }
+}
 
 pub trait Resources: Default + Send + Sync + 'static {
     /// Authenticated NNTP connections currently in use, or live peer links.
@@ -76,14 +95,21 @@ impl Route {
     async fn start(store: &Store, policy: &Policy) -> io::Result<Self> {
         let client = reqwest::Client::builder()
             .no_proxy()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(60));
         if !policy.enabled {
-            return Ok(Self::Direct(client.build().map_err(|_| offline())?));
+            let direct = client
+                .dns_resolver(web::PublicResolver)
+                .build()
+                .map_err(|_| offline())?;
+            return Ok(Self::Direct(direct));
         }
         let profile = store.unseal(policy).map_err(|_| offline())?;
         let proxy = Arc::new(Proxy::start(Tunnel::start(profile).await?).await?);
-        let via = reqwest::Proxy::all(proxy.url()).map_err(|_| offline())?;
+        let via = reqwest::Proxy::all(proxy.web_url()).map_err(|_| offline())?;
         let http = client.proxy(via).build().map_err(|_| offline())?;
         let exit = exit::ExitMonitor::start(&proxy, &http);
         Ok(Self::Protected { proxy, http, exit })
@@ -217,31 +243,12 @@ impl<R: Resources> Network<R> {
     }
 
     /// Fetch NZB and torrent descriptors under the very same policy as the payload.
-    pub async fn fetch(&self, url: &str) -> io::Result<Vec<u8>> {
+    pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, DescriptorError> {
         let access = self.acquire().await;
-        fetch(access.http()?, url, 16 * 1024 * 1024).await
+        fetch(access.http()?, url, 16 * 1024 * 1024)
+            .await
+            .map_err(Into::into)
     }
-}
-
-async fn fetch(client: &reqwest::Client, url: &str, limit: usize) -> io::Result<Vec<u8>> {
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| io::Error::other("download request failed"))?;
-    let mut data = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| io::Error::other("download read failed"))?
-    {
-        if chunk.len() > limit - data.len() {
-            return Err(io::Error::other("response too large"));
-        }
-        data.extend_from_slice(&chunk);
-    }
-    Ok(data)
 }
 
 #[cfg(test)]

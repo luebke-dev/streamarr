@@ -198,12 +198,17 @@ async fn round_trip() {
     let ip = Ipv4Addr::new(198, 51, 100, 10);
     let net = server.net(ip.into()).unwrap();
     let dns = net.udp_bind((ip, 53).into()).await.unwrap();
+    let resolved = Arc::new(tokio::sync::Notify::new());
+    let lookup = resolved.clone();
     let resolver = tokio::spawn(async move {
         let mut buf = [0; 512];
         loop {
             let (n, from) = dns.recv_from(&mut buf).await.unwrap();
             let mut query = Message::from_vec(&buf[..n]).unwrap();
             let host = query.query().unwrap().name().clone();
+            if host.to_ascii().trim_end_matches('.') == "tracker.test" {
+                lookup.notify_one();
+            }
             assert!(matches!(
                 host.to_ascii().trim_end_matches('.'),
                 "news.test" | "tracker.test"
@@ -214,6 +219,18 @@ async fn round_trip() {
             dns.send_to(&query.to_vec().unwrap(), from).await.unwrap();
         }
     });
+    // Descriptor requests must reject the tunnel's reserved address before
+    // connecting, even when the name itself and the scheme look legitimate.
+    let mut https = net.tcp_bind((ip, 443).into()).await.unwrap();
+    assert!(client.fetch("https://tracker.test/file.nzb").await.is_err());
+    timeout(Duration::from_secs(1), resolved.notified())
+        .await
+        .unwrap();
+    assert!(timeout(Duration::from_millis(100), https.accept())
+        .await
+        .is_err());
+
+    // The ordinary tracker transport is separate from descriptor policy.
     let mut http = net.tcp_bind((ip, 80).into()).await.unwrap();
     let web = tokio::spawn(async move {
         let (mut con, addr) = http.accept().await.unwrap();
@@ -226,10 +243,22 @@ async fn round_trip() {
             .unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
     });
-    assert_eq!(
-        client.fetch("http://tracker.test/file.nzb").await.unwrap(),
-        b"test"
-    );
+    let mut stream = client
+        .acquire()
+        .await
+        .proxy()
+        .unwrap()
+        .unwrap()
+        .connect("tracker.test", 80)
+        .await
+        .unwrap();
+    stream
+        .write_all(b"GET /file.nzb HTTP/1.1\r\nHost: tracker.test\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = vec![0; 128];
+    let n = stream.read(&mut response).await.unwrap();
+    assert!(response[..n].ends_with(b"test"));
     web.await.unwrap();
 
     // The test-side smoltcp listener has a one-SYN backlog.

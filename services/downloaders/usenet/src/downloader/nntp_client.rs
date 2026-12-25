@@ -1228,7 +1228,7 @@ mod tests {
             port: 563,
             tls: true,
             username: "u".into(),
-            password: "p".into(),
+            password: uuid::Uuid::new_v4().to_string(),
             connections: 10,
             retention_days: 0,
             priority: 0,
