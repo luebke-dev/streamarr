@@ -69,6 +69,7 @@ source "$SCRIPT_DIR/installer/probe.sh"
 
 source "$SCRIPT_DIR/installer/network.sh"
 
+source "$SCRIPT_DIR/installer/snapshot.sh"
 source "$SCRIPT_DIR/installer/manager.sh"
 
 configure_hardware() {

@@ -81,30 +81,21 @@ manage() (
     if [[ -n $command ]]; then run_action "$command" "$@"; else management_menu; fi
 )
 
-backup() {
+backup() (
+    [[ ! -L snapshots ]] || fatal "Expected a real snapshots directory."
     mkdir -p snapshots
-    local dir
-    dir=$(mktemp -d "snapshots/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+    local dir snapshot
+    dir=$(mktemp -d "snapshots/.partial-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+    trap 'rm -rf -- "$dir"' EXIT
+    snapshot="snapshots/${dir#snapshots/.partial-}"
     docker compose exec -T db sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dir/database.dump"
     docker compose exec -T db pg_restore -l < "$dir/database.dump" >/dev/null
-    # Include the private settings that replaced environment credentials.
-    # Never archive the game library, local app definitions or saves here.
-    docker compose run --rm -T --no-deps --entrypoint sh init -ec '
-        cd /state
-        set -- secrets
-        # A pre-upgrade snapshot can still contain the original runner path.
-        for file in usenet/provider/provider.json coordinator/state/runner-settings.json lightrays/state/runner-settings.json; do
-            if [ -f "$file" ]; then
-                test ! -L "$file"
-                set -- "$@" "$file"
-            fi
-        done
-        exec tar -cf - "$@"
-    ' > "$dir/keys.tar"
+    snapshot_private_state > "$dir/keys.tar"
+    tar -tf "$dir/keys.tar" secrets/app/SECRET_KEY secrets/app/POSTGRES_PASSWORD >/dev/null
     cp "$compose" "$dir/compose.yaml"
     local file
     local -a config=()
-    for file in .env compose.override.yaml compose.override.yml docker-compose.override.yml gaming.yaml streamarr.sh; do
+    for file in .env compose.override.yaml compose.override.yml docker-compose.override.yml docker-compose.override.yaml gaming.yaml runner.yaml runner-gaming.yaml streamarr.sh; do
         if [[ -f $file ]]; then
             cp -- "$file" "$dir/$file"
             config+=("$file")
@@ -112,11 +103,20 @@ backup() {
     done
     docker compose config --images > "$dir/images.txt"
     (cd "$dir"; sha256sum database.dump keys.tar compose.yaml images.txt "${config[@]}" >SHA256SUMS)
-    echo "Database, configuration and keys saved in $PWD/$dir. Back up your media separately."
-}
+    (cd "$dir"; sha256sum --quiet -c SHA256SUMS)
+    mv -Tn -- "$dir" "$snapshot"
+    [[ ! -e $dir ]] || fatal "Snapshot already exists."
+    trap - EXIT
+    echo "Database, downloader queues, configuration and keys saved in $PWD/$snapshot. Back up your files separately."
+)
 
-run_action() {
+run_action() (
     local dir image archive
+    if [[ $1 != status ]]; then
+        command -v flock >/dev/null || fatal "Install flock (util-linux) to manage Streamarr."
+        exec 9<.
+        flock -n 9 || fatal "Another operation is using this installation. Try again after it finishes."
+    fi
     check_docker
     local services required
     services=$(docker compose config --services)
@@ -176,15 +176,16 @@ run_action() {
                     fi
                 done
                 # Bind mounts for custom state locations exist even on an empty host.
-                for path in postgres coordinator/state lightrays/state; do
+                for path in postgres coordinator/state lightrays/state usenet/data torrent/data; do
                     if test -L "$path" || { test -e "$path" && test -n "$(ls -A "$path")"; }; then
-                        echo "Restore requires empty database and game state directories" >&2
+                        echo "Restore requires empty database, downloader and game state directories" >&2
                         exit 1
                     fi
                 done
                 # Retain ownership of individual files in the trusted archive.
                 # Older archives contain only the secrets directory.
-                install -d -m 700 -o 1001 -g 1001 usenet/provider
+                install -d -m 700 -o 1001 -g 1001 usenet/provider usenet/data
+                install -d -m 700 -o 1000 -g 1000 torrent/data
                 tar -xkf -
                 test -s secrets/app/SECRET_KEY
             ' < "$dir/keys.tar"
@@ -200,4 +201,4 @@ run_action() {
             docker compose up -d --wait --wait-timeout 300
             ;;
     esac
-}
+)

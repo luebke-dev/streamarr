@@ -273,8 +273,12 @@ print_summary
 SH
     script -qec "bash '$base/summary.sh'" /dev/null >"$base/terminal"
     [[ $(grep -c mock-private-output "$base/terminal") == 1 ]]
+    # Keep the interactive preview independent of any installation on the host.
     # shellcheck disable=SC2016
-    printf '\n%.0s' {1..32} | script -qec 'cat "$installer" | bash -s -- --dry-run' /dev/null >"$base/dry-run"
+    {
+        printf '%s\n' "$base/preview-install" "$base/preview-data"
+        printf '\n%.0s' {1..32}
+    } | script -qec 'cat "$installer" | bash -s -- --dry-run' /dev/null >"$base/dry-run"
     grep -q 'Preview complete' "$base/dry-run"
 fi
 echo 'Guided installer storage, GPU grants, private admin key and HTTPS modes passed'

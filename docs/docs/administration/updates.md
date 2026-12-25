@@ -82,11 +82,11 @@ An empty result passes this check. If it lists rows, keep the database backup an
 
 ## Restore a snapshot
 
-Copy the private `snapshots/` directory off the host. A snapshot holds a PostgreSQL dump, keys, server configuration, saved NNTP and runner settings and the standard local override files. Treat `keys.tar` and `.env` as secrets. Back up your certificates, custom includes, media, downloads, game state and user files separately. The backup folder selected by the installer is for backups made through the app. Link backups contain database data only.
+Copy the private `snapshots/` directory off the host. A snapshot holds a PostgreSQL dump, keys, server configuration, saved NNTP and runner settings, the standard local overrides and each built-in downloader’s SQLite database. The tool copies committed queue changes, including changes in the write-ahead log. A damaged database stops the update. Each database has its own snapshot time. Pause active jobs before taking a recovery snapshot to keep files in sync with the queues. Treat `keys.tar` and `.env` as secrets. Back up your certificates, custom includes, media, downloads, game state and user files separately. The backup folder selected by the installer is for backups made through the app. Link backups contain database data only.
 
 1. Prepare a **new project directory**. Copy `compose.yaml`, `streamarr.sh`, any `.env` and matching overrides from a trusted snapshot. Use a different Compose project name and free web ports. Check any explicit `COMPOSE_FILE` filenames.
 2. Select a fresh absolute `DATA_DIR`. Review all paths in `compose.override.yaml`, including separate database, cache, game state and download folders. Create the required empty bind mount directories. If you use bundled HTTPS, give UID 1001 a private writable `proxy-runtime` directory under the new `DATA_DIR` and update both socket mounts. Make the intended media available. Check `docker compose config -q`.
-3. Run `sudo bash streamarr.sh restore /absolute/path/to/snapshot`. The tool checks the files and refuses existing keys or a populated database. For Link recovery append the recovered dump path.
+3. Run `sudo bash streamarr.sh restore /absolute/path/to/snapshot`. The tool checks the files and requires a fresh destination with empty database, downloader and runner state directories. For Link recovery append the recovered dump path.
 4. Verify sign-in, library paths and playback before retiring the old installation.
 
 For a manual database restore, stop API, worker and scheduler processes first and start them again afterwards to clear cached settings.
