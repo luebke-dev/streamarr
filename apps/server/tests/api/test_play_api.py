@@ -12,6 +12,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
@@ -172,6 +173,16 @@ class TestPlayMedia:
         file = await _create_media_file(
             db_session, current.guid, file_name=path.name, file_path=str(path), format="mp4"
         )
+        # The worker searches only for transports configured on this server.
+        db_session.add(
+            Downloader(
+                guid=uuid.uuid4(),
+                type="usenet_downloader",
+                label="Prefetch test",
+                host="https://downloader.invalid",
+            )
+        )
+        await db_session.commit()
         # Run the queued worker inline, stopping at the indexer boundary.
         tasks = set()
         sessions = async_sessionmaker(test_db_engine, expire_on_commit=False)
