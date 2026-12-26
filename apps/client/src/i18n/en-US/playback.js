@@ -9,8 +9,6 @@ export default {
     plays: 'Plays',
     seconds: 'Active time',
     measure: 'Chart metric',
-    measured:
-      'Time measured for {measured} of {total} plays. Older entries without measurements count toward plays only.',
     longest: 'Titles by active time',
     titles: 'Unique titles',
     completed: 'Completed',
@@ -26,8 +24,6 @@ export default {
     connection: 'Connection',
     known:
       'Percentages use the active time for the selected connection. Unknown values are left out.',
-    noTime:
-      'No time was measured for these plays. New plays count time between confirmed progress updates.',
     noTech: 'No technical details are available for this connection.',
     loading: 'Loading statistics',
     error: 'Could not refresh statistics.',

@@ -57,13 +57,6 @@
           }}</strong>
         </button>
       </div>
-      <p v-if="report.measured_plays < report.plays" class="coverage hint">
-        {{
-          report.measured_plays
-            ? t('statistics.measured', { measured: report.measured_plays, total: report.plays })
-            : t('statistics.noTime')
-        }}
-      </p>
       <dl class="kpis" :style="{ '--columns': metrics.length }">
         <div v-for="stat in metrics" :key="stat.key">
           <dt>{{ t('statistics.' + stat.key) }}</dt>
@@ -307,9 +300,6 @@ const accounts = computed(() =>
 }
 .switch button:not(:disabled) strong {
   color: white;
-}
-.coverage {
-  margin: -10px 0 0;
 }
 .kpis {
   display: grid;
