@@ -16,6 +16,8 @@ def resolution_label(height: int | None) -> str | None:
     """Map a pixel height to a coarse label ("4K", "1080p", …)."""
     if not height:
         return None
+    if height >= 4320:
+        return "8K"
     if height >= 2160:
         return "4K"
     if height >= 1440:

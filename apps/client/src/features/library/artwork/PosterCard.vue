@@ -78,16 +78,18 @@
     >
       {{ ageBadge }}
     </q-badge>
-    <div v-if="badges?.local" class="file-badges q--avoid-card-border">
+    <div v-if="sourceLabel" class="file-badges q--avoid-card-border">
       <q-icon
-        name="mdi-check-circle"
-        color="green-4"
+        :name="badges.local ? 'mdi-check-circle' : 'mdi-cloud-download-outline'"
+        :color="badges.local ? 'green-4' : 'light-blue-3'"
         size="14px"
-        :aria-label="$t('common.onServer')"
+        :aria-label="sourceLabel"
+        aria-hidden="false"
+        role="img"
       />
       <span v-if="badges.resolution">{{ badges.resolution }}</span>
       <span v-if="badges.hdr">HDR</span>
-      <q-tooltip>{{ $t('common.onServer') }}</q-tooltip>
+      <q-tooltip>{{ sourceLabel }}</q-tooltip>
     </div>
     <q-linear-progress
       v-if="badges?.progress"
@@ -237,6 +239,10 @@ export default {
       actionsOpen.value = true
     }
     const badges = usePosterBadges(card, () => props.media)
+    const sourceLabel = computed(() => {
+      if (badges.value?.local) return t('common.onServer')
+      return badges.value?.downloadable ? t('common.onDemand') : ''
+    })
     const minimum = computed(() => badges.value?.min_age ?? props.minAge ?? props.media?.min_age)
     const ageBadge = computed(() => {
       const rating =
@@ -346,6 +352,7 @@ export default {
       actionLibrary,
       openActions,
       badges,
+      sourceLabel,
       failedUrl,
       coverHue,
       cardClass,

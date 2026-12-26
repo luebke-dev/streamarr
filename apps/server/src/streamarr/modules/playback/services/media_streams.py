@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from urllib.parse import quote
 
+from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.libraries.types.base import structure_probe_data
 from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
-_RESOLUTION_PATTERN = re.compile(r"(2160|1080|720|480)[pi]", re.IGNORECASE)
-_RESOLUTION_HEIGHT_MAP = {"2160": 2160, "1080": 1080, "720": 720, "480": 480}
 _STANDARD_RESOLUTIONS = [
     {"label": "4K", "height": 2160},
     {"label": "1080p", "height": 1080},
@@ -226,7 +224,7 @@ class MediaStreamOptionsService:
     ) -> list[dict]:
         options = []
         for release in media_item.releases or []:
-            release_height = self._parse_release_height(release)
+            release_height = ReleaseParser.release_height(release)
             if (
                 release_height
                 and release_height > max_file_height
@@ -255,27 +253,6 @@ class MediaStreamOptionsService:
                 )
                 existing_heights.add(release_height)
         return options
-
-    @staticmethod
-    def _parse_release_height(release) -> int | None:
-        if release.release_metadata and isinstance(release.release_metadata, dict):
-            resolution = release.release_metadata.get("resolution", "")
-            if resolution:
-                match = _RESOLUTION_PATTERN.search(resolution)
-                if match:
-                    return _RESOLUTION_HEIGHT_MAP.get(match.group(1))
-
-        if release.quality:
-            match = _RESOLUTION_PATTERN.search(release.quality)
-            if match:
-                return _RESOLUTION_HEIGHT_MAP.get(match.group(1))
-
-        if release.title:
-            match = _RESOLUTION_PATTERN.search(release.title)
-            if match:
-                return _RESOLUTION_HEIGHT_MAP.get(match.group(1))
-
-        return None
 
     @staticmethod
     def _managed_subtitle_streams(media_item: MediaItem) -> list[dict]:

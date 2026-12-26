@@ -147,6 +147,13 @@ async def _parent_sources(db, files, offers, kinds, max_age):
     return local, linked
 
 
+async def download_sources(db: AsyncSession) -> tuple[frozenset[str], set[str]]:
+    """Transports and on-demand libraries shared by row selection and poster badges."""
+    clients = await DownloaderService(db).get_models()
+    link_types = DownloaderService.supported_link_types(clients)
+    return link_types, await instant_categories(db) if link_types else set()
+
+
 async def browse_sources(
     db: AsyncSession,
     max_age: int | None,
@@ -161,9 +168,7 @@ async def browse_sources(
     """
     category = category_for(media_type)
     kinds = [t for t in MediaType if not category or category_for(t) == category]
-    clients = await DownloaderService(db).get_models()
-    link_types = DownloaderService.supported_link_types(clients)
-    instant = await instant_categories(db) if link_types else set()
+    link_types, instant = await download_sources(db)
     downloadable = [
         k for k in kinds if k != MediaType.GAMES and category_for(k) in instant
     ]

@@ -1,10 +1,16 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
+import { ref } from 'vue'
+import { QIcon } from 'quasar'
 import ListSection from 'src/features/library/sections/ListSection.vue'
 import FavoritesSection from 'src/features/library/sections/FavoritesSection.vue'
 import TrailersSection from 'src/features/library/sections/TrailersSection.vue'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
+import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
 
+vi.mock('src/features/library/artwork/usePosterBadges', () => ({
+  usePosterBadges: vi.fn(() => ref(null)),
+}))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
@@ -24,6 +30,38 @@ const posterOptions = {
   mocks: { $t: (key) => key },
   stubs: { QCard: slot, QBadge: slot, ArtworkImage: slot, QIcon: true },
 }
+
+it('distinguishes known downloads from files without guessing resolutions from row status', async () => {
+  const badge = ref({ local: false, downloadable: true, resolution: '1080p', hdr: false })
+  usePosterBadges.mockReturnValueOnce(badge)
+  const card = { ...movie, availability_status: 'downloadable' }
+  const view = mount(FavoritesSection, {
+    props: { section: { rendered_items: [card] } },
+    global: {
+      ...posterOptions,
+      components: { QIcon },
+      stubs: { QCard: slot, ArtworkImage: slot, QTooltip: true },
+    },
+  })
+  await flushPromises()
+  const source = () => view.get('.file-badges')
+  expect(source().get('.mdi-cloud-download-outline').attributes('aria-label')).toBe(
+    'common.onDemand',
+  )
+  expect(source().text()).toBe('1080p')
+  expect(source().find('.mdi-check-circle').exists()).toBe(false)
+  badge.value = { local: false, downloadable: true }
+  await flushPromises()
+  expect(source().text()).toBe('')
+  badge.value = { local: true, resolution: '4K', hdr: true }
+  await flushPromises()
+  expect(source().get('.mdi-check-circle').attributes('aria-label')).toBe('common.onServer')
+  expect(source().text()).toBe('4KHDR')
+  badge.value = { local: false }
+  await flushPromises()
+  expect(view.find('.file-badges').exists()).toBe(false)
+  view.unmount()
+})
 
 it.each([
   [

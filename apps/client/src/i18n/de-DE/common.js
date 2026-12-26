@@ -4,6 +4,7 @@ export default {
     parked: 'Geparkt',
     posterDetails: 'Details anzeigen',
     onServer: 'Auf dem Server verfügbar',
+    onDemand: 'Zum Download verfügbar',
     posterProgress: 'Wiedergabefortschritt',
     add: 'Hinzufügen',
     cancel: 'Abbrechen',

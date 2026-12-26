@@ -14,6 +14,8 @@ Home and library rows show titles you can access with a file in the library, a c
 
 Browsing uses the latest library scan and known releases. It neither contacts each indexer nor starts any downloads. If a storage device goes offline or a release disappears, playback can still fail.
 
+On posters, a **green check** means the title is on the server. A **blue cloud** marks a release available on demand. For video, the cloud shows the resolution and HDR status of the release Streamarr would choose with your current language and quality settings, when known. A show displays the best quality among the selected episodes you can access. Individual episodes can differ. Local files take precedence.
+
 ## Continue
 
 The row changes as you watch, listen, read or play. Its name can change in a single library, for example to **Continue Listening**.

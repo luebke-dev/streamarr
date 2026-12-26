@@ -54,6 +54,7 @@ class ReleaseParser:
     # Video quality patterns
     RESOLUTION_PATTERN = re.compile(r"\b(\d{3,4}p|2160p|4320p)\b", re.IGNORECASE)
     QUALITY_PATTERN = re.compile(r"\b(480p|720p|1080p|2160p|4320p)\b", re.IGNORECASE)
+    HEIGHT_PATTERN = re.compile(r"(?<!\d)(4320|2160|1440|1080|720|576|480)[pi]", re.IGNORECASE)
 
     # Synonyms for resolutions when no explicit tag is present
     # Only unambiguous synonyms — 4K/UHD clearly mean 2160p, 8K means 4320p
@@ -353,6 +354,25 @@ class ReleaseParser:
             original, result.title, season, episode, year,
         )
         return result
+
+    @classmethod
+    def release_height(cls, release) -> int | None:
+        """Only explicit resolution labels are suitable for playback and poster choices."""
+        data = release.release_metadata
+        fields = (
+            (data.get("resolution"), data.get("quality"))
+            if isinstance(data, dict)
+            else ()
+        )
+        for value in (*fields, release.quality, release.title):
+            if not isinstance(value, str):
+                continue
+            if match := cls.HEIGHT_PATTERN.search(value):
+                return int(match.group(1))
+            for pattern, resolution in cls.RESOLUTION_SYNONYMS:
+                if pattern.search(value):
+                    return int(resolution[:-1])
+        return None
 
     @classmethod
     def extract_resolution(cls, title: str) -> str | None:

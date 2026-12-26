@@ -1013,13 +1013,8 @@ class MediaService:
             scoring_preferences = qp_service.to_scoring_preferences(profile)
         if scoring_preferences is None:
             try:
-                media_type_str = (
-                    media_item.media_type.value
-                    if hasattr(media_item.media_type, "value")
-                    else str(media_item.media_type)
-                ).lower()
                 settings_service = SettingsService(self.db)
-                config_key = f"scoring.config.{media_type_str}"
+                config_key = f"scoring.config.{plugin_key.lower()}"
                 scoring_preferences = await settings_service.get(config_key, None)
             except Exception as e:
                 logger.warning("Could not load scoring config: %s", e)

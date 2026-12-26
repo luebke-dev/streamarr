@@ -69,6 +69,7 @@ async def game_release_targets(
     *,
     game: UUID | None = None,
     platforms: set[str] | None = None,
+    game_ids: set[UUID] | None = None,
 ) -> dict[UUID, dict[str, set[UUID]]]:
     """The same platform check for a single launch and the whole browse page."""
     if not link_types:
@@ -80,6 +81,8 @@ async def game_release_targets(
         MediaRelease.release_metadata,
     ).where(usable_release(link_types))
     if game is None:
+        if game_ids is not None:
+            query = query.where(MediaRelease.media_item_guid.in_(game_ids))
         query = query.join(
             MediaItem, MediaItem.guid == MediaRelease.media_item_guid
         ).where(
