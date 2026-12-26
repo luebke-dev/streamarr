@@ -286,6 +286,7 @@ class SimpleLibraryConfig(LibraryStorageConfig):
     enable_library: bool
     enable_on_demand_downloads: bool
     naming: NamingConfig
+    allowed_platforms: list[str] = Field(default_factory=list)
 
 
 # Update Models

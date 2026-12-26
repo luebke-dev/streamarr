@@ -5,12 +5,9 @@ export async function searchGamesIgdb(query) {
   return response.data
 }
 
-export async function getPlatforms() {
-  const response = await api.get('/api/platforms')
-  return response.data
-}
-
-export async function getGamesLibraryConfig() {
-  const response = await api.get('/api/libraries/games/config')
+export async function getPlatforms({ libraryOnly = false } = {}) {
+  const response = await api.get('/api/platforms', {
+    params: libraryOnly ? { library_only: true } : undefined,
+  })
   return response.data
 }

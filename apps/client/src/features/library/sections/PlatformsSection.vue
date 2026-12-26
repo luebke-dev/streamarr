@@ -61,7 +61,7 @@ import { buildSearchQueryParams } from 'src/features/library/home/useSectionData
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getPlatforms, getGamesLibraryConfig } from 'src/features/gaming/gameCatalog'
+import { getPlatforms } from 'src/features/gaming/gameCatalog'
 import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
@@ -85,19 +85,7 @@ function navigateToPlatform(platform) {
 async function loadPlatforms() {
   loading.value = true
   try {
-    const [platformRes, configRes] = await Promise.all([
-      getPlatforms(),
-      getGamesLibraryConfig().catch(() => ({})),
-    ])
-    const allPlatforms = platformRes || []
-    const allowed = configRes?.allowed_platforms
-
-    // Filter to allowed platforms if configured
-    if (allowed && allowed.length > 0) {
-      platforms.value = allPlatforms.filter((p) => allowed.includes(p.name))
-    } else {
-      platforms.value = allPlatforms
-    }
+    platforms.value = await getPlatforms({ libraryOnly: true })
   } catch (error) {
     logger.error('Error loading platforms:', error)
   } finally {

@@ -178,24 +178,16 @@ async def get_quality_profile(
     session: AsyncSession = Depends(get_db_session),
     current_user=Depends(get_current_superuser),
 ):
-    """Get the stored quality profile (or the built-in default)."""
+    """Show the same profile that release selection uses, including inheritance."""
     from streamarr.modules.acquisition.services.quality_profile import (
         QualityProfileService,
-        default_profile,
     )
 
     _validate_profile_type(profile_type)
-    svc = QualityProfileService(session)
-    settings_service = SettingsService(session)
-    raw = await settings_service.get(
-        svc.settings_key(profile_type, favorites=favorites), None
+    profile = await QualityProfileService(session).get_profile(
+        _PROFILE_TYPE_MEDIA[profile_type], favorite=favorites
     )
-    if raw is None:
-        return default_profile(_PROFILE_TYPE_MEDIA[profile_type]).model_dump()
-    try:
-        return QualityProfile.model_validate(raw).model_dump()
-    except Exception:
-        return default_profile(_PROFILE_TYPE_MEDIA[profile_type]).model_dump()
+    return profile.model_dump()
 
 
 @router.put("/quality-profiles/{profile_type}")

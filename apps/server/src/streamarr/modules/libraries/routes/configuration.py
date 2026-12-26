@@ -92,11 +92,12 @@ async def _library_config(
         defaults["allowed_languages"] = []
     if model is ShowLibraryConfig:
         defaults.update(enable_prefetch_downloads=False, hide_season_zero=True)
+    if library_type == "games":
+        defaults["allowed_platforms"] = []
     values = await config.read_type_settings(prefix, defaults)
-    if "allowed_languages" in values and not isinstance(
-        values["allowed_languages"], list
-    ):
-        values["allowed_languages"] = []
+    for key in ("allowed_languages", "allowed_platforms"):
+        if key in values and not isinstance(values[key], list):
+            values[key] = []
     if not values["library_path"]:
         path = f"/library/{library_type}"
         if model is SimpleLibraryConfig and hasattr(plugin, "get_default_path"):
