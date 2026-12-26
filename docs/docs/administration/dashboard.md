@@ -8,7 +8,7 @@ Open **Administration → Dashboard**. The online count links to user management
 
 ## Active playbacks
 
-The dashboard combines direct playback, direct streams, transcodes and games. Use **View All** or **Active Sessions** to inspect the full list and playback history. Device logins are under **Devices** and in the user’s details.
+The dashboard combines direct playback, direct streams, transcodes and games. Use **View All** or **Active Sessions** to inspect the full list and playback history. To check a [device session](user-management.md#devices-and-sessions), open **Users**, select an account and choose **Devices**.
 
 1. Match the user, title and device. An episode can include both the show and episode title.
 2. Check the playback type. For a transcode, review [conversion settings](transcoding.md). For a game, look for recent client statistics.

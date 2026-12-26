@@ -55,6 +55,11 @@ export async function getUserDevices(guid, page, pageSize) {
   return data
 }
 
+export async function getDeviceSession(guid) {
+  const { data } = await api.get(`/api/devices/${guid}/session`)
+  return data
+}
+
 export async function getUserLists(guid, page, perPage) {
   const { data } = await api.get('/api/lists/users/' + guid + '/lists', {
     params: { page, per_page: perPage },

@@ -287,10 +287,6 @@ const routes = [
         component: () => import('src/features/admin/access/EditGroupPage.vue'),
       },
       {
-        path: 'devices',
-        component: () => import('src/features/admin/devices/DevicesPage.vue'),
-      },
-      {
         path: 'banners',
         component: () => import('src/features/admin/content/BannersPage.vue'),
       },
@@ -347,10 +343,6 @@ const routes = [
       {
         path: 'settings',
         component: () => import('src/features/admin/configuration/SettingsPage.vue'),
-      },
-      {
-        path: 'parties',
-        component: () => import('src/features/admin/sessions/PartiesPage.vue'),
       },
       {
         path: 'packages',

@@ -216,8 +216,6 @@ const groups = [
       { to: '/admin/users', label: 'adminMenu.users', icon: 'mdi-account' },
       { to: '/admin/groups', label: 'adminMenu.groups', icon: 'mdi-account-group' },
       { to: '/admin/invites', label: 'adminMenu.invites', icon: 'mdi-account-multiple-plus' },
-      { to: '/admin/devices', label: 'adminMenu.devices', icon: 'mdi-monitor-cellphone' },
-      { to: '/admin/parties', label: 'adminMenu.parties', icon: 'mdi-account-group' },
       { to: '/admin/packages', label: 'adminMenu.packages', icon: 'mdi-package-variant-closed' },
       { to: '/admin/vouchers', label: 'adminMenu.vouchers', icon: 'mdi-ticket-percent' },
     ],

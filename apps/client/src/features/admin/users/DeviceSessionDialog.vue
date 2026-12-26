@@ -123,7 +123,7 @@
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getDeviceSession } from 'src/features/admin/devices/deviceAdmin'
+import { getDeviceSession } from 'src/features/admin/access/accessAdminService'
 import { useDeviceFormatters } from 'src/shared/devices/useDeviceFormatters'
 import { logger } from 'src/shared/utils/logger'
 

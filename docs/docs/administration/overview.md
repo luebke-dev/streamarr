@@ -33,7 +33,7 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 ## Manage access
 
 - [Users, Groups and Invites](user-management.md) control who can sign in and what they can use.
-- **Devices** lists signed-in clients. **Parties** lists [parties](../user-guide/watch-parties.md).
+- Select an account in **Users** to inspect its [devices and sessions](user-management.md#devices-and-sessions).
 - [Subscription Packages and Vouchers](membership.md) appear when subscriptions are enabled.
 
 ## Configure services

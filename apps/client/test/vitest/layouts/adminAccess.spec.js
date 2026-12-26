@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import Admin from 'src/layouts/AdminLayout.vue'
+import routes from 'src/router/routes'
 import { linkRoute, setServerUrl } from 'src/platform/authStorage'
 import de from 'src/i18n/de-DE'
 
@@ -73,6 +74,19 @@ it.each([
   await render()
   expect(wrapper.get('.admin-header h1').text()).toBe(title)
   expect(wrapper.findAll('h1')).toHaveLength(1)
+})
+
+it('keeps user details without separate device or party directories in administration', async () => {
+  setServerUrl(local)
+  await render()
+  const links = wrapper.findAll('.admin-nav [link]').map((item) => item.attributes('link'))
+  const pages = routes.find(({ path }) => path === '/admin').children.map(({ path }) => path)
+  expect(links).toContain('/admin/users')
+  expect(pages).toContain('users/:guid')
+  for (const page of ['devices', 'parties']) {
+    expect(links).not.toContain('/admin/' + page)
+    expect(pages).not.toContain(page)
+  }
 })
 
 it('omits the couch mode switch from the admin toolbar even on a supported desktop', async () => {

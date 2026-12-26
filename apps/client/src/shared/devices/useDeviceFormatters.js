@@ -49,5 +49,5 @@ export function useDeviceFormatters() {
     return types[mediaType] || mediaType
   }
 
-  return { formatDate, formatRelativeTime, parseUtcDate, formatPlaybackTime, formatMediaType }
+  return { formatDate, formatRelativeTime, formatPlaybackTime, formatMediaType }
 }

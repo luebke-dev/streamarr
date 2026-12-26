@@ -1,5 +1,5 @@
 ---
-description: Add users, invite people, set library and streaming limits, verify effective permissions and manage registered devices.
+description: Add users, invite people, set library and streaming limits, verify effective permissions and inspect device sessions.
 ---
 
 # Users and groups
@@ -21,7 +21,7 @@ When editing a user, leave the password blank to keep it. The editor also has la
 
 Search by name or email under **Users**. Search and sorting cover the whole directory. More results load as you scroll. The **Groups** directory uses the same controls and shows the member count for each group.
 
-Select a name to open the account. **Overview** shows sign-in details, dates and language preferences. Open **Activity** for viewing history, downloads, visible lists, invitation usage and friendships. Counts include entries beyond the first page. Only lists visible to you are counted. Use **Invites** to copy an invitation link. **Devices** shows the active devices for this account.
+Select a name to open the account. **Overview** shows sign-in details, dates and language preferences. Open **Activity** for viewing history, downloads, visible lists, invitation usage and friendships. Counts include entries beyond the first page. Only lists visible to you are counted. Use **Invites** to copy an invitation link. **Devices** shows the [devices registered to this account](#devices-and-sessions).
 
 Use the pencil to edit. Under **Account**, you can change account and language settings. **Access** covers parental controls, group membership, permissions and MCP access. **Playback** controls how intros and credits are handled. Save changes in the relevant section.
 
@@ -68,7 +68,7 @@ The separate [Invitations](../user-guide/friends.md#invites) page creates person
 
 ## Devices and sessions
 
-Open **Devices** for device name, owner, last activity, address and connection status. **Show inactive** includes older devices. The user detail page shows one account’s devices. Users can also [remove their own devices](../user-guide/devices.md).
+Open **Users**, select an account and choose **Devices** to see each device’s name, platform, status, last activity and last IP address. Select a device name to inspect its connection, playback and queue. Users can [remove their own devices](../user-guide/devices.md).
 
 Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#active-playbacks), including shared games. Ending playback and removing device access are separate actions.
 
