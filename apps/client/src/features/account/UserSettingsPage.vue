@@ -363,6 +363,7 @@
           </keep-alive>
           <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
+          <UserMcpAccess v-if="active === 'mcp'" />
           <AppearanceSection v-if="active === 'appearance'" />
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
@@ -397,6 +398,9 @@ import { logger } from 'src/shared/utils/logger'
 import AvatarField from 'src/features/account/AvatarField.vue'
 import AppearanceSection from 'src/features/account/appearance/AppearanceSection.vue'
 import QrScanner from 'src/features/devices/QrScanner.vue'
+import UserMcpAccess from 'src/features/account/mcp/UserMcpAccess.vue'
+import { accountPermissions } from 'src/shared/session/accountPermissions'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import SecuritySection from './SecuritySection.vue'
 import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'
@@ -424,6 +428,7 @@ const desktopServerUrl = ref(isDesktop ? getServerUrl() : '')
 // State
 const userInfo = ref({})
 const devicesSection = ref(null)
+const { data: permissions } = useAsyncResource(accountPermissions, { immediate: true })
 const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
@@ -445,6 +450,7 @@ const groups = computed(() =>
         { key: 'issues', icon: 'mdi-flag-outline', to: '/issues', label: 'acquisition.myIssues' },
         { key: 'security', icon: 'mdi-shield-lock-outline' },
         { key: 'devices', icon: 'mdi-devices' },
+        ...(permissions.value?.mcp_enabled ? [{ key: 'mcp', icon: 'mdi-connection' }] : []),
         ...(settingsStore.isSubscriptionsEnabled
           ? [
               {

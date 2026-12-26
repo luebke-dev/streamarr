@@ -25,6 +25,7 @@ const form = ref(null)
 function save(values) {
   const keys = [
     'allowed_libraries',
+    'mcp_enabled',
     'max_video_quality',
     'max_audio_quality',
     ...STREAM_LIMITS.map(([key]) => key),

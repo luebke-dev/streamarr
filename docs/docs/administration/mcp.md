@@ -12,10 +12,14 @@ You can use MCP on your own server without a [Streamarr Link](https://streamarr.
 2. Set **Administration → Settings → General → Server address** to that exact origin and restart the API workers. A saved address overrides `APP_URL`. The API validates the Host and any Origin header against the configured address.
 3. Forward `/api/mcp` to the same web service as the rest of the [Compose deployment](../getting-started/installation.md). Preserve the public Host, including any nonstandard port, and the Authorization, Accept and MCP-Protocol-Version headers. No extra container or port is needed. If the rest of the server is private, expose only this exact path to the client.
 
+4. Turn on **Administration → Settings → Permissions → Allow MCP access**. MCP starts off. An administrator must enable it before existing or new keys can be used.
+
+A block in **Groups** or under **Users → Edit → Access → Permission Overrides** takes priority, including when a user belongs to other groups. It applies to existing keys on their next request. Disabling access preserves the keys. Revoke a key to permanently disconnect a client.
+
 ## Connect a client
 
-1. In **Administration → Users**, edit the account whose library the assistant may see. Prefer an account with limited library access.
-2. Open **Access**, expand **MCP access**, name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
+1. Sign in to your account and open **Settings → MCP access**. If the entry is missing, ask your administrator to check the server, group and account permissions. Administrators can also manage an account’s keys under **Administration → Users → Edit → Access → MCP access**.
+2. Name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
 3. Use the displayed server URL as the Streamable HTTP endpoint. For example, enter `https://media.example.org/api/mcp`. Enter the raw key in a bearer-token field. If the client accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
 4. Ask the assistant to list five movies with files on this server. Select **Revoke key** in the same panel to disconnect the client. Give each client a different key.
 
@@ -23,7 +27,7 @@ The assistant can see the results it requests, including titles and descriptions
 
 ## Choose permissions
 
-A new key starts with catalog access. Existing keys keep that access when you update Streamarr. To change the permissions of a key, create a replacement and revoke the previous key. The server checks permissions when listing tools and again for every call. Even a key for an administrator has no administration tools.
+A new key starts with catalog access. To change the permissions of a key, create a replacement and revoke the previous key. The server checks permissions when listing tools and again for every call. Even a key for an administrator has no administration tools.
 
 | Permission | What the assistant can do |
 | --- | --- |
@@ -91,4 +95,4 @@ The result reports the number of characters typed. It cannot confirm focus or de
 
 ## Troubleshooting
 
-A **401** indicates a missing, invalid or revoked MCP key. Check the public server address and reverse proxy for **403** or **421** responses. The server uses JSON responses to POST requests. A GET request in a browser can return **405** because the optional standalone event stream is disabled.
+A **401** indicates a missing, invalid or revoked MCP key. For **403**, check the MCP permission and account access schedule. For **403** or **421**, also check the public server address and reverse proxy. The server uses JSON responses to POST requests. A GET request in a browser can return **405** because the optional standalone event stream is disabled.

@@ -336,6 +336,7 @@ class PermissionSettingsResponse(BaseModel):
     allowed_libraries: list[str]
     max_concurrent_streams: int
     max_game_streams: int
+    mcp_enabled: bool
     max_video_quality: str
     max_audio_quality: str
     max_concurrent_transcodings: int
@@ -358,6 +359,7 @@ class PermissionSettingsUpdate(BaseModel):
     allowed_libraries: list[str] | None = None
     max_concurrent_streams: int | None = None
     max_game_streams: int | None = None
+    mcp_enabled: bool | None = None
     max_video_quality: str | None = None
     max_audio_quality: str | None = None
     max_concurrent_transcodings: int | None = None

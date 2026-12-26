@@ -1,13 +1,17 @@
 <template>
-  <q-card flat class="admin-card">
+  <q-card flat :class="{ 'admin-card': userGuid }">
     <q-expansion-item
       icon="mdi-connection"
       :label="t('mcp.title')"
+      :default-opened="!userGuid"
       @before-show="load"
       @hide="secret = ''"
     >
       <q-card-section>
-        <p>{{ t('mcp.hint') }}</p>
+        <p v-if="access?.enabled === false" role="status" class="text-warning">
+          {{ t('mcp.blocked') }}
+        </p>
+        <p v-else>{{ t('mcp.hint') }}</p>
         <q-banner v-if="failed" role="alert" class="bg-negative text-white">
           {{ t('mcp.failed') }}
           <template #action
@@ -19,7 +23,7 @@
           <q-input outlined readonly :model-value="access.endpoint" label="Streamable HTTP" />
           <p v-if="!access.endpoint.startsWith('https://')" class="text-warning q-mt-sm">
             {{ t('mcp.https') }}
-            <router-link class="text-primary" to="/admin/settings">{{
+            <router-link v-if="userGuid" class="text-primary" to="/admin/settings">{{
               t('setupGuide.network')
             }}</router-link>
           </p>
@@ -42,7 +46,7 @@
               </q-item-section>
             </q-item>
           </q-list>
-          <q-form v-if="!secret" class="q-mt-sm" @submit="issue">
+          <q-form v-if="access.enabled && !secret" class="q-mt-sm" @submit="issue">
             <q-list v-if="access.available_permissions?.length" class="q-mb-md" dense>
               <q-item-label header class="q-px-none">{{ t('mcp.grants') }}</q-item-label>
               <q-item
@@ -81,7 +85,7 @@
               />
             </div>
           </q-form>
-          <div v-else class="q-mt-md">
+          <div v-else-if="secret" class="q-mt-md">
             <p role="status">{{ t('mcp.once') }}</p>
             <q-input
               :model-value="secret"
@@ -100,16 +104,12 @@
   </q-card>
 </template>
 <script setup>
-import { ref, onDeactivated } from 'vue'
+import { ref, onDeactivated, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import {
-  getMcpAccess,
-  createMcpKey,
-  revokeMcpKey,
-} from 'src/features/admin/access/accessAdminService'
+import { getMcpAccess, createMcpKey, revokeMcpKey } from './mcpService'
 
-const props = defineProps({ userGuid: { type: String, required: true } })
+const props = defineProps({ userGuid: { type: String, default: null } })
 const { t } = useI18n()
 const q = useQuasar()
 const access = ref(null)
@@ -126,6 +126,9 @@ function permissionSummary(item) {
 }
 
 const secret = ref('')
+onMounted(() => {
+  if (!props.userGuid) void load()
+})
 onDeactivated(() => {
   secret.value = ''
 })
@@ -145,12 +148,14 @@ async function attempt(action) {
 
 function load() {
   return attempt(async () => {
+    access.value = null
+    secret.value = ''
     access.value = await getMcpAccess(props.userGuid)
   })
 }
 
 function issue() {
-  if (!name.value || secret.value) return
+  if (!access.value?.enabled || !name.value || secret.value) return
   return attempt(async () => {
     const { key, ...item } = await createMcpKey(props.userGuid, name.value, [...permissions.value])
     access.value.keys.unshift(item)
@@ -167,7 +172,7 @@ function revoke(item) {
     cancel: true,
   }).onOk(() =>
     attempt(async () => {
-      await revokeMcpKey(item.guid)
+      await revokeMcpKey(item.guid, props.userGuid)
       if (secret.value.startsWith(item.key_prefix)) secret.value = ''
       access.value.keys = access.value.keys.filter((row) => row.guid !== item.guid)
     }),

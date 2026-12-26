@@ -1,16 +1,17 @@
-"""Admin API key management."""
+"""Administrator-managed API keys and self-service, account-scoped MCP keys."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.api.rate_limit import rate_limit
 from streamarr.core.config import get_app_url
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
@@ -21,19 +22,29 @@ from streamarr.modules.auth.security.api_key_utils import (
     generate_api_key,
     hash_api_key,
 )
+from streamarr.modules.auth.security.dependencies import (
+    get_interactive_session,
+    require_mcp_access,
+)
 from streamarr.modules.auth.security.mcp_permissions import McpPermission
 from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.permission import PermissionService
 
 router = APIRouter()
 
 
-class ApiKeyCreate(BaseModel):
+class McpKeyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     name: str = Field(..., min_length=1, max_length=100)
-    user_guid: uuid.UUID | None = None
-    scope: Literal["api", "mcp"] = "api"
     mcp_permissions: list[McpPermission] = Field(
         default_factory=list, max_length=len(McpPermission)
     )
+
+
+class ApiKeyCreate(McpKeyCreate):
+    user_guid: uuid.UUID | None = None
+    scope: Literal["api", "mcp"] = "api"
 
 
 class ApiKeyRead(BaseModel):
@@ -62,30 +73,80 @@ async def list_api_keys(db: DatabaseSession, current_user: CurrentSuperuser):
 
 
 class MCPAccess(BaseModel):
+    enabled: bool
     available_permissions: list[McpPermission]
     endpoint: str
     keys: list[ApiKeyRead]
+
+
+def _mcp_keys(user_guid: uuid.UUID):
+    return select(ApiKey).where(
+        ApiKey.user_guid == user_guid,
+        ApiKey.key_prefix.startswith(MCP_KEY_PREFIX, autoescape=True),
+        ApiKey.revoked_at.is_(None),
+    )
+
+
+async def _access(
+    db: DatabaseSession, user_guid: uuid.UUID, *, enabled: bool
+) -> MCPAccess:
+    result = await db.execute(_mcp_keys(user_guid).order_by(ApiKey.created_at.desc()))
+    return MCPAccess(
+        enabled=enabled,
+        available_permissions=list(McpPermission) if enabled else [],
+        endpoint=f"{get_app_url()}/api/mcp",
+        keys=[ApiKeyRead.model_validate(row) for row in result.scalars()],
+    )
 
 
 @router.get("/mcp", response_model=MCPAccess)
 async def mcp_access(
     user_guid: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
 ):
-    """Show only active MCP credentials for the selected account, never raw secrets."""
-    result = await db.execute(
-        select(ApiKey)
-        .where(
-            ApiKey.user_guid == user_guid,
-            ApiKey.key_prefix.startswith(MCP_KEY_PREFIX, autoescape=True),
-            ApiKey.revoked_at.is_(None),
-        )
-        .order_by(ApiKey.created_at.desc())
-    )
-    return MCPAccess(
-        available_permissions=list(McpPermission),
-        endpoint=f"{get_app_url()}/api/mcp",
-        keys=[ApiKeyRead.model_validate(row) for row in result.scalars()],
-    )
+    """An admin can always inspect and revoke keys, even while access is blocked."""
+    policy = await PermissionService(db).resolve_user_permissions(user_guid)
+    return await _access(db, user_guid, enabled=policy.mcp_enabled)
+
+
+async def _mcp_owner(
+    db: DatabaseSession,
+    signed_in: Annotated[tuple[User, int, dict], Depends(get_interactive_session)],
+) -> User:
+    user = signed_in[0]
+    await require_mcp_access(db, user)
+    return user
+
+
+McpOwner = Annotated[User, Depends(_mcp_owner)]
+
+
+@router.get("/mcp/me", response_model=MCPAccess)
+async def my_mcp_access(db: DatabaseSession, owner: McpOwner):
+    return await _access(db, owner.guid, enabled=True)
+
+
+@router.post(
+    "/mcp/me",
+    response_model=ApiKeyCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(rate_limit(scope="mcp-key", max_calls=10, window_seconds=60))
+    ],
+)
+async def create_my_mcp_key(
+    payload: McpKeyCreate, response: Response, db: DatabaseSession, owner: McpOwner
+):
+    """Only the signed-in account may be the owner. Never issue a general API key."""
+    response.headers["Cache-Control"] = "no-store"
+    return await _issue(db, owner, owner, payload, mcp=True)
+
+
+@router.post("/mcp/me/{api_key_guid}/revoke", response_model=ApiKeyRead)
+async def revoke_my_mcp_key(
+    api_key_guid: uuid.UUID, db: DatabaseSession, owner: McpOwner
+):
+    key = await db.scalar(_mcp_keys(owner.guid).where(ApiKey.guid == api_key_guid))
+    return await _revoke(db, owner, key)
 
 
 @router.post(
@@ -93,6 +154,7 @@ async def mcp_access(
 )
 async def create_api_key(
     payload: ApiKeyCreate,
+    response: Response,
     db: DatabaseSession,
     current_user: CurrentSuperuser,
 ):
@@ -106,7 +168,21 @@ async def create_api_key(
         raise HTTPException(
             status_code=422, detail="Only MCP keys have MCP permissions"
         )
-    raw_key = generate_api_key(mcp=payload.scope == "mcp")
+    if payload.scope == "mcp":
+        await require_mcp_access(db, user)
+    response.headers["Cache-Control"] = "no-store"
+    return await _issue(db, current_user, user, payload, mcp=payload.scope == "mcp")
+
+
+async def _issue(
+    db: DatabaseSession,
+    current_user: User,
+    user: User,
+    payload: McpKeyCreate,
+    *,
+    mcp: bool,
+) -> ApiKeyCreateResponse:
+    raw_key = generate_api_key(mcp=mcp)
     api_key = ApiKey(
         guid=uuid.uuid4(),
         name=payload.name,
@@ -141,7 +217,12 @@ async def revoke_api_key(
     current_user: CurrentSuperuser,
 ):
     """Revoke an API key without deleting its audit metadata."""
-    api_key = await db.get(ApiKey, api_key_guid)
+    return await _revoke(db, current_user, await db.get(ApiKey, api_key_guid))
+
+
+async def _revoke(
+    db: DatabaseSession, current_user: User, api_key: ApiKey | None
+) -> ApiKey:
     if not api_key:
         raise HTTPException(status_code=404, detail="API key not found")
     if api_key.revoked_at is None:

@@ -26,6 +26,7 @@ class Group(Base):
     name: Mapped[str] = mapped_column(index=True, unique=True)
     description: Mapped[str | None] = mapped_column()
     is_active: Mapped[bool] = mapped_column(default=True)
+    mcp_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 
     # Library Access Permissions
     allowed_libraries: Mapped[list[str]] = mapped_column(

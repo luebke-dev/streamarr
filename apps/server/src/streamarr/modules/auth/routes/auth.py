@@ -31,7 +31,7 @@ from streamarr.modules.auth.security.cookies import (
 from streamarr.modules.auth.security.dependencies import (
     get_current_user,
     get_current_user_optional,
-    get_pairing_session,
+    get_interactive_session,
     require_oidc_enabled,
     verify_refresh_token,
 )
@@ -375,7 +375,7 @@ class PairExchange(PairProof):
 async def approve_pairing(
     body: PairApproval,
     response: Response,
-    approval: tuple[User, int, dict] = Depends(get_pairing_session),
+    approval: tuple[User, int, dict] = Depends(get_interactive_session),
 ):
     user, issued, claims = approval
     response.headers["Cache-Control"] = "no-store"

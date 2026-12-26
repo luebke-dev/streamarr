@@ -12,6 +12,8 @@ from streamarr.runtime.api import app
 
 from .test_media_api import _create_library, _create_media_item
 
+pytestmark = pytest.mark.usefixtures("mcp_enabled")
+
 
 @pytest.fixture
 def assistant(client, admin_headers, monkeypatch):

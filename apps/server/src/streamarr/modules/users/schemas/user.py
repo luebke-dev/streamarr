@@ -202,6 +202,7 @@ class UserPermissionOverride(BaseModel):
     playback_period_minutes: int | None = None
     favorites_permanent: bool | None = None
     remote_access_enabled: bool | None = None
+    mcp_enabled: bool | None = None
     access_schedules: list[UserAccessSchedule] | None = None
 
 

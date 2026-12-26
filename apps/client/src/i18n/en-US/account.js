@@ -280,6 +280,7 @@ export default {
 
     // Devices
     devices: 'My Devices',
+    mcp: 'MCP access',
     otherDevices: 'Other devices',
     registeredDevices: 'Registered devices',
     deviceOnline: 'Online',
@@ -395,6 +396,16 @@ export default {
   // Installation Page
   mcp: {
     title: 'MCP access',
+    enable: 'Allow MCP access',
+    block: 'Block MCP access',
+    serverHint:
+      'Eligible users can create and revoke their own assistant keys. Turning this off blocks all MCP keys, including existing ones.',
+    denyHint:
+      'A block on the account or any active group takes priority. Removing this restriction restores inherited access.',
+    blocked:
+      'MCP is disabled for this account. Existing keys cannot be used, but you can still revoke them.',
+    on: 'Allowed',
+    off: 'Blocked',
     hint: 'Each key can search the library and read title details. Enable only the extra actions this assistant needs. Account restrictions apply.',
     grants: 'Optional permissions',
     catalog: 'Read catalog',

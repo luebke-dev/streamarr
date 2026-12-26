@@ -1,14 +1,17 @@
 """Remote MCP sessions exercise the same API keys, users and libraries as the web app."""
 
+import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
-from streamarr.modules.auth.security.dependencies import _resolve_user_from_api_key
 from streamarr.core.config import settings
+from streamarr.modules.auth.security.dependencies import _resolve_user_from_api_key
+from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.runtime.api import app
 
 from .test_media_api import _create_library, _create_media_item
+
+pytestmark = pytest.mark.usefixtures("mcp_enabled")
 
 
 async def test_remote_session(

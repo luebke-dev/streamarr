@@ -72,6 +72,7 @@ class PermissionService:
                 "permissions.max_concurrent_streams", 3
             ),
             "max_game_streams": settings.get("permissions.max_game_streams", 1),
+            "mcp_enabled": settings.get("permissions.mcp_enabled") is True,
             "max_video_quality": settings.get("permissions.max_video_quality", "uhd"),
             "max_audio_quality": settings.get(
                 "permissions.max_audio_quality", "lossless"
@@ -115,14 +116,18 @@ class PermissionService:
             logger.warning("Permission resolution for non-existent user_id=%s, returning empty permissions", user_id)
             return self._empty_permissions(user_id)
 
-        # Superusers get maximum permissions
-        if user.is_superuser:
-            logger.debug("Superuser permissions granted for user_id=%s", user_id)
-            return await self._superuser_permissions(user_id)
-
         global_perms = await self._get_global_permissions()
-        enabled_libraries = await self._get_enabled_libraries()
         group_perms = await self.group_service.compute_user_permissions(user_id)
+        # MCP is opt-in. Restrictions apply even to keys owned by admins.
+        mcp_enabled = (
+            global_perms.get("mcp_enabled") is True
+            and group_perms.mcp_enabled
+            and user.mcp_enabled is not False
+        )
+        if user.is_superuser:
+            return await self._superuser_permissions(user_id, mcp_enabled=mcp_enabled)
+
+        enabled_libraries = await self._get_enabled_libraries()
 
         has_groups = len(group_perms.group_names) > 0
         source = "global"
@@ -227,6 +232,7 @@ class PermissionService:
             **rates,
             "favorites_permanent": favorites_permanent,
             "remote_access_enabled": remote_access_enabled,
+            "mcp_enabled": mcp_enabled,
             "access_schedules": access_schedules,
             "access_schedule_active": access_schedule_active,
             "group_names": group_perms.group_names,
@@ -333,7 +339,7 @@ class PermissionService:
         )
 
     async def _superuser_permissions(
-        self, user_id: uuid.UUID
+        self, user_id: uuid.UUID, *, mcp_enabled: bool
     ) -> EffectivePermissions:
         """Return maximum permissions for superuser."""
         enabled_libraries = await self._get_enabled_libraries()
@@ -360,6 +366,7 @@ class PermissionService:
             playback_period_minutes=1,
             favorites_permanent=False,
             remote_access_enabled=True,
+            mcp_enabled=mcp_enabled,
             access_schedules=[],
             access_schedule_active=True,
             group_names=[],

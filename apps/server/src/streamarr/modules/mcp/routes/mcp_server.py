@@ -12,7 +12,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Tool, ToolAnnotations
 from pydantic import ValidationError
 
-from streamarr.api.dependencies import DatabaseSession, get_user_permissions
+from streamarr.api.dependencies import DatabaseSession
 from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.core.config import get_app_url
 from streamarr.modules.auth.security.dependencies import get_mcp_user
@@ -207,6 +207,6 @@ async def mcp_endpoint(
         raise HTTPException(403, "Configure an HTTPS server URL before using MCP.")
     # Each SDK transport receives only this request's user and database session.
     request.state.mcp_access = Account(
-        db, user, await get_user_permissions(user, db), request.state.mcp_permissions
+        db, user, request.state.mcp_policy, request.state.mcp_permissions
     )
     return MCPResponse()

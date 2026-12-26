@@ -38,7 +38,7 @@ vi.mock('vue-router', async (original) => ({
 }))
 vi.mock('src/shared/utils/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }))
 vi.mock('src/features/admin/system/systemAdminService', () => ({
-  getPermissionDefaults: async () => ({ ...groupFields(), unrelated: true }),
+  getPermissionDefaults: async () => ({ ...groupFields(), mcp_enabled: false, unrelated: true }),
   savePermissionDefaults: (values) => api.put('defaults', values),
 }))
 
@@ -166,6 +166,7 @@ it('omits remote access and schedules even on reset, and leaves the form intact 
   expect(reset).toMatchObject({
     allowed_libraries: null,
     game_launchers_enabled: false,
+    mcp_enabled: null,
     favorites_permanent: null,
   })
 })
@@ -176,6 +177,7 @@ it('does not send group or user-only fields from the server defaults', async () 
   const form = page.findComponent({ name: 'SettingsForm' })
   await form.vm.submit()
   expect(api.put).toHaveBeenCalledWith('defaults', {
+    mcp_enabled: false,
     allowed_libraries: [],
     max_concurrent_streams: 1,
     max_concurrent_transcodings: 1,

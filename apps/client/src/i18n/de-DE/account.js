@@ -280,6 +280,7 @@ export default {
 
     // Devices
     devices: 'Meine Geräte',
+    mcp: 'MCP-Zugriff',
     otherDevices: 'Weitere Geräte',
     registeredDevices: 'Registrierte Geräte',
     deviceOnline: 'Online',
@@ -395,6 +396,16 @@ export default {
   // Installation Page
   mcp: {
     title: 'MCP-Zugriff',
+    enable: 'MCP-Zugriff erlauben',
+    block: 'MCP-Zugriff sperren',
+    serverHint:
+      'Berechtigte Nutzer können eigene Schlüssel für Assistenten erstellen und widerrufen. Ausschalten sperrt auch alle bisherigen MCP-Schlüssel.',
+    denyHint:
+      'Eine Sperre im Konto oder in einer aktiven Gruppe hat Vorrang. Ohne diese Sperre gelten die geerbten Rechte.',
+    blocked:
+      'MCP ist für dieses Konto gesperrt. Vorhandene Schlüssel sind inaktiv und können weiterhin widerrufen werden.',
+    on: 'Erlaubt',
+    off: 'Gesperrt',
     hint: 'Jeder Schlüssel erlaubt die Suche in der Bibliothek und das Lesen von Titeldetails. Gib nur die benötigten Aktionen frei. Die Kontoeinschränkungen gelten weiterhin.',
     grants: 'Zusätzliche Berechtigungen',
     catalog: 'Katalog lesen',

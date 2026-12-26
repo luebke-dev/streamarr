@@ -29,7 +29,7 @@ Use the pencil to edit. Under **Account**, you can change account and language s
 
 | Layer | Where to change it | What to check |
 | --- | --- | --- |
-| Server | **Settings → Permissions** | Upper limits for libraries, streams, game streams, transcodes and quality. |
+| Server | **Settings → Permissions** | Allowed libraries, stream and quality limits, and the MCP access switch. |
 | Group | **Groups → Create Group** or edit a group | The rules shared by group members. Multiple memberships can affect the result. |
 | User | **Users → Edit → Access → Permission Overrides** | Set individual values within the server limits. An empty field inherits the group or server setting. |
 
@@ -37,7 +37,7 @@ Under **Access → Group membership**, choose **Add** or **Remove** next to an a
 
 Leave **Choose libraries for this account** off to inherit library access. Turn it on and save an empty selection to block access to every library. For numeric overrides, clearing a field restores inheritance. An explicit zero remains a limit.
 
-**Reset permissions** restores inherited library and limit settings and removes the explicit launcher grant. Remote access and access schedules stay unchanged.
+**Reset permissions** restores inherited MCP, library and limit settings and removes the explicit launcher grant. Remote access and access schedules stay unchanged.
 
 ### Common access problems
 
@@ -74,4 +74,4 @@ Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#acti
 
 ## API keys
 
-Use [MCP access](mcp.md) under **Users → Edit → Access** to give an assistant catalog access and choose any additional permissions. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.
+Enable [MCP access](mcp.md) under **Settings → Permissions** to let users manage their own keys. A block in any active group or on the account disables all that account’s MCP keys. Administrators can still revoke them under **Users → Edit → Access**.

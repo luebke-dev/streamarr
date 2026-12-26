@@ -326,3 +326,11 @@ async def game_media(db_session: AsyncSession) -> MediaItem:
     await db_session.commit()
     await db_session.refresh(media)
     return media
+
+
+@pytest_asyncio.fixture
+async def mcp_enabled(db_session):
+    """Participating tests opt in just as a server administrator must."""
+    from streamarr.modules.settings.services.store import SettingsService
+
+    await SettingsService(db_session).set("permissions.mcp_enabled", True)
