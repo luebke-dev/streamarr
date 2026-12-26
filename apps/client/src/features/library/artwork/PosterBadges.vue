@@ -15,18 +15,17 @@
   >
     <q-icon
       v-if="source"
-      :name="badges.local ? 'mdi-check-circle' : 'mdi-cloud-download-outline'"
-      :color="badges.local ? 'green-4' : 'light-blue-3'"
+      :name="source.icon"
+      :color="source.color"
       size="14px"
-      :aria-label="source"
+      :aria-label="source.label"
       aria-hidden="false"
       role="img"
     />
     <span v-if="badges.resolution">{{ badges.resolution }}</span>
     <span v-if="badges.hdr">HDR</span>
     <span v-if="badges.format">{{ badges.format }}</span>
-    <q-tooltip v-if="source || episodes.length">
-      <div v-if="source">{{ source }}</div>
+    <q-tooltip v-if="episodes.length">
       <div v-for="line in episodes" :key="line">{{ line }}</div>
     </q-tooltip>
   </div>
@@ -47,9 +46,24 @@ import { useI18n } from 'vue-i18n'
 const props = defineProps({ badges: Object, contentRating: String, minAge: Number })
 const { t } = useI18n()
 const source = computed(() => {
-  const { local, downloadable } = props.badges || {}
-  if (local) return t(downloadable ? 'common.mixedSources' : 'common.onServer')
-  return downloadable ? t('common.onDemand') : ''
+  const { device, local, downloadable } = props.badges || {}
+  if (device) {
+    const complete = device === 'complete'
+    return {
+      icon: complete ? 'mdi-download-circle' : 'mdi-download-circle-outline',
+      color: 'teal-3',
+      label: t(complete ? 'common.onDevice' : 'common.partlyOnDevice'),
+    }
+  }
+  if (local)
+    return {
+      icon: 'mdi-check-circle',
+      color: 'green-4',
+      label: t(downloadable ? 'common.mixedSources' : 'common.onServer'),
+    }
+  return downloadable
+    ? { icon: 'mdi-cloud-download-outline', color: 'light-blue-3', label: t('common.onDemand') }
+    : null
 })
 const episodes = computed(() =>
   Object.entries(props.badges?.resolution_counts || {}).map(([quality, count]) =>
@@ -58,7 +72,7 @@ const episodes = computed(() =>
 )
 const description = computed(() => {
   const { resolution, hdr, format } = props.badges || {}
-  return [source.value, resolution, hdr && 'HDR', format, ...episodes.value]
+  return [source.value?.label, resolution, hdr && 'HDR', format, ...episodes.value]
     .filter(Boolean)
     .join(' · ')
 })

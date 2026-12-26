@@ -55,14 +55,13 @@ import OfflineMusicGroups from 'src/features/music/OfflineMusicGroups.vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useOfflineStore } from 'src/features/downloads/offline'
-import { listNativeDownloads, removeNativeDownload } from 'src/platform/nativeOffline'
+import { removeNativeDownload } from 'src/platform/nativeOffline'
+import { storedDownloads } from 'src/features/downloads/deviceDownloads'
 import {
   checkDownloads,
-  offlineItems,
   describeDownload,
   offlineScope,
   forgetDownload,
-  refreshDownloads,
 } from 'src/features/downloads/offlineLibrary'
 
 const owner = offlineScope()
@@ -90,17 +89,10 @@ onMounted(async () => {
   window.addEventListener('online', retry)
   try {
     if (!(await checkDownloads()) || owner !== offlineScope()) return
-    const files = new Map((await listNativeDownloads()).map((file) => [file.mediaGuid, file.bytes]))
-    try {
-      if (navigator.onLine) await refreshDownloads(store, files)
-    } catch (error) {
-      if (error.response && error.response.status < 500) throw error
-    }
-    const downloads = offlineItems().filter((item) => files.has(item.key))
+    const downloads = await storedDownloads(store)
     const rows = await Promise.all(
       downloads.map(async (item) => ({
         ...(await describeDownload(item)),
-        bytes: files.get(item.key),
         blob: await offlineCover(item.key),
       })),
     )

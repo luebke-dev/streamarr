@@ -64,6 +64,38 @@ it('distinguishes known downloads from files without guessing resolutions from r
 })
 
 it.each([
+  ['complete', 'mdi-download-circle', 'common.onDevice'],
+  ['partial', 'mdi-download-circle-outline', 'common.partlyOnDevice'],
+])('uses one icon without text for %s device availability', async (device, icon, label) => {
+  const badge = ref({ local: true, downloadable: true, device })
+  usePosterBadges.mockReturnValueOnce(badge)
+  const view = mount(FavoritesSection, {
+    props: { section: { rendered_items: [movie] } },
+    global: {
+      ...posterOptions,
+      components: { QIcon },
+      stubs: { QCard: slot, ArtworkImage: slot, QTooltip: true },
+    },
+  })
+  await flushPromises()
+  const source = () => view.get('.file-badges')
+  expect(source().findAll('[role=img]')).toHaveLength(1)
+  expect(
+    source()
+      .get('.' + icon)
+      .attributes('aria-label'),
+  ).toBe(label)
+  expect(source().text()).toBe('')
+  expect(source().find('q-tooltip-stub').exists()).toBe(false)
+  badge.value = { local: true, format: 'FLAC' }
+  await flushPromises()
+  expect(source().findAll('[role=img]')).toHaveLength(1)
+  expect(source().get('.mdi-check-circle').attributes('aria-label')).toBe('common.onServer')
+  expect(source().text()).toBe('FLAC')
+  view.unmount()
+})
+
+it.each([
   [
     'favorites',
     FavoritesSection,

@@ -297,7 +297,31 @@ async def _poster_items(db, user, permissions, guids, enabled, result):
     return items
 
 
-async def poster_badges(db, user, permissions, guids):
+async def _part_counts(db, members, items, result):
+    # Native clients compare these totals with their own files. Count accessible
+    # tracks and episodes once, including those without a file or known quality.
+    roots = [
+        guid
+        for guid, item in items.items()
+        if item.scope in (Scope.SHOW, Scope.MUSIC) and "local" in result[guid]
+    ]
+    if not roots:
+        return
+    query = (
+        select(members.c.root, func.count(members.c.member.distinct()))
+        .join(MediaItem, MediaItem.guid == members.c.member)
+        .where(
+            members.c.root.in_(roots),
+            members.c.member != members.c.root,
+            episode_clause() | (MediaItem.media_type == MediaType.SONGS),
+        )
+        .group_by(members.c.root)
+    )
+    for root, count in await db.execute(query):
+        result[root]["part_count"] = count
+
+
+async def poster_badges(db, user, permissions, guids, *, include_parts: bool = False):
     enabled = defaultdict(set)
     if await SettingsService(db).get("overlays.enabled", True):
         for scope, field in await db.execute(
@@ -306,7 +330,7 @@ async def poster_badges(db, user, permissions, guids):
             )
         ):
             enabled[scope].add(field)
-    result = {}
+    result: dict[UUID, dict[str, object]] = {}
     items = await _poster_items(db, user, permissions, guids, enabled, result)
     if not items:
         return {}
@@ -316,7 +340,7 @@ async def poster_badges(db, user, permissions, guids):
         for guid, item in items.items()
         if not item.launchable and enabled[item.scope] - {"age", "progress"}
     ]
-    sources = defaultdict(list)
+    sources: dict[UUID, list[_Source]] = defaultdict(list)
     if need_sources:
         await _local_files(db, members, sources)
         missing = [
@@ -326,6 +350,8 @@ async def poster_badges(db, user, permissions, guids):
         ]
         await _add_downloads(db, user, members, sources, missing)
     await _apply_sources(db, items, enabled, sources, result)
+    if include_parts:
+        await _part_counts(db, members, items, result)
     progress = [
         guid for guid, item in items.items() if "progress" in enabled[item.scope]
     ]

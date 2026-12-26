@@ -4,6 +4,8 @@ export default {
     parked: 'Geparkt',
     posterDetails: 'Details anzeigen',
     retry: 'Erneut versuchen',
+    onDevice: 'Auf diesem Gerät gespeichert',
+    partlyOnDevice: 'Teilweise auf diesem Gerät gespeichert',
     onServer: 'Auf dem Server verfügbar',
     mixedSources: 'Auf dem Server und zum Download verfügbar',
     episodesAtQuality: '{count} Folge in {quality} | {count} Folgen in {quality}',

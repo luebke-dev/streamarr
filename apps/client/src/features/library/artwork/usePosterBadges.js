@@ -1,8 +1,10 @@
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useIntersection } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'src/shared/session/auth'
 import { getConfiguredServerUrl } from 'src/platform/authStorage'
+import { deviceCopy } from 'src/features/downloads/deviceDownloads'
+import { offlineScope } from 'src/features/downloads/offlineLibrary'
 import { localMediaGuid, isMediaGuid } from 'src/shared/utils/posterUrls'
 
 // Collect intersections across rows in one request. Never store viewing history in artwork.
@@ -22,10 +24,11 @@ function flush() {
   }
   pending.clear()
   const ids = [...groups.keys()]
+  const path = '/api/overlays/badges' + (offlineScope() ? '?include_parts=true' : '')
   for (let i = 0; i < ids.length; i += 64) {
     const batch = ids.slice(i, i + 64)
     api
-      .post('/api/overlays/badges', batch)
+      .post(path, batch)
       .then(({ data }) => {
         for (const id of batch) {
           for (const reader of groups.get(id)) {
@@ -77,5 +80,12 @@ export function usePosterBadges(card, media) {
       { immediate: true },
     )
   })
-  return badges
+  return computed(() => {
+    const data = badges.value
+    // The API omits "local" when the library's availability overlay is disabled.
+    if (typeof data?.local !== 'boolean') return data
+    const guid = localMediaGuid(media())
+    const device = isMediaGuid(guid) && deviceCopy(guid.toLowerCase(), data.part_count)
+    return device ? { ...data, device } : data
+  })
 }

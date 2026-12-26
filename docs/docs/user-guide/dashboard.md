@@ -16,7 +16,9 @@ Browsing uses the latest library scan and known releases. It neither contacts ea
 
 ### Reading poster badges
 
-A **green check** means the title is on the server. A **blue cloud** marks a release available on demand. A local video takes precedence. For a title without a local file, Streamarr shows the resolution and HDR status of the release it would choose under your language and quality rules, when known.
+Each poster shows one availability icon. On Android and desktop, a **down arrow in a filled turquoise circle** means the title is saved on this device. An **outlined circle** means only part of a series or album is saved. The icon reflects the files available to the current account on that device.
+
+A **green check** means the title is on the server. A **blue cloud** marks a release available on demand. The video badges use the server file when available. Otherwise, Streamarr shows the resolution and HDR status of the release it would choose under your language and quality rules, when known.
 
 A series shows the most common resolution among the episodes you can access. Each episode with a known resolution counts once. If two resolutions are equally common, the lower one wins. Hover over the badge to see the episode counts. Administrators can [choose the badges for each library](../administration/smart-collections.md#poster-overlays).
 

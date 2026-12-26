@@ -311,6 +311,17 @@ async def test_badges_batch_history_is_private_and_series_selects_best_file(
     }
     assert not data[ids[1]]["local"]
     assert "progress" not in data[ids[1]]
+    native = await client.post(
+        "/api/overlays/badges?include_parts=true",
+        json=ids + [str(season.guid), str(ep.guid)],
+        headers=user_headers,
+    )
+    assert native.is_success
+    counts = native.json()
+    assert counts[ids[0]]["part_count"] == 1
+    assert counts[str(season.guid)]["part_count"] == 1
+    assert "part_count" not in counts[str(ep.guid)]
+    assert "part_count" not in counts[ids[1]]
     assert "no-store" in response.headers["cache-control"]
     assert not await poster_badges(
         db_session, test_user, SimpleNamespace(allowed_libraries=[]), [show.guid]
@@ -325,10 +336,44 @@ async def test_badges_batch_history_is_private_and_series_selects_best_file(
         guid=test_user.guid, is_superuser=False, parental_max_age=12
     )
     restricted = await poster_badges(
-        db_session, child, SimpleNamespace(allowed_libraries=["series"]), [show.guid]
+        db_session,
+        child,
+        SimpleNamespace(allowed_libraries=["series"]),
+        [show.guid],
+        include_parts=True,
     )
     assert restricted[show.guid]["local"] is False
     assert "progress" not in restricted[show.guid]
+    assert "part_count" not in restricted[show.guid]
+
+
+async def test_device_totals_cover_whole_albums_and_direct_episodes(
+    db_session, test_superuser
+):
+    artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
+    album = MediaItem(title="Album", media_type=MediaType.ALBUMS, parent=artist)
+    show = MediaItem(title="Series", media_type=MediaType.SHOWS)
+    db_session.add_all(
+        [
+            artist,
+            album,
+            show,
+            MediaItem(title="A", media_type=MediaType.SONGS, parent=album),
+            MediaItem(title="B", media_type=MediaType.SONGS, parent=album),
+            MediaItem(title="C", media_type=MediaType.EPISODES, parent=show),
+        ]
+    )
+    await db_session.flush()
+    guids = [artist.guid, album.guid, show.guid]
+    badges = await poster_badges(
+        db_session, test_superuser, None, guids, include_parts=True
+    )
+    assert [badges[guid]["part_count"] for guid in guids] == [2, 2, 1]
+    await SettingsService(db_session).set("overlays.enabled", False)
+    disabled = await poster_badges(
+        db_session, test_superuser, None, guids, include_parts=True
+    )
+    assert all("part_count" not in badge for badge in disabled.values())
 
 
 async def test_missing_artwork_preserves_custom_fields_and_uses_local_language(

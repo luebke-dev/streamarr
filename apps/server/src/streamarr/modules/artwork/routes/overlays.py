@@ -121,11 +121,14 @@ async def get_poster_badges(
     permissions: UserPermissionsDep,
     response: Response,
     guids: list[uuid.UUID] = Body(min_length=1, max_length=64),
+    include_parts: bool = False,
 ):
     from streamarr.modules.artwork.overlays.badges import poster_badges
 
     response.headers["Cache-Control"] = "private, no-store"
-    return await poster_badges(db, current_user, permissions, guids)
+    return await poster_badges(
+        db, current_user, permissions, guids, include_parts=include_parts
+    )
 
 
 @router.get("", response_model=list[OverlayTemplateRead])

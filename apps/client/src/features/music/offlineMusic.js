@@ -1,13 +1,8 @@
 import { effectScope, reactive, watch } from 'vue'
-import {
-  checkDownloads,
-  offlineItems,
-  offlineScope,
-  pinOfflineArtwork,
-} from '../downloads/offlineLibrary'
+import { checkDownloads, offlineScope, pinOfflineArtwork } from '../downloads/offlineLibrary'
 import { useOfflineDownload } from '../downloads/useOfflineDownload'
 import { useOfflineStore } from '../downloads/offline'
-import { listNativeDownloads } from 'src/platform/nativeOffline'
+import { storedDownloads } from '../downloads/deviceDownloads'
 
 // The device manifest owns authorization. A grouping stores only the display
 // name and ordered song IDs (including intentional duplicates), never URLs.
@@ -39,12 +34,8 @@ export function offlineMusicGroups(items, owner = offlineScope()) {
 }
 
 async function storedSongs() {
-  const keys = new Set((await listNativeDownloads()).map((file) => file.mediaGuid))
-  return new Set(
-    offlineItems()
-      .filter((item) => item.type === 'music' && keys.has(item.key))
-      .map((item) => item.guid),
-  )
+  const items = await storedDownloads()
+  return new Set(items.filter((item) => item.type === 'music').map((item) => item.guid))
 }
 
 export async function savedMusicGroup(id) {
