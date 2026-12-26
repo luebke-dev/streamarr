@@ -55,7 +55,7 @@ Check the existing rules before creating a new one. Some streaming-service rules
 
 ## Poster Overlays
 
-Open **Administration → Libraries**, select the library and find **Poster overlays**. Switch a badge on or off to see the effect on the example cover. Each switch saves immediately. The example uses sample data. On real posters a badge appears only when Streamarr has the information and the viewer can access it.
+Open **Administration → Libraries**, select the library and open **Posters**. Switch a badge on or off to see the effect on the example cover. Each switch saves immediately. The example uses sample data. On real posters a badge appears only when Streamarr has the information and the viewer can access it.
 
 | Library | Available badges |
 | --- | --- |

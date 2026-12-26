@@ -10,7 +10,7 @@ Users can follow their own threads under **Settings → My requests** and **Sett
 
 ## Choose a playback policy
 
-Set **Enable On-Demand Downloads** under [Movies, Shows or Music](libraries.md). The switch applies to the whole library. Check account limits as well. A series uses the setting for Shows.
+Turn on **Download on demand** in **General** for [Movies, Shows or Music](libraries.md). The switch applies to the whole library. Check account limits as well. A series uses the setting for Shows.
 
 | When someone presses Play | Result |
 | --- | --- |

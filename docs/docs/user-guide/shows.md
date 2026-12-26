@@ -21,7 +21,7 @@ Select a name or portrait in the cast list to explore the person’s filmography
 | **Episode** | Titled "Show · S1E3", with the episode overview and its own play button |
 
 !!! note "Season 0 (Specials)"
-    Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide Season 0 (Specials)** switch in the show library settings.
+    Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide season 0 (specials)** switch in the show library settings.
 
 ## Which episode will play?
 

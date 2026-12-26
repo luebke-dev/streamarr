@@ -10,29 +10,33 @@ Streamarr has one built-in library per media type. Choose **Movies**, **Shows**,
 
 1. Select the media type under **Administration → Libraries**. During initial setup, use the **Libraries** step.
 2. Check the directory inside the backend container, such as `/library/movies`. Mount the matching volume in Docker Compose or Kubernetes before scanning.
-3. Turn on the switch for the chosen library, for example **Enable Movie Library**, and select **Save Settings**. The setup wizard offers to scan active libraries at the end.
+3. In **General**, turn on **Enable library** and select **Save**. The setup wizard offers to scan active libraries at the end.
 
 You can disable a library again without deleting its files or configuration. Changing the path changes the scan root and does not move files.
 
 ## Library settings
 
-### Library Configuration
+Choose a tab at the top or use the section menu on a narrow screen. A dot marks a section with unsaved edits. You can switch sections in the same library without losing drafts. **Save** and **Discard** apply to the current form only. [Poster switches](smart-collections.md#poster-overlays) save immediately.
 
-| Setting | Description | Available for |
-|---------|-------------|---------------|
-| **Library Path** | Absolute path to media file storage | All |
-| **Enable On-Demand Downloads** | [Smart Play](../user-guide/streaming.md#smart-play) can fetch missing files if the user has permission. | Movies, Shows, Music |
-| **Enable Prefetch Downloads** | Allow Streamarr to fetch the next episode during playback. | Shows |
-| **Hide Season 0 (Specials)** | Globally hides specials/extras | Shows |
-| **Allowed Languages** | Preferred release languages. Leave empty to allow all. | Movies, Shows |
-| **Allowed Platforms** | Show the chosen platforms. Leave empty to show all. | Games |
+### General
+
+| Setting | What it controls | Libraries |
+|---------|------------------|-----------|
+| **Library path** | Absolute path to the folder on the server | All |
+| **Download on demand** | [Smart Play](../user-guide/streaming.md#smart-play) can fetch missing files if the user has permission. | Movies, Shows, Music |
+| **Prefetch next episode** | Fetch the next episode during playback. | Shows |
+| **Hide season 0 (specials)** | Hide specials and extras for everyone. | Shows |
+| **Allowed languages** | Limit release languages. Leave empty to allow all. | Movies, Shows |
+| **Visible platforms** | Choose which platforms appear in the library’s platform row. Leave empty to show all. | Games |
+
+Choose **Posters** for badges and custom artwork templates. Books and audiobooks have separate poster settings. For games, **Game checks → Inspect library** checks files, launch profiles and emulator mappings without launching a game.
 
 !!! tip "Games libraries and retro ROMs"
     A games library can hold both PC titles and console ROMs. Console ROMs are laid out one directory per system, and some systems additionally need a BIOS image. See [Retro Game Streaming](game-streaming.md) for the expected folder structure, the supported platforms, and the required BIOS files.
 
-### Clean up after the last favorite is removed
+### Cleanup
 
-This option is off in every library by default. In **Administration → Libraries**, select a library and turn it on to choose a grace period of 1 to 3,650 days. The initial suggestion is 30 days. Save the settings to apply them.
+In **Cleanup**, turn on **Clean up after the last favorite is removed** to choose a grace period of 1 to 3,650 days. Cleanup starts disabled for each library. The editor suggests 30 days. Select **Save** to apply the policy.
 
 Only files present when the last account removes a favorite enter the queue. An existing collection of unfavorited media is never swept into it. A series, album or artist favorite also protects the files underneath it. Adding a favorite again cancels the corresponding pending removals. Turning off this option clears the library's pending removals.
 
@@ -41,9 +45,9 @@ Only files present when the last account removes a favorite enter the queue. An 
 
 Storage maintenance checks due files every six hours. Active playback, a new favorite, another protected reference or a changed file prevents deletion. Cleanup removes only the registered media file. The catalog entry, artwork, playback history, markers, audio fingerprints, trickplay previews and neighboring files are preserved. Save files and launcher installations are outside its scope.
 
-### Naming Conventions
+### File names
 
-Choose how Streamarr names imported folders and files. Select the help icon by a template field to open **Available Variables**. The options depend on the library. They can include the title, release year, external IDs, episode numbers, resolution, codecs, HDR format, source and release group.
+Choose how Streamarr names imported folders and files. Select the braces beside a template to insert a variable at the cursor. The options depend on the library. They can include the title, release year, external IDs, episode numbers, resolution, codecs, HDR format, source and release group.
 
 === "Movies (defaults)"
 
@@ -56,7 +60,7 @@ Choose how Streamarr names imported folders and files. Select the help icon by a
     - **Season Folder**: `Season {season_number_2}`
     - **Episode File**: `{series_title} - S{season_number_2}E{episode_number_2} - {episode_title}`
 
-Use **Replace Illegal Characters** and **Colon Replacement** to control which characters appear in filenames. Select **Show Preview** to check an example path before saving. **Reset to Defaults** restores the built-in templates.
+Use **Replace illegal characters** and **Colon replacement** to control which characters appear in file names. **Preview** updates as you type. **Default templates** restores the built-in values in the form. Select **Save** to apply them.
 
 Templates apply when an import creates a file in the library. If a value is missing, Streamarr drops its group. For example, `{series_title} [{resolution}]` becomes the series title alone if the resolution is unknown.
 
@@ -64,22 +68,24 @@ Templates apply when an import creates a file in the library. If a value is miss
 
 For video, open **Administration → Settings → Automation → Requests and imports**. Review the [import mode](acquisition.md#inspect-and-recover-files) before changing retention settings. Files registered in place still depend on the download folder. A hardlink requires both paths to be on the same filesystem to avoid a copy.
 
-### Download Scoring Rules
+### Quality
 
-For movies and shows, Streamarr ranks matching [indexer results](indexers.md) by score. Review these settings when an unexpected release wins.
+All five libraries have a **Standard** profile. Set **Favorites** for a different order on favorited items. Without an override, favorites use the saved standard profile. You can draft changes to both profiles and save them separately.
 
-- Assign points for **Resolution**, **Source**, **Video Codec** and **Audio Codec**.
-- Under **Bonus Points**, adjust HDR, Dolby Vision, Remux, PROPER, REPACK and the trusted group bonus.
-- Add preferred names to **Trusted Release Groups**. Use **Blocked Release Groups** to exclude releases.
-- In **Language Scoring**, check the bonus or penalty against the library’s allowed languages.
+Open **Allowed qualities and order** to enable qualities and move them with the arrows. Highest priority comes last. For example, music can use MP3 and lossless options. To look for better files after a download, enable **Allow upgrades to better releases** and set **Target quality**. Upgrades stop when the file reaches that quality.
 
-**Reset to Defaults** restores the built-in scoring configuration.
+Expand **Formats and delays** for score thresholds, waiting times and [custom formats](acquisition.md). **Use standard profile** removes the favorites override after confirmation.
 
-### Quality Profile
+### Scoring
 
-All five libraries have a **Standard** profile. Set **Favorites** for a different order on favorited items. Without an override, favorites use the standard profile.
+For movies and shows, Streamarr scores matching [indexer results](indexers.md). Expand a category to adjust individual weights from 0 to 100.
 
-Order allowed qualities from lowest at the top to highest at the bottom. The choices depend on the media type. For example, music can use MP3 and lossless options. To look for better files after a download, enable **Allow upgrades to better releases** and set the cutoff. Upgrades stop when the file reaches that quality.
+- Assign points for **Resolution**, **Source**, **Video codec** and **Audio codec**.
+- Under **Bonus points**, adjust HDR, Dolby Vision, PROPER, REPACK and the trusted group bonus. Movies also offer Remux.
+- Under **Release groups**, enter a group name and press Enter to add it to **Trusted groups** or **Blocked groups**.
+- Under **Language**, adjust the language bonus or penalty.
+
+**Restore defaults** replaces the saved scores and group lists after confirmation.
 
 ## Organize files on disk
 
