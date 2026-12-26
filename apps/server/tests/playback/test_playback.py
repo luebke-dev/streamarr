@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.search.schemas.search import SearchType
 from streamarr.modules.search.services.search import (
     IMPORT_LOCK_PREFIX,
@@ -646,7 +647,7 @@ class TestEnrichWithLibraryStatus:
         db = AsyncMock()
         mock_result = MagicMock()
         test_guid = uuid.uuid4()
-        mock_result.all.return_value = [("tmdb", "12345", test_guid)]
+        mock_result.all.return_value = [("tmdb", "12345", MediaType.MOVIES, test_guid)]
         db.execute = AsyncMock(return_value=mock_result)
 
         svc = SearchService(db)
@@ -727,7 +728,7 @@ class TestQueueImports:
         with patch("streamarr.modules.search.services.search.select"):
             # Mock DB to say item doesn't exist
             mock_result = MagicMock()
-            mock_result.scalar_one_or_none.return_value = None
+            mock_result.all.return_value = []
             db.execute = AsyncMock(return_value=mock_result)
 
             # The import will fail because worker module doesn't exist in test
@@ -764,7 +765,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=True)
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.GAMES, "igdb_id": 555}]
@@ -780,7 +781,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=True)
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "art1", "music_type": "artist"}]
@@ -795,7 +796,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=True)
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "track1", "album_mbid": "album1", "music_type": "track"}]
@@ -810,7 +811,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=True)
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.MUSIC, "musicbrainz_id": "al1", "music_type": "album"}]
@@ -825,7 +826,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=True)
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.SHOWS, "tmdb_id": 777}]
@@ -838,11 +839,13 @@ class TestQueueImports:
         svc._active_library_types = {"MOVIES"}
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = uuid.uuid4()  # Item exists
+        mock_result.all.return_value = [("tmdb", "123", MediaType.MOVIES, uuid.uuid4())]
+        svc._acquire_import_lock = AsyncMock()
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.MOVIES, "tmdb_id": 123}]
         await svc._queue_imports(hits, SearchType.MOVIES)
+        svc._acquire_import_lock.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_queue_lock_not_acquired_skipped(self):
@@ -853,7 +856,7 @@ class TestQueueImports:
         svc._redis.set = AsyncMock(return_value=None)  # Lock already exists
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
+        mock_result.all.return_value = []
         db.execute = AsyncMock(return_value=mock_result)
 
         hits = [{"type": SearchType.MOVIES, "tmdb_id": 456}]

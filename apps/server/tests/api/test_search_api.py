@@ -1,5 +1,7 @@
 """Tests for the Search API endpoints (/api/search/*)."""
 
+import asyncio
+import json
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -50,6 +52,65 @@ def mock_search_service():
 
 
 class TestSearchAll:
+    async def test_streams_one_preview_and_authoritative_response(
+        self, client, user_headers, mock_search_service,
+    ):
+        hit = {"type": "movies", "score": 1.0, "title": "Früh"}
+        after = AsyncMock()
+
+        async def run(_request, *, on_preview, background_tasks, **_kwargs):
+            on_preview(_search_response(hits=[hit], total=1))
+            await asyncio.sleep(0.01)
+            background_tasks.add_task(after)
+            return _search_response(hits=[hit], total=1, partial=True, errors=["openlibrary_books"])
+
+        mock_search_service.search.side_effect = run
+        mock_search_service.search_lists.return_value = [{"name": "Films"}]
+        mock_search_service.enrich_with_library_status.return_value = [hit]
+        response = await client.post(
+            "/api/search/",
+            json={"query": "Früh"},
+            headers={**user_headers, "Accept": "application/x-ndjson, application/json"},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/x-ndjson")
+        assert response.headers["x-accel-buffering"] == "no"
+        preview, result = map(json.loads, response.text.splitlines())
+        assert preview["preview"]["hits"] == [hit]
+        assert result["result"]["errors"] == ["openlibrary_books"]
+        assert result["result"]["list_hits"] == [{"name": "Films"}]
+        after.assert_awaited_once()
+        mock_search_service.close.assert_awaited_once()
+
+    async def test_stream_accept_cannot_bypass_age_gate(
+        self, client, db_session, test_user, user_headers, mock_search_service,
+    ):
+        test_user.parental_max_age = 12
+        await db_session.commit()
+        mock_search_service.search_lists.return_value = []
+        response = await client.post(
+            "/api/search/",
+            json={"query": "all"},
+            headers={**user_headers, "Accept": "application/x-ndjson, application/json"},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        assert mock_search_service.browse_local.await_args.kwargs["max_age"] == 12
+        mock_search_service.search.assert_not_awaited()
+
+    async def test_restricted_library_is_rejected_before_stream_opens(
+        self, client, db_session, test_user, user_headers, mock_search_service,
+    ):
+        test_user.allowed_libraries = ["games"]
+        await db_session.commit()
+        response = await client.post(
+            "/api/search/",
+            json={"query": "all", "search_type": "movies"},
+            headers={**user_headers, "Accept": "application/x-ndjson"},
+        )
+        assert response.status_code == 403
+        mock_search_service.search.assert_not_awaited()
+
     async def test_search_with_query(
         self,
         client: AsyncClient,

@@ -13,12 +13,14 @@ cache, DB session and settings held on the facade.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 
 from streamarr.integrations.igdb.provider import IGDB
 from streamarr.integrations.tmdb.provider import TMDB
+from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,37 @@ logger = logging.getLogger(__name__)
 # Kept here (single definition) and re-exported by streamarr.modules.search.services.search so
 # the facade and the import-queue module can share the exact same tuple.
 TRANSIENT_SEARCH_ERRORS = (httpx.HTTPError, TimeoutError, ConnectionError, OSError)
+
+# Only public provider payloads. Local IDs, user lists and permissions are
+# evaluated on every request. MusicBrainz already has its own response cache.
+_sections = CatalogCache(seconds=120)
+
+
+async def catalog_section(
+    label: str,
+    request: SearchRequest,
+    fetch: Callable[[], Awaitable[dict[str, Any]]],
+    language: str | None = None,
+) -> dict[str, Any]:
+    """Reuse the upstream result when paging, sorting or changing type tabs."""
+    params: dict[str, Any] = {"q": request.query}
+    if label.startswith("tmdb_"):
+        params["language"] = language
+        if request.year_from == request.year_to:
+            params["year"] = request.year_from
+    key = _sections.key(label, params)
+    if cached := _sections.get(key):
+        return cached
+    result = await fetch()
+    # Some clients also return an empty list after exhausting retries.
+    hits = result.get("hits") if result else None
+    if hits and all(
+        hit.get("source") in {"tmdb", "igdb", "openlibrary"}
+        and not hit.get("in_library") and not hit.get("id")
+        for hit in hits
+    ):
+        _sections.put(key, result)
+    return result
 
 
 class ProviderSearchMixin:

@@ -16,7 +16,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.users.models.user import User
-from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.libraries.services.library import MEDIA_ITEM_SLIM_LOAD_OPTIONS, LibraryService
 
 
 class MockPlugin:
@@ -939,7 +939,8 @@ async def test_large_library_page_has_constant_query_count(db_session):
         for size in (1, 200):
             statements.clear()
             items = await service.list_media_items(
-                limit=size, offset=9_800, slim=True, order_by="title", order_desc=False, **options
+                limit=size, offset=9_800, load_options=MEDIA_ITEM_SLIM_LOAD_OPTIONS,
+                order_by="title", order_desc=False, **options
             )
             assert len(items) == size
             assert items[0].title == "Movie 09800"

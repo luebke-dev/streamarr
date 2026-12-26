@@ -5,7 +5,10 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.gaming.services import launchers
-from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.libraries.services.library import (
+    MEDIA_ITEM_SLIM_LOAD_OPTIONS,
+    LibraryService,
+)
 from streamarr.modules.media.schemas.media import (
     MediaItemDetail,
     PaginatedMediaSummaryResponse,
@@ -53,7 +56,7 @@ async def media_page(
         offset=(page - 1) * per_page,
         order_by=order_by,
         order_desc=order_desc,
-        slim=True,
+        load_options=MEDIA_ITEM_SLIM_LOAD_OPTIONS,
     )
     total = await service.count_media_items(**filter_kwargs)
     total_pages = math.ceil(total / per_page) if total > 0 else 1

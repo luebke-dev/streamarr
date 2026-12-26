@@ -26,20 +26,21 @@ import asyncio
 import logging
 import uuid
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-import redis.asyncio as aioredis
 from sqlalchemy import and_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.background import BackgroundTasks
 
-from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.integrations.igdb.provider import IGDB
 from streamarr.integrations.musicbrainz.provider import MusicBrainz
 from streamarr.integrations.tmdb.provider import TMDB
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.services.library import MEDIA_ITEM_SEARCH_LOAD_OPTIONS
 from streamarr.modules.libraries.services.library_filters import media_text_match
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -61,6 +62,7 @@ from streamarr.modules.search.services.local_search import (
 from streamarr.modules.search.services.provider_search import (
     TRANSIENT_SEARCH_ERRORS,
     ProviderSearchMixin,
+    catalog_section,
 )
 from streamarr.modules.search.services.search_import_queue import (
     IMPORT_LOCK_PREFIX,
@@ -82,9 +84,8 @@ __all__ = [
 ]
 
 
-async def _none() -> None:
-    """Awaitable placeholder used in gather() when a client isn't needed."""
-    return None
+type Preview = Callable[[dict[str, Any]], None]
+type PreviewBatch = Callable[[list[dict]], Awaitable[bool]]
 
 
 class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
@@ -97,10 +98,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         self._musicbrainz: MusicBrainz | None = None
         self._settings_service = SettingsService(db)
         self._active_library_types: set[str] | None = None
-        self._redis: aioredis.Redis | None = None
-
-    async def _get_redis(self) -> aioredis.Redis:
-        return self._redis if self._redis is not None else await get_redis()
+        # The preview, import planner and final response share one request.
+        self._known_items: dict[tuple[str, str, MediaType], str | None] = {}
 
     # ── Generic client helper ────────────────────────────────────────────
 
@@ -386,6 +385,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         request: SearchRequest,
         queue_import: bool = True,
         allowed_libraries: list[str] | None = None,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+        on_preview: Preview | None = None,
     ) -> dict[str, Any]:
         """
         Search for media items using metadata providers with local fallback.
@@ -400,13 +402,12 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         provider_results = None
         try:
             # Try metadata provider first
-            provider_results = await self._search_provider(request, allowed_libraries)
+            provider_results = await self._search_provider(request, allowed_libraries, on_preview)
 
             if provider_results and provider_results.get("hits"):
-                # Queue items for import if requested
-                if queue_import and provider_results.get("hits"):
+                if queue_import:
                     await self._queue_imports(
-                        provider_results["hits"], request.search_type
+                        provider_results["hits"], request.search_type, background_tasks=background_tasks
                     )
                 return provider_results
 
@@ -437,7 +438,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
                 media_text_match(query.strip(), title_only=not music, include_music_children=music),
             )
-            .options(selectinload(MediaItem.genres), selectinload(MediaItem.external_ids))
+            .options(*MEDIA_ITEM_SEARCH_LOAD_OPTIONS)
             .order_by(MediaItem.title.asc(), MediaItem.guid)
         )
         return [LocalSearchService._to_search_hit(item) for item in rows]
@@ -458,6 +459,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         self,
         request: SearchRequest,
         allowed_libraries: list[str] | None = None,
+        on_preview: Preview | None = None,
     ) -> dict[str, Any] | None:
         """Search enabled metadata providers for active, accessible libraries."""
         if not request.query or not request.query.strip():
@@ -478,59 +480,63 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         try:
             tmdb, igdb = await self._provider_clients(search_flags)
 
-            tasks = self._provider_tasks(
-                request,
-                search_flags=search_flags,
-                tmdb=tmdb,
-                igdb=igdb,
-            )
-            if search_flags["music"]:
-                tasks.update(await self._musicbrainz_tasks(request))
+            music_tasks = await self._musicbrainz_tasks(request) if search_flags["music"] else {}
+            tasks = self._provider_tasks(request, search_flags=search_flags, tmdb=tmdb, igdb=igdb)
+            tasks.update(music_tasks)
 
-            if tmdb:
-                logger.debug(
-                    "Searching TMDB for: '%s' (type: %s, movies: %s, shows: %s)",
-                    request.query,
-                    request.search_type,
-                    search_flags["movies"],
-                    search_flags["shows"],
-                )
-
-            # A slow metadata server must not hide an already playable game
-            # behind the desktop HTTP timeout. Preserve faster providers.
-            if installed or music:
-                # The public catalog spaces artist, album and track requests.
-                # Give explicit music searches their own bounded request budget.
+            # Interactive clients already have a preview. Leave room before
+            # the HTTP deadline to deliver the other providers on a timeout.
+            # Single-response clients still need a fast path for playable hits.
+            budget = 8 if on_preview else 2 if installed or music else None
+            if budget:
                 tasks = {
                     key: job if key.startswith("musicbrainz_") and request.search_type == SearchType.MUSIC
-                    else asyncio.wait_for(job, timeout=2)
+                    else asyncio.wait_for(job, timeout=budget)
                     for key, job in tasks.items()
                 }
-            hits, errors = await self._collect_provider_results(tasks)
-            if installed:
-                hits = self._merge_games(installed, hits)
-            if music:
-                # The same title may be an artist, an album and a recording.
-                known = {
-                    (hit.get("music_type"), str(hit["musicbrainz_id"]))
-                    for hit in music if hit.get("musicbrainz_id")
-                }
-                hits = music + [
-                    hit for hit in hits
-                    if (hit.get("music_type"), str(hit.get("musicbrainz_id"))) not in known
-                ]
+
+            async def show_ready(ready: list[dict]) -> bool:
+                if not on_preview:
+                    return False
+                combined = self._combine_hits(ready, installed, music, allowed_libraries)
+                preview = self._provider_response(request, combined)
+                if not preview["hits"]:
+                    return False
+                preview["hits"] = await self.enrich_with_library_status(preview["hits"][:12])
+                on_preview(preview)
+                return True
+
+            hits, errors = await self._collect_provider_results(
+                tasks, show_ready if on_preview and request.page == 1 else None
+            )
+            hits = self._combine_hits(hits, installed, music, allowed_libraries)
             if not hits and not tmdb and not search_flags["music"] and not search_flags["books"]:
                 logger.warning("No provider clients available, skipping provider search")
                 return None
 
-            hits = self._filter_hits_by_allowed_libraries(hits, allowed_libraries)
             return self._provider_response(request, hits, errors)
 
         except TRANSIENT_SEARCH_ERRORS as e:
             logger.error("TMDB search error: %s", e)
             if installed or music:
-                return self._provider_response(request, installed + music)
+                return self._provider_response(
+                    request, self._combine_hits([], installed, music, allowed_libraries)
+                )
             return None
+
+    def _combine_hits(
+        self, hits: list[dict], installed: list[dict], music: list[dict], allowed_libraries: list[str] | None
+    ) -> list[dict]:
+        if installed:
+            hits = self._merge_games(installed, hits)
+        if music:
+            known = {
+                (hit.get("music_type"), str(hit["musicbrainz_id"])) for hit in music if hit.get("musicbrainz_id")
+            }
+            hits = music + [
+                hit for hit in hits if (hit.get("music_type"), str(hit.get("musicbrainz_id"))) not in known
+            ]
+        return self._filter_hits_by_allowed_libraries(hits, allowed_libraries)
 
     async def _provider_search_flags(
         self,
@@ -573,12 +579,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         }
 
     async def _provider_clients(self, search_flags: dict[str, bool]):
-        return await asyncio.gather(
-            self._get_tmdb_client()
-            if (search_flags["movies"] or search_flags["shows"])
-            else _none(),
-            self._get_igdb_client() if search_flags["games"] else _none(),
-        )
+        # Credential reads use one AsyncSession. Only the HTTP calls can run concurrently.
+        tmdb = await self._get_tmdb_client() if search_flags["movies"] or search_flags["shows"] else None
+        igdb = await self._get_igdb_client() if search_flags["games"] else None
+        return tmdb, igdb
 
     async def _musicbrainz_tasks(self, request: SearchRequest) -> dict[str, Any]:
         if not request.query:
@@ -603,49 +607,80 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         igdb,
     ) -> dict[str, Any]:
         tasks: dict[str, Any] = {}
+        language = getattr(tmdb, "language", None)
+        if not isinstance(language, str):
+            language = None
         if tmdb and search_flags["movies"]:
-            tasks["tmdb_movies"] = self._search_tmdb_movies(tmdb, request)
+            tasks["tmdb_movies"] = catalog_section(
+                "tmdb_movies", request, lambda: self._search_tmdb_movies(tmdb, request), language
+            )
         if tmdb and search_flags["shows"]:
-            tasks["tmdb_shows"] = self._search_tmdb_shows(tmdb, request)
+            tasks["tmdb_shows"] = catalog_section(
+                "tmdb_shows", request, lambda: self._search_tmdb_shows(tmdb, request), language
+            )
         if igdb and search_flags["games"]:
-            tasks["igdb_games"] = self._search_igdb_games(igdb, request)
+            tasks["igdb_games"] = catalog_section("igdb_games", request, lambda: self._search_igdb_games(igdb, request))
         if search_flags["books"]:
-            tasks["openlibrary_books"] = self._search_openlibrary_books(request)
+            tasks["openlibrary_books"] = catalog_section(
+                "openlibrary_books", request, lambda: self._search_openlibrary_books(request)
+            )
         return tasks
 
     async def _collect_provider_results(
         self,
         tasks: dict[str, Any],
+        preview: PreviewBatch | None = None,
     ) -> tuple[list[dict], list[str]]:
+        """Emit at most one useful preview. Preserve provider order for ties in the final ranking."""
+        if not tasks:
+            return [], []
+        running = {label: asyncio.create_task(job) for label, job in tasks.items()}
+        try:
+            if preview and len(running) > 1:
+                await self._preview_while_waiting(running, preview)
+            results = await asyncio.gather(*running.values(), return_exceptions=True)
+        except BaseException:
+            for task in running.values():
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*running.values(), return_exceptions=True)
+            raise
+
         hits: list[dict] = []
         errors: list[str] = []
-        if not tasks:
-            return hits, errors
-
-        results = await asyncio.gather(*tasks.values(), return_exceptions=True)
-        for label, result in zip(tasks.keys(), results, strict=True):
+        for label, result in zip(running, results, strict=True):
             if isinstance(result, TRANSIENT_SEARCH_ERRORS):
                 logger.warning("Provider search %s unavailable: %s", label, result)
                 errors.append(label)
-                continue
-            if isinstance(result, asyncio.CancelledError):
+            elif isinstance(result, BaseException):
                 raise result
-            if isinstance(result, BaseException):
-                logger.error(
-                    "Provider search %s failed unexpectedly",
-                    label,
-                    exc_info=(type(result), result, result.__traceback__),
-                )
-                raise result
-            if result is None:
-                continue
-            if result.get("error"):
+            elif result and result.get("error"):
                 logger.warning("Provider search %s returned error: %s", label, result["error"])
                 errors.append(label)
-                continue
-            logger.debug("%s results: %s found", label, len(result.get("hits", [])))
-            hits.extend(result.get("hits", []))
+            elif result:
+                hits.extend(result.get("hits", []))
         return hits, errors
+
+    @staticmethod
+    async def _preview_while_waiting(running: dict[str, asyncio.Task], preview: PreviewBatch) -> None:
+        pending = set(running.values())
+        while pending:
+            _, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            if not pending:
+                return
+            # Combine close arrivals (e.g. movies and shows). Never wait extra
+            # for a preview when the full response is already available.
+            _, pending = await asyncio.wait(pending, timeout=0.045)
+            if not pending:
+                return
+            ready = []
+            for task in running.values():
+                if task.done() and not task.cancelled() and task.exception() is None:
+                    result = task.result()
+                    if result and not result.get("error"):
+                        ready.extend(result.get("hits", []))
+            if ready and await preview(ready):
+                return
 
     @staticmethod
     def _sort_provider_hits(request: SearchRequest, hits: list[dict]) -> None:
@@ -825,19 +860,39 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 "error": str(e),
             }
 
-    async def _exists_in_library(self, provider: str, external_id, media_type) -> bool:
-        """Check whether a media item with the given external ID already exists locally."""
-        from streamarr.modules.media.models.media import MediaExternalId, MediaItem
+    async def _queue_imports(
+        self,
+        hits: list[dict],
+        search_type: SearchType,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> None:
+        """Plan imports alongside library enrichment. Never access the DB after responding."""
+        try:
+            active = await self._get_active_library_types()
+            candidates = {}
+            for hit in hits:
+                resolved = self._resolve_hit_provider(hit, fallback_type=search_type)
+                if not resolved or hit.get("in_library"):
+                    continue
+                external_id, provider, library, kind = resolved
+                # Music is imported only when the user explicitly opens it.
+                if library == "MUSIC" or library not in active:
+                    continue
+                candidates[(provider, str(external_id), kind)] = (SearchType(library.lower()), external_id)
 
-        result = await self.db.execute(
-            select(MediaItem.guid)
-            .join(MediaExternalId)
-            .where(MediaExternalId.external_id == str(external_id))
-            .where(MediaExternalId.provider == provider)
-            .where(MediaItem.media_type == media_type)
-            .limit(1)
-        )
-        return result.scalar_one_or_none() is not None
+            if not candidates:
+                return
+            known = await self._library_status_lookup(list(candidates))
+            pending = [job for key, job in candidates.items() if not known.get(key)]
+            if not pending:
+                return
+            if background_tasks is None:
+                await self._dispatch_pending(pending)
+            else:
+                background_tasks.add_task(self._dispatch_pending, pending)
+        except Exception as exc:
+            logger.warning("Could not check metadata imports: %s", exc)
 
     async def enrich_with_library_status(self, hits: list[dict]) -> list[dict]:
         """Enrich search results with library status (presence of a local row).
@@ -884,44 +939,26 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
     async def _library_status_lookup(
         self,
-        keys: list[tuple[str, str, Any]],
-    ) -> dict[tuple[str, str, Any], str]:
-        providers_and_ids_by_type: dict[Any, list[tuple[str, str]]] = {}
-        for provider, ext_id, media_type in keys:
-            providers_and_ids_by_type.setdefault(media_type, []).append(
-                (provider, ext_id)
+        keys: list[tuple[str, str, MediaType]],
+    ) -> dict[tuple[str, str, MediaType], str | None]:
+        """Resolve new external IDs in one query, including misses in the request cache."""
+        missing = set(keys).difference(self._known_items)
+        if missing:
+            # The composite foreign key already enforces the owning item's type.
+            identity = (MediaExternalId.provider, MediaExternalId.external_id, MediaExternalId.media_type)
+            result = await self.db.execute(
+                select(*identity, MediaExternalId.media_item_guid)
+                .where(tuple_(*identity).in_(missing))
             )
-
-        lookup: dict[tuple[str, str, Any], str] = {}
-        for media_type, pairs in providers_and_ids_by_type.items():
-            if not pairs:
-                continue
-            unique_pairs = list(set(pairs))
-            stmt = (
-                select(
-                    MediaExternalId.provider,
-                    MediaExternalId.external_id,
-                    MediaItem.guid,
-                )
-                .join(MediaItem, MediaItem.guid == MediaExternalId.media_item_guid)
-                .where(
-                    tuple_(
-                        MediaExternalId.provider,
-                        MediaExternalId.external_id,
-                    ).in_(unique_pairs)
-                )
-                .where(MediaItem.media_type == media_type)
-            )
-            result = await self.db.execute(stmt)
-            for provider, external_id, guid in result.all():
-                lookup[(provider, external_id, media_type)] = str(guid)
-        return lookup
+            found = {(provider, ext_id, kind): str(guid) for provider, ext_id, kind, guid in result.all()}
+            self._known_items.update((key, found.get(key)) for key in missing)
+        return self._known_items
 
     @staticmethod
     def _apply_library_status(
         hits: list[dict],
         hit_keys: list[tuple[str, str, Any] | None],
-        lookup: dict[tuple[str, str, Any], str],
+        lookup: dict[tuple[str, str, MediaType], str | None],
     ) -> None:
         for hit, key in zip(hits, hit_keys, strict=True):
             if key is None:

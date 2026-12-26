@@ -8,7 +8,10 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.integrations.musicbrainz.provider import valid_mbid
-from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.libraries.services.library import (
+    MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
+    LibraryService,
+)
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.music.services.catalog import KINDS, PROVIDERS
@@ -68,12 +71,27 @@ class LocalSearchService:
 
         items = await self._library_service.list_media_items(
             **filter_kwargs,
+            load_options=MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
             limit=request.per_page,
             offset=offset,
             order_by=order_by,
             order_desc=order_desc,
         )
-        total = await self._library_service.count_media_items(**filter_kwargs)
+        if request.with_facets:
+            # Keep every type count when a tab is selected, while limiting
+            # the reported page total to the requested media type(s).
+            counts = await self._library_service.count_by_media_type(**{**filter_kwargs, "media_type": None})
+            selected = filter_kwargs.get("media_type")
+            if isinstance(selected, tuple):
+                total = sum(counts.get(kind, 0) for kind in selected)
+            elif selected is not None:
+                total = counts.get(selected, 0)
+            else:
+                total = sum(counts.values())
+        elif len(items) < request.per_page and (not offset or items):
+            total = offset + len(items)
+        else:
+            total = await self._library_service.count_media_items(**filter_kwargs)
 
         response: dict[str, Any] = {
             "hits": [self._to_search_hit(item) for item in items],
@@ -88,24 +106,15 @@ class LocalSearchService:
             "provider": "database",
         }
         if request.with_facets:
-            response["facets"] = {"types": await self._type_facets(filter_kwargs)}
+            response["facets"] = {"types": self._type_facets(counts, filter_kwargs["include_music_children"])}
         return response
 
-    async def _type_facets(self, filter_kwargs: dict[str, Any]) -> list[dict[str, Any]]:
-        """Count matches per media type for the search page's type tabs.
-
-        Counted with the active filters but *without* the media-type filter, so
-        selecting one tab does not zero out the others. The counts run
-        sequentially: they share one AsyncSession, which is not safe to use
-        concurrently.
-        """
+    def _type_facets(self, counts: dict[MediaType, int], include_music: bool) -> list[dict[str, Any]]:
         facets = []
         for key, media_type in self.FACET_TYPES.items():
-            if key == "music" and filter_kwargs.get("include_music_children"):
-                media_type = tuple(MUSIC_KINDS)
-            count = await self._library_service.count_media_items(
-                **{**filter_kwargs, "media_type": media_type}
-            )
+            count = counts.get(media_type, 0)
+            if key == "music" and include_music:
+                count = sum(counts.get(kind, 0) for kind in MUSIC_KINDS)
             if count:
                 facets.append({"key": key, "doc_count": count})
         return facets

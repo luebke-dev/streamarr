@@ -12,6 +12,7 @@ from typing import Any, Unpack
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.interfaces import ORMOption
 from sqlmodel import col
 
 from streamarr.modules.libraries.models.library import Library
@@ -54,6 +55,12 @@ MEDIA_ITEM_LOAD_OPTIONS = (
 MEDIA_ITEM_SLIM_LOAD_OPTIONS = (
     selectinload(MediaItem.genres),
     selectinload(MediaItem.platforms),
+)
+
+# Search cards need stable provider identities, but no file, release or link objects.
+MEDIA_ITEM_SEARCH_LOAD_OPTIONS = (
+    selectinload(MediaItem.genres),
+    selectinload(MediaItem.external_ids),
 )
 
 # Internal aliases so the existing private references inside this file
@@ -647,12 +654,11 @@ class LibraryService:
         offset: int = 0,
         order_by: str = "created_at",
         order_desc: bool = True,
-        slim: bool = False,
+        load_options: tuple[ORMOption, ...] = MEDIA_ITEM_LOAD_OPTIONS,
         **filters: Unpack[MediaFilters],
     ) -> list[MediaItem]:
         """Browse visible items with stable pagination across equal sort keys."""
-        options = MEDIA_ITEM_SLIM_LOAD_OPTIONS if slim else MEDIA_ITEM_LOAD_OPTIONS
-        query = await self._filtered_media(select(MediaItem).options(*options), filters)
+        query = await self._filtered_media(select(MediaItem).options(*load_options), filters)
         order_field = MediaItem.release_date if order_by == "year" else getattr(
             MediaItem, order_by, MediaItem.created_at
         )
@@ -667,6 +673,12 @@ class LibraryService:
         query = await self._filtered_media(select(func.count(MediaItem.guid)), filters)
         result = await self.db.execute(query)
         return result.scalar() or 0
+
+    async def count_by_media_type(self, **filters: Unpack[MediaFilters]) -> dict[MediaType, int]:
+        """One pass over the same visible rows for all type tabs."""
+        query = await self._filtered_media(select(MediaItem.media_type, func.count(MediaItem.guid)), filters)
+        result = await self.db.execute(query.group_by(MediaItem.media_type))
+        return dict(result.tuples().all())
 
     async def search_media_items(
         self,
@@ -710,7 +722,7 @@ class LibraryService:
             title_only=True,
             media_type=media_type,
             limit=limit,
-            slim=slim,
+            load_options=MEDIA_ITEM_SLIM_LOAD_OPTIONS if slim else MEDIA_ITEM_LOAD_OPTIONS,
             allowed_media_types=allowed_media_types,
             max_age=max_age,
         )

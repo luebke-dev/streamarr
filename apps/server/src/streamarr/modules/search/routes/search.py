@@ -6,11 +6,14 @@ The search works as follows:
 3. Discovered media items are automatically queued for metadata import.
 """
 
+import asyncio
 import logging
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Coroutine
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from streamarr.api.dependencies import (
@@ -37,111 +40,98 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/", response_model=SearchResponse)
+NDJSON = "application/x-ndjson"
+
+
+async def _search_session(db: DatabaseSession) -> AsyncIterator[search.SearchService]:
+    service = search.SearchService(db)
+    try:
+        yield service
+    finally:
+        await service.close()
+
+
+async def _stream_search(
+    run: Callable[[search.Preview | None], Coroutine[Any, Any, dict[str, Any]]],
+) -> AsyncIterator[str]:
+    """An optional early page, then the authoritative response on the same connection."""
+    ready = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(run(ready.set_result))
+    try:
+        await asyncio.wait((ready, task), return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            page = SearchResponse[dict[str, Any]].model_validate(ready.result())
+            yield '{"preview":' + page.model_dump_json(exclude_none=True) + '}\n'
+        final = SearchResponse[dict[str, Any]].model_validate(await task)
+        yield '{"result":' + final.model_dump_json(exclude_none=True) + '}\n'
+    except Exception:
+        # Headers may already have been sent. A truncated preview is never a full result.
+        logger.exception("Streaming search failed")
+        yield '{"error":"search_failed"}\n'
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@router.post("/", response_model=SearchResponse, responses={200: {"content": {NDJSON: {}}}})
 async def search_all_content(
-    db: DatabaseSession,
     search_request: SearchRequest,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
-) -> dict[str, Any]:
-    """Unified search over all content types (movies and shows).
+    background_tasks: BackgroundTasks,
+    search_service: Annotated[search.SearchService, Depends(_search_session)],
+    accept: Annotated[str, Header()] = "",
+) -> dict[str, Any] | StreamingResponse:
+    """Search active catalogs or browse the local library. Interactive clients can opt into a preview."""
+    query = (search_request.query or "").strip()
+    category = (search_request.media_type or "").upper()
+    if search_request.search_type == SearchType.ALL and (category == "MUSIC" or music_subtype(category)):
+        search_request = search_request.model_copy(update={"search_type": SearchType.MUSIC})
 
-    Results are primarily sourced from the metadata provider (TMDB/IGDB) so
-    that items not yet present in the local database can also be returned.
+    # Provider data has no trustworthy age rating. Finish every permission check
+    # before opening a stream and never send a provider preview for gated accounts.
+    local_music = search_request.search_type == SearchType.MUSIC and search_request.has_library_filters
+    local = not query or max_age_for_user(current_user) is not None or local_music
+    if not local:
+        require_library_access(current_user, permissions, SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value))
 
-    On network errors or when the provider is unreachable, the search falls
-    back to the local Elasticsearch index automatically.
-
-    Discovered media items are queued for metadata import so they become
-    available immediately when the user wants to add them.
-
-    Args:
-        db: Database session.
-        search_request: The full search request with parameters.
-        current_user: The current user.
-
-    Returns:
-        SearchResponse: Search results with pagination and metadata.
-
-    Raises:
-        HTTPException: On hard failures.
-    """
-    search_service = search.SearchService(db)
-
-    try:
-        # If no query but filters are present → browse local DB
-        has_query = search_request.query and search_request.query.strip()
-        category = (search_request.media_type or "").upper()
-        if search_request.search_type == SearchType.ALL and (category == "MUSIC" or music_subtype(category)):
-            search_request = search_request.model_copy(update={"search_type": SearchType.MUSIC})
-
-        user_max_age = max_age_for_user(current_user)
-
-        # Route to the local, age-filtered browse path when either:
-        #   * there is no query but filters are present (pure browse), or
-        #   * the account is parental-controlled (a gate is in effect).
-        # Provider/Elasticsearch results carry no age rating, so a minor doing
-        # a keyword search would otherwise see mature titles/posters/overviews
-        # that browse_local and the suggestions endpoints correctly hide. For
-        # gated accounts we serve the same age-filtered local results instead.
-        local_music = search_request.search_type == SearchType.MUSIC and search_request.has_library_filters
-        if not has_query or user_max_age is not None or local_music:
+    async def resolve(on_preview: search.Preview | None) -> dict[str, Any]:
+        if local:
             result = await local_queries.browse_visible(
-                search_service, search_request, current_user, permissions, check_search_type=has_query
+                search_service, search_request, current_user, permissions, check_search_type=bool(query)
             )
-            if has_query:
-                list_hits = await search_service.search_lists(
-                    search_request.query, current_user.guid
-                )
-                if list_hits:
-                    result["list_hits"] = list_hits
-            logger.info(
-                f"Local browse returned {result.get('total', 0)} results"
+        else:
+            result = await search_service.search(
+                search_request,
+                queue_import=True,
+                allowed_libraries=permissions.allowed_libraries,
+                background_tasks=background_tasks,
+                on_preview=on_preview,
             )
-            return result
+            if result.get("hits"):
+                result["hits"] = await search_service.enrich_with_library_status(result["hits"])
 
-        requested_library = SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value)
-        require_library_access(current_user, permissions, requested_library)
-
-        # Provider-first search with automatic local fallback
-        result = await search_service.search(
-            search_request,
-            queue_import=True,
-            allowed_libraries=permissions.allowed_libraries,
-        )
-
-        # Always enrich with library status
-        if result.get("hits"):
-            result["hits"] = await search_service.enrich_with_library_status(
-                result["hits"]
-            )
-
-        # Search lists alongside media items
-        if has_query:
-            list_hits = await search_service.search_lists(
-                search_request.query, current_user.guid
-            )
+        if query and search_request.page == 1:
+            list_hits = await search_service.search_lists(query, current_user.guid)
             if list_hits:
                 result["list_hits"] = list_hits
-
-        logger.info(
-            f"Search for '{search_request.query}' returned {result.get('total', 0)} results "
-            f"({len(result.get('list_hits', []))} lists) "
-            f"from {result.get('source', 'unknown')} ({result.get('provider', 'unknown')})"
-        )
-
         return result
 
+    if not local and search_request.page == 1 and accept.split(",", 1)[0].strip() == NDJSON:
+        return StreamingResponse(
+            _stream_search(resolve),
+            media_type=NDJSON,
+            headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no", "Vary": "Accept"},
+        )
+
+    try:
+        return await resolve(None)
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error("Search error: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Search failed",
-        )
-    finally:
-        await search_service.close()
+    except Exception as exc:
+        logger.error("Search error: %s", exc)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Search failed") from exc
 
 
 @router.post("/local", response_model=SearchResponse)
