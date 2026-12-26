@@ -16,6 +16,8 @@ Under **My account**, choose [Viewing History](history.md) to return to a previo
 - Use the QR scanner next to your name to [approve a login](account.md#sign-in-with-a-qr-code) on a server registered with Streamarr Link.
 - **My Devices** lets you review active devices and remove access.
 
+Open **Settings → Profile → Parental control** to see the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
+
 ## Home
 
 Choose which rows you want to see and use the arrows to change their order. Select **Save**. You can [reset Home](dashboard.md#change-your-home-rows) to the layout your administrator provides.
@@ -37,8 +39,6 @@ The preview changes as you edit. Select **Save** to use your colors on the web, 
 You can also select a different track for the current video in the [player](streaming.md#player-controls).
 
 ## Playback
-
-**Parental control** shows the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
 
 Set **Skip Intro** and **Skip Credits** separately. The credits setting covers series outros and movie credits. If you see **Currently different for series and movies**, the old preferences differ. Choosing a value applies it to both.
 

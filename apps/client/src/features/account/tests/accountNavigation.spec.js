@@ -4,7 +4,7 @@ import { createI18n, useI18n } from 'vue-i18n'
 import { h, nextTick, reactive } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import SecuritySection from 'src/features/account/SecuritySection.vue'
-import { updateUserPassword, deleteUser } from 'src/shared/session/userApi'
+import { getCurrentUser, updateUserPassword, deleteUser } from 'src/shared/session/userApi'
 import AccountButton from 'src/features/account/AccountButton.vue'
 import PageToolbarTitle from 'src/shared/navigation/PageToolbarTitle.vue'
 import { providePageTitle } from 'src/shared/navigation/usePageTitle'
@@ -50,7 +50,7 @@ vi.mock('quasar', async (real) => ({
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/features/settings/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/shared/session/userApi', () => ({
-  getCurrentUser: async () => ({ ...user }),
+  getCurrentUser: vi.fn(async () => ({ ...user })),
   updateUser: (...args) => write(...args),
   deleteUser: vi.fn(),
   updateUserPassword: vi.fn(),
@@ -185,6 +185,27 @@ describe('Account overview', () => {
       const links = page.get('.account-content').findAllComponents(RouterLinkStub)
       expect(links.map((link) => link.text())).not.toContain('Einstellungen')
     }
+  })
+
+  it.each([
+    [null, de.settings.unlimitedAge],
+    [0, de.settings.allAgesOnly],
+    [12, 'Bis 12 Jahre'],
+  ])('shows the read-only age limit (%s) only on the profile', async (age, label) => {
+    getCurrentUser.mockResolvedValueOnce({ ...user, parental_max_age: age })
+    route.query = { section: 'profile' }
+    const page = await render(Settings)
+    const panel = page
+      .findAll('.q-card')
+      .find((card) => card.text().includes(de.settings.parentalControl))
+    expect(panel.get('.q-badge').text()).toBe(label)
+    expect(panel.text()).toContain(de.settings.ageManaged)
+    expect(panel.find('input, button, select, [role="combobox"]').exists()).toBe(false)
+
+    route.query = { section: 'playback' }
+    await nextTick()
+    expect(page.text()).not.toContain(de.settings.parentalControl)
+    expect(page.text()).not.toContain(de.settings.ageManaged)
   })
 
   it('shows history once and gates the existing feature and admin destinations', async () => {

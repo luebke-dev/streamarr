@@ -143,6 +143,21 @@
             </q-card>
             <q-card flat bordered class="q-mt-md">
               <q-card-section>
+                <div class="row items-center q-gutter-sm q-mb-sm">
+                  <q-icon name="mdi-shield-account" size="sm" />
+                  <h2 class="text-h6 q-mb-none">{{ t('settings.parentalControl') }}</h2>
+                  <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
+                    {{ ageLimitLabel(account.parental_max_age, t) }}
+                  </q-badge>
+                </div>
+                <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
+                <p class="text-caption text-grey-5 q-mb-none">
+                  {{ t('settings.parentalControlDescription') }}
+                </p>
+              </q-card-section>
+            </q-card>
+            <q-card flat bordered class="q-mt-md">
+              <q-card-section>
                 <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h2>
                 <dl class="facts">
                   <div>
@@ -348,21 +363,6 @@
           </keep-alive>
           <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
-          <q-card v-if="active === 'playback'" flat bordered class="q-mb-lg">
-            <q-card-section>
-              <div class="row items-center q-gutter-sm q-mb-sm">
-                <q-icon name="mdi-shield-account" size="sm" />
-                <span class="text-h6">{{ t('settings.parentalControl') }}</span>
-                <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
-                  {{ ageLimitLabel(account.parental_max_age, t) }}
-                </q-badge>
-              </div>
-              <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
-              <p class="text-caption text-grey-5 q-mb-none">
-                {{ t('settings.parentalControlDescription') }}
-              </p>
-            </q-card-section>
-          </q-card>
           <AppearanceSection v-if="active === 'appearance'" />
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
@@ -519,9 +519,7 @@ const sectionHints = {
   playback: 'settings.playbackDescription',
   language: 'settings.languageDescription',
 }
-const needsAccount = computed(() =>
-  ['profile', 'security', 'language', 'playback'].includes(active.value),
-)
+const needsAccount = computed(() => ['profile', 'security', 'language'].includes(active.value))
 const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore.user || {}))
 const displayName = computed(() =>
   getDisplayName(account.value, account.value.username || t('settings.profile')),
