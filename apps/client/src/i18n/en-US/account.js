@@ -117,6 +117,7 @@ export default {
       orchid: 'Orchid',
       sunset: 'Sunset',
       custom: 'Custom colors',
+      libraries: 'Library colors',
       primary: 'Primary',
       secondary: 'Secondary',
       accent: 'Accent',

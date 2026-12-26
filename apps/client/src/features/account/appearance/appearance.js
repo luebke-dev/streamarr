@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watchEffect } from 'vue'
+import { libraryColors } from 'src/shared/utils/libraryColors'
 import { displayPreferences } from 'src/shared/api/displayPreferences'
 import {
   accountColors,
@@ -13,7 +14,7 @@ import {
 const preferences = displayPreferences('appearance')
 
 export const useAppearanceStore = defineStore('appearance', () => {
-  const defaults = shallowRef(themeColors())
+  const defaults = shallowRef({ ...themeColors(), ...libraryColors })
   const saved = ref({})
   const draft = ref(null)
   const status = ref('idle')
@@ -39,7 +40,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
     restoreTheme()
     try {
       applyBranding(configuration, theme)
-      defaults.value = themeColors()
+      defaults.value = { ...themeColors(), ...libraryColors }
     } finally {
       restoreTheme = applyAccountColors(current.value)
     }

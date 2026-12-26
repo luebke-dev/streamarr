@@ -117,6 +117,7 @@ export default {
       orchid: 'Orchidee',
       sunset: 'Abendrot',
       custom: 'Eigene Farben',
+      libraries: 'Bibliotheksfarben',
       primary: 'Primärfarbe',
       secondary: 'Sekundärfarbe',
       accent: 'Akzentfarbe',

@@ -89,7 +89,12 @@
                 >
                   <q-tooltip>{{ tab.warning }}</q-tooltip>
                 </q-icon>
-                <q-badge v-if="tab.count" class="q-ml-sm" :color="tab.color" :label="tab.count" />
+                <q-badge
+                  v-if="tab.count"
+                  class="q-ml-sm"
+                  :style="libraryBadgeStyle(tab.type)"
+                  :label="tab.count"
+                />
               </q-tab>
             </q-tabs>
 
@@ -244,6 +249,7 @@ const searches = new WeakMap()
 <script setup>
 import { usePersonResults } from 'src/features/library/people/usePersonResults'
 import { getTmdbImageUrl, libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { libraryBadgeStyle } from 'src/shared/utils/libraryColors'
 import SearchGrid from 'src/features/search/SearchGrid.vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import { useAuthStore } from 'src/shared/session/auth'
@@ -404,7 +410,6 @@ const typeTabs = computed(() =>
     return {
       type,
       icon: cfg.icon,
-      color: cfg.color,
       label: cfg.label ?? type,
       count: typeCounts.value[type],
       warning: incompleteTypes.value.includes(type) ? sourceWarning(type) : null,

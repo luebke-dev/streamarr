@@ -8,18 +8,18 @@ import {
 import { getActivePlaybacks, getSystemMonitor } from 'src/features/admin/system/systemAdminService'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { logger } from 'src/shared/utils/logger'
+import { libraryColor } from 'src/shared/utils/libraryColors'
 
 const categories = [
-  { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline', color: '#af9afa' },
-  { type: 'SHOWS', key: 'shows', path: 'shows', icon: 'television', color: '#60c6ed' },
-  { type: 'GAMES', key: 'games', path: 'games', icon: 'gamepad-variant-outline', color: '#66daca' },
-  { type: 'SONGS', key: 'tracks', path: 'music', icon: 'music-note-outline', color: '#f793bd' },
+  { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline' },
+  { type: 'SHOWS', key: 'shows', path: 'shows', icon: 'television' },
+  { type: 'GAMES', key: 'games', path: 'games', icon: 'gamepad-variant-outline' },
+  { type: 'SONGS', key: 'tracks', path: 'music', icon: 'music-note-outline' },
   {
     type: 'BOOKS',
     key: 'books',
     path: 'books',
     icon: 'book-open-page-variant-outline',
-    color: '#f8be70',
   },
 ]
 
@@ -49,6 +49,7 @@ export function useDashboard() {
           : 0
       return {
         ...item,
+        color: libraryColor(item.path),
         games: item.type === 'GAMES' ? data.summary?.available_games : undefined,
         count: counts ? (counts[item.type] ?? 0) : null,
         withFiles: present ? (present[item.type] ?? 0) : null,
