@@ -242,7 +242,22 @@ class NamingConfig(BaseModel):
 
 
 # Library Configuration Models
-class MovieLibraryConfig(BaseModel):
+class FavoriteCleanupPolicy(BaseModel):
+    """Zero days disables cleanup. Explicit consent is required for local imports."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    days: int = Field(default=0, ge=0, le=3650)
+    include_manual: bool = False
+    require_release: bool = True
+
+
+class LibraryStorageConfig(BaseModel):
+    favorite_cleanup: FavoriteCleanupPolicy = Field(
+        default_factory=FavoriteCleanupPolicy
+    )
+
+
+class MovieLibraryConfig(LibraryStorageConfig):
     """Complete movie library configuration."""
 
     library_path: str
@@ -252,7 +267,7 @@ class MovieLibraryConfig(BaseModel):
     allowed_languages: list[str] = []
 
 
-class ShowLibraryConfig(BaseModel):
+class ShowLibraryConfig(LibraryStorageConfig):
     """Complete show library configuration."""
 
     library_path: str
@@ -264,7 +279,7 @@ class ShowLibraryConfig(BaseModel):
     allowed_languages: list[str] = []
 
 
-class SimpleLibraryConfig(BaseModel):
+class SimpleLibraryConfig(LibraryStorageConfig):
     """Configuration for simple libraries."""
 
     library_path: str
@@ -275,6 +290,7 @@ class SimpleLibraryConfig(BaseModel):
 
 # Update Models
 class LibraryStorageUpdate(BaseModel):
+    favorite_cleanup: FavoriteCleanupPolicy | None = None
     library_path: str | None = None
     enable_library: bool | None = None
 

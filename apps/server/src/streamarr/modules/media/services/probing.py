@@ -21,6 +21,33 @@ _QUALITY_THRESHOLDS = [
 _QUALITY_DEFAULT = "SD"
 
 
+def metadata_snapshot(file: MediaFile) -> dict:
+    """Preserve file-level analysis separately from the active playback inventory."""
+    data = {
+        k: getattr(file, k)
+        for k in (
+            "file_size",
+            "duration",
+            "width",
+            "height",
+            "codec",
+            "bitrate",
+            "probe_data",
+            "quality",
+            "format",
+            "quality_rank",
+            "quality_score",
+            "library_root",
+            "chromaprint_raw",
+        )
+    }
+    data["source_release_guid"] = (
+        str(file.source_release_guid) if file.source_release_guid else None
+    )
+    data["library_guid"] = str(file.library_guid) if file.library_guid else None
+    return data
+
+
 class MediaFileService:
     """Service for managing media file metadata."""
 

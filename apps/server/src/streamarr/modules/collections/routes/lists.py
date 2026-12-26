@@ -124,6 +124,8 @@ async def create_list(
     db: DatabaseSession, list_data: ListCreate, current_user=Depends(get_current_user)
 ):
     """Create a new list"""
+    if list_data.list_type == ListType.FAVORITES:
+        raise HTTPException(403, "Use the favorites endpoint to manage favorites")
     # Only admins can create system lists
     if list_data.list_type == ListType.SYSTEM and not current_user.is_superuser:
         raise HTTPException(
@@ -157,6 +159,8 @@ async def get_list(
 
 
 def _require_list_editor(list_obj: List, user, action: str) -> None:
+    if list_obj.list_type == ListType.FAVORITES:
+        raise HTTPException(403, "Use the favorites endpoint to manage favorites")
     if list_obj.is_release_radar:
         raise HTTPException(403, "The release radar is managed by Streamarr")
     if list_obj.list_type == ListType.SYSTEM:

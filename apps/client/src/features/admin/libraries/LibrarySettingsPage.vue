@@ -6,7 +6,7 @@
       <q-card-section>
         <div class="text-h6 q-mb-md">{{ $t('adminLibrary.libraryConfiguration') }}</div>
 
-        <q-form @submit="saveSettings" class="q-gutter-md">
+        <q-form v-if="configReady" @submit="saveSettings()" class="q-gutter-md">
           <q-list>
             <q-item>
               <q-toggle
@@ -109,6 +109,10 @@
               </q-item>
             </template>
           </q-list>
+          <FavoriteCleanupSettings
+            v-if="settings.favorite_cleanup"
+            v-model="settings.favorite_cleanup"
+          />
           <div class="row q-gutter-md">
             <q-btn
               color="primary"
@@ -141,7 +145,7 @@
           class="q-mb-md"
         />
 
-        <q-form v-if="namingSchema" @submit="saveSettings" class="q-gutter-md">
+        <q-form v-if="namingSchema" @submit="saveSettings(true)" class="q-gutter-md">
           <!-- Dynamic template fields based on schema.defaults -->
           <div
             v-for="(defaultValue, templateKey) in namingSchema.defaults"
@@ -358,6 +362,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import ScoringConfigPanel from 'src/features/admin/libraries/ScoringConfigPanel.vue'
 import GameLibraryAudit from 'src/features/admin/libraries/GameLibraryAudit.vue'
+import FavoriteCleanupSettings from 'src/features/admin/libraries/FavoriteCleanupSettings.vue'
 import QualityProfilePanel from 'src/features/admin/libraries/QualityProfilePanel.vue'
 import FormBanner from 'src/shared/components/FormBanner.vue'
 import { logger } from 'src/shared/utils/logger'
@@ -378,7 +383,6 @@ const $q = useQuasar()
 const { t } = useI18n()
 
 // State
-const library = ref(null)
 const mediaType = ref(null)
 const settings = ref({
   enable_library: false,
@@ -391,7 +395,7 @@ const settings = ref({
 
 const originalSettings = ref({})
 const namingSettings = ref({})
-const originalNamingSettings = ref({})
+const configReady = ref(false)
 const namingSchema = ref(null)
 const namingPreview = ref({})
 
@@ -492,22 +496,15 @@ const getTemplateHint = () => {
 }
 
 const loadSettings = async () => {
+  const id = props.libraryId
+  configReady.value = false
+  namingSchema.value = null
   try {
-    // Determine library type
-    if (!library.value) {
-      if (isTypeName.value) {
-        // Navigate by type name — set type directly
-        mediaType.value = props.libraryId.toUpperCase()
-        library.value = { type: mediaType.value, name: props.libraryId }
-      } else {
-        // Navigate by GUID (legacy)
-        library.value = await getLibrary(props.libraryId)
-        mediaType.value = library.value.type
-      }
-    }
-
-    // New unified API endpoint - config suffix for type-specific settings
+    const row = isTypeName.value ? { type: id.toUpperCase(), name: id } : await getLibrary(id)
+    if (props.libraryId !== id) return
+    mediaType.value = row.type
     const data = await getLibraryConfig(lcType.value)
+    if (props.libraryId !== id) return
 
     // Extract library settings from response
     const { naming, ...librarySettings } = data
@@ -520,25 +517,32 @@ const loadSettings = async () => {
 
       // Initialize naming settings from current values (includes defaults)
       namingSettings.value = { ...naming.current }
-      originalNamingSettings.value = { ...naming.current }
     }
+    configReady.value = true
   } catch (error) {
     logger.error('Failed to load settings:', error)
+    $q.notify({ type: 'negative', message: t('setupGuide.failed') })
   }
   await loadScoring()
   await loadQualityProfiles()
 }
 
-const saveSettings = async () => {
+const saveSettings = async (namingOnly = false) => {
+  if (!configReady.value || saving.value) return
+  const type = lcType.value
+  // A naming change must never enable deletion or overwrite a concurrent policy edit.
+  const payload = namingOnly
+    ? { naming: namingSettings.value }
+    : Object.fromEntries(
+        Object.entries(settings.value).filter(
+          ([key, value]) => JSON.stringify(value) !== JSON.stringify(originalSettings.value[key]),
+        ),
+      )
   saving.value = true
   try {
-    // Combine library settings and naming templates in one request
-    await saveLibraryConfig(lcType.value, {
-      ...settings.value,
-      naming: namingSettings.value,
-    })
-    originalSettings.value = { ...settings.value }
-    originalNamingSettings.value = { ...namingSettings.value }
+    await saveLibraryConfig(type, payload)
+    if (type !== lcType.value) return
+    if (!namingOnly) originalSettings.value = { ...originalSettings.value, ...payload }
     $q.notify({ type: 'positive', message: t('adminLibrary.settingsSaved') })
   } catch (error) {
     logger.error('Failed to save settings:', error)
@@ -550,7 +554,6 @@ const saveSettings = async () => {
 
 const resetSettings = () => {
   settings.value = { ...originalSettings.value }
-  namingSettings.value = { ...originalNamingSettings.value }
 }
 
 const previewNaming = async () => {
@@ -691,17 +694,6 @@ const resetQualityProfile = (variant) => {
 }
 
 // Lifecycle
-onMounted(() => {
-  loadSettings()
-  loadPlatformOptions()
-})
-
-// Watch for library ID changes
-watch(
-  () => props.libraryId,
-  () => {
-    library.value = null // Reset library so it gets reloaded
-    loadSettings()
-  },
-)
+onMounted(loadPlatformOptions)
+watch(() => props.libraryId, loadSettings, { immediate: true })
 </script>

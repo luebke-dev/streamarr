@@ -30,6 +30,17 @@ You can disable a library again without deleting its files or configuration. Cha
 !!! tip "Games libraries and retro ROMs"
     A games library can hold both PC titles and console ROMs. Console ROMs are laid out one directory per system, and some systems additionally need a BIOS image. See [Retro Game Streaming](game-streaming.md) for the expected folder structure, the supported platforms, and the required BIOS files.
 
+### Clean up after the last favorite is removed
+
+This option is off in every library by default. In **Administration → Libraries**, select a library and turn it on to choose a grace period of 1 to 3,650 days. The initial suggestion is 30 days. Save the settings to apply them.
+
+Only files present when the last account removes a favorite enter the queue. An existing collection of unfavorited media is never swept into it. A series, album or artist favorite also protects the files underneath it. Adding a favorite again cancels the corresponding pending removals. Turning off this option clears the library's pending removals.
+
+- **Only remove files available to download again** is on by default. Streamarr looks for the original release on the same indexer, checks its download link and the matching downloader, and requires a reported seeder for torrents. Missing provenance, timeouts, blocked links and unavailable downloaders keep the file in place. A fresh listing cannot guarantee a successful future download.
+- **Include manually added media files** is off by default. With both options on, files without a known original release remain protected. Turning off the download check can permanently remove your only copy. Keep a separate backup.
+
+Storage maintenance checks due files every six hours. Active playback, a new favorite, another protected reference or a changed file prevents deletion. Cleanup removes only the registered media file. The catalog entry, artwork, playback history, markers, audio fingerprints, trickplay previews and neighboring files are preserved. Save files and launcher installations are outside its scope.
+
 ### Naming Conventions
 
 Choose how Streamarr names imported folders and files. Select the help icon by a template field to open **Available Variables**. The options depend on the library. They can include the title, release year, external IDs, episode numbers, resolution, codecs, HDR format, source and release group.

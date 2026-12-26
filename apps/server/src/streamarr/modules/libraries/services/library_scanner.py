@@ -166,7 +166,7 @@ class LibraryScanner:
             if row.file_path in current_paths or str(original) in current_paths:
                 continue
             if original == root or root in original.parents:
-                await self._remove_missing(row)
+                await self.forget_file(row)
                 result.removed += 1
 
         # The API/worker orchestration owns the transaction and commits the
@@ -386,7 +386,8 @@ class LibraryScanner:
             result.probe_file_guids.append(str(row.guid))
         result.media_item_guids.append(str(item.guid))
 
-    async def _remove_missing(self, row):
+    async def forget_file(self, row: MediaFile) -> None:
+        """Retire a source and refresh ancestors without removing any media item."""
         item = await self.db.get(MediaItem, row.media_item_guid)
         await self.db.delete(row)
         await self.db.flush()

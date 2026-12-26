@@ -67,7 +67,7 @@ class StorageCleanupWorker:
         cleanup_service: StorageCleanupService,
         settings: dict,
     ) -> dict:
-        results = {
+        results: dict = {
             "temp_cleanup": await cleanup_service.cleanup_transcode_temp(
                 max_age_hours=settings["temp_max_age_hours"],
                 max_size_gb=settings["temp_max_size_gb"],
@@ -77,6 +77,7 @@ class StorageCleanupWorker:
             ),
         }
 
+        results["expired_favorites"] = await cleanup_service.cleanup_expired_favorites()
         if settings["cleanup_orphaned"]:
             results["orphaned_files"] = (
                 await cleanup_service.cleanup_orphaned_media_files()

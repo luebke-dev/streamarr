@@ -29,6 +29,10 @@ from streamarr.modules.collections.schemas.list import (
     ListUpdate,
     UserListInteractionCreate,
 )
+from streamarr.modules.collections.services.favorite_scope import (
+    active_favorites,
+    lock_lineage,
+)
 from streamarr.modules.media.models.media import (
     Genre,
     MediaItem,
@@ -1231,9 +1235,7 @@ class ListService:
         """Actual list membership, even while the asynchronous monitor catches up."""
         return (select(List.owner_guid)
                 .join(ListItem, ListItem.list_guid == List.guid)
-                .where(List.list_type == ListType.FAVORITES,
-                       ListItem.item_guid == item_guid,
-                       List.is_active.is_(True)))
+                .where(*active_favorites(), ListItem.item_guid == item_guid))
 
     @staticmethod
     def favorites_id(user_guid: str | uuid.UUID):
@@ -1270,6 +1272,11 @@ class ListService:
     ) -> tuple[bool, bool]:
         """Return (current state, changed). An omitted target toggles the item."""
 
+        from streamarr.modules.storage.services.favorite_retention import (
+            cancel_marks,
+            mark_unfavorited,
+        )
+
         # Serialize writes to both the membership and its denormalized count.
         query = self.favorites_id(user_guid).with_for_update()
         list_guid = await self.db.scalar(query)
@@ -1298,6 +1305,7 @@ class ListService:
         if desired is not None and desired == (existing is not None):
             return desired, False
 
+        await lock_lineage(self.db, {media_item_guid})
         if existing is not None:
             await self.db.execute(
                 sa_delete(ListItem).where(ListItem.guid == existing)
@@ -1312,6 +1320,7 @@ class ListService:
                     )
                 )
             )
+            await mark_unfavorited(self.db, media_item_guid)
             await self.db.commit()
             return False, True
 
@@ -1327,6 +1336,7 @@ class ListService:
             .where(List.guid == list_guid)
             .values(item_count=List.item_count + 1)
         )
+        await cancel_marks(self.db, media_item_guid)
         await self.db.commit()
         return True, True
 

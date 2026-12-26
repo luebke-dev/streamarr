@@ -20,7 +20,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, func, literal_column, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import sessionmanager
@@ -33,6 +33,11 @@ from streamarr.infrastructure.observability.monitoring import (
     favorite_missing_leaves,
     favorite_writable,
 )
+from streamarr.modules.collections.services.favorite_scope import (
+    lock_lineage,
+    protected_items,
+    subtree,
+)
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -41,28 +46,6 @@ logger = logging.getLogger(__name__)
 _RECONCILE_LOCK_KEY = "favorites_monitor:reconcile:lock"
 _RECONCILE_LOCK_TTL = 900
 _BACKFILL_LOCK_TTL = 300  # a big series fan-out takes a while
-_MAX_DEPTH = 4  # show -> season -> episode (+root); artist -> album -> song
-
-
-def _subtree(root_filter):
-    """Bound recursion for both individual favorites and the whole sweep."""
-    anchor = (
-        select(
-            MediaItem.guid,
-            MediaItem.parent_guid,
-            literal_column("1").label("depth"),
-        )
-        .where(root_filter)
-        .cte(name="subtree", recursive=True)
-    )
-    child = select(
-        MediaItem.guid,
-        MediaItem.parent_guid,
-        (anchor.c.depth + 1).label("depth"),
-    ).join(anchor, MediaItem.parent_guid == anchor.c.guid).where(
-        anchor.c.depth < _MAX_DEPTH
-    )
-    return anchor.union_all(child)
 
 
 async def _collect_subtree(db: AsyncSession, root_guid: str) -> list[tuple]:
@@ -70,7 +53,7 @@ async def _collect_subtree(db: AsyncSession, root_guid: str) -> list[tuple]:
         root_uuid = uuid.UUID(str(root_guid))
     except ValueError:
         return []
-    cte = _subtree(MediaItem.guid == root_uuid)
+    cte = subtree(MediaItem.guid == root_uuid)
     rows = (await db.execute(select(cte.c.guid, cte.c.parent_guid))).all()
     return [(r[0], r[1]) for r in rows]
 
@@ -85,7 +68,7 @@ async def _reconcile_roots(db: AsyncSession) -> int:
     roots = MonitoringService.favorite_roots_query()
     count = await db.scalar(roots.with_only_columns(func.count(MediaItem.guid)))
     if count:
-        tree = _subtree(MediaItem.guid.in_(roots.with_only_columns(MediaItem.guid)))
+        tree = subtree(MediaItem.guid.in_(roots.with_only_columns(MediaItem.guid)))
         await _set_monitored(db, select(tree.c.guid), monitored=True)
     return count or 0
 
@@ -146,6 +129,14 @@ async def backfill_favorite_monitored_impl(
 async def _backfill(root_guid: str, user_guid: str | None) -> dict:
     try:
         async with sessionmanager.session() as db:
+            if user_guid:
+                # A queued favorite job can arrive after the matching removal.
+                from streamarr.modules.collections.services.list import ListService
+
+                root_id = uuid.UUID(str(root_guid))
+                await lock_lineage(db, {root_id})
+                if not await ListService(db).is_in_favorites(user_guid, root_id):
+                    return {"skipped": "favorite_removed", "root": root_guid}
             rows = await _collect_subtree(db, root_guid)
             if not rows:
                 return {"skipped": "root_gone", "root": root_guid}
@@ -196,13 +187,15 @@ async def unmonitor_favorite_impl(root_guid: str) -> dict:
 
     try:
         async with sessionmanager.session() as db:
+            await lock_lineage(db, {uuid.UUID(str(root_guid))})
             if await db.scalar(ListService.favorite_owners(uuid.UUID(str(root_guid)))):
                 return {"skipped": "still_favorited", "root": root_guid}
             rows = await _collect_subtree(db, root_guid)
             if not rows:
                 return {"skipped": "root_gone", "root": root_guid}
-            guids = [r[0] for r in rows]
-            cleared = await _set_monitored(db, guids, monitored=False)
+            guids = {r[0] for r in rows}
+            keep = await protected_items(db, guids, monitored=False)
+            cleared = await _set_monitored(db, list(guids - keep), monitored=False)
         logger.info("Unmonitored %d item(s) under root %s", cleared, root_guid)
         return {"root": root_guid, "unmonitored": cleared}
     except Exception as exc:

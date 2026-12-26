@@ -1,5 +1,18 @@
 export default {
   adminLibrary: {
+    cleanupTitle: 'Clean up after the last favorite is removed',
+    cleanupAbout:
+      'The grace period starts when the last account removes a favorite. Adding it back cancels removal.',
+    cleanupDays: 'Grace period in days',
+    cleanupRange: 'Enter a whole number between 1 and 3650.',
+    cleanupCheck: 'Only remove files available to download again',
+    cleanupCheckHint:
+      'Streamarr checks the original release with the indexer and checks the matching downloader. Files without confirmation are kept. Future downloads are not guaranteed.',
+    cleanupManual: 'Include manually added media files',
+    cleanupWarning:
+      'Files can be permanently deleted even when there is no confirmed download source.',
+    cleanupKeep:
+      'Only media files are removed. Artwork, analysis data, markers, preview images and playback history are preserved.',
     // Page titles
     moviesTitle: 'Movie Library Settings',
     showsTitle: 'Show Library Settings',

@@ -84,7 +84,10 @@ async def _library_config(
             fields["naming"] = plugin.naming_values(update.naming)
         await config.write_type_settings(prefix, fields)
 
-    defaults: dict[str, object] = {"enable_on_demand_downloads": False}
+    defaults: dict[str, object] = {
+        "enable_on_demand_downloads": False,
+        "favorite_cleanup": {},
+    }
     if model is not SimpleLibraryConfig:
         defaults["allowed_languages"] = []
     if model is ShowLibraryConfig:

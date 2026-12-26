@@ -12,6 +12,7 @@ from streamarr.modules.collections.schemas.favorite import (
     FavoriteListResponse,
     FavoriteStatusResponse,
 )
+from streamarr.modules.collections.services.favorite_scope import lineage
 from streamarr.modules.collections.services.list import (
     MEDIA_TYPE_TO_ITEM_TYPE,
     ListService,
@@ -78,34 +79,10 @@ class FavoriteService:
         if media_item.parent_guid is None or category_for(media_item.media_type) == "MUSIC":
             return media_item
 
-        from sqlalchemy import literal_column
-
-        # Recursive CTE: start from the immediate parent, walk up to 3 levels
-        anchor = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                literal_column("1").label("depth"),
-            )
-            .where(MediaItem.guid == media_item.parent_guid)
-            .cte(name="ancestors", recursive=True)
-        )
-
-        recursive = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                (anchor.c.depth + 1).label("depth"),
-            )
-            .join(anchor, MediaItem.guid == anchor.c.parent_guid)
-            .where(anchor.c.depth < 3)
-        )
-
-        cte = anchor.union_all(recursive)
-
+        cte = lineage({media_item.guid})
         root_item = await self.db.scalar(
             select(MediaItem)
-            .join(cte, MediaItem.guid == cte.c.guid)
+            .join(cte, MediaItem.guid == cte.c.node)
             .order_by(cte.c.depth.desc())
             .limit(1)
         )

@@ -59,7 +59,7 @@ class ReleaseSearchService:
         logger.info("Starting release search for media item %s", media_item_guid)
 
         # Load media item with relationships
-        media_item = await self._load_media_item(media_item_guid)
+        media_item = await self.load_media_item(media_item_guid)
         if not media_item:
             logger.warning("Media item %s not found", media_item_guid)
             return
@@ -73,39 +73,10 @@ class ReleaseSearchService:
             if await game_releases(self.db, media_item.guid):
                 return
 
-        # Validate media type is searchable
-        if not self._is_searchable(media_item, force=force):
+        found = await self.find_matches(media_item, force=force)
+        if found is None:
             return
-
-        # Extract external IDs
-        external_ids_info = self._extract_external_ids(media_item)
-
-        # Validate required external IDs
-        if not self._validate_external_ids(media_item, external_ids_info):
-            return
-
-        # Resolve show context for episodes
-        show_context = await self._resolve_show_context(media_item, external_ids_info)
-
-        # Search indexers for releases
-        indexer_service = IndexerService(self.db)
-        releases_data = await self._search_indexers(
-            media_item, indexer_service, external_ids_info, show_context
-        )
-
-        if releases_data is None:
-            return
-
-        # Build matching context and filter releases
-        matching_releases = await self._match_releases(
-            media_item, releases_data, external_ids_info, show_context
-        )
-
-        logger.info(
-            "Filtered to %s matching releases (rejected %s)",
-            len(matching_releases),
-            len(releases_data) - len(matching_releases),
-        )
+        matching_releases, total = found
 
         # Persist releases to database
         release_count = await self._persist_releases(
@@ -118,7 +89,7 @@ class ReleaseSearchService:
             self.db,
             media_item.guid,
             "search",
-            f"Search · {release_count}/{len(releases_data)}",
+            f"Search · {release_count}/{total}",
         )
         # Update last_searched_at
         media_item.last_searched_at = datetime.now(UTC)
@@ -128,7 +99,7 @@ class ReleaseSearchService:
             "Successfully stored %s matching releases for media item %s (filtered from %s raw results)",
             release_count,
             media_item.title,
-            len(releases_data),
+            total,
         )
 
         if release_count > 0:
@@ -139,7 +110,7 @@ class ReleaseSearchService:
             )
 
         # Publish WebSocket event for real-time UI updates
-        await self._publish_releases_updated(media_item, release_count, len(releases_data))
+        await self._publish_releases_updated(media_item, release_count, total)
         if matching_releases:
             from streamarr.modules.acquisition.services.availability_requests import (
                 notify_matches,
@@ -147,11 +118,51 @@ class ReleaseSearchService:
 
             await notify_matches(self.db, media_item.guid)
 
+    async def find_matches(
+        self, media_item: MediaItem, *, force: bool = False
+    ) -> tuple[list[tuple[dict[str, Any], Any]], int] | None:
+        """Query current indexers without storing hits, notifying users or queuing downloads."""
+        # Validate media type is searchable
+        if not self._is_searchable(media_item, force=force):
+            return None
+
+        # Extract external IDs
+        external_ids_info = self._extract_external_ids(media_item)
+
+        # Validate required external IDs
+        if not self._validate_external_ids(media_item, external_ids_info):
+            return None
+
+        # Resolve show context for episodes
+        show_context = await self._resolve_show_context(media_item, external_ids_info)
+
+        # Search indexers for releases
+        indexer_service = IndexerService(self.db)
+        releases_data = await self._search_indexers(
+            media_item, indexer_service, external_ids_info, show_context
+        )
+
+        if releases_data is None:
+            return None
+
+        # Build matching context and filter releases
+        matching_releases = await self._match_releases(
+            media_item, releases_data, external_ids_info, show_context
+        )
+
+        logger.info(
+            "Filtered to %s matching releases (rejected %s)",
+            len(matching_releases),
+            len(releases_data) - len(matching_releases),
+        )
+
+        return matching_releases, len(releases_data)
+
     # ------------------------------------------------------------------ #
     # Internal helpers
     # ------------------------------------------------------------------ #
 
-    async def _load_media_item(self, media_item_guid: str) -> MediaItem | None:
+    async def load_media_item(self, media_item_guid: str) -> MediaItem | None:
         # parent is eager-loaded so book search can read parent.title (author)
         # without triggering a lazy load mid-async-flow.
         result = await self.db.execute(
@@ -683,10 +694,9 @@ class ReleaseSearchService:
             release_metadata["quality"] = "480p"
             release_metadata["resolution_assumed_sd"] = True
 
-    def _create_release_links(
-        self, release: MediaRelease, release_data: dict[str, Any]
-    ) -> None:
-        """Create MediaReleaseLink objects for a release."""
+    @staticmethod
+    def release_links(release_data: dict[str, Any]):
+        """Read the same transport and URL for persistence and availability checks."""
         links_to_add: list[Any] = []
 
         if "links" in release_data:
@@ -705,13 +715,19 @@ class ReleaseSearchService:
                 link_type = "nzb"
 
             if link_url:
-                link = MediaReleaseLink(
-                    guid=uuid.uuid4(),
-                    media_release_guid=release.guid,
-                    link=link_url,
-                    link_type=link_type,
-                )
-                self.db.add(link)
+                yield link_url, link_type
+
+    def _create_release_links(
+        self, release: MediaRelease, release_data: dict[str, Any]
+    ) -> None:
+        """Create MediaReleaseLink objects for a release."""
+        for link_url, link_type in self.release_links(release_data):
+            self.db.add(MediaReleaseLink(
+                guid=uuid.uuid4(),
+                media_release_guid=release.guid,
+                link=link_url,
+                link_type=link_type,
+            ))
 
     async def _publish_releases_updated(
         self, media_item: MediaItem, release_count: int, total_found: int

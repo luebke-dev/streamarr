@@ -1,5 +1,17 @@
 export default {
   adminLibrary: {
+    cleanupTitle: 'Nach dem letzten Favoriten aufräumen',
+    cleanupAbout:
+      'Die Frist beginnt, wenn das letzte Konto einen Favoriten entfernt. Wer den Titel wieder favorisiert, stoppt die Löschung.',
+    cleanupDays: 'Wartezeit in Tagen',
+    cleanupRange: 'Gib eine ganze Zahl zwischen 1 und 3650 ein.',
+    cleanupCheck: 'Nur löschen, wenn erneut herunterladbar',
+    cleanupCheckHint:
+      'Streamarr prüft den ursprünglichen Release beim Indexer und den passenden Downloader. Fehlt der Nachweis, bleibt die Datei erhalten. Ein späterer Download ist nicht garantiert.',
+    cleanupManual: 'Auch selbst hinzugefügte Mediendateien berücksichtigen',
+    cleanupWarning: 'Auch Dateien ohne bestätigte Downloadquelle können endgültig gelöscht werden.',
+    cleanupKeep:
+      'Nur die Mediendatei wird entfernt. Poster, Analysedaten, Marker, Vorschaubilder und der Wiedergabeverlauf bleiben erhalten.',
     // Page titles
     moviesTitle: 'Film-Bibliothek Einstellungen',
     showsTitle: 'Serien-Bibliothek Einstellungen',

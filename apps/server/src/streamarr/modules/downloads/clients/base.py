@@ -55,6 +55,18 @@ class HttpDownloader(ABC):
             "speed_limit_kbps": data.get("speed_limit_kbps"),
         }
 
+    async def require_configured_provider(self) -> None:
+        """A reachable Usenet client can still have no NNTP server configured."""
+        if self.mount != "usenet":
+            return
+        data = await self._request("GET", "/api/health")
+        if (
+            not isinstance(data, dict)
+            or data.get("status") != "ok"
+            or data.get("configured") is not True
+        ):
+            raise ValueError("No configured Usenet provider")
+
     async def get_status(self) -> dict[str, Any]:
         data = await self._request("GET", "/api/status")
         if not isinstance(data, dict):

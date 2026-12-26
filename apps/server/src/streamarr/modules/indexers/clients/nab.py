@@ -85,6 +85,16 @@ class NabIndexer(IndexerBase):
                 return size
         return None
 
+    @classmethod
+    def _seeders(cls, item: dict[str, Any]) -> int | None:
+        raw = next(cls._values(item, "seeders"), item.get("seeders"))
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            return max(0, int(raw))
+        except (ValueError, TypeError, OverflowError):
+            return None
+
     def _result(self, item: dict[str, Any]) -> dict[str, Any]:
         link = _attributes(item.get("enclosure")).get("url") or item.get("link")
         if not isinstance(link, str):
@@ -93,6 +103,7 @@ class NabIndexer(IndexerBase):
             **item,
             "indexer_id": self.id,
             "size": self._extract_size(item),
+            **({"seeders": self._seeders(item)} if self.link_type == "torrent" else {}),
             "publish_date": item.get("pubDate"),
             "link": link,
             "link_type": "magnet"

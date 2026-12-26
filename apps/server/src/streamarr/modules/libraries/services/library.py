@@ -1205,4 +1205,10 @@ class LibraryConfigService:
             if enabled is not None:
                 row.enabled = enabled
             row.updated_at = datetime.now(UTC)
+        if values.get("favorite_cleanup") is not None:
+            from streamarr.modules.storage.services.favorite_retention import (
+                policy_changing,
+            )
+
+            await policy_changing(self.db, prefix.removeprefix("plugin."), values["favorite_cleanup"])
         await self.settings.set_many(updates)
