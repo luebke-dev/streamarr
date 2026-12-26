@@ -92,6 +92,7 @@ const active = ref('standard')
 const opened = reactive(new Set())
 const dirty = reactive(new Set())
 const forms = {}
+let favoritesRefreshPending = false
 const saving = ref(false)
 const options = computed(() =>
   ['standard', 'favorites'].map((value) => ({
@@ -108,6 +109,7 @@ function setSaving(value) {
 function mark(variant, changed) {
   if (changed) dirty.add(variant)
   else dirty.delete(variant)
+  if (variant === 'favorites' && !changed && favoritesRefreshPending) refreshFavorites()
   emit('dirty', dirty.size > 0)
 }
 async function load(variant) {
@@ -116,9 +118,10 @@ async function load(variant) {
     qualities.value,
   )
 }
-// A clean favorites tab may inherit the changed standard. Never replace a draft.
+// Favorites can inherit the standard. Keep a draft intact until the admin discards it.
 function refreshFavorites() {
-  if (!dirty.has('favorites')) forms.favorites?.reload()
+  favoritesRefreshPending = dirty.has('favorites')
+  if (!favoritesRefreshPending) forms.favorites?.reload()
 }
 async function save(variant, values) {
   const { target: cutoff } = qualityTarget(values)
@@ -133,6 +136,7 @@ async function save(variant, values) {
     variant === 'favorites',
   )
   if (variant === 'standard') refreshFavorites()
+  else favoritesRefreshPending = false
   return completeProfile(profile, qualities.value)
 }
 async function reset(variant) {

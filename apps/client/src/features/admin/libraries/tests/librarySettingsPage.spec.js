@@ -17,6 +17,7 @@ const svc = vi.hoisted(() => ({
   getScoring: vi.fn(),
   getQualityLadder: vi.fn(),
   getQualityProfile: vi.fn(),
+  saveQualityProfile: vi.fn(),
   previewNaming: vi.fn(),
   notify: vi.fn(),
   dialog: vi.fn(),
@@ -168,6 +169,46 @@ it('keeps a failed save editable and asks before discarding a draft in another l
     '/library/books',
   )
   expect(svc.dialog).toHaveBeenCalledOnce()
+})
+
+it('keeps a favorite draft until discarded, then shows the newly saved standard', async () => {
+  let standard = {
+    items: [{ id: 'hd', allowed: true }],
+    cutoff: 'hd',
+    upgrade_allowed: true,
+    upgrade_delta: 1,
+    usenet_delay: 0,
+    torrent_delay: 0,
+  }
+  svc.getQualityLadder.mockResolvedValue([{ id: 'hd', label: 'HD' }])
+  svc.getQualityProfile.mockImplementation(async () => structuredClone(standard))
+  svc.saveQualityProfile.mockImplementation(async (_, values) => {
+    standard = JSON.parse(JSON.stringify(values))
+    return structuredClone(standard)
+  })
+  await render('/libraries/shows?section=quality')
+  const select = async (index) => {
+    await page.findAll('.profile-tabs button')[index].trigger('click')
+    await flushPromises()
+  }
+  const toggle = () => currentForm().get('.switch-list .q-toggle')
+  await select(1)
+  await toggle().trigger('click')
+  await select(0)
+  await toggle().trigger('click')
+  await submit()
+  expect(svc.saveQualityProfile).toHaveBeenCalledWith(
+    'shows',
+    expect.objectContaining({ upgrade_allowed: false }),
+    false,
+  )
+  await select(1)
+  expect(svc.getQualityProfile).toHaveBeenCalledTimes(2)
+  await currentForm().get('.has-changes .q-btn--flat').trigger('click')
+  await flushPromises()
+  expect(toggle().attributes('aria-checked')).toBe('false')
+  expect(currentForm().find('.has-changes').exists()).toBe(false)
+  expect(svc.saveQualityProfile).toHaveBeenCalledOnce()
 })
 
 it('ignores a late reply from the previous library', async () => {
