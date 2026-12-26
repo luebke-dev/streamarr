@@ -87,6 +87,8 @@ The desktop app stores its connection and playback preferences on this computer.
 
 The [player controls](streaming.md#player-controls) include seeking, track selection, playback speed where available and per-episode navigation. A gray previous button at the start of a series is expected. On the embedded player, move the pointer over the timeline to see a preview if the server has generated one.
 
+With download permission, you can [save movies, TV episodes, music and supported books](devices.md#offline-downloads) on this computer for offline use.
+
 To control playback from a phone, use [Remote Control](devices.md#remote-control). To listen while browsing, open the [audio player](music.md#the-audio-player).
 
 ## Games

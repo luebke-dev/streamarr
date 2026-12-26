@@ -32,9 +32,11 @@ On [Android](android.md), media controls can also show playback from another dev
 
 ## Offline downloads
 
-1. In the Android or desktop app, open the detail page for a movie, an individual episode or a supported book. Select the download icon. A missing action can mean your account lacks [offline access](membership.md) or the client cannot store a copy.
+1. In the Android or desktop app, open the detail page for a movie, an individual episode, a song or a supported book. You can also [save an album or music playlist](music.md#save-an-album-or-playlist). Select the download icon. A missing action can mean your account lacks [offline access](membership.md) or the client cannot store a copy.
 2. Keep the app connected until the copy is **Ready**. Open **Settings → My Devices**, expand this device and check **Offline sync** for progress or errors.
 3. For video, use the usual play button. The player prefers a ready local copy even when the network is available. Use the same server, account and device.
+
+Open your saved music to listen offline or choose **Read** on a saved book. The desktop app can open offline songs and books up to 192 MiB each. This limit does not apply to videos.
 
 Downloaded movies and episodes remember your position offline. Reopen the app with a connection to sync your progress. If you also watched on another device, the most recent viewing time decides where playback resumes.
 

@@ -73,6 +73,10 @@ Select **Bookmarks** and then **Add bookmark** to save a passage. Open **Bookmar
 
 Books you start appear in your [viewing history](history.md) and in the **Continue Reading** row when your library includes it.
 
+## Reading offline
+
+In the Android or desktop app, use the download icon on a supported book's detail page. Wait for the [offline copy](devices.md#offline-downloads) to finish downloading before you disconnect. Open the saved book on that device to read it.
+
 ## Downloading Book Files
 
 For formats the built-in reader can't display, the reader offers a **Download** button instead — use it to save the file locally and read it in a dedicated app or on an e-reader.

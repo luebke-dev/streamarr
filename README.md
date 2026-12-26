@@ -31,29 +31,16 @@ Bring **movies, TV series, music, games, books and audiobooks** together on your
 
 ## Get started
 
-Install on x86-64 Linux. Run this in a fresh directory, choose your storage, GPUs and HTTPS setup, then review the plan.
-
-```bash
-curl -qfsSL --proto '=https' https://get.streamarr.luebke.dev -o streamarr.sh &&
-sudo bash streamarr.sh
-```
-
-Open the URL printed in your terminal and enter the private setup key within 30 minutes. Run `sudo bash /opt/streamarr/streamarr.sh` again to manage a default installation.
-
-[Installation guide](https://streamarr.luebke.dev/getting-started/installation/) · [First library](https://streamarr.luebke.dev/getting-started/quick-start/) · [Updates and recovery](https://streamarr.luebke.dev/administration/updates/) · [Manual Compose](deployment/docker/docker-compose.yml)
-
-### Android and desktop
-
-[Download clients for Android, Linux and Windows](https://github.com/luebke-dev/streamarr/releases) · [Android guide](https://streamarr.luebke.dev/user-guide/android/) · [Desktop guide](https://streamarr.luebke.dev/user-guide/desktop/)
-
-The native apps support media playback and native game streaming. On Windows, install GStreamer and mpv first. CalVer betas include signed Android APKs, desktop installers with Sigstore bundles and SHA-256 checksums.
+See the [getting started guide](https://streamarr.luebke.dev/getting-started/overview/) to choose your hardware, install Streamarr and set up your first library.
 
 ## What's inside
 
 - **One library.** Search across movies, TV series, music, games, books and audiobooks. Save favourites and build lists across libraries.
+- **On-demand downloads.** With your own indexers and downloaders, Streamarr can fetch movies, TV episodes and music when you press Play. A fast connection lets you keep a smaller library on disk and save your favourites for the long term.
 - **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
-- **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
+- **[Offline access](https://streamarr.luebke.dev/user-guide/devices/#offline-downloads).** With download permission, save movies, TV episodes, music and supported books on Android or desktop to watch, listen or read without a connection.
+- **Android.** [Watch a series while you play](#playing-on-android) or save upcoming episodes automatically on unmetered Wi-Fi.
 - **[Parties](https://streamarr.luebke.dev/user-guide/watch-parties/).** Watch in sync, pass a controller between friends or play together on one device with up to four controllers. Couch Play also supports up to four independent game streams in split screen or across monitors on Linux under Wayland.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.

@@ -1,5 +1,5 @@
 ---
-description: Choose a Streamarr Android APK, sign in, control music from the lock screen, keep episodes offline and join a game with touch controls or a gamepad.
+description: Choose a Streamarr Android APK, sign in, control music from the lock screen, save video, music and books offline and join a game with touch controls or a gamepad.
 search:
   boost: 1.8
 ---
@@ -45,9 +45,9 @@ Play a movie or episode, then open the Android notification shade. Use the syste
 
 When a local session ends, [remote controls](devices.md#remote-control) can reappear for playback on your other signed-in devices. Game sessions have separate notifications. Session updates register at sign-in. If the phone is missing updates, check Android's notification permission, background restrictions and connectivity to the server. Administrators can check the [push configuration](../developer-guide/android-push.md).
 
-## Take an episode with you
+## Save media offline
 
-With download permission, open a movie or episode and choose **Save to device**. Wait for **Available on this device** before disconnecting. Use the regular play button to watch the saved copy.
+With download permission, open a movie, an episode, a song or a supported book and choose **Save to device**. You can also [save an album or music playlist](music.md#save-an-album-or-playlist). Wait for the download to finish before disconnecting. Use the regular play button to watch a saved video.
 
 Under **Settings → Playback**, turn on **Download upcoming episodes on unmetered Wi-Fi** to prepare the next episodes while watching. [Offline files](devices.md#offline-downloads) explains the limits and cleanup options.
 
