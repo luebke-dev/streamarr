@@ -16,8 +16,9 @@
     @keydown.enter="handleClick"
     @keydown.space.prevent="handleClick"
   >
+    <slot v-if="$slots.artwork" name="artwork" />
     <div
-      v-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
+      v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
       class="artwork-fallback"
       :style="{ '--cover-hue': coverHue }"
     >
@@ -78,10 +79,16 @@
         </div>
       </div>
     </ArtworkImage>
-    <q-badge v-if="ageBadge" :color="ageBadgeColor" text-color="white" class="age-badge absolute">
+    <!-- Floating badges must not inherit QCard's first/last child corners. -->
+    <q-badge
+      v-if="ageBadge"
+      :color="ageBadgeColor"
+      text-color="white"
+      class="age-badge absolute q--avoid-card-border"
+    >
       {{ ageBadge }}
     </q-badge>
-    <div v-if="badges?.local" class="file-badges">
+    <div v-if="badges?.local" class="file-badges q--avoid-card-border">
       <q-icon
         name="mdi-check-circle"
         color="green-4"
@@ -387,6 +394,10 @@ export default {
   outline-offset: 3px;
   border-radius: 4px;
 }
+.age-badge,
+.file-badges {
+  border-radius: 6px;
+}
 .file-badges {
   position: absolute;
   left: 7px;
@@ -397,7 +408,6 @@ export default {
   align-items: center;
   gap: 5px;
   padding: 3px 6px;
-  border-radius: 6px;
   background: rgba(8, 11, 16, 0.86);
   color: white;
   line-height: 1.2;

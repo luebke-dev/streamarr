@@ -17,8 +17,6 @@
  *                         search page always keeps search_type = 'all'.
  *   - `extendedFilters`   the search page emits the *_ids / exclude_* / years /
  *                         person_guid family; sections never do.
- *   - `genresFilter`      sections emit the `genres` array; the search page
- *                         does not (it uses genre_ids).
  */
 
 function numericList(value) {
@@ -45,7 +43,6 @@ const coerceBool = (value) => (typeof value === 'string' ? value === 'true' : va
  * @param {number} [options.page=1]
  * @param {boolean} [options.deriveSearchType=false]  Derive search_type from media_type.
  * @param {boolean} [options.extendedFilters=true]    Emit the search-page-only filter family.
- * @param {boolean} [options.genresFilter=false]      Emit the section-only `genres` array.
  * @param {boolean} [options.withFacets=false]        Request media-type facet counts
  *                                                    (the search page's type tabs need them;
  *                                                    page sections would only pay for them).
@@ -57,7 +54,6 @@ export function buildSearchPayload(filters = {}, options = {}) {
     page = 1,
     deriveSearchType = false,
     extendedFilters = true,
-    genresFilter = false,
     withFacets = false,
   } = options
   const f = filters || {}
@@ -85,7 +81,8 @@ export function buildSearchPayload(filters = {}, options = {}) {
     if (excludePlatformIds.length) payload.exclude_platform_ids = excludePlatformIds
   }
 
-  if (genresFilter && f.genres && f.genres.length) payload.genres = f.genres
+  const genres = stringList(f.genres)
+  if (genres.length) payload.genres = genres
 
   if (f.media_type) payload.media_type = f.media_type
   if (f.availability) payload.availability = f.availability
@@ -95,6 +92,9 @@ export function buildSearchPayload(filters = {}, options = {}) {
   if (isSet(f.has_description)) payload.has_description = coerceBool(f.has_description)
   if (isSet(f.is_favorite)) payload.is_favorite = coerceBool(f.is_favorite)
   if (isSet(f.is_played)) payload.is_played = coerceBool(f.is_played)
+  if (f.list_guid) payload.list_guid = f.list_guid
+  if (coerceBool(f.for_you)) payload.for_you = true
+  if (coerceBool(f.has_trailer)) payload.has_trailer = true
 
   if (extendedFilters) {
     if (f.person_guid) payload.person_guid = f.person_guid

@@ -26,7 +26,7 @@ Choose **Add Section**, then **Section Type**. Give the section a title if neede
 | Hero Carousel | Featured titles from trending content, a list or a filtered search. |
 | Continue Watching | In-progress media, the next episode and active sessions. Users see a context-dependent title such as **Continue Playing**. |
 | Favorites | The signed-in user’s saved titles. |
-| Specific Genre or All Genres | Genre rows with matching content. |
+| Specific Genre or All Genres | On Home, All Genres requires five matches per genre, or the configured row limit if lower. Individual libraries and Specific Genre can show smaller rows. |
 | Latest Items | Recently added titles. |
 | Launchers | [Published game profiles](game-streaming.md#show-launchers-on-games) on Games. Only users with launcher access see the cards. |
 | Platforms | Systems represented in the Games library. |

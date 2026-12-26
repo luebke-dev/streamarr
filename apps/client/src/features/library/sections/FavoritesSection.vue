@@ -6,6 +6,7 @@
     :title="sectionTitle"
     :items="items"
     :loading="loading"
+    :see-all-filters="{ media_type: mediaType, is_favorite: true }"
     :empty-text="t('common.noFavorites', 'No favorites yet')"
     empty-icon="mdi-heart-outline"
   />

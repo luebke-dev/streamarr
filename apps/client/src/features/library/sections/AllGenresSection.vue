@@ -4,7 +4,7 @@
       <q-spinner-dots size="50px" color="primary" />
     </div>
 
-    <div v-else class="genre-sections">
+    <div v-else-if="visibleGenres.length" class="genre-sections">
       <DeferredSection
         v-for="(genre, index) in visibleGenres"
         :key="genre.id"
@@ -16,8 +16,7 @@
           :title="genre.name"
           :items="genre.items || []"
           :loading="genre.items === null"
-          show-see-all
-          @see-all="viewAllGenre(genre.id)"
+          :see-all-filters="genreFilters(genre.id)"
           @item-click="$emit('navigate-to-item', $event)"
           @play-item="$emit('play-item', $event)"
         />
@@ -29,9 +28,8 @@
 <script setup>
 import { shallowRef, shallowReactive, onMounted, computed } from 'vue'
 import DeferredSection from './DeferredSection.vue'
-import { useRouter } from 'vue-router'
 import { searchMedia, getGenresWithItems, getGenres } from 'src/features/search/searchApi'
-import { getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
+import { buildSearchPayload } from 'src/features/library/home/useSectionData'
 import MediaRowSection from './MediaRowSection.vue'
 import { logger } from 'src/shared/utils/logger'
 
@@ -41,8 +39,6 @@ const props = defineProps({
 })
 
 defineEmits(['navigate-to-item', 'play-item'])
-
-const router = useRouter()
 
 const genres = shallowRef([])
 const loadingGenres = shallowRef(false)
@@ -54,21 +50,16 @@ const hasFilters = computed(() => {
   return f.availability || f.has_poster != null || f.has_description != null || f.platform_id
 })
 
-// Only show genres that haven't been loaded yet (skeleton) or have items
+// Home combines all libraries, including many subjects assigned to just one book.
+// Keep smaller explicit row limits and individual library pages useful.
+const minItems = computed(() => (props.mediaType ? 1 : Math.min(5, maxItemsPerGenre.value)))
+const hasEnoughItems = (genre) => genre.items?.length >= minItems.value
 const visibleGenres = computed(() =>
-  genres.value.filter((g) => g.items === null || g.items?.length > 0),
+  genres.value.filter((genre) => genre.items === null || hasEnoughItems(genre)),
 )
 
-function viewAllGenre(genreId) {
-  const params = new URLSearchParams()
-  params.set('genre_id', genreId)
-  if (props.mediaType) params.set('media_type', props.mediaType)
-  const f = filters.value
-  if (f.availability) params.set('availability', f.availability)
-  if (f.has_poster != null) params.set('has_poster', f.has_poster)
-  if (f.has_description != null) params.set('has_description', f.has_description)
-  if (f.platform_id) params.set('platform_id', f.platform_id)
-  router.push(`/search?${params.toString()}`)
+function genreFilters(genreId) {
+  return { ...filters.value, genre_id: genreId, media_type: props.mediaType }
 }
 
 // Filter path only: fetch one genre's items via the search API (the search
@@ -77,81 +68,40 @@ async function loadGenreItems(genre) {
   if (genre.items !== null) return
   const genreId = genre.id
   try {
-    const f = filters.value
-    const payload = {
-      per_page: maxItemsPerGenre.value,
-      page: 1,
-      genre_id: genreId,
-      search_type: 'all',
-    }
-    if (props.mediaType) {
-      payload.media_type = props.mediaType
-      payload.search_type = props.mediaType.toLowerCase()
-    }
-    if (f.availability) payload.availability = f.availability
-    if (f.has_poster != null) payload.has_poster = f.has_poster
-    if (f.has_description != null) payload.has_description = f.has_description
-    if (f.platform_id) payload.platform_id = f.platform_id
-
+    const payload = buildSearchPayload(genreFilters(genreId), { perPage: maxItemsPerGenre.value })
     const res = await searchMedia(payload)
-    genre.items = (res.hits || []).filter(
-      (item) =>
-        props.mediaType === 'MUSIC' ||
-        getMediaImageUrl(item, { preferBackdrop: false, fallback: null }),
-    )
+    genre.items = res.hits || []
   } catch (error) {
     logger.error(`Error loading items for genre ${genreId}:`, error)
     genre.items = []
   }
 }
 
-// No-filter path (the common case): one optimised request returns every genre
-// with its items. Empty or permission-filtered genres simply aren't returned,
-// so there are no wasted per-genre round-trips.
-async function loadAllGenresWithItems() {
+onMounted(async () => {
   loadingGenres.value = true
   try {
-    const params = { max_items_per_genre: maxItemsPerGenre.value }
-    if (props.mediaType) params.media_type = props.mediaType
-    const response = await getGenresWithItems(params)
-    genres.value = Array.isArray(response) ? response : []
+    const params = props.mediaType ? { media_type: props.mediaType } : {}
+    if (!hasFilters.value) {
+      // The normal case needs a single request for all rows.
+      const response = await getGenresWithItems({
+        ...params,
+        max_items_per_genre: maxItemsPerGenre.value,
+      })
+      genres.value = Array.isArray(response) ? response : []
+      return
+    }
+
+    // Filtering can only shrink a row. On Home, skip the per-genre search
+    // entirely when even the unfiltered catalog cannot fill the row.
+    const candidates = props.mediaType
+      ? await getGenres(params)
+      : (await getGenresWithItems({ max_items_per_genre: minItems.value })).filter(hasEnoughItems)
+    genres.value = candidates.map(({ id, name }) => shallowReactive({ id, name, items: null }))
   } catch (error) {
-    logger.error('Error loading genres with items:', error)
+    logger.error('Error loading genres:', error)
     genres.value = []
   } finally {
     loadingGenres.value = false
-  }
-}
-
-async function loadGenreList() {
-  loadingGenres.value = true
-  try {
-    const params = {}
-    if (props.mediaType) params.media_type = props.mediaType
-    const rawGenres = (await getGenres(params)) || []
-    // Wrap each genre in a reactive object with loading/items state
-    genres.value = rawGenres.map((g) =>
-      shallowReactive({
-        id: g.id,
-        name: g.name,
-        items: null,
-      }),
-    )
-  } catch (error) {
-    logger.error('Error loading genre list:', error)
-  } finally {
-    loadingGenres.value = false
-  }
-}
-
-onMounted(async () => {
-  if (hasFilters.value) {
-    // Filters active: fetch the genre list, then lazy-load each genre's items
-    // via the search API as its row scrolls into view.
-    await loadGenreList()
-  } else {
-    // No filters: a single request returns all genres with their items.
-    await loadAllGenresWithItems()
   }
 })
 </script>

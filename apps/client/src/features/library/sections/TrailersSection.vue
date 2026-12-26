@@ -3,6 +3,13 @@
     :title="sectionTitle"
     :items="items"
     :loading="loading"
+    :see-all-filters="{
+      has_trailer: true,
+      media_type: effectiveMediaType,
+      query: searchTerm,
+      sort_by: 'created_at',
+      sort_order: 'desc',
+    }"
     :empty-text="t('trailersPage.empty')"
     empty-icon="mdi-movie-open-outline"
   >

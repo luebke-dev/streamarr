@@ -439,8 +439,15 @@ const basicFields = new Set([
   'year_to',
 ])
 
+// Row scopes have no field in the advanced panel. Keep them removable there too.
+const rowLabels = {
+  list_guid: 'listPage.list',
+  for_you: 'recs.for_you',
+  has_trailer: 'trailersPage.title',
+}
+
 function fieldVisible(key) {
-  if (!props.expanded || key === 'genres') return false
+  if (!props.expanded || key === 'genres' || rowLabels[key]) return false
   if (basicFields.has(key)) return true
   return key.startsWith('exclude_') ? exclusionsOpen.value : detailsOpen.value
 }
@@ -456,7 +463,7 @@ const activeFilterChips = computed(() => {
         id: `${key}:${item}`,
         key,
         value: item,
-        label: `${filterLabel(key)}: ${valueLabel(key, item)}`,
+        label: rowLabels[key] ? t(rowLabels[key]) : `${filterLabel(key)}: ${valueLabel(key, item)}`,
       })
     }
   }

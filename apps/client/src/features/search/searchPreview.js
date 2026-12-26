@@ -1,11 +1,17 @@
 import { isMusicCategory } from './musicSearch'
 import { searchMedia } from './searchApi'
+import { PANEL_FILTER_KEYS, isEmptyFilterValue } from './searchOptions'
 
 // Keep one authoritative search. Only consult the local catalog if neither
 // a provider preview nor the final response has arrived after a short wait.
 export async function searchWithPreview(payload, signal, show) {
   if (signal.aborted) return
-  if (!payload.query || payload.page !== 1 || payload.availability) {
+  // Providers cannot honor catalog filters such as a genre ID or a user's favorites.
+  // Keep the filters when refining a row with text and when loading further pages.
+  if (payload.query && PANEL_FILTER_KEYS.some((key) => !isEmptyFilterValue(payload[key]))) {
+    return searchMedia(payload, { signal, localOnly: true })
+  }
+  if (!payload.query || payload.page !== 1) {
     return searchMedia(payload, { signal })
   }
   const local = new AbortController()

@@ -15,6 +15,20 @@ function render(modelValue) {
   })
 }
 
+it.each([
+  ['list_guid', 'listPage.list', 'c4b03ca4-7336-4189-bcb6-69caea64df62'],
+  ['for_you', 'recs.for_you', 'true'],
+  ['has_trailer', 'trailersPage.title', 'true'],
+])('keeps the %s scope readable and removable in the expanded panel', async (key, label, value) => {
+  const view = render({ [key]: value, media_type: 'MOVIES' })
+  await view.setProps({ expanded: true })
+  await view.findComponent(QExpansionItem).get('.q-item').trigger('click')
+  expect(view.get('.active-filter-strip .q-chip__content').text()).toBe(label)
+  view.getComponent(QChip).vm.$emit('remove')
+  expect(view.emitted('update:modelValue')[0][0]).toEqual({ [key]: null, media_type: 'MOVIES' })
+  view.unmount()
+})
+
 it('shows selected genres only once when expanded', async () => {
   const view = render({ genre_ids: [1], platform_ids: [], sort_by: 'title', media_type: 'MOVIES' })
   expect(view.get('.active-filter-strip').text()).toContain('Action')

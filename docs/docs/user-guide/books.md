@@ -8,7 +8,7 @@ Read EPUBs in Streamarr and pick up where you left off on another device. Stream
 
 ## The Books Library
 
-Open **Books** in the navigation. Your library can show favorites, unfinished books and reading lists. Select **See All** to open a full list.
+Open **Books** in the navigation. Your library can show favorites, unfinished books and reading lists. Select the **See All** card at the end of a reading list to [search within it](search.md).
 
 [![The Books library with fourteen covers in two rows for adventures, mysteries and classic novels](../assets/screenshots/previews/books-800.webp)](../assets/screenshots/books.jpg)
 

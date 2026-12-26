@@ -25,6 +25,12 @@ When you play a game and watch a video alongside it, Streamarr can show the two 
 
 For older items, open [Viewing History](history.md).
 
+## See all titles in a row
+
+Scroll to the last card in a genre, list, **For You**, **Favorites**, **Recently Added** or **Trailers** row and select **See All**. [Search](search.md) opens with the row’s filters. For example, **For You** in Movies only shows movie recommendations. On Home it combines recommendations across your libraries.
+
+Automatic genre rows on Home normally need at least five matching titles. You can still find smaller genres in Search and on individual library pages.
+
 ## Change your Home rows
 
 1. Open **Settings → Home**.

@@ -100,8 +100,8 @@ it('never accepts a truncated preview as a complete result', async () => {
   expect(show).toHaveBeenCalledExactlyOnceWith(early)
 })
 
-it.each([{ page: 2 }, { query: '' }, { availability: 'local' }])(
-  'skips previews for filtered or paginated requests %o',
+it.each([{ page: 2 }, { query: '' }])(
+  'skips previews when browsing or paging %o',
   async (change) => {
     api.post.mockResolvedValueOnce({ data: final })
     const payload = { ...query, ...change }
@@ -110,6 +110,22 @@ it.each([{ page: 2 }, { query: '' }, { availability: 'local' }])(
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/search/', payload, { signal: token })
   },
 )
+
+it.each([
+  { availability: 'local' },
+  { genre_id: 10, page: 2 },
+  { is_favorite: true, media_type: 'MUSIC' },
+  { for_you: true, media_type: 'SHOWS' },
+  { list_guid: 'c4b03ca4-7336-4189-bcb6-69caea64df62', page: 2 },
+  { has_trailer: true, media_type: 'MOVIES' },
+  { has_poster: false },
+])('uses catalog search when refining a scoped row with text %o', async (filters) => {
+  api.post.mockResolvedValueOnce({ data: final })
+  const payload = { ...query, ...filters }
+  const token = signal()
+  expect(await searchWithPreview(payload, token, vi.fn())).toBe(final)
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/search/local', payload, { signal: token })
+})
 
 it('loads labels on demand, shares the in-flight lookup and resets narrowed options', async () => {
   const scope = effectScope()

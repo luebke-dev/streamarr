@@ -51,7 +51,9 @@ it.each([
     global: posterOptions,
   })
   await flushPromises()
-  for (const card of view.findAll('.media-item')) {
+  const cards = view.findAll('.media-item').filter((card) => !card.find('.see-all-card').exists())
+  expect(cards).toHaveLength(items.length)
+  for (const card of cards) {
     const poster = card.get('.poster-card')
     await poster.trigger('mouseenter')
     expect(card.get('.poster-caption strong').text()).toBe(movie.title)
@@ -59,7 +61,10 @@ it.each([
     expect(poster.attributes('aria-label')).toBe(movie.title)
     expect(poster.find('.poster-overlay').exists()).toBe(false)
   }
-  expect(view.findAll('.age-badge').map((badge) => badge.text())).toEqual(['FSK 12', '0+'])
+  const ratings = view.findAll('.age-badge')
+  expect(ratings.map((badge) => badge.text())).toEqual(['FSK 12', '0+'])
+  // QCard otherwise changes the corners when a file badge or progress bar appears.
+  for (const badge of ratings) expect(badge.classes()).toContain('q--avoid-card-border')
   expect(view.get('.poster-image').attributes('src')).toContain(
     '/api/overlays/serve/movie?target=POSTER',
   )

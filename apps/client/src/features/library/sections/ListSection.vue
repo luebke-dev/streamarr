@@ -3,6 +3,7 @@
     v-if="forYou"
     :title="$t('recs.for_you')"
     :items="recommendations"
+    :see-all-filters="rowFilters({ for_you: true })"
     :loading="loading"
     @play-item="$emit('play-item', $event)"
     @item-click="$emit('navigate-to-item', $event)"
@@ -17,6 +18,7 @@
       <MediaRowSection
         :title="getListName(sub)"
         :items="sub.items"
+        :see-all-filters="sub.guid ? rowFilters({ list_guid: sub.guid }) : null"
         @play-item="$emit('play-item', $event)"
         @item-click="$emit('navigate-to-item', $event)"
       />
@@ -25,20 +27,18 @@
 
   <!-- Normal single-list mode -->
   <MediaRowSection
-    @play-item="$emit('play-item', $event)"
-    @item-click="$emit('navigate-to-item', $event)"
     v-else
-    :title="sectionTitle"
+    :title="sectionTitle || $t('listPage.list')"
     :items="items"
     :loading="loading"
-    :show-see-all="!!listGuid"
-    @see-all="viewAll"
+    :see-all-filters="listGuid ? rowFilters({ list_guid: listGuid }) : null"
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
   />
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import {
   findSectionLists,
   sectionListByGuid,
@@ -59,7 +59,6 @@ const props = defineProps({
 
 defineEmits(['navigate-to-item', 'play-item'])
 
-const router = useRouter()
 const { getPosterUrl } = useMediaSection()
 const { getListName } = useListTranslation()
 
@@ -106,13 +105,12 @@ const listGuid = computed(
 )
 const sectionTitle = computed(() => {
   if (loaded.value.list) return getListName(loaded.value.list)
-  return props.section.title || 'List'
+  return props.section.title
 })
 
-function viewAll() {
-  if (listGuid.value) {
-    router.push(`/lists/${listGuid.value}`)
-  }
+function rowFilters(scope) {
+  const filters = props.section.config?.filters
+  return { ...filters, ...scope, media_type: props.mediaType || filters?.media_type }
 }
 
 async function loadFromGuid(guid, config, mediaType) {

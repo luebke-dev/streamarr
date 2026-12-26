@@ -423,12 +423,10 @@ function selectTab(tab) {
 }
 
 // --- Sorting ---------------------------------------------------------------
-// "Recently added" is a library notion. A text search is answered by the
-// metadata providers, whose hits were never added to anything — so the option
-// is dropped rather than offered as a no-op.
+// Text within a filtered row still searches the library. Provider hits have no date added.
 const sortOptions = computed(() => {
   const options = buildSortOptions(t)
-  if (!searchQuery.value) return options
+  if (!searchQuery.value || activeFilterCount.value) return options
   return options.filter((option) => !option.value.startsWith('created_at'))
 })
 

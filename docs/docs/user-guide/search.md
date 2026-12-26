@@ -24,7 +24,9 @@ When the same work appears again with a matching provider ID, the results keep t
 
 ### The Filter Bar
 
-Select **Filters** above the results to adjust your search. Use **Clear all** to remove the active filters.
+When you open **See All** from a row, you can type to search within it or choose a media tab. A list keeps its original order until you select a different sort. The **Trailers** filter shows titles with at least one trailer, teaser or clip.
+
+Select **Filters** above the results to adjust your search. Remove an individual filter with the × on its chip or use **Clear all** to remove all filters. Searching without library filters can also return matches from external metadata providers.
 
 === "Standard filters"
 

@@ -16,10 +16,10 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
+import { FILTER_KEYS, FILTER_ONLY_KEYS } from 'src/features/search/searchOptions'
 import { buildSearchPayload as buildSearchPayloadCore } from 'src/features/search/searchPayload'
 
 const toGetter = (value) => (typeof value === 'function' ? value : () => value)
-const isSet = (value) => value !== undefined && value !== null
 
 /**
  * @param {Object}   opts
@@ -109,42 +109,26 @@ export function buildSearchPayload(filters, { mediaType = null, perPage = 10, pa
     page,
     deriveSearchType: true,
     extendedFilters: false,
-    genresFilter: true,
   })
 }
 
-/**
- * Build the URLSearchParams for a "see all" /search link from the same filter
- * object as {@link buildSearchPayload}.
- *
- * @param {Object} filters          config.filters
- * @param {Object} [opts]
- * @param {string} [opts.mediaType] Page-level media type override.
- */
-export function buildSearchQueryParams(filters, { mediaType = null } = {}) {
-  const f = filters || {}
+// Reuse the section request and only expose filters understood by the search page.
+// Paging and the section's item limit must never truncate the full result.
+export function buildSearchQueryParams(filters) {
+  const request = buildSearchPayload(filters)
   const params = new URLSearchParams()
-
-  if (f.media_type) params.set('media_type', f.media_type)
-  if (f.genre_id) params.set('genre_id', f.genre_id)
-  if (f.platform_id) params.set('platform_id', f.platform_id)
-  if (f.genres && f.genres.length) params.set('genres', f.genres.join(','))
-  if (f.year_from) params.set('year_from', f.year_from)
-  if (f.year_to) params.set('year_to', f.year_to)
-  if (f.sort_by) params.set('sort_by', f.sort_by)
-  if (f.sort_order) params.set('sort_order', f.sort_order)
-  if (f.query) params.set('q', f.query)
-  if (f.availability) params.set('availability', f.availability)
-  if (f.studio_name) params.set('studio_name', f.studio_name)
-  if (f.container) params.set('container', f.container)
-  if (f.content_rating) params.set('content_rating', f.content_rating)
-  if (isSet(f.has_poster)) params.set('has_poster', f.has_poster)
-  if (isSet(f.has_backdrop)) params.set('has_backdrop', f.has_backdrop)
-  if (isSet(f.has_description)) params.set('has_description', f.has_description)
-  if (isSet(f.is_favorite)) params.set('is_favorite', f.is_favorite)
-  if (isSet(f.is_played)) params.set('is_played', f.is_played)
-  // Page-level media type wins when set (matches legacy behaviour).
-  if (mediaType) params.set('media_type', mediaType)
-
+  if (request.query?.trim()) params.set('q', request.query.trim())
+  for (const key of FILTER_KEYS) {
+    const value = request[key]
+    if (value != null) params.set(key, String(value))
+  }
+  // An unfiltered section still needs a browse order. Relevance alone requires a query.
+  if (
+    !params.has('q') &&
+    !FILTER_ONLY_KEYS.some((key) => params.has(key)) &&
+    (!params.has('sort_by') || params.get('sort_by') === '_score')
+  ) {
+    params.set('sort_by', 'created_at')
+  }
   return params
 }

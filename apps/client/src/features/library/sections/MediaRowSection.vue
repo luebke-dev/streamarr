@@ -3,16 +3,6 @@
     <div class="section-header" :class="{ 'with-actions': $slots.actions }">
       <h4 class="section-title">{{ title }}</h4>
       <slot name="actions" />
-      <q-btn
-        v-if="showSeeAll"
-        flat
-        dense
-        color="grey-4"
-        icon="mdi-arrow-right"
-        :label="$t('common.seeAll', 'See all')"
-        class="see-all-btn"
-        @click="$emit('see-all')"
-      />
     </div>
 
     <div class="media-row">
@@ -57,6 +47,23 @@
           </slot>
           <slot v-if="index < renderLimit" name="caption" :item="item" />
         </div>
+        <div v-if="seeAllFilters && items.length" class="media-item">
+          <PosterCard
+            v-if="renderLimit >= items.length"
+            class="see-all-card"
+            :type="lastItemType"
+            :title="`${$t('common.seeAll')} · ${title}`"
+            :couch-id="seeAllId"
+            @click="viewAll"
+          >
+            <template #artwork>
+              <div class="see-all-content absolute-full column flex-center">
+                <q-icon name="mdi-arrow-right" size="1.75em" />
+                <span>{{ $t('common.seeAll') }}</span>
+              </div>
+            </template>
+          </PosterCard>
+        </div>
       </div>
     </div>
   </div>
@@ -64,40 +71,48 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { Screen } from 'quasar'
 import { controllerReturnTarget } from 'src/shared/navigation/useCouchMode'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
+import { buildSearchQueryParams } from 'src/features/library/home/useSectionData'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({
   title: { type: String, required: true },
   items: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
-  showSeeAll: { type: Boolean, default: false },
+  seeAllFilters: { type: Object, default: null },
   emptyText: { type: String, default: null },
   emptyIcon: { type: String, default: 'mdi-inbox-outline' },
 })
 
-const emit = defineEmits(['see-all', 'item-click', 'play-item'])
+const emit = defineEmits(['item-click', 'play-item'])
+const router = useRouter()
+const seeAllId = computed(() => 'see-all:' + props.title)
+
+function viewAll() {
+  router.push(`/search?${buildSearchQueryParams(props.seeAllFilters)}`)
+}
 
 // Keep every slot's width for native scrolling, but mount cards, actions and
 // artwork observers only a few steps ahead of the finger or gamepad focus.
 const returnTarget = controllerReturnTarget()?.item
-const returnIndex = computed(() =>
-  returnTarget
-    ? props.items.findIndex((item) => (item.guid || getResultKey(item)) === returnTarget)
-    : -1,
-)
+const returnIndex = computed(() => {
+  if (!returnTarget) return -1
+  if (props.seeAllFilters && returnTarget === seeAllId.value) return props.items.length
+  return props.items.findIndex((item) => (item.guid || getResultKey(item)) === returnTarget)
+})
 const scrolledPast = ref(0)
 const renderLimit = computed((previous = 0) =>
   Math.max(previous, returnIndex.value + 2, scrolledPast.value + Math.ceil(Screen.width / 150) + 3),
 )
 function revealAhead({ currentTarget: row }) {
   if (renderLimit.value >= props.items.length || !row.scrollWidth) return
-  const first = Math.ceil((Math.abs(row.scrollLeft) * props.items.length) / row.scrollWidth)
+  const first = Math.ceil((Math.abs(row.scrollLeft) * row.childElementCount) / row.scrollWidth)
   scrolledPast.value = Math.max(scrolledPast.value, first)
 }
 
@@ -120,6 +135,10 @@ function play(item) {
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
 const { getResultKey } = useMediaTypeMapping()
+const lastItemType = computed(() => {
+  const last = props.items.at(-1)
+  return getItemType(last?.media_item || last)
+})
 
 // Hide entirely when there is no content and no placeholder configured
 const visible = computed(() => props.loading || props.items.length > 0 || !!props.emptyText)
@@ -129,5 +148,28 @@ const visible = computed(() => props.loading || props.items.length > 0 || !!prop
 .with-actions {
   flex-wrap: wrap;
   gap: 8px 16px;
+}
+.see-all-card {
+  margin-bottom: 0;
+}
+.see-all-content {
+  gap: 0.9em;
+  padding: 0.75em;
+  color: white;
+  font-size: clamp(0.95rem, 1.15vw, 1.15rem);
+  font-weight: 600;
+  text-align: center;
+  background: linear-gradient(155deg, #ffffff0a, transparent);
+}
+.see-all-content .q-icon {
+  width: 2em;
+  height: 2em;
+  border: 1px solid #ffffff40;
+  border-radius: 50%;
+  background: #ffffff0d;
+}
+.see-all-card:is(:hover, :focus-visible, [data-tv-focus]) .q-icon {
+  background: color-mix(in srgb, var(--q-primary) 60%, #111);
+  border-color: #ffffff80;
 }
 </style>
