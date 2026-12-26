@@ -2,7 +2,7 @@ import logging
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -249,6 +249,7 @@ class FavoriteService:
         *,
         library_type: str | None = None,
         limit: int | None = None,
+        catalog_filter: ColumnElement[bool] | None = None,
     ) -> FavoriteListResponse:
         """Return all favorites for a user, optionally filtered by media type."""
         list_guid = self.list_service.favorites_id(user_guid).scalar_subquery()
@@ -273,6 +274,8 @@ class FavoriteService:
             .order_by(ListItem.created_at.desc())
         )
 
+        if catalog_filter is not None:
+            query = query.where(catalog_filter)
         if type_prefix is not None:
             media_type = TYPE_PREFIX_MAP.get(type_prefix.lower())
             if media_type is None:
@@ -296,6 +299,7 @@ class FavoriteService:
                     if hasattr(media.media_type, "value")
                     else media.media_type
                 ),
+                release_date=media.release_date,
                 poster_url=resolved_poster,
                 content_rating=media.content_rating,
                 min_age=media.min_age,

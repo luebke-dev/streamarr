@@ -142,8 +142,20 @@ async def test_playlist_and_history(assistant, db_session, test_user):
                 confirmed=True,
             )
         )["removed"]
-        state = await call(session, "set_media_state", guid=guid, liked=True)
-        assert state["is_liked"]
+        spec = next(
+            t for t in (await session.list_tools()).tools if t.name == "set_media_state"
+        )
+        assert "liked" not in spec.inputSchema["properties"]
+        assert "recommendation_hidden" in spec.inputSchema["properties"]
+        for hidden in (True, False):
+            state = await call(
+                session, "set_media_state", guid=guid, recommendation_hidden=hidden
+            )
+            assert "is_liked" not in state
+            assert state["is_recommendation_hidden"] == hidden
+            current = await call(session, "media_state", guid=guid)
+            assert current["is_recommendation_hidden"] == hidden
+            assert "is_liked" not in current
         assert (await call(session, "set_media_state", guid=guid, played=True))[
             "is_played"
         ]

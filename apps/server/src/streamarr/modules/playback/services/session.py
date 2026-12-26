@@ -45,6 +45,7 @@ from streamarr.modules.playback.services.play import (
     check_transcode_capacity,
     extract_source_info,
     prefetch_next_episode,
+    request_game_download,
     resolve_play_action,
     select_streams_for_user,
     start_transcode_container,
@@ -98,6 +99,7 @@ class PlayMediaRequest:
     requested_subtitle_stream_index: int | None
     direct_file_seek: bool = False
     local_only: bool = False
+    game_platform: str | None = None
 
 
 @dataclass(frozen=True)
@@ -450,6 +452,14 @@ class PlaybackSessionService:
         media_item = await self._load_media_item(media_id, current_user, permissions)
         content_type = content_type_for_media_type(media_item.media_type)
         await self._ensure_media_source_exists(media_id, request.media_source_id)
+        if media_item.media_type == MediaType.GAMES:
+            if not permissions or permissions.max_game_streams <= 0:
+                raise HTTPException(403, "Game streaming is not allowed for your account.")
+            if request.local_only or request.media_source_id:
+                raise HTTPException(422, "Launch installed games through Coordinator")
+            return _play_action_payload(await request_game_download(
+                self.db, media_item, current_user.guid, request.game_platform
+            ))
 
         action = await resolve_play_action(
             self.db,

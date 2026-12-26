@@ -52,6 +52,7 @@ from streamarr.modules.collections.services.playlists import (
     tagged,
 )
 from streamarr.modules.devices.schemas.device import DeviceCommandResponse
+from streamarr.modules.libraries.services.catalog_availability import catalog_condition
 from streamarr.modules.media.schemas.media import MediaItemRead
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,16 @@ async def get_list(
     return ListRead.model_validate(list_obj)
 
 
+def _require_list_editor(list_obj: List, user, action: str) -> None:
+    if list_obj.is_release_radar:
+        raise HTTPException(403, "The release radar is managed by Streamarr")
+    if list_obj.list_type == ListType.SYSTEM:
+        if not user.is_superuser:
+            raise HTTPException(403, f"Only administrators can {action} system lists")
+    elif str(list_obj.owner_guid) != str(user.guid):
+        raise HTTPException(403, f"You can only {action} your own lists")
+
+
 @router.put("/{list_id}", response_model=ListRead)
 async def update_list(
     db: DatabaseSession,
@@ -167,18 +178,7 @@ async def update_list(
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
-    # Check ownership or admin rights
-    if list_obj.list_type == ListType.SYSTEM and not current_user.is_superuser:
-        raise HTTPException(
-            status_code=403, detail="Only administrators can update system lists"
-        )
-    elif list_obj.list_type in (
-        ListType.USER,
-        ListType.FAVORITES,
-    ) and str(list_obj.owner_guid) != str(current_user.guid):
-        raise HTTPException(
-            status_code=403, detail="You can only update your own lists"
-        )
+    _require_list_editor(list_obj, current_user, "update")
 
     updated_list = await ListService(db, viewer=current_user).update(
         list_obj, list_update
@@ -197,18 +197,7 @@ async def delete_list(
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
-    # Check ownership or admin rights
-    if list_obj.list_type == ListType.SYSTEM and not current_user.is_superuser:
-        raise HTTPException(
-            status_code=403, detail="Only administrators can delete system lists"
-        )
-    elif list_obj.list_type in (
-        ListType.USER,
-        ListType.FAVORITES,
-    ) and str(list_obj.owner_guid) != str(current_user.guid):
-        raise HTTPException(
-            status_code=403, detail="You can only delete your own lists"
-        )
+    _require_list_editor(list_obj, current_user, "delete")
 
     try:
         await ListService(db).delete(list_obj)
@@ -229,6 +218,7 @@ async def get_list_items(
         None, max_length=32, description="Restrict items to a library category"
     ),
     current_user=Depends(get_current_user_optional),
+    available_only: bool = False,
 ):
     """Get items in a list with their actual data"""
     # Check if list exists and is accessible
@@ -240,6 +230,10 @@ async def get_list_items(
         if not current_user or str(current_user.guid) != str(list_obj.owner_guid):
             raise HTTPException(status_code=403, detail="Access denied")
 
+    if available_only and current_user is None:
+        raise HTTPException(
+            status_code=401, detail="Sign in to browse library availability"
+        )
     skip = (page - 1) * per_page
     language = (
         current_user.ui_language
@@ -262,6 +256,9 @@ async def get_list_items(
         language=language,
         friend_watchers_for_user=friend_watchers_for_user,
         library_type=library_type,
+        catalog_filter=await catalog_condition(db, current_user)
+        if available_only
+        else None,
     )
 
     total_pages = math.ceil(total / per_page) if total > 0 else 1
@@ -322,18 +319,7 @@ async def add_item_to_list(
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
-    # Check if user can add to this list
-    if list_obj.list_type == ListType.SYSTEM and not current_user.is_superuser:
-        raise HTTPException(
-            status_code=403, detail="Only administrators can modify system lists"
-        )
-    elif list_obj.list_type in (
-        ListType.USER,
-        ListType.FAVORITES,
-    ) and str(list_obj.owner_guid) != str(current_user.guid):
-        raise HTTPException(
-            status_code=403, detail="You can only modify your own lists"
-        )
+    _require_list_editor(list_obj, current_user, "modify")
 
     try:
         item_data = ListItemCreate(
@@ -370,18 +356,7 @@ async def remove_item_from_list(
     if not list_obj:
         raise HTTPException(status_code=404, detail="List not found")
 
-    # Check permissions
-    if list_obj.list_type == ListType.SYSTEM and not current_user.is_superuser:
-        raise HTTPException(
-            status_code=403, detail="Only administrators can modify system lists"
-        )
-    elif list_obj.list_type in (
-        ListType.USER,
-        ListType.FAVORITES,
-    ) and str(list_obj.owner_guid) != str(current_user.guid):
-        raise HTTPException(
-            status_code=403, detail="You can only modify your own lists"
-        )
+    _require_list_editor(list_obj, current_user, "modify")
 
     try:
         await ListService(db).remove_item(str(list_id), str(item_id))

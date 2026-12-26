@@ -7,11 +7,18 @@ import uuid
 from collections import defaultdict
 from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.libraries.services.catalog_availability import media_ids
+from streamarr.modules.libraries.services.library_filters import (
+    MediaFilters,
+    apply_media_filters,
+)
 from streamarr.modules.media.models.genre import Genre
+from streamarr.modules.media.models.media import MediaItem, media_genre_table
 from streamarr.modules.media.schemas.genre import GenreCreate, GenreRead, GenreUpdate
+from streamarr.modules.media.services.media_visibility import media_types_for_library
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +45,7 @@ def _genre_cache_key(
     disabled_media_types: set[str] | None,
     allowed_media_types: list | None,
     max_age: int | None,
+    available_only: bool = False,
 ) -> str:
     allowed_values = [
         item.value if hasattr(item, "value") else str(item)
@@ -50,11 +58,31 @@ def _genre_cache_key(
             "dis": sorted(disabled_media_types) if disabled_media_types else [],
             "allow": sorted(allowed_values),
             "age": max_age,
+            "available_only": available_only,
         },
         sort_keys=True,
     )
     digest = hashlib.sha1(payload.encode()).hexdigest()[:16]
     return f"{_GENRE_CACHE_PREFIX}{digest}"
+
+
+def _genre_item_columns():
+    return (
+        MediaItem.guid,
+        MediaItem.title,
+        MediaItem.original_title,
+        MediaItem.poster_path,
+        MediaItem.backdrop_path,
+        MediaItem.release_date,
+        MediaItem.media_type,
+        MediaItem.availability_status,
+        MediaItem.content_rating,
+        MediaItem.min_age,
+    )
+
+
+def _genre_card(row):
+    return {**{field.key: getattr(row, field.key) for field in _genre_item_columns()}, "genres": [], "platforms": []}
 
 
 class GenreService:
@@ -103,8 +131,6 @@ class GenreService:
 
     async def get_all_with_items_of_type(self, media_type) -> list[GenreRead]:
         """Get only genres that have at least one media item of the given type."""
-        from streamarr.modules.media.models.media import MediaItem, media_genre_table
-
         query = (
             select(Genre)
             .join(media_genre_table, media_genre_table.c.genre_id == Genre.id)
@@ -197,6 +223,66 @@ class GenreService:
         await self.db.delete(genre)
         await self.db.commit()
 
+    async def page_genres(
+        self,
+        catalog_filter: ColumnElement[bool],
+        *,
+        media_type: str | None,
+        filters: MediaFilters,
+        max_items: int,
+    ) -> list[dict]:
+        """Allocate unique posters across the genre rows, then hydrate only the chosen cards."""
+        # Rank lightweight IDs rather than pre-limiting each genre. Duplicates
+        # can otherwise exhaust the first page even in a large library.
+        query = (
+            select(Genre.id, Genre.name, MediaItem.guid)
+            .join(media_genre_table, media_genre_table.c.genre_id == Genre.id)
+            .join(MediaItem, MediaItem.guid == media_genre_table.c.media_item_guid)
+            .where(catalog_filter, MediaItem.parent_guid.is_(None))
+            .order_by(Genre.name, Genre.id, MediaItem.created_at.desc(), MediaItem.guid)
+        )
+        if media_type:
+            query = query.where(MediaItem.media_type.in_(media_types_for_library(media_type)))
+        # Results arrive in display order. Keep only a row's worth of IDs
+        # while scanning instead of materializing every genre membership.
+        minimum = 1 if media_type else min(5, max_items)
+        rows: dict[int, list[uuid.UUID]] = {}
+        names: dict[int, str] = {}
+        used: set[uuid.UUID] = set()
+        pending: list[uuid.UUID] = []
+        current = None
+        matches = await self.db.stream(
+            apply_media_filters(query, filters).execution_options(yield_per=1024)
+        )
+        try:
+            async for key, name, guid in matches:
+                if key != current:
+                    current, pending = key, []
+                if len(pending) >= max_items or guid in used:
+                    continue
+                pending.append(guid)
+                if len(pending) == minimum:
+                    # An invisible short row must not reserve any of its titles.
+                    names[key] = name
+                    rows[key] = pending
+                    used.update(pending)
+                elif len(pending) > minimum:
+                    used.add(guid)
+        finally:
+            await matches.close()
+        if not rows:
+            return []
+        cards = {
+            row.guid: _genre_card(row)
+            for row in await self.db.execute(
+                select(*_genre_item_columns()).where(media_ids(self.db, used))
+            )
+        }
+        return [
+            {"id": key, "name": names[key], "items": [cards[guid] for guid in rows[key] if guid in cards]}
+            for key in rows
+        ]
+
     async def get_genres_with_items(
         self,
         media_type: str | None = None,
@@ -205,6 +291,7 @@ class GenreService:
         disabled_media_types: set[str] | None = None,
         allowed_media_types: list | None = None,
         max_age: int | None = None,
+        available_only: bool = False,
     ) -> dict[int, dict]:
         """Get all genres with their top N media items in a single query.
 
@@ -230,6 +317,7 @@ class GenreService:
             disabled_media_types=disabled_media_types,
             allowed_media_types=allowed_media_types,
             max_age=max_age,
+            available_only=available_only,
         )
         try:
             from streamarr.infrastructure.cache.redis_client import get_redis
@@ -243,8 +331,6 @@ class GenreService:
         except Exception as e:
             logger.debug("Genre cache read failed: %s", e)
 
-        from streamarr.modules.media.models.media import MediaItem, media_genre_table
-
         # Build a subquery with ROW_NUMBER() to rank items within each genre
         row_num = func.row_number().over(
             partition_by=media_genre_table.c.genre_id,
@@ -255,16 +341,7 @@ class GenreService:
             select(
                 Genre.id.label("genre_id"),
                 Genre.name.label("genre_name"),
-                MediaItem.guid,
-                MediaItem.title,
-                MediaItem.original_title,
-                MediaItem.poster_path,
-                MediaItem.backdrop_path,
-                MediaItem.release_date,
-                MediaItem.media_type,
-                MediaItem.availability_status,
-                MediaItem.content_rating,
-                MediaItem.min_age,
+                *_genre_item_columns(),
                 row_num,
             )
             .join(media_genre_table, media_genre_table.c.genre_id == Genre.id)
@@ -287,6 +364,14 @@ class GenreService:
             from streamarr.shared.age_rating import age_filter_clause
             subq = subq.where(age_filter_clause(max_age))
 
+        sources = None
+        if available_only:
+            from streamarr.modules.libraries.services.catalog_availability import (
+                browse_sources,
+            )
+
+            sources = await browse_sources(self.db, max_age, media_type)
+            subq = subq.where(sources.condition())
         subq = subq.subquery()
 
         # Filter to top N per genre
@@ -309,20 +394,10 @@ class GenreService:
                     "name": row.genre_name,
                     "items": [],
                 }
-            genres[genre_id]["items"].append({
-                "guid": row.guid,
-                "title": row.title,
-                "original_title": row.original_title,
-                "poster_path": row.poster_path,
-                "backdrop_path": row.backdrop_path,
-                "release_date": row.release_date,
-                "media_type": row.media_type,
-                "availability_status": row.availability_status,
-                "content_rating": row.content_rating,
-                "min_age": row.min_age,
-                "genres": [],
-                "platforms": [],
-            })
+            genres[genre_id]["items"].append(_genre_card(row))
+
+        if sources is not None:
+            await sources.label_cards(self.db, (item for row in genres.values() for item in row["items"]))
 
         try:
             from streamarr.infrastructure.cache.redis_client import get_redis
@@ -359,8 +434,6 @@ class GenreService:
         Returns:
             Dict mapping genre_id to list of item dicts
         """
-        from streamarr.modules.media.models.media import MediaItem, media_genre_table
-
         if not genre_ids:
             return {}
 
@@ -372,16 +445,7 @@ class GenreService:
         subq = (
             select(
                 media_genre_table.c.genre_id.label("genre_id"),
-                MediaItem.guid,
-                MediaItem.title,
-                MediaItem.original_title,
-                MediaItem.poster_path,
-                MediaItem.backdrop_path,
-                MediaItem.release_date,
-                MediaItem.media_type,
-                MediaItem.availability_status,
-                MediaItem.content_rating,
-                MediaItem.min_age,
+                *_genre_item_columns(),
                 row_num,
             )
             .join(MediaItem, MediaItem.guid == media_genre_table.c.media_item_guid)
@@ -415,19 +479,6 @@ class GenreService:
 
         grouped: dict[int, list[dict]] = defaultdict(list)
         for row in rows:
-            grouped[row.genre_id].append({
-                "guid": row.guid,
-                "title": row.title,
-                "original_title": row.original_title,
-                "poster_path": row.poster_path,
-                "backdrop_path": row.backdrop_path,
-                "release_date": row.release_date,
-                "media_type": row.media_type,
-                "availability_status": row.availability_status,
-                "content_rating": row.content_rating,
-                "min_age": row.min_age,
-                "genres": [],
-                "platforms": [],
-            })
+            grouped[row.genre_id].append(_genre_card(row))
 
         return dict(grouped)

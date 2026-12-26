@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from starlette.background import BackgroundTasks
 
+from streamarr.infrastructure.http.http import reset_circuit_breakers
 from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
 from streamarr.modules.search.routes.search import _stream_search
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
@@ -17,8 +18,10 @@ from streamarr.modules.search.services.search import SearchService
 @pytest.fixture(autouse=True)
 def reset_provider_cache():
     _sections.clear()
+    reset_circuit_breakers()
     yield
     _sections.clear()
+    reset_circuit_breakers()
 
 
 @pytest.mark.asyncio
@@ -295,3 +298,57 @@ async def test_openlibrary_waits_only_between_attempts(
         [2, 2] if rate_limited else [0.5, 1]
     )
     assert "private-query" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_book_search_backs_off_across_queries_and_recovers(monkeypatch, caplog):
+    import httpx
+
+    from streamarr.infrastructure.http import http
+    from streamarr.integrations.openlibrary import provider
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 40
+    monkeypatch.setattr(http, "time", clock)
+    monkeypatch.setattr(provider, "_throttle", AsyncMock())
+    request = httpx.Request("GET", "https://example.org/search.json?q=private-query")
+    unavailable = httpx.ConnectError("refused", request=request)
+    restored = httpx.Response(
+        200, json={"docs": [{"key": "/works/OL1W", "title": "Found"}]}, request=request
+    )
+    get = AsyncMock(side_effect=[unavailable, unavailable, restored])
+    client = provider.OpenLibrary()
+    monkeypatch.setattr(client.client, "get", get)
+    try:
+        for i in range(3):
+            with pytest.raises(httpx.RequestError):
+                await client.search(f"private-query-{i}", raise_on_error=True)
+        assert get.await_count == 2
+        clock.monotonic.return_value += 16
+        hits = await client.search("recover", raise_on_error=True)
+        assert [hit["title"] for hit in hits] == ["Found"]
+        assert get.await_count == 3
+        assert "private-query" not in caplog.text
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_interactive_book_lookup_honors_server_retry_after(monkeypatch):
+    import httpx
+
+    from streamarr.integrations.openlibrary import provider
+
+    monkeypatch.setattr(provider, "_throttle", AsyncMock())
+    monkeypatch.setattr(provider, "_search_retry_at", 0)
+    response = httpx.Response(429, headers={"Retry-After": "60"})
+    client = provider.OpenLibrary()
+    get = AsyncMock(return_value=response)
+    monkeypatch.setattr(client.client, "get", get)
+    try:
+        for query in ("one", "two"):
+            with pytest.raises(httpx.RequestError):
+                await client.search(query, raise_on_error=True)
+        assert get.await_count == 1
+    finally:
+        await client.close()

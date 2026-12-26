@@ -16,11 +16,15 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
-from streamarr.modules.libraries.types.games import GameLibraryPlugin
-from streamarr.modules.libraries.models.library import Library
-from streamarr.modules.media.models.media import MediaItem, MediaType, media_platform_table
 from streamarr.modules.gaming.models.platform import Platform
+from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+from streamarr.modules.libraries.types.games import GameLibraryPlugin
+from streamarr.modules.media.models.media import (
+    MediaItem,
+    MediaType,
+    media_platform_table,
+)
 
 
 def _rom_set(tmp_path):
@@ -234,7 +238,7 @@ async def test_repeated_discovery_and_import_keep_one_rom(tmp_path, db_session, 
             download_context={"media_item": item}, files=[external], db=db_session
         )
         assert result["success"] is ok
-    assert (root / "imported/Two.nes").read_bytes() == b"two"
+    assert (root / "roms/nes/One/Two.nes").read_bytes() == b"two"
     assert len((await db_session.scalars(select(MediaFile))).all()) == 2
 
 
@@ -265,7 +269,7 @@ async def test_rom_batch_respects_other_owners_with_one_lookup(
     await db_session.commit()
     queries = []
 
-    def observe(conn, cursor, statement, *args):
+    def observe(_conn, _cursor, statement, *_args):
         if statement.lstrip().upper().startswith("SELECT") and "file_path" in statement:
             queries.append(statement)
 
@@ -283,3 +287,42 @@ async def test_rom_batch_respects_other_owners_with_one_lookup(
     assert await db_session.scalar(
         select(MediaFile.media_item_guid).where(MediaFile.file_path == str(files[0]))
     ) == other.guid
+
+
+@pytest.mark.asyncio
+async def test_scan_groups_regional_names_only_with_a_main_title(tmp_path, db_session):
+    root = tmp_path / "games"
+    for path in [
+        "roms/snes/One/One (USA).sfc",
+        "roms/snes/One/One (Europe) (Rev 1).sfc",
+        "roms/snes/One/Ichi (Japan).sfc",
+        "roms/snes/Other/Two (USA).sfc",
+        "roms/snes/Other/Three (USA).sfc",
+        "roms/snes/One/Four (Disc 1).sfc",
+    ]:
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"sample")
+    library = await _games_library(db_session, root)
+    for _ in range(2):
+        scan = await GameLibraryPlugin().scan_library(str(root))
+        assert sorted(row["title"] for row in scan) == ["Four", "One", "One", "One", "Three", "Two"]
+        await LibraryScanner(db_session).reconcile(library, scan)
+        assert sorted(await db_session.scalars(select(MediaItem.title))) == ["Four", "One", "Three", "Two"]
+
+
+def test_new_imports_group_cartridges_only_and_never_follow_links(tmp_path):
+    from streamarr.modules.libraries.types.games import _rom_targets, _store_rom
+
+    source = tmp_path / "Example (Europe).sfc"
+    source.write_bytes(b"sample")
+    root = tmp_path / "games"
+    root.mkdir()
+    dest = root / "roms/snes/Example" / source.name
+    assert _rom_targets([source], root, "Example") == {dest: source}
+    assert next(iter(_rom_targets([source], root, "../outside"))).parent == root / "imported"
+    other = root / "elsewhere"
+    other.mkdir()
+    (root / "roms").symlink_to(other, target_is_directory=True)
+    assert _store_rom(source, dest, root) is None
+    assert not list(other.iterdir())

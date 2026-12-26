@@ -3,12 +3,15 @@
 import base64
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.credentials import credential_cipher
+from streamarr.modules.metadata.providers.recordings import RecordingProvider
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -125,6 +128,7 @@ METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
         "class_name": "MusicBrainz",
         "media_types": ["music"],
         "capabilities": {
+            "new_recordings": True,
             "search": True,
             "details": True,
             "identify": True,
@@ -238,6 +242,25 @@ class MetadataService:
                 resolved[key] = _open_field(setting, value) if value else None
         return resolved
 
+    @asynccontextmanager
+    async def recording_providers(self) -> AsyncIterator[dict[str, RecordingProvider]]:
+        """Open enabled release sources once per run using the normal provider settings."""
+        async with AsyncExitStack() as stack:
+            sources = {}
+            for domain, spec in METADATA_PROVIDERS.items():
+                if not spec["capabilities"].get("new_recordings"):
+                    continue
+                config = await self.get_provider_config(domain)
+                if config.get("disabled") or any(
+                    field.get("required") and not config.get(key)
+                    for key, field in self.get_provider_schema(domain).items()
+                ):
+                    continue
+                provider = _get_provider_instance(domain, await self._resolved_config(domain, config))
+                stack.push_async_callback(provider.close)
+                sources[domain] = provider
+            yield sources
+
     async def artist_popularity(self, mbid: str) -> list[dict]:
         return await self._artist_chart(mbid, radio=False)
 
@@ -342,14 +365,27 @@ class MetadataService:
         if domain not in METADATA_PROVIDERS:
             raise ValueError(f"Unknown metadata provider: {domain}")
 
-        config = await self.get_provider_config(domain)
-        provider = _get_provider_instance(domain, config)
+        if domain == "igdb":
+            from streamarr.integrations.igdb.provider import IGDBUnavailable
+            from streamarr.modules.metadata.jobs.game_identification import (
+                configured_igdb,
+            )
+
+            if media_type != "game":
+                raise ValueError("IGDB requires a game")
+            provider = await configured_igdb(self.db)
+            if not provider:
+                raise IGDBUnavailable("IGDB is not configured")
+        else:
+            config = await self.get_provider_config(domain)
+            provider = _get_provider_instance(domain, config)
         try:
             results = await provider.search(
                 query,
                 media_type=media_type,
                 year=year,
                 limit=limit,
+                **({"strict": True} if domain == "igdb" else {}),
             )
         finally:
             await provider.close()
@@ -361,6 +397,24 @@ class MetadataService:
             provider_id = raw.get("provider_id") or raw.get("id") or raw.get("guid")
             title = raw.get("title") or raw.get("name")
             if not provider_id or not title:
+                continue
+            if domain == "igdb":
+                from streamarr.integrations.igdb.provider import IGDB
+
+                details = IGDB.normalize_game(raw)
+                candidates.append({
+                    "provider": domain,
+                    "provider_id": str(provider_id),
+                    "title": title,
+                    "description": details.description,
+                    "release_date": details.release_date,
+                    "poster_path": details.poster_path,
+                    "backdrop_path": details.backdrop_path,
+                    "platforms": [
+                        p["name"] for p in raw.get("platforms", ())
+                        if isinstance(p, dict) and isinstance(p.get("name"), str)
+                    ],
+                })
                 continue
             candidates.append(
                 {

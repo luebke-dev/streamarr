@@ -1,6 +1,5 @@
 """Unified availability check for all media types."""
 
-import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -59,36 +58,29 @@ async def check_availability(
     db: AsyncSession,
     media_item: MediaItem,
     user_guid: uuid.UUID,
+    *,
+    game_platform: str | None = None,
 ) -> AvailabilityResult:
     """Check availability for any media type.
 
     - Movies/Episodes/Songs: check files → downloads → releases → trigger search
     - Shows: find next unplayed episode across all seasons, check its availability
     - Seasons: find next unplayed episode in this season, check its availability
-    - Games: always available (Coordinator streaming)
+    - Games: configured start, installed version, active job or matching release
     - Artists/Albums: check if any child has files
     """
     media_type = media_item.media_type.value
     logger.info("Checking availability for %s (%s, type=%s, parent=%s)",
                 media_item.title, media_item.guid, media_type, media_item.parent_guid)
 
-    # Games: a streaming game (Steam, admin-configured Wine runtime — any
-    # explicit non-retro profile) launches via Coordinator with no local file and
-    # is always available. A retro/ROM game is file-based like a movie:
-    # available only once its ROM is downloaded, downloading/downloadable while
-    # it isn't — so it flows through the SAME acquisition path as other media.
     if media_type == "GAMES":
-        raw = media_item.extra_data
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except json.JSONDecodeError:
-                raw = None
-        game_config = raw.get("coordinator") if isinstance(raw, dict) else None
-        explicit_profile = game_config.get("profile") if isinstance(game_config, dict) else None
-        if explicit_profile and explicit_profile != "retro":
+        from streamarr.modules.gaming.services.container_profiles import (
+            configured_game_start,
+        )
+
+        if configured_game_start(media_item):
             return AvailabilityResult(status="available", target_guid=media_item.guid)
-        return await _check_leaf_availability(db, media_item, user_guid)
+        return await _check_leaf_availability(db, media_item, user_guid, game_platform=game_platform)
 
     # Shows (top-level, no parent) — find next unplayed episode
     if media_type == "SHOWS" and media_item.parent_guid is None:
@@ -114,12 +106,27 @@ async def _check_leaf_availability(
     db: AsyncSession,
     media_item: MediaItem,
     user_guid: uuid.UUID,
+    *,
+    game_platform: str | None = None,
 ) -> AvailabilityResult:
-    """Check availability for a single playable item (movie, episode, song)."""
+    """Resolve a single playable item, optionally waiting for a specific game version."""
     item_guid = media_item.guid
 
     # 1. Check if file exists on disk
-    if await local_source(db, item_guid):
+    game = media_item.media_type == "GAMES"
+    if await local_source(db, item_guid, game_platform=game_platform):
+        if game:
+            from streamarr.modules.gaming.services.container_profiles import (
+                available_platforms,
+            )
+
+            platforms = await available_platforms(db, media_item)
+            if not any(
+                p["downloaded"] and p["can_launch"]
+                and (game_platform is None or game_platform == p["platform"])
+                for p in platforms
+            ):
+                return AvailabilityResult(status="setup_required", target_guid=item_guid)
         return AvailabilityResult(status="available", target_guid=item_guid)
 
     # 2. Check if download in progress
@@ -147,7 +154,16 @@ async def _check_leaf_availability(
         return AvailabilityResult(status="unavailable", target_guid=item_guid, download_status="failed", is_watched=await _is_watched(db, item_guid, user_guid))
 
     # 3. Check for releases with download links
-    has_releases, has_releases_with_links = await release_flags(db, item_guid)
+    if game:
+        from streamarr.modules.gaming.services.game_releases import game_releases
+
+        # A catalog platform, a blocked link or a result without transport
+        # must not leave the page in an endless "searching" state.
+        targets = await game_releases(db, item_guid)
+        has_releases = False
+        has_releases_with_links = game_platform in targets if game_platform else bool(targets)
+    else:
+        has_releases, has_releases_with_links = await release_flags(db, item_guid)
     if has_releases_with_links:
         # A match alone does not queue a download. Only a play request bridges
         # the gap between the search result and the downloader accepting it.
@@ -314,18 +330,26 @@ async def _maybe_trigger_search(
     media_type = media_item.media_type.value
 
     # Only search for leaf content types
-    is_searchable = media_type in ("MOVIES", "SONGS") or is_episode_candidate(media_item)
+    is_searchable = media_type in ("MOVIES", "SONGS", "GAMES") or is_episode_candidate(media_item)
     if not is_searchable:
         logger.debug("Skipping search for %s: type=%s parent=%s", media_item.title, media_type, media_item.parent_guid)
         return False
 
-    if media_item.last_searched_at is not None:
-        last = media_item.last_searched_at
-        time_since = datetime.now(UTC) - (last if last.tzinfo else last.replace(tzinfo=UTC))
-        if time_since <= timedelta(hours=24):
-            logger.debug("Skipping search for %s: searched %s ago", media_item.title, time_since)
+    def recent(last):
+        if last is None:
             return False
+        return datetime.now(UTC) - (last if last.tzinfo else last.replace(tzinfo=UTC)) <= timedelta(hours=24)
 
+    if recent(media_item.last_searched_at):
+        return False
+
+    # A phone and a TV can open the same game at once. Check again under
+    # the row lock before dispatch so both requests share one indexer search.
+    last = await db.scalar(select(MediaItem.last_searched_at).where(
+        MediaItem.guid == media_item.guid
+    ).with_for_update())
+    if recent(last):
+        return False
     await search_media_item_releases.kiq(str(media_item.guid), str(user_guid))
     media_item.last_searched_at = datetime.now(UTC)
     await db.commit()

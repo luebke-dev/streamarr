@@ -14,7 +14,12 @@ from streamarr.modules.media.models.media import MediaFile
 
 
 async def local_source(
-    db: AsyncSession, item_id: UUID, source_id: UUID | None = None, *, retries: int = 0
+    db: AsyncSession,
+    item_id: UUID,
+    source_id: UUID | None = None,
+    *,
+    retries: int = 0,
+    game_platform: str | None = None,
 ) -> MediaFile | None:
     query = select(MediaFile).filter_by(media_item_guid=item_id)
     if source_id is not None:
@@ -28,6 +33,14 @@ async def local_source(
             )
         )
     ).all()
+    if game_platform:
+        from streamarr.modules.gaming.services.game_platforms import platform_from_path
+
+        sources = [
+            source
+            for source in sources
+            if platform_from_path(source.file_path, source.format) == game_platform
+        ]
     if not sources:
         return None
     # An importer may still be renaming a file. Try every version before waiting.

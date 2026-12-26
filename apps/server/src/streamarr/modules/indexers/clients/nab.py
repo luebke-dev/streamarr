@@ -64,14 +64,18 @@ class NabIndexer(IndexerBase):
     link_type = "nzb"
 
     @staticmethod
-    def _extract_size(item: dict[str, Any]) -> int | None:
-        sizes = [_attributes(item.get("enclosure")).get("length"), item.get("size")]
+    def _values(item: dict[str, Any], name: str):
         for key in ("attr", "newznab:attr", "torznab:attr"):
             attrs = item.get(key)
             for attr in attrs if isinstance(attrs, list) else [attrs]:
                 values = _attributes(attr)
-                if values.get("name") == "size":
-                    sizes.append(values.get("value"))
+                if values.get("name") == name:
+                    yield values.get("value")
+
+    @classmethod
+    def _extract_size(cls, item: dict[str, Any]) -> int | None:
+        sizes = [_attributes(item.get("enclosure")).get("length"), item.get("size")]
+        sizes.extend(cls._values(item, "size"))
         for raw in sizes:
             try:
                 size = int(raw)
@@ -151,6 +155,24 @@ class NabIndexer(IndexerBase):
 
     async def get_feed(self):
         return await self.fetch_recent()
+
+    async def search_game(
+        self,
+        q: str | None = None,
+        categories: str | None = None,
+        **kwargs,
+    ) -> list[dict[str, Any]]:
+        """Search console and PC games together, honoring custom indexer mappings."""
+        rows = await self._search("search", {"q": q, "cat": categories or "1000,4050"})
+        for row in rows:
+            # Standard PC/Games category. A generic Console category says
+            # nothing about the particular console, so don't invent one.
+            codes = {str(value) for value in self._values(row, "category")}
+            if "4050" in codes and not any(
+                code.startswith("1") and len(code) == 4 for code in codes
+            ):
+                row["_game_platform_hint"] = "pc"
+        return rows
 
     async def search_music(
         self,

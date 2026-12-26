@@ -24,7 +24,6 @@ from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaItem, MediaType, media_genre_table
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.metadata.services.metadata_refresh import (
-    MediaImport,
     MetadataService,
 )
 from streamarr.modules.settings.services import store as settings_store
@@ -127,16 +126,13 @@ class LibraryImportService:
                 continue
             try:
                 async with self.db.begin_nested():
-                    if target.media_type == MediaType.GAMES:
-                        result = await self._trending_game(item)
-                    else:
-                        result = await service.import_media(
-                            metadata_plugin,
-                            str(item["id"]),
-                            target.metadata_plugin_id,
-                            target.media_type,
-                            sync_existing_shows=True,
-                        )
+                    result = await service.import_media(
+                        metadata_plugin,
+                        str(item["id"]),
+                        target.metadata_plugin_id,
+                        target.media_type,
+                        sync_existing_shows=True,
+                    )
                 if result:
                     imported_items.append(result.item)
                     imported_count += int(result.created)
@@ -148,6 +144,15 @@ class LibraryImportService:
         target = await self._target(library_guid)
         metadata_plugin, fetch_func = await self._trending_fetcher(target)
         try:
+            if target.media_type == MediaType.GAMES:
+                from streamarr.modules.recommendations.services.trending import (
+                    TrendingService,
+                )
+
+                return await TrendingService(self.db).update_trending_games_list(
+                    metadata_plugin
+                )
+
             trending_data = await fetch_func()
             results = (
                 trending_data.get("results", [])
@@ -341,36 +346,6 @@ class LibraryImportService:
         )
         logger.info("Created trending list: %s", trending_list.name)
         return trending_list
-
-    async def _trending_game(self, details: dict[str, Any]) -> MediaImport:
-        """IGDB trending results already contain the game details."""
-        media = MediaService(self.db)
-        external_id = str(details["id"])
-        existing = await media.get_by_external_id("igdb", external_id, MediaType.GAMES)
-        if existing:
-            return MediaImport(existing, False)
-        title = details.get("title") or details["name"]
-        item = await media.create_media_item(
-            media_type=MediaType.GAMES,
-            title=title,
-            description=details.get("overview") or details.get("summary"),
-            poster_path=details.get("poster_path")
-            or (details.get("cover") or {}).get("url"),
-            release_date=MetadataService.parse_date(
-                details.get("release_date") or details.get("first_release_date"),
-            ),
-            commit=False,
-        )
-        await media.add_external_id(
-            media_item_guid=item.guid,
-            provider="igdb",
-            external_id=external_id,
-            commit=False,
-        )
-        genres = details.get("genre_ids") or details.get("genres")
-        if genres:
-            await self.import_genres_for_media(item.guid, genres)
-        return MediaImport(item, True)
 
     async def _sync_trending_list(
         self,

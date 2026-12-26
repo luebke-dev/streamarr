@@ -41,6 +41,7 @@ async def list_genres_with_items(
     permissions: UserPermissionsDep,
     library_guid: uuid.UUID | None = Query(None, description="Filter by library"),
     media_type: str | None = Query(None, description="Filter by media type"),
+    available_only: bool = False,
     max_items_per_genre: int = Query(
         10, ge=1, le=50, description="Max items per genre"
     ),
@@ -65,6 +66,7 @@ async def list_genres_with_items(
     genres_dict = await genre_service.get_genres_with_items(
         media_type=resolved_type,
         max_items_per_genre=max_items_per_genre,
+        available_only=available_only,
         library_guid=library_guid,
         disabled_media_types=disabled_types if disabled_types else None,
         allowed_media_types=allowed_media_types_for_permissions(

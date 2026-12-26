@@ -1428,7 +1428,6 @@ class TestWorkerTasks:
 
         mock_session = AsyncMock()
         mock_trending = AsyncMock()
-        mock_trending.get_new_trending_game_ids = AsyncMock(return_value=[])
         mock_trending.update_trending_games_list = AsyncMock()
 
         with (

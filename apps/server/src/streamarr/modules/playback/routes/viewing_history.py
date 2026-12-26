@@ -695,10 +695,16 @@ async def get_continue_watching(
         None, description="Filter by content type (movie, episode, music, game, book)"
     ),
     limit: int = Query(10, ge=1, le=50, description="Number of items to return"),
+    available_only: bool = False,
 ):
     """Get continue watching list for the current user."""
     return await history_views.get_continue_watching(
-        db, current_user, permissions, content_type, limit
+        db,
+        current_user,
+        permissions,
+        content_type,
+        limit,
+        available_only=available_only,
     )
 
 

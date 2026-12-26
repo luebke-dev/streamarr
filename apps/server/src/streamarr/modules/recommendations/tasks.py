@@ -33,6 +33,17 @@ async def refresh_recommendation_lists() -> None:
     await rebuild("refresh_recommendation_lists", profiles=False, lists=True)
 
 
+@broker.task(
+    task_name="streamarr.worker:refresh_release_radars",
+    schedule=[{"cron": "0 6 * * *"}],
+)
+async def refresh_release_radars() -> None:
+    """Friday release selections, with daily catch-up after missed jobs and outages."""
+    from streamarr.modules.recommendations.jobs.release_radar import refresh_radars
+
+    await refresh_radars()
+
+
 @broker.task(task_name="streamarr.worker:rebuild_user_recommendations")
 async def rebuild_user_recommendations(user_guid: str) -> None:
     from streamarr.modules.recommendations.jobs.recommendations import rebuild

@@ -41,7 +41,10 @@ def mock_search_service():
     mock_svc.get_or_import_item = AsyncMock(return_value=None)
     mock_svc.close = AsyncMock()
 
-    with patch("streamarr.modules.search.services.search.SearchService", return_value=mock_svc) as cls:
+    with (
+        patch("streamarr.modules.search.services.search.SearchService", return_value=mock_svc) as cls,
+        patch("streamarr.modules.search.services.local_queries.LocalSearchService", return_value=mock_svc),
+    ):
         cls._instance = mock_svc
         yield mock_svc
 

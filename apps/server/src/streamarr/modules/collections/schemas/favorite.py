@@ -15,6 +15,7 @@ class FavoriteListItem(BaseModel):
     media_item_guid: uuid.UUID
     title: str
     media_type: str
+    release_date: datetime | None = None
     poster_url: str | None = None
     content_rating: str | None = None
     min_age: int | None = None

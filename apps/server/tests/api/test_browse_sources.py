@@ -1,0 +1,525 @@
+"""Home and library rows require a local source or a usable offer, including before limits."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from streamarr.modules.acquisition import tasks
+from streamarr.modules.collections.models.list import ListItemType
+from streamarr.modules.collections.models.page_layout import (
+    PageLayout,
+    PageSection,
+    SectionType,
+)
+from streamarr.modules.collections.services.list import ListService
+from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.gaming.models.platform import Platform
+from streamarr.modules.libraries.services.catalog_availability import browse_sources
+from streamarr.modules.media.models.genre import Genre
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaFile,
+    MediaItem,
+    MediaRelease,
+    MediaReleaseLink,
+    MediaType,
+)
+from streamarr.modules.recommendations.services.trending import TrendingService
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("client_config")]
+
+
+def card(title, kind=MediaType.MOVIES, *, local=False, parent=None, **kw):
+    item = MediaItem(guid=uuid4(), title=title, media_type=kind, parent=parent, **kw)
+    if local:
+        item.files.append(MediaFile(file_path=f"/test/{item.guid}"))
+    return item
+
+
+def offer(
+    item,
+    title="Example",
+    *,
+    transport="nzb",
+    url="https://example.invalid/release",
+    blocked=False,
+    rejected=False,
+):
+    row = MediaRelease(title=title, blacklisted_reason="failed" if rejected else None)
+    if transport:
+        row.links.append(
+            MediaReleaseLink(
+                link_type=transport,
+                link=url,
+                blacklisted_reason="failed" if blocked else None,
+            )
+        )
+    item.releases.append(row)
+    return row
+
+
+@pytest.fixture
+async def client_config(db_session, monkeypatch):
+    client = Downloader(
+        guid=uuid4(),
+        type="usenet_downloader",
+        label="Usenet",
+        host="http://usenet-downloader:3000",
+    )
+    db_session.add(client)
+    await db_session.flush()
+    for task in (tasks.search_media_item_releases, tasks.auto_download_media_item):
+        monkeypatch.setattr(task, "kiq", AsyncMock())
+    yield client
+    tasks.search_media_item_releases.kiq.assert_not_awaited()
+    tasks.auto_download_media_item.kiq.assert_not_awaited()
+
+
+async def selected(db, media_type=None, *, age=None, mode=None):
+    sources = await browse_sources(db, age, media_type)
+    query = select(MediaItem.title).where(sources.condition(mode))
+    if media_type:
+        query = query.where(MediaItem.media_type == media_type)
+    return set(await db.scalars(query))
+
+
+async def test_ready_requires_a_release_with_a_usable_link(db_session, client_config):
+    stale = card("imported", availability_status=AvailabilityStatus.DOWNLOADABLE)
+    ghost = card("gone", availability_status=AvailabilityStatus.AVAILABLE)
+    for spec in (
+        {"transport": None},
+        {"transport": "spotify"},
+        {"url": "   "},
+        {"rejected": True},
+        {"blocked": True},
+        {"transport": "magnet"},
+    ):
+        offer(stale, **spec)
+    ready = card("ready")
+    offer(ready, blocked=True)
+    offer(ready)
+    local = card("file", local=True)
+    offer(local)
+    db_session.add_all([stale, ghost, ready, local])
+    await db_session.flush()
+    assert await selected(db_session) == {"ready", "file"}
+    assert await selected(db_session, mode="none") == {"gone", "imported"}
+    assert await selected(db_session, mode="releases") == {"ready"}
+    assert await selected(db_session, mode="local") == {"file"}
+    await db_session.delete(client_config)
+    await db_session.flush()
+    assert await selected(db_session) == {"file"}
+
+
+async def test_collections_use_real_accessible_descendants(db_session, monkeypatch):
+    show = card("Series", MediaType.SHOWS, min_age=6)
+    season = card("Season", MediaType.SEASONS, parent=show)
+    episode = card("Episode", MediaType.EPISODES, parent=season)
+    offer(episode)
+    restricted = card("Restricted", MediaType.SHOWS, min_age=6)
+    adult = card(
+        "Rated episode", MediaType.EPISODES, parent=restricted, local=True, min_age=16
+    )
+    artist = card("Artist", MediaType.ARTISTS)
+    album = card("Album", MediaType.ALBUMS, parent=artist)
+    song = card("Song", MediaType.SONGS, parent=album, local=True)
+    author = card("Author", MediaType.AUTHORS)
+    book = card("Book", MediaType.BOOKS, parent=author)
+    offer(book)
+    db_session.add_all([episode, adult, song, book, card("No songs", MediaType.ALBUMS)])
+    await db_session.flush()
+    assert await selected(db_session, MediaType.SHOWS, age=12) == {"Series"}
+    assert await selected(db_session, MediaType.SHOWS) == {"Series", "Restricted"}
+    assert await selected(db_session, MediaType.ARTISTS) == {"Artist"}
+    assert await selected(db_session, MediaType.ALBUMS) == {"Album"}
+    assert await selected(db_session, MediaType.AUTHORS) == {"Author"}
+    monkeypatch.setattr(
+        "streamarr.modules.libraries.services.catalog_availability.instant_categories",
+        AsyncMock(return_value=set()),
+    )
+    assert await selected(db_session, MediaType.SHOWS) == {"Restricted"}
+    assert await selected(db_session, MediaType.ARTISTS) == {"Artist"}
+    assert await selected(db_session, MediaType.AUTHORS) == set()
+
+
+async def test_game_platform_and_coordinator_are_checked_in_batches(db_session):
+    steam = card(
+        "Configured", MediaType.GAMES, extra_data={"coordinator": {"profile": "steam"}}
+    )
+    no_rom = card(
+        "Empty", MediaType.GAMES, extra_data={"coordinator": {"profile": "retro"}}
+    )
+    pc, ambiguous, single = (
+        card(name, MediaType.GAMES) for name in ("PC", "Ambiguous", "Single")
+    )
+    offer(pc, "Example.PC.Game")
+    n64 = Platform(name="Nintendo 64")
+    ambiguous.platforms = [n64, Platform(name="Super Nintendo")]
+    single.platforms = [n64]
+    offer(ambiguous)
+    offer(single)
+    db_session.add_all(
+        [steam, no_rom, pc, ambiguous, single, card("ROM", MediaType.GAMES, local=True)]
+    )
+    await db_session.flush()
+    assert await selected(db_session, MediaType.GAMES) == {
+        "Configured",
+        "PC",
+        "Single",
+        "ROM",
+    }
+
+
+async def test_filtered_before_each_row_limit_without_changing_user_lists(
+    client,
+    db_session,
+    user_headers,
+):
+    genre = Genre(id=42, name="Science")
+    local = card(
+        "Library match",
+        local=True,
+        poster_path="poster.jpg",
+        genres=[genre],
+        created_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    stale = card(
+        "Library missing",
+        genres=[genre],
+        availability_status=AvailabilityStatus.DOWNLOADABLE,
+    )
+    db_session.add_all([stale, local])
+    await db_session.flush()
+    service = ListService(db_session)
+    trend = await TrendingService(db_session)._get_or_create_system_list(
+        update_source="trending_movies", name="Trending", description="Trending"
+    )
+    entries = [
+        (stale.guid, ListItemType.MOVIE.value, 0),
+        (local.guid, ListItemType.MOVIE.value, 1),
+    ]
+    await service.replace_items(trend.guid, entries)
+    for item in (local, stale):
+        response = await client.post(
+            f"/api/favorites/movies/{item.guid}", headers=user_headers
+        )
+        assert response.status_code == 200
+    sections = [
+        (SectionType.HERO_CAROUSEL, {}),
+        (SectionType.LATEST_ITEMS, {}),
+        (SectionType.LIST, {"list_guid": str(trend.guid)}),
+        (SectionType.GENRE, {"genre_id": 42}),
+        (SectionType.DYNAMIC_SEARCH, {"filters": {"sort_by": "created_at"}}),
+        (SectionType.FAVORITES, {}),
+    ]
+    db_session.add(
+        PageLayout(
+            name="Home",
+            slug="home",
+            sections=[
+                PageSection(
+                    section_type=kind,
+                    order_index=index,
+                    config={"max_items": 1, **config},
+                )
+                for index, (kind, config) in enumerate(sections)
+            ],
+        )
+    )
+    await db_session.commit()
+    for route in ("slug/home", "media-type/movies"):
+        response = await client.get(
+            f"/api/page-layouts/{route}/rendered", headers=user_headers
+        )
+        assert response.status_code == 200
+        rendered = response.json()["sections"]
+        rows = {
+            s["section_type"]: [i["title"] for i in s["rendered_items"]]
+            for s in rendered
+        }
+        # Only the first visible section gets the single usable title.
+        assert rows == {SectionType.HERO_CAROUSEL.value: [local.title]}
+        assert all(
+            row["rendered_items"][0]["availability_status"] == "available"
+            for row in rendered
+        )
+        assert local.availability_status == AvailabilityStatus.UNKNOWN
+    url = "/api/genres/with-items?max_items_per_genre=1"
+    for suffix, expected in (("", stale), ("&available_only=true", local)):
+        response = await client.get(url + suffix, headers=user_headers)
+        assert response.json()[0]["items"][0]["guid"] == str(expected.guid)
+    for url in (
+        f"/api/lists/{trend.guid}/items",
+        "/api/favorites",
+        "/api/suggestions/latest",
+    ):
+        for suffix, count in (("?available_only=true", 1), ("", 2)):
+            response = await client.get(url + suffix, headers=user_headers)
+            assert response.status_code == 200
+            assert len(response.json()["items"]) == count
+    for extra, count in (
+        ({}, 2),
+        ({"availability": "ready"}, 1),
+        ({"availability": "none"}, 1),
+    ):
+        response = await client.post(
+            "/api/search/local",
+            headers=user_headers,
+            json={"query": "Library", "with_facets": True, **extra},
+        )
+        assert response.status_code == 200
+        assert response.json()["total"] == count
+        if extra.get("availability") == "none":
+            hit = response.json()["hits"][0]
+            assert hit["title"] == stale.title
+            assert hit["availability_status"] == "unknown"
+        assert response.json()["facets"]["types"][0]["doc_count"] == count
+
+
+async def test_visible_order_wins_after_continue_and_every_row_is_refilled(
+    client, db_session, test_user, user_headers
+):
+    from streamarr.modules.playback.models.viewing_history import ViewingHistory
+
+    now = datetime.now(UTC)
+    genre = Genre(name="Shared")
+    movies = [
+        card(
+            f"Pick {i}",
+            local=True,
+            genres=[genre],
+            created_at=now - timedelta(days=i),
+            poster_path="poster.jpg",
+        )
+        for i in range(10)
+    ]
+    db_session.add_all(movies)
+    await db_session.flush()
+    db_session.add(
+        ViewingHistory(
+            user_guid=test_user.guid,
+            media_item_guid=movies[0].guid,
+            progress_seconds=60,
+            progress_percentage=25,
+        )
+    )
+    latest = PageSection(
+        section_type=SectionType.LATEST_ITEMS, order_index=0, config={"max_items": 2}
+    )
+    dynamic = PageSection(
+        section_type=SectionType.DYNAMIC_SEARCH,
+        order_index=1,
+        config={"max_items": 2, "filters": {"sort_by": "created_at"}},
+    )
+    genres = PageSection(
+        section_type=SectionType.ALL_GENRES,
+        order_index=2,
+        config={"max_items_per_genre": 3},
+    )
+    resume = PageSection(section_type=SectionType.CONTINUE_WATCHING, order_index=3)
+    db_session.add(
+        PageLayout(name="Home", slug="home", sections=[latest, dynamic, genres, resume])
+    )
+    await db_session.commit()
+
+    async def get_page(scope="slug/home", include_empty=False):
+        result = await client.get(
+            f"/api/page-layouts/{scope}/rendered",
+            headers=user_headers,
+            params={"include_empty": include_empty},
+        )
+        assert result.status_code == 200
+        return {s["section_type"]: s for s in result.json()["sections"]}
+
+    def titles(row):
+        return [i["title"] for i in row.get("rendered_items", row.get("items"))]
+
+    async def arrange(*, hidden=()):
+        result = await client.put(
+            "/api/users/me/display-preferences/home",
+            headers=user_headers,
+            json={
+                "preference_id": "home",
+                "custom": {
+                    "order": [str(dynamic.guid), str(latest.guid)],
+                    "hidden": [str(row.guid) for row in hidden],
+                },
+            },
+        )
+        assert result.status_code == 200
+
+    rows = await get_page()
+    assert "continue_watching" in rows
+    assert titles(rows["latest_items"]) == ["Pick 1", "Pick 2"]
+    assert titles(rows["dynamic_search"]) == ["Pick 3", "Pick 4"]
+    assert titles(rows["all_genres"]["rendered_genres"][0]) == [
+        "Pick 5",
+        "Pick 6",
+        "Pick 7",
+    ]
+    # A game or video started on another device after the first page loaded.
+    route = "/api/page-layouts/slug/home/rendered"
+    response = await client.get(
+        route,
+        headers=user_headers,
+        params={"continuing": [str(movies[1].guid), str(movies[2].guid)]},
+    )
+    assert (
+        response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    )
+    live = {s["section_type"]: s for s in response.json()["sections"]}
+    assert titles(live["latest_items"]) == ["Pick 3", "Pick 4"]
+    assert titles(live["dynamic_search"]) == ["Pick 5", "Pick 6"]
+    assert titles((await get_page())["latest_items"]) == ["Pick 1", "Pick 2"]
+    for invalid in (["bad-id"], [str(uuid4()) for _ in range(41)]):
+        assert (
+            await client.get(
+                route, headers=user_headers, params={"continuing": invalid}
+            )
+        ).status_code == 422
+
+    await arrange()
+    rows = await get_page()
+    assert titles(rows["dynamic_search"]) == ["Pick 1", "Pick 2"]
+    assert titles(rows["latest_items"]) == ["Pick 3", "Pick 4"]
+    await arrange(hidden=[dynamic, resume])
+    rows = await get_page()
+    assert "dynamic_search" not in rows and "continue_watching" not in rows
+    assert titles(rows["latest_items"]) == ["Pick 0", "Pick 1"]
+    editor = await get_page(include_empty=True)
+    assert editor["dynamic_search"]["rendered_items"] == []
+    assert titles(editor["latest_items"]) == ["Pick 0", "Pick 1"]
+    # A library can inherit Home's layout, never its personal display preferences.
+    library = await get_page("media-type/movies")
+    assert titles(library["latest_items"]) == ["Pick 1", "Pick 2"]
+    assert titles(library["dynamic_search"]) == ["Pick 3", "Pick 4"]
+
+
+async def test_genres_assign_in_visible_order_and_skip_short_rows_without_losing_candidates(
+    client, db_session, user_headers
+):
+    now = datetime.now(UTC)
+    first, short, last = (Genre(name=name) for name in ("Action", "Crime", "Drama"))
+    movies = [
+        card(
+            f"Movie {i}",
+            local=True,
+            created_at=now - timedelta(days=i),
+            genres=([first] if i < 9 else []) + ([short] if i == 6 else []) + [last],
+        )
+        for i in range(12)
+    ]
+    # A duplicate in the first six must not prevent the second genre from filling.
+    db_session.add_all(movies)
+    db_session.add(
+        card("No source", created_at=now + timedelta(days=1), genres=[first])
+    )
+    db_session.add(
+        PageLayout(
+            name="Home",
+            slug="home",
+            sections=[
+                PageSection(
+                    section_type=SectionType.ALL_GENRES,
+                    order_index=0,
+                    config={
+                        "max_items_per_genre": 6,
+                        "filters": {"availability": "local"},
+                    },
+                ),
+            ],
+        )
+    )
+    await db_session.commit()
+    for scope in ("slug/home", "media-type/movies"):
+        response = await client.get(
+            f"/api/page-layouts/{scope}/rendered", headers=user_headers
+        )
+        assert response.status_code == 200
+        genres = response.json()["sections"][0]["rendered_genres"]
+        assert [row["name"] for row in genres] == (
+            ["Action", "Drama"]
+            if scope == "slug/home"
+            else ["Action", "Crime", "Drama"]
+        )
+        assert len(genres[0]["items"]) == 6
+        ordered = [i["title"] for row in genres for i in row["items"]]
+        assert ordered == [m.title for m in movies]
+    # The full genre and full library remain available from the search page.
+    result = await client.post(
+        "/api/search/local",
+        headers=user_headers,
+        json={
+            "genre_id": last.id,
+            "availability": "ready",
+            "sort_by": "created_at",
+        },
+    )
+    assert result.json()["total"] == 12
+
+
+async def test_continue_reserves_the_next_episodes_show_and_the_tracks_album(
+    client, db_session, test_user, user_headers
+):
+    from streamarr.modules.playback.models.viewing_history import ViewingHistory
+
+    show = card("Shared title", MediaType.SHOWS)
+    season = card("S01", MediaType.SEASONS, parent=show, sequence_number=1)
+    first = card(
+        "Episode 1", MediaType.EPISODES, parent=season, sequence_number=1, local=True
+    )
+    second = card(
+        "Episode 2", MediaType.EPISODES, parent=season, sequence_number=2, local=True
+    )
+    artist = card("Artist", MediaType.ARTISTS)
+    album = card("Album", MediaType.ALBUMS, parent=artist)
+    track = card("Track", MediaType.SONGS, parent=album, local=True)
+    movie = card("Shared title", MediaType.MOVIES, local=True)
+    db_session.add_all([show, season, first, second, artist, album, track, movie])
+    db_session.add_all(
+        [
+            ViewingHistory(
+                user_guid=test_user.guid,
+                media_item_guid=first.guid,
+                is_completed=True,
+                progress_seconds=60,
+                progress_percentage=100,
+            ),
+            ViewingHistory(
+                user_guid=test_user.guid,
+                media_item_guid=track.guid,
+                progress_seconds=60,
+                progress_percentage=25,
+            ),
+        ]
+    )
+    db_session.add(
+        PageLayout(
+            name="Home",
+            slug="home",
+            sections=[
+                PageSection(section_type=SectionType.FAVORITES, order_index=0),
+                PageSection(section_type=SectionType.CONTINUE_WATCHING, order_index=1),
+            ],
+        )
+    )
+    await db_session.commit()
+    service = ListService(db_session)
+    for item, kind in [
+        (show, "SHOW"),
+        (second, "EPISODE"),
+        (movie, "MOVIE"),
+        (album, "MUSIC"),
+        (track, "MUSIC"),
+    ]:
+        await service.change_favorite(test_user.guid, item.guid, kind, True)
+    response = await client.get(
+        "/api/page-layouts/slug/home/rendered", headers=user_headers
+    )
+    assert response.status_code == 200
+    rows = {r["section_type"]: r for r in response.json()["sections"]}
+    assert [i["guid"] for i in rows["favorites"]["rendered_items"]] == [str(movie.guid)]
+    assert rows["continue_watching"]["rendered_items"] == []

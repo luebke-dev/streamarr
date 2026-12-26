@@ -12,10 +12,13 @@ from streamarr.modules.collections.services.favorite import FavoriteService
 from streamarr.modules.mcp.access import Limit, Page, account
 from streamarr.modules.playback.schemas.viewing_history import ViewingHistoryWithContent
 from streamarr.modules.playback.services import history_views as viewing_history
+from streamarr.modules.recommendations.services.recommendation import (
+    RecommendationService,
+)
 from streamarr.modules.users.services.media_state import (
     MediaUserDataUpdate,
+    apply_media_user_data_update,
     get_media_user_data,
-    update_media_user_data,
 )
 
 
@@ -104,31 +107,42 @@ async def set_media_state(
     guid: UUID,
     favorite: bool | None = None,
     played: bool | None = None,
-    liked: bool | None = None,
+    recommendation_hidden: bool | None = None,
 ) -> dict[str, Any]:
-    """Set a personal favorite, rating or played state. Only change fields requested by the user."""
-    if favorite is None and played is None and liked is None:
-        raise ToolError("Choose a favorite, rating or played state.")
+    """Change my favorite or played state, or opt out of recommendations for this item.
+    Set recommendation_hidden to false to undo an exclusion. Omit unchanged fields.
+    """
+    if favorite is None and played is None and recommendation_hidden is None:
+        raise ToolError("Choose a favorite, recommendation or played state.")
     a = account(ctx)
+    item = await a.visible(guid)
+    if recommendation_hidden is not None:
+        await RecommendationService(a.db).set_excluded(
+            a.user.guid, item, recommendation_hidden
+        )
     tasks = BackgroundTasks()
-    state = await update_media_user_data(
-        tasks,
+    state = await apply_media_user_data_update(
         a.db,
         a.user,
-        a.permissions,
-        guid,
-        MediaUserDataUpdate(is_favorite=favorite, is_played=played, is_liked=liked),
+        item,
+        MediaUserDataUpdate(is_favorite=favorite, is_played=played),
+        tasks,
     )
     await tasks()
     return state.model_dump(
-        mode="json", include={"media_item_guid", "is_favorite", "is_played", "is_liked"}
+        mode="json",
+        include={
+            "media_item_guid",
+            "is_favorite",
+            "is_played",
+            "is_recommendation_hidden",
+        },
     )
 
 
 async def media_state(ctx: Context, guid: UUID) -> dict[str, Any]:
-    """Get my saved position, favorite, rating and selected tracks without starting a stream."""
+    """Get my saved position, favorite, recommendation exclusion and selected tracks without starting a stream."""
     a = account(ctx)
-    await a.visible(guid)
     state = await get_media_user_data(a.db, a.user, a.permissions, guid)
     return state.model_dump(
         mode="json",
@@ -136,7 +150,7 @@ async def media_state(ctx: Context, guid: UUID) -> dict[str, Any]:
             "media_item_guid",
             "is_favorite",
             "is_played",
-            "is_liked",
+            "is_recommendation_hidden",
             "last_played_at",
             "playback_position_seconds",
             "duration_seconds",

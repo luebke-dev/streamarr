@@ -242,6 +242,54 @@ async def _limit_error(db: AsyncSession, user_guid: UUID | None, has_links: bool
     return None
 
 
+async def request_game_download(
+    db: AsyncSession, item, user_guid: UUID, platform: str | None,
+) -> PlayAction:
+    """Resolve one explicit game offer. Never dispatch a speculative transfer."""
+    from streamarr.modules.acquisition.services.acquisition import instant
+    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+    from streamarr.modules.gaming.services.game_platforms import SUPPORTED_PLATFORMS
+    from streamarr.modules.gaming.services.game_releases import (
+        download_platform,
+        game_releases,
+    )
+    from streamarr.modules.playback.services.availability import _maybe_trigger_search
+
+    if platform and platform not in SUPPORTED_PLATFORMS:
+        return PlayAction(status="unavailable", message="Unknown game platform")
+    if not await instant(db, item):
+        return PlayAction(status="request", message="Media request required")
+
+    existing = await current_download(db, item.guid)
+    if existing:
+        if platform and await download_platform(db, existing) != platform:
+            return PlayAction(status="error", message="Another platform is already downloading")
+        await prioritize_playback(db, existing)
+        return await _download_action(existing)
+
+    targets = await game_releases(db, item.guid)
+    if not targets:
+        if error := await _limit_error(db, user_guid, False):
+            return error
+        if await _maybe_trigger_search(db, item, user_guid):
+            return PlayAction(status="searching", message="Searching game releases", download_phase="searching")
+        return PlayAction(status="unavailable", message="No matching game release")
+    if not platform or platform not in targets:
+        return PlayAction(status="unavailable", message="Select an available game platform")
+    if error := await _limit_error(db, user_guid, True):
+        return error
+
+    # Reserve the actual job using the existing planner. A rejected release
+    # or missing downloader must not look like a pending game session.
+    result = await AutoDownloadService(db).auto_download(
+        str(item.guid), user_guid=str(user_guid), platform=platform, priority=PLAY_NOW,
+        search_missing=False,
+    )
+    if not result:
+        return PlayAction(status="unavailable", message="No usable release for this platform")
+    return PlayAction(status="downloading", message="Game download queued", download_phase="preparing")
+
+
 async def resolve_play_action(
     db: AsyncSession,
     media_item,

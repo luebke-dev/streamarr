@@ -3,7 +3,7 @@
 import json
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -179,7 +179,11 @@ class MetadataService:
                 backdrop_path=details.backdrop_path,
                 content_rating=details.content_rating,
                 min_age=details.min_age,
-                availability_status=AvailabilityStatus.DOWNLOADABLE,
+                availability_status=(
+                    AvailabilityStatus.UNKNOWN
+                    if media_type == MediaType.GAMES
+                    else AvailabilityStatus.DOWNLOADABLE
+                ),
                 commit=False,
             )
         else:
@@ -214,6 +218,7 @@ class MetadataService:
         include_seasons: bool = True,
         translations: bool = False,
         sync_existing_shows: bool = False,
+        prefetched: NormalizedMetadata | None = None,
     ) -> MediaImport | None:
         """Store one provider title. The caller owns the transaction.
 
@@ -234,7 +239,9 @@ class MetadataService:
             return MediaImport(item, False)
 
         kind = self._get_provider_media_type(media_type)
-        details = await plugin.get_normalized_details(_provider_id(external_id), kind)
+        details = prefetched or await plugin.get_normalized_details(
+            _provider_id(external_id), kind
+        )
         if not details.title:
             return MediaImport(item, False) if item else None
 
@@ -278,6 +285,12 @@ class MetadataService:
         if not normalized.title:
             logger.warning("No metadata found for external ID %s", external_id)
             return None
+
+        if media_item.media_type == MediaType.GAMES:
+            await self.fill_game_metadata([(media_item, normalized)])
+            await self.db.commit()
+            await self.db.refresh(media_item)
+            return media_item
 
         # Update core fields
         self._apply_normalized(media_item, normalized)
@@ -378,6 +391,44 @@ class MetadataService:
             MediaType.SHOWS: "tv",
             MediaType.GAMES: "game",
         }.get(media_type, "movie")
+
+    async def fill_game_metadata(
+        self, entries: list[tuple[MediaItem, NormalizedMetadata]]
+    ) -> None:
+        """Fill gaps without replacing a local launcher, platform, artwork or rating."""
+        from streamarr.modules.media.services.media import MediaService
+        from streamarr.shared.extra_data import load_extra_data
+
+        genres = {}
+        for item, metadata in entries:
+            data = load_extra_data(item)
+            locked = set(data.get("locked_fields") or ())
+            # A local age limit and its label must never come from separate ratings.
+            if (
+                item.min_age is not None
+                or item.content_rating is not None
+                or locked.intersection({"content_rating", "min_age"})
+            ):
+                metadata = replace(metadata, min_age=None, content_rating=None)
+            if metadata.title != item.title:
+                metadata = replace(metadata, original_title=metadata.title)
+            self._apply_normalized(item, metadata, missing_only=True)
+            extra = dict(item.extra_data or {})
+            for name in ("slug", "igdb_edition_of", "igdb_search_names"):
+                key = "igdb_slug" if name == "slug" else name
+                if key not in locked and (value := metadata.extra.get(name)):
+                    extra[key] = value
+            item.extra_data = extra
+            if "genres" not in locked:
+                genres[item.guid] = {
+                    g["name"]
+                    for g in metadata.extra.get("genres", [])
+                    if isinstance(g, dict) and g.get("name")
+                }
+            item.last_metadata_updated_at = datetime.now(UTC)
+        if genres:
+            await MediaService(self.db).set_missing_genres(genres)
+        await self.db.flush()
 
     @staticmethod
     def _apply_normalized(

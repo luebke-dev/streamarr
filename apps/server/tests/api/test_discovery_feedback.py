@@ -64,12 +64,14 @@ async def test_hidden_titles_do_not_train_positive_genre_weights(db_session, tes
     from streamarr.modules.media.models.genre import Genre
 
     item = MediaItem(
-        title="Liked film", media_type=MediaType.MOVIES, genres=[Genre(name="Western")]
+        title="Favorite film",
+        media_type=MediaType.MOVIES,
+        genres=[Genre(name="Western")],
     )
     db_session.add(item)
     await db_session.commit()
-    await ListService(db_session).set_liked(
-        user_guid=test_user.guid, media_item=item, liked=True
+    await ListService(db_session).change_favorite(
+        test_user.guid, item.guid, "MOVIE", True
     )
     service = RecommendationService(db_session)
     profile = await service.build_user_profile(test_user.guid, "MOVIES")
@@ -79,18 +81,18 @@ async def test_hidden_titles_do_not_train_positive_genre_weights(db_session, tes
     assert profile.genre_weights == {}
 
 
-async def test_episode_history_and_votes_are_distinct_title_signals(
+async def test_episode_history_and_favorites_are_distinct_title_signals(
     db_session, test_user, test_user2
 ):
     from streamarr.modules.media.models.genre import Genre
     from streamarr.modules.playback.models.viewing_history import ViewingHistory
 
     owner = test_user.guid
-    show, liked, untouched = [
+    show, favorite, untouched = [
         MediaItem(title=title, media_type=MediaType.SHOWS, genres=[Genre(name=title)])
         for title in ("Drama", "Comedy", "Western")
     ]
-    db_session.add_all([show, liked, untouched])
+    db_session.add_all([show, favorite, untouched])
     await db_session.flush()
     season = MediaItem(
         title="Season", media_type=MediaType.SEASONS, parent_guid=show.guid
@@ -110,9 +112,7 @@ async def test_episode_history_and_votes_are_distinct_title_signals(
         )
     db_session.add(ViewingHistory(user_guid=owner, media_item_guid=untouched.guid))
     await db_session.commit()
-    await ListService(db_session).set_liked(
-        user_guid=owner, media_item=liked, liked=True
-    )
+    await ListService(db_session).change_favorite(owner, favorite.guid, "SHOW", True)
     service = RecommendationService(db_session)
     assert await service._watched_guids(owner, "SHOWS") == {show.guid}
     assert [a.guid for a in await service._recent_anchors(owner, "SHOWS")] == [
@@ -120,10 +120,10 @@ async def test_episode_history_and_votes_are_distinct_title_signals(
     ]
     assert {
         a.guid
-        for a in await service._recent_anchors(owner, "SHOWS", include_votes=True)
-    } == {show.guid, liked.guid}
+        for a in await service._recent_anchors(owner, "SHOWS", include_favorites=True)
+    } == {show.guid, favorite.guid}
     assert not await service._recent_anchors(
-        test_user2.guid, "SHOWS", include_votes=True
+        test_user2.guid, "SHOWS", include_favorites=True
     )
     profile = await service.build_user_profile(owner, "SHOWS")
     assert len(profile.genre_weights) == 2
@@ -186,7 +186,7 @@ async def test_scoring_handles_naive_dates_and_respects_exclusions(
         (MediaType.AUDIOBOOK_CHAPTERS, ListItemType.AUDIOBOOK),
     ],
 )
-async def test_two_thumb_states_for_each_catalog_type(
+async def test_recommendation_opt_out_for_each_catalog_type(
     client, db_session, test_user, user_headers, kind, category
 ):
     """Feedback addresses this item, independent of playable files and parents."""
@@ -210,77 +210,59 @@ async def test_two_thumb_states_for_each_catalog_type(
     await db_session.commit()
     url = f"/api/media/{item.guid}"
 
-    async def verify(liked, hidden):
-        result = await client.get(url + "/user-data", headers=user_headers)
-        assert result.status_code == 200, result.text
-        data = result.json()
-        assert data["is_liked"] == liked
+    for hidden in (False, True, True, False, False):
+        response = await client.put(
+            url + "/recommendation", params={"hidden": hidden}, headers=user_headers
+        )
+        assert response.status_code == 200
+        assert response.json() == {"hidden": hidden}
+        data = (await client.get(url + "/user-data", headers=user_headers)).json()
         assert data["is_recommendation_hidden"] == hidden
-        assert bool(data["liked_at"]) == liked
+        assert "is_liked" not in data and "liked_at" not in data
         assert not data["is_played"]
         votes = (
             await db_session.execute(
-                select(
-                    List.update_source,
-                    List.item_count,
-                    ListItem.item_type,
-                    ListItem.item_guid,
-                )
+                select(List.item_count, ListItem.item_type, ListItem.item_guid)
                 .outerjoin(ListItem, ListItem.list_guid == List.guid)
                 .where(
                     List.owner_guid == test_user.guid,
-                    List.update_source.in_(
-                        [
-                            ListService.LIKED_MEDIA_UPDATE_SOURCE,
-                            ListService.EXCLUDED_MEDIA_UPDATE_SOURCE,
-                        ]
-                    ),
+                    List.update_source == ListService.EXCLUDED_MEDIA_UPDATE_SOURCE,
                 )
             )
         ).all()
-        assert sum(count for _, count, _, _ in votes) == int(liked or hidden)
-        assert all(
-            (guid == item.guid and entry_type == category) if count else guid is None
-            for _, count, entry_type, guid in votes
-        )
-
-    await verify(False, False)
-    for vote in ("up", "down", "down", "up", "up", "clear", "down", "restore"):
-        if vote in ("down", "restore"):
-            response = await client.put(
-                url + "/recommendation",
-                params={"hidden": vote == "down"},
-                headers=user_headers,
-            )
+        if hidden:
+            assert votes == [(1, category, item.guid)]
         else:
-            send = client.delete if vote == "clear" else client.post
-            response = await send(url + "/like", headers=user_headers)
-        assert response.status_code == 200, response.text
-        await verify(vote == "up", vote == "down")
+            assert not votes or votes == [(0, None, None)]
 
 
-async def test_removing_exclusion_clears_superseded_like_but_keeps_new_vote(
-    client, db_session, test_user, user_headers
-):
-    item = MediaItem(title="Movie", media_type=MediaType.MOVIES)
+async def test_old_likes_are_ignored_and_preserved(db_session, test_user):
+    from streamarr.modules.media.models.genre import Genre
+
+    item = MediaItem(
+        title="Movie", media_type=MediaType.MOVIES, genres=[Genre(name="Drama")]
+    )
     db_session.add(item)
     await db_session.commit()
     lists = ListService(db_session)
-    for source in (lists.LIKED_MEDIA_UPDATE_SOURCE, lists.EXCLUDED_MEDIA_UPDATE_SOURCE):
-        votes = await lists.get_or_create_system_list(
-            test_user.guid, update_source=source
+    legacy = await lists.get_or_create_system_list(
+        test_user.guid, update_source="user:liked_media"
+    )
+    await lists.replace_items(legacy.guid, [(item.guid, ListItemType.MOVIE, 0)])
+    service = RecommendationService(db_session)
+    for hidden in (False, True, False):
+        await service.set_excluded(test_user.guid, item, hidden)
+        profile = await service.build_user_profile(test_user.guid, "MOVIES")
+        assert profile.genre_weights == {}
+        assert not await service._recent_anchors(
+            test_user.guid, "MOVIES", include_favorites=True
         )
-        await lists.replace_items(votes.guid, [(item.guid, ListItemType.MOVIE, 0)])
-
-    url = f"/api/media/{item.guid}/recommendation"
-    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, True)
-    cleared = await client.put(url, params={"hidden": False}, headers=user_headers)
-    assert cleared.json() == {"is_liked": False, "hidden": False}
-    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, False)
-
-    await lists.set_liked(user_guid=test_user.guid, media_item=item, liked=True)
-    duplicate = await client.put(url, params={"hidden": False}, headers=user_headers)
-    assert duplicate.json() == {"is_liked": True, "hidden": False}
+    assert (
+        await db_session.scalar(
+            select(ListItem.item_guid).where(ListItem.list_guid == legacy.guid)
+        )
+        == item.guid
+    )
 
 
 @pytest.mark.parametrize("kind", [MediaType.PHOTOS, MediaType.HOME_VIDEOS])
@@ -292,7 +274,6 @@ async def test_personal_files_do_not_accept_votes(
     await db_session.commit()
     url = f"/api/media/{item.guid}"
     for headers, status in ((user_headers, 403), (admin_headers, 422)):
-        assert (await client.post(url + "/like", headers=headers)).status_code == status
         response = await client.put(
             url + "/recommendation?hidden=true", headers=headers
         )
@@ -312,12 +293,9 @@ async def test_feedback_is_private_and_does_not_change_favorites(
     service = RecommendationService(db_session)
     favorite, _ = await lists.change_favorite(test_user.guid, item.guid, "GAME", True)
     assert favorite
-    await lists.set_liked(user_guid=test_user2.guid, media_item=item, liked=True)
     await service.set_excluded(test_user.guid, item, True)
-    await lists.set_liked(user_guid=test_user.guid, media_item=item, liked=False)
-    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, True)
-    positive, excluded = await lists.get_media_feedback(test_user2.guid, item.guid)
-    assert positive and not excluded
+    assert await lists.is_recommendation_hidden(test_user.guid, item.guid)
+    assert not await lists.is_recommendation_hidden(test_user2.guid, item.guid)
     assert await db_session.scalar(
         select(ListItem.guid).where(
             ListItem.list_guid.in_(lists.favorites_id(test_user.guid)),

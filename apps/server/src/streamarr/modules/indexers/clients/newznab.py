@@ -64,27 +64,6 @@ class Newznab(NabIndexer):
             if terms.issubset(re.findall(r"\w+", (row.get("title") or "").casefold().replace("_", " ")))
         ]
 
-    async def search_game(
-        self,
-        q: str | None = None,
-        categories: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        """Search for game releases using Newznab general search.
-
-        Newznab has no native t=game function, so we use t=search with
-        PC game categories. Default: 4050 (PC Games), 1010-1110 (Console).
-        """
-        if not categories:
-            categories = "4050,1010,1035,1080,1100,1110,1040,1050,1090"
-
-        params = {
-            "q": q,
-            "cat": categories,
-        }
-        return await self._search("search", params)
-
-
 
 # Export plugin class for loader
 PLUGIN_CLASS = Newznab

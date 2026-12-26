@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.libraries.services.library import LibraryService
@@ -37,6 +38,8 @@ async def browse_trailers(
     search_term: str | None = None,
     skip: int = 0,
     limit: int = 20,
+    *,
+    catalog_filter: ColumnElement[bool] | None = None,
 ):
     """Return visible media items that have metadata-backed trailers."""
     allowed = allowed_media_types(current_user, permissions, media_type)
@@ -47,6 +50,7 @@ async def browse_trailers(
         allowed_media_types=allowed,
         max_age=max_age_for_user(current_user),
         top_level_only=True,
+        catalog_filter=catalog_filter,
         title_only=True,
         search_term=(search_term or "").strip() or None,
         limit=limit,

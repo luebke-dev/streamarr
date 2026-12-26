@@ -275,7 +275,7 @@ class ReleaseMatcher:
         release_title: str,
         game_title: str,
         game_year: int | None = None,
-        game_platforms: set[str] | None = None,
+        game_platforms: set[str] | frozenset[str] | None = None,
     ) -> MatchResult:
         """Match a release title against a game.
 
@@ -301,6 +301,20 @@ class ReleaseMatcher:
             "game_title": game_title,
             "game_year": game_year,
         }
+
+        # Standalone add-ons and soundtracks are not the requested game.
+        # Keep bundles ("Game + DLC") and titles containing these words.
+        words = re.sub(r"[._-]+", " ", release_title.casefold())
+        extra = re.search(r"\b(?:soundtrack|ost|trainer|patch|update|dlc|artbook|keygen)\b", words)
+        if (
+            extra
+            and not re.search(rf"\b{extra.group()}\b", game_title.casefold())
+            and not re.search(r"(?:\+|&|\b(?:with|incl|includes|including|plus)\b)\s*(?:all\s*)?$", words[:extra.start()])
+        ):
+            return MatchResult(
+                is_match=False, score=0.0, match_type="no_match",
+                details={**details, "note": "non-game or standalone add-on"},
+            )
 
         # 1) Platform gate — reject a release whose named platform isn't one of
         # the game's. Only rejects when the release actually names a platform.
@@ -654,7 +668,7 @@ class ReleaseMatcher:
         is_game: bool = False,
         is_book: bool = False,
         author: str | None = None,
-        game_platforms: set[str] | None = None,
+        game_platforms: set[str] | frozenset[str] | None = None,
         title_for_match: Callable[[str], str] | None = None,
     ) -> list[tuple[dict[str, Any], MatchResult]]:
         """

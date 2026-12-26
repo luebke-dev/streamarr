@@ -236,9 +236,28 @@ class TestGameMethods:
     async def test_get_trending_games(self, igdb, mock_client):
         igdb.access_token = "token"
         igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_trending_games()
-        assert len(result) == 1
+        raw = [
+            {"game_id": i, "value": 50 - i} for i in [3, 5, 6, 5, 1, 2, 4]
+        ] + [{"game_id": "invalid", "value": 10}]
+        mock_client.post.side_effect = [
+            _mock_response(raw),
+            _mock_response([
+                {"id": 1, "name": "First", "game_type": 0, "screenshots": [{"image_id": "one"}]},
+                {"id": 2, "name": "DLC", "game_type": 1, "cover": {"image_id": "two"}},
+                {"id": 3, "name": "Third", "game_type": 8, "artworks": [{"image_id": "three"}]},
+                {"id": 4, "name": "Cover", "game_type": 0, "cover": {"image_id": "four"}},
+                {"id": 5, "name": "No artwork", "game_type": 0},
+                {"id": 6, "name": "Adult", "game_type": 0, "themes": [42], "cover": {"image_id": "six"}},
+            ]),
+        ]
+        result = await igdb.get_trending_games(limit=2)
+        assert [r["id"] for r in result] == [3, 1]
+        assert igdb.normalize_game(result[0]).backdrop_path.endswith("/three.jpg")
+        first, second = mock_client.post.call_args_list
+        assert first.args[0].endswith("/popularity_primitives")
+        assert "popularity_type = 1" in first.kwargs["content"]
+        assert second.args[0].endswith("/games")
+        assert "(3,5,6,1,2,4)" in second.kwargs["content"]
 
     @pytest.mark.asyncio
     async def test_get_trending_games_not_list(self, igdb, mock_client):

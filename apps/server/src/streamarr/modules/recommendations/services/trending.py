@@ -2,6 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -92,7 +93,11 @@ class TrendingService:
         await self.db.commit()
 
         result = await self.db.execute(
-            select(List).where(List.update_source == update_source)
+            select(List).where(
+                List.update_source == update_source,
+                List.owner_guid.is_(None),
+                List.list_type == ListType.SYSTEM,
+            )
         )
         return result.scalar_one()
 
@@ -132,22 +137,6 @@ class TrendingService:
     async def get_new_trending_show_ids(self) -> list[int]:
         tmdb = await self._get_tmdb()
         return await self._missing_tmdb_ids(await tmdb.get_trending_shows(), MediaType.SHOWS)
-
-    async def get_new_trending_game_ids(self) -> list[int]:
-        """Return IGDB IDs of trending games that are not yet in the database."""
-        igdb = await self._get_igdb()
-        trending = await igdb.get_trending_games()
-        new_ids: list[int] = []
-
-        for game in trending:
-            igdb_id = game.get("id")
-            if await self._existing_external_id("igdb", str(igdb_id), MediaType.GAMES):
-                logger.info("Trending game IGDB ID %s already in database", igdb_id)
-            else:
-                new_ids.append(igdb_id)
-                logger.info("Queuing import for trending game IGDB ID %s", igdb_id)
-
-        return new_ids
 
     # ------------------------------------------------------------------
     # Public API – list management
@@ -289,63 +278,77 @@ class TrendingService:
             logger.error("Failed to update trending shows list: %s", e)
             raise
 
-    async def update_trending_games_list(self) -> None:
-        """Update (or create) the trending games list using actual IGDB trending data."""
+    async def update_trending_games_list(self, provider: IGDB | None = None) -> dict:
+        """Both scheduled and manual imports use a single ranked IGDB snapshot."""
+        from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+        from streamarr.modules.collections.services.list import ListService
+        from streamarr.modules.metadata.services.metadata_refresh import MetadataService
+
+        igdb = provider or await self._get_igdb()
         try:
-            trending_list = await self._get_or_create_system_list(
-                update_source="trending_games",
-                name="Trending Games",
-                description="Currently trending games from IGDB",
+            ranked = await igdb.get_trending_games()
+        finally:
+            if provider is None:
+                await igdb.close()
+                self._igdb = None
+
+        trending = await self._get_or_create_system_list(
+            update_source="trending_games",
+            name="Trending Games",
+            description="Currently trending games from IGDB",
+        )
+        # An empty/error response must never wipe the last successful chart.
+        if not ranked:
+            return {"status": "success", "message": "No trending items found", "imported_count": 0}
+
+        metadata = MetadataService(self.db)
+        existing = dict((await self.db.execute(
+            select(MediaExternalId.external_id, MediaItem)
+            .join(MediaItem, MediaExternalId.media_item_guid == MediaItem.guid)
+            .where(
+                MediaExternalId.provider == "igdb",
+                MediaItem.media_type == MediaType.GAMES,
+                MediaExternalId.external_id.in_([str(r["id"]) for r in ranked]),
             )
-
-            # Get actual trending games from IGDB
-            igdb = await self._get_igdb()
-            trending = await igdb.get_trending_games()
-            trending_igdb_ids = [str(g["id"]) for g in trending]
-
-            # Find matching games in DB
-            games = []
-            for igdb_id in trending_igdb_ids:
-                result = await self.db.execute(
-                    select(MediaItem)
-                    .join(MediaExternalId)
-                    .where(MediaExternalId.provider == "igdb")
-                    .where(MediaExternalId.external_id == igdb_id)
-                    .where(MediaItem.media_type == MediaType.GAMES)
-                    .limit(1)
+        )).tuples().all())
+        items: list[tuple[UUID, str, int]] = []
+        created = 0
+        missing = []
+        for game in ranked:
+            external_id = str(game["id"])
+            details = IGDB.normalize_game(game)
+            item = existing.get(external_id)
+            if item is None:
+                result = await metadata.import_media(
+                    igdb, external_id, "igdb", MediaType.GAMES, prefetched=details,
                 )
-                game = result.scalar_one_or_none()
-                if game:
-                    games.append(game)
+                if not result:
+                    continue
+                item = result.item
+                created += int(result.created)
+            elif not item.backdrop_path or not item.poster_path or not item.description:
+                missing.append((item, details))
+            items.append((item.guid, ListItemType.GAME.value, len(items)))
+        if missing:
+            await metadata.fill_game_metadata(missing)
+        if not items:
+            return {"status": "success", "message": "No trending items found", "imported_count": 0}
 
-            # Clear existing list items
-            existing = await self.db.execute(
-                select(ListItem).where(ListItem.list_guid == trending_list.guid)
-            )
-            for item in existing.scalars().all():
-                await self.db.delete(item)
-
-            for i, game in enumerate(games[:20]):
-                self.db.add(
-                    ListItem(
-                        list_guid=trending_list.guid,
-                        item_type=ListItemType.GAME,
-                        item_guid=game.guid,
-                        order_index=i,
-                    )
-                )
-
-            trending_list.item_count = len(games[:20])
-            trending_list.last_auto_update = datetime.now(UTC)
-            await self.db.commit()
-            logger.info(
-                "Updated trending games list: %s items (from %s IGDB trending)",
-                len(games[:20]), len(trending_igdb_ids),
-            )
-
-        except Exception as e:
-            logger.error("Failed to update trending games list: %s", e)
-            raise
+        # Serialize just the list replacement, not the external API calls.
+        await self.db.scalar(select(List.guid).where(List.guid == trending.guid).with_for_update())
+        old = set(await self.db.scalars(select(ListItem.item_guid).where(ListItem.list_guid == trending.guid)))
+        current = {row[0] for row in items}
+        await ListService(self.db).replace_items(trending.guid, items)
+        await clear_rendered_layout_cache("trending_games")
+        return {
+            "status": "success",
+            "message": f"Successfully imported {created} trending items",
+            "imported_count": created,
+            "total_found": len(items),
+            "list_guid": str(trending.guid),
+            "items_added": len(current - old),
+            "items_removed": len(old - current),
+        }
 
     async def get_or_create_trending_movies_list(self) -> List:
         """Get or create the SYSTEM trending movies list (used by list-based APIs)."""

@@ -196,7 +196,8 @@ async def _fail_download(
     media_item_guid = await service.retry_after_failure(download, retriable)
     user_guid = str(download.user_guid) if download.user_guid else None
 
-    if media_item_guid:
+    params = await service.retry_parameters(download) if media_item_guid else None
+    if media_item_guid and params is not None:
         from streamarr.modules.acquisition.tasks import auto_download_media_item
 
         logger.info(
@@ -204,14 +205,14 @@ async def _fail_download(
             downloader_name, media_item_guid,
         )
         await auto_download_media_item.kiq(
-            str(media_item_guid), None, user_guid, priority=download.priority
+            str(media_item_guid), None, user_guid, priority=download.priority, platform=params.get("platform")
         )
         await note_retry(download.guid, "search")
         record_download_retry_event("next_release_queued")
 
     return {
         "processed": True,
-        "action": "failed_blacklisted_retry_queued" if media_item_guid else "failed_no_retry",
+        "action": "failed_blacklisted_retry_queued" if params is not None else "failed_no_retry",
         "error": error_msg,
         "media_item_guid": str(media_item_guid) if media_item_guid else None,
     }

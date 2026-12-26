@@ -67,7 +67,7 @@ class SearchRequest(BaseSchema):
     )
     media_type: str | None = Field(default=None, description="Media type filter (MOVIES, SHOWS, GAMES, MUSIC, BOOKS)")
     library_guid: uuid.UUID | None = Field(default=None, description="Deprecated: use media_type instead")
-    availability: str | None = Field(default=None, description="Availability filter: 'local' (has files), 'releases' (has releases), 'none' (nothing)")
+    availability: str | None = Field(default=None, description="Availability filter: 'ready' (local or downloadable), 'local', 'releases', 'none'")
     has_poster: bool | None = Field(default=None, description="Filter by poster availability")
     has_backdrop: bool | None = Field(default=None, description="Filter by backdrop availability")
     has_description: bool | None = Field(default=None, description="Filter by description availability")
@@ -208,6 +208,7 @@ class SearchHit(BaseSchema):
     )
     tmdb_id: int | None = Field(default=None, description="TMDB id")
     igdb_id: int | None = Field(default=None, description="IGDB id")
+    igdb_group: str | None = Field(default=None, description="Shared IGDB edition family")
     musicbrainz_id: uuid.UUID | None = None
     album_mbid: uuid.UUID | None = None
     release_mbid: uuid.UUID | None = None
@@ -264,6 +265,7 @@ class SearchHit(BaseSchema):
     source: str | None = Field(
         default=None, description="Data source (provider/local)"
     )
+    availability_status: str | None = None
     in_library: bool = Field(
         default=False, description="Whether the item is already in the local library"
     )

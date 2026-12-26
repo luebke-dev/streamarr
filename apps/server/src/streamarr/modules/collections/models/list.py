@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from streamarr.core.database import Base
 from streamarr.shared.enums import CaseInsensitiveStrEnum
 
+RELEASE_RADAR = "music:release-radar"
+
 
 class ListType(CaseInsensitiveStrEnum):
     SYSTEM = "SYSTEM"
@@ -117,6 +119,10 @@ class List(Base):
             public,
             (cls.visibility == ListVisibility.PRIVATE) & (cls.owner_guid == viewer),
         )
+
+    @property
+    def is_release_radar(self) -> bool:
+        return self.list_type == ListType.SYSTEM and self.update_source == RELEASE_RADAR
 
     @property
     def is_rotating_recommendation(self) -> bool:

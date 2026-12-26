@@ -26,7 +26,7 @@ async def search_media_item_releases(
     """Search for releases for a specific media item and store them (without downloading).
 
     This is used to automatically find releases when a user views a media item,
-    particularly for episodes and movies that don't have files yet.
+    including games without a local file or configured launcher.
 
     Uses Sonarr/Radarr-style matching to filter releases that actually match
     the media item's title.

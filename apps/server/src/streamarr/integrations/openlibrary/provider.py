@@ -13,13 +13,14 @@ from typing import Any
 
 import httpx
 
+from streamarr.infrastructure.http.http import CircuitOpenError, call_with_resilience
 from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://openlibrary.org"
 COVERS_URL = "https://covers.openlibrary.org"
-USER_AGENT = "streamarr.media/1.0 (https://streamarr.media)"
+USER_AGENT = "Streamarr/1.0 (https://github.com/luebke-dev/streamarr)"
 
 # Self-throttling. Open Library publishes a soft limit of ~3 req/s; stay
 # comfortably under it so concurrent bulk-imports across worker replicas
@@ -30,6 +31,7 @@ _RETRY_MAX_ATTEMPTS = 3
 _RETRY_DEFAULT_BACKOFF_SECONDS = 5.0
 _throttle_lock = asyncio.Lock()
 _last_request_at = 0.0
+_search_retry_at = 0.0
 
 
 async def _throttle() -> None:
@@ -67,7 +69,7 @@ class OpenLibrary(MetadataBase):
         )
 
     async def _get_json(
-        self, url: str, *, params: dict[str, Any] | None = None
+        self, url: str, *, params: dict[str, Any] | None = None, interactive: bool = False
     ) -> dict[str, Any] | None:
         """Throttled, 429-aware GET → JSON helper.
 
@@ -77,16 +79,26 @@ class OpenLibrary(MetadataBase):
         logged at WARNING; per-attempt 429s stay at DEBUG to keep worker
         logs readable during bulk imports.
         """
+        global _search_retry_at
+        attempts = 1 if interactive else _RETRY_MAX_ATTEMPTS
         last_exc: Exception | None = None
-        for attempt in range(_RETRY_MAX_ATTEMPTS):
+        for attempt in range(attempts):
             await _throttle()
             try:
-                resp = await self.client.get(url, params=params)
-                if resp.status_code == 429 and attempt + 1 < _RETRY_MAX_ATTEMPTS:
+                if interactive:
+                    if time.monotonic() < _search_retry_at:
+                        return None
+                    resp = await self.client.get(url, params=params, timeout=httpx.Timeout(4, connect=1.5))
+                    if resp.status_code == 429:
+                        _search_retry_at = time.monotonic() + _parse_retry_after(resp.headers.get("Retry-After"))
+                        return None
+                else:
+                    resp = await self.client.get(url, params=params)
+                if resp.status_code == 429 and attempt + 1 < attempts:
                     backoff = _parse_retry_after(resp.headers.get("Retry-After"))
                     logger.debug(
                         "Open Library 429 on %s (attempt %d/%d) — sleeping %.1fs",
-                        url, attempt + 1, _RETRY_MAX_ATTEMPTS, backoff,
+                        url, attempt + 1, attempts, backoff,
                     )
                     await asyncio.sleep(backoff)
                     continue
@@ -98,16 +110,16 @@ class OpenLibrary(MetadataBase):
                 last_exc = e
                 if e.response is not None and e.response.status_code < 500 and e.response.status_code != 429:
                     return None
-            except Exception as e:
+            except (httpx.RequestError, ValueError) as e:
                 last_exc = e
                 # Transient — fall through to retry loop with a small wait.
-                if attempt + 1 < _RETRY_MAX_ATTEMPTS:
+                if attempt + 1 < attempts:
                     await asyncio.sleep(0.5 * (attempt + 1))
 
         if last_exc is not None:
             logger.warning(
                 "Open Library request to %s failed after %d attempts: %s",
-                url, _RETRY_MAX_ATTEMPTS, type(last_exc).__name__,
+                url, attempts, type(last_exc).__name__,
             )
         return None
 
@@ -130,16 +142,30 @@ class OpenLibrary(MetadataBase):
             "edition_count", "ebook_access",
         ])
 
-        data = await self._get_json("/search.json", params=params)
-        if not isinstance(data, dict) or not isinstance(data.get("docs"), list):
-            # The interactive catalog offers a retry for an unavailable source.
-            # An actual empty docs list is a successful search with no matches.
-            if kwargs.get("raise_on_error"):
-                raise httpx.RequestError("Open Library search unavailable")
-            return []
+        interactive = bool(kwargs.get("raise_on_error"))
+
+        async def fetch_books() -> list[dict]:
+            data = await self._get_json("/search.json", params=params, interactive=interactive)
+            if not isinstance(data, dict) or not isinstance(data.get("docs"), list):
+                # Empty results are a success. Report only unavailable sources.
+                if interactive:
+                    raise httpx.RequestError("Open Library search unavailable")
+                return []
+            return data["docs"]
+
+        if interactive:
+            try:
+                docs = await call_with_resilience(
+                    fetch_books, breaker_key="openlibrary:search", max_retries=0,
+                    retry_exceptions=(httpx.RequestError,), breaker_fail_max=2, breaker_cooldown=15,
+                )
+            except CircuitOpenError:
+                raise httpx.RequestError("Open Library search temporarily unavailable") from None
+        else:
+            docs = await fetch_books()
 
         results = []
-        for doc in data["docs"]:
+        for doc in docs:
             work_id = doc.get("key", "").replace("/works/", "")
             cover_id = doc.get("cover_i")
             isbn_list = doc.get("isbn", [])

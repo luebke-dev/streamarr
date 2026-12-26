@@ -37,20 +37,25 @@ async def dispatch_post_scan(
             await enqueuers.probe(file_guid)
             counts["probes"] += 1
 
-    # Resolving ids runs once for the whole scan, not per item, and has to
-    # come before the refreshes below: a freshly scanned item carries no
-    # TMDB id yet, and ``refresh_media_item_metadata`` gives up on one that
-    # has none. The identify pass queues its own refresh for whatever it
-    # manages to resolve.
-    if result.added and options.get("metadata_providers") and enqueuers.identify:
-        await enqueuers.identify()
-        counts["identify"] = 1
+    changed = list(dict.fromkeys(getattr(result, "media_item_guids", [])))
+    games = library.type == "GAMES"
+    providers = options.get("metadata_providers", ["igdb"] if games else []) or []
+    if result.added and providers and enqueuers.identify:
+        if games:
+            # One batch resolves competing regional names together, and fills
+            # metadata in the same pass. No individual lookups or TMDB scan.
+            if changed and "igdb" in providers:
+                await enqueuers.identify(game_ids=changed)
+                counts["identify"] = 1
+        else:
+            await enqueuers.identify()
+            counts["identify"] = 1
 
-    for item_guid in dict.fromkeys(getattr(result, "media_item_guids", [])):
+    for item_guid in changed:
         if enqueuers.search_index:
             await enqueuers.search_index(item_guid)
             counts["search"] += 1
-        if options.get("metadata_providers") and enqueuers.metadata:
+        if not games and providers and enqueuers.metadata:
             await enqueuers.metadata(item_guid)
             counts["metadata"] += 1
         if options.get("subtitle_download_enabled") and enqueuers.subtitles:

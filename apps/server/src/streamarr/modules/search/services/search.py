@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -39,6 +39,11 @@ from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.integrations.igdb.provider import IGDB
 from streamarr.integrations.musicbrainz.provider import MusicBrainz
 from streamarr.integrations.tmdb.provider import TMDB
+from streamarr.modules.gaming.services.game_editions import (
+    GameEditions,
+    edition_root,
+    game_editions,
+)
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_SEARCH_LOAD_OPTIONS
 from streamarr.modules.libraries.services.library_filters import media_text_match
@@ -413,29 +418,66 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
     async def _available_hits(self, query: str, kinds: tuple[MediaType, ...]) -> list[dict]:
         """Include playable titles without external IDs in the provider result set."""
         music = any(kind in MUSIC_KINDS for kind in kinds)
+        groups = GameEditions() if music else await game_editions(self.db, None)
+        match = media_text_match(query.strip(), title_only=not music, include_music_children=music)
+        if found := groups.matching(query.strip()):
+            match = or_(match, MediaItem.guid.in_(found))
         rows = await self.db.scalars(
             select(MediaItem)
             .where(
                 MediaItem.media_type.in_(kinds),
                 MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
-                media_text_match(query.strip(), title_only=not music, include_music_children=music),
+                match,
             )
             .options(*MEDIA_ITEM_SEARCH_LOAD_OPTIONS)
             .order_by(MediaItem.title.asc(), MediaItem.guid)
         )
-        return [LocalSearchService._to_search_hit(item) for item in rows]
+        hits = []
+        hidden = groups.folded()
+        for item in rows:
+            if item.guid not in hidden:
+                hit = LocalSearchService._to_search_hit(item)
+                groups.label(item.guid, hit)
+                hits.append(hit)
+        return hits
 
     @staticmethod
     def _merge_games(installed: list[dict], hits: list[dict]) -> list[dict]:
-        ids = {str(h["igdb_id"]) for h in installed if h.get("igdb_id")}
+        """One card per explicit IGDB family, retaining all IDs for metadata import."""
         names = {h["title"].strip().casefold() for h in installed if not h.get("igdb_id")}
-        return installed + [
-            h for h in hits
-            if h.get("type") != SearchType.GAMES or (
-                str(h.get("igdb_id")) not in ids
-                and (h.get("title") or "").strip().casefold() not in names
-            )
-        ]
+        packages = {n for hit in hits for n in hit.get("bundled_by", ())}
+        result: list[dict] = []
+        families: dict[str, dict] = {}
+        candidates = [*installed, *hits]
+        parents = {
+            str(hit["igdb_id"]): str(hit["igdb_group"])
+            for hit in candidates
+            if hit.get("igdb_id") and hit.get("igdb_group")
+            and str(hit["igdb_id"]) != str(hit["igdb_group"])
+        }
+        for hit in candidates:
+            if hit.get("type") != SearchType.GAMES:
+                result.append(hit)
+                continue
+            if hit.get("is_bundle") and hit.get("igdb_id") in packages:
+                continue
+            if not hit.get("in_library") and (hit.get("title") or "").strip().casefold() in names:
+                continue
+            identity = str(hit.get("igdb_id") or hit.get("igdb_group") or "")
+            group = edition_root(identity, parents)
+            if not group:
+                result.append(hit)
+                continue
+            if group not in families:
+                families[group] = {**hit, "igdb_group": group, "edition_ids": []}
+                result.append(families[group])
+            entry = families[group]
+            if identity == group and hit.get("title"):
+                entry["title"] = hit["title"]
+            for number in [group, identity, *hit.get("edition_ids", ())]:
+                if str(number).isdecimal() and int(number) not in entry["edition_ids"]:
+                    entry["edition_ids"].append(int(number))
+        return result
 
     async def _search_provider(
         self,
@@ -509,7 +551,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
     def _combine_hits(
         self, hits: list[dict], installed: list[dict], music: list[dict], allowed_libraries: list[str] | None
     ) -> list[dict]:
-        if installed:
+        if installed or any(hit.get("type") == SearchType.GAMES for hit in hits):
             hits = self._merge_games(installed, hits)
         if music:
             known = {
@@ -855,13 +897,17 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             candidates = {}
             for hit in hits:
                 resolved = self._resolve_hit_provider(hit, fallback_type=search_type)
-                if not resolved or hit.get("in_library"):
+                if not resolved:
                     continue
                 external_id, provider, library, kind = resolved
                 # Music is imported only when the user explicitly opens it.
                 if library == "MUSIC" or library not in active:
                     continue
-                candidates[(provider, str(external_id), kind)] = (SearchType(library.lower()), external_id)
+                ids = hit.get("edition_ids", ()) if kind == MediaType.GAMES else ()
+                if not hit.get("in_library"):
+                    candidates[(provider, str(external_id), kind)] = (SearchType(library.lower()), external_id)
+                for edition in ids:
+                    candidates[(provider, str(edition), kind)] = (SearchType.GAMES, edition)
 
             if not candidates:
                 return

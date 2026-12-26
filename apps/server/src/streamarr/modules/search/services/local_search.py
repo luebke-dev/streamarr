@@ -8,12 +8,19 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.integrations.musicbrainz.provider import valid_mbid
+from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
+from streamarr.modules.libraries.services.catalog_availability import (
+    BrowseSources,
+    browse_sources,
+    media_ids,
+)
 from streamarr.modules.libraries.services.library import (
     MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
     LibraryService,
 )
+from streamarr.modules.libraries.services.library_filters import MediaFilters
 from streamarr.modules.libraries.types.categories import category_for
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.music.services.catalog import KINDS, PROVIDERS
@@ -38,9 +45,29 @@ def music_subtype(media_type: str | None) -> str | None:
 class LocalSearchService:
     """Search local media rows without provider or import side effects."""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, sources: BrowseSources | None = None):
         self.db = db
+        self.sources = sources
         self._library_service = LibraryService(db)
+
+    async def _group_games(
+        self, filters: MediaFilters, sources: BrowseSources | None, with_facets: bool
+    ) -> GameEditions:
+        kinds = filters.get("media_type")
+        allowed = filters.get("allowed_media_types")
+        if allowed is not None and MediaType.GAMES not in allowed:
+            return GameEditions()
+        if not with_facets and kinds and MediaType.GAMES not in (kinds if isinstance(kinds, tuple) else (kinds,)):
+            return GameEditions()
+        editions = sources.editions if sources else await game_editions(self.db, filters.get("max_age"))
+        # Rendered layouts already have the page-wide exclusion predicate.
+        if self.sources is None and (hidden := editions.folded()):
+            rest = ~media_ids(self.db, hidden)
+            existing = filters.get("catalog_filter")
+            filters["catalog_filter"] = rest if existing is None else existing & rest
+        if matches := editions.matching(filters.get("search_term")):
+            filters["game_matches"] = matches
+        return editions
 
     async def browse_local(
         self,
@@ -57,7 +84,7 @@ class LocalSearchService:
         allowed_media_types = self._allowed_media_types(allowed_libraries)
         order_by, order_desc = self._order_by(request)
 
-        filter_kwargs = self._filter_kwargs(
+        filter_kwargs = self.catalog_filters(
             request=request,
             media_type_enum=media_type_enum,
             user_guid=user_guid,
@@ -65,7 +92,20 @@ class LocalSearchService:
             allowed_media_types=allowed_media_types,
         )
 
-        page = {
+        sources = self.sources
+        if sources is None and request.availability in {"ready", "local", "releases", "none"}:
+            sources = await browse_sources(
+                self.db, max_age, None if request.with_facets else media_type_enum
+            )
+        if sources is not None:
+            mode = filter_kwargs.pop("availability")
+            # A saved page rule may narrow the available catalog, never invert it.
+            if self.sources is not None and mode == "none":
+                mode = "ready"
+            filter_kwargs["catalog_filter"] = sources.condition(mode)
+
+        editions = await self._group_games(filter_kwargs, sources, request.with_facets)
+        page: dict[str, Any] = {
             **filter_kwargs,
             "load_options": MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
             "limit": request.per_page,
@@ -81,7 +121,9 @@ class LocalSearchService:
         if request.with_facets and counts is None:
             # Keep every type count when a tab is selected, while limiting
             # the reported page total to the requested media type(s).
-            counts = await self._library_service.count_by_media_type(**{**filter_kwargs, "media_type": None})
+            facets = filter_kwargs.copy()
+            facets["media_type"] = None
+            counts = await self._library_service.count_by_media_type(**facets)
         if counts is not None:
             selected = filter_kwargs.get("media_type")
             if isinstance(selected, tuple):
@@ -107,6 +149,16 @@ class LocalSearchService:
             "source": "local",
             "provider": "database",
         }
+        # Rendered layouts label all sections together in one batch.
+        if sources is not None and self.sources is None:
+            if request.availability == "none":
+                for hit in response["hits"]:
+                    hit["availability_status"] = AvailabilityStatus.UNKNOWN.value
+            else:
+                await sources.label_cards(self.db, response["hits"])
+        if sources is None and editions.by_guid:
+            for item, hit in zip(items, response["hits"], strict=True):
+                editions.label(item.guid, hit)
         if request.with_facets and counts is not None:
             response["facets"] = {"types": self._type_facets(counts)}
         return response
@@ -195,14 +247,14 @@ class LocalSearchService:
         return order_by_map.get(request.sort_by.value, "title"), request.sort_order.value == "desc"
 
     @staticmethod
-    def _filter_kwargs(
+    def catalog_filters(
         *,
         request: SearchRequest,
         media_type_enum: MediaType | None,
         user_guid: uuid.UUID | None,
         max_age: int | None,
         allowed_media_types: list[MediaType] | None,
-    ) -> dict[str, Any]:
+    ) -> MediaFilters:
         explicit_music = music_subtype(request.media_type) is not None
         # A collection may explicitly contain an episode, album or track.
         # Expand the selected tab without including unlisted siblings.
@@ -268,6 +320,7 @@ class LocalSearchService:
             "id": str(item.guid),
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
+            "igdb_group": str(load_extra_data(item).get("igdb_edition_of") or igdb_id) if igdb_id else None,
             "musicbrainz_id": valid_mbid(mbid) if mbid else None,
             "type": hit_type,
             "music_type": MUSIC_KINDS.get(item.media_type),
@@ -290,5 +343,6 @@ class LocalSearchService:
             "updated_at": item.updated_at.isoformat() if item.updated_at else None,
             "source": "local",
             "in_library": True,
+            "availability_status": getattr(item, "availability_status", None),
             "library_id": None,
         }

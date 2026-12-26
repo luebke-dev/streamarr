@@ -239,37 +239,28 @@ class ProviderSearchMixin:
             request, igdb.search_games, self._transform_igdb_game, 20
         )
 
-    @staticmethod
-    def _igdb_cover_url(cover: dict | None) -> str | None:
-        """Build a poster URL from an IGDB cover dict."""
-        if isinstance(cover, dict) and cover.get("image_id"):
-            return f"https://images.igdb.com/igdb/image/upload/t_cover_big/{cover['image_id']}.jpg"
-        return None
-
-    @staticmethod
-    def _igdb_release_date(timestamp: int | None) -> str | None:
-        """Convert a UNIX timestamp to a YYYY-MM-DD string."""
-        if not timestamp:
-            return None
-        from datetime import UTC
-        from datetime import datetime as dt
-        try:
-            return dt.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d")
-        except (OSError, ValueError):
-            return None
-
     def _transform_igdb_game(self, game: dict, index: int) -> dict[str, Any]:
-        """Transform IGDB game result to unified search hit format."""
+        """Use the same metadata as the game detail page."""
+        details = IGDB.normalize_game(game)
         genres = [g.get("name") for g in game.get("genres", []) if g.get("name")]
 
+        children = [v for v in game.get("expanded_games") or () if isinstance(v, dict)]
+        group = details.extra.get("igdb_edition_of") or game.get("id")
         return self._build_search_hit(overrides={
             "igdb_id": game.get("id"),
+            "igdb_group": str(group) if group else None,
+            "edition_ids": [v["id"] for v in children if isinstance(v.get("id"), int)],
+            "bundled_by": [
+                number for entry in [game, *children] for number in entry.get("bundles") or ()
+                if isinstance(number, int)
+            ],
+            "is_bundle": game.get("game_type") == 3,
             "type": SearchType.GAMES,
             "score": self._relevance_score(game.get("rating", 0), index, divisor=10),
             "title": game.get("name", ""),
-            "description": game.get("summary"),
-            "poster_path": self._igdb_cover_url(game.get("cover")),
-            "release_date": self._igdb_release_date(game.get("first_release_date")),
+            "description": details.description,
+            "poster_path": details.poster_path,
+            "release_date": details.release_date,
             "genres": genres,
             "vote_average": game.get("rating"),
             "vote_count": game.get("rating_count"),

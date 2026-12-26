@@ -59,7 +59,7 @@ class SavedQueue(BaseModel):
     radio_seed: UUID | None = None
 
 
-async def _library(db, user, permissions):
+async def _library(db, user, permissions, *, local_only=True):
     require_library_access_for_media_type(user, permissions, MediaType.SONGS)
     if MediaType.SONGS.value in await LibraryService(db).get_disabled_media_types():
         raise HTTPException(404, "Music library disabled")
@@ -78,9 +78,10 @@ async def _library(db, user, permissions):
             MediaItem.media_type == MediaType.SONGS,
             Album.media_type == MediaType.ALBUMS,
             Artist.media_type == MediaType.ARTISTS,
-            MediaItem.files.any(),
         )
     )
+    if local_only:
+        query = query.where(MediaItem.files.any())
     for model in (MediaItem, Album, Artist):
         query = visible_items(query, user, permissions, model=model)
     return query
@@ -167,8 +168,8 @@ async def saved_queue(db, user, permissions, song_id: UUID) -> SavedQueue | None
     )
 
 
-def _plays(user_id):
-    return (
+def _plays(user_id, *, since=None, until=None):
+    query = (
         select(
             ViewingHistory.media_item_guid.label("song"),
             func.count().label("plays"),
@@ -178,8 +179,12 @@ def _plays(user_id):
             ViewingHistory.user_guid == user_id, ViewingHistory.is_completed.is_(True)
         )
         .group_by(ViewingHistory.media_item_guid)
-        .subquery()
     )
+    if since is not None:
+        query = query.where(ViewingHistory.last_watched_at >= since)
+    if until is not None:
+        query = query.where(ViewingHistory.last_watched_at < until)
+    return query.subquery()
 
 
 async def _radio(db, library, seed):

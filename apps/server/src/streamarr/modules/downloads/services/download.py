@@ -623,10 +623,12 @@ class DownloadService:
         them (\"No valid media files found\"). RetroArch also loads zipped ROMs,
         so archives count too.
         """
-        from streamarr.modules.gaming.services.game_platforms import ROM_EXTENSIONS
+        from streamarr.modules.gaming.services.game_platforms import (
+            PC_PACKAGE_EXTENSIONS,
+            ROM_EXTENSIONS,
+        )
 
-        game_exts = ROM_EXTENSIONS | {".iso", ".exe", ".msi", ".rar", ".7z", ".zip"}
-        return file_path.suffix.lower() in game_exts
+        return file_path.suffix.lower() in ROM_EXTENSIONS | PC_PACKAGE_EXTENSIONS
 
     @staticmethod
     def _title_tokens(text: str) -> set[str]:
@@ -950,6 +952,15 @@ class DownloadService:
         except Exception:
             return None
 
+    async def retry_parameters(self, download: Download | None) -> dict[str, str] | None:
+        """Only retry a game on its original platform, never switch versions."""
+        if download is None or download.type != MediaType.GAMES:
+            return {}
+        from streamarr.modules.gaming.services.game_releases import download_platform
+
+        platform = await download_platform(self.db, download)
+        return {"platform": platform} if platform else None
+
     async def retry_after_failure(
         self, download: Download, retriable: bool | None = None
     ) -> uuid.UUID | None:
@@ -996,8 +1007,12 @@ class DownloadService:
             "Release blacklisted for media item %s, preparing retry info",
             media_item_guid,
         )
+        params = await self.retry_parameters(download)
+        if params is None:
+            return None
         record_download_retry_event("next_release_retry_prepared")
         return {
+            **params,
             "media_item_guid": media_item_guid,
             "user_guid": user_guid,
             "priority": download.priority if download else NORMAL,

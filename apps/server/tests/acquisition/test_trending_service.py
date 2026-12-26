@@ -80,19 +80,37 @@ class TestDiscovery:
         assert ids == [300]
 
     @pytest.mark.asyncio
-    async def test_get_new_trending_game_ids(self, service: TrendingService):
-        mock_igdb = AsyncMock()
-        mock_igdb.get_trending_games = AsyncMock(
-            return_value=[
-                {"id": 500},
-                {"id": 600},
-            ]
-        )
-        service._igdb = mock_igdb
+    async def test_igdb_snapshot_uses_one_import_path_and_survives_an_outage(
+        self, service: TrendingService, db_session
+    ):
+        igdb = AsyncMock()
+        rows = [
+            {"id": n, "name": f"Adventure {n}", "cover": {"image_id": f"abc{n}"},
+             "screenshots": [{"image_id": "test"}], "storyline": "An adventure",
+             "platforms": [{"name": "Super Nintendo"}], "genres": [{"name": "Adventure"}],
+             "first_release_date": 946684800}
+            for n in (600, 500)
+        ]
+        igdb.get_trending_games.side_effect = [rows, rows[::-1], []]
+        result = await service.update_trending_games_list(igdb)
+        assert result["imported_count"] == 2
 
-        ids = await service.get_new_trending_game_ids()
-        assert 500 in ids
-        assert 600 in ids
+        async def titles():
+            games = (await db_session.scalars(
+                select(MediaItem).join(ListItem, ListItem.item_guid == MediaItem.guid)
+                .where(MediaItem.media_type == MediaType.GAMES).order_by(ListItem.order_index)
+            )).all()
+            assert all(game.description == "An adventure" and game.backdrop_path.endswith("test.jpg") for game in games)
+            assert all(game.availability_status == "unknown" and game.release_date.year == 2000 for game in games)
+            return [game.title for game in games]
+
+        assert await titles() == ["Adventure 600", "Adventure 500"]
+        second = await service.update_trending_games_list(igdb)
+        assert second["imported_count"] == second["items_added"] == second["items_removed"] == 0
+        assert await titles() == ["Adventure 500", "Adventure 600"]
+        await service.update_trending_games_list(igdb)
+        assert await titles() == ["Adventure 500", "Adventure 600"]
+        igdb.get_normalized_details.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

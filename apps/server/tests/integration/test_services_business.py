@@ -381,7 +381,7 @@ class TestTrendingExistingMovies:
         assert 400 in ids
 
     @pytest.mark.asyncio
-    async def test_get_new_trending_game_ids_filters_existing(
+    async def test_trending_games_import_only_missing_igdb_ids(
         self, db_session: AsyncSession
     ):
         from streamarr.modules.recommendations.services.trending import TrendingService
@@ -397,14 +397,17 @@ class TestTrendingExistingMovies:
 
         svc = TrendingService(db_session)
         mock_igdb = AsyncMock()
-        mock_igdb.get_trending_games = AsyncMock(
-            return_value=[{"id": 500}, {"id": 600}]
-        )
-        svc._igdb = mock_igdb
-
-        ids = await svc.get_new_trending_game_ids()
-        assert 500 not in ids
-        assert 600 in ids
+        mock_igdb.get_trending_games.return_value = [
+            {"id": 500, "name": "Existing Game", "summary": "New description"},
+            {"id": 600, "name": "New Game"},
+        ]
+        result = await svc.update_trending_games_list(mock_igdb)
+        assert result["total_found"] == 2
+        assert result["imported_count"] == 1
+        await db_session.refresh(mi)
+        assert mi.description == "New description"
+        mock_igdb.get_trending_games.assert_awaited_once()
+        mock_igdb.get_normalized_details.assert_not_awaited()
 
 
 class TestTrendingUpdateWithoutCredentials:

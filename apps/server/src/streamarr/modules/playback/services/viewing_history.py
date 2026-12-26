@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
@@ -43,6 +43,13 @@ from streamarr.modules.users.models.friendship import Friendship, FriendshipStat
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
 from streamarr.shared.extra_data import load_extra_data
+
+
+class ContinueTarget(NamedTuple):
+    guid: uuid.UUID
+    last_watched_at: datetime
+    history: ViewingHistory | None
+    context_guid: uuid.UUID | None
 
 
 @dataclass(slots=True)
@@ -591,43 +598,18 @@ class ViewingHistoryService:
         permissions: EffectivePermissions,
         content_type: str | None = None,
         limit: int = 10,
+        *,
+        available_only: bool = False,
     ) -> list[Continuation]:
-        """Resolve finished episodes in batches before loading artwork and files."""
-        query = self._continue_candidates(user, permissions, content_type)
-        selected = []
-        offset = 0
-        batch_size = max(20, limit)
-        while len(selected) < limit:
-            rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
-            finished = [show_id for entry, show_id in rows if entry.is_completed]
-            choices = await self._episode_choices(user, permissions, finished)
-            for entry, context_guid in rows:
-                if entry.is_completed:
-                    choice = choices.get(context_guid)
-                    if choice is None or choice.action != "next":
-                        continue  # Do not replay a finale or start an unrelated show.
-                    selected.append(
-                        (choice.guid, entry.last_watched_at, None, context_guid)
-                    )
-                else:
-                    selected.append(
-                        (
-                            entry.media_item_guid,
-                            entry.last_watched_at,
-                            entry,
-                            context_guid,
-                        )
-                    )
-                if len(selected) == limit:
-                    break
-            if len(rows) < batch_size:
-                break
-            offset += len(rows)
+        """Load artwork and file details only for the selected playback targets."""
+        selected = await self.continue_targets(
+            user, permissions, content_type, limit, available_only=available_only
+        )
         if not selected:
             return []
         media = await self.db.scalars(
             select(MediaItem)
-            .where(MediaItem.guid.in_([item[0] for item in selected]))
+            .where(MediaItem.guid.in_([item.guid for item in selected]))
             .options(
                 *MEDIA_ITEM_LOAD_OPTIONS,
                 selectinload(MediaItem.parent).selectinload(MediaItem.parent),
@@ -639,6 +621,78 @@ class ViewingHistoryService:
             for guid, watched_at, history, context_guid in selected
             if guid in by_id
         ]
+
+    async def continue_targets(
+        self,
+        user: User,
+        permissions: EffectivePermissions,
+        content_type: str | None = None,
+        limit: int = 10,
+        *,
+        available_only: bool = True,
+        catalog_filter: ColumnElement[bool] | None = None,
+    ) -> list[ContinueTarget]:
+        """Resolve the same next episode or music context for layouts and the live row."""
+        query = self._continue_candidates(user, permissions, content_type)
+        selected: list[ContinueTarget] = []
+        offset = 0
+        batch_size = max(20, limit)
+        while len(selected) < limit:
+            rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
+            finished = [show_id for entry, show_id in rows if entry.is_completed]
+            choices = await self._episode_choices(user, permissions, finished)
+            candidates = []
+            for entry, context_guid in rows:
+                if entry.is_completed:
+                    choice = choices.get(context_guid)
+                    if choice is None or choice.action != "next":
+                        continue  # Do not replay a finale or start an unrelated show.
+                    candidates.append(
+                        ContinueTarget(
+                            choice.guid, entry.last_watched_at, None, context_guid
+                        )
+                    )
+                else:
+                    candidates.append(
+                        ContinueTarget(
+                            entry.media_item_guid,
+                            entry.last_watched_at,
+                            entry,
+                            context_guid,
+                        )
+                    )
+            if available_only and candidates:
+                from streamarr.modules.libraries.services.catalog_availability import (
+                    browse_sources,
+                    catalog_condition,
+                )
+                from streamarr.modules.media.services.media_access import (
+                    max_age_for_user,
+                )
+
+                # Resolve the actual next episode first. Continue cards point at
+                # playable leaves, so sibling files must not qualify this target.
+                if catalog_filter is None:
+                    sources = await browse_sources(
+                        self.db, max_age_for_user(user), include_parents=False
+                    )
+                    catalog_filter = await catalog_condition(
+                        self.db, user, permissions, sources=sources
+                    )
+                eligible = set(
+                    await self.db.scalars(
+                        select(MediaItem.guid).where(
+                            MediaItem.guid.in_([row.guid for row in candidates]),
+                            catalog_filter,
+                        )
+                    )
+                )
+                candidates = [row for row in candidates if row.guid in eligible]
+            selected.extend(candidates[: limit - len(selected)])
+            if len(rows) < batch_size:
+                break
+            offset += len(rows)
+        return selected
 
     async def get_recently_watched(
         self, user_guid: uuid.UUID, limit: int = 10

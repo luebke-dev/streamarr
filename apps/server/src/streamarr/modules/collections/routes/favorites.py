@@ -9,6 +9,7 @@ from streamarr.modules.collections.schemas.favorite import (
     FavoriteStatusResponse,
 )
 from streamarr.modules.collections.services.favorite import FavoriteService
+from streamarr.modules.libraries.services.catalog_availability import catalog_condition
 
 router = APIRouter()
 
@@ -49,8 +50,10 @@ async def list_favorites(
     db: DatabaseSession,
     current_user: CurrentUser,
     type_prefix: str | None = None,
+    available_only: bool = False,
 ) -> FavoriteListResponse:
     """Return all favorites for the current user, optionally filtered by media type."""
     return await FavoriteService(db, viewer=current_user).list_favorites(
-        current_user.guid, type_prefix, ui_language=current_user.ui_language
+        current_user.guid, type_prefix, ui_language=current_user.ui_language,
+        catalog_filter=await catalog_condition(db, current_user) if available_only else None,
     )

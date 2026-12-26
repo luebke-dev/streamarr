@@ -1,7 +1,7 @@
 """Exercise the actual metadata adapter against MusicBrainz-shaped HTTP responses."""
 
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -833,3 +833,104 @@ async def test_queued_music_lookup_reuses_response_completed_while_waiting(monke
     client = provider.MusicBrainz(client=http)
     assert (await client.search_artists("Elk"))[0]["name"] == "Elk"
     http.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_recordings_require_an_exact_first_release_and_primary_credit(
+    search, db_session
+):
+    service, calls, docs = search
+    brainz = await service._get_musicbrainz_client()
+    row = docs["recording"]["recordings"][1]
+    row["first-release-date"] = "2026-01-02"
+    row["releases"][-1]["date"] = "2026-01-02"
+    original = row["releases"][-1]
+    docs["recording"]["recordings"].extend(
+        [
+            {**row, "first-release-date": "2022-05-01"},
+            {**row, "first-release-date": "2026"},
+            {**row, "first-release-date": "2026-01-03"},
+            {**row, "video": True},
+            {
+                **row,
+                "artist-credit": [{"artist": {"id": OTHER}}, *row["artist-credit"]],
+            },
+            {**row, "releases": [{**original, "status": "Bootleg"}]},
+            {**row, "releases": [{**original, "date": "2026-01-09"}]},
+            {
+                **row,
+                "releases": [
+                    {
+                        **original,
+                        "release-group": {
+                            **original["release-group"],
+                            "secondary-types": ["Compilation"],
+                        },
+                    }
+                ],
+            },
+        ]
+    )
+    hits = await brainz.new_recordings(ARTIST, date(2025, 12, 27), date(2026, 1, 2))
+    assert len(hits) == 1
+    [hit] = hits
+    assert (hit.recording_id, hit.album_id, hit.edition_id) == (SONG, GROUP, EDITION)
+    assert hit.first_release_date == date(2026, 1, 2)
+    assert calls == ["recording"]
+    assert await brainz.catalog_recording(db_session, OTHER, hit) is None
+    assert await db_session.scalar(select(MediaItem)) is None
+    guid = await brainz.catalog_recording(db_session, ARTIST, hit)
+    song = await db_session.get(MediaItem, guid)
+    assert song.extra_data["musicbrainz_recording"] == SONG
+    assert not list(await db_session.scalars(select(MediaRelease)))
+
+
+@pytest.mark.asyncio
+async def test_recording_source_registry_closes_clients_and_respects_disabled_provider(
+    db_session,
+):
+    from streamarr.modules.metadata.services.metadata import MetadataService
+
+    service = MetadataService(db_session)
+    async with service.recording_providers() as sources:
+        assert set(sources) == {"musicbrainz"}
+        client = sources["musicbrainz"].client
+        assert not client.is_closed
+    assert client.is_closed
+    await service.set_provider_config("musicbrainz", {"disabled": True})
+    async with service.recording_providers() as sources:
+        assert not sources
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable", ["release-group", "release"])
+async def test_radar_defers_an_incomplete_album_lookup(
+    db_session, monkeypatch, unavailable
+):
+    """A missing recording can be skipped. An interrupted lookup cannot."""
+    from streamarr.modules.metadata.providers.recordings import NewRecording
+
+    docs = catalog()
+    status = 503
+    monkeypatch.setattr(provider, "_reserve_request", AsyncMock(return_value=True))
+    monkeypatch.setattr(provider, "_defer_requests", AsyncMock(return_value=False))
+    monkeypatch.setattr(provider, "_response_cache", provider.CatalogCache())
+
+    def respond(request):
+        endpoint = request.url.path.removeprefix("/ws/2/")
+        if endpoint.split("/")[0] == unavailable:
+            return httpx.Response(status, headers={"Retry-After": "30"})
+        return httpx.Response(200, json=docs[endpoint])
+
+    entry = NewRecording(SONG, "Test", date(2026, 1, 2), GROUP, EDITION)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        source = provider.MusicBrainz(client=http)
+        with pytest.raises(ConnectionError):
+            await source.catalog_recording(db_session, ARTIST, entry)
+        # Ordinary album lookups still degrade gracefully during a busy period.
+        assert (
+            await MusicCatalog(db_session, source).album(GROUP, edition=EDITION) is None
+        )
+        status = 404
+        assert await source.catalog_recording(db_session, ARTIST, entry) is None
+    assert not list(await db_session.scalars(select(MediaItem)))

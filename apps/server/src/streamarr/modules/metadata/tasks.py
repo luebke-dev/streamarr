@@ -8,16 +8,20 @@ from sqlalchemy import select
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.integrations.tmdb.provider import TMDB
-from streamarr.modules.libraries.types import get_plugin_instance
 
 # Unified media models
 from streamarr.modules.media.models.media import (
+    MediaExternalId,
     MediaItem,
     MediaType,
 )
 from streamarr.modules.media.services.media_hierarchy import is_show_tree
+from streamarr.modules.metadata.jobs.game_identification import (
+    configured_igdb,
+    identify_games,
+)
 from streamarr.modules.recommendations.services.trending import TrendingService
-from streamarr.modules.settings.services.store import SettingsService, get_tmdb_api_key
+from streamarr.modules.settings.services.store import get_tmdb_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -256,12 +260,8 @@ async def import_trending_shows() -> None:
     schedule=[{"cron": "0 */6 * * *"}],
 )  # Every 6 hours
 async def import_trending_games() -> None:
-    await _import_trending(
-        "games",
-        import_game,
-        lambda service: service.get_new_trending_game_ids(),
-        lambda service: service.update_trending_games_list(),
-    )
+    async with sessionmanager.session() as db:
+        await TrendingService(db).update_trending_games_list()
 
 
 @broker.task(task_name="streamarr.worker:import_show", retry_on_error=True, delay=30)
@@ -274,15 +274,11 @@ async def import_game(igdb_id: int) -> None:
     """Import a game by its IGDB ID."""
     try:
         async with sessionmanager.session() as db:
-            settings_service = SettingsService(db)
-            client_id, client_secret = await settings_service.get_igdb_credentials()
-            if not client_id or not client_secret:
+            igdb = await configured_igdb(db)
+            if not igdb:
                 logger.error("IGDB credentials not configured")
                 return
 
-            from streamarr.integrations.igdb.provider import IGDB
-
-            igdb = IGDB(client_id=client_id, client_secret=client_secret)
             try:
                 from streamarr.modules.metadata.services.metadata_refresh import (
                     MetadataService,
@@ -358,7 +354,7 @@ async def _refresh_provider(db, media_type):
         key = await get_tmdb_api_key(db)
         return (TMDB(api_key=key) if key else None), "tmdb"
     if media_type == MediaType.GAMES:
-        return getattr(get_plugin_instance("GAMES"), "metadata_plugin", None), "igdb"
+        return await configured_igdb(db), "igdb"
     if media_type == MediaType.BOOKS:
         from streamarr.integrations.openlibrary.provider import OpenLibrary
 
@@ -381,6 +377,12 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
             item = await load_refresh_item(db, guid)
             if not item:
                 logger.warning("Media item %s not found", guid)
+                return
+            if item.media_type == MediaType.GAMES and not any(
+                ref.provider == "igdb" for ref in item.external_ids
+            ):
+                await db.rollback()
+                await identify_games([guid], dry_run=False)
                 return
             if item.media_type == MediaType.ARTISTS:
                 from streamarr.modules.libraries.services.music_collection import (
@@ -433,11 +435,19 @@ async def match_unidentified_media(dry_run: bool = True, limit: int = 200) -> di
     )
 
 
-@broker.task(task_name="streamarr.worker:identify_scanned_media")
-async def identify_scanned_media(limit: int = 500) -> dict:
-    """Resolve TMDB ids for freshly scanned items, exact matches only.
+@broker.task(task_name="streamarr.worker:identify_game_metadata")
+async def identify_game_metadata() -> dict:
+    """Manually retry all unlinked games, including those scanned before setup."""
+    return await identify_games(dry_run=False)
 
-    Runs unattended after every scan, so it deliberately skips the title
+
+@broker.task(task_name="streamarr.worker:identify_scanned_media")
+async def identify_scanned_media(
+    limit: int = 500, *, game_ids: list[str] | None = None
+) -> dict:
+    """Identify a batch of scanned games via IGDB or resolve film and TV IDs via TMDB.
+
+    The TMDB pass runs unattended and deliberately skips the title
     search: it only follows ids the library already carries in its paths
     (Sonarr's ``[tvdbid-...]``, an NFO's ``[tmdbid-...]``), which resolve
     exactly. Items needing a search are left for ``match_unidentified_media``,
@@ -445,6 +455,8 @@ async def identify_scanned_media(limit: int = 500) -> dict:
     """
     from streamarr.modules.metadata.jobs.metadata_match import match_media_items_impl
 
+    if game_ids is not None:
+        return await identify_games([uuid.UUID(g) for g in game_ids], dry_run=False)
     return await match_media_items_impl(
         dry_run=False,
         limit=limit,
@@ -482,7 +494,9 @@ async def auto_refresh_metadata() -> None:
                     )
                 )
                 .where(
-                    (MediaItem.updated_at < cutoff) | (MediaItem.updated_at.is_(None))
+                    (MediaItem.media_type != MediaType.GAMES)
+                    | MediaItem.external_ids.any(MediaExternalId.provider == "igdb"),
+                    (MediaItem.updated_at < cutoff) | (MediaItem.updated_at.is_(None)),
                 )
                 .order_by(MediaItem.updated_at.asc().nullsfirst())
                 .limit(100)

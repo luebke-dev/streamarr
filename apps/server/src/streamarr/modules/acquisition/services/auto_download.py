@@ -83,7 +83,7 @@ class AutoDownloadService:
             return None
 
         # Check eligibility
-        if not await self._is_eligible(media_item, upgrade=upgrade):
+        if not await self._is_eligible(media_item, upgrade=upgrade, platform=platform):
             # A different worker may have claimed this item since Play.
             if priority > NORMAL:
                 from streamarr.modules.downloads.services.download_control import (
@@ -130,7 +130,7 @@ class AutoDownloadService:
         """Use the same profile, language and scoring rules for every acquisition."""
         downloaders, link_types = await self._download_options(media_item)
         if not link_types:
-            logger.warning("No compatible music downloader configured")
+            logger.warning("No compatible downloader configured")
             return None
         candidates = await self._release_candidates(
             media_item, platform, link_types, user_guid, excluded_titles, search_missing
@@ -151,6 +151,12 @@ class AutoDownloadService:
                 "No suitable release found for media item %s", media_item.guid
             )
             return None
+        if media_item.media_type == MediaType.GAMES and platform:
+            # Only reached after validation against the actual release targets.
+            # Persist the selected system even if the filename omits it.
+            best_release.release_metadata = {
+                **(best_release.release_metadata or {}), "game_platform": platform,
+            }
         return ReleasePlan(media_item, best_release, downloaders, link_types)
 
     async def queue_plan(
@@ -189,14 +195,11 @@ class AutoDownloadService:
     # ------------------------------------------------------------------ #
 
     async def _download_options(self, item):
-        """Check music transports before scoring interchangeable NZBs and torrents."""
-        if item.media_type not in (MediaType.SONGS, MediaType.ALBUMS):
+        """Check transports before scoring interchangeable NZBs and torrents."""
+        if item.media_type not in (MediaType.SONGS, MediaType.ALBUMS, MediaType.GAMES):
             return None, DOWNLOAD_LINK_TYPES
         downloaders = await DownloaderService(self.db).get_all()
-        return downloaders, frozenset(
-            kind for kind in DOWNLOAD_LINK_TYPES
-            if DownloaderService.compatible_clients(downloaders, kind)
-        )
+        return downloaders, DownloaderService.supported_link_types(downloaders)
 
     async def _release_candidates(
         self,
@@ -208,7 +211,7 @@ class AutoDownloadService:
         search_missing: bool = True,
     ) -> tuple[MediaItem, list[MediaRelease]] | None:
         """Search once if no cached release matches the requested format and downloader."""
-        releases = self._usable_releases(item, platform, link_types, excluded_titles)
+        releases = await self._usable_releases(item, platform, link_types, excluded_titles)
         if releases:
             return item, releases
 
@@ -217,7 +220,7 @@ class AutoDownloadService:
         refreshed = await self._search_missing(item, user_guid)
         if refreshed is None:
             return None
-        releases = self._usable_releases(
+        releases = await self._usable_releases(
             refreshed, platform, link_types, excluded_titles
         )
         if not releases:
@@ -225,7 +228,7 @@ class AutoDownloadService:
             return None
         return refreshed, releases
 
-    def _usable_releases(self, item, platform, link_types, excluded_titles):
+    async def _usable_releases(self, item, platform, link_types, excluded_titles):
         releases = self._filter_blacklisted(item.releases or [])
         if excluded_titles:
             releases = [
@@ -239,7 +242,13 @@ class AutoDownloadService:
                 release for release in releases
                 if any(link.link_type in link_types and not link.blacklisted_reason for link in release.links or [])
             ]
-        return self._filter_by_platform(releases, platform) if platform else releases
+        if item.media_type == MediaType.GAMES:
+            from streamarr.modules.gaming.services.game_releases import game_releases
+
+            targets = await game_releases(self.db, item.guid, link_types=link_types)
+            eligible = targets.get(platform, set()) if platform else set().union(*targets.values())
+            return [release for release in releases if release.guid in eligible]
+        return releases
 
     async def _search_missing(self, media_item, user_guid):
         guid = media_item.guid
@@ -328,9 +337,13 @@ class AutoDownloadService:
         decisions: dict[str, dict] = {}
         if not item.releases:
             return None, decisions
+        releases = item.releases
+        if item.media_type == MediaType.GAMES:
+            _, kinds = await self._download_options(item)
+            releases = await self._usable_releases(item, None, kinds, frozenset())
         params = await self._resolve_scoring_params(item, user_guid)
         best = await MediaService(self.db).select_best_release(
-            item, item.releases, decisions=decisions, require_links=True, **params
+            item, releases, decisions=decisions, require_links=True, **params
         )
         return best, decisions
 
@@ -353,7 +366,7 @@ class AutoDownloadService:
         return result.scalar_one_or_none()
 
     async def _is_eligible(
-        self, media_item: MediaItem, *, upgrade: bool = False
+        self, media_item: MediaItem, *, upgrade: bool = False, platform: str | None = None
     ) -> bool:
         """Check if media item is eligible for download.
 
@@ -363,16 +376,9 @@ class AutoDownloadService:
         old file for the new one); the in-progress check still applies so we
         never double-dispatch.
         """
-        if not upgrade:
-            if await self.db.scalar(
-                select(MediaFile.guid)
-                .where(MediaFile.media_item_guid == media_item.guid)
-                .limit(1)
-            ):
-                logger.info(
-                    "Media item %s already has a file, skipping", media_item.guid
-                )
-                return False
+        if not upgrade and await self._has_file(media_item, platform):
+            logger.info("Media item %s already has a file, skipping", media_item.guid)
+            return False
 
         # Check if download already in progress
         if await has_active_download(self.db, media_item.guid):
@@ -408,30 +414,15 @@ class AutoDownloadService:
 
         return True
 
-    def _filter_by_platform(
-        self, releases: list[MediaRelease], platform: str
-    ) -> list[MediaRelease]:
-        """Keep only releases for ``platform``.
+    async def _has_file(self, item: MediaItem, platform: str | None) -> bool:
+        owner = MediaFile.media_item_guid == item.guid
+        if not platform or item.media_type != MediaType.GAMES:
+            return bool(await self.db.scalar(select(MediaFile.guid).where(owner).limit(1)))
 
-        Prefer releases explicitly tagged with the platform (e.g. "…-N64-ROM");
-        if none are tagged, fall back to untagged releases. A release tagged for
-        a DIFFERENT known platform (3DS remake, GameCube, PC port) is always
-        excluded so we never acquire something the chosen runtime can't run.
-        """
-        from streamarr.modules.gaming.services.game_platforms import (
-            platform_from_release_title,
-        )
+        from streamarr.modules.gaming.services.game_platforms import platform_from_path
 
-        tagged = [
-            r for r in releases
-            if platform_from_release_title(getattr(r, "title", "")) == platform
-        ]
-        if tagged:
-            return tagged
-        return [
-            r for r in releases
-            if platform_from_release_title(getattr(r, "title", "")) in (None, platform)
-        ]
+        paths = await self.db.execute(select(MediaFile.file_path, MediaFile.format).where(owner))
+        return any(platform_from_path(path, fmt) in (None, platform) for path, fmt in paths)
 
     def _filter_blacklisted(self, releases: list[MediaRelease]) -> list[MediaRelease]:
         """Filter out blacklisted releases."""

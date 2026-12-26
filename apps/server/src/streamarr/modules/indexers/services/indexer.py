@@ -91,35 +91,15 @@ class IndexerService:
         appears in the window, so the RSS path could not see a film at all. Asking
         for movies and shows separately guarantees both are represented.
         """
-        groups: dict[str, list[str]] = {}
+        groups: dict[str, set[str]] = {}
         for cat in indexer.categories or []:
             ctype = (cat.category_type or "").lower()
-            if cat.newznab_category_id is None or ctype not in {"movie", "show"}:
+            if cat.newznab_category_id is None or ctype not in {"movie", "show", "game"}:
                 continue
-            groups.setdefault(ctype, []).append(str(cat.newznab_category_id))
+            groups.setdefault(ctype, set()).add(str(cat.newznab_category_id))
         if not groups:
             return [None]
         return [",".join(sorted(ids)) for ids in groups.values()]
-
-    @staticmethod
-    def _rss_category_filter(indexer: Indexer) -> str | None:
-        """Comma-separated Newznab categories to poll for this indexer.
-
-        Only categories that carry something the instance can monitor - movies
-        and shows. Polling everything means the feed is dominated by whatever
-        the indexer posts most (usually software), and RSS matching never sees
-        a release it could act on.
-        """
-        relevant = {"movie", "show"}
-        ids = sorted(
-            {
-                str(cat.newznab_category_id)
-                for cat in (indexer.categories or [])
-                if cat.newznab_category_id is not None
-                and (cat.category_type or "").lower() in relevant
-            }
-        )
-        return ",".join(ids) if ids else None
 
     async def fetch_recent_releases(
         self,

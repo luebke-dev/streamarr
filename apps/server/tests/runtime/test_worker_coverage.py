@@ -196,9 +196,8 @@ async def test_import_provider(kind, task, provider, scenario, monkeypatch):
     key = None if scenario == "no_key" else "key"
     monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
     monkeypatch.setattr(worker, "get_tmdb_api_key", AsyncMock(return_value=key))
-    monkeypatch.setattr(worker.SettingsService, "get_igdb_credentials", AsyncMock(return_value=(key, key)))
+    monkeypatch.setattr(worker, "configured_igdb", AsyncMock(return_value=plugin if key else None))
     monkeypatch.setattr(worker, "TMDB", lambda **kwargs: plugin)
-    monkeypatch.setattr("streamarr.integrations.igdb.provider.IGDB", lambda **kwargs: plugin)
     monkeypatch.setattr("streamarr.modules.media.services.media.MediaService", lambda db: service)
     monkeypatch.setattr(MetadataService, "_refresh_translations", AsyncMock())
     notify = AsyncMock()
@@ -659,8 +658,10 @@ class TestAutoDownloadMediaItem:
         (MediaType.EPISODES, "add_show_download"),
     ])
     async def test_dispatch_selected_release(self, kind, task, monkeypatch):
+        from streamarr.modules.acquisition.services.auto_download import (
+            AutoDownloadService,
+        )
         from streamarr.modules.downloads import tasks as worker
-        from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 
         session = _mock_session()
         session.execute.return_value.first.return_value = None  # No existing active reservation
@@ -1007,13 +1008,13 @@ async def test_refresh_provider_selection(kind, provider, monkeypatch):
     from streamarr.modules.metadata import tasks as worker
 
     db = _mock_session()
-    item = _make_media_item(media_type=kind)
+    item = _make_media_item(media_type=kind, external_ids=[_make_ext_id(provider, "42")] if provider else [])
     plugin = AsyncMock()
     refresh = AsyncMock()
     monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
     monkeypatch.setattr(worker, "get_tmdb_api_key", AsyncMock(return_value="key"))
     monkeypatch.setattr(worker, "TMDB", lambda **kwargs: plugin)
-    monkeypatch.setattr(worker, "get_plugin_instance", lambda name: SimpleNamespace(metadata_plugin=plugin))
+    monkeypatch.setattr(worker, "configured_igdb", AsyncMock(return_value=plugin))
     monkeypatch.setattr("streamarr.modules.metadata.services.metadata_refresh.load_refresh_item", AsyncMock(return_value=item))
     monkeypatch.setattr("streamarr.modules.metadata.services.metadata_refresh.refresh_from_provider", refresh)
     await worker.refresh_media_item_metadata(str(item.guid))
@@ -1022,6 +1023,21 @@ async def test_refresh_provider_selection(kind, provider, monkeypatch):
         plugin.close.assert_awaited_once()
     else:
         refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_refresh_game_without_id_uses_identification(monkeypatch):
+    from streamarr.modules.metadata import tasks as worker
+
+    db = _mock_session()
+    item = _make_media_item(media_type=MediaType.GAMES)
+    identify = AsyncMock()
+    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
+    monkeypatch.setattr(worker, "identify_games", identify)
+    monkeypatch.setattr("streamarr.modules.metadata.services.metadata_refresh.load_refresh_item", AsyncMock(return_value=item))
+    await worker.refresh_media_item_metadata(str(item.guid))
+    identify.assert_awaited_once_with([item.guid], dry_run=False)
+    db.rollback.assert_awaited_once()
 
 
 class TestAddDownload:
@@ -1408,7 +1424,6 @@ class TestTrendingTasks:
 
         session = _mock_session()
         mock_service = AsyncMock()
-        mock_service.get_new_trending_game_ids = AsyncMock(return_value=[100])
         mock_service.update_trending_games_list = AsyncMock()
 
         with (
@@ -1420,6 +1435,8 @@ class TestTrendingTasks:
             sm.session.return_value = _fake_session_ctx(session)
             mock_import.kiq = AsyncMock()
             await import_trending_games()
+            mock_service.update_trending_games_list.assert_awaited_once()
+            mock_import.kiq.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -1521,7 +1538,9 @@ class TestCleanupTasks:
 
     @pytest.mark.asyncio
     async def test_cleanup_stale_sessions(self):
-        from streamarr.modules.transcoding.tasks import cleanup_stale_transcoding_sessions
+        from streamarr.modules.transcoding.tasks import (
+            cleanup_stale_transcoding_sessions,
+        )
 
         mock_session_service = AsyncMock()
         mock_session_service.cleanup_stale_sessions = AsyncMock(return_value=3)
@@ -2592,7 +2611,9 @@ class TestCleanupExceptions:
     @pytest.mark.asyncio
     async def test_cleanup_stale_sessions_exception(self):
         """Cover lines 2440-2442."""
-        from streamarr.modules.transcoding.tasks import cleanup_stale_transcoding_sessions
+        from streamarr.modules.transcoding.tasks import (
+            cleanup_stale_transcoding_sessions,
+        )
 
         with patch(
             "streamarr.modules.transcoding.services.transcoding_session.get_transcoding_session_service",
@@ -2603,7 +2624,9 @@ class TestCleanupExceptions:
 
 
 def _session_service():
-    from streamarr.modules.transcoding.services.transcoding_session import TranscodingSessionService
+    from streamarr.modules.transcoding.services.transcoding_session import (
+        TranscodingSessionService,
+    )
 
     service = AsyncMock()
     service.recover_crashed_session = TranscodingSessionService.recover_crashed_session.__get__(service)

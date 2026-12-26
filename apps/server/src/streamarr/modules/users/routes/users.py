@@ -46,7 +46,12 @@ from streamarr.modules.users.schemas.user import (
 from streamarr.modules.users.services.friendship import FriendshipService
 from streamarr.modules.users.services.invite import InviteService
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
-from streamarr.modules.users.services.user import UserService, UserSort
+from streamarr.modules.users.services.user import (
+    UserService,
+    UserSort,
+    display_preference_key,
+    display_preferences,
+)
 from streamarr.shared.schemas import PaginatedResponse
 
 logger = logging.getLogger(__name__)
@@ -438,19 +443,12 @@ def _gaming_prefs_from(user) -> UserGamingPreferences:
     )
 
 
-def _display_preference_key(preference_id: str, client: str) -> str:
-    return f"{client}:{preference_id}"
-
-
 def _display_prefs_from(
     user,
     preference_id: str,
     client: str,
 ) -> UserDisplayPreferences:
-    preferences = user.display_preferences or {}
-    raw = preferences.get(_display_preference_key(preference_id, client), {})
-    if not isinstance(raw, dict):
-        raw = {}
+    raw = display_preferences(user, preference_id, client)
     return UserDisplayPreferences(
         preference_id=preference_id,
         client=client,
@@ -526,7 +524,7 @@ async def update_my_display_preferences(
     service = UserService(db)
     updated_user = await service.update_display_preferences(
         current_user,
-        _display_preference_key(preference_id, client),
+        display_preference_key(preference_id, client),
         preference_data,
     )
     return _display_prefs_from(updated_user, preference_id, client)
@@ -654,7 +652,7 @@ async def update_user_display_preferences(
     preference_data["client"] = client
     updated_user = await service.update_display_preferences(
         user,
-        _display_preference_key(preference_id, client),
+        display_preference_key(preference_id, client),
         preference_data,
     )
     return _display_prefs_from(updated_user, preference_id, client)

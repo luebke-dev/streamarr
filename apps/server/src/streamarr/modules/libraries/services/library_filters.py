@@ -42,6 +42,7 @@ class MediaFilters(TypedDict, total=False):
     top_level_only: bool
     include_music_children: bool
     availability: str | None
+    catalog_filter: ColumnElement[bool] | None
     has_poster: bool | None
     has_description: bool | None
     platform_id: int | None
@@ -68,6 +69,7 @@ class MediaFilters(TypedDict, total=False):
     exclude_person_guid: uuid.UUID | None
     exclude_person_name: str | None
     search_term: str | None
+    game_matches: set[uuid.UUID]
     title_only: bool
     allowed_media_types: list[MediaType] | None
     include_disabled_libraries: bool
@@ -377,6 +379,12 @@ def media_text_match(
     matches: list[ColumnElement[bool]] = [
         MediaItem.title.icontains(text, autoescape=True),
         MediaItem.original_title.icontains(text, autoescape=True),
+        and_(
+            MediaItem.media_type == MediaType.GAMES,
+            MediaItem.extra_data["igdb_search_names"]
+            .as_string()
+            .icontains(text, autoescape=True),
+        ),
     ]
     if title_only:
         return or_(*matches)
@@ -400,15 +408,18 @@ def apply_media_filters(query, filters: MediaFilters, *, rank_lists: bool = Fals
     """Apply identical predicates regardless of projection or pagination."""
     if unknown := filters.keys() - MediaFilters.__annotations__.keys():
         raise TypeError(f"Unknown media filters: {sorted(unknown)}")
+    if (catalog_filter := filters.get("catalog_filter")) is not None:
+        query = query.where(catalog_filter)
     term = filters.get("search_term")
     if term is not None and (term or filters.get("title_only")):
-        query = query.where(
-            media_text_match(
-                term,
-                title_only=filters.get("title_only", False),
-                include_music_children=filters.get("include_music_children", False),
-            )
+        text_match = media_text_match(
+            term,
+            title_only=filters.get("title_only", False),
+            include_music_children=filters.get("include_music_children", False),
         )
+        if versions := filters.get("game_matches"):
+            text_match = or_(text_match, MediaItem.guid.in_(versions))
+        query = query.where(text_match)
     if (parent := filters.get("parent_guid")) is not None:
         query = query.where(MediaItem.parent_guid == parent)
     elif filters.get("top_level_only"):

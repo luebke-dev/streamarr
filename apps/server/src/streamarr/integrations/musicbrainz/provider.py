@@ -11,16 +11,19 @@ Cover art is fetched from the Cover Art Archive (coverartarchive.org).
 import asyncio
 import logging
 import time
+from datetime import date
 from typing import Any
 from uuid import UUID
 
 import httpx
 from redis.exceptions import RedisError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.integrations.musicbrainz.biography import artist_biography, linked_entity
 from streamarr.modules.metadata.providers.base import MetadataBase
+from streamarr.modules.metadata.providers.recordings import NewRecording
 from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.modules.music.services.tracks import music_key, music_query_words
 
@@ -155,6 +158,10 @@ def _credit(row: dict) -> str:
 
 
 class MusicBrainz(MetadataBase):
+    artist_key = "musicbrainz_artist"
+    recording_key = "musicbrainz_recording"
+    artist_id = staticmethod(valid_mbid)
+
     def __init__(
         self,
         client: httpx.AsyncClient | None = None,
@@ -193,8 +200,18 @@ class MusicBrainz(MetadataBase):
         }
 
     async def _request(
-        self, endpoint: str, params: dict | None = None, *, refresh: bool = False
+        self,
+        endpoint: str,
+        params: dict | None = None,
+        *,
+        refresh: bool = False,
+        require_response: bool = False,
     ) -> dict[str, Any]:
+        def unavailable() -> dict[str, Any]:
+            if require_response:
+                raise ConnectionError("MusicBrainz lookup unavailable")
+            return {}
+
         if self.disabled:
             return {}
         key = _response_cache.key(endpoint, params)
@@ -207,7 +224,7 @@ class MusicBrainz(MetadataBase):
         )
         for attempt in range(attempts):
             if not await _reserve_request():
-                return {}
+                return unavailable()
             # A concurrent request may have populated the cache while we waited.
             if not refresh and (cached := _response_cache.get(key)):
                 return cached
@@ -223,20 +240,24 @@ class MusicBrainz(MetadataBase):
                         response.headers.get("Retry-After", ""), attempt
                     )
                     if not retry or attempt + 1 == attempts:
-                        return {}
+                        return unavailable()
                     continue
                 response.raise_for_status()
                 result = response.json()
-                if not isinstance(result, dict):
-                    return {}
+                if not isinstance(result, dict) or not result or "error" in result:
+                    return unavailable()
                 _response_cache.put(key, result)
                 return result
-            except (httpx.HTTPError, ValueError):
+            except (httpx.HTTPError, ValueError) as exc:
+                if isinstance(
+                    exc, httpx.HTTPStatusError
+                ) and exc.response.status_code in {404, 410}:
+                    return {}
                 logger.warning(
                     "MusicBrainz lookup unavailable for %s", endpoint.split("/")[0]
                 )
-                return {}
-        return {}
+                return unavailable()
+        return unavailable()
 
     # ==================== Search ====================
 
@@ -286,6 +307,72 @@ class MusicBrainz(MetadataBase):
             }
             for rg in groups
         ]
+
+    async def new_recordings(
+        self, artist: str, start: date, end: date
+    ) -> list[NewRecording]:
+        """Only official recordings first released in the requested week."""
+        if not (artist_id := valid_mbid(artist)) or end < start:
+            return []
+        rows = await self._search_rows(
+            "recording",
+            f"arid:{artist_id} AND firstreleasedate:[{start} TO {end}] AND status:official AND NOT video:true",
+            100,
+        )
+        result = []
+        for row in rows:
+            credits = row.get("artist-credit") or []
+            if not credits or (credits[0].get("artist") or {}).get("id") != artist_id:
+                continue
+            rid = valid_mbid(row.get("id"))
+            if not rid or not row.get("title") or row.get("video") in (True, "true"):
+                continue
+            try:
+                first = date.fromisoformat(row.get("first-release-date") or "")
+            except (TypeError, ValueError):
+                continue
+            if not start <= first <= end:
+                continue
+            releases = [
+                release
+                for release in row.get("releases") or []
+                if release.get("status") == "Official"
+                and valid_mbid(release.get("id"))
+                and valid_mbid((release.get("release-group") or {}).get("id"))
+                and release.get("date")
+                and release["date"] <= end.isoformat()
+                and "Compilation"
+                not in (
+                    (release.get("release-group") or {}).get("secondary-types") or []
+                )
+            ]
+            if not releases:
+                continue
+            chosen = min(releases, key=_edition_order)
+            result.append(
+                NewRecording(
+                    recording_id=rid,
+                    title=row["title"],
+                    first_release_date=first,
+                    album_id=chosen["release-group"]["id"],
+                    edition_id=chosen["id"],
+                )
+            )
+        return result
+
+    async def catalog_recording(
+        self, db: AsyncSession, artist: str, recording: NewRecording
+    ) -> UUID | None:
+        from streamarr.modules.music.services.catalog import MusicCatalog
+
+        track = await MusicCatalog(db, self).album(
+            recording.album_id,
+            recording=recording.recording_id,
+            edition=recording.edition_id,
+            expected_artist=artist,
+            require_response=True,
+        )
+        return track.guid if track else None
 
     async def search_tracks(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
         """A song belongs to an edition, so keep its release-group with the recording."""
@@ -451,7 +538,9 @@ class MusicBrainz(MetadataBase):
             refresh=refresh,
         )
 
-    async def get_album_details(self, mbid: str) -> dict[str, Any]:
+    async def get_album_details(
+        self, mbid: str, *, require_response: bool = False
+    ) -> dict[str, Any]:
         """Get detailed album (release-group) information by MBID.
 
         Returns the release group details. To get tracks, use get_album_tracks()
@@ -460,6 +549,7 @@ class MusicBrainz(MetadataBase):
         result = await self._request(
             f"release-group/{mbid}",
             params={"inc": "artists tags releases"},
+            require_response=require_response,
         )
         if not result or "error" in result:
             return {}
@@ -493,16 +583,23 @@ class MusicBrainz(MetadataBase):
         }
 
     async def get_album_tracks(
-        self, release_group_mbid: str, *, release_mbid: str | None = None
+        self,
+        release_group_mbid: str,
+        *,
+        release_mbid: str | None = None,
+        require_response: bool = False,
     ) -> list[dict[str, Any]]:
         if not release_mbid:
-            details = await self.get_album_details(release_group_mbid)
+            details = await self.get_album_details(
+                release_group_mbid, require_response=require_response
+            )
             release_mbid = details.get("first_release_mbid")
         if not valid_mbid(release_mbid):
             return []
         result = await self._request(
             f"release/{release_mbid}",
             params={"inc": "recordings artist-credits release-groups"},
+            require_response=require_response,
         )
         if (result.get("release-group") or {}).get("id") != release_group_mbid:
             return []

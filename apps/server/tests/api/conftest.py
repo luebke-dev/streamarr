@@ -319,6 +319,7 @@ async def game_media(db_session: AsyncSession) -> MediaItem:
         guid=uuid_mod.uuid4(),
         title="Test Game",
         media_type=MediaType.GAMES,
+        extra_data={"coordinator": {"profile": "steam", "app_ref": "42"}},
         library_guid=library.guid,
     )
     db_session.add(media)

@@ -26,11 +26,12 @@ from streamarr.modules.admin.services.admin_playbacks import (
 )
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
-from streamarr.modules.gaming.services import couch, launchers, session_control
+from streamarr.modules.gaming.services import couch, launchers, roms, session_control
 from streamarr.modules.gaming.services.container_profiles import (
     EmulatorSetupError,
     available_platforms,
     compute_app_id,
+    configured_game_start,
     resolve_launch_config,
     valid_image_reference,
 )
@@ -90,13 +91,24 @@ class LaunchRequest(BaseModel):
     platform: str | None = Field(default=None, max_length=32)
 
 
+class RomSelection(BaseModel):
+    file_guid: UUID
+
+
+class RomOption(RomSelection):
+    name: str
+    selected: bool
+
+
 class GamePlatform(BaseModel):
     platform: str
     label: str
     runtime: str
     downloaded: bool
     release_available: bool
+    can_launch: bool
     experimental: bool = False
+    roms: list[RomOption] = Field(default_factory=list)
 
 
 class LaunchResponse(BaseModel):
@@ -318,38 +330,20 @@ def _input_preferences(gaming_prefs: dict) -> tuple[str | None, float | None]:
     return keyboard_layout, mouse_speed
 
 
-async def _request_rom(db, media_item, current_user, dl_platform):
-    # Acquire a release for the chosen platform specifically (so a
-    # multi-platform title grabs the N64 ROM, not the 3DS remake / PC port).
-    if not dl_platform:
-        retro = [
-            p["platform"]
-            for p in await available_platforms(db, media_item)
-            if p["runtime"] == "retro"
-        ]
-        dl_platform = retro[0] if retro else None
-    try:
-        from streamarr.modules.acquisition.tasks import auto_download_media_item
-        from streamarr.modules.downloads.clients.base import PLAY_NOW
-        from streamarr.modules.downloads.services.download_control import (
-            prioritize_playback,
-        )
-        from streamarr.modules.playback.queries import current_download
+async def _request_rom(db, media_item, current_user, platform):
+    """Only acknowledge a pending start after a real transfer has been claimed."""
+    from streamarr.modules.playback.services.play import request_game_download
 
-        existing = await current_download(db, media_item.guid)
-        if existing:
-            await prioritize_playback(db, existing)
-        else:
-            await auto_download_media_item.kiq(
-                str(media_item.guid), None, str(current_user.guid),
-                platform=dl_platform, priority=PLAY_NOW,
-            )
-    except Exception as exc:
-        logger.warning("Failed to enqueue game download for %s: %s", media_item.guid, exc)
-    raise HTTPException(
-        status_code=409,
-        detail="Game is being downloaded — try Play again shortly.",
-    )
+    if not platform:
+        choices = [
+            p["platform"] for p in await available_platforms(db, media_item)
+            if p["can_launch"] and p["release_available"] and not p["downloaded"]
+        ]
+        if len(choices) == 1:
+            platform = choices[0]
+    action = await request_game_download(db, media_item, current_user.guid, platform)
+    code = {"downloading": 409, "searching": 425, "request": 403, "error": 429}
+    raise HTTPException(code.get(action.status, 422), action.message)
 
 
 async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, media_id: str) -> str:
@@ -386,11 +380,22 @@ def _stream_limit(permissions) -> int:
     return limit
 
 
+async def _preferred_rom(db, user, permissions, media_id, platform):
+    preferred = roms.preferred_id(user, media_id)
+    if not preferred:
+        return None
+    for option in await roms.choices(db, user, permissions, media_id):
+        if str(option.guid) == preferred:
+            # An explicit platform choice still wins over a saved preference.
+            return option if not platform or platform == option.platform else None
+    raise HTTPException(422, "The selected ROM is unavailable. Choose a version on the game page.")
+
+
 async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
     limit = _stream_limit(permissions)
-    if launcher and body.platform is not None:
-        raise HTTPException(400, "A launcher has no platform selection")
+    if body.platform is not None and (launcher or configured_game_start(game)):
+        raise HTTPException(400, "A configured game has no platform selection")
     if launcher and (body.party_id or body.couch):
         raise HTTPException(400, "A launcher cannot be shared")
     if body.couch and (body.party_id or body.controllers != 1):
@@ -398,10 +403,17 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
     if body.party_id:
         room = await party_games.host_room(db, body.party_id, current_user.guid)
         body.controllers = 1 if room.game_mode == "single" else 4
+    rom = None if launcher else await _preferred_rom(
+        db, current_user, permissions, media_id, body.platform
+    )
     try:
         config = await resolve_launch_config(
-            db, game, body.platform, launcher_profile=launcher
+            db, game, rom.platform if rom else body.platform,
+            launcher_profile=launcher, selected_rom=rom,
         )
+        if rom:
+            # Regional titles keep the per-user save directory they used before grouping.
+            config["save_game_guid"] = rom.owner
     except EmulatorSetupError as exc:
         raise HTTPException(422, str(exc)) from exc
     return game, launcher, config, limit
@@ -432,15 +444,14 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
     runtime_profile = launch_config.get("runtime_profile")
     app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
 
-    # A retro game with no ROM for the chosen platform can't launch — the ROM
-    # isn't downloaded yet. Kick off the acquisition and tell the player to
-    # retry, instead of booting an empty emulator.
-    if (
-        launcher_profile is None
-        and launch_config.get("profile_name") == "retro"
-        and not (app_env or {}).get("RETRO_ROM")
-    ):
-        await _request_rom(db, media_item, current_user, body.platform)
+    if launcher_profile is None and not configured_game_start(media_item):
+        env = app_env or {}
+        if launch_config.get("profile_name") == "retro" and not env.get("RETRO_ROM"):
+            await _request_rom(db, media_item, current_user, body.platform)
+        if not (env.get("RETRO_ROM") or env.get("STREAMARR_GAME_FILE")):
+            # An IGDB hit or a downloaded installer must never open the default
+            # store desktop, let alone execute a newly downloaded program.
+            raise HTTPException(422, "Configure the game or emulator before launching.")
     # Per-user controller settings (retro container reads RETRO_* to build a
     # RetroArch input override). Harmless to non-retro images, which ignore them.
     controller_env = _controller_env(gaming_prefs)
@@ -459,7 +470,7 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
         user_guid=str(current_user.guid),
         game_guid=str(
             launchers.BY_KEY[launcher_profile.launcher].guid
-            if launcher_profile else media_item.guid
+            if launcher_profile else launch_config.get("save_game_guid", media_item.guid)
         ),
         state_scope=launch_config.get("state_scope") or "game",
         profile_name=launch_config.get("profile_name"),
@@ -830,11 +841,36 @@ async def coordinator_platforms(
     Each entry says whether that platform is already downloaded and whether a
     release is available to acquire, so the UI can offer "Play" vs "Download".
     """
+    return await _platform_options(media_id, db, current_user, permissions)
+
+
+async def _platform_options(media_id: UUID, db, current_user, permissions) -> list[GamePlatform]:
     media_item, profile = await _game_target(db, media_id, current_user, permissions)
     if profile is not None:
         return []
-    plats = await available_platforms(db, media_item)
-    return [GamePlatform(**p) for p in plats]
+    plats = [GamePlatform(**p) for p in await available_platforms(db, media_item)]
+    installed = {p.platform: p for p in plats if p.downloaded and p.platform != "pc"}
+    if installed:
+        preferred = roms.preferred_id(current_user, media_id)
+        for option in await roms.choices(db, current_user, permissions, media_id):
+            if platform := installed.get(option.platform):
+                platform.roms.append(RomOption(
+                    file_guid=option.guid, name=option.name, selected=str(option.guid) == preferred
+                ))
+    return plats
+
+
+@router.put("/platforms/{media_id}/rom", status_code=204)
+async def set_game_rom(
+    media_id: UUID, body: RomSelection, db: DatabaseSession, current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Select a file for future launches, never alter a running session."""
+    platforms = await _platform_options(media_id, db, current_user, permissions)
+    if not any(r.file_guid == body.file_guid for p in platforms for r in p.roms):
+        raise HTTPException(404, "ROM not found for this game")
+    await roms.save(db, current_user, media_id, body.file_guid)
+
 
 
 # ── Steam library link / import ──────────────────────────────────────────────
@@ -855,6 +891,13 @@ async def coordinator_steam_import(
         )
 
     result = await import_steam_games(db, games)
+    if imported := result.get("items"):
+        from streamarr.modules.metadata.tasks import identify_scanned_media
+
+        try:
+            await identify_scanned_media.kiq(game_ids=imported)
+        except Exception:
+            logger.warning("IGDB lookup could not be queued after Steam import")
     return SteamImportResponse(
         created=int(result.get("created", 0)),
         updated=int(result.get("updated", 0)),

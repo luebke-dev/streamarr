@@ -342,6 +342,10 @@ def profile_for_platform(slug: str | None) -> str | None:
 STANDALONE_PROFILES = frozenset(
     slug for slug, spec in _PLATFORMS.items() if spec.standalone
 )
+# Discovery covers every supported target, independently of the installed ROMs.
+SUPPORTED_PLATFORMS = frozenset(
+    slug for slug in _PLATFORMS if profile_for_platform(slug)
+)
 _EMULATOR_EXTENSIONS = {
     slug: frozenset("." + ext for ext in spec.extensions.split())
     for slug, spec in _PLATFORMS.items()
@@ -377,6 +381,10 @@ _NON_GAME_DIRS = {
     "system files",
     "keys",
 }
+# Keep PC packages with their multi-file installer. They must never be treated
+# as a launchable arcade ZIP or disc image based on the suffix alone.
+PC_PACKAGE = "pc-package"
+PC_PACKAGE_EXTENSIONS = frozenset({".exe", ".msi", ".iso", ".rar", ".7z", ".zip"})
 PC_SUPPORT_FILE = re.compile(r"(^|/)pc/(.*/)?(fg-[^/]+|index)[.]bin$")
 
 
@@ -398,9 +406,14 @@ def is_xbox_manifest(path: str) -> bool:
     return os.path.basename(path).lower() == "appxmanifest.xml"
 
 
+def platform_folder(folder: str) -> str | None:
+    """Only whole folder names count as system directories."""
+    return _ALIAS_TO_SLUG.get(_norm(folder))
+
+
 def _folder_platform(parts: list[str]) -> str | None:
     for folder in reversed(parts):
-        if slug := _ALIAS_TO_SLUG.get(_norm(folder)):
+        if slug := platform_folder(folder):
             return slug
     return None
 
@@ -414,10 +427,12 @@ def _manifest_platform(parts: list[str]) -> str | None:
     return slug if slug in xbox else None
 
 
-def platform_from_path(path: str | None) -> str | None:
+def platform_from_path(path: str | None, file_format: str | None = None) -> str | None:
     """Use directory context for shared formats, with a filename tag as fallback."""
     if not path or is_non_game_path(path):
         return None
+    if file_format == PC_PACKAGE:
+        return "pc"
     parts = str(path).replace("\\", "/").split("/")
     filename = parts.pop()
     stem, suffix = os.path.splitext(filename)
