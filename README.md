@@ -39,9 +39,11 @@ See the [getting started guide](https://streamarr.luebke.dev/getting-started/ove
 - **On-demand downloads.** With your own indexers and downloaders, Streamarr can fetch movies, TV episodes and music when you press Play. A fast connection lets you keep a smaller library on disk and save your favourites for the long term.
 - **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
+- **[Game releases](https://streamarr.luebke.dev/user-guide/games/#playing-a-game).** Search your indexers for PC and console game releases across supported platforms.
 - **[Offline access](https://streamarr.luebke.dev/user-guide/devices/#offline-downloads).** With download permission, save movies, TV episodes, music and supported books on Android or desktop to watch, listen or read without a connection.
 - **Android.** [Watch a series while you play](#playing-on-android) or save upcoming episodes automatically on unmetered Wi-Fi.
-- **[Parties](https://streamarr.luebke.dev/user-guide/watch-parties/).** Watch in sync, pass a controller between friends or play together on one device with up to four controllers. Couch Play also supports up to four independent game streams in split screen or across monitors on Linux under Wayland.
+- **[Parties](https://streamarr.luebke.dev/user-guide/watch-parties/).** Watch in sync across devices, take turns controlling a single-player game or claim a free controller to join a multiplayer game.
+- **[Couch Play](#couch-play).** Share one game with up to four controllers or run up to four independent game streams in split screen. Guests can [use a phone as a controller](#phone-controller) in a browser or the Android app.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
 - **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Let an assistant find titles, control your devices or start a game. Each key starts with catalog access. Grant game snapshots, controller input and keyboard or mouse control separately.
@@ -91,7 +93,31 @@ Organize books into reading lists, open an EPUB from its cover and resume on ano
 
 Pick a title and press **Play** to stream it from your server. Streamarr uses Coordinator for game streaming and supports Steam, Wine and RetroArch.
 
+Missing a game? Streamarr can search your [Newznab and Torznab indexers](https://streamarr.luebke.dev/administration/indexers/) for matching releases. Choose a version for your platform. PC games and some emulators need additional setup after download.
+
 ![Red Dead Redemption 2 above the Continue Playing row in the games library](docs/docs/assets/screenshots/games.jpg)
+
+### Couch Play
+
+Open **Parties → Couch Play** and choose two to four players.
+
+- **Local multiplayer** runs one game with its own co-op or versus mode. Each player gets a controller.
+- **Split screen** gives each player a separate stream of the same or a different game. On Linux with Wayland, the desktop app can also put [two players on each of two monitors](https://streamarr.luebke.dev/user-guide/watch-parties/#multiple-monitors-on-linux).
+
+<p align="center">
+  <a href="docs/docs/assets/screenshots/couch-local.jpg"><img src="docs/docs/assets/screenshots/previews/couch-local-800.webp" width="56%" alt="Couch Play with Local multiplayer selected for four players" /></a>
+  <a href="docs/docs/assets/screenshots/couch-split.jpg"><img src="docs/docs/assets/screenshots/previews/couch-split-800.webp" width="28%" alt="Split screen in a four-player grid with player four choosing a different game" /></a>
+</p>
+
+### Phone controller
+
+Short a controller? Open **Connect a phone** in the game toolbar. Everyone can scan the same QR code and open the [controller link](https://streamarr.luebke.dev/user-guide/watch-parties/#use-a-phone-as-a-controller) in a browser or the Streamarr Android app. Guests enter a name and tap **Join**. The host checks each code and assigns a player slot. No Streamarr account is required.
+
+Your phone sends gamepad input only. Video and sound stay on the main screen. Use the touch controls or connect a USB or Bluetooth gamepad to your phone.
+
+<p align="center">
+  <a href="docs/docs/assets/screenshots/couch-phone.jpg"><img src="docs/docs/assets/screenshots/previews/couch-phone-800.webp" width="72%" alt="Player 2 using a phone as a controller with touch buttons and two sticks" /></a>
+</p>
 
 ### Playing on Android
 

@@ -14,6 +14,9 @@ for image in home party movie series reader games "${large[@]}"; do
   fi
 done
 encode desktop-home 800 83
+for image in couch-local couch-split couch-phone; do
+  encode "$image" 800 90
+done
 for image in phone music-mobile music-player-mobile music-queue-mobile; do
   encode "$image" 320 83
 done

@@ -10,7 +10,7 @@ The [wide home screen](desktop-home.jpg) and [library home](home.jpg) come from 
 
 The web app shows the cast alongside [Interstellar](movie.jpg) in a wide window and below the synopsis of [The Wild Robot](charge-detail.jpg) in a compact window. The [season tabs and episodes](series.jpg) use the same library in the web app.
 
-The guides also show [book search results](reader.jpg), [recent games](games.jpg) and [the party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
+The guides also show [book search results](reader.jpg) and [recent games](games.jpg). Select a screenshot in a guide to open the full-size capture.
 
 ## Web player
 
@@ -27,6 +27,12 @@ The captures use a separate library with local FLAC playback and Wu-Tang Clan co
 ## Books and EPUB reader
 
 The [Books library](books.jpg) shows two reading lists in a separate Streamarr library with fourteen EPUBs from [Standard Ebooks](https://standardebooks.org/about/standard-ebooks-and-the-public-domain). The [reader](epub.jpg) shows the first chapter of [*Alice’s Adventures in Wonderland*](https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel) by Lewis Carroll, illustrated by John Tenniel. Both screenshots come from the web app.
+
+## Parties and Couch Play
+
+The [party dialog](party.jpg) shows how a host can let players take turns with one shared controller. The [local multiplayer](couch-local.jpg) and [split screen](couch-split.jpg) screenshots show the Couch Play settings in the Streamarr web app. All three captures use a test account. The Couch Play examples show four players.
+
+The [phone controller](couch-phone.jpg) shows the Streamarr web app in a mobile browser with a simulated guest connection.
 
 ## Android gameplay
 
