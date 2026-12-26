@@ -31,6 +31,20 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+it('drops a pending picker response when its account leaves the main layout', async () => {
+  const store = useListsStore()
+  const answer = deferred()
+  api.get.mockImplementationOnce(() => answer.promise)
+  const pending = store.fetchUserLists('first-user')
+  expect(store.isLoading).toBe(true)
+  store.clearLists()
+  expect(store.isLoading).toBe(false)
+  answer.resolve({ data: { items: [{ guid: 'old-list' }], total: 1 } })
+  await pending
+  expect(store.initialized).toBe(false)
+  expect(store.getUserLists).toEqual([])
+})
+
 // ─── fetchList: stale responses must not win ─────────────────────────────────
 
 describe('fetchList request-id guard', () => {

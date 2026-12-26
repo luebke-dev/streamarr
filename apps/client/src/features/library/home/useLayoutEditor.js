@@ -23,7 +23,8 @@ export function useLayoutEditor() {
   const editMode = ref(false)
   const layoutExists = ref(false)
   const layoutGuid = ref(null)
-  const allSections = ref([])
+  // Edits replace the array. Rendered items can contain entire catalog rows.
+  const allSections = shallowRef([])
   const { genreOptions, listOptions, platformOptions, loadReferenceData } = useLayoutOptions()
   const saving = ref(false)
 

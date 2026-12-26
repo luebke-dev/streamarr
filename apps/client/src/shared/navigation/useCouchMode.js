@@ -106,7 +106,14 @@ function discover() {
   }
   if (navigating.value && !blocked()) {
     const valid = items.filter((item) => !item.decorative)
-    const desired = valid.find((item) => item.id === pending)
+    const targetRow = controllerReturnTarget()
+    // Occurrence numbers can change while duplicate titles in earlier rows
+    // are still offscreen. Prefer the actual card in its original row.
+    const desired = valid.find(({ id }) => {
+      if (!targetRow?.row || !targetRow.item) return id === pending
+      const el = elements.get(id)
+      return el.dataset?.couchItem === targetRow.item && rowOf(el) === targetRow.row
+    })
     // The label of a mounted control can change while it stays focused.
     const selected = valid.find((item) => elements.get(item.id) === current)
     if (selected) focusId.value = selected.id
@@ -152,20 +159,36 @@ function refresh() {
     }
   }, 60)
 }
+function rowOf(element) {
+  return element?.closest?.('[data-tv-row]')?.dataset.tvRow
+}
+
 function onRoute(key) {
   if (route && focusId.value && root === document) {
-    historyFocus.set(route, focusId.value)
+    historyFocus.set(route, {
+      id: focusId.value,
+      row: rowOf(current),
+      item: current?.dataset?.couchItem,
+    })
     if (historyFocus.size > 40) historyFocus.delete(historyFocus.keys().next().value)
   }
   route = key
   returnFocus = new WeakMap()
   keyboard.value = null
   waitingForContent = true
-  pending = historyFocus.get(key)
+  pending = historyFocus.get(key)?.id
   focusId.value = null
   clearFocus()
   refresh()
 }
+
+// Reveal only the deferred row and card needed to restore gamepad focus.
+export function controllerReturnTarget() {
+  if (!navigating.value || !pending || root !== document) return
+  const saved = historyFocus.get(route)
+  if (pending === saved?.id) return saved
+}
+
 async function move(direction, steps = 1) {
   if (blocked()) return
   navigating.value = true

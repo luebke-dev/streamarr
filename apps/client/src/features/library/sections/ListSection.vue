@@ -8,14 +8,19 @@
     @item-click="$emit('navigate-to-item', $event)"
   />
   <div v-else-if="prefix">
-    <MediaRowSection
-      @play-item="$emit('play-item', $event)"
-      @item-click="$emit('navigate-to-item', $event)"
-      v-for="sub in prefixLists"
+    <DeferredSection
+      v-for="(sub, i) in prefixLists"
       :key="sub.guid"
-      :title="getListName(sub)"
-      :items="sub.items"
-    />
+      :row-key="`${section.guid}/${sub.guid}`"
+      :eager="i === 0"
+    >
+      <MediaRowSection
+        :title="getListName(sub)"
+        :items="sub.items"
+        @play-item="$emit('play-item', $event)"
+        @item-click="$emit('navigate-to-item', $event)"
+      />
+    </DeferredSection>
   </div>
 
   <!-- Normal single-list mode -->
@@ -45,6 +50,7 @@ import { itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import { useListTranslation } from 'src/features/library/lists/useListTranslation'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
+import DeferredSection from './DeferredSection.vue'
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -189,6 +195,6 @@ watch(
       if (current) loading.value = false
     }
   },
-  { deep: true, immediate: true },
+  { immediate: true },
 )
 </script>

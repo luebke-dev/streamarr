@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watchEffect } from 'vue'
+import { computed, ref, shallowRef, watchEffect } from 'vue'
 import { displayPreferences } from 'src/shared/api/displayPreferences'
 import {
   accountColors,
   applyAccountColors,
+  applyBranding,
   colorRoles,
   isOpaqueHex,
   themeColors,
@@ -12,18 +13,37 @@ import {
 const preferences = displayPreferences('appearance')
 
 export const useAppearanceStore = defineStore('appearance', () => {
-  const defaults = themeColors()
+  const defaults = shallowRef(themeColors())
   const saved = ref({})
   const draft = ref(null)
   const status = ref('idle')
   const saving = ref(false)
   const current = computed(() => draft.value ?? saved.value)
-  const values = computed(() => ({ ...defaults, ...current.value }))
+  const values = computed(() => ({ ...defaults.value, ...current.value }))
   const valid = computed(() => colorRoles.every((role) => isOpaqueHex(values.value[role])))
   const dirty = computed(() => colorRoles.some((role) => current.value[role] !== saved.value[role]))
   let version = 0
 
-  watchEffect((cleanup) => cleanup(applyAccountColors(current.value)), { flush: 'sync' })
+  let restoreTheme
+  watchEffect(
+    (cleanup) => {
+      restoreTheme = applyAccountColors(current.value)
+      cleanup(() => restoreTheme())
+    },
+    { flush: 'sync' },
+  )
+
+  // A slow theme can arrive after login or even during a palette preview.
+  // Read its true defaults, then layer the current account back on top.
+  function setServerTheme(configuration, theme) {
+    restoreTheme()
+    try {
+      applyBranding(configuration, theme)
+      defaults.value = themeColors()
+    } finally {
+      restoreTheme = applyAccountColors(current.value)
+    }
+  }
 
   async function load() {
     if (status.value === 'idle' || saving.value || draft.value || document.hidden) return
@@ -93,6 +113,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
     values,
     valid,
     dirty,
+    setServerTheme,
     connect,
     load,
     edit,

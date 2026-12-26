@@ -179,7 +179,7 @@
           v-else
           type="list"
           class="list-rows"
-          scroll-target="body"
+          :scroll-target="MOBILE_SCROLL_TARGET"
           :items="listItems"
           :virtual-scroll-item-size="72"
           v-slot="{ item }"
@@ -278,6 +278,7 @@ import {
 } from 'src/shared/composables/useMediaFormatters'
 import { posterUrl } from 'src/shared/utils/posterUrls'
 import { usePageTitle } from 'src/shared/navigation/usePageTitle'
+import { MOBILE_SCROLL_TARGET } from 'src/shared/navigation/mobileNav'
 import { useListTranslation } from 'src/features/library/lists/useListTranslation'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 

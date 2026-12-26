@@ -5,7 +5,13 @@
     </div>
 
     <div v-else class="genre-sections">
-      <div v-for="genre in visibleGenres" :key="genre.id" :ref="(el) => setSentinel(genre.id, el)">
+      <DeferredSection
+        v-for="(genre, index) in visibleGenres"
+        :key="genre.id"
+        :row-key="`${section.guid}/${genre.id}`"
+        :eager="index === 0"
+        @reveal="loadGenreItems(genre)"
+      >
         <MediaRowSection
           :title="genre.name"
           :items="genre.items || []"
@@ -15,13 +21,14 @@
           @item-click="$emit('navigate-to-item', $event)"
           @play-item="$emit('play-item', $event)"
         />
-      </div>
+      </DeferredSection>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
+import { shallowRef, shallowReactive, onMounted, computed } from 'vue'
+import DeferredSection from './DeferredSection.vue'
 import { useRouter } from 'vue-router'
 import { searchMedia, getGenresWithItems, getGenres } from 'src/features/search/searchApi'
 import { getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
@@ -37,8 +44,8 @@ defineEmits(['navigate-to-item', 'play-item'])
 
 const router = useRouter()
 
-const genres = ref([])
-const loadingGenres = ref(false)
+const genres = shallowRef([])
+const loadingGenres = shallowRef(false)
 
 const maxItemsPerGenre = computed(() => props.section.config?.max_items_per_genre || 10)
 const filters = computed(() => props.section.config?.filters || {})
@@ -49,13 +56,8 @@ const hasFilters = computed(() => {
 
 // Only show genres that haven't been loaded yet (skeleton) or have items
 const visibleGenres = computed(() =>
-  genres.value.filter((g) => g.items === null || g.items.length > 0),
+  genres.value.filter((g) => g.items === null || g.items?.length > 0),
 )
-
-// Track which genres have already been loaded or are in-flight
-const loadedGenres = new Set()
-const sentinelElements = new Map()
-let observer = null
 
 function viewAllGenre(genreId) {
   const params = new URLSearchParams()
@@ -69,56 +71,11 @@ function viewAllGenre(genreId) {
   router.push(`/search?${params.toString()}`)
 }
 
-function setSentinel(genreId, el) {
-  if (!el) {
-    // Element unmounted — clean up
-    const prev = sentinelElements.get(genreId)
-    if (prev && observer) {
-      observer.unobserve(prev)
-    }
-    sentinelElements.delete(genreId)
-    return
-  }
-
-  sentinelElements.set(genreId, el)
-  if (observer) {
-    observer.observe(el)
-  }
-}
-
-function createObserver() {
-  observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-
-        // Find which genre this sentinel belongs to
-        for (const [genreId, el] of sentinelElements.entries()) {
-          if (el === entry.target) {
-            loadGenreItems(genreId)
-            break
-          }
-        }
-      }
-    },
-    { rootMargin: '200px' },
-  )
-
-  // Observe any sentinels already registered
-  for (const el of sentinelElements.values()) {
-    observer.observe(el)
-  }
-}
-
 // Filter path only: fetch one genre's items via the search API (the search
 // endpoint is the only one that honours availability/has_poster/platform_id).
-async function loadGenreItems(genreId) {
-  if (loadedGenres.has(genreId)) return
-  loadedGenres.add(genreId)
-
-  const genre = genres.value.find((g) => g.id === genreId)
-  if (!genre) return
-
+async function loadGenreItems(genre) {
+  if (genre.items !== null) return
+  const genreId = genre.id
   try {
     const f = filters.value
     const payload = {
@@ -145,12 +102,6 @@ async function loadGenreItems(genreId) {
   } catch (error) {
     logger.error(`Error loading items for genre ${genreId}:`, error)
     genre.items = []
-  } finally {
-    // Stop observing this sentinel since it is loaded
-    const el = sentinelElements.get(genreId)
-    if (el && observer) {
-      observer.unobserve(el)
-    }
   }
 }
 
@@ -163,14 +114,7 @@ async function loadAllGenresWithItems() {
     const params = { max_items_per_genre: maxItemsPerGenre.value }
     if (props.mediaType) params.media_type = props.mediaType
     const response = await getGenresWithItems(params)
-    const data = Array.isArray(response) ? response : []
-    genres.value = data.map((g) =>
-      reactive({
-        id: g.id,
-        name: g.name,
-        items: g.items || [],
-      }),
-    )
+    genres.value = Array.isArray(response) ? response : []
   } catch (error) {
     logger.error('Error loading genres with items:', error)
     genres.value = []
@@ -187,7 +131,7 @@ async function loadGenreList() {
     const rawGenres = (await getGenres(params)) || []
     // Wrap each genre in a reactive object with loading/items state
     genres.value = rawGenres.map((g) =>
-      reactive({
+      shallowReactive({
         id: g.id,
         name: g.name,
         items: null,
@@ -205,19 +149,9 @@ onMounted(async () => {
     // Filters active: fetch the genre list, then lazy-load each genre's items
     // via the search API as its row scrolls into view.
     await loadGenreList()
-    createObserver()
   } else {
     // No filters: a single request returns all genres with their items.
     await loadAllGenresWithItems()
   }
-})
-
-onBeforeUnmount(() => {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-  sentinelElements.clear()
-  loadedGenres.clear()
 })
 </script>

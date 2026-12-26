@@ -1,5 +1,5 @@
 // Only run against a fresh, disposable local Compose project.
-const { chromium, request } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { chromium, request, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const { checkControllerPages, checkPadFocus } = require('./controller.cjs')
 const { randomBytes } = require('node:crypto')
 const assert = require('node:assert/strict')
@@ -226,10 +226,46 @@ async function checkMobileHistory(page) {
   }
 }
 
+async function checkMobileFooter(page) {
+  // Mobile Firefox can report more layout height than is actually visible.
+  const bar = page.locator('.mobile-nav__bar')
+  await bar.waitFor()
+  const area = page.locator('.main-shell.q-layout-container > .absolute-full > .scroll')
+  const spacer = await page.addStyleTag({content: '.main-pages { min-height: 200vh }'})
+  const visible = await page.evaluate(() => {
+    const height = Math.floor(window.visualViewport.height * 0.75)
+    Object.defineProperty(window.visualViewport, 'height', {configurable: true, value: height})
+    window.visualViewport.dispatchEvent(new Event('resize'))
+    return height
+  })
+  try {
+    await page.waitForFunction(height => {
+      const rect = document.querySelector('.mobile-nav__bar')?.getBoundingClientRect()
+      return rect && Math.abs(rect.bottom - height) < 1
+    }, visible)
+    for (const top of [240, 0]) {
+      await area.evaluate((el, y) => el.scrollTo(0, y), top)
+      assert.equal(await area.evaluate(el => el.scrollTop), top)
+      assert.equal(await page.evaluate(() => window.scrollY), 0)
+      const buttons = await bar.locator('button').evaluateAll(items => items.map(button => {
+        const {left, top, width, height} = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+      }))
+      assert.deepEqual(buttons, [true, true, true])
+    }
+  } finally {
+    await spacer.evaluate(el => el.remove())
+    await page.evaluate(() => {
+      delete window.visualViewport.height
+      window.visualViewport.dispatchEvent(new Event('resize'))
+    })
+  }
+}
+
 async function checkRemotePlayback(page, email, password, title) {
   // A second context must sign in as a separate device with its own socket.
   const phone = await page.context().browser().newPage({
-    locale: 'en-US', viewport: { width: 412, height: 906 },
+    ...devices['Pixel 5'], locale: 'en-US', viewport: { width: 412, height: 906 },
   })
   try {
     await phone.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
@@ -253,6 +289,7 @@ async function checkRemotePlayback(page, email, password, title) {
       return video && !video.paused && video.currentTime > before + 0.25
     }, time)
     console.log('Second device paused and resumed playback in the original player')
+    await checkMobileFooter(phone)
   } finally { await phone.close() }
 }
 

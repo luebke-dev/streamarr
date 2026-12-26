@@ -55,13 +55,33 @@ it('mixes lists fetched by the client when no rendered layout is available', asy
   view.unmount()
 })
 it('preserves independent rows for other prefixes', async () => {
+  let reveal
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback) {
+        this.callback = callback
+      }
+      observe(target) {
+        reveal = () => this.callback([{ target, isIntersecting: true }], this)
+      }
+      disconnect() {}
+    },
+  )
   const view = render({
     config: { list_update_source_prefix: 'rec:because:' },
     rendered_prefix_lists: lists,
   })
-  await flushPromises()
-  expect(view.findAllComponents({ name: 'MediaRowSection' })).toHaveLength(2)
-  view.unmount()
+  try {
+    await flushPromises()
+    expect(view.findAllComponents({ name: 'MediaRowSection' })).toHaveLength(1)
+    reveal()
+    await flushPromises()
+    expect(view.findAllComponents({ name: 'MediaRowSection' })).toHaveLength(2)
+  } finally {
+    view.unmount()
+    vi.unstubAllGlobals()
+  }
 })
 
 const album = { guid: 'album', media_type: 'ALBUMS' }

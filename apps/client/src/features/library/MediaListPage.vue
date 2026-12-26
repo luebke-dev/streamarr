@@ -1,11 +1,12 @@
 <template>
-  <div class="media-list-page">
+  <q-page class="media-list-page">
     <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
     <MediaLoadingState v-else-if="loadingLayout" />
     <template v-else-if="catalogEmpty && !editor.editMode.value">
       <SectionRenderer
         v-if="launcherSection"
+        eager
         :section="launcherSection"
         :media-type="mediaType"
         @play-item="playItem"
@@ -33,6 +34,7 @@
         >
           <SectionRenderer
             :section="section"
+            :eager="idx < 2"
             :media-type="mediaType"
             :edit-mode="editor.editMode.value"
             @navigate-to-item="navigateToItem"
@@ -43,6 +45,7 @@
         <SectionRenderer
           v-else
           :section="section"
+          :eager="idx < 2"
           :media-type="mediaType"
           @navigate-to-item="navigateToItem"
           @play-item="playItem"
@@ -102,7 +105,7 @@
 
     <!-- Section config dialog -->
     <SectionConfigDialog
-      v-if="!route.meta.localOnly"
+      v-if="!route.meta.localOnly && editor.editMode.value"
       v-model="editor.showConfigDialog.value"
       :section="editor.editingSection.value"
       :media-type="mediaType"
@@ -141,16 +144,24 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
-  </div>
+  </q-page>
 </template>
 
 <script setup>
 import MediaLoadingState from 'src/shared/components/MediaLoadingState.vue'
-import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
+import {
+  ref,
+  shallowRef,
+  computed,
+  onMounted,
+  onUnmounted,
+  watch,
+  provide,
+  defineAsyncComponent,
+} from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { searchGamesIgdb } from 'src/features/gaming/gameCatalog'
-import LibraryEmptyState from 'src/features/library/LibraryEmptyState.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from 'src/features/library/sections/MusicLibraryLinks.vue'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
@@ -158,13 +169,15 @@ import { MediaTypes } from 'src/features/library/mediaApi'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useLayoutEditor, provideLayoutEditor } from 'src/features/library/home/useLayoutEditor'
 import { arrangeHome, loadPageSections } from 'src/features/library/home/homeSections'
-import LocalMediaSection from 'src/features/library/sections/LocalMediaSection.vue'
 import SectionRenderer from 'src/features/library/sections/SectionRenderer.vue'
-import SectionEditOverlay from 'src/features/library/sections/SectionEditOverlay.vue'
-import AddSectionButton from 'src/features/library/sections/AddSectionButton.vue'
-import SectionConfigDialog from 'src/features/library/sections/SectionConfigDialog.vue'
 import { useMediaRowActions } from 'src/features/library/home/useMediaSection'
 import { logger } from 'src/shared/utils/logger'
+
+const LibraryEmptyState = defineAsyncComponent(() => import('./LibraryEmptyState.vue'))
+const LocalMediaSection = defineAsyncComponent(() => import('./sections/LocalMediaSection.vue'))
+const SectionEditOverlay = defineAsyncComponent(() => import('./sections/SectionEditOverlay.vue'))
+const AddSectionButton = defineAsyncComponent(() => import('./sections/AddSectionButton.vue'))
+const SectionConfigDialog = defineAsyncComponent(() => import('./sections/SectionConfigDialog.vue'))
 
 const route = useRoute()
 const { navigateToItem, playItem } = useMediaRowActions()
@@ -173,13 +186,13 @@ const authStore = useAuthStore()
 const editor = useLayoutEditor()
 provideLayoutEditor(editor)
 provide('reloadPosterRows', () => {
-  if (!editor.editMode.value && !route.meta.localOnly) void loadLayout()
+  if (!editor.editMode.value && !route.meta.localOnly) void loadLayout(true)
 })
 
 // Layout state
 const loadingLayout = ref(false)
 const catalogEmpty = ref(false)
-const layoutSections = ref([])
+const layoutSections = shallowRef([])
 const homePrefs = ref({})
 const { layoutExists } = editor
 const isFallbackLayout = ref(false)
@@ -227,7 +240,7 @@ let igdbRefreshTimer = null
 
 let layoutGeneration = 0
 
-async function loadLayout() {
+async function loadLayout(refresh = false) {
   const generation = ++layoutGeneration
   const current = () => generation === layoutGeneration && !editor.editMode.value
   loadingLayout.value = !layoutSections.value.length
@@ -268,6 +281,7 @@ async function loadLayout() {
         if (current()) homePrefs.value = prefs
       },
       mediaType.value,
+      refresh,
     )
   } catch (error) {
     if (!current()) return
@@ -395,14 +409,11 @@ watch(
   },
 )
 
-// Sync editor changes back to the normal display sections
-watch(
-  () => editor.allSections.value,
-  (sections) => {
-    layoutSections.value = sections.filter((s) => s.is_enabled)
-  },
-  { deep: true },
-)
+// The editor replaces section definitions on save, reorder and reload.
+// Never traverse the rendered media catalog when observing those changes.
+watch(editor.allSections, (sections) => {
+  layoutSections.value = sections.filter((s) => s.is_enabled)
+})
 
 // IGDB Search
 async function searchIgdb() {
@@ -415,7 +426,7 @@ async function searchIgdb() {
     if (igdbRefreshTimer) clearTimeout(igdbRefreshTimer)
     igdbRefreshTimer = setTimeout(() => {
       igdbRefreshTimer = null
-      loadLayout()
+      loadLayout(true)
     }, 2000)
   } catch (error) {
     logger.error('Error searching IGDB:', error)
@@ -465,7 +476,6 @@ onUnmounted(() => {
 
 <style lang="scss" scoped>
 .media-list-page {
-  min-height: 100vh;
   background: $dark;
   padding-bottom: 2rem;
 }

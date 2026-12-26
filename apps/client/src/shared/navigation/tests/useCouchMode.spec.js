@@ -150,6 +150,39 @@ describe('useCouchMode', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
+  it('restores a title in the correct deferred row even when its occurrence number changes', async () => {
+    desktop = false
+    const { useCouchMode, controllerReturnTarget } = await freshModule()
+    const { api } = await mountComposable(useCouchMode)
+    const row = (key, top) => {
+      const el = document.createElement('div')
+      el.dataset.tvRow = key
+      const card = document.createElement('button')
+      card.dataset.couchItem = 'same-title'
+      card.getBoundingClientRect = () => ({ top, left: 0, width: 100, height: 80 })
+      el.appendChild(card)
+      document.body.appendChild(el)
+      return card
+    }
+    row('hero', 0)
+    const middle = row('recent', 100)
+    const last = row('lists/games', 200)
+    api.onRoute('/')
+    await api.move('down')
+    await api.move('down')
+    expect(document.activeElement).toBe(last)
+    api.onRoute('/media/a')
+    middle.parentElement.remove()
+    last.parentElement.remove()
+    api.onRoute('/')
+    await api.reportLayout()
+    expect(controllerReturnTarget()).toMatchObject({ row: 'lists/games', item: 'same-title' })
+    const restored = row('lists/games', 200)
+    await api.reportLayout()
+    expect(document.activeElement).toBe(restored)
+    expect(controllerReturnTarget()).toBeUndefined()
+  })
+
   it('asks the shell for the pad count instead of assuming one', async () => {
     invoke.mockImplementation(async (command) => {
       if (command === 'couch_state') return { focus: 'x', active: true, pads: 0 }

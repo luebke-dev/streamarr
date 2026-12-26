@@ -13,6 +13,8 @@ import { offlineItems, offlineItem } from 'src/features/downloads/offlineLibrary
 import { useAuthStore } from 'src/shared/session/auth'
 import { getInstallStatus } from 'src/features/auth/authService'
 import { logger } from 'src/shared/utils/logger'
+import { MOBILE_SCROLL_TARGET } from 'src/shared/navigation/mobileNav'
+import { preparePageLayout } from 'src/features/library/home/homeSections'
 
 /*
  * If not building with SSR mode, you can
@@ -32,8 +34,11 @@ export default defineRouter(function (/* { store, ssrContext } */) {
       : createWebHashHistory
 
   const Router = createRouter({
-    scrollBehavior: (to, from, saved) =>
-      to.path === '/search' && saved ? saved : { left: 0, top: 0 },
+    scrollBehavior(to, from, saved) {
+      if (to.path === '/search' && saved) return saved
+      document.querySelector(MOBILE_SCROLL_TARGET)?.scrollTo(0, 0)
+      return { left: 0, top: 0 }
+    },
     routes,
 
     // Leave this as is and make changes in quasar.conf.js instead!
@@ -148,6 +153,15 @@ export default defineRouter(function (/* { store, ssrContext } */) {
           next('/')
           return
         }
+      }
+
+      if (
+        authStore.isLoggedIn &&
+        authStore.user?.guid &&
+        !to.meta.localOnly &&
+        (to.meta.isHome || to.params.mediaType)
+      ) {
+        void preparePageLayout(authStore.isSuperuser, to.params.mediaType)
       }
 
       // Allow navigation

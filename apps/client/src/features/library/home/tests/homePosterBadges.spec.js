@@ -66,6 +66,33 @@ it.each([
   view.unmount()
 })
 
+it('keeps the scroll width and reveals offscreen cards before the focus reaches them', async () => {
+  const entries = Array.from({ length: 60 }, (_, i) => ({ ...movie, guid: 'movie-' + i }))
+  const view = mount(ListSection, {
+    props: { section: { rendered_items: entries } },
+    global: posterOptions,
+  })
+  const row = view.get('.media-scrollable-row')
+  expect(row.findAll('.media-item')).toHaveLength(60)
+  expect(row.findAll('.poster-card').length).toBeLessThan(30)
+  Object.defineProperties(row.element, {
+    scrollWidth: { value: 12000 },
+    clientWidth: { value: 1000 },
+  })
+  row.element.scrollLeft = 6000
+  await row.trigger('scroll')
+  expect(row.find('[data-couch-item="movie-36"]').exists()).toBe(true)
+  expect(row.find('[data-couch-item="movie-59"]').exists()).toBe(false)
+  row.element.scrollLeft = 11000
+  await row.trigger('scroll')
+  await row.get('[data-couch-item="movie-59"]').trigger('click')
+  expect(view.emitted('navigate-to-item')[0][0].guid).toBe('movie-59')
+  row.element.scrollLeft = 0
+  await row.trigger('scroll')
+  expect(row.findAll('.poster-card')).toHaveLength(60)
+  view.unmount()
+})
+
 it('keeps trailer titles, years and counts visible below the artwork without hovering', async () => {
   const entry = { media_item: { ...movie, release_date: '2021-01-03' }, trailer_count: 2 }
   const view = mount(TrailersSection, {

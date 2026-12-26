@@ -1,5 +1,12 @@
 <template>
-  <q-layout view="lHh Lpr lFf" data-tv-shell :data-tv-libraries="canBrowse || undefined">
+  <q-layout
+    view="lHh Lpr lFf"
+    :container="mobileBrowser"
+    :style="mobileHeight ? { height: mobileHeight } : undefined"
+    class="main-shell"
+    data-tv-shell
+    :data-tv-libraries="canBrowse || undefined"
+  >
     <q-header class="bg-dark">
       <q-toolbar class="stream-toolbar">
         <template v-if="!searchMode">
@@ -10,8 +17,16 @@
             :class="{ 'with-nav': !isMobile }"
           />
           <nav v-if="!isMobile" class="library-nav" :aria-label="t('drawer.libraries')">
-            <router-link to="/">{{ t('home') }}</router-link>
-            <router-link v-for="entry in linksList" :key="entry.link" :to="entry.link">
+            <router-link to="/" @pointerenter="prepareLibrary()" @focus="prepareLibrary()">
+              {{ t('home') }}
+            </router-link>
+            <router-link
+              v-for="entry in linksList"
+              :key="entry.link"
+              :to="entry.link"
+              @pointerenter="prepareLibrary(entry.type)"
+              @focus="prepareLibrary(entry.type)"
+            >
               {{ entry.title }}
             </router-link>
             <button
@@ -106,7 +121,7 @@
     <q-page-container class="main-pages">
       <!-- Global Banners -->
       <GlobalBanners />
-      <FriendRequestBanner v-if="route.path !== '/friends'" />
+      <FriendRequestBanner v-if="settingsStore.isFriendsEnabled && route.path !== '/friends'" />
 
       <router-view v-if="playerRoute" :route="playerRoute" v-slot="{ Component }">
         <component
@@ -123,11 +138,8 @@
     </q-page-container>
 
     <!-- Quasar reserves the measured height of the whole stack, including the safe area. -->
-    <q-footer
-      v-if="isMobile || audioPlayerStore.isVisible || remoteControl.hasRemoteTarget"
-      class="app-footer bg-dark"
-    >
-      <AudioPlayer />
+    <q-footer v-if="isMobile || showPlayer" class="app-footer bg-dark">
+      <AudioPlayer v-if="showPlayer" />
       <nav v-if="isMobile" class="mobile-nav__bar" :aria-label="$t('mobileNav.label')">
         <button
           v-for="tab in mobileTabs"
@@ -173,6 +185,8 @@
             :link="entry.link"
             :icon="entry.icon"
             :data-tv-default="index === 0 ? '' : undefined"
+            @pointerdown="prepareLibrary(entry.type)"
+            @focus="prepareLibrary(entry.type)"
           />
         </q-list>
         <q-list v-if="authStore.isLoggedIn" separator dense>
@@ -249,7 +263,7 @@
 </template>
 
 <script setup>
-import { shallowRef, ref, onMounted, onUnmounted, watch, computed } from 'vue'
+import { shallowRef, ref, onMounted, onUnmounted, watch, computed, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -267,18 +281,21 @@ import RemoteControlButton from 'src/features/remote-control/RemoteControlButton
 import CouchModeButton from 'src/shared/navigation/CouchModeButton.vue'
 import GlobalBanners from 'src/features/notifications/GlobalBanners.vue'
 import CouchSelectionBar from 'src/features/gaming/couch-play/CouchSelectionBar.vue'
-import FriendRequestBanner from 'src/features/account/social/FriendRequestBanner.vue'
-import AudioPlayer from 'src/features/music/AudioPlayer.vue'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { logger } from 'src/shared/utils/logger'
 import { provideLayoutToolbar } from 'src/features/library/home/useLayoutEditor'
-import { isAndroidApp, isDesktopApp } from 'src/platform/runtime'
+import { preparePageLayout } from 'src/features/library/home/homeSections'
+import { isAndroidApp, isDesktopApp, isIosApp } from 'src/platform/runtime'
 import { activeMobileTab } from 'src/shared/navigation/mobileNav'
 import { useHeaderSearch } from 'src/features/search/useHeaderSearch'
 
 import { useControllerActions, useCouchMode } from 'src/shared/navigation/useCouchMode'
 
+const AudioPlayer = defineAsyncComponent(() => import('src/features/music/AudioPlayer.vue'))
+const FriendRequestBanner = defineAsyncComponent(
+  () => import('src/features/account/social/FriendRequestBanner.vue'),
+)
 const couch = useCouchMode()
 const router = useRouter()
 const route = useRoute()
@@ -296,6 +313,7 @@ const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
 const audioPlayerStore = useAudioPlayerStore()
 const remoteControl = useRemoteControlStore()
+const showPlayer = computed(() => audioPlayerStore.isVisible || remoteControl.hasRemoteTarget)
 // Keep the player in one DOM position so the browser retains the decoder and buffer.
 const pinned = shallowRef(null)
 const mini = computed(() => route.name !== 'play' && !!pinned.value)
@@ -347,6 +365,7 @@ const linksList = computed(() => {
   return settingsStore.availableLibraries
     .filter(({ type, enabled }) => enabled && (!allowed?.length || allowed.includes(type)))
     .map(({ type }) => ({
+      type,
       title: t(type.toLowerCase()),
       icon: libraryIcons[type] || 'mdi-folder',
       link: `/${type.toLowerCase()}`,
@@ -354,10 +373,50 @@ const linksList = computed(() => {
     }))
 })
 
+function prepareLibrary(type) {
+  const connection = navigator.connection
+  if (
+    !authStore.isLoggedIn ||
+    route.meta.localOnly ||
+    document.hidden ||
+    navigator.onLine === false ||
+    connection?.saveData ||
+    ['slow-2g', '2g', '3g'].includes(connection?.effectiveType)
+  )
+    return
+  if (type ? route.params.mediaType === type.toLowerCase() : route.meta.isHome) return
+  return preparePageLayout(authStore.isSuperuser, type)
+}
+
 // Android keeps its bottom bar even in landscape.
 const nativeApp = isAndroidApp() || isDesktopApp()
+// Keep one scroll container across orientation changes so the player stays mounted.
+const mobileBrowser = Boolean($q.platform.is.mobile && !nativeApp && !isIosApp())
+const mobileHeight = ref()
+if (mobileBrowser && window.visualViewport) {
+  const viewport = window.visualViewport
+  const resize = () => {
+    if (viewport.height > 0) mobileHeight.value = `${viewport.height}px`
+  }
+  resize()
+  onMounted(() => viewport.addEventListener('resize', resize))
+  onUnmounted(() => viewport.removeEventListener('resize', resize))
+}
 const isMobile = computed(() => isAndroidApp() || $q.screen.lt.md)
 const librarySheetOpen = ref(false)
+// Touch has no hover. While the picker is open, warm only its authorized
+// layouts, one at a time. Leave the in-flight request usable on selection.
+watch([librarySheetOpen, isMobile, linksList], async ([open, mobile, links], _, cleanup) => {
+  if (!open || !mobile) return
+  let active = true
+  cleanup(() => {
+    active = false
+  })
+  for (const { type } of links) {
+    if (!active) break
+    if ((await prepareLibrary(type)) === null) break
+  }
+})
 const listTypeFilter = ref('')
 const listFilterTabs = computed(() => linksList.value.filter((entry) => entry.name))
 const canBrowse = computed(() =>
@@ -470,31 +529,24 @@ function createNewList() {
   })
 }
 
-// Watch for authentication changes
+const accountGuid = computed(() => (authStore.isLoggedIn ? authStore.user?.guid : null))
 watch(
-  () => (authStore.isLoggedIn ? authStore.user?.guid || null : null),
-  async (userGuid, previousGuid) => {
-    logger.debug('[MainLayout] Active user changed:', previousGuid, '->', userGuid)
-
-    if (userGuid === previousGuid) return
+  accountGuid,
+  (userGuid, previousGuid, cleanup) => {
     if (previousGuid) remoteControl.clearTargetDevice()
-
-    if (userGuid) {
-      // Fetch library settings when user logs in
-      await settingsStore.fetchLibrariesSettings()
-      await settingsStore.fetchAvailableLibraries()
-      // Fetch subscription settings when user logs in
-      await settingsStore.fetchSubscriptionSettings()
-      // Fetch invite and friends settings when user logs in
-      await settingsStore.fetchInviteSettings()
-      await settingsStore.fetchFriendsSettings()
-      await listsStore.fetchUserLists(userGuid)
-    } else {
-      listsStore.clearLists()
-    }
+    if (!userGuid) return
+    cleanup(() => listsStore.clearLists())
+    void settingsStore.fetchAvailableLibraries()
+    void settingsStore.fetchFriendsSettings()
   },
   { immediate: true },
 )
+
+// Personal lists can span many pages. Only the picker needs all of them.
+watch([librarySheetOpen, accountGuid], ([open, userGuid]) => {
+  if (open && userGuid && !listsStore.initialized && !listsStore.isLoading)
+    void listsStore.fetchUserLists(userGuid)
+})
 
 // Global keyboard shortcut: '/' opens search
 function handleGlobalKeydown(event) {
@@ -524,6 +576,15 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.main-shell.q-layout-container {
+  height: 100vh;
+  height: 100dvh;
+
+  :deep(> .absolute-full > .scroll) {
+    overscroll-behavior-y: contain;
+  }
+}
+
 .stream-toolbar {
   max-width: var(--library-width);
   margin: auto;

@@ -54,6 +54,44 @@ async function hero(rendered_items) {
 }
 afterEach(() => vi.clearAllMocks())
 
+it('loads resume information only for the selected show, including rapid swipes back', async () => {
+  const rendered_items = Array.from({ length: 10 }, (_, i) => ({
+    guid: 'show-' + i,
+    media_type: 'SHOWS',
+    backdrop_path: '/hero.jpg',
+    title: 'Show ' + i,
+  }))
+  let resolveFirst
+  api.get
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
+    .mockResolvedValueOnce({ data: { season_number: 4, episode_number: 5 } })
+  const view = mount(HeroCarouselSection, {
+    props: { section: { rendered_items }, mediaType: 'SHOWS' },
+    global: config(),
+  })
+  try {
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/show-0/resume')
+    const carousel = view.getComponent(QCarousel)
+    carousel.vm.$emit('update:modelValue', 2)
+    await flushPromises()
+    expect(api.get).toHaveBeenLastCalledWith('/api/media/shows/show-1/resume')
+    carousel.vm.$emit('update:modelValue', 1)
+    await flushPromises()
+    resolveFirst({ data: { season_number: 2, episode_number: 3 } })
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(view.get('.carousel-subtitle').text()).toBe('S02E03')
+  } finally {
+    view.unmount()
+  }
+})
+
 it('offers only music filters in the library and leaves search to the main navigation', () => {
   const view = mount(MusicLibraryLinks, {
     global: { components: { QBtn, QIcon } },

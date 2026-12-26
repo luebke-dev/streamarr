@@ -1,5 +1,5 @@
 <template>
-  <div class="media-detail-page">
+  <q-page class="media-detail-page">
     <!-- Loading Indicator -->
     <div v-if="loading && preview" class="media-detail-content" aria-busy="true">
       <MediaHeroSection
@@ -355,7 +355,7 @@
         </q-dialog>
       </div>
     </div>
-  </div>
+  </q-page>
 </template>
 
 <script>
@@ -1051,7 +1051,6 @@ export default {
   opacity: 0.6;
 }
 .media-detail-page {
-  min-height: 100vh;
   background: $dark;
 }
 

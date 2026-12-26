@@ -10,15 +10,23 @@ vi.mock('src/platform/authStorage', () => ({ getConfiguredServerUrl: () => '' })
 
 it('loads only visible local posters once and discards results after a user switch', async () => {
   vi.useFakeTimers()
-  const observe = []
+  const observed = new Set()
+  const callbacks = []
   vi.stubGlobal(
     'IntersectionObserver',
     class {
       constructor(cb) {
-        observe.push(() => cb([{ isIntersecting: true }]))
+        callbacks.push((entries) => cb(entries, this))
       }
-      observe() {}
-      disconnect() {}
+      observe(el) {
+        observed.add(el)
+      }
+      unobserve(el) {
+        observed.delete(el)
+      }
+      disconnect() {
+        observed.clear()
+      }
     },
   )
   let finish
@@ -33,13 +41,17 @@ it('loads only visible local posters once and discards results after a user swit
     mount({
       template: '<div />',
       setup() {
-        const badges = usePosterBadges(ref({ $el: {} }), () => ({ guid }))
+        const badges = usePosterBadges(ref({ $el: document.createElement('div') }), () => ({
+          guid,
+        }))
         return { badges }
       },
     }),
   )
   try {
-    observe.slice(0, 3).forEach((fn) => fn())
+    expect(callbacks).toHaveLength(1)
+    expect(observed.size).toBe(4)
+    callbacks[0]([...observed].slice(0, 3).map((target) => ({ target, isIntersecting: true })))
     await nextTick()
     await vi.advanceTimersByTimeAsync(30)
     expect(mock.post).toHaveBeenCalledExactlyOnceWith('/api/overlays/badges', [id])

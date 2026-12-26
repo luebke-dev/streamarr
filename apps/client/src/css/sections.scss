@@ -3,6 +3,10 @@
   --library-gutter: clamp(16px, 3.5vw, 72px);
 }
 
+.section-placeholder {
+  min-height: 300px;
+}
+
 .section-container {
   max-width: var(--library-width);
   margin: 0 auto clamp(24px, 3vw, 48px);

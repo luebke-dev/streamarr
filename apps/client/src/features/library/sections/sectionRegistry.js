@@ -11,14 +11,20 @@
  * EditPageLayoutPage) do not eagerly pull every section chunk into their bundle,
  * and so the registry never creates a circular import.
  */
-import { defineAsyncComponent } from 'vue'
+import { defineAsyncComponent, h } from 'vue'
 
-const asyncSection = (loader) => defineAsyncComponent(loader)
+// Keep the row's space while loading its module. Without this, every row below
+// it can enter the viewport in the same frame and start mounting its cards.
+const loadingComponent = {
+  inheritAttrs: false,
+  render: () => h('div', { class: 'section-placeholder' }),
+}
+const asyncSection = (loader) => defineAsyncComponent({ loader, delay: 0, loadingComponent })
 
 export const sectionRegistry = {
   hero_carousel: {
     component: asyncSection(() => import('src/features/library/sections/HeroCarouselSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/HeroCarouselConfigForm.vue'),
     ),
     icon: 'mdi-image-multiple',
@@ -28,7 +34,7 @@ export const sectionRegistry = {
   },
   genre: {
     component: asyncSection(() => import('src/features/library/sections/GenreSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
     ),
     icon: 'mdi-tag',
@@ -38,7 +44,7 @@ export const sectionRegistry = {
   },
   all_genres: {
     component: asyncSection(() => import('src/features/library/sections/AllGenresSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
     ),
     icon: 'mdi-tag-multiple',
@@ -48,7 +54,7 @@ export const sectionRegistry = {
   },
   list: {
     component: asyncSection(() => import('src/features/library/sections/ListSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/ListSectionConfigForm.vue'),
     ),
     icon: 'mdi-format-list-bulleted',
@@ -58,7 +64,7 @@ export const sectionRegistry = {
   },
   dynamic_search: {
     component: asyncSection(() => import('src/features/library/sections/DynamicSearchSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/DynamicSearchConfigForm.vue'),
     ),
     icon: 'mdi-magnify',
@@ -68,7 +74,7 @@ export const sectionRegistry = {
   },
   latest_items: {
     component: asyncSection(() => import('src/features/library/sections/LatestItemsSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/LatestItemsConfigForm.vue'),
     ),
     icon: 'mdi-clock-outline',
@@ -80,7 +86,7 @@ export const sectionRegistry = {
     component: asyncSection(
       () => import('src/features/library/sections/ContinueWatchingSection.vue'),
     ),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/ContinueWatchingConfigForm.vue'),
     ),
     icon: 'mdi-play-circle',
@@ -116,7 +122,7 @@ export const sectionRegistry = {
   },
   trailers: {
     component: asyncSection(() => import('src/features/library/sections/TrailersSection.vue')),
-    configForm: asyncSection(
+    configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/TrailersConfigForm.vue'),
     ),
     icon: 'mdi-movie-open-play',

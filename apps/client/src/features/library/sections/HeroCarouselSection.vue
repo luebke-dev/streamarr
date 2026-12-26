@@ -12,6 +12,7 @@
       :secondary-button-label="$t('common.moreInfo')"
       :empty-icon="emptyIcon"
       :empty-message="$t('common.noTrending', 'No trending items')"
+      @active-item="loadShowResume"
       @primary-action="$emit('play-item', $event)"
       @secondary-action="$emit('navigate-to-item', $event)"
     />
@@ -32,7 +33,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
@@ -119,21 +120,20 @@ function getSubtitle(item) {
   return null
 }
 
-async function fetchShowResumeInfo() {
-  const shows = items.value.filter((item) => getItemType(item) === 'show')
-  for (const show of shows) {
-    if (showResumeInfo.value[show.guid]) continue
-    try {
-      const res = await getShowResume(show.guid)
-      showResumeInfo.value[show.guid] = {
-        season: res?.season_number || 1,
-        episode: res?.episode_number || 1,
-      }
-    } catch (e) {
-      // Resume position unavailable; fall back to S01E01
-      logger.debug('Failed to load resume info, defaulting to S01E01', e)
-      showResumeInfo.value[show.guid] = { season: 1, episode: 1 }
+async function loadShowResume(item) {
+  const guid = item.guid
+  if (!guid || getItemType(item) !== 'show' || Object.hasOwn(showResumeInfo.value, guid)) return
+  // A fast swipe back to the same show can happen before the request completes.
+  showResumeInfo.value[guid] = null
+  try {
+    const res = await getShowResume(guid)
+    showResumeInfo.value[guid] = {
+      season: res?.season_number || 1,
+      episode: res?.episode_number || 1,
     }
+  } catch (e) {
+    logger.debug('Failed to load resume info, defaulting to S01E01', e)
+    showResumeInfo.value[guid] = { season: 1, episode: 1 }
   }
 }
 
@@ -221,6 +221,4 @@ const { items, loading } = useSectionData({
     return loadFromTrending(mediaType)
   },
 })
-
-watch(items, fetchShowResumeInfo)
 </script>

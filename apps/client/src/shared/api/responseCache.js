@@ -48,7 +48,7 @@ export async function fetchCachedResponse({ key, send, current, catalog, options
   const ttlMs = options.ttlMs ?? 60_000
   const staleTtlMs = options.staleTtlMs ?? 10 * 60_000
   let cached = memoryCache.get(key)
-  if (!cached && persist) {
+  if (!cached && persist && !pendingRequests.has(key)) {
     const generation = invalidation
     const saved = await readPersistentEntry(key)
     if (!current()) throw new Error('API cache scope changed')
@@ -78,13 +78,27 @@ export async function fetchCachedResponse({ key, send, current, catalog, options
   let pending = pendingRequests.get(key)
   if (!pending) {
     pending = { invalidated: false }
-    pending.request = send()
+    // Only opt-in, complete responses can be reused after a 304. A preview
+    // cannot satisfy a detailed playback or availability request.
+    const conditional = options.conditional && !options.preview
+    const validator = conditional && stale ? cached.etag : undefined
+    pending.request = send(validator)
       .then((response) => {
+        const etag = conditional ? response.headers?.etag : undefined
+        // A browser cache can also translate a 304 into a 200 with the same tag.
+        if (validator && (response.status === 304 || validator === etag)) {
+          if (pendingRequests.get(key) === pending && current()) {
+            const time = Date.now()
+            remember(key, { ...cached, expiresAt: time + ttlMs, staleAt: time + staleTtlMs })
+          }
+          return { ...response, data: cached.data }
+        }
         // A late response after logout or a metadata edit must not recreate the old record.
         if (pendingRequests.get(key) === pending && current()) {
           const time = Date.now()
           const data = options.preview ? options.preview(response.data) : response.data
           const entry = { data, expiresAt: time + ttlMs, staleAt: time + staleTtlMs }
+          if (etag) entry.etag = etag
           const prepared =
             options.preparePlayback && response.data?.files?.length
               ? { data: response.data, until: time + 40000 }
@@ -101,11 +115,12 @@ export async function fetchCachedResponse({ key, send, current, catalog, options
   }
   const { request } = pending
   const refresh = (response) => {
+    if (stale && options.conditional && response.data === cached.data) return
     if (!pending.invalidated && current()) options.onRefresh?.(response.data)
   }
   // For detailed playback requests only a safe display preview is stored.
   // Never use it to answer file, release or availability queries.
-  if (stale && !options.preview) {
+  if (stale && !options.preview && !options.waitForRefresh) {
     request
       .then(refresh)
       .catch((error) => logger.debug('API cache background refresh failed', error))

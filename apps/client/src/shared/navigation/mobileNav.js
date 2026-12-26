@@ -11,6 +11,9 @@
 /** Routes that are libraries; they share one tab. */
 export const LIBRARY_PATHS = ['/movies', '/shows', '/games', '/music', '/books']
 
+// QLayout owns the scroll area in mobile browsers. Other layouts scroll the window.
+export const MOBILE_SCROLL_TARGET = '.main-shell.q-layout-container .scroll'
+
 /**
  * @param {object} state
  * @param {string} state.path     Current route path, without query or hash.

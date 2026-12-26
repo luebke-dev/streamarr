@@ -29,9 +29,13 @@
         </div>
       </div>
 
-      <div v-else class="media-scrollable-row">
-        <div v-for="item in items" :key="item.guid || getResultKey(item)" class="media-item">
-          <slot name="item" :item="item">
+      <div v-else class="media-scrollable-row" @scroll.passive="revealAhead">
+        <div
+          v-for="(item, index) in items"
+          :key="item.guid || getResultKey(item)"
+          class="media-item"
+        >
+          <slot v-if="index < renderLimit" name="item" :item="item">
             <PosterCard
               :media="item"
               :type="getItemType(item)"
@@ -51,7 +55,7 @@
             />
             <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
           </slot>
-          <slot name="caption" :item="item" />
+          <slot v-if="index < renderLimit" name="caption" :item="item" />
         </div>
       </div>
     </div>
@@ -59,7 +63,9 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { Screen } from 'quasar'
+import { controllerReturnTarget } from 'src/shared/navigation/useCouchMode'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
@@ -76,6 +82,25 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['see-all', 'item-click', 'play-item'])
+
+// Keep every slot's width for native scrolling, but mount cards, actions and
+// artwork observers only a few steps ahead of the finger or gamepad focus.
+const returnTarget = controllerReturnTarget()?.item
+const returnIndex = computed(() =>
+  returnTarget
+    ? props.items.findIndex((item) => (item.guid || getResultKey(item)) === returnTarget)
+    : -1,
+)
+const scrolledPast = ref(0)
+const renderLimit = computed((previous = 0) =>
+  Math.max(previous, returnIndex.value + 2, scrolledPast.value + Math.ceil(Screen.width / 150) + 3),
+)
+function revealAhead({ currentTarget: row }) {
+  if (renderLimit.value >= props.items.length || !row.scrollWidth) return
+  const first = Math.ceil((Math.abs(row.scrollLeft) * props.items.length) / row.scrollWidth)
+  scrolledPast.value = Math.max(scrolledPast.value, first)
+}
+
 function playableId(item) {
   const guid = item.guid || (item.in_library && item.id)
   if (!guid) return

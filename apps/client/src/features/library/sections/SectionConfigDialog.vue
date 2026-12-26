@@ -102,6 +102,7 @@ watch(
       form.value = defaultForm()
     }
   },
+  { immediate: true },
 )
 
 watch(

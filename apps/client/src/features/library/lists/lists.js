@@ -76,14 +76,8 @@ export const useListsStore = defineStore('lists', () => {
 
   // Actions as functions
   async function fetchUserLists(userGuid) {
+    if (!userGuid) return clearLists()
     const currentRequest = ++userListsRequestId
-
-    if (!userGuid) {
-      userLists.value = []
-      initialized.value = false
-      loading.value = false
-      return
-    }
 
     try {
       loading.value = true
@@ -166,6 +160,8 @@ export const useListsStore = defineStore('lists', () => {
   }
 
   function clearLists() {
+    userListsRequestId++
+    loading.value = false
     userLists.value = []
     initialized.value = false
   }

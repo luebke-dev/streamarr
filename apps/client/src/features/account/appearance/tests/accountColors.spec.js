@@ -37,6 +37,8 @@ afterEach(() => {
   disposePinia(pinia)
   vi.restoreAllMocks()
   document.body.removeAttribute('style')
+  document.body.classList.remove('streamarr-theme-test')
+  document.getElementById('streamarr-branding-css')?.remove()
   document.documentElement.removeAttribute('style')
 })
 
@@ -47,6 +49,22 @@ async function show() {
   await flushPromises()
   return wrapper
 }
+
+it('keeps the active palette over a late server theme and restores the new defaults on logout', async () => {
+  api.get.mockResolvedValueOnce(response({ primary: '#AADDEE' }))
+  disconnect = store.connect()
+  await flushPromises()
+  store.edit({ primary: '#223344' })
+  store.setServerTheme({}, { id: 'test', colors: { primary: '#CC5522', accent: '#2211CC' } })
+  expect(store.defaults.primary).toBe('#CC5522')
+  expect(store.values.accent).toBe('#2211CC')
+  expect(color()).toBe('#223344')
+  store.discard()
+  expect(color()).toBe('#AADDEE')
+  disconnect()
+  disconnect = null
+  expect(color()).toBe('#CC5522')
+})
 
 it('previews the preset, cancels and saves only the individually edited colors', async () => {
   const page = await show()

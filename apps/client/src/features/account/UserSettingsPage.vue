@@ -689,6 +689,8 @@ function onCurrentDeviceRemoved() {
 
 // Lifecycle
 onMounted(() => {
+  void settingsStore.fetchSubscriptionSettings()
+  void settingsStore.fetchInviteSettings()
   loadUserInfo()
 })
 

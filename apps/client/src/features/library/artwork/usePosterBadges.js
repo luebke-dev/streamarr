@@ -1,4 +1,5 @@
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useIntersection } from 'quasar'
 import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'src/shared/session/auth'
 import { getConfiguredServerUrl } from 'src/platform/authStorage'
@@ -38,15 +39,11 @@ function flush() {
 
 export function usePosterBadges(card, media) {
   const badges = ref(null)
-  const visible = ref(false)
-  let observer
+  if (typeof IntersectionObserver === 'undefined') return badges
+  const { isIntersecting: visible } = useIntersection({ target: card })
   onMounted(() => {
-    if (!window.IntersectionObserver || !card.value?.$el) return
+    if (!card.value?.$el) return
     const auth = useAuthStore()
-    observer = new IntersectionObserver(([entry]) => {
-      visible.value = entry.isIntersecting
-    })
-    observer.observe(card.value.$el)
     watch(
       [() => auth.user?.guid, getConfiguredServerUrl, () => localMediaGuid(media())],
       ([user, server, guid], _, cleanup) => {
@@ -80,6 +77,5 @@ export function usePosterBadges(card, media) {
       { immediate: true },
     )
   })
-  onBeforeUnmount(() => observer?.disconnect())
   return badges
 }

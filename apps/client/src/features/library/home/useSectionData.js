@@ -7,13 +7,13 @@
  *   1. The load/`rendered_items` short-circuit pattern: when the backend has
  *      pre-rendered a section's items they are used verbatim; otherwise a
  *      per-section `loader` fetches them. Loading state, error handling and the
- *      onMounted + deep watch wiring are handled here once.
+ *      section replacement are handled here once.
  *
  *   2. A single filter -> payload / query-param mapping, so the search API
  *      payload and the "see all" `/search` URL are always derived from the same
  *      definition instead of two hand-maintained copies.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
 import { buildSearchPayload as buildSearchPayloadCore } from 'src/features/search/searchPayload'
@@ -43,7 +43,7 @@ export function useSectionData({
   const getSection = toGetter(section)
   const getMediaType = toGetter(mediaType ?? null)
 
-  const rows = ref([])
+  const rows = shallowRef([])
   const items = computed(() => itemsForLibrary(rows.value, getMediaType()))
   const loading = ref(false)
   let generation = 0
@@ -81,8 +81,9 @@ export function useSectionData({
     return [getMediaType(), sec.config, sec.rendered_items]
   }
 
-  if (immediate) onMounted(load)
-  watch(watchSources || defaultWatch, load, { deep: true })
+  // Layout responses and editor saves replace rows. Use rendered data on the
+  // first paint instead of mounting an empty row and walking all its metadata.
+  watch(watchSources || defaultWatch, load, { immediate })
 
   return { items, loading, hasRenderedItems, load }
 }

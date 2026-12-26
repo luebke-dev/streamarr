@@ -31,6 +31,8 @@ const auth = reactive({
   logout: vi.fn(),
 })
 const settings = reactive({
+  fetchSubscriptionSettings: vi.fn(),
+  fetchInviteSettings: vi.fn(),
   isFriendsEnabled: false,
   isInvitesEnabled: false,
   isSubscriptionsEnabled: false,
@@ -193,6 +195,8 @@ describe('Account overview', () => {
         .map((r) => r.props('to'))
         .filter((t) => typeof t === 'string')
     expect(paths()).toEqual(['/history', '/requests', '/issues'])
+    expect(settings.fetchSubscriptionSettings).toHaveBeenCalledOnce()
+    expect(settings.fetchInviteSettings).toHaveBeenCalledOnce()
     Object.assign(settings, {
       isInvitesEnabled: true,
       isSubscriptionsEnabled: true,

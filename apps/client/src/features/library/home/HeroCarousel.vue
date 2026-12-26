@@ -26,6 +26,8 @@
       >
         <ArtworkImage
           v-if="heroSlide.background"
+          eager
+          loading="eager"
           :src="heroSlide.background"
           class="hero-art absolute-full"
           :class="{ 'cover-backdrop': heroSlide.cover === heroSlide.background }"
@@ -169,7 +171,7 @@ import { overlayServeUrl } from 'src/shared/utils/posterUrls'
 export default {
   name: 'HeroCarousel',
   components: { ArtworkImage },
-  emits: ['primaryAction', 'secondaryAction'],
+  emits: ['primaryAction', 'secondaryAction', 'active-item'],
   props: {
     items: {
       type: Array,
@@ -213,7 +215,7 @@ export default {
       default: 'No trending items available',
     },
   },
-  setup(props) {
+  setup(props, { emit }) {
     const $q = useQuasar()
     const slide = ref(1)
     const hasFocus = ref(false)
@@ -226,6 +228,15 @@ export default {
           slide.value = 1
         }
       },
+    )
+
+    // Let the section request progress for the displayed title only.
+    watch(
+      () => props.items[slide.value - 1],
+      (item) => {
+        if (item) emit('active-item', item)
+      },
+      { immediate: true },
     )
 
     // Responsive breakpoints

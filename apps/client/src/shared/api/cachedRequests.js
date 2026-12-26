@@ -28,7 +28,15 @@ function currentUser() {
 }
 
 function cachedApiRequest(method, url, body, config, options) {
-  const send = () => (method === 'GET' ? api.get(url, config) : api.post(url, body, config))
+  const send = (etag) => {
+    if (method !== 'GET') return api.post(url, body, config)
+    if (!etag) return api.get(url, config)
+    return api.get(url, {
+      ...config,
+      headers: { ...config.headers, 'If-None-Match': etag },
+      validateStatus: (status) => status === 304 || (status >= 200 && status < 300),
+    })
+  }
   const user = currentUser()
   // Never reuse an anonymous response across sign-ins or persist a bearer token.
   if (!user?.guid) return send()
