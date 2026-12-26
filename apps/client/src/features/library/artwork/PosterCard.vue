@@ -117,7 +117,7 @@
 <script>
 import { TouchHold } from 'quasar'
 import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
-import { libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import { localMediaGuid, isMediaGuid } from 'src/shared/utils/posterUrls'
 import { computed, ref, defineAsyncComponent, watch } from 'vue'
@@ -215,9 +215,6 @@ export default {
   setup(props, { emit }) {
     const { t } = useI18n()
 
-    // Computed properties for dynamic styling
-    const isMusic = computed(() => ['music', 'artist', 'album', 'song'].includes(props.type))
-
     const card = ref(null)
     // Keep the dialog mounted during its closing transition (false) so another
     // context action can reopen it. Null unloads the preview after @hide.
@@ -283,7 +280,7 @@ export default {
       const typeClass = `${props.type}-card`
       const variantClass = props.variant === 'compact' ? 'poster-card--compact' : ''
       const clickableClass = props.clickable ? 'cursor-pointer' : ''
-      const squareClass = isMusic.value ? 'poster-card--square' : ''
+      const squareClass = isSquarePoster(props.type) ? 'poster-card--square' : ''
 
       return [baseClass, typeClass, variantClass, clickableClass, squareClass, 'q-mb-md']
     })

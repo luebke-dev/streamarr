@@ -377,6 +377,10 @@ const libraryByKind = {
   song: 'MUSIC',
 }
 
+export function isSquarePoster(type) {
+  return libraryForType(type) === 'MUSIC'
+}
+
 export function libraryForType(type) {
   switch (String(type || '').toUpperCase()) {
     case 'AUTHOR':

@@ -129,7 +129,7 @@ body.tv-mode {
       font-size: clamp(1.5rem, 2vw, 2.2rem);
     }
     .media-item {
-      width: clamp(200px, 16vw, 300px);
+      --poster-width: clamp(200px, 16vw, 300px);
     }
     .continue-watching-scroll {
       --card-width: clamp(260px, 26vw, 460px);

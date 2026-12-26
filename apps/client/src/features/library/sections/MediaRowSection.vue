@@ -24,11 +24,12 @@
           v-for="(item, index) in items"
           :key="item.guid || getResultKey(item)"
           class="media-item"
+          :class="{ 'media-item--square': isSquarePoster(cardType(item)) }"
         >
           <slot v-if="index < renderLimit" name="item" :item="item">
             <PosterCard
               :media="item"
-              :type="getItemType(item)"
+              :type="cardType(item)"
               :title="item.title"
               :couch-id="String(item.guid || getResultKey(item))"
               :friend-watchers="item.friend_watchers"
@@ -46,7 +47,11 @@
           </slot>
           <slot v-if="index < renderLimit" name="caption" :item="item" />
         </div>
-        <div v-if="seeAllFilters && items.length" class="media-item">
+        <div
+          v-if="seeAllFilters && items.length"
+          class="media-item"
+          :class="{ 'media-item--square': isSquarePoster(lastItemType) }"
+        >
           <PosterCard
             v-if="renderLimit >= items.length"
             class="see-all-card"
@@ -78,7 +83,7 @@ import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import { buildSearchQueryParams } from 'src/features/library/home/useSectionData'
-import { libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -106,12 +111,18 @@ const returnIndex = computed(() => {
   return props.items.findIndex((item) => (item.guid || getResultKey(item)) === returnTarget)
 })
 const scrolledPast = ref(0)
+const minPosterWidth = 150
 const renderLimit = computed((previous = 0) =>
-  Math.max(previous, returnIndex.value + 2, scrolledPast.value + Math.ceil(Screen.width / 150) + 3),
+  Math.max(
+    previous,
+    returnIndex.value + 2,
+    scrolledPast.value + Math.ceil(Screen.width / minPosterWidth) + 3,
+  ),
 )
 function revealAhead({ currentTarget: row }) {
   if (renderLimit.value >= props.items.length || !row.scrollWidth) return
-  const first = Math.ceil((Math.abs(row.scrollLeft) * row.childElementCount) / row.scrollWidth)
+  // An average width falls behind when many portraits precede a run of albums.
+  const first = Math.ceil(Math.abs(row.scrollLeft) / minPosterWidth)
   scrolledPast.value = Math.max(scrolledPast.value, first)
 }
 
@@ -134,10 +145,8 @@ function play(item) {
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
 const { getResultKey } = useMediaTypeMapping()
-const lastItemType = computed(() => {
-  const last = props.items.at(-1)
-  return getItemType(last?.media_item || last)
-})
+const cardType = (item) => getItemType(item?.media_item || item)
+const lastItemType = computed(() => cardType(props.items.at(-1)))
 
 // Hide entirely when there is no content and no placeholder configured
 const visible = computed(() => props.loading || props.items.length > 0 || !!props.emptyText)

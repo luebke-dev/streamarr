@@ -115,6 +115,7 @@ it.each([
     expect(push).not.toHaveBeenCalled()
     const card = cells.at(-1).get('.poster-card.see-all-card')
     expect(card.classes().includes('poster-card--square')).toBe(item === album)
+    for (const cell of cells) expect(cell.classes('media-item--square')).toBe(item === album)
     expect(card.attributes('aria-label')).toBe('Alle anzeigen · My row')
     expect(card.attributes('data-tv-play')).toBeUndefined()
     expect(card.attributes('aria-keyshortcuts')).toBeUndefined()
@@ -346,4 +347,21 @@ it('uses exactly the allocated posters and never fetches a second set of genres'
   expect(getGenres).not.toHaveBeenCalled()
   expect(searchMedia).not.toHaveBeenCalled()
   empty.unmount()
+})
+
+it('reserves the full height of covers and the matching final card before mounting them', () => {
+  const items = Array.from({ length: 60 }, (_, i) => ({
+    ...[movie, album][i % 2],
+    guid: String(i),
+  }))
+  const view = mount(MediaRowSection, {
+    props: { title: 'Mixed', items, seeAllFilters: { genre_id: 4 } },
+    global,
+  })
+  const slots = view.findAll('.media-item')
+  expect(slots[59].find('.poster-card').exists()).toBe(false)
+  expect(slots[58].classes('media-item--square')).toBe(false)
+  expect(slots[59].classes('media-item--square')).toBe(true)
+  expect(slots.at(-1).classes('media-item--square')).toBe(true)
+  view.unmount()
 })
