@@ -215,7 +215,7 @@ describe('Account overview', () => {
         .findAllComponents(RouterLinkStub)
         .map((r) => r.props('to'))
         .filter((t) => typeof t === 'string')
-    expect(paths()).toEqual(['/history', '/requests', '/issues'])
+    expect(paths()).toEqual(['/history', '/statistics', '/requests', '/issues'])
     expect(settings.fetchSubscriptionSettings).toHaveBeenCalledOnce()
     expect(settings.fetchInviteSettings).toHaveBeenCalledOnce()
     Object.assign(settings, {
@@ -233,6 +233,7 @@ describe('Account overview', () => {
       '/issues',
       '/membership',
       '/requests',
+      '/statistics',
     ])
     expect(page.get('nav').text()).toContain('Abspielhistorie')
     route.query = { section: 'administration' }
@@ -241,7 +242,14 @@ describe('Account overview', () => {
     auth.isSuperuser = false
     settings.isInvitesEnabled = false
     await nextTick()
-    expect(paths().sort()).toEqual(['/friends', '/history', '/issues', '/membership', '/requests'])
+    expect(paths().sort()).toEqual([
+      '/friends',
+      '/history',
+      '/issues',
+      '/membership',
+      '/requests',
+      '/statistics',
+    ])
   })
   it('asks before logging out', async () => {
     const page = await render(Settings)

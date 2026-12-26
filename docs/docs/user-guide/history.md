@@ -18,8 +18,16 @@ Playing a song again or restarting a movie or episode can create another entry. 
 
 For the next episode or an active session, use [Continue on Home](dashboard.md#continue). An entry in history can remain after a game has ended.
 
+## Statistics
+
+Open **My account → Statistics**. Choose a period and a library to compare plays, finished titles, active days and the titles you return to most. Tap a bar to see a date range. In the day and hour chart, tap a square to see when plays began. Dates use the time zone of the device viewing the report.
+
+**Active time** uses the intervals between playback updates. Pauses, large gaps and jumps in playback position do not add time. Two simultaneous streams each contribute their own time. Earlier entries still count as plays, even when no active time was measured. Syncing a saved offline position does not recreate time spent disconnected.
+
+Under **Playback technology**, select a connection to see client types, screen and stream resolutions, codecs and network types when available. Administrators can see [the reports for individual users and the whole server](../administration/dashboard.md#playback-statistics).
+
 ## Remove an entry
 
-Use the remove action on the entry and confirm. This removes that history record for your account. The library file stays on the server. If you played the same title before, an earlier record can still appear.
+Use the remove action on the entry and confirm. This removes that history record and its measurements for your account. The library file stays on the server. If you played the same title before, an earlier record can still appear.
 
 To change whether a movie or episode counts as watched, use the watched control on its detail page.

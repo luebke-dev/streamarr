@@ -2,7 +2,7 @@ import logging
 import math
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
@@ -22,11 +22,13 @@ from streamarr.modules.media.services.media_hierarchy import (
     show_level,
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.schemas.statistics import PlaybackReport, ReportParams
 from streamarr.modules.playback.schemas.viewing_history import (
     PaginatedViewingHistoryResponse,
     UserViewingStats,
     ViewingHistoryWithContent,
 )
+from streamarr.modules.playback.services.statistics import playback_statistics
 from streamarr.modules.users.schemas.invite import InviteActivity
 from streamarr.modules.users.schemas.user import (
     UserAccountRead,
@@ -169,6 +171,18 @@ async def get_user_library_access(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
     return await _user_library_access_response(db, user_guid)
+
+
+@router.get("/stats", response_model=PlaybackReport)
+async def server_playback_stats(
+    db: DatabaseSession,
+    administrator: CurrentSuperuser,
+    params: ReportParams,
+    response: Response,
+):
+    """Only administrators can compare accounts or view server totals."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await playback_statistics(db, params, owner=None, viewer=administrator)
 
 
 @router.get("/{user_guid}", response_model=UserAccountRead)
@@ -682,11 +696,13 @@ async def update_user_parental_control(
     return UserParentalControl(parental_max_age=user.parental_max_age)
 
 
-@router.get("/{user_guid}/stats", response_model=UserViewingStats)
+@router.get("/{user_guid}/stats", response_model=PlaybackReport | UserViewingStats)
 async def get_user_stats(
     user_guid: uuid.UUID,
     db: DatabaseSession,
-    _: CurrentSuperuser,
+    administrator: CurrentSuperuser,
+    params: ReportParams,
+    response: Response,
 ):
     """Get viewing statistics for a specific user. Superuser only."""
     service = UserService(db)
@@ -696,6 +712,9 @@ async def get_user_stats(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
+    response.headers["Cache-Control"] = "private, no-store"
+    if params.days is not None or params.library:
+        return await playback_statistics(db, params, owner=user_guid, viewer=administrator)
     stats = await service.get_user_stats(user_guid)
     return UserViewingStats(**stats)
 

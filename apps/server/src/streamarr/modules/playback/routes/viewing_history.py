@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
@@ -19,12 +19,15 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_ref,
     report_player,
 )
+from streamarr.modules.auth.security.dependencies import via_link
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services.game_push import media_changed
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.schemas.media import MediaItemRead
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.schemas.activity import PlaybackSample
+from streamarr.modules.playback.schemas.statistics import PlaybackReport, ReportParams
 from streamarr.modules.playback.schemas.viewing_history import (
     ContinueWatchingItem,
     PaginatedViewingHistoryResponse,
@@ -39,6 +42,7 @@ from streamarr.modules.playback.services.history_views import (
     playlist_context,
 )
 from streamarr.modules.playback.services.playthroughs import PlaybackEvent, playback_key
+from streamarr.modules.playback.services.statistics import playback_statistics
 from streamarr.modules.playback.services.viewing_history import (
     ViewingHistoryService,
     _extract_episode_hierarchy,
@@ -51,6 +55,7 @@ router = APIRouter()
 
 
 class PlaystateReport(BaseModel):
+    telemetry: PlaybackSample | None = None
     content_guid: uuid.UUID
     progress_seconds: int = 0
     duration_seconds: int | None = None
@@ -77,6 +82,8 @@ class PlaystateReport(BaseModel):
 class ItemPlaystateReport(BaseModel):
     """Playback event payload for item-scoped viewing-history commands."""
 
+    event_name: Literal["progress", "resume", "seek"] = "progress"
+    telemetry: PlaybackSample | None = None
     position_ticks: int | None = None
     position_seconds: int | None = None
     duration_ticks: int | None = None
@@ -196,10 +203,13 @@ def _item_playstate_report(
         progress_percentage = min(100.0, (progress_seconds / duration_seconds) * 100)
 
     normalized_event_name = (
-        "pause" if event_name == "progress" and data.is_paused else event_name
+        ("pause" if data.is_paused else data.event_name)
+        if event_name == "progress"
+        else event_name
     )
 
     return PlaystateReport(
+        telemetry=data.telemetry,
         content_guid=content_guid,
         progress_seconds=progress_seconds,
         duration_seconds=duration_seconds,
@@ -415,7 +425,9 @@ async def _save_history(
     event = (
         PlaybackEvent(playback_key(data.client_session_id), data.event_name)
         if isinstance(data, PlaystateReport)
-        else PlaybackEvent(data.playback_id, from_start=data.from_start)
+        else PlaybackEvent(
+            data.playback_id, kind=data.event_name, from_start=data.from_start
+        )
     )
     try:
         return await ViewingHistoryService(db).create_or_update(
@@ -426,6 +438,7 @@ async def _save_history(
             progress_percentage=percentage,
             extra_data=extra_data,
             event=event,
+            telemetry=data.telemetry,
         )
     except ValueError as exc:
         if str(exc) == "media_item_not_found":
@@ -435,6 +448,7 @@ async def _save_history(
 
 @router.post("", response_model=ViewingHistoryRead)
 async def create_or_update_viewing_history(
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -453,6 +467,9 @@ async def create_or_update_viewing_history(
 
     await get_visible_media_item(db, media_item_guid, current_user, permissions)
 
+    # A deferred offline sync carries only a position and no live sample.
+    if data.telemetry is not None:
+        data.telemetry = data.telemetry.media_path(via_link=via_link(request))
     item = await _save_history(
         db,
         current_user,
@@ -521,6 +538,7 @@ async def _update_playstate_device(
 
 
 async def _record_playstate(
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -544,6 +562,11 @@ async def _record_playstate(
     if data.event_name == "finish":
         progress_percentage = 100.0
 
+    data.telemetry = (data.telemetry or PlaybackSample()).media_path(
+        via_link=via_link(request)
+    )
+    if data.event_name == "progress" and not is_playing:
+        data.event_name = "pause"
     item = await _save_history(
         db,
         current_user,
@@ -586,16 +609,18 @@ async def _record_playstate(
 
 @router.post("/playstate", response_model=PlaystateReportResponse)
 async def report_playstate(
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     data: PlaystateReport,
 ):
     """Report cross-client playback state over HTTP."""
-    return await _record_playstate(db, current_user, permissions, data)
+    return await _record_playstate(request, db, current_user, permissions, data)
 
 
 async def _report_item_event(
+    request: Request,
     content_guid: uuid.UUID,
     data: ItemPlaystateReport,
     db: DatabaseSession,
@@ -605,11 +630,12 @@ async def _report_item_event(
 ):
     device_guid = await _resolve_item_playstate_device_guid(db, current_user, data)
     report = _item_playstate_report(content_guid, data, event, device_guid)
-    return await _record_playstate(db, current_user, permissions, report)
+    return await _record_playstate(request, db, current_user, permissions, report)
 
 
 @router.post("/{content_guid}/playing", response_model=PlaystateReportResponse)
 async def report_item_playing(
+    request: Request,
     content_guid: uuid.UUID,
     data: ItemPlaystateReport,
     db: DatabaseSession,
@@ -618,12 +644,13 @@ async def report_item_playing(
 ):
     """Report a playback start event for an item."""
     return await _report_item_event(
-        content_guid, data, db, current_user, permissions, "start"
+        request, content_guid, data, db, current_user, permissions, "start"
     )
 
 
 @router.post("/{content_guid}/progress", response_model=PlaystateReportResponse)
 async def report_item_progress(
+    request: Request,
     content_guid: uuid.UUID,
     data: ItemPlaystateReport,
     db: DatabaseSession,
@@ -632,12 +659,13 @@ async def report_item_progress(
 ):
     """Report a playback progress or pause event for an item."""
     return await _report_item_event(
-        content_guid, data, db, current_user, permissions, "progress"
+        request, content_guid, data, db, current_user, permissions, "progress"
     )
 
 
 @router.post("/{content_guid}/stopped", response_model=PlaystateReportResponse)
 async def report_item_stopped(
+    request: Request,
     content_guid: uuid.UUID,
     data: ItemPlaystateReport,
     db: DatabaseSession,
@@ -646,7 +674,7 @@ async def report_item_stopped(
 ):
     """Report a playback stop event for an item."""
     return await _report_item_event(
-        content_guid, data, db, current_user, permissions, "stop"
+        request, content_guid, data, db, current_user, permissions, "stop"
     )
 
 
@@ -738,12 +766,24 @@ async def get_recently_watched(
     return [_history_to_recently_watched(item) for item in items]
 
 
-@router.get("/stats", response_model=UserViewingStats)
+@router.get("/stats", response_model=PlaybackReport | UserViewingStats)
 async def get_viewing_stats(
     db: DatabaseSession,
     current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    params: ReportParams,
+    response: Response,
 ):
-    """Get viewing statistics for the current user."""
+    """A date range requests the measured report. Preserve the lifetime position summary."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if params.days is not None or params.library:
+        return await playback_statistics(
+            db,
+            params,
+            owner=current_user.guid,
+            viewer=current_user,
+            permissions=permissions,
+        )
     service = ViewingHistoryService(db)
     stats = await service.get_stats(user_guid=current_user.guid)
     return UserViewingStats(**stats)

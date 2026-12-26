@@ -166,6 +166,7 @@ const groups = [
     key: 'adminMenu.menu',
     items: [
       { to: '/admin/', label: 'adminMenu.dashboard', icon: 'mdi-speedometer' },
+      { to: '/admin/statistics', label: 'statistics.title', icon: 'mdi-chart-bar' },
       { to: '/admin/active-sessions', label: 'adminMenu.activeSessions', icon: 'mdi-monitor-eye' },
       { to: '/admin/downloads', label: 'adminMenu.downloads', icon: 'mdi-download' },
       { to: '/admin/monitor', label: 'adminMenu.monitor', icon: 'mdi-chart-timeline-variant' },

@@ -66,6 +66,8 @@ it('resumes an audiobook chapter and uses the sleep timer without looping music'
       ],
       book_title: 'Story',
       media_source_id: 'two',
+      audio_only: true,
+      audio_codec: 'opus',
       token: 'test',
     },
     { reading_cfi: 'audio:two:27' },
@@ -83,6 +85,9 @@ it('resumes an audiobook chapter and uses the sleep timer without looping music'
       content_type: 'book',
       content_guid: 'story',
       progress_percentage: 62.5,
+      progress_seconds: 30,
+      event_name: 'progress',
+      telemetry: expect.objectContaining({ method: 'audio', audio_codec: 'opus' }),
       extra_data: '{"cfi":"audio:two:30"}',
     }),
   )

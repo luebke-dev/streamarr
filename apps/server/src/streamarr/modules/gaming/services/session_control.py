@@ -21,6 +21,7 @@ from streamarr.modules.gaming.services.coordinator import (
     stop_session,
 )
 from streamarr.modules.gaming.services.session_updates import queue_sync
+from streamarr.modules.playback.schemas.activity import PlaybackSample
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.users.models.user import User
 
@@ -94,20 +95,37 @@ async def record_game_start(
 
 
 async def checkpoint_game(
-    db, session_id: str, record: dict, elapsed: int, *, leaving: bool
+    db,
+    session_id: str,
+    record: dict,
+    elapsed: int,
+    *,
+    leaving: bool,
+    joining: bool = False,
+    telemetry: PlaybackSample | None = None,
 ):
     """Keep the last confirmed duration even if the runner ends a disconnected game."""
-    if (not leaving and elapsed < 10) or launchers.identify(record.get("media_id")):
+    if not leaving and (not telemetry or (not joining and elapsed < 10)):
+        return
+    if launchers.identify(record.get("media_id")):
         return
     try:
         reference = playback_ref(session_id)
         # Devices report every 2.5 seconds. Coalesce writes across all of them.
-        if not leaving and not await (await get_redis()).set(
-            f"streamarr:game-time:{reference}", 1, nx=True, ex=30
-        ):
+        cache = await get_redis()
+        key = f"streamarr:game-time:{reference}"
+        if leaving and telemetry:
+            # The last viewer left. A rapid resume needs a fresh baseline.
+            await cache.delete(key)
+        elif not leaving and not await cache.set(key, 1, nx=True, ex=30):
             return
         await ViewingHistoryService(db).save_game_time(
-            UUID(record["user_id"]), UUID(record["media_id"]), reference, elapsed
+            UUID(record["user_id"]),
+            UUID(record["media_id"]),
+            reference,
+            elapsed,
+            telemetry=telemetry,
+            event="stop" if leaving else "start" if joining else "progress",
         )
     except Exception as exc:
         await db.rollback()

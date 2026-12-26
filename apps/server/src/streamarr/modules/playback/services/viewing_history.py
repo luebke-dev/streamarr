@@ -24,12 +24,15 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import visible_items
 from streamarr.modules.media.services.media_hierarchy import (
     SHOW,
+    episode_clause,
     hierarchy_labels,
     is_show_tree,
     season_number,
     show_level,
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.schemas.activity import PlaybackSample
+from streamarr.modules.playback.services.activity import record_activity
 from streamarr.modules.playback.services.playthroughs import (
     COMPLETION_THRESHOLD,
     UNCOMPLETE_THRESHOLD,
@@ -85,22 +88,11 @@ class _EpisodeChoice(NamedTuple):
     seconds: int
 
 
-def _episode_filter():
-    """Match explicit episodes and legacy SHOWS rows below a season."""
-    return or_(
-        MediaItem.media_type == MediaType.EPISODES,
-        and_(
-            MediaItem.media_type == MediaType.SHOWS,
-            MediaItem.parent.has(MediaItem.parent_guid.isnot(None)),
-        ),
-    )
-
-
 def _history_filter(content_type: str | None):
     """Resolve the same aliases and filters for full history and the continue row."""
     kind = (content_type or "").lower().removesuffix("s")
     if kind == "episode":
-        return kind, _episode_filter()
+        return kind, episode_clause()
     groups = {
         "movie": (MediaType.MOVIES,),
         "game": (MediaType.GAMES,),
@@ -361,6 +353,7 @@ class ViewingHistoryService:
         progress_percentage: float | None = None,
         extra_data: str | None | Callable[[ViewingHistory | None], str] = None,
         event: PlaybackEvent = PlaybackEvent(),
+        telemetry: PlaybackSample | None = None,
     ) -> ViewingHistory:
         """Create or update viewing history for a media item.
 
@@ -413,6 +406,16 @@ class ViewingHistoryService:
         _apply_progress(history, progress_percentage, is_new=history.guid is None)
         if history.guid is None:
             self.db.add(history)
+        if telemetry is not None:
+            await self.db.flush()
+            await record_activity(
+                self.db,
+                history,
+                telemetry,
+                now=history.last_watched_at,
+                position=int(history.progress_seconds),
+                event=event.kind,
+            )
         await self.db.commit()
         await self.db.refresh(history)
         if history.is_completed and not was_completed:
@@ -440,11 +443,23 @@ class ViewingHistoryService:
         media_item_guid: uuid.UUID,
         reference: str,
         elapsed: int,
+        *,
+        telemetry: PlaybackSample | None = None,
+        event: str = "progress",
     ) -> None:
         """A delayed heartbeat must not overwrite a newer launch or undo deletion."""
         row = await self.get_history_entry(user_guid, media_item_guid, lock=True)
         if row and load_extra_data(row).get("game_session", reference) == reference:
             row.progress_seconds = max(row.progress_seconds, elapsed)
+            if telemetry is not None:
+                await record_activity(
+                    self.db,
+                    row,
+                    telemetry,
+                    now=datetime.now(UTC),
+                    position=elapsed,
+                    event=event,
+                )
         await self.db.commit()
 
     async def update_playback_preferences(
@@ -716,7 +731,7 @@ class ViewingHistoryService:
             select(
                 func.count(),
                 func.count().filter(done, MediaItem.media_type == MediaType.MOVIES),
-                func.count().filter(done, _episode_filter()),
+                func.count().filter(done, episode_clause()),
                 func.coalesce(func.sum(history.progress_seconds), 0),
                 func.count().filter(done),
                 func.count().filter(

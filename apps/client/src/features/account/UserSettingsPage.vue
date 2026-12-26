@@ -435,6 +435,7 @@ const groups = computed(() =>
       items: [
         { key: 'profile', icon: 'mdi-account-outline' },
         { key: 'history', icon: 'mdi-history', to: '/history', label: 'viewingHistory.title' },
+        { key: 'statistics', icon: 'mdi-chart-bar', to: '/statistics', label: 'statistics.title' },
         {
           key: 'requests',
           icon: 'mdi-inbox-arrow-down-outline',

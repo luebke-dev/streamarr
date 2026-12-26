@@ -51,8 +51,10 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
       const position = offset + (v.currentTime() || 0)
       const duration =
         Number(request.mediaDuration) || (Number.isFinite(v.duration()) ? offset + v.duration() : 0)
+      const wasPaused = state.value.paused
       state.value = { ...state.value, position, duration, paused: v.paused(), ...patch }
-      if (performance.now() - lastReport >= 10000) {
+      const changed = wasPaused !== state.value.paused
+      if (changed || (!state.value.paused && performance.now() - lastReport >= 10000)) {
         lastReport = performance.now()
         onProgress(position, duration)
       }

@@ -24,11 +24,6 @@ export async function setUserAgeLimit(guid, age) {
 
 // --- Account detail panels ---
 
-export async function getUserStats(guid) {
-  const { data } = await api.get('/api/users/' + guid + '/stats')
-  return data
-}
-
 export async function getUserViewingHistory(guid, page, perPage) {
   const { data } = await api.get('/api/users/' + guid + '/viewing-history', {
     params: { page, per_page: perPage },

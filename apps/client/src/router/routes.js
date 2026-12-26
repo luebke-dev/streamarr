@@ -97,6 +97,11 @@ const routes = [
         meta: { requiresAuth: true, pageTitle: 'favorites.title' },
       },
       {
+        path: '/statistics',
+        component: () => import('src/features/playback/statistics/StatisticsPage.vue'),
+        meta: { requiresAuth: true, pageTitle: 'statistics.title' },
+      },
+      {
         path: '/history',
         component: () => import('src/features/account/history/ViewingHistoryPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'viewingHistory.title' },
@@ -193,6 +198,11 @@ const routes = [
       {
         path: '',
         component: () => import('src/features/admin/dashboard/DashboardPage.vue'),
+      },
+      {
+        path: 'statistics',
+        component: () => import('src/features/playback/statistics/StatisticsPage.vue'),
+        props: { server: true },
       },
       {
         path: 'active-sessions',

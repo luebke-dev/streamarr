@@ -532,6 +532,7 @@ const showReportDialog = ref(false)
 
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
+const playbackMethod = ref(null)
 const downloadKey = ref(null)
 const playingDownload = computed(() => Boolean(downloadKey.value))
 let bypassDownload = false
@@ -826,6 +827,8 @@ const setupStreamablePlayback = async (playResponse, webResume = null) => {
   transcodeStartPosition.value = playResponse.start_position || 0
   streamPosition.value = 0
   streamInfo.value = playResponse.stream_info || null
+  playbackMethod.value =
+    playResponse.playback_method || (playResponse.direct_play ? 'direct_play' : null)
   markers.value = playResponse.markers || null
   playbackTargetOptions.value = {
     ...(playResponse.profile_id ? { profile_id: playResponse.profile_id } : {}),
@@ -1039,7 +1042,7 @@ const nativePlayer = useNativePlayback({
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
-    updateProgressRef.current?.(position, duration)
+    updateProgressRef.current?.(position, duration, { isPaused: nativePlayer.state.value.paused })
   },
 })
 
@@ -1653,6 +1656,8 @@ const startNativePlayback = async (recoveryPosition, generation) => {
       await handlePlayAction(result.play_action)
       return null
     }
+    streamInfo.value = result?.stream_info || null
+    playbackMethod.value = result?.playback_method || null
     status.value = 'native-streaming'
     loading.value = false
     lastPosition.value = 0
@@ -1758,6 +1763,8 @@ watch(nativePlayer.state, (state, previous) => {
 // Viewing-progress (load resume, periodic updates, save on unload)
 const progress = useViewingProgress({
   uuid,
+  streamInfo,
+  playbackMethod,
   downloadKey,
   contentType,
   playlistId,

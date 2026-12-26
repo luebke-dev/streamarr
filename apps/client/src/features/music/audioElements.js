@@ -46,7 +46,7 @@ export function bindAudio(player, audio) {
   on('timeupdate', () => {
     if (audio.error || player.statusMessage === 'reconnecting') return
     player.currentTime = audio.currentTime
-    if (!audio.ended) {
+    if (!audio.ended && !audio.paused) {
       player._maybeReportProgress()
       player._transitions?.tick()
     }
@@ -60,6 +60,7 @@ export function bindAudio(player, audio) {
   })
   on('playing', () => {
     if (audio.paused) return
+    if (!player.isPlaying) player._lastProgressReport = null
     player.statusMessage = null
     player.isPlaying = true
     player.isLoading = false
@@ -69,7 +70,7 @@ export function bindAudio(player, audio) {
     if (!audio.paused || audio.error || player.statusMessage === 'reconnecting') return
     if (!audio.ended) {
       player._transitions?.pause()
-      player._flushProgress()
+      player._flushProgress('pause')
       player.isPlaying = false
     }
   })

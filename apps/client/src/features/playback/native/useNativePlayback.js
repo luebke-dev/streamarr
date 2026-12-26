@@ -213,13 +213,16 @@ export function useNativePlayback({
       (!payload?.item_guid || state.value.itemGuid === payload.item_guid)
     )
       return
+    const wasPaused = state.value.paused
+    const wasLoaded = state.value.loaded
     state.value = reducePlayerEvent(state.value, name, payload)
     if (name === 'player:state' && typeof onProgress === 'function') {
       const { position, duration } = state.value
       // A pause, a seek backwards or a large step are all worth a report; a steady
       // playback is reported every ten seconds. The server's own rules then decide
       // whether the item counts as watched.
-      if (duration > 0 && Math.abs(position - lastReported) >= REPORT_STEP_SECONDS) {
+      const changed = wasPaused !== state.value.paused || (!wasLoaded && state.value.loaded)
+      if (duration > 0 && (changed || Math.abs(position - lastReported) >= REPORT_STEP_SECONDS)) {
         lastReported = position
         try {
           onProgress(position, duration)

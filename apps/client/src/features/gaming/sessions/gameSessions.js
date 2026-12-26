@@ -7,6 +7,8 @@ import { getServerUrl } from 'src/platform/authStorage'
 import { notificationLink } from 'src/shared/api/linkRouting'
 import { logger } from 'src/shared/utils/logger'
 
+import { gameSample } from 'src/features/playback/progress/playbackSample'
+
 export const localGameSession = ref('')
 
 export async function gameLaunchers() {
@@ -177,6 +179,7 @@ export async function publishGameContext(sessionId, stats, media, device) {
     {
       session_id: sessionId,
       resolution: /^\d{1,5}[x×]\d{1,5}$/.test(resolution) ? resolution : '',
+      telemetry: gameSample(stats),
       fps: bounded(stats?.fps, 1000),
       ping: bounded(stats?.rtt, 60000),
       loss: Math.min(100, Math.max(0, Number(stats?.loss) || 0)),

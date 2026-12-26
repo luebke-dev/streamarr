@@ -1,3 +1,4 @@
+import { describeAudio } from 'src/features/playback/progress/playbackSample'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import { transportFailure } from 'src/features/playback/usePlaybackRetry'
 import { getMediaAvailability } from 'src/features/library/mediaService'
@@ -17,6 +18,7 @@ export async function resolveAudioUrl(player, track, loadId, prefetch) {
   if (!track.bookGuid && (isDesktopApp() || isAndroidApp())) {
     const { localSongSource } = await import('./localSongSource')
     const url = await localSongSource(track.guid).catch(() => null)
+    if (url && loadId === player._loadId) describeAudio(track, null)
     if (url || loadId !== player._loadId || track.deviceOnly) return url
   }
   if (track.needsTitle) {
@@ -101,6 +103,7 @@ export async function resolveAudioUrl(player, track, loadId, prefetch) {
     if (playback.replay_gain) track.replayGain = playback.replay_gain
     const { token, audio_only, session_id } = playback
 
+    if (token && (audio_only || session_id)) describeAudio(track, playback)
     if (audio_only && token) {
       return getAudioFileUrl(token)
     }

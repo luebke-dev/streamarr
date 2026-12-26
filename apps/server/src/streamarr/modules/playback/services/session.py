@@ -496,13 +496,7 @@ class PlaybackSessionService:
                 return response
             return await self._direct_book_response(current_user, content_type, media_id, file)
         if media_item.media_type == MediaType.SONGS:
-            response = await self._direct_audio_response(current_user, content_type, media_id, file)
-            # Use the selected source's measurements, including files scanned before
-            # ReplayGain was shown in catalog responses. Never probe during playback.
-            gain = replay_gain(track_tags(parse_probe_data(file.probe_data)))
-            if gain:
-                response["replay_gain"] = gain
-            return response
+            return await self._direct_audio_response(current_user, content_type, media_id, file)
 
         result = await self._stream_playback_response(
             media_item=media_item,
@@ -723,6 +717,9 @@ class PlaybackSessionService:
             media_id=media_id,
             file=file,
         )
+        # Use the selected source's existing measurements. Never probe at play time.
+        probe = parse_probe_data(file.probe_data)
+        gain = replay_gain(track_tags(probe))
         return {
             "status": "ready",
             "token": play_token.token,
@@ -733,6 +730,8 @@ class PlaybackSessionService:
             "width": 0,
             "height": 0,
             "audio_only": True,
+            "audio_codec": extract_source_info(probe).get("audio_codec"),
+            **({"replay_gain": gain} if gain else {}),
             "message": "Ready to play",
             "markers": await MediaMarkerService(self.db).get_effective_markers(
                 media_id

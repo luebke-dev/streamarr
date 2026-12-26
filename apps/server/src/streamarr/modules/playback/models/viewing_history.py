@@ -93,3 +93,30 @@ class ViewingHistory(Base):
         elif self.progress_percentage < 85.0:
             # Reset completed status if user seeks back significantly
             self.is_completed = False
+
+
+class PlaybackSpan(Base):
+    """One uninterrupted stretch of a play with the same playback conditions."""
+
+    __tablename__ = "playback_spans"
+    __table_args__ = (
+        Index("ix_playback_spans_history_end", "history_guid", "ended_at"),
+        Index("ix_playback_spans_end", "ended_at"),
+    )
+
+    guid: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    history_guid: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("viewing_history.guid", ondelete="CASCADE")
+    )
+    started_at: Mapped[datetime]
+    ended_at: Mapped[datetime]
+    # Null closes the span. Never extend time past the last confirmed sample.
+    last_position: Mapped[int | None]
+    client: Mapped[str | None] = mapped_column(types.String(16))
+    display_resolution: Mapped[str | None] = mapped_column(types.String(16))
+    stream_resolution: Mapped[str | None] = mapped_column(types.String(16))
+    video_codec: Mapped[str | None] = mapped_column(types.String(16))
+    audio_codec: Mapped[str | None] = mapped_column(types.String(16))
+    method: Mapped[str | None] = mapped_column(types.String(16))
+    connection: Mapped[str | None] = mapped_column(types.String(16))
+    network: Mapped[str | None] = mapped_column(types.String(16))

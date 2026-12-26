@@ -548,6 +548,25 @@ pub async fn play_media(
     // Only the calling webview needs the session-scoped credential for
     // sprite requests and cleanup. Keep it out of global player events.
     let mut result = serde_json::to_value(summary).map_err(|e| e.to_string())?;
+    // The same negotiated fields feed history on all three clients. Keep the
+    // file name, paths and device details out of the webview summary.
+    result["playback_method"] = body["playback_method"].clone();
+    let stream = &body["stream_info"];
+    let source = &stream["source_file"];
+    let output = &stream["transcoding"];
+    result["stream_info"] = serde_json::json!({
+        "source_file": {
+            "video_codec": source["video_codec"],
+            "audio_codec": source["audio_codec"],
+            "width": source["width"],
+            "height": source["height"],
+        },
+        "transcoding": {
+            "video_codec": output["video_codec"],
+            "audio_codec": output["audio_codec"],
+            "resolution": output["resolution"],
+        }
+    });
     if play.session_id.is_some() || (!overlay && play.is_direct_play()) {
         result["session_id"] = serde_json::json!(play.session_id);
         result["play_token"] = serde_json::json!(play.token);

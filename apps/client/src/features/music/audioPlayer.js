@@ -3,6 +3,7 @@ import { markRaw } from 'vue'
 import { createPlaybackRetry, transportFailure } from 'src/features/playback/usePlaybackRetry'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
+import { audioSample, describeAudio } from 'src/features/playback/progress/playbackSample'
 import { saveViewingHistory } from 'src/features/playback/progress/historyApi'
 import { getAudioFileUrl } from 'src/features/playback/usePlay'
 import { formatTime } from 'src/shared/composables/useMediaFormatters'
@@ -199,6 +200,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       const track = tracks[Math.max(0, index)]
       if (!track) return
       const url = playback.media_source_id === track.guid ? getAudioFileUrl(playback.token) : null
+      if (url) describeAudio(track, playback)
       await this.play(track, tracks, index < 0 ? 0 : Number(resume[2]), Math.max(0, index), { initialUrl: url })
     },
 
@@ -471,7 +473,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         this.currentTime = offset
         // The slider commits on release. Also save explicit jumps (including
         // lyric lines) when the previous periodic heartbeat was seconds ago.
-        if (offset > 0 && offset < this.duration) this._flushProgress()
+        if (offset > 0 && offset < this.duration) this._flushProgress(this._audio.paused ? 'pause' : 'seek')
       }
     },
 
@@ -526,7 +528,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     close({ report = true } = {}) {
       this._recovery?.cancel()
       this.setSleepTimer(0)
-      if (report) this._flushProgress()
+      if (report) this._flushProgress('stop')
       this.currentTrack = this.requestedTrack = null
       this._loadId++
       unloadAudio(this._audio)
@@ -625,17 +627,17 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
-    _flushProgress() {
+    _flushProgress(event = 'progress') {
       if (!this.currentTrack || this._audio?.ended) return
       const seconds = Math.floor(this.currentTime)
       if (seconds === this._reportedSecond || (seconds < 1 && !this.currentTrack.bookGuid)) return
-      void this._reportProgress(false)
+      void this._reportProgress(false, event)
     },
 
     /**
      * Send progress update to backend
      */
-    async _reportProgress(completed) {
+    async _reportProgress(completed, event = 'progress') {
       if (!this.currentTrack?.guid) return
       const dur = this._audio?.duration
       if (!dur || !isFinite(dur)) return
@@ -646,6 +648,11 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this._reportedSecond = second
 
       try {
+        const sample = {
+          event_name: completed ? 'finish' : event,
+          progress_seconds: Math.floor(completed ? dur : this.currentTime),
+          telemetry: audioSample(this.currentTrack),
+        }
         if (this.currentTrack.bookGuid) {
           const index = this.queue.findIndex(track => track.guid === this.currentTrack.guid)
           if (index < 0) return
@@ -653,6 +660,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           const seconds = Math.floor(next ? 0 : this.currentTime)
           const track = next ? this.queue[index + 1] : this.currentTrack
           await saveViewingHistory({
+            ...sample,
             content_type: 'book', content_guid: track.bookGuid,
             progress_percentage: 100 * (index + (completed ? 1 : this.currentTime / dur)) / this.queue.length,
             extra_data: JSON.stringify({ cfi: 'audio:' + track.guid + ':' + seconds }),
@@ -664,7 +672,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           song_guid: this.currentTrack.guid,
           playback_id: this._playbackId,
           from_start: this._fromStart,
-          progress_seconds: Math.floor(completed ? dur : this.currentTime),
+          ...sample,
           duration_seconds: Math.floor(dur),
         })
       } catch (err) {

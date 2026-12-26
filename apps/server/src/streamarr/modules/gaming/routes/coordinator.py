@@ -68,6 +68,7 @@ from streamarr.modules.media.services.media_access import (
     require_game_stream_access,
     require_media_play_access,
 )
+from streamarr.modules.playback.schemas.activity import PlaybackSample
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.watchparty.services import games as party_games
 
@@ -707,6 +708,7 @@ class GameDevice(BaseModel):
 
 
 class SessionContext(SessionRequest):
+    telemetry: PlaybackSample | None = None
     device: GameDevice | None = None
     resolution: str = Field(pattern=r"^([0-9]{1,5}[x×][0-9]{1,5})?$")
     fps: int = Field(ge=0, le=1000)
@@ -717,12 +719,33 @@ class SessionContext(SessionRequest):
     media: CompanionMedia | None = None
 
 
+def _game_sample(body: SessionContext, state: dict | None) -> PlaybackSample | None:
+    # A second device mirroring a game must not count the same seconds twice.
+    owner = (state or {}).get("owner")
+    if body.device and owner and owner != str(body.device.id):
+        return None
+    sample = body.telemetry or PlaybackSample()
+    # Signalling can use Link while the actual WebRTC media flows directly.
+    return PlaybackSample(
+        method="game",
+        client=body.device.kind if body.device else sample.client,
+        display_resolution=sample.display_resolution,
+        stream_resolution=body.resolution,
+        video_codec=body.codec,
+        audio_codec=sample.audio_codec,
+        network=sample.network,
+        connection=sample.connection if sample.connection in {"direct", "turn"} else None,
+    )
+
+
 @router.post("/sessions/context")
 async def report_context(body: SessionContext, current_user: CurrentUser, db: DatabaseSession):
     record = await get_session_record(body.session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Session not found")
-    values = body.model_dump(mode="json", exclude_unset=True, exclude={"session_id", "device"})
+    values = body.model_dump(
+        mode="json", exclude_unset=True, exclude={"session_id", "device", "telemetry"}
+    )
     device = body.device.model_dump(mode="json") if body.device else None
     media = values.get("media") or {}
     if encoder := media.pop("encoder_session", None):
@@ -736,6 +759,8 @@ async def report_context(body: SessionContext, current_user: CurrentUser, db: Da
         await session_control.checkpoint_game(
             db, body.session_id, record, int(elapsed),
             leaving=bool(body.device and body.device.action == "leave"),
+            joining=bool(body.device and body.device.action == "join"),
+            telemetry=_game_sample(body, state),
         )
     return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
 
