@@ -48,7 +48,7 @@ Leave **Choose libraries for this account** off to inherit library access. Turn 
 
 ## Parental control
 
-Open **Administration → Users**, edit a regular account and save the highest allowed age under **Access → Parental control**. The account holder can see this limit under **Settings → Playback**. Only server administrators can change it.
+Open **Administration → Users**, edit a regular account and save the highest allowed age under **Access → Parental control**. The account holder can see this limit under [Settings → Profile → Parental control](../user-guide/settings.md#profile-and-security). Only server administrators can change it.
 
 A limit of **0** allows titles rated for all ages. **No limit** removes age restrictions. For a limited account, the server blocks movies, shows and games with missing or excessive ratings. Episodes use their own rating first, then the season and show. Unrated music and books remain accessible. Library permissions still apply, including when joining a party by code.
 
