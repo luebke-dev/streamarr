@@ -8,6 +8,12 @@ description: Find your next episode, continue an album or rejoin a game from Hom
 
 [![Home with a featured show and a Continue row for a game and an episode](../assets/screenshots/previews/home-800.webp)](../assets/screenshots/home.jpg)
 
+## Which titles appear here?
+
+Home and library rows show titles you can access with a file in the library, a configured game launch or a matching release your server can download. A show, artist or album can appear when just one episode or track qualifies. More titles may appear in [Search](search.md), in your full lists and in your history.
+
+Browsing uses the latest library scan and known releases. It neither contacts each indexer nor starts any downloads. If a storage device goes offline or a release disappears, playback can still fail.
+
 ## Continue
 
 The row changes as you watch, listen, read or play. Its name can change in a single library, for example to **Continue Listening**.
@@ -28,6 +34,8 @@ For older items, open [Viewing History](history.md).
 ## See all titles in a row
 
 Scroll to the last card in a genre, list, **For You**, **Favorites**, **Recently Added** or **Trailers** row and select **See All**. [Search](search.md) opens with the row’s filters. For example, **For You** in Movies only shows movie recommendations. On Home it combines recommendations across your libraries.
+
+Each title appears once per page. **Continue** has first choice, followed by the other rows in the order you see them. Hidden rows reserve no titles. If a movie belongs to two genres, the first row gets it and the second can show another movie. **See All** still includes every matching title.
 
 Automatic genre rows on Home normally need at least five matching titles. You can still find smaller genres in Search and on individual library pages.
 

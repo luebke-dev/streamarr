@@ -47,6 +47,12 @@ Place backend tests in `apps/server/tests/<domain>/`, HTTP tests in `apps/server
 and import checks in `apps/server/tests/architecture/`. Run Alembic from
 `apps/server/`. Its revision history is in `migrations/versions/`.
 
+### Add a music release source
+
+The metadata registry under `modules/metadata/services/metadata.py` opens enabled providers with the `new_recordings` capability. Implement `RecordingProvider` from `modules/metadata/providers/recordings.py` to add another source. Resolve a public artist ID, return dated `NewRecording` entries for the requested interval and map each selected recording to a catalog song. Keep provider-specific edition checks in that adapter. A failed request must raise an error so a temporary outage cannot clear a playlist.
+
+The worker handles favorites, play counts, visibility, duplicate songs and the weekly schedule. Run `tests/api/test_release_radar.py` and `tests/music/test_musicbrainz_catalog.py` to check the contract.
+
 ## Client modules
 
 Start in [apps/client/src/features](https://github.com/luebke-dev/streamarr/tree/main/apps/client/src/features). Keep a feature's pages, components, Pinia stores, API calls and tests together. For example, `gaming/couch-play` owns player seats, while `gaming/controllers` handles input across game modes.

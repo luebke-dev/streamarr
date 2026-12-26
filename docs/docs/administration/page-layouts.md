@@ -43,6 +43,6 @@ On Home or a library page with an editable layout, choose the pencil in the main
 ## A row is missing
 
 1. Check the layout binding, active state and section filters.
-2. Verify the account has [access](user-management.md#permissions) to matching titles. A row can be empty because there are no favorites, no progress or no compatible media in that library.
+2. Verify the account has [access](user-management.md#permissions) to matching titles. Check for a file in the last library scan, a configured game launch or a usable release. For downloads, check instant access, the downloader type and any temporary blocks after a failed attempt. A metadata match alone does not put a title on Home.
 3. On Home, check **Settings → Home** for hidden rows. Save a reset there to restore the shared order.
 4. Refresh the page after layout changes. Other devices can briefly show the previous cached layout.

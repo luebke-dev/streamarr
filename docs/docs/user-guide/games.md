@@ -16,6 +16,10 @@ If the Games page has no rows, try [Search](search.md). An administrator can [as
 
 [IGDB](../administration/plugins.md) provides game descriptions, covers, screenshots, release dates, genres, platforms, studios and ratings. What you see depends on the matched title.
 
+When IGDB links editions of the same game, you can search by either name and open a single card. Streamarr prefers an installed edition. Use **Game edition** on the detail page to switch versions. Each edition keeps its own launch settings, downloads and saves.
+
+If a title has several ROMs, choose **ROM version** on its detail page. Compare the region, language and revision shown for each file. Streamarr remembers your choice for your account. Starting the same game from another screen uses that selection.
+
 ## Opening a launcher
 
 If you have launcher access, **Games → Launchers** shows every supported launcher. Select a configured card to open it. A card marked **Not set up** needs an [administrator to configure it](../administration/game-streaming.md#show-launchers-on-games).
@@ -39,7 +43,11 @@ You can still start a configured game directly from its poster. Your personal in
 
     If an existing session started in ultrawide format, save your progress and start a new session to change the aspect ratio. Reconnecting can scale the video but keeps the original virtual display.
 
-**Download & play** depends on the platform, permissions and configured sources. For PC games, the server needs a working launcher or direct game entry. You may still need to sign in to a game store inside the session.
+Opening a game without a playable source can trigger a release search across supported platforms. An IGDB listing alone does not make a game available. With a matching release, a compatible downloader and the necessary permissions, **Choose a version** shows your options.
+
+- **Download & play** waits for the selected version to be ready before starting the game.
+- **Download** saves a release for a PC or a standalone emulator. A matching launcher or emulator and a suitable local installation are required before you can play. You may need to sign in to the store.
+- If there is no suitable release, use the availability notification to hear when one appears.
 
 ## Play with friends
 

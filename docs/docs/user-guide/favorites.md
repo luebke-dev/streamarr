@@ -2,27 +2,22 @@
 description: Manage favorites in Streamarr and follow titles you want to keep in your library.
 ---
 
-# Favorites & Likes
+# Favorites and recommendations
 
-Save a favorite to find it quickly or monitor it for new releases. Use the thumbs to rate an individual title without changing your favorites.
+Save a favorite to find it quickly or monitor it for new releases. Use the thumbs-down button to hide a suggestion while keeping it in your favorites.
 
 ## Marking Media as a Favorite
 
 Use the heart on a detail page, in a poster’s action menu or in the video player. Select it again to remove the favorite.
 
 !!! tip "Episodes count for the whole show"
-    Favoriting an episode or a season marks the **entire show** as a favorite. Use a thumb on an individual episode to rate just that episode.
+    Favoriting an episode or a season marks the **entire show** as a favorite. Choosing **Not interested** on an episode applies to that episode alone.
 
 ## Adjusting personal recommendations
 
-Use the two thumbs on a detail page or open a poster’s action menu. You can rate movies, shows, seasons, episodes, games, music, books and audiobooks, even before downloading them.
+Open a detail page or press and hold a poster. Select **Not interested** to stop recommending that title. Select **Allow recommendations again** to undo it. You can still find the item in your library and in search results. The choice leaves your favorites, progress and other people’s recommendations unchanged.
 
-- **Like** saves a positive vote for the selected item.
-- **Not interested** removes the item from your personal recommendations. It stays in your library and search results.
-
-Choose the other thumb to switch your vote or press the selected thumb again to clear it. A vote on an episode belongs to that episode. Your favorites, playback progress and other people’s recommendations stay unchanged.
-
-Streamarr currently builds personalized recommendations for movies and shows. It groups episode activity by show and counts favorites and likes once per title. Other libraries also save your votes.
+**For You** uses viewing history and favorites for movies and shows. Episodes count towards their show. In music, excluding an artist takes precedence over favorites and frequent plays in your [Release Radar](music.md#release-radar). You can also exclude just one album or song.
 
 ## Find your favorites
 

@@ -29,6 +29,18 @@ Open a mix below the featured album. Start with any song or add individual track
 
 Select **Artist radio** on an artist or song page. Streamarr looks for matching artists and genres in your library. If your administrator has enabled [ListenBrainz](../administration/plugins.md#music), similar artists can join the selection. Radio, mixes and preloading use files already on the server. They never start a download from an indexer.
 
+## Release Radar
+
+Open **Music → Release Radar** to see a private playlist that updates in place every Friday. You can bookmark it. To include an artist you have just discovered, mark the **artist** as a favorite. The next update includes them even if you have never played their music.
+
+Streamarr also checks artists with at least three completed plays in your last 90 days. Repeat plays count. For each play, the artist must have the first credit on the song. Each artist needs a MusicBrainz match.
+
+**Not interested** takes precedence over favorites and listening history. Hiding an artist also removes their songs from your current Release Radar. You can hide an album or a single song instead. This leaves your favorites, other playlists and listening history intact. Undoing the exclusion makes the music eligible again at the next refresh.
+
+The playlist includes up to 30 songs, with at most three per artist. It uses the [first release date of the recording](https://musicbrainz.org/doc/MusicBrainz_API/Search#Recording) from Saturday through Friday. Reissuing an older recording does not make it new. A week without qualifying releases can leave the playlist empty.
+
+The weekly check imports metadata only. Selecting a song uses the usual playback and availability checks. If MusicBrainz cannot answer, Streamarr keeps your previous playlist and retries later.
+
 ## Artist pages
 
 Browse albums, EPs, singles and other releases by type. An administrator can select **Refresh Metadata** to update the discography. If the lookup fails, the previous list stays available. [Metadata settings](../administration/plugins.md#music) also let an administrator enable biographies from linked Wikipedia articles.
