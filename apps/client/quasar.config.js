@@ -1,6 +1,7 @@
 // Configuration for your app
 // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file
 
+import compression from 'compression'
 import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -82,7 +83,27 @@ export default defineConfig((ctx) => {
       // polyfillModulePreload: true,
       // distDir
 
-      // extendViteConf (viteConf) {},
+      // Dev serves unbundled modules, including inline source maps. Keep the
+      // phone preview lightweight and leave API, media and HMR traffic alone.
+      extendViteConf(config) {
+        if (!ctx.dev) return
+        config.plugins.push({
+          name: 'streamarr:dev-modules',
+          enforce: 'pre',
+          configureServer({ middlewares }) {
+            const compress = compression({ level: 1 })
+            for (const prefix of [
+              '/src',
+              '/node_modules',
+              '/.quasar',
+              '/@vite',
+              '/@vite-plugin-checker-runtime',
+            ]) {
+              middlewares.use(prefix, compress)
+            }
+          },
+        })
+      },
       // viteVuePluginOptions: {},
 
       vitePlugins: [
