@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any
+from uuid import UUID
 
 from streamarr.modules.media.models.media import MediaItem
 
@@ -35,9 +36,10 @@ def resolution_label(height: int | None) -> str | None:
 
 def series_resolution(heights: Iterable[int | None]) -> tuple[str | None, dict[str, int]]:
     """One selected version per episode. In a tie prefer the lower bucket."""
-    counts = Counter(
-        resolution_label(height) for height in sorted(h for h in heights if h and h > 0)
-    )
+    counts: Counter[str] = Counter()
+    for height in sorted(h for h in heights if h and h > 0):
+        if label := resolution_label(height):
+            counts[label] += 1
     return (counts.most_common(1)[0][0] if counts else None), dict(counts)
 
 
@@ -71,7 +73,7 @@ def build_render_context(item: MediaItem, *, descendants: list[Any] | None = Non
         (getattr(f, "height", None) or 0, getattr(f, "width", None) or 0) for f in files
     ]
     if descendants:
-        episodes = {}
+        episodes: dict[UUID, tuple[int, int]] = {}
         for file in descendants:
             key = file.media_item_guid
             size = (file.height or 0, file.width or 0)
