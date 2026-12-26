@@ -8,6 +8,10 @@ export default {
     days: '{count} Tage',
     plays: 'Wiedergaben',
     seconds: 'Aktive Zeit',
+    measure: 'Messwert für die Diagramme',
+    measured:
+      'Zeitmessung für {measured} von {total} Wiedergaben. Ältere Einträge ohne Messung zählen nur als Wiedergaben.',
+    longest: 'Titel mit der längsten aktiven Zeit',
     titles: 'Verschiedene Titel',
     completed: 'Abgeschlossen',
     active_days: 'Aktive Tage',
@@ -21,9 +25,9 @@ export default {
     delivery: 'Wiedergabetechnik',
     connection: 'Verbindung',
     known:
-      'Für {measured} von {total} Wiedergaben liegt eine Zeitmessung vor. Die Anteile beziehen sich auf die aktive Zeit der gewählten Verbindung. Unbekannte Werte bleiben frei.',
+      'Die Anteile beziehen sich auf die aktive Zeit der gewählten Verbindung. Unbekannte Werte bleiben frei.',
     noTime:
-      'Für diese Wiedergaben wurde noch keine aktive Zeit gemessen. Frühere Abspielpositionen zählen nicht als Nutzungszeit.',
+      'Für diese Wiedergaben fehlt die Zeitmessung. Bei neuen Wiedergaben zählt die Zeit zwischen bestätigten Fortschrittsmeldungen.',
     noTech: 'Für diese Verbindung fehlen technische Angaben.',
     loading: 'Statistik wird geladen',
     error: 'Statistik konnte nicht aktualisiert werden.',

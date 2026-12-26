@@ -2,21 +2,11 @@
   <section class="panel trend">
     <div class="heading">
       <h2>{{ t('statistics.timeline') }}</h2>
-      <div v-if="report.seconds" class="switch" role="group" :aria-label="t('statistics.timeline')">
-        <button
-          v-for="name in ['plays', 'seconds']"
-          :key="name"
-          type="button"
-          :aria-pressed="measure === name"
-          @click="measure = name"
-        >
-          {{ t('statistics.' + name) }}
-        </button>
-      </div>
+      <span class="zone">{{ t('statistics.' + measure) }}</span>
     </div>
     <div class="insight">
-      <strong>{{ active.label }}</strong> · {{ t('statistics.playCount', active.plays) }} ·
-      {{ time(active.seconds) }}
+      <strong>{{ active.label }}</strong> · {{ t('statistics.playCount', active.plays) }}
+      <template v-if="active.seconds"> · {{ time(active.seconds) }}</template>
     </div>
     <div
       class="bars"
@@ -64,7 +54,7 @@
     </div>
     <div class="insight">
       <strong>{{ weekdays[row] }} · {{ hour(col) }}</strong> ·
-      {{ t('statistics.playCount', report.activity[row][col]) }}
+      {{ heatValue }}
     </div>
     <div
       class="heatmap"
@@ -82,7 +72,7 @@
       @keydown.home.prevent="cell = 0"
       @keydown.end.prevent="cell = 167"
     >
-      <div v-for="(line, d) in report.activity" :key="d" class="weekday">
+      <div v-for="(line, d) in totals" :key="d" class="weekday">
         <span>{{ weekdays[d] }}</span>
         <div
           v-for="(n, h) in line"
@@ -102,7 +92,7 @@
     <div class="axis heat-axis">
       <span v-for="n in [0, 6, 12, 18, 23]" :key="n">{{ hour(n) }}</span>
     </div>
-    <ActivityValues :parts="heat[row][col]" measure="plays" :label="heatLabel" />
+    <ActivityValues :parts="heat[row][col]" :measure="measure" :label="heatLabel" />
   </section>
 </template>
 
@@ -114,38 +104,38 @@ import { describeParts, intensity, libraryParts, timelineGroups, usageTime } fro
 import ActivityValues from './ActivityValues.vue'
 import LibraryBar from './LibraryBar.vue'
 
-const props = defineProps({ report: { type: Object, required: true } })
+const props = defineProps({
+  report: { type: Object, required: true },
+  measure: { type: String, required: true },
+})
 const { t, locale } = useI18n()
-const measure = defineModel({ type: String, required: true })
 const buckets = computed(() => timelineGroups(props.report.timeline, locale.value))
 const stacks = computed(() =>
-  buckets.value.map((bucket) => libraryParts(bucket.libraries, measure.value)),
+  buckets.value.map((bucket) => libraryParts(bucket.libraries, props.measure)),
 )
-const peak = computed(() => Math.max(...buckets.value.map((b) => b[measure.value])))
+const peak = computed(() => Math.max(...buckets.value.map((b) => b[props.measure])))
 const selected = ref(0)
 const active = computed(() => buckets.value[selected.value])
 const time = (s) => usageTime(s, locale.value)
 const timelineLabel = computed(() =>
   [
     active.value.label,
-    measure.value === 'seconds'
+    props.measure === 'seconds'
       ? time(active.value.seconds)
       : t('statistics.playCount', active.value.plays),
-    ...describeParts(stacks.value[selected.value], measure.value, t, locale.value),
+    ...describeParts(stacks.value[selected.value], props.measure, t, locale.value),
   ].join(', '),
 )
 const move = (offset) => {
   selected.value = Math.max(0, Math.min(buckets.value.length - 1, selected.value + offset))
 }
 watch(
-  () => [props.report.timeline[0].date, props.report.timeline.length],
-  ([start, len], old) => {
-    if (!old || start !== old[0] || len !== old[1]) {
-      selected.value = Math.max(
-        0,
-        buckets.value.findLastIndex((b) => b.plays || b.seconds),
-      )
-    }
+  [() => props.report.timeline[0].date, () => props.report.timeline.length, () => props.measure],
+  () => {
+    selected.value = Math.max(
+      0,
+      buckets.value.findLastIndex((b) => b[props.measure]),
+    )
   },
   { immediate: true },
 )
@@ -155,27 +145,41 @@ const weekdays = computed(() => {
   return Array.from({ length: 7 }, (_, i) => format.format(Date.UTC(2024, 0, i + 1)))
 })
 const hour = (n) => String(n).padStart(2, '0') + ':00'
-const flat = computed(() => props.report.activity.flat())
-const busiest = computed(() => Math.max(...flat.value))
-const cell = ref(flat.value.indexOf(busiest.value))
+const cell = ref(0)
 const row = computed(() => Math.floor(cell.value / 24))
 const col = computed(() => cell.value % 24)
-const heat = computed(() =>
-  props.report.activity.map((line, d) =>
-    line.map((n, h) => {
-      if (!n) return []
-      return libraries
-        .map((key) => ({ key, value: props.report.activity_by_library?.[key]?.[d]?.[h] }))
-        .filter((part) => part.value)
-    }),
-  ),
+const heat = computed(() => {
+  const grid =
+    props.measure === 'seconds' ? props.report.seconds_by_library : props.report.activity_by_library
+  return props.report.activity.map((line, d) =>
+    line.map((_, h) =>
+      libraries.map((key) => ({ key, value: grid?.[key]?.[d]?.[h] })).filter((part) => part.value),
+    ),
+  )
+})
+const totals = computed(() =>
+  heat.value.map((line) => line.map((parts) => parts.reduce((sum, part) => sum + part.value, 0))),
+)
+const flat = computed(() => totals.value.flat())
+const busiest = computed(() => Math.max(...flat.value))
+watch(
+  () => props.measure,
+  () => {
+    cell.value = flat.value.indexOf(busiest.value)
+  },
+  { immediate: true },
+)
+const heatValue = computed(() =>
+  props.measure === 'seconds'
+    ? time(flat.value[cell.value])
+    : t('statistics.playCount', flat.value[cell.value]),
 )
 const heatLabel = computed(() =>
   [
     weekdays.value[row.value],
     hour(col.value),
-    t('statistics.playCount', props.report.activity[row.value][col.value]),
-    ...describeParts(heat.value[row.value][col.value], 'plays', t, locale.value),
+    heatValue.value,
+    ...describeParts(heat.value[row.value][col.value], props.measure, t, locale.value),
   ].join(', '),
 )
 function step(amount) {
@@ -207,27 +211,6 @@ function step(amount) {
 }
 .heading {
   min-height: 33px;
-}
-.switch {
-  display: inline-flex;
-  background: #090a0d;
-  border-radius: 20px;
-  padding: 3px;
-}
-.switch button {
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--dim);
-  padding: 6px 12px;
-  font: inherit;
-  font-weight: 600;
-  font-size: 12px;
-  border-radius: 20px;
-}
-.switch button[aria-pressed='true'] {
-  background: #ffffff1a;
-  color: white;
 }
 .bars,
 .heatmap {
@@ -287,9 +270,6 @@ function step(amount) {
   font-size: 11px;
 }
 @container stats (max-width:450px) {
-  .switch button {
-    padding-inline: 8px;
-  }
   .weekday {
     gap: 2px;
     grid-template-columns: 23px repeat(24, minmax(0, 1fr));

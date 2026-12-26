@@ -15,9 +15,7 @@
         class="selector"
       />
     </div>
-    <p class="hint">
-      {{ t('statistics.known', { measured: report.measured_plays, total: report.plays }) }}
-    </p>
+    <p class="hint">{{ t('statistics.known') }}</p>
     <div class="charts">
       <DistributionChart
         v-if="connection === 'all'"
@@ -37,7 +35,6 @@
       <p v-if="!groups.length && connection !== 'all'" class="hint">{{ t('statistics.noTech') }}</p>
     </div>
   </div>
-  <p v-else class="hint">{{ t('statistics.noTime') }}</p>
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue'

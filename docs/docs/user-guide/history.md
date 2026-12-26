@@ -22,9 +22,11 @@ For the next episode or an active session, use [Continue on Home](dashboard.md#c
 
 Open **My account → Statistics**. Choose a period and select a library in the color legend to filter the report. Choose **All libraries** to compare them side by side. You can [change library colors](settings.md#appearance) for your account.
 
-Switch between **Plays** and **Active time** to compare each library’s share. Tap a bar to see the breakdown for that date range. In the day and hour chart, tap a square to see how many plays began in each library. Dates use the time zone of the device viewing the report.
+The two buttons at the top show **Active time** and **Plays**. The report opens on active time when measurements are available. Choose **Plays** to count starts instead. Tap a bar to see each library’s share for that date range. The title ranking also follows your selection.
 
-**Active time** uses the intervals between playback updates. Pauses, large gaps and jumps in playback position do not add time. Two simultaneous streams each contribute their own time. Earlier entries still count as plays, even when no active time was measured. Syncing a saved offline position does not recreate time spent disconnected.
+In the day and hour chart, tap a square to see time spent in each library or how many plays began that hour. A session from 20:45 to 21:15 contributes 15 minutes to each hour and one start at 20:45. Dates and hours use the time zone of the device viewing the report.
+
+**Active time** uses the intervals between playback updates. Pauses, parked games, large gaps and jumps in playback position do not add time. Two simultaneous streams each contribute their own time. The report shows how many plays have measurements. A dash means no time was measured. Earlier entries still count as plays. A saved game session length or an offline playback position cannot establish active time.
 
 Under **Playback technology**, select a connection to see client types, screen and stream resolutions, codecs and network types when available. Administrators can see [the reports for individual users and the whole server](../administration/dashboard.md#playback-statistics).
 

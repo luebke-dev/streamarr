@@ -8,6 +8,10 @@ export default {
     days: '{count} days',
     plays: 'Plays',
     seconds: 'Active time',
+    measure: 'Chart metric',
+    measured:
+      'Time measured for {measured} of {total} plays. Older entries without measurements count toward plays only.',
+    longest: 'Titles by active time',
     titles: 'Unique titles',
     completed: 'Completed',
     active_days: 'Active days',
@@ -21,9 +25,9 @@ export default {
     delivery: 'Playback technology',
     connection: 'Connection',
     known:
-      'Active time was measured for {measured} out of {total} plays. Percentages use the active time for the selected connection. Unknown values are left out.',
+      'Percentages use the active time for the selected connection. Unknown values are left out.',
     noTime:
-      'Active time has not been measured for these plays yet. Earlier playback positions do not count as active time.',
+      'No time was measured for these plays. New plays count time between confirmed progress updates.',
     noTech: 'No technical details are available for this connection.',
     loading: 'Loading statistics',
     error: 'Could not refresh statistics.',

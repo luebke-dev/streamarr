@@ -8,7 +8,7 @@ Open **Administration → Dashboard**. The online count links to user management
 
 ## Playback statistics
 
-Open **Administration → Statistics** to compare all users over 7, 30, 90 or 365 days. Filter by library to see what people play, which hours are busiest and how many playbacks overlapped. Popular titles are ranked by unique users, then by plays. The most active accounts are ranked by measured time, then by plays. Select an account and open **Activity** for its charts.
+Open **Administration → Statistics** to compare all users over 7, 30, 90 or 365 days. Filter by library to see what people play, which hours are busiest and how many playbacks overlapped. Select **Active time** to rank titles by measured duration. Select **Plays** to see popular titles ranked by unique users, then by plays. The most active accounts are ranked by measured time, then by plays. Select an account and open **Activity** for its charts.
 
 Use **Connection** to compare direct playback traffic, Streamarr Link, TURN relays and offline files where available. For games, the selected WebRTC connection determines the transport even when the signalling channel uses Link. The charts distinguish display resolution from stream resolution. Codecs, network type and client are shown only when known, so a breakdown can add up to less than 100%.
 

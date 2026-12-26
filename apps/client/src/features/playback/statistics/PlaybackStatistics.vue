@@ -42,6 +42,28 @@
       <p class="hint">{{ t('statistics.anotherPeriod') }}</p>
     </div>
     <template v-else-if="report">
+      <div class="switch" role="group" :aria-label="t('statistics.measure')">
+        <button
+          v-for="name in ['seconds', 'plays']"
+          :key="name"
+          type="button"
+          :aria-pressed="measure === name"
+          :disabled="name === 'seconds' && !report.seconds"
+          @click="preferred = name"
+        >
+          <span>{{ t('statistics.' + name) }}</span>
+          <strong>{{
+            name === 'seconds' ? duration(report.seconds) : report.plays.toLocaleString(locale)
+          }}</strong>
+        </button>
+      </div>
+      <p v-if="report.measured_plays < report.plays" class="coverage hint">
+        {{
+          report.measured_plays
+            ? t('statistics.measured', { measured: report.measured_plays, total: report.plays })
+            : t('statistics.noTime')
+        }}
+      </p>
       <dl class="kpis" :style="{ '--columns': metrics.length }">
         <div v-for="stat in metrics" :key="stat.key">
           <dt>{{ t('statistics.' + stat.key) }}</dt>
@@ -49,13 +71,18 @@
         </div>
       </dl>
       <div class="charts">
-        <ActivityCharts :key="library + days" v-model="measure" :report="report" />
+        <ActivityCharts :key="library + days" :measure="measure" :report="report" />
         <DistributionChart
           :title="t('statistics.libraries')"
           :items="media"
           :total="report[measure]"
         />
-        <DistributionChart :title="t('statistics.popular')" :items="rankings" ranked />
+        <DistributionChart
+          v-if="rankings.length"
+          :title="t(measure === 'seconds' ? 'statistics.longest' : 'statistics.popular')"
+          :items="rankings"
+          ranked
+        />
         <DistributionChart
           v-if="server && accounts.length"
           :title="t('statistics.accounts')"
@@ -83,7 +110,7 @@ const props = defineProps({ server: Boolean, userGuid: { type: String, default: 
 const { t, locale } = useI18n()
 const days = ref(30)
 const library = ref('')
-const measure = ref('plays')
+const preferred = ref('seconds')
 const libName = (value) => t('statistics.media.' + (value || 'all'))
 const choices = computed(() =>
   ['', ...libraries].map((value) => ({ value, label: libName(value) })),
@@ -99,26 +126,19 @@ watch([days, library, () => props.server, () => props.userGuid], () => {
   void refresh()
 })
 usePageRefresh(refresh, 60000, { immediate: true, enabled: () => !loading.value })
-watch(report, (data) => {
-  if (data && !data.seconds) measure.value = 'plays'
-})
+const measure = computed(() => (report.value?.seconds ? preferred.value : 'plays'))
 const time = (s) => usageTime(s, locale.value)
+const duration = (s) => (s ? time(s) : '—')
 const count = (n) => t('statistics.playCount', n)
 const reach = (n) => t('statistics.userCount', n)
 const metrics = computed(() => {
   const data = report.value
-  return [
-    'seconds',
-    'plays',
-    'titles',
-    'completed',
-    'active_days',
-    ...(props.server ? ['users'] : []),
-    'peak',
-  ].map((key) => {
-    const value = key === 'seconds' ? time(data.seconds) : data[key].toLocaleString(locale.value)
-    return { key, value: !data.measured_plays && ['seconds', 'peak'].includes(key) ? '—' : value }
-  })
+  return ['titles', 'completed', 'active_days', ...(props.server ? ['users'] : []), 'peak'].map(
+    (key) => {
+      const value = data[key].toLocaleString(locale.value)
+      return { key, value: !data.measured_plays && key === 'peak' ? '—' : value }
+    },
+  )
 })
 const percent = computed(
   () =>
@@ -134,32 +154,35 @@ const media = computed(() =>
       label: libName(key),
       library: key,
       value: row[measure.value],
-      summary: measure.value === 'plays' ? count(row.plays) : time(row.seconds),
+      summary: measure.value === 'plays' ? count(row.plays) : duration(row.seconds),
       info: [
         measure.value === 'seconds' ? count(row.plays) : row.seconds && time(row.seconds),
-        percent.value.format(row[measure.value] / Math.max(1, report.value[measure.value])),
+        row[measure.value] &&
+          percent.value.format(row[measure.value] / report.value[measure.value]),
       ]
         .filter(Boolean)
         .join(' · '),
     }))
     .sort((a, b) => b.value - a.value),
 )
-const rankings = computed(() =>
-  report.value.popular.map((row) => ({
+const rankings = computed(() => {
+  const timed = measure.value === 'seconds'
+  const titles = timed ? report.value.longest : report.value.popular
+  return titles.map((row) => ({
     key: row.guid,
     label: row.name,
     library: row.library,
-    value: props.server ? row.viewers : row.plays,
-    summary: props.server ? reach(row.viewers) : count(row.plays),
+    value: timed ? row.seconds : props.server ? row.viewers : row.plays,
+    summary: timed ? time(row.seconds) : props.server ? reach(row.viewers) : count(row.plays),
     info: [
       libName(row.library),
-      props.server ? count(row.plays) : '',
-      row.seconds ? time(row.seconds) : '',
+      props.server || timed ? count(row.plays) : '',
+      !timed && row.seconds ? time(row.seconds) : '',
     ]
       .filter(Boolean)
       .join(' · '),
-  })),
-)
+  }))
+})
 const accounts = computed(() =>
   (report.value.top_users || []).map((row) => ({
     key: row.guid,
@@ -167,7 +190,7 @@ const accounts = computed(() =>
     value: report.value.seconds ? row.seconds : row.plays,
     parts: libraryParts(row.libraries, report.value.seconds ? 'seconds' : 'plays'),
     measure: report.value.seconds ? 'seconds' : 'plays',
-    summary: report.value.seconds ? time(row.seconds) : count(row.plays),
+    summary: report.value.seconds ? duration(row.seconds) : count(row.plays),
     info: report.value.seconds ? count(row.plays) : '',
     to: '/admin/users/' + row.guid,
   })),
@@ -251,6 +274,43 @@ const accounts = computed(() =>
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+.switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.switch button {
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  background: #101113;
+  border-radius: 14px;
+  text-align: left;
+  padding: clamp(10px, 2cqw, 18px);
+  cursor: pointer;
+}
+.switch button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, #101113);
+}
+.switch button:disabled {
+  cursor: default;
+}
+.switch strong {
+  display: block;
+  margin-top: 3px;
+  font-size: clamp(18px, 4.5cqw, 28px);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.switch button:not(:disabled) strong {
+  color: white;
+}
+.coverage {
+  margin: -10px 0 0;
+}
 .kpis {
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
@@ -273,10 +333,6 @@ const accounts = computed(() =>
   margin: 4px 0 0;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-}
-.kpis div:first-child dd {
-  color: var(--accent);
-  font-size: clamp(19px, 2cqw, 26px);
 }
 .statistics :deep(.charts) {
   display: grid;

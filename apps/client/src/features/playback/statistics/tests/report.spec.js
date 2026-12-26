@@ -62,6 +62,7 @@ it('changes period, renders measurements and keeps server-wide counts private', 
         timeline: [day(0)],
         libraries: { shows: { plays: 1, seconds: 3600 } },
         popular: [{ guid: 'title', name: 'Test', plays: 1, seconds: 3600, library: 'shows' }],
+        longest: [{ guid: 'title', name: 'Test', plays: 1, seconds: 3600, library: 'shows' }],
         delivery: [
           {
             connection: 'all',
@@ -119,8 +120,10 @@ it('stacks activity and technology by library, switches measure and filters from
       measured_plays: 3,
       activity: grid(3),
       activity_by_library: { music: grid(2), movies: grid(1) },
+      seconds_by_library: { music: grid(60), movies: grid(120) },
       timeline: [{ ...day(0), ...total }],
       popular: [{ guid: 'abc', name: 'Track', library: 'music', ...libraries.music }],
+      longest: [{ guid: 'xyz', name: 'Movie', library: 'movies', ...libraries.movies }],
       delivery: [
         {
           connection: 'all',
@@ -140,12 +143,18 @@ it('stacks activity and technology by library, switches measure and filters from
   await flushPromises()
   expect(wrapper.findAll('.legend button')).toHaveLength(7)
   expect(wrapper.findAll('.bars [data-library]')).toHaveLength(2)
-  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('2')
+  expect(wrapper.get('.switch button[aria-pressed=true]').text()).toContain('Aktive Zeit')
+  expect(wrapper.get('.switch button[aria-pressed=true]').text()).toContain(usageTime(180, 'de-DE'))
+  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('60')
+  expect(wrapper.get('.heatmap [data-library="music"]').element.style.flexGrow).toBe('60')
+  expect(wrapper.get('.heatmap').attributes('aria-valuetext')).toContain(usageTime(180, 'de-DE'))
+  expect(wrapper.text()).toContain('Movie')
   expect(wrapper.get('.bars').attributes('aria-valuetext')).toContain('Musik')
   expect(wrapper.findAll('.heatmap [data-library]')).toHaveLength(2)
   expect(wrapper.findAll('.technology [data-library="music"]')).toHaveLength(2)
   await wrapper.findAll('.switch button')[1].trigger('click')
-  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('60')
+  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('2')
+  expect(wrapper.text()).toContain('Track')
   expect(wrapper.get('.heatmap [data-library="music"]').element.style.flexGrow).toBe('2')
   expect(api.get).toHaveBeenCalledTimes(1)
   await wrapper
@@ -154,5 +163,51 @@ it('stacks activity and technology by library, switches measure and filters from
     .trigger('click')
   await flushPromises()
   expect(api.get.mock.calls[1][1].params.library).toBe('music')
+  wrapper.unmount()
+})
+
+it('distinguishes missing game measurements from zero time and restores the time view', async () => {
+  const game = { title: 'Game', plays: 11, seconds: 0 }
+  const grid = Array.from({ length: 7 }, () => Array(24).fill(0))
+  const previous = {
+    plays: 11,
+    seconds: 0,
+    titles: 1,
+    active_days: 1,
+    completed: 0,
+    peak: 0,
+    measured_plays: 0,
+    activity: grid,
+    activity_by_library: { games: grid },
+    seconds_by_library: {},
+    timeline: [{ ...day(0), ...game, libraries: { games: game } }],
+    libraries: { games: game },
+    popular: [],
+    longest: [],
+    delivery: [],
+  }
+  api.get.mockResolvedValueOnce({ data: previous }).mockResolvedValueOnce({
+    data: {
+      ...previous,
+      measured_plays: 1,
+      seconds: 120,
+      libraries: { games: { ...game, seconds: 120 } },
+    },
+  })
+  const wrapper = mount(PlaybackStatistics, {
+    global: {
+      stubs: { QSelect: true, QTooltip: true },
+      plugins: [createI18n({ legacy: false, locale: 'de-DE', messages: { 'de-DE': de } })],
+    },
+  })
+  await flushPromises()
+  expect(wrapper.get('.switch button').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('.switch button').text()).toContain('—')
+  expect(wrapper.get('.coverage').text()).toContain(de.statistics.noTime)
+  expect(wrapper.get('.trend .insight').text()).not.toContain(usageTime(0, 'de-DE'))
+  await wrapper.get('.period button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.coverage').text()).toContain('1 von 11')
+  expect(wrapper.get('.switch button[aria-pressed=true]').text()).toContain(usageTime(120, 'de-DE'))
   wrapper.unmount()
 })

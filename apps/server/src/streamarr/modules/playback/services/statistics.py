@@ -50,10 +50,13 @@ class _Bucket:
     seconds: float = 0
 
 
-def _whole_seconds(parts: dict[Library, float]) -> dict[Library, int]:
+def _whole_seconds[K: (Library, tuple[date, int])](
+    parts: dict[K, float], total: int | None = None
+) -> dict[K, int]:
     """Allocate fractional seconds so stacked bars add up to the displayed total."""
     rounded = {key: int(value) for key, value in parts.items()}
-    remainder = round(sum(parts.values())) - sum(rounded.values())
+    target = round(sum(parts.values())) if total is None else total
+    remainder = target - sum(rounded.values())
     if remainder:
         order = sorted(parts, key=lambda key: (rounded[key] - parts[key], key))
         for key in order[:remainder]:
@@ -201,9 +204,14 @@ class _Report:
         days = query.days or 30
         first = self.local_date(self.now) - timedelta(days=days - 1)
         self.start = self.midnight(first)
-        self.daily = {first + timedelta(days=i): _Breakdown() for i in range(days)}
+        self.starts: dict[date, dict[Library, int]] = {
+            first + timedelta(days=i): defaultdict(int) for i in range(days)
+        }
         self.activity: dict[Library, list[list[int]]] = defaultdict(
             lambda: [[0] * 24 for _ in range(7)]
+        )
+        self.hours: dict[Library, dict[tuple[date, int], float]] = defaultdict(
+            lambda: defaultdict(float)
         )
         self.total = _Breakdown()
         self.people: dict[UUID, _Breakdown] = defaultdict(_Breakdown)
@@ -240,7 +248,7 @@ class _Report:
             self.completed += int(row.is_completed)
             self.measured += int(row.started_at is not None)
             when = start.astimezone(self.zone)
-            self.daily[when.date()].parts[library].plays += 1
+            self.starts[when.date()][library] += 1
             self.activity[library][when.weekday()][when.hour] += 1
             title.viewers.add(row.user_guid)
             for bucket in totals:
@@ -261,21 +269,66 @@ class _Report:
         heapq.heappush(self.ends, end)
         self.peak = max(self.peak, len(self.ends))
         while start < end:
-            day = self.local_date(start)
-            boundary = min(end, self.midnight(day + timedelta(days=1)))
-            self.daily[day].parts[library].seconds += (boundary - start).total_seconds()
+            local = start.astimezone(self.zone)
+            # Step in UTC so a skipped hour stays empty and both folds of a
+            # repeated local hour contribute to the same cell.
+            remaining = timedelta(
+                hours=1,
+                minutes=-local.minute,
+                seconds=-local.second,
+                microseconds=-local.microsecond,
+            )
+            boundary = min(end, start + remaining)
+            self.hours[library][local.date(), local.hour] += (
+                boundary - start
+            ).total_seconds()
             start = boundary
 
-    def popular(self, server: bool) -> list[Ranked]:
-        top = sorted(
-            self.titles.items(),
-            key=lambda pair: (
-                -len(pair[1].viewers),
-                -pair[1].plays,
-                -pair[1].seconds,
-                pair[1].name,
+    def timeline(
+        self, libraries: dict[Library, Totals]
+    ) -> tuple[list[Daily], dict[Library, list[list[int]]]]:
+        # Round once per library to keep days and hours in sync with the total.
+        daily = {day: _Breakdown() for day in self.starts}
+        for day, counts in self.starts.items():
+            for key, count in counts.items():
+                daily[day].parts[key].plays = count
+        grids = {}
+        for key, slots in self.hours.items():
+            grid = [[0] * 24 for _ in range(7)]
+            seconds = _whole_seconds(slots, libraries[key].seconds)
+            for (day, hour), duration in seconds.items():
+                grid[day.weekday()][hour] += duration
+                daily[day].parts[key].seconds += duration
+            grids[key] = grid
+        return [
+            Daily(
+                date=day,
+                plays=b.plays,
+                seconds=round(b.seconds),
+                libraries=b.libraries(),
+            )
+            for day, b in daily.items()
+        ], grids
+
+    def popular(self, server: bool, *, by_time: bool = False) -> list[Ranked]:
+        def rank(pair: tuple[UUID, _Title]):
+            _, bucket = pair
+            return (
+                -bucket.seconds if by_time else -len(bucket.viewers),
+                -bucket.plays,
+                -bucket.seconds,
+                bucket.name,
+            )
+
+        top = heapq.nsmallest(
+            10,
+            (
+                pair
+                for pair in self.titles.items()
+                if not by_time or round(pair[1].seconds)
             ),
-        )[:10]
+            key=rank,
+        )
         return [
             Ranked(
                 guid=guid,
@@ -321,31 +374,27 @@ class _Report:
         ]
 
     async def build(self, db: AsyncSession, server: bool) -> PlaybackReport:
+        libraries = self.total.libraries()
+        timeline, seconds_by_library = self.timeline(libraries)
         return PlaybackReport(
             timezone=self.query.timezone,
             plays=len(self.seen),
             titles=len(self.titles),
             seconds=round(self.total.seconds),
-            active_days=sum(bool(b.plays or b.seconds) for b in self.daily.values()),
+            active_days=sum(bool(b.plays or b.seconds) for b in timeline),
             completed=self.completed,
             measured_plays=self.measured,
             peak=self.peak,
-            timeline=[
-                Daily(
-                    date=day,
-                    plays=b.plays,
-                    seconds=round(b.seconds),
-                    libraries=b.libraries(),
-                )
-                for day, b in self.daily.items()
-            ],
+            timeline=timeline,
             activity=[
                 [sum(grid[d][h] for grid in self.activity.values()) for h in range(24)]
                 for d in range(7)
             ],
             activity_by_library=dict(self.activity),
-            libraries=self.total.libraries(),
+            seconds_by_library=seconds_by_library,
+            libraries=libraries,
             popular=self.popular(server),
+            longest=self.popular(server, by_time=True),
             delivery=[d.report(route) for route, d in self.delivery.items()],
             users=len(self.people) if server else None,
             top_users=await self.top_users(db) if server else None,

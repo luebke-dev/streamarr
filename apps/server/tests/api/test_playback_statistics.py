@@ -1,6 +1,7 @@
 """Reported time is observed time. Playback position, pauses and seeks are not time."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -58,6 +59,7 @@ async def test_reports_require_the_right_account(
     assert "Someone else" not in mine.text
     data = mine.json()
     assert data["plays"] == 1 and data["seconds"] == 0 and data["delivery"] == []
+    assert data["longest"] == [] and data["seconds_by_library"] == {}
     assert data["popular"][0]["name"] == "My film"
     assert data["users"] is None and data["top_users"] is None
     own_admin = await client.get(target, headers=admin_headers)
@@ -243,6 +245,12 @@ async def test_library_splits_reconcile_across_routes_users_and_midnight(
     assert report.activity_by_library["movies"][4][23] == 1
     assert report.activity_by_library["games"][5][0] == 1
     assert report.activity[5][0] == 2
+    assert report.seconds_by_library["movies"][4][23] == 5
+    assert report.seconds_by_library["movies"][5][0] == 11
+    assert report.seconds_by_library["games"][5][0] == 13
+    for lib, totals in report.libraries.items():
+        assert sum(map(sum, report.seconds_by_library[lib])) == totals.seconds
+    assert sum(day.seconds for day in report.timeline) == report.seconds
     assert report.top_users is not None
     assert set(report.top_users[0].libraries) == {"movies", "music"}
     assert set(report.top_users[1].libraries) == {"games"}
@@ -258,6 +266,73 @@ async def test_library_splits_reconcile_across_routes_users_and_midnight(
             assert (
                 route.dimensions[dimension][0].library_seconds == route.library_seconds
             )
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "hours"),
+    [(3, 29, [900, 0, 3600, 900]), (10, 25, [0, 4500, 900, 0])],
+)
+async def test_time_by_hour_uses_real_seconds_across_clock_changes(
+    db_session, test_superuser, month, day, hours
+):
+    start = datetime(2026, month, day, 0, 45, tzinfo=UTC)
+    end = start + timedelta(minutes=90)
+    row = await _start(db_session, test_superuser, when=start, kind=MediaType.GAMES)
+    db_session.add(PlaybackSpan(history_guid=row.guid, started_at=start, ended_at=end))
+    await db_session.commit()
+    report = await playback_statistics(
+        db_session,
+        StatisticsQuery(days=1, timezone="Europe/Berlin"),
+        owner=test_superuser.guid,
+        viewer=test_superuser,
+        now=end,
+    )
+    assert report.seconds_by_library["games"][6][1:5] == hours
+    assert report.seconds == 5400 == report.timeline[0].seconds
+    assert sum(map(sum, report.activity)) == 1
+
+
+async def test_game_time_only_counts_confirmed_intervals_and_ranks_before_short_plays(
+    db_session, test_superuser
+):
+    now = datetime(2026, 8, 1, 21, 35, tzinfo=UTC)
+    # Older games can have hours of parked session time but no observations.
+    for i in range(11):
+        await _start(
+            db_session, test_superuser, kind=MediaType.GAMES, title=f"A{i}", when=now
+        )
+    row = await _start(
+        db_session, test_superuser, kind=MediaType.GAMES, title="Z", when=now
+    )
+    for minute, event in [
+        (0, "start"),
+        (1, "stop"),
+        (8, "start"),
+        (9, "progress"),
+        (10, "stop"),
+    ]:
+        await record_activity(
+            db_session,
+            row,
+            PlaybackSample(method="game", client="desktop"),
+            now=now - timedelta(minutes=10 - minute),
+            position=minute * 60,
+            event=event,
+        )
+        await db_session.flush()
+    await db_session.commit()
+    result = await playback_statistics(
+        db_session,
+        StatisticsQuery(days=7, library="games", timezone="Asia/Kathmandu"),
+        owner=test_superuser.guid,
+        viewer=test_superuser,
+        now=now,
+    )
+    assert result.plays == 12 and result.measured_plays == 1
+    assert result.seconds == result.libraries["games"].seconds == 180
+    assert result.seconds_by_library["games"][6][3] == 180
+    assert [(r.name, r.seconds) for r in result.longest] == [("Z", 180)]
+    assert len(result.popular) == 10
 
 
 async def test_video_telemetry_filters_unknown_fields_and_uses_actual_path(
@@ -337,6 +412,51 @@ def test_game_uses_webrtc_transport_of_the_controlling_device():
     assert own.client == "desktop" and own.method == "game"
     assert own.video_codec == "hevc" and own.stream_resolution == "2560x1440"
     assert own.connection == "turn" and own.audio_codec == "opus"
+
+
+async def test_game_reports_only_connected_minutes_after_rejoining(
+    db_session, client, user_headers, test_user, game_media
+):
+    from streamarr.modules.gaming.services.session_control import record_game_start
+
+    session = uuid4().hex[:16]
+    device = {"id": str(uuid4()), "kind": "desktop"}
+    await record_game_start(db_session, session, test_user.guid, game_media.guid)
+    start = datetime.now(UTC) - timedelta(minutes=12)
+    meta = {
+        "user_id": str(test_user.guid),
+        "media_id": str(game_media.guid),
+        "started_at": start.timestamp(),
+    }
+    route = "streamarr.modules.gaming.routes.coordinator"
+    history = "streamarr.modules.playback.services.viewing_history"
+    with (
+        patch(f"{route}.get_session_record", return_value=meta),
+        patch(f"{route}.time") as clock,
+        patch(f"{history}.datetime") as db_clock,
+    ):
+        for minute, action in [(1, "join"), (2, "leave"), (9, "join"), (10, "leave")]:
+            now = start + timedelta(minutes=minute)
+            clock.time.return_value = now.timestamp()
+            db_clock.now.return_value = now
+            response = await client.post(
+                "/api/coordinator/sessions/context",
+                headers=user_headers,
+                json={
+                    "session_id": session,
+                    "device": {**device, "action": action},
+                    "resolution": "1920x1080",
+                    "fps": 60,
+                    "ping": 4,
+                    "loss": 0,
+                    "telemetry": {"connection": "direct"},
+                },
+            )
+            assert response.status_code == 200
+    stats = (await client.get(ME + "&library=games", headers=user_headers)).json()
+    assert stats["plays"] == stats["measured_plays"] == 1
+    assert stats["seconds"] == stats["longest"][0]["seconds"] == 120
+    assert sum(map(sum, stats["seconds_by_library"]["games"])) == 120
 
 
 async def test_paused_seek_does_not_count_as_active_playback(

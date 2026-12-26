@@ -79,7 +79,9 @@ class PlaybackReport(Breakdown):
     timeline: list[Daily]
     activity: list[list[int]]
     activity_by_library: dict[Library, list[list[int]]]
+    seconds_by_library: dict[Library, list[list[int]]]
     popular: list[Ranked]
+    longest: list[Ranked]
     delivery: list[Delivery]
     users: int | None = None
     top_users: list[RankedAccount] | None = None
