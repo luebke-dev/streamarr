@@ -18,6 +18,7 @@ function render(modelValue) {
 it('shows selected genres only once when expanded', async () => {
   const view = render({ genre_ids: [1], platform_ids: [], sort_by: 'title', media_type: 'MOVIES' })
   expect(view.get('.active-filter-strip').text()).toContain('Action')
+  expect(view.findAllComponents(QSelect)).toHaveLength(0)
   await view.setProps({ expanded: true })
   expect(view.find('.active-filter-strip').exists()).toBe(false)
   expect(view.findAll('.filter-panel .q-chip')).toHaveLength(1)

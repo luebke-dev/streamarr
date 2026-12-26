@@ -16,7 +16,7 @@
     </div>
 
     <q-slide-transition>
-      <div v-show="expanded" class="filter-panel">
+      <div v-if="expanded" class="filter-panel">
         <div class="filter-grid">
           <q-select
             class="filter-control filter-control--wide"

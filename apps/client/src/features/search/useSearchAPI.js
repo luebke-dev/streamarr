@@ -1,7 +1,7 @@
 import { mergeSearchHits } from 'src/features/search/mergeSearchHits'
 import { computed, ref, shallowRef, onMounted, onUnmounted } from 'vue'
-import { getFilters } from './searchApi'
-import { isMusicCategory, missingMusic, recoverMusic, searchWithPreview } from './musicSearch'
+import { isMusicCategory, missingMusic, recoverMusic } from './musicSearch'
+import { searchWithPreview } from './searchPreview'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/shared/utils/logger'
@@ -21,7 +21,6 @@ export function buildSearchPayload(query, filters = {}, options = {}) {
  * - reactive results / list-results / loading / source state
  * - performSearch(query, filters) with AbortController-based cancellation
  * - navigateToResult(result) (handles in-library, get-or-import, push)
- * - loadFilterOptions() with option lists + name lookup state
  * - WebSocket subscription for live `media_imported` events
  *
  * Lifecycle (subscription, abort) is wired up automatically via
@@ -34,12 +33,13 @@ export function useSearchAPI(router) {
 
   // Search results state
   const openingResult = shallowRef(null)
-  const searchResults = ref([])
-  const listResults = ref([])
+  const searchResults = shallowRef([])
+  const listResults = shallowRef([])
   const totalResults = ref(0)
   const searchSource = ref(null)
   const incompleteMusic = ref(false)
-  const loadingMusic = ref(false)
+  const loadingCatalog = ref(false)
+  const incompleteCatalog = ref(false)
   const loading = ref(false)
 
   // Pagination / facets
@@ -57,6 +57,7 @@ export function useSearchAPI(router) {
     totalResults,
     searchSource,
     incompleteMusic,
+    incompleteCatalog,
     currentPage,
     totalPages,
     typeCounts,
@@ -66,23 +67,10 @@ export function useSearchAPI(router) {
   }
   function resume(saved, query, filters) {
     searchAbortController?.abort()
-    loadingMusic.value = false
+    loadingCatalog.value = false
     for (const [key, state] of Object.entries(pagination)) state.value = saved[key]
     lastSearch = { query, filters }
   }
-
-  // Lookup tables / option lists
-  const genreNames = ref({})
-  const allGenreOptions = ref([])
-  const genreOptions = ref([])
-  const platformOptions = ref([])
-  const personOptions = ref([])
-  const allPersonOptions = ref([])
-  const yearOptions = ref([])
-  const allStudioOptions = ref([])
-  const studioOptions = ref([])
-  const containerOptions = ref([])
-  const contentRatingOptions = ref([])
 
   let searchAbortController = null
   let wsHandler = null
@@ -106,7 +94,7 @@ export function useSearchAPI(router) {
 
   function cancelSearch() {
     searchAbortController?.abort()
-    loadingMusic.value = loadingMore.value = loading.value = false
+    loadingCatalog.value = loadingMore.value = loading.value = false
   }
 
   /**
@@ -126,11 +114,14 @@ export function useSearchAPI(router) {
     const signal = searchAbortController.signal
 
     let preview = false
+    const music = isMusicCategory(filters.media_type)
     lastSearch = { query, filters }
     if (append) loadingMore.value = true
     else {
-      incompleteMusic.value = false
+      incompleteMusic.value = incompleteCatalog.value = false
       loading.value = true
+      totalPages.value = 0
+      typeCounts.value = {}
     }
     try {
       // The search page keeps the URL-derived contract: string/array filters,
@@ -139,24 +130,24 @@ export function useSearchAPI(router) {
       const payload = buildSearchPayload(query, filters, {
         page,
         perPage: PER_PAGE,
-        withFacets: true,
+        withFacets: !append,
       })
 
-      const response = await searchWithPreview(payload, signal, (local) => {
+      const response = await searchWithPreview(payload, signal, (batch) => {
+        if (signal.aborted) return
+        searchResults.value = mergeSearchHits(preview ? searchResults.value : [], batch.hits)
         preview = true
-        searchResults.value = local.hits
-        totalResults.value = local.total ?? local.hits.length
+        totalResults.value = searchResults.value.length
         currentPage.value = 1
-        totalPages.value = 0
-        listResults.value = local.list_hits || []
-        typeCounts.value = {}
-        searchSource.value = local.source || 'local'
+        listResults.value = []
+        searchSource.value = batch.source || null
         loading.value = false
-        loadingMusic.value = true
+        loadingCatalog.value = true
       })
       const hits = response?.hits || []
       if (signal.aborted) return
-      const keepLocal = preview && response?.partial && !(response.total_pages > 1)
+      const keepLocal =
+        preview && (response?.partial || !hits.length) && !(response?.total_pages > 1)
       searchResults.value = mergeSearchHits(append || keepLocal ? searchResults.value : [], hits)
       totalResults.value = keepLocal ? searchResults.value.length : (response?.total ?? hits.length)
       currentPage.value = response?.page ?? page
@@ -164,17 +155,19 @@ export function useSearchAPI(router) {
       searchSource.value = response?.source || null
       const missing = missingMusic(response)
       incompleteMusic.value = missing.length > 0
-      loadingMusic.value = Boolean(
+      incompleteCatalog.value = Boolean(response?.partial && !missing.length)
+      loadingCatalog.value = Boolean(
         missing.length &&
         payload.query &&
         !append &&
         totalPages.value <= 1 &&
         isMusicCategory(payload.media_type),
       )
-      if (loadingMusic.value) {
+      if (loadingCatalog.value) {
         recoverMusic(payload, missing, signal, addMusic, (incomplete) => {
-          loadingMusic.value = false
+          loadingCatalog.value = false
           incompleteMusic.value = incomplete
+          incompleteCatalog.value = response.errors.some((key) => !missing.includes(key))
         })
       }
 
@@ -189,29 +182,19 @@ export function useSearchAPI(router) {
 
       // List hits belong to the query, not to a page of media results.
       if (!append) listResults.value = response?.list_hits || []
-
-      // Lazy-load genre names if we filter by an unknown genre id.
-      if (filters.genre_id && !genreNames.value[filters.genre_id]) {
-        try {
-          const filtersRes = await getFilters(signal)
-          for (const g of filtersRes.genres || []) genreNames.value[g.id] = g.name
-        } catch (err) {
-          if (err.code !== 'ERR_CANCELED' && err.name !== 'CanceledError') {
-            logger.warn('[Search] Genre lookup failed:', err)
-          }
-        }
-      }
     } catch (error) {
       if (signal.aborted || error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return
-      if (preview) {
-        loadingMusic.value = false
-        incompleteMusic.value = true
+      loadingCatalog.value = false
+      if (preview && ![401, 403].includes(error.response?.status)) {
+        incompleteMusic.value = music
+        incompleteCatalog.value = !music
         return
       }
       notifyError('searchResultsPage.searchFailed', error)
       // A failed "load more" keeps the results the user already has.
       if (!append) {
         searchResults.value = []
+        listResults.value = []
         totalResults.value = 0
         totalPages.value = 0
       }
@@ -255,108 +238,26 @@ export function useSearchAPI(router) {
     }
   }
 
-  async function loadFilterOptions() {
-    try {
-      const filters = await getFilters()
-      const opts = (filters.genres || []).map((g) => ({ label: g.name, value: g.id }))
-      allGenreOptions.value = opts
-      genreOptions.value = opts
-      for (const g of filters.genres || []) genreNames.value[g.id] = g.name
-      platformOptions.value = (filters.platforms || []).map((p) => ({
-        label: p.name,
-        value: p.id,
-      }))
-      const persons = (filters.persons || []).map((person) => ({
-        label: person.name,
-        value: person.id,
-      }))
-      allPersonOptions.value = persons
-      personOptions.value = persons
-      yearOptions.value = (filters.years || []).map((year) => ({
-        label: String(year),
-        value: Number(year),
-      }))
-      const studios = (filters.studios || []).map((name) => ({ label: name, value: name }))
-      allStudioOptions.value = studios
-      studioOptions.value = studios
-      containerOptions.value = (filters.containers || []).map((name) => ({
-        label: name,
-        value: name,
-      }))
-      contentRatingOptions.value = (filters.content_ratings || []).map((name) => ({
-        label: name,
-        value: name,
-      }))
-    } catch (err) {
-      logger.warn('[Search] Filter option load failed:', err)
-    }
-  }
-
-  /**
-   * Local typeahead filter for the genre <q-select use-input>.
-   */
-  function filterGenreOptions(val, update) {
-    update(() => {
-      if (!val) {
-        genreOptions.value = allGenreOptions.value
-      } else {
-        const needle = val.toLowerCase()
-        genreOptions.value = allGenreOptions.value.filter((g) =>
-          g.label.toLowerCase().includes(needle),
-        )
-      }
-    })
-  }
-
-  function filterStudioOptions(val, update) {
-    update(() => {
-      if (!val) {
-        studioOptions.value = allStudioOptions.value
-      } else {
-        const needle = val.toLowerCase()
-        studioOptions.value = allStudioOptions.value.filter((studio) =>
-          studio.label.toLowerCase().includes(needle),
-        )
-      }
-    })
-  }
-
-  function filterPersonOptions(val, update) {
-    update(() => {
-      if (!val) {
-        personOptions.value = allPersonOptions.value
-      } else {
-        const needle = val.toLowerCase()
-        personOptions.value = allPersonOptions.value.filter((person) =>
-          person.label.toLowerCase().includes(needle),
-        )
-      }
-    })
-  }
-
   function setupImportListener() {
     wsHandler = (event, data) => {
-      if (event === 'media_imported' && data) {
-        for (const result of searchResults.value) {
-          const matches =
-            (data.tmdb_id && result.tmdb_id === data.tmdb_id) ||
-            (data.igdb_id && result.igdb_id === data.igdb_id)
-          if (matches) {
-            result.in_library = true
-            result.id = data.guid
-            logger.debug('[Search] Media imported via WebSocket:', data.title)
-            break
-          }
-        }
+      if (event !== 'media_imported' || !data?.guid) return
+      const type = data.media_type?.toLowerCase()
+      const index = searchResults.value.findIndex(
+        (result) =>
+          result.type === type &&
+          ((data.tmdb_id && result.tmdb_id === data.tmdb_id) ||
+            (data.igdb_id && result.igdb_id === data.igdb_id)),
+      )
+      if (index >= 0) {
+        const updated = [...searchResults.value]
+        updated[index] = { ...updated[index], in_library: true, id: data.guid }
+        searchResults.value = updated
       }
     }
     subscribe('search', 'imports', wsHandler)
   }
 
-  onMounted(() => {
-    loadFilterOptions()
-    setupImportListener()
-  })
+  onMounted(setupImportListener)
 
   onUnmounted(() => {
     openingResult.value = null
@@ -378,20 +279,13 @@ export function useSearchAPI(router) {
     totalResults,
     searchSource,
     incompleteMusic,
-    loadingMusic,
+    incompleteCatalog,
+    loadingCatalog,
     cancelSearch,
     loading,
     loadingMore,
     hasMore,
     typeCounts,
-    genreOptions,
-    platformOptions,
-    personOptions,
-    yearOptions,
-    studioOptions,
-    containerOptions,
-    contentRatingOptions,
-    genreNames,
     snapshot,
     resume,
     // actions
@@ -399,8 +293,5 @@ export function useSearchAPI(router) {
     retrySearch: () => performSearch(lastSearch.query, lastSearch.filters),
     loadMore,
     navigateToResult,
-    filterGenreOptions,
-    filterPersonOptions,
-    filterStudioOptions,
   }
 }

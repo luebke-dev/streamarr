@@ -1,4 +1,5 @@
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
+import { loadSearchPage } from 'src/features/search/searchPage'
 
 const routes = [
   {
@@ -164,7 +165,7 @@ const routes = [
       },
       {
         path: '/search',
-        component: () => import('src/features/search/SearchResultsPage.vue'),
+        component: loadSearchPage,
         meta: { requiresAuth: true, pageTitle: 'mobileNav.search', contentHeading: true },
       },
       {

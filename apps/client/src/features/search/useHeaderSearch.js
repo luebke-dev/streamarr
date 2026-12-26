@@ -1,6 +1,7 @@
 import { nextTick, onScopeDispose, ref, watch } from 'vue'
 import { debounce } from 'quasar'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { loadSearchPage } from './searchPage'
 
 /** The header edits the URL. SearchResultsPage owns all result requests. */
 export function useHeaderSearch(router) {
@@ -8,7 +9,12 @@ export function useHeaderSearch(router) {
   const searchQuery = ref('')
   const searchInputRef = ref(null)
   const delayedSubmit = debounce(submitSearch, 200)
-  const delayedMusic = debounce(submitSearch, 500)
+  const delayedMusic = debounce(submitSearch, 320)
+
+  function prepareSearch() {
+    // Let navigation handle a failed chunk load, e.g. after a network change.
+    if (router.currentRoute.value.path !== '/search') void loadSearchPage().catch(() => {})
+  }
 
   function cancelPending() {
     delayedSubmit.cancel()
@@ -22,6 +28,7 @@ export function useHeaderSearch(router) {
 
   function openSearch() {
     if (!searchMode.value) {
+      prepareSearch()
       searchQuery.value = currentQuery()
       searchMode.value = true
     }
@@ -49,6 +56,7 @@ export function useHeaderSearch(router) {
   }
 
   function controllerSearch() {
+    prepareSearch()
     const query = searchMode.value ? searchQuery.value : currentQuery()
     closeSearch()
     return { query, submit: navigate }

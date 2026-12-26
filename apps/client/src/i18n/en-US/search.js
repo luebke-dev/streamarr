@@ -1,9 +1,10 @@
 export default {
   // Search Results Page
   searchResultsPage: {
-    loadingMusic: 'Loading more music…',
+    loadingCatalog: 'Looking for more results…',
+    incompleteCatalog: 'Some sources did not respond.',
     incompleteMusic: 'MusicBrainz could not return all results.',
-    retryMusic: 'Search again',
+    retrySearch: 'Search again',
     people: 'People',
     // Header
     searchResults: 'Search Results',

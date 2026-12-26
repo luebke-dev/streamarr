@@ -117,7 +117,7 @@ it('shows local music early and automatically adds only the missing album sectio
     expect(api.post.mock.calls[1][1].availability).toBe('local')
     expect(search.searchResults.value).toEqual([playable])
     expect(search.loading.value).toBe(false)
-    expect(search.loadingMusic.value).toBe(true)
+    expect(search.loadingCatalog.value).toBe(true)
     finish({ data: waitingForAlbum })
     await pending
     await vi.advanceTimersByTimeAsync(4000)
@@ -127,7 +127,7 @@ it('shows local music early and automatically adds only the missing album sectio
     expect(search.totalResults.value).toBe(2)
     expect(search.typeCounts.value.music).toBe(2)
     expect(search.incompleteMusic.value).toBe(false)
-    expect(search.loadingMusic.value).toBe(false)
+    expect(search.loadingCatalog.value).toBe(false)
   } finally {
     app.unmount()
     vi.useRealTimers()
@@ -146,7 +146,7 @@ it('preserves local results after a failed retry and never repeats an opt-in on 
     await search.performSearch('Moon', { media_type: 'MUSIC' })
     await vi.advanceTimersByTimeAsync(16000)
     expect(search.searchResults.value).toEqual([playable])
-    expect(search.loadingMusic.value).toBe(false)
+    expect(search.loadingCatalog.value).toBe(false)
     expect(search.incompleteMusic.value).toBe(true)
     await search.performSearch('Moon')
     await vi.advanceTimersByTimeAsync(16000)

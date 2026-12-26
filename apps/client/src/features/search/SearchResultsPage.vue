@@ -7,8 +7,12 @@
           <h1 class="text-h6 text-weight-bold q-ma-none ellipsis">
             {{ resultsHeading }}
           </h1>
-          <span v-if="hasSearchContext && !loading" class="search-header__count">
-            {{ resultSummary }}
+          <span v-if="hasSearchContext" class="search-header__count ellipsis" role="status">
+            <template v-if="loading || loadingCatalog">
+              <q-spinner size="14px" class="q-mr-xs" />
+              {{ loading ? $t('common.loading') : $t('searchResultsPage.loadingCatalog') }}
+            </template>
+            <template v-else>{{ resultSummary }}</template>
           </span>
         </div>
 
@@ -41,16 +45,11 @@
       </header>
 
       <SearchFilterBar
+        v-if="filtersOpen || activeFilterCount"
+        v-bind="options"
         v-model="filters"
         :expanded="filtersOpen"
         class="q-mb-md"
-        :genre-options="genreOptions"
-        :platform-options="platformOptions"
-        :person-options="personOptions"
-        :year-options="yearOptions"
-        :studio-options="studioOptions"
-        :container-options="containerOptions"
-        :content-rating-options="contentRatingOptions"
         @genre-filter="filterGenreOptions"
         @person-filter="filterPersonOptions"
         @studio-filter="filterStudioOptions"
@@ -63,7 +62,7 @@
         </div>
 
         <template v-else>
-          <div v-if="typeTabs.length > 1 || loading" class="results-toolbar">
+          <div v-if="typeTabs.length > 1 || loading || loadingCatalog || searchResults.length" class="results-toolbar">
             <q-tabs
               :model-value="activeTab"
               dense
@@ -96,12 +95,8 @@
             />
           </div>
 
-          <div v-if="loadingMusic && !loading" class="row items-center q-gutter-sm q-mb-sm text-grey-4" role="status">
-            <q-spinner size="18px" />
-            <span>{{ $t('searchResultsPage.loadingMusic') }}</span>
-          </div>
           <q-banner
-            v-else-if="incompleteMusic && !loading"
+            v-if="(incompleteMusic || incompleteCatalog) && !loading && !loadingCatalog"
             rounded
             :inline-actions="$q.screen.gt.xs"
             class="bg-transparent q-mb-sm text-grey-4"
@@ -110,11 +105,26 @@
             <template #avatar>
               <q-icon name="mdi-cloud-alert-outline" color="amber-5" />
             </template>
-            {{ $t('searchResultsPage.incompleteMusic') }}
+            {{ $t(incompleteMusic ? 'searchResultsPage.incompleteMusic' : 'searchResultsPage.incompleteCatalog') }}
             <template #action>
-              <q-btn flat no-caps color="primary" :label="$t('searchResultsPage.retryMusic')" @click="retrySearch" />
+              <q-btn flat no-caps color="primary" :label="$t('searchResultsPage.retrySearch')" @click="retrySearch" />
             </template>
           </q-banner>
+
+          <section v-if="people.length" class="q-mb-lg">
+            <h2 class="text-subtitle1 q-my-sm">{{ t('searchResultsPage.people') }}</h2>
+            <div class="row no-wrap q-gutter-sm scroll q-pb-sm">
+              <q-btn v-for="person in people" :key="person.guid" rounded no-caps
+                class="col-auto" color="grey-9" :to="'/person/' + person.guid"
+                :data-couch-item="'person-' + person.guid">
+                <q-avatar size="34px" class="q-mr-sm">
+                  <ArtworkImage v-if="person.profile_path" :src="getTmdbImageUrl(person.profile_path, 'w185')" fit="cover" />
+                  <q-icon v-else name="mdi-account" />
+                </q-avatar>
+                {{ person.name }}
+              </q-btn>
+            </div>
+          </section>
 
           <!-- Skeletons keep the grid in place instead of collapsing to a spinner. -->
           <div v-if="loading" class="results-grid">
@@ -140,20 +150,6 @@
           </div>
 
           <template v-else>
-            <section v-if="people.length" class="q-mb-lg">
-              <h2 class="text-subtitle1 q-my-sm">{{ t('searchResultsPage.people') }}</h2>
-              <div class="row no-wrap q-gutter-sm scroll q-pb-sm">
-                <q-btn v-for="person in people" :key="person.guid" rounded no-caps
-                  class="col-auto" color="grey-9" :to="'/person/' + person.guid"
-                  :data-couch-item="'person-' + person.guid">
-                  <q-avatar size="34px" class="q-mr-sm">
-                    <ArtworkImage v-if="person.profile_path" :src="getTmdbImageUrl(person.profile_path, 'w185')" fit="cover" />
-                    <q-icon v-else name="mdi-account" />
-                  </q-avatar>
-                  {{ person.name }}
-                </q-btn>
-              </div>
-            </section>
             <aside v-if="navigating && preview" class="search-preview">
               <ArtworkImage
                 v-if="getPosterUrl(preview)"
@@ -242,12 +238,13 @@ import SearchGrid from 'src/features/search/SearchGrid.vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
+import { MOBILE_SCROLL_TARGET } from 'src/shared/navigation/mobileNav'
 
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import SearchFilterBar from 'src/features/search/SearchFilterBar.vue'
+import { useSearchFilterOptions } from './useSearchFilterOptions'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import ListResultCard from 'src/features/library/lists/ListResultCard.vue'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
@@ -260,6 +257,7 @@ import {
   TYPE_TO_MEDIA_TYPE,
   FILTER_ONLY_KEYS,
   PANEL_FILTER_KEYS,
+  isEmptyFilterValue,
 } from 'src/features/search/searchOptions'
 
 const { navigating } = useCouchMode()
@@ -268,6 +266,7 @@ const router = useRouter()
 const { t } = useI18n()
 const { getCardType, getPosterUrl, getResultKey, getSubtitle } = useMediaTypeMapping()
 
+const SearchFilterBar = defineAsyncComponent(() => import('./SearchFilterBar.vue'))
 const filtersOpen = ref(false)
 
 // Filter state synced with URL query.
@@ -278,7 +277,8 @@ const {
   onQueryChange,
 } = useSearchFilters(route, router)
 
-// Data layer (results, loading, options, WebSocket, navigation).
+const { options, filterGenreOptions, filterPersonOptions, filterStudioOptions } =
+  useSearchFilterOptions(filtersOpen, filters)
 const {
   snapshot,
   resume,
@@ -289,24 +289,15 @@ const {
   loading,
   loadingMore,
   hasMore,
-  genreOptions,
-  platformOptions,
-  personOptions,
-  yearOptions,
-  studioOptions,
-  containerOptions,
-  contentRatingOptions,
   performSearch,
   incompleteMusic,
-  loadingMusic,
+  incompleteCatalog,
+  loadingCatalog,
   cancelSearch,
   retrySearch,
   loadMore,
   openingResult,
   navigateToResult,
-  filterGenreOptions,
-  filterPersonOptions,
-  filterStudioOptions,
 } = useSearchAPI(router)
 
 const account = useAuthStore().user
@@ -319,12 +310,13 @@ let restore =
     ? previous
     : null
 onBeforeRouteLeave(() => {
-  if (account && !loading.value && searchResults.value.length) {
+  if (account && !loading.value && !loadingCatalog.value && searchResults.value.length) {
     searches.set(account, {
       path: route.fullPath,
       position: window.history.state?.position,
       data: snapshot(),
       filtersOpen: filtersOpen.value,
+      scrollTop: document.querySelector(MOBILE_SCROLL_TARGET)?.scrollTop,
       focus:
         document.activeElement?.dataset.couchItem ||
         document.querySelector('.search-item [data-tv-focus]')?.dataset.couchItem,
@@ -334,8 +326,11 @@ onBeforeRouteLeave(() => {
 let frame
 onMounted(() => {
   const id = restore?.focus
-  if (id)
+  const top = restore?.scrollTop
+  if (id || top)
     frame = requestAnimationFrame(() => {
+      if (top) document.querySelector(MOBILE_SCROLL_TARGET)?.scrollTo(0, top)
+      if (!id) return
       frame = requestAnimationFrame(() => {
         document
           .querySelector('.search-item [data-couch-item="' + CSS.escape(id) + '"]')
@@ -358,19 +353,21 @@ onQueryChange((q, activeFilters) => {
 
 const searchQuery = computed(() => urlSearchQuery.value)
 
-function isActiveFilterValue(value) {
-  return value != null && value !== '' && (!Array.isArray(value) || value.length > 0)
-}
-
 const activeFilterCount = computed(
-  () => PANEL_FILTER_KEYS.filter((key) => isActiveFilterValue(filters.value[key])).length,
+  () => PANEL_FILTER_KEYS.filter((key) => !isEmptyFilterValue(filters.value[key])).length,
 )
 
 const hasSearchContext = computed(() => Boolean(searchQuery.value || isBrowseMode.value))
 const people = usePersonResults(searchQuery, computed(() => !!filters.value.media_type || activeFilterCount.value > 0))
 const hasNoResults = computed(
   () =>
-    !loadingMusic.value && !incompleteMusic.value && hasSearchContext.value && searchResults.value.length === 0 && listResults.value.length === 0 && !people.value.length,
+    !loadingCatalog.value &&
+    !incompleteMusic.value &&
+    !incompleteCatalog.value &&
+    hasSearchContext.value &&
+    !searchResults.value.length &&
+    !listResults.value.length &&
+    !people.value.length,
 )
 const resultSummary = computed(() =>
   t('searchResultsPage.resultsFound', { count: totalResults.value + people.value.length }),
@@ -379,7 +376,7 @@ const resultsHeading = computed(() =>
   searchQuery.value ? searchQuery.value : t('searchResultsPage.searchResults'),
 )
 
-const selected = ref(null)
+const selected = shallowRef(null)
 const preview = computed(() =>
   searchResults.value.includes(selected.value) ? selected.value : searchResults.value[0],
 )

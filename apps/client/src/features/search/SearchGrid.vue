@@ -4,6 +4,7 @@
   </div>
 </template>
 <script setup>
+import { scroll as scrollUtils } from 'quasar'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 const props = defineProps({
   items: { type: Array, required: true },
@@ -31,7 +32,9 @@ const rows = computed(() => {
 })
 const range = computed((previous) => {
   const list = rows.value
-  if (!list.length) return { start: 0, end: 24 }
+  // CSS auto-fill exposes the tracks even on an empty grid. Measure in
+  // onMounted before painting instead of mounting 24 speculative cards.
+  if (!list.length) return { start: 0, end: 0 }
   const index = list.findIndex((row) => row.bottom >= viewport.value)
   const first = Math.max(0, (index < 0 ? list.length : index) - 2)
   const after = list.findIndex((row) => row.top > viewport.value + metrics.value.height)
@@ -69,16 +72,18 @@ function measure() {
   scroll()
 }
 let observer
+let scrollTarget
 onMounted(() => {
   measure()
   observer = new ResizeObserver(measure)
   observer.observe(grid.value)
-  window.addEventListener('scroll', scroll, { passive: true })
+  scrollTarget = scrollUtils.getScrollTarget(grid.value)
+  scrollTarget.addEventListener('scroll', scroll, { passive: true })
   window.addEventListener('resize', measure)
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
-  window.removeEventListener('scroll', scroll)
+  scrollTarget?.removeEventListener('scroll', scroll)
   window.removeEventListener('resize', measure)
 })
 </script>
