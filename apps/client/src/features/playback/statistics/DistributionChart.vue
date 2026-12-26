@@ -17,18 +17,30 @@
         </component>
         <span class="summary">{{ item.summary }}</span>
         <div class="progress-row">
-          <div class="meter" aria-hidden="true">
-            <i :style="{ width: intensity(item.value, max) + '%' }" />
+          <div
+            class="meter"
+            :role="item.parts?.length ? 'img' : undefined"
+            :aria-label="item.parts?.length ? details(item).join(', ') : undefined"
+          >
+            <LibraryBar
+              :parts="item.parts || [{ key: item.library, value: 1 }]"
+              :style="{ width: intensity(item.value, max) + '%' }"
+            />
           </div>
           <span v-if="item.info" class="detail">{{ item.info }}</span>
         </div>
+        <q-tooltip v-if="item.parts?.length">
+          <div v-for="line in details(item)" :key="line">{{ line }}</div>
+        </q-tooltip>
       </li>
     </ul>
   </section>
 </template>
 <script setup>
 import { computed } from 'vue'
-import { intensity } from './report'
+import { useI18n } from 'vue-i18n'
+import { describeParts, intensity } from './report'
+import LibraryBar from './LibraryBar.vue'
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -37,6 +49,8 @@ const props = defineProps({
   total: { type: Number, default: 0 },
 })
 const max = computed(() => props.total || Math.max(1, ...props.items.map((i) => i.value)))
+const { t, locale } = useI18n()
+const details = (item) => describeParts(item.parts, item.measure, t, locale.value)
 </script>
 
 <style scoped>
@@ -99,11 +113,7 @@ a.row-title:hover {
   flex: 1;
   min-width: 20%;
 }
-.meter i {
-  display: block;
-  background: var(--accent);
-  height: 100%;
-  border-radius: inherit;
+.meter .library-bar {
   max-width: 100%;
 }
 </style>

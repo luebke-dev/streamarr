@@ -25,6 +25,7 @@ from streamarr.modules.playback.schemas.statistics import (
     Library,
     PlaybackReport,
     Ranked,
+    RankedAccount,
     StatisticsQuery,
     Totals,
 )
@@ -48,8 +49,35 @@ class _Bucket:
     plays: int = 0
     seconds: float = 0
 
-    def totals(self) -> Totals:
-        return Totals(plays=self.plays, seconds=round(self.seconds))
+
+def _whole_seconds(parts: dict[Library, float]) -> dict[Library, int]:
+    """Allocate fractional seconds so stacked bars add up to the displayed total."""
+    rounded = {key: int(value) for key, value in parts.items()}
+    remainder = round(sum(parts.values())) - sum(rounded.values())
+    if remainder:
+        order = sorted(parts, key=lambda key: (rounded[key] - parts[key], key))
+        for key in order[:remainder]:
+            rounded[key] += 1
+    return rounded
+
+
+class _Breakdown:
+    def __init__(self) -> None:
+        self.parts: dict[Library, _Bucket] = defaultdict(_Bucket)
+
+    @property
+    def plays(self) -> int:
+        return sum(b.plays for b in self.parts.values())
+
+    @property
+    def seconds(self) -> float:
+        return sum(b.seconds for b in self.parts.values())
+
+    def libraries(self) -> dict[Library, Totals]:
+        seconds = _whole_seconds({k: b.seconds for k, b in self.parts.items()})
+        return {
+            k: Totals(plays=b.plays, seconds=seconds[k]) for k, b in self.parts.items()
+        }
 
 
 @dataclass
@@ -132,27 +160,32 @@ def _events(start, now, owner):
 
 class _Delivery:
     def __init__(self) -> None:
-        self.duration: float = 0
-        self.dimensions: dict[str, dict[str, float]] = defaultdict(
-            lambda: defaultdict(float)
+        self.durations: dict[Library, float] = defaultdict(float)
+        self.dimensions: dict[str, dict[str, dict[Library, float]]] = defaultdict(
+            lambda: defaultdict(lambda: defaultdict(float))
         )
 
-    def add(self, row, duration: float) -> None:
-        self.duration += duration
+    def add(self, row, library: Library, duration: float) -> None:
+        self.durations[library] += duration
         for key in _DIMENSIONS:
             value = getattr(row, key)
             if value:
-                self.dimensions[key][value] += duration
+                self.dimensions[key][value][library] += duration
 
     def report(self, route: str) -> Delivery:
         return Delivery(
             connection=route,
-            seconds=round(self.duration),
+            seconds=round(sum(self.durations.values())),
+            library_seconds=_whole_seconds(self.durations),
             dimensions={
                 key: [
-                    Distribution(value=name, seconds=round(duration))
-                    for name, duration in heapq.nlargest(
-                        12, values.items(), key=lambda pair: pair[1]
+                    Distribution(
+                        value=name,
+                        seconds=round(sum(parts.values())),
+                        library_seconds=_whole_seconds(parts),
+                    )
+                    for name, parts in heapq.nlargest(
+                        12, values.items(), key=lambda pair: sum(pair[1].values())
                     )
                 ]
                 for key, values in self.dimensions.items()
@@ -168,10 +201,12 @@ class _Report:
         days = query.days or 30
         first = self.local_date(self.now) - timedelta(days=days - 1)
         self.start = self.midnight(first)
-        self.daily = {first + timedelta(days=i): _Bucket() for i in range(days)}
-        self.activity = [[0] * 24 for _ in range(7)]
-        self.libraries: dict[Library, _Bucket] = defaultdict(_Bucket)
-        self.people: dict[UUID, _Bucket] = defaultdict(_Bucket)
+        self.daily = {first + timedelta(days=i): _Breakdown() for i in range(days)}
+        self.activity: dict[Library, list[list[int]]] = defaultdict(
+            lambda: [[0] * 24 for _ in range(7)]
+        )
+        self.total = _Breakdown()
+        self.people: dict[UUID, _Breakdown] = defaultdict(_Breakdown)
         self.titles: dict[UUID, _Title] = {}
         self.delivery: dict[str, _Delivery] = defaultdict(_Delivery)
         self.seen: set[UUID] = set()
@@ -194,15 +229,19 @@ class _Report:
         if row.title_id not in self.titles:
             self.titles[row.title_id] = _Title(name=row.title, library=library)
         title = self.titles[row.title_id]
-        totals = (title, self.people[row.user_guid], self.libraries[library])
+        totals = (
+            title,
+            self.people[row.user_guid].parts[library],
+            self.total.parts[library],
+        )
         if row.play not in self.seen:
             # One entry per run, even after pauses and network or codec changes.
             self.seen.add(row.play)
             self.completed += int(row.is_completed)
             self.measured += int(row.started_at is not None)
             when = start.astimezone(self.zone)
-            self.daily[when.date()].plays += 1
-            self.activity[when.weekday()][when.hour] += 1
+            self.daily[when.date()].parts[library].plays += 1
+            self.activity[library][when.weekday()][when.hour] += 1
             title.viewers.add(row.user_guid)
             for bucket in totals:
                 bucket.plays += 1
@@ -211,11 +250,11 @@ class _Report:
             seconds = (end - start).total_seconds()
             for bucket in totals:
                 bucket.seconds += seconds
-            self.delivery["all"].add(row, seconds)
-            self.delivery[row.connection or "unknown"].add(row, seconds)
-            self._interval(start, end)
+            self.delivery["all"].add(row, library, seconds)
+            self.delivery[row.connection or "unknown"].add(row, library, seconds)
+            self._interval(start, end, library)
 
-    def _interval(self, start: datetime, end: datetime) -> None:
+    def _interval(self, start: datetime, end: datetime, library: Library) -> None:
         # The query is ordered by start. Only concurrent ends need to stay in memory.
         while self.ends and self.ends[0] <= start:
             heapq.heappop(self.ends)
@@ -224,7 +263,7 @@ class _Report:
         while start < end:
             day = self.local_date(start)
             boundary = min(end, self.midnight(day + timedelta(days=1)))
-            self.daily[day].seconds += (boundary - start).total_seconds()
+            self.daily[day].parts[library].seconds += (boundary - start).total_seconds()
             start = boundary
 
     def popular(self, server: bool) -> list[Ranked]:
@@ -249,7 +288,7 @@ class _Report:
             for guid, b in top
         ]
 
-    async def top_users(self, db: AsyncSession) -> list[Ranked]:
+    async def top_users(self, db: AsyncSession) -> list[RankedAccount]:
         top = sorted(
             self.people,
             key=lambda uid: (
@@ -270,7 +309,8 @@ class _Report:
             for guid, alias, first, last in rows
         }
         return [
-            Ranked(
+            RankedAccount(
+                libraries=self.people[uid].libraries(),
                 guid=uid,
                 name=names[uid],
                 plays=self.people[uid].plays,
@@ -285,17 +325,26 @@ class _Report:
             timezone=self.query.timezone,
             plays=len(self.seen),
             titles=len(self.titles),
-            seconds=round(sum(x.seconds for x in self.daily.values())),
+            seconds=round(self.total.seconds),
             active_days=sum(bool(b.plays or b.seconds) for b in self.daily.values()),
             completed=self.completed,
             measured_plays=self.measured,
             peak=self.peak,
             timeline=[
-                Daily(date=day, plays=b.plays, seconds=round(b.seconds))
+                Daily(
+                    date=day,
+                    plays=b.plays,
+                    seconds=round(b.seconds),
+                    libraries=b.libraries(),
+                )
                 for day, b in self.daily.items()
             ],
-            activity=self.activity,
-            libraries={k: b.totals() for k, b in self.libraries.items()},
+            activity=[
+                [sum(grid[d][h] for grid in self.activity.values()) for h in range(24)]
+                for d in range(7)
+            ],
+            activity_by_library=dict(self.activity),
+            libraries=self.total.libraries(),
             popular=self.popular(server),
             delivery=[d.report(route) for route, d in self.delivery.items()],
             users=len(self.people) if server else None,

@@ -20,7 +20,9 @@ For the next episode or an active session, use [Continue on Home](dashboard.md#c
 
 ## Statistics
 
-Open **My account → Statistics**. Choose a period and a library to compare plays, finished titles, active days and the titles you return to most. Tap a bar to see a date range. In the day and hour chart, tap a square to see when plays began. Dates use the time zone of the device viewing the report.
+Open **My account → Statistics**. Choose a period and select a library in the color legend to filter the report. Choose **All libraries** to compare them side by side. You can [change library colors](settings.md#appearance) for your account.
+
+Switch between **Plays** and **Active time** to compare each library’s share. Tap a bar to see the breakdown for that date range. In the day and hour chart, tap a square to see how many plays began in each library. Dates use the time zone of the device viewing the report.
 
 **Active time** uses the intervals between playback updates. Pauses, large gaps and jumps in playback position do not add time. Two simultaneous streams each contribute their own time. Earlier entries still count as plays, even when no active time was measured. Syncing a saved offline position does not recreate time spent disconnected.
 

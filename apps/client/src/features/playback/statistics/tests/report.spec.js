@@ -90,3 +90,69 @@ it('changes period, renders measurements and keeps server-wide counts private', 
   expect(wrapper.text()).not.toContain('HEVC')
   wrapper.unmount()
 })
+
+it('preserves library counts and times when grouping a whole year', () => {
+  const timeline = Array.from({ length: 365 }, (_, i) => ({
+    ...day(i),
+    libraries: { music: { plays: 1, seconds: 100 }, shows: { plays: 2, seconds: 3500 } },
+  }))
+  const groups = timelineGroups(timeline, 'en-US')
+  expect(groups[0].libraries.music).toEqual({ plays: 31, seconds: 3100 })
+  expect(groups[0].libraries.shows).toEqual({ plays: 62, seconds: 108500 })
+  expect(groups.reduce((sum, d) => sum + d.libraries.music.plays, 0)).toBe(365)
+  expect(timeline[0].libraries.music.plays).toBe(1)
+})
+
+it('stacks activity and technology by library, switches measure and filters from the legend', async () => {
+  const grid = (n) =>
+    Array.from({ length: 7 }, (_, i) => Array.from({ length: 24 }, (_, j) => (i + j === 0 ? n : 0)))
+  const libraries = { music: { plays: 2, seconds: 60 }, movies: { plays: 1, seconds: 120 } }
+  const total = { plays: 3, seconds: 180, libraries }
+  const delivery = { seconds: 180, library_seconds: { music: 60, movies: 120 } }
+  api.get.mockResolvedValue({
+    data: {
+      ...total,
+      titles: 2,
+      active_days: 1,
+      completed: 1,
+      peak: 2,
+      measured_plays: 3,
+      activity: grid(3),
+      activity_by_library: { music: grid(2), movies: grid(1) },
+      timeline: [{ ...day(0), ...total }],
+      popular: [{ guid: 'abc', name: 'Track', library: 'music', ...libraries.music }],
+      delivery: [
+        {
+          connection: 'all',
+          ...delivery,
+          dimensions: { audio_codec: [{ value: 'aac', ...delivery }] },
+        },
+        { connection: 'direct', ...delivery, dimensions: {} },
+      ],
+    },
+  })
+  const wrapper = mount(PlaybackStatistics, {
+    global: {
+      stubs: { QSelect: true, QTooltip: true },
+      plugins: [createI18n({ legacy: false, locale: 'de-DE', messages: { 'de-DE': de } })],
+    },
+  })
+  await flushPromises()
+  expect(wrapper.findAll('.legend button')).toHaveLength(7)
+  expect(wrapper.findAll('.bars [data-library]')).toHaveLength(2)
+  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('2')
+  expect(wrapper.get('.bars').attributes('aria-valuetext')).toContain('Musik')
+  expect(wrapper.findAll('.heatmap [data-library]')).toHaveLength(2)
+  expect(wrapper.findAll('.technology [data-library="music"]')).toHaveLength(2)
+  await wrapper.findAll('.switch button')[1].trigger('click')
+  expect(wrapper.get('.bars [data-library="music"]').element.style.flexGrow).toBe('60')
+  expect(wrapper.get('.heatmap [data-library="music"]').element.style.flexGrow).toBe('2')
+  expect(api.get).toHaveBeenCalledTimes(1)
+  await wrapper
+    .findAll('.legend button')
+    .find((button) => button.text() === 'Musik')
+    .trigger('click')
+  await flushPromises()
+  expect(api.get.mock.calls[1][1].params.library).toBe('music')
+  wrapper.unmount()
+})

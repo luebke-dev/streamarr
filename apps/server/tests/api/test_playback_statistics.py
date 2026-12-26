@@ -87,7 +87,11 @@ async def test_visibility_filter_and_library(
         "books",
         "audiobooks",
     }
+    assert set(data["activity_by_library"]) == set(data["libraries"])
+    assert not any("movies" in day["libraries"] for day in data["timeline"])
     selection = (await client.get(ME + "&library=music", headers=user_headers)).json()
+    assert set(selection["activity_by_library"]) == {"music"}
+    assert selection["top_users"] is None
     assert selection["titles"] == 1 and selection["popular"][0]["name"] == "Music"
 
 
@@ -202,6 +206,58 @@ async def test_server_overlaps_range_boundaries_and_summer_time(
     assert yesterday.seconds == 77 and yesterday.active_days == 2
     no_data = await run(1, end + timedelta(days=1))
     assert no_data.plays == no_data.seconds == 0
+
+
+async def test_library_splits_reconcile_across_routes_users_and_midnight(
+    db_session, test_superuser, test_user
+):
+    midnight = datetime(2026, 6, 6, tzinfo=UTC)
+    now = midnight + timedelta(minutes=5)
+    film = await _start(db_session, test_user, when=now)
+    song = await _start(db_session, test_user, kind=MediaType.SONGS, when=now)
+    game = await _start(db_session, test_superuser, kind=MediaType.GAMES, when=now)
+    for row, left, right, route in [
+        (film, -5, 5, "direct"),
+        (film, 6, 11.6, "turn"),
+        (song, 15, 20.6, "direct"),
+        (game, 4, 17, "turn"),
+    ]:
+        db_session.add(
+            PlaybackSpan(
+                history_guid=row.guid,
+                started_at=midnight + timedelta(seconds=left),
+                ended_at=midnight + timedelta(seconds=right),
+                client="desktop",
+                connection=route,
+                audio_codec="aac",
+            )
+        )
+    await db_session.commit()
+    report = await playback_statistics(
+        db_session, StatisticsQuery(days=2), owner=None, viewer=test_superuser, now=now
+    )
+    assert report.plays == 3 and report.seconds == 34
+    assert [day.plays for day in report.timeline] == [1, 2]
+    assert report.timeline[0].libraries["movies"].seconds == 5
+    assert report.timeline[1].libraries["movies"].plays == 0
+    assert report.activity_by_library["movies"][4][23] == 1
+    assert report.activity_by_library["games"][5][0] == 1
+    assert report.activity[5][0] == 2
+    assert report.top_users is not None
+    assert set(report.top_users[0].libraries) == {"movies", "music"}
+    assert set(report.top_users[1].libraries) == {"games"}
+    for bucket in [report, *report.timeline, *report.top_users]:
+        assert sum(b.plays for b in bucket.libraries.values()) == bucket.plays
+        assert sum(b.seconds for b in bucket.libraries.values()) == bucket.seconds
+    routes = {route.connection: route for route in report.delivery}
+    assert routes["direct"].library_seconds == {"movies": 10, "music": 6}
+    assert routes["turn"].library_seconds == {"movies": 6, "games": 13}
+    for route in routes.values():
+        assert sum(route.library_seconds.values()) == route.seconds
+        for dimension in ("client", "audio_codec"):
+            assert (
+                route.dimensions[dimension][0].library_seconds == route.library_seconds
+            )
 
 
 async def test_video_telemetry_filters_unknown_fields_and_uses_actual_path(

@@ -35,7 +35,11 @@ class Totals(BaseModel):
     seconds: int = 0
 
 
-class Daily(Totals):
+class Breakdown(Totals):
+    libraries: dict[Library, Totals]
+
+
+class Daily(Breakdown):
     date: date
 
 
@@ -46,18 +50,26 @@ class Ranked(Totals):
     viewers: int = 0
 
 
-class Distribution(BaseModel):
+class RankedAccount(Breakdown):
+    guid: UUID
+    name: str
+
+
+class Duration(BaseModel):
+    seconds: int
+    library_seconds: dict[Library, int]
+
+
+class Distribution(Duration):
     value: str
-    seconds: int
 
 
-class Delivery(BaseModel):
+class Delivery(Duration):
     connection: str
-    seconds: int
     dimensions: dict[str, list[Distribution]]
 
 
-class PlaybackReport(Totals):
+class PlaybackReport(Breakdown):
     timezone: str
     titles: int
     active_days: int
@@ -66,8 +78,8 @@ class PlaybackReport(Totals):
     peak: int
     timeline: list[Daily]
     activity: list[list[int]]
-    libraries: dict[Library, Totals]
+    activity_by_library: dict[Library, list[list[int]]]
     popular: list[Ranked]
     delivery: list[Delivery]
     users: int | None = None
-    top_users: list[Ranked] | None = None
+    top_users: list[RankedAccount] | None = None

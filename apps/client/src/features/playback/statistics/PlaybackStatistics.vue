@@ -12,18 +12,18 @@
           {{ t('statistics.days', { count: n }) }}
         </button>
       </div>
-      <q-select
-        v-model="library"
-        outlined
-        dark
-        dense
-        options-dense
-        emit-value
-        map-options
-        :label="t('statistics.library')"
-        :options="choices"
-        class="lib"
-      />
+      <div class="legend" role="group" :aria-label="t('statistics.library')">
+        <button
+          v-for="option in choices"
+          :key="option.value"
+          type="button"
+          :aria-pressed="library === option.value"
+          @click="library = option.value"
+        >
+          <i v-if="option.value" :style="{ backgroundColor: libraryColor(option.value) }" />
+          {{ option.label }}
+        </button>
+      </div>
     </div>
     <p v-if="error" class="warning" role="alert">
       <q-icon name="mdi-alert-circle-outline" /> {{ t('statistics.error') }}
@@ -49,11 +49,11 @@
         </div>
       </dl>
       <div class="charts">
-        <ActivityCharts :key="library + days" :report="report" />
+        <ActivityCharts :key="library + days" v-model="measure" :report="report" />
         <DistributionChart
           :title="t('statistics.libraries')"
           :items="media"
-          :total="report.plays"
+          :total="report[measure]"
         />
         <DistributionChart :title="t('statistics.popular')" :items="rankings" ranked />
         <DistributionChart
@@ -76,12 +76,14 @@ import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import ActivityCharts from './ActivityCharts.vue'
 import DeliveryCharts from './DeliveryCharts.vue'
 import DistributionChart from './DistributionChart.vue'
-import { fetchStatistics, libraries, usageTime } from './report'
+import { libraries, libraryColor } from 'src/shared/utils/libraryColors'
+import { fetchStatistics, libraryParts, usageTime } from './report'
 
 const props = defineProps({ server: Boolean, userGuid: { type: String, default: '' } })
 const { t, locale } = useI18n()
 const days = ref(30)
 const library = ref('')
+const measure = ref('plays')
 const libName = (value) => t('statistics.media.' + (value || 'all'))
 const choices = computed(() =>
   ['', ...libraries].map((value) => ({ value, label: libName(value) })),
@@ -97,6 +99,9 @@ watch([days, library, () => props.server, () => props.userGuid], () => {
   void refresh()
 })
 usePageRefresh(refresh, 60000, { immediate: true, enabled: () => !loading.value })
+watch(report, (data) => {
+  if (data && !data.seconds) measure.value = 'plays'
+})
 const time = (s) => usageTime(s, locale.value)
 const count = (n) => t('statistics.playCount', n)
 const reach = (n) => t('statistics.userCount', n)
@@ -115,14 +120,27 @@ const metrics = computed(() => {
     return { key, value: !data.measured_plays && ['seconds', 'peak'].includes(key) ? '—' : value }
   })
 })
+const percent = computed(
+  () =>
+    new Intl.NumberFormat(locale.value, {
+      style: 'percent',
+      maximumFractionDigits: 1,
+    }),
+)
 const media = computed(() =>
   Object.entries(report.value.libraries)
     .map(([key, row]) => ({
       key,
       label: libName(key),
-      value: row.plays,
-      summary: count(row.plays),
-      info: row.seconds ? time(row.seconds) : '',
+      library: key,
+      value: row[measure.value],
+      summary: measure.value === 'plays' ? count(row.plays) : time(row.seconds),
+      info: [
+        measure.value === 'seconds' ? count(row.plays) : row.seconds && time(row.seconds),
+        percent.value.format(row[measure.value] / Math.max(1, report.value[measure.value])),
+      ]
+        .filter(Boolean)
+        .join(' · '),
     }))
     .sort((a, b) => b.value - a.value),
 )
@@ -130,6 +148,7 @@ const rankings = computed(() =>
   report.value.popular.map((row) => ({
     key: row.guid,
     label: row.name,
+    library: row.library,
     value: props.server ? row.viewers : row.plays,
     summary: props.server ? reach(row.viewers) : count(row.plays),
     info: [
@@ -146,6 +165,8 @@ const accounts = computed(() =>
     key: row.guid,
     label: row.name,
     value: report.value.seconds ? row.seconds : row.plays,
+    parts: libraryParts(row.libraries, report.value.seconds ? 'seconds' : 'plays'),
+    measure: report.value.seconds ? 'seconds' : 'plays',
     summary: report.value.seconds ? time(row.seconds) : count(row.plays),
     info: report.value.seconds ? count(row.plays) : '',
     to: '/admin/users/' + row.guid,
@@ -173,8 +194,36 @@ const accounts = computed(() =>
   gap: 10px;
   flex-wrap: wrap;
 }
-.lib {
-  min-width: min(100%, 224px);
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.legend button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 9px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid transparent;
+  border-radius: 30px;
+  cursor: pointer;
+  color: #d3d6dc;
+}
+.legend button:hover,
+.legend button[aria-pressed='true'] {
+  background: #ffffff10;
+  color: white;
+  border-color: #ffffff38;
+}
+.legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff38;
 }
 .period {
   display: flex;
@@ -291,8 +340,9 @@ const accounts = computed(() =>
     justify-content: space-between;
     flex: 1 0 100%;
   }
-  .lib {
-    width: 100%;
+  .legend button {
+    font-size: 12px;
+    padding-inline: 8px;
   }
   .period button {
     font-size: clamp(11px, 3.8cqw, 14px);

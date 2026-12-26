@@ -1,6 +1,23 @@
 import { api } from 'src/shared/api/client'
+import { libraries } from 'src/shared/utils/libraryColors'
 
-export const libraries = ['movies', 'shows', 'music', 'games', 'books', 'audiobooks']
+// Keep a stable order even if the busiest library changes between days.
+export function libraryParts(rows, measure) {
+  const parts = []
+  for (const key of libraries) {
+    const value = measure ? rows?.[key]?.[measure] : rows?.[key]
+    if (value > 0) parts.push({ key, value })
+  }
+  return parts
+}
+
+export function describeParts(parts, measure, t, locale) {
+  return parts.map(({ key, value }) => {
+    const label =
+      measure === 'seconds' ? usageTime(value, locale) : t('statistics.playCount', value)
+    return t('statistics.media.' + key) + ' · ' + label
+  })
+}
 
 export async function fetchStatistics({ server, userGuid, days, library }) {
   const path = server
@@ -31,12 +48,19 @@ export function timelineGroups(timeline, locale) {
       (group === 'week' && date.getUTCDay() === 1) ||
       (group === 'month' && date.getUTCDate() === 1)
     ) {
-      buckets.push({ start: date, plays: 0, seconds: 0 })
+      buckets.push({ start: date, plays: 0, seconds: 0, libraries: {} })
     }
     const last = buckets[buckets.length - 1]
     last.end = date
     last.plays += entry.plays
     last.seconds += entry.seconds
+    for (const key of libraries) {
+      const data = entry.libraries?.[key]
+      if (!data) continue
+      const totals = (last.libraries[key] ??= { plays: 0, seconds: 0 })
+      totals.plays += data.plays
+      totals.seconds += data.seconds
+    }
   }
   const short = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' })
   const month = new Intl.DateTimeFormat(locale, {
@@ -44,9 +68,10 @@ export function timelineGroups(timeline, locale) {
     year: '2-digit',
     timeZone: 'UTC',
   })
-  return buckets.map(({ start, end, plays, seconds }) => ({
+  return buckets.map(({ start, end, plays, seconds, libraries }) => ({
     plays,
     seconds,
+    libraries,
     tick: (group === 'month' ? month : short).format(start),
     label: start === end ? short.format(start) : short.formatRange(start, end),
   }))

@@ -43,7 +43,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DistributionChart from './DistributionChart.vue'
-import { usageTime } from './report'
+import { libraryParts, usageTime } from './report'
 
 const props = defineProps({ report: { type: Object, required: true } })
 const { t, locale } = useI18n()
@@ -73,19 +73,21 @@ watch(options, (items) => {
 const format = computed(
   () => new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 }),
 )
-function item(key, value, label, total) {
+function item(key, row, label, total) {
   return {
     key,
-    value,
+    value: row.seconds,
     label,
-    summary: time(value),
-    info: format.value.format(value / Math.max(1, total)),
+    parts: libraryParts(row.library_seconds),
+    measure: 'seconds',
+    summary: time(row.seconds),
+    info: format.value.format(row.seconds / Math.max(1, total)),
   }
 }
 const routes = computed(() =>
   props.report.delivery
     .filter((d) => d.connection !== 'all')
-    .map((d) => item(d.connection, d.seconds, name(d.connection), props.report.seconds))
+    .map((d) => item(d.connection, d, name(d.connection), props.report.seconds))
     .sort((a, b) => b.value - a.value),
 )
 function label(key, value) {
@@ -97,9 +99,7 @@ const groups = computed(() =>
   dimensions.flatMap((key) => {
     const data = current.value?.dimensions[key]
     if (!data?.length) return []
-    const items = data.map((d) =>
-      item(d.value, d.seconds, label(key, d.value), current.value.seconds),
-    )
+    const items = data.map((d) => item(d.value, d, label(key, d.value), current.value.seconds))
     return [
       {
         key,
