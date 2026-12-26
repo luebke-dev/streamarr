@@ -28,7 +28,9 @@ On desktop and larger screens, switch on **Couch mode** for bigger text, posters
 
 Open **Settings → Appearance** to change the colors for your account. Choose a color scheme or use the palette icons to adjust **Primary**, **Secondary** and **Accent**. You can also enter a hex color such as `#29D3BB`.
 
-Under **Library colors**, choose a color for movies, shows, music, games, books and audiobooks. These colors identify libraries in [Statistics](history.md#statistics), search and the administration dashboard. Changing the color scheme keeps your library colors. Use **Reset** in this section to restore just the library colors.
+Under **Library colors**, choose a color for movies, shows, music, games, books and audiobooks. These colors identify libraries in [Statistics](history.md#statistics), search and the administration dashboard. If a poster is missing or fails to load, its placeholder uses the same library color on the home page and in the library.
+
+Changing the color scheme keeps your library colors. Use **Reset** in this section to restore just the library colors.
 
 The preview changes as you edit. Select **Save** to use your colors on the web, desktop and Android. Select **Cancel** or leave the page to discard the preview. To follow the server theme again, choose **Server default** and save.
 
