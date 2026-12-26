@@ -20,7 +20,7 @@
     <div
       v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
       class="artwork-fallback"
-      :style="{ '--cover-hue': coverHue }"
+      :style="{ '--cover-color': coverColor }"
     >
       <q-icon :name="placeholderIcon" size="2.25em" />
     </div>
@@ -97,6 +97,7 @@ import { TouchHold } from 'quasar'
 import PosterBadges from './PosterBadges.vue'
 import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
 import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { libraryColor } from 'src/shared/utils/libraryColors'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import { localMediaGuid, isMediaGuid } from 'src/shared/utils/posterUrls'
 import { computed, ref, defineAsyncComponent, watch } from 'vue'
@@ -199,10 +200,11 @@ export default {
     // Keep the dialog mounted during its closing transition (false) so another
     // context action can reopen it. Null unloads the preview after @hide.
     const actionsOpen = ref(null)
-    const actionLibrary = computed(() => {
+    const mediaType = computed(() => {
       const item = props.media
-      return libraryForType(item?.media_type || item?.type || item?.item_type)
+      return item?.media_type || item?.type || item?.item_type
     })
+    const actionLibrary = computed(() => libraryForType(mediaType.value))
     const actionGuid = computed(() => {
       if (!props.clickable || props.couchDecorative || !actionLibrary.value) return null
       const guid = localMediaGuid(props.media)
@@ -233,12 +235,15 @@ export default {
     })
 
     const failedUrl = ref(null)
-    const coverHue = computed(() =>
-      Array.from(props.title || '').reduce(
-        (value, char) => (value * 31 + char.codePointAt(0)) % 360,
-        0,
-      ),
-    )
+    const coverColor = computed(() => {
+      const nested = props.media?.media_item
+      const type = nested?.media_type || nested?.type || mediaType.value
+      // Audiobooks share the books library for actions but have their own account color.
+      if (nested?.is_audiobook || props.media?.is_audiobook || /^audiobook/i.test(type))
+        return libraryColor('audiobooks')
+      const library = libraryForType(type) || libraryForType(props.type)
+      return library && libraryColor(library.toLowerCase())
+    })
 
     const cardClass = computed(() => {
       const baseClass = 'poster-card'
@@ -313,7 +318,7 @@ export default {
       badges,
       isCatalogItem,
       failedUrl,
-      coverHue,
+      coverColor,
       cardClass,
       imageClass,
       placeholderIcon,
@@ -448,6 +453,7 @@ export default {
 }
 
 .artwork-fallback {
+  --cover-color: #8391a5;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -458,14 +464,14 @@ export default {
   padding: 14px;
   background:
     linear-gradient(155deg, transparent 70%, #ffffff08 70% 74%, transparent 74% 77%, #ffffff0a 77%),
-    linear-gradient(145deg, hsl(var(--cover-hue) 46% 29%), #141519 87%);
+    linear-gradient(145deg, #0b0c1199, #141519 87%), var(--cover-color);
   color: white;
   font-size: clamp(1rem, 1.15vw, 1.35rem);
   font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
   .q-icon {
-    color: hsl(var(--cover-hue) 58% 80%);
+    color: color-mix(in srgb, var(--cover-color) 56%, white);
   }
 }
 
