@@ -12,10 +12,6 @@ export async function minimizeDesktop() {
   await getCurrentWindow().minimize()
 }
 
-export function desktopNavigation() {
-  return {
-    state: () => invoke('couch_state'),
-    pads: () => invoke('couch_pads').catch(() => []),
-    setActive: (active) => invoke('set_couch_mode', { active }),
-  }
+export function desktopPads() {
+  return invoke('couch_pads').catch(() => [])
 }

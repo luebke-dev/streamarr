@@ -24,6 +24,8 @@ Choose which rows you want to see and use the arrows to change their order. Sele
 
 ## Appearance
 
+On desktop and larger screens, switch on **Couch mode** for bigger text, posters and controls. The app or browser remembers this setting on the current device. You can use a controller at either size.
+
 Open **Settings → Appearance** to change the colors for your account. Choose a color scheme or use the palette icons to adjust **Primary**, **Secondary** and **Accent**. You can also enter a hex color such as `#29D3BB`.
 
 Under **Library colors**, choose a color for movies, shows, music, games, books and audiobooks. These colors identify libraries in [Statistics](history.md#statistics), search and the administration dashboard. Changing the color scheme keeps your library colors. Use **Reset** in this section to restore just the library colors.

@@ -1,4 +1,15 @@
 <template>
+  <q-card v-if="isSupported" flat bordered class="q-mb-md device-scale">
+    <q-toggle
+      left-label
+      class="full-width justify-between no-wrap q-pa-md"
+      :model-value="active"
+      @update:model-value="setActive"
+    >
+      <span class="text-subtitle1 text-weight-medium">{{ t('couch.scale') }}</span>
+      <span class="block text-body2 text-grey-5">{{ t('couch.scope') }}</span>
+    </q-toggle>
+  </q-card>
   <q-linear-progress v-if="palette.status === 'loading'" indeterminate />
   <q-banner v-else-if="palette.status === 'error'" rounded class="bg-grey-10" role="alert">
     {{ t('settings.colors.loadError') }}
@@ -93,8 +104,10 @@ import ColorField from 'src/shared/components/ColorField.vue'
 import { useAppearanceStore } from 'src/features/account/appearance/appearance'
 import { themeRoles, isOpaqueHex } from 'src/shared/utils/brandingTheme'
 import { libraries } from 'src/shared/utils/libraryColors'
+import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 const { t } = useI18n()
+const { active, isSupported, setActive } = useCouchMode()
 const palette = useAppearanceStore()
 const groups = [
   { name: 'custom', prefix: 'settings.colors.', roles: themeRoles },

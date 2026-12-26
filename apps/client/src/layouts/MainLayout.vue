@@ -54,7 +54,6 @@
             <q-tooltip>{{ layoutEditLabel }}</q-tooltip>
           </q-btn>
           <PartyButton :games="linksList.some((item) => item.link === '/games')" />
-          <CouchModeButton />
           <RemoteControlButton />
 
           <NotificationCenter v-if="!nativeApp" />
@@ -278,7 +277,6 @@ import { providePageTitle } from 'src/shared/navigation/usePageTitle'
 import { providePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import PartyButton from 'src/features/parties/PartyButton.vue'
 import RemoteControlButton from 'src/features/remote-control/RemoteControlButton.vue'
-import CouchModeButton from 'src/shared/navigation/CouchModeButton.vue'
 import GlobalBanners from 'src/features/notifications/GlobalBanners.vue'
 import CouchSelectionBar from 'src/features/gaming/couch-play/CouchSelectionBar.vue'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'

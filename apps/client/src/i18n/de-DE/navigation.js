@@ -54,9 +54,8 @@ export default {
     finish: 'Fertig',
     togglePlay: 'Wiedergabe/Pause',
     seek: '10 Sek. springen',
-    enter: 'Couch-Modus aktivieren',
-    exit: 'Normale Größe wiederherstellen',
-    status: 'Couch-Modus aktiv. Die Oberfläche wird größer dargestellt.',
+    scale: 'Couchmodus',
+    scope: 'Text, Poster und Bedienelemente nur auf diesem Gerät vergrößern.',
   },
   desktopUpdates: {
     required:

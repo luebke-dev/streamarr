@@ -50,6 +50,20 @@ async function show() {
   return wrapper
 }
 
+it('changes the size immediately on this device without editing the account palette', async () => {
+  const page = await show()
+  const toggle = page.get('.device-scale [role="switch"]')
+  expect(toggle.text()).toContain('Couchmodus')
+  expect(toggle.attributes('aria-checked')).toBe('false')
+  await toggle.trigger('click')
+  expect(document.body.classList.contains('tv-mode')).toBe(true)
+  expect(toggle.attributes('aria-checked')).toBe('true')
+  expect(store.dirty).toBe(false)
+  expect(api.put).not.toHaveBeenCalled()
+  await toggle.trigger('click')
+  expect(document.body.classList.contains('tv-mode')).toBe(false)
+})
+
 it('keeps the six library colors independent of presets and resets them without erasing the theme', async () => {
   api.get.mockResolvedValueOnce(response({ movies: '#113355', games: 'red' }))
   const page = await show()

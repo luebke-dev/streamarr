@@ -147,7 +147,7 @@ During a game, the controller belongs to the game, including the Menu button. Us
 
 ### Couch mode
 
-Choose the sofa icon in the toolbar to enlarge text, artwork and controls. Choose it again to return to the original size. The window stays in its current fullscreen or windowed state. Press **Esc** to clear the controller highlight.
+Open [My account → Appearance](settings.md#appearance) and enable **Couch mode** to enlarge text, artwork and controls on this device. The setting takes effect immediately and survives a restart. Controller navigation works at either size. Press **Esc** to clear the controller highlight.
 
 ### GStreamer checks
 

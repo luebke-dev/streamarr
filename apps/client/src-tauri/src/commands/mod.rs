@@ -17,7 +17,6 @@
 
 pub mod bridge;
 pub mod controller;
-pub mod couch;
 pub mod deeplink;
 pub mod game;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]

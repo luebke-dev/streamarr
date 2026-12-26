@@ -1,5 +1,5 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { desktopNavigation } from 'src/platform/desktop/shell'
+import { desktopPads } from 'src/platform/desktop/shell'
 import { useRouter } from 'vue-router'
 import { isDesktopApp } from 'src/platform/runtime'
 import { sliderEdit } from './controllerSlider'
@@ -15,6 +15,7 @@ import {
 } from 'src/shared/navigation/tvNavigation'
 
 // Screen size is an explicit choice. Navigation follows the last input method.
+const scaleKey = 'streamarr:couch-mode'
 const navigating = ref(false)
 const active = ref(false),
   focusId = ref(null),
@@ -29,8 +30,7 @@ let elements = new Map(),
   root = null,
   returnFocus = new WeakMap(),
   pending = null
-let desktop,
-  observer,
+let observer,
   timer,
   resizeTimer,
   busy = false,
@@ -223,8 +223,13 @@ function setSuppressed(value) {
 }
 async function setActive(value) {
   if (!isSupported.value) return
-  const state = await desktop?.setActive(value).catch(() => null)
-  active.value = state?.active ?? value
+  active.value = value
+  try {
+    if (value) localStorage.setItem(scaleKey, '1')
+    else localStorage.removeItem(scaleKey)
+  } catch {
+    // The chosen scale still works for the open page if storage is blocked.
+  }
   document.body.classList.toggle('tv-mode', active.value)
   await nextTick()
   refresh()
@@ -336,10 +341,10 @@ async function poll() {
     const skip = discardInput
     discardInput = false
     let connected
-    if (desktop) {
+    if (isDesktopApp()) {
       // SDL returns standard button indices and axes. Never read a second
       // copy from WebKit while the native controller subsystem is active.
-      connected = await desktop.pads()
+      connected = await desktopPads()
     } else {
       try {
         connected = Array.from(navigator.getGamepads?.() || []).filter(
@@ -373,22 +378,20 @@ function startPolling(connected = pads.value) {
 async function mount() {
   if (++count > 1) return
   const token = ++generation
-  // Small touch screens have no sofa toggle, but a connected pad still works.
+  // The size preference is independent of controller navigation.
   const compact = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600
-  if (isDesktopApp()) {
-    // Restoring the previous scale must never block the native controller reader.
-    const controls = desktopNavigation()
-    const [state, connected] = await Promise.all([
-      controls.state().catch(() => null),
-      controls.pads(),
-    ])
-    if (token !== generation) return
-    desktop = controls
-    pads.value = connected?.length ?? 0
-    active.value = state?.active ?? false
-  }
   isSupported.value = isDesktopApp() || !compact
+  try {
+    active.value = isSupported.value && localStorage.getItem(scaleKey) === '1'
+  } catch {
+    active.value = false
+  }
   document.body.classList.toggle('tv-mode', active.value)
+  if (isDesktopApp()) {
+    const connected = await desktopPads()
+    if (token !== generation) return
+    pads.value = connected?.length ?? 0
+  }
   document.addEventListener('keydown', keydown, true)
   document.addEventListener('pointerdown', releaseNavigation, true)
   document.addEventListener('pointermove', hints.hide, true)
@@ -404,7 +407,6 @@ function unmount() {
   clearInterval(timer)
   clearTimeout(resizeTimer)
   observer?.disconnect()
-  desktop = null
   document.removeEventListener('keydown', keydown, true)
   document.removeEventListener('pointerdown', releaseNavigation, true)
   document.removeEventListener('pointermove', hints.hide, true)
@@ -473,7 +475,6 @@ export function useCouchMode() {
     move,
     activate,
     setActive,
-    toggle: () => setActive(!active.value),
     onRoute,
     refresh,
   }

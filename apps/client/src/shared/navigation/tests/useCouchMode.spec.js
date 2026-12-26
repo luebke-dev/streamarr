@@ -55,19 +55,8 @@ describe('useCouchMode', () => {
   beforeEach(() => {
     invoke.mockReset()
     desktop = true
-    // The state the shell reports on mount, and a sane default for everything
-    // else, so a test only has to override what it is about.
-    // `args` is the second element, so the mock can answer honestly about what
-    // it was asked for. A mock that always replies `active: true` makes
-    // `setActive(false)` look broken when it is not.
-    invoke.mockImplementation(async (command, args) => {
-      if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
-      if (command === 'couch_pads') return []
-      if (command === 'set_couch_mode') {
-        return { focus: 'a', active: Boolean(args?.active), pads: 0 }
-      }
-      return undefined
-    })
+    localStorage.removeItem('streamarr:couch-mode')
+    invoke.mockImplementation(async (command) => (command === 'couch_pads' ? [] : undefined))
   })
 
   afterEach(() => {
@@ -99,14 +88,38 @@ describe('useCouchMode', () => {
     }
   })
 
-  it('uses SDL even if the desktop cannot restore the last size', async () => {
-    invoke.mockRejectedValueOnce(new Error('unavailable'))
+  it('supports on-page scaling and SDL when the browser blocks storage', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem() {
+        throw new Error('unavailable')
+      },
+      setItem() {
+        throw new Error('unavailable')
+      },
+    })
+    try {
+      const { useCouchMode } = await freshModule()
+      const { api } = await mountComposable(useCouchMode)
+      expect(invoke).toHaveBeenCalledWith('couch_pads')
+      expect(api.active.value).toBe(false)
+      await api.setActive(true)
+      expect(document.body.classList.contains('tv-mode')).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([true, false])('restores the size after reload on desktop=%s', async (native) => {
+    desktop = native
     const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    expect(invoke).toHaveBeenCalledWith('couch_state')
-    expect(invoke).toHaveBeenCalledWith('couch_pads')
-    expect(api.active.value).toBe(false)
-    expect(api.isSupported.value).toBe(true)
+    const first = await mountComposable(useCouchMode)
+    await first.api.setActive(true)
+    mounted.pop().unmount()
+    const second = await mountComposable(useCouchMode)
+    expect(second.api.active.value).toBe(true)
+    expect(document.body.classList.contains('tv-mode')).toBe(true)
+    await second.api.setActive(false)
+    expect(localStorage.getItem('streamarr:couch-mode')).toBeNull()
   })
 
   it('supports browser navigation without calling the Tauri bridge', async () => {
@@ -185,7 +198,6 @@ describe('useCouchMode', () => {
 
   it('asks the shell for the pad count instead of assuming one', async () => {
     invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: 'x', active: true, pads: 0 }
       if (command === 'couch_pads') return [{ id: 0, name: 'Pad', layout: 'Standard' }]
       return undefined
     })
@@ -278,11 +290,6 @@ describe('useCouchMode', () => {
   })
 
   it('applies a focus effect by scrolling the element into view', async () => {
-    invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
-      if (command === 'couch_pads') return []
-      return undefined
-    })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     const element = {
@@ -300,11 +307,6 @@ describe('useCouchMode', () => {
   })
 
   it('applies an activate effect by clicking the element', async () => {
-    invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
-      if (command === 'couch_pads') return []
-      return undefined
-    })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     const element = {
@@ -334,7 +336,7 @@ describe('useCouchMode', () => {
     expect(api.active.value).toBe(false)
     expect(api.navigating.value).toBe(true)
     expect(document.body.classList.contains('tv-mode')).toBe(false)
-    expect(invoke).not.toHaveBeenCalledWith('set_couch_mode', expect.anything())
+    expect(localStorage.getItem('streamarr:couch-mode')).toBeNull()
   })
 
   it('navigates with arrow keys in either size, without capturing text editing', async () => {
@@ -394,10 +396,7 @@ describe('useCouchMode', () => {
     const { useCouchMode } = await freshModule()
     await mountComposable(useCouchMode)
     await mountComposable(useCouchMode)
-    // One `couch_state` call, not two: the second mount must not reload the
-    // shell or re-register the pad listener.
-    const stateCalls = invoke.mock.calls.filter(([c]) => c === 'couch_state')
-    expect(stateCalls).toHaveLength(1)
+    expect(invoke.mock.calls.filter(([c]) => c === 'couch_pads')).toHaveLength(1)
   })
 
   it('keeps the mode alive while another component still uses it', async () => {
@@ -419,17 +418,14 @@ describe('useCouchMode', () => {
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     invoke.mockClear()
-    await api.toggle()
+    await api.setActive(true)
     expect(document.body.classList.contains('tv-mode')).toBe(true)
     expect(api.navigating.value).toBe(false)
     await api.move('right')
-    await api.toggle()
+    await api.setActive(false)
     expect(document.body.classList.contains('tv-mode')).toBe(false)
     expect(api.focusId.value).toBe('b')
-    expect(invoke.mock.calls).toEqual([
-      ['set_couch_mode', { active: true }],
-      ['set_couch_mode', { active: false }],
-    ])
+    expect(invoke.mock.calls.every(([cmd]) => cmd === 'couch_pads')).toBe(true)
   })
 
   it('keeps the pad active on a phone even without the size toggle', async () => {
@@ -454,8 +450,6 @@ describe('useCouchMode', () => {
     grid()
     let connected = true
     invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: null, active: false }
-      if (command === 'set_couch_mode') return { active: true }
       if (command === 'couch_pads')
         return connected ? [{ index: 0, mapping: 'standard', buttons: [], axes: [0, 1] }] : []
     })

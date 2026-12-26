@@ -54,9 +54,8 @@ export default {
     finish: 'Done',
     togglePlay: 'Play/Pause',
     seek: 'Skip 10 sec',
-    enter: 'Enter couch mode',
-    exit: 'Restore normal size',
-    status: 'Couch mode is on. The interface is enlarged.',
+    scale: 'Couch mode',
+    scope: 'Enlarge text, posters and controls on this device only.',
   },
   desktopUpdates: {
     required:
