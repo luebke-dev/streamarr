@@ -22,7 +22,10 @@ from streamarr.modules.computing.services.runners import (
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_access import (
+    require_game_stream_access,
+    require_media_play_access,
+)
 from streamarr.modules.media.services.media_hierarchy import is_episode_candidate
 from streamarr.modules.music.services.tracks import replay_gain, track_tags
 from streamarr.modules.playback.schemas.media_marker import PlayerMarker
@@ -453,8 +456,7 @@ class PlaybackSessionService:
         content_type = content_type_for_media_type(media_item.media_type)
         await self._ensure_media_source_exists(media_id, request.media_source_id)
         if media_item.media_type == MediaType.GAMES:
-            if not permissions or permissions.max_game_streams <= 0:
-                raise HTTPException(403, "Game streaming is not allowed for your account.")
+            require_game_stream_access(permissions)
             if request.local_only or request.media_source_id:
                 raise HTTPException(422, "Launch installed games through Coordinator")
             return _play_action_payload(await request_game_download(

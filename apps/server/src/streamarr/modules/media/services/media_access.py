@@ -175,6 +175,14 @@ def require_media_read_access(
     )
 
 
+def require_game_stream_access(permissions: EffectivePermissions | None) -> int:
+    """Check eligibility for a game transfer or launch before reserving resources."""
+    limit = permissions.max_game_streams if permissions else 0
+    if limit <= 0:
+        raise HTTPException(403, "Game streaming is not allowed for your account.")
+    return limit
+
+
 def require_media_play_access(
     user: User,
     permissions: EffectivePermissions,

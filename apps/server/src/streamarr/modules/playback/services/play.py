@@ -242,6 +242,17 @@ async def _limit_error(db: AsyncSession, user_guid: UUID | None, has_links: bool
     return None
 
 
+async def _search_missing_game(db: AsyncSession, item, user_guid: UUID) -> PlayAction:
+    """An empty result permits a rate-limited search, never an automatic transfer."""
+    from streamarr.modules.playback.services.availability import _maybe_trigger_search
+
+    if error := await _limit_error(db, user_guid, False):
+        return error
+    if await _maybe_trigger_search(db, item, user_guid):
+        return PlayAction(status="searching", message="Searching game releases", download_phase="searching")
+    return PlayAction(status="unavailable", message="No matching game release")
+
+
 async def request_game_download(
     db: AsyncSession, item, user_guid: UUID, platform: str | None,
 ) -> PlayAction:
@@ -253,7 +264,6 @@ async def request_game_download(
         download_platform,
         game_releases,
     )
-    from streamarr.modules.playback.services.availability import _maybe_trigger_search
 
     if platform and platform not in SUPPORTED_PLATFORMS:
         return PlayAction(status="unavailable", message="Unknown game platform")
@@ -269,11 +279,7 @@ async def request_game_download(
 
     targets = await game_releases(db, item.guid)
     if not targets:
-        if error := await _limit_error(db, user_guid, False):
-            return error
-        if await _maybe_trigger_search(db, item, user_guid):
-            return PlayAction(status="searching", message="Searching game releases", download_phase="searching")
-        return PlayAction(status="unavailable", message="No matching game release")
+        return await _search_missing_game(db, item, user_guid)
     if not platform or platform not in targets:
         return PlayAction(status="unavailable", message="Select an available game platform")
     if error := await _limit_error(db, user_guid, True):

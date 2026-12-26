@@ -64,7 +64,10 @@ from streamarr.modules.gaming.services.session_updates import personal_session_c
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_access import (
+    require_game_stream_access,
+    require_media_play_access,
+)
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.watchparty.services import games as party_games
 
@@ -299,8 +302,7 @@ async def game_preflight(
     response.headers["Cache-Control"] = "private, no-store"
     if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(media_id):
         return {"ice_servers": []}
-    if not permissions or permissions.max_game_streams <= 0:
-        raise HTTPException(403, "Game streaming disabled")
+    require_game_stream_access(permissions)
     await _game_target(db, media_id, current_user, permissions)
     if request.headers.get("x-streamarr-remote") != "1":
         return {"ice_servers": []}
@@ -373,13 +375,6 @@ async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, m
     return reservation
 
 
-def _stream_limit(permissions) -> int:
-    limit = permissions.max_game_streams if permissions else 0
-    if limit <= 0:
-        raise HTTPException(403, "Game streaming is not allowed for your account.")
-    return limit
-
-
 async def _preferred_rom(db, user, permissions, media_id, platform):
     preferred = roms.preferred_id(user, media_id)
     if not preferred:
@@ -393,7 +388,7 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
 
 async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
-    limit = _stream_limit(permissions)
+    limit = require_game_stream_access(permissions)
     if body.platform is not None and (launcher or configured_game_start(game)):
         raise HTTPException(400, "A configured game has no platform selection")
     if launcher and (body.party_id or body.couch):
@@ -419,6 +414,26 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
     return game, launcher, config, limit
 
 
+async def _launch_environment(db, media_item, launcher_profile, launch_config, current_user, platform):
+    """Check the selected payload before merging per-user controller overrides."""
+    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
+
+    if launcher_profile is None and not configured_game_start(media_item):
+        env = app_env or {}
+        if launch_config.get("profile_name") == "retro" and not env.get("RETRO_ROM"):
+            await _request_rom(db, media_item, current_user, platform)
+        if not (env.get("RETRO_ROM") or env.get("STREAMARR_GAME_FILE")):
+            # An IGDB hit or a downloaded installer must never open the default
+            # store desktop, let alone execute a newly downloaded program.
+            raise HTTPException(422, "Configure the game or emulator before launching.")
+    # Per-user controller settings (retro container reads RETRO_* to build a
+    # RetroArch input override). Harmless to non-retro images, which ignore them.
+    controller_env = _controller_env(current_user.gaming_preferences or {})
+    if controller_env:
+        app_env = {**(app_env or {}), **controller_env}
+    return app_env
+
+
 @router.post("/launch/{media_id}", response_model=LaunchResponse)
 async def coordinator_launch(
     media_id: UUID,
@@ -442,21 +457,9 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
 
     docker_image = _validate_coordinator_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
-    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
-
-    if launcher_profile is None and not configured_game_start(media_item):
-        env = app_env or {}
-        if launch_config.get("profile_name") == "retro" and not env.get("RETRO_ROM"):
-            await _request_rom(db, media_item, current_user, body.platform)
-        if not (env.get("RETRO_ROM") or env.get("STREAMARR_GAME_FILE")):
-            # An IGDB hit or a downloaded installer must never open the default
-            # store desktop, let alone execute a newly downloaded program.
-            raise HTTPException(422, "Configure the game or emulator before launching.")
-    # Per-user controller settings (retro container reads RETRO_* to build a
-    # RetroArch input override). Harmless to non-retro images, which ignore them.
-    controller_env = _controller_env(gaming_prefs)
-    if controller_env:
-        app_env = {**(app_env or {}), **controller_env}
+    app_env = await _launch_environment(
+        db, media_item, launcher_profile, launch_config, current_user, body.platform
+    )
     # Sanctioned host→container bind mounts merged from the container profile +
     # per-game config. Already normalised/validated to {host,container,ro} by
     # resolve_launch_config; Coordinator enforces the host-path allowlist.
@@ -765,7 +768,7 @@ async def reconnect(
     if guest and (body.mode == "takeover" or
                   (body.mode == "join" or body.media_id) and str(body.media_id) != record["media_id"]):
         raise HTTPException(404, "Session not found")
-    _stream_limit(permissions)
+    require_game_stream_access(permissions)
     ice = None
     extra: dict[str, Any] = {}
     try:

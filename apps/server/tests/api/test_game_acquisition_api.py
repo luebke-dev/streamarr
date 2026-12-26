@@ -374,7 +374,6 @@ async def test_other_platform_is_not_mistaken_for_the_waiting_game(
 async def test_no_phantom_coordinator_download_or_store_on_empty_result(
     client,
     user_headers,
-    db_session,
     catalog_game,
     monkeypatch,
 ):

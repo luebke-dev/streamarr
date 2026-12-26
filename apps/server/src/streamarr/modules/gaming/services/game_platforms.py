@@ -427,6 +427,14 @@ def _manifest_platform(parts: list[str]) -> str | None:
     return slug if slug in xbox else None
 
 
+def _tagged_platform(parts: list[str], stem: str, candidates: set[str]) -> str | None:
+    """Use a system tag only if the file format is supported on that system."""
+    for part in (*reversed(parts), stem):
+        if (slug := normalize_platform(part)) and slug in candidates:
+            return slug
+    return None
+
+
 def platform_from_path(path: str | None, file_format: str | None = None) -> str | None:
     """Use directory context for shared formats, with a filename tag as fallback."""
     if not path or is_non_game_path(path):
@@ -451,10 +459,7 @@ def platform_from_path(path: str | None, file_format: str | None = None) -> str 
         return slug if archive or slug == "pc" or slug in candidates else None
     if ext == ".iso" and stem.lower().endswith(".xiso"):
         return "xbox"
-    for part in (*reversed(parts), stem):
-        if (slug := normalize_platform(part)) and slug in candidates:
-            return slug
-    return platform_from_extension(path)
+    return _tagged_platform(parts, stem, candidates) or platform_from_extension(path)
 
 
 def emulator_file(path: str) -> bool:
