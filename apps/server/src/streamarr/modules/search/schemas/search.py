@@ -73,6 +73,9 @@ class SearchRequest(BaseSchema):
     has_description: bool | None = Field(default=None, description="Filter by description availability")
     is_favorite: bool | None = Field(default=None, description="Filter by favorite state")
     is_played: bool | None = Field(default=None, description="Filter by played state")
+    list_guid: uuid.UUID | None = Field(default=None, description="Items from a visible list")
+    for_you: bool = Field(default=False, description="Current user's For You recommendations")
+    has_trailer: bool = Field(default=False, description="Require a usable metadata trailer")
     person_guid: uuid.UUID | None = Field(default=None, description="Person/cast member filter")
     person_name: str | None = Field(
         default=None,
@@ -118,6 +121,9 @@ class SearchRequest(BaseSchema):
             or self.has_description is not None
             or self.is_favorite is not None
             or self.is_played is not None
+            or self.list_guid is not None
+            or self.for_you
+            or self.has_trailer
             or self.person_guid is not None
             or self.person_name
             or self.exclude_person_guid is not None

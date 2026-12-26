@@ -91,8 +91,7 @@ async def search_all_content(
 
     # Provider data has no trustworthy age rating. Finish every permission check
     # before opening a stream and never send a provider preview for gated accounts.
-    local_music = search_request.search_type == SearchType.MUSIC and search_request.has_library_filters
-    local = not query or max_age_for_user(current_user) is not None or local_music
+    local = not query or max_age_for_user(current_user) is not None or search_request.has_library_filters
     if not local:
         require_library_access(current_user, permissions, SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value))
 
@@ -112,7 +111,7 @@ async def search_all_content(
             if result.get("hits"):
                 result["hits"] = await search_service.enrich_with_library_status(result["hits"])
 
-        if query and search_request.page == 1:
+        if query and search_request.page == 1 and not search_request.has_library_filters:
             list_hits = await search_service.search_lists(query, current_user.guid)
             if list_hits:
                 result["list_hits"] = list_hits

@@ -11,7 +11,7 @@ from typing import Any, Unpack
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 from sqlalchemy.orm.interfaces import ORMOption
 from sqlmodel import col
 
@@ -19,6 +19,7 @@ from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library_filters import (
     MediaFilters,
     apply_media_filters,
+    trailer_metadata_clause,
 )
 from streamarr.modules.libraries.services.library_paths import (
     library_root_paths,
@@ -35,6 +36,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.media import MediaService
+from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -640,12 +642,22 @@ class LibraryService:
         query = query.options(*_MEDIA_ITEM_SLIM_LOAD_OPTIONS).order_by(MediaItem.guid).limit(limit)
         return list((await self.db.scalars(query)).all())
 
-    async def _filtered_media(self, query, filters: MediaFilters):
+    async def _filtered_media(self, query, filters: MediaFilters, *, rank_lists: bool = False):
         query = await self._visible_media(
             query, filters.get("allowed_media_types"), filters.get("max_age"),
             filters.get("media_type"), filters.get("include_disabled_libraries", False),
         )
-        return apply_media_filters(query, filters)
+        return apply_media_filters(query, filters, rank_lists=rank_lists)
+
+    async def _ordered_media(self, filters: MediaFilters, order_by: str, order_desc: bool):
+        rank_lists = order_by == "list"
+        query = await self._filtered_media(select(MediaItem), filters, rank_lists=rank_lists)
+        if not rank_lists:
+            order_field = MediaItem.release_date if order_by == "year" else getattr(
+                MediaItem, order_by, MediaItem.created_at
+            )
+            query = query.order_by(order_field.desc() if order_desc else order_field)
+        return query.order_by(MediaItem.guid)
 
     async def list_media_items(
         self,
@@ -658,15 +670,53 @@ class LibraryService:
         **filters: Unpack[MediaFilters],
     ) -> list[MediaItem]:
         """Browse visible items with stable pagination across equal sort keys."""
-        query = await self._filtered_media(select(MediaItem).options(*load_options), filters)
-        order_field = MediaItem.release_date if order_by == "year" else getattr(
-            MediaItem, order_by, MediaItem.created_at
-        )
-        if order_desc:
-            order_field = order_field.desc()
-        query = query.order_by(order_field, MediaItem.guid).limit(limit).offset(offset)
+        query = await self._ordered_media(filters, order_by, order_desc)
+        query = query.options(*load_options).limit(limit).offset(offset)
         result = await self.db.execute(query)
         return list(result.scalars().all())
+
+    async def trailer_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        order_by: str = "created_at",
+        order_desc: bool = True,
+        load_options: tuple[ORMOption, ...] = MEDIA_ITEM_SLIM_LOAD_OPTIONS,
+        with_facets: bool = False,
+        **filters: Unpack[MediaFilters],
+    ) -> tuple[list[MediaItem], dict[MediaType, int]]:
+        """Validate trailer metadata before pagination. Load relationships only for the page."""
+        selected = filters.get("media_type")
+        if with_facets:
+            filters["media_type"] = None
+        kinds = selected if isinstance(selected, tuple) else (selected,) if selected else None
+        query = await self._ordered_media(filters, order_by, order_desc)
+        # A key alone is insufficient. "videos" can contain only behind-the-scenes clips.
+        candidates = await self.db.stream_scalars(
+            query.where(trailer_metadata_clause(self.db.get_bind().dialect.name))
+            .options(load_only(MediaItem.guid, MediaItem.media_type, MediaItem.extra_data))
+            .execution_options(yield_per=256)
+        )
+        counts: dict[MediaType, int] = {}
+        page_ids: list[uuid.UUID] = []
+        matched = 0
+        try:
+            async for item in candidates:
+                if not _trailer_candidates(item):
+                    continue
+                counts[item.media_type] = counts.get(item.media_type, 0) + 1
+                if kinds is not None and item.media_type not in kinds:
+                    continue
+                if offset <= matched < offset + limit:
+                    page_ids.append(item.guid)
+                matched += 1
+        finally:
+            await candidates.close()
+        if not page_ids:
+            return [], counts
+        result = await self.db.scalars(query.where(MediaItem.guid.in_(page_ids)).options(*load_options))
+        return list(result.all()), counts
 
     async def count_media_items(self, **filters: Unpack[MediaFilters]) -> int:
         """Count the same visible items before applying pagination."""

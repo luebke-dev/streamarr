@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import and_, or_, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -253,34 +253,16 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         )
 
     async def search_lists(self, query: str, user_guid) -> list[dict]:
-        """Search lists by name. Returns system lists, own lists, and public lists."""
-        from streamarr.modules.collections.models.list import (
-            List,
-            ListItem,
-            ListType,
-            ListVisibility,
-        )
-
-        # Visibility rules:
-        # - System lists: always visible
-        # - Own lists: always visible (incl. private)
-        # - Other users' lists: only public
-        visibility_filter = or_(
-            List.list_type == ListType.SYSTEM,
-            List.owner_guid == user_guid,
-            and_(
-                List.visibility == ListVisibility.PUBLIC,
-                List.list_type == ListType.USER,
-            ),
-        )
+        """Apply the same list visibility rules to names and media results."""
+        from streamarr.modules.collections.models.list import List, ListItem
 
         result = await self.db.execute(
             select(List)
             .where(
-                List.name.ilike(f"%{query}%"),
+                List.name.icontains(query, autoescape=True),
                 List.deleted_at.is_(None),
                 List.is_active,
-                visibility_filter,
+                List.visible_to(user_guid),
             )
             .options(selectinload(List.owner))
             .order_by(List.item_count.desc())

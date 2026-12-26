@@ -102,12 +102,19 @@ def _parse_datetime(value) -> datetime | None:
         return None
 
 
+TRAILER_KEYS = ("trailers", "remote_trailers", "video_provider_results", "videos")
+
+
 def _normalize_trailer(raw: dict) -> dict | None:
     url = raw.get("url") or raw.get("path") or raw.get("uri")
     provider_id = raw.get("provider_id") or raw.get("id") or raw.get("key") or url
     name = raw.get("name") or raw.get("title") or "Trailer"
-    trailer_type = (raw.get("type") or raw.get("video_type") or "trailer").lower()
-    if trailer_type not in {"trailer", "teaser", "clip"}:
+    trailer_type = raw.get("type") or raw.get("video_type") or "trailer"
+    if not isinstance(trailer_type, str) or trailer_type.lower() not in {
+        "trailer",
+        "teaser",
+        "clip",
+    }:
         return None
     if not isinstance(url, str) or not url.strip():
         site = raw.get("site") if isinstance(raw.get("site"), str) else None
@@ -146,7 +153,7 @@ def _normalize_trailer(raw: dict) -> dict | None:
 def _trailer_candidates(media_item: MediaItem) -> list[dict]:
     extra_data = load_extra_data(media_item)
     candidates: list[dict] = []
-    for key in ("trailers", "remote_trailers", "video_provider_results", "videos"):
+    for key in TRAILER_KEYS:
         raw_candidates = extra_data.get(key)
         if isinstance(raw_candidates, list):
             candidates.extend(raw for raw in raw_candidates if isinstance(raw, dict))

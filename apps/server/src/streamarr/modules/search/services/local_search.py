@@ -12,10 +12,16 @@ from streamarr.modules.libraries.services.library import (
     MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
     LibraryService,
 )
+from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.music.services.catalog import KINDS, PROVIDERS
-from streamarr.modules.search.schemas.search import SearchRequest, SearchType
+from streamarr.modules.search.schemas.search import (
+    SearchRequest,
+    SearchSortBy,
+    SearchType,
+)
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
 from streamarr.shared.extra_data import load_extra_data
 
@@ -31,16 +37,6 @@ def music_subtype(media_type: str | None) -> str | None:
 
 class LocalSearchService:
     """Search local media rows without provider or import side effects."""
-
-    #: Media type each facet key counts. Mirrors :meth:`_media_type_from_string`
-    #: so a facet count matches what selecting that type tab actually returns.
-    FACET_TYPES: dict[str, MediaType] = {
-        "movies": MediaType.MOVIES,
-        "shows": MediaType.SHOWS,
-        "games": MediaType.GAMES,
-        "music": MediaType.ARTISTS,
-        "books": MediaType.BOOKS,
-    }
 
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -69,18 +65,24 @@ class LocalSearchService:
             allowed_media_types=allowed_media_types,
         )
 
-        items = await self._library_service.list_media_items(
+        page = {
             **filter_kwargs,
-            load_options=MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
-            limit=request.per_page,
-            offset=offset,
-            order_by=order_by,
-            order_desc=order_desc,
-        )
-        if request.with_facets:
+            "load_options": MEDIA_ITEM_SEARCH_LOAD_OPTIONS,
+            "limit": request.per_page,
+            "offset": offset,
+            "order_by": order_by,
+            "order_desc": order_desc,
+        }
+        counts = None
+        if request.has_trailer:
+            items, counts = await self._library_service.trailer_page(**page, with_facets=request.with_facets)
+        else:
+            items = await self._library_service.list_media_items(**page)
+        if request.with_facets and counts is None:
             # Keep every type count when a tab is selected, while limiting
             # the reported page total to the requested media type(s).
             counts = await self._library_service.count_by_media_type(**{**filter_kwargs, "media_type": None})
+        if counts is not None:
             selected = filter_kwargs.get("media_type")
             if isinstance(selected, tuple):
                 total = sum(counts.get(kind, 0) for kind in selected)
@@ -105,18 +107,19 @@ class LocalSearchService:
             "source": "local",
             "provider": "database",
         }
-        if request.with_facets:
-            response["facets"] = {"types": self._type_facets(counts, filter_kwargs["include_music_children"])}
+        if request.with_facets and counts is not None:
+            response["facets"] = {"types": self._type_facets(counts)}
         return response
 
-    def _type_facets(self, counts: dict[MediaType, int], include_music: bool) -> list[dict[str, Any]]:
+    @staticmethod
+    def _type_facets(counts: dict[MediaType, int]) -> list[dict[str, Any]]:
         facets = []
-        for key, media_type in self.FACET_TYPES.items():
-            count = counts.get(media_type, 0)
-            if key == "music" and include_music:
-                count = sum(counts.get(kind, 0) for kind in MUSIC_KINDS)
+        for key in SearchType:
+            if key == SearchType.ALL:
+                continue
+            count = sum(counts.get(kind, 0) for kind in media_types_for_library(key.value))
             if count:
-                facets.append({"key": key, "doc_count": count})
+                facets.append({"key": key.value, "doc_count": count})
         return facets
 
     async def _resolve_media_type(self, request: SearchRequest) -> MediaType | None:
@@ -176,6 +179,11 @@ class LocalSearchService:
 
     @staticmethod
     def _order_by(request: SearchRequest) -> tuple[str, bool]:
+        if request.sort_by == SearchSortBy.RELEVANCE:
+            if request.list_guid or request.for_you:
+                return "list", False
+            if request.has_trailer:
+                return "created_at", True
         order_by_map = {
             "_score": "title",
             "title.keyword": "title",
@@ -196,10 +204,17 @@ class LocalSearchService:
         allowed_media_types: list[MediaType] | None,
     ) -> dict[str, Any]:
         explicit_music = music_subtype(request.media_type) is not None
-        include_music = bool((request.query or "").strip() or request.is_favorite) or explicit_music
-        music_search = include_music and media_type_enum == MediaType.ARTISTS and not explicit_music
+        # A collection may explicitly contain an episode, album or track.
+        # Expand the selected tab without including unlisted siblings.
+        collection = not request.has_trailer and bool(request.list_guid or request.for_you or request.is_favorite)
+        include_music = not request.has_trailer and bool((request.query or "").strip() or collection or explicit_music)
+        kinds: MediaType | tuple[MediaType, ...] | None = media_type_enum
+        if collection and media_type_enum and not explicit_music:
+            kinds = tuple(media_types_for_library(category_for(media_type_enum) or media_type_enum.value))
+        elif include_music and media_type_enum == MediaType.ARTISTS and not explicit_music:
+            kinds = tuple(MUSIC_KINDS)
         return {
-            "media_type": tuple(MUSIC_KINDS) if music_search else media_type_enum,
+            "media_type": kinds,
             "include_music_children": include_music,
             "genre_id": request.genre_id,
             "genre_ids": request.genre_ids,
@@ -209,7 +224,7 @@ class LocalSearchService:
             "platform_id": request.platform_id,
             "platform_ids": request.platform_ids,
             "exclude_platform_ids": request.exclude_platform_ids,
-            "top_level_only": True,
+            "top_level_only": not collection,
             "allowed_media_types": allowed_media_types,
             "availability": request.availability,
             "has_poster": request.has_poster,
@@ -217,12 +232,15 @@ class LocalSearchService:
             "has_description": request.has_description,
             "is_favorite": request.is_favorite,
             "is_played": request.is_played,
+            "list_guid": request.list_guid,
+            "for_you": request.for_you,
             "user_guid": user_guid,
             "person_guid": request.person_guid,
             "person_name": request.person_name,
             "exclude_person_guid": request.exclude_person_guid,
             "exclude_person_name": request.exclude_person_name,
-            "search_term": request.query,
+            "search_term": (request.query or "").strip() or None,
+            "title_only": request.has_trailer,
             "years": request.years,
             "exclude_years": request.exclude_years,
             "start_year": request.year_from,
@@ -237,14 +255,7 @@ class LocalSearchService:
 
     @classmethod
     def _to_search_hit(cls, item) -> dict[str, Any]:
-        type_map = {
-            MediaType.MOVIES: SearchType.MOVIES,
-            MediaType.SHOWS: SearchType.SHOWS,
-            MediaType.GAMES: SearchType.GAMES,
-            **dict.fromkeys(MUSIC_KINDS, SearchType.MUSIC),
-            MediaType.BOOKS: SearchType.BOOKS,
-        }
-        hit_type = type_map.get(item.media_type, SearchType.MOVIES)
+        hit_type = (category_for(item.media_type) or item.media_type.value).lower()
         tmdb_id, igdb_id = extract_external_ids(item.external_ids)
         mbid = None
         if item.media_type in MUSIC_KINDS:
@@ -258,7 +269,7 @@ class LocalSearchService:
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
             "musicbrainz_id": valid_mbid(mbid) if mbid else None,
-            "type": hit_type.value,
+            "type": hit_type,
             "music_type": MUSIC_KINDS.get(item.media_type),
             "score": 0.0,
             "title": item.title or "",

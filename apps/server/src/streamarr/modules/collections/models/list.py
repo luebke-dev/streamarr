@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint, text, types
+from sqlalchemy import ForeignKey, Index, UniqueConstraint, or_, text, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -106,6 +106,17 @@ class List(Base):
     item_count: Mapped[int] = mapped_column(default=0)
     like_count: Mapped[int] = mapped_column(default=0)
     follow_count: Mapped[int] = mapped_column(default=0)
+
+    @classmethod
+    def visible_to(cls, viewer: uuid.UUID | None):
+        """Public lists and the signed-in viewer's own private lists."""
+        public = cls.visibility == ListVisibility.PUBLIC
+        if viewer is None:
+            return public
+        return or_(
+            public,
+            (cls.visibility == ListVisibility.PRIVATE) & (cls.owner_guid == viewer),
+        )
 
     @property
     def is_rotating_recommendation(self) -> bool:

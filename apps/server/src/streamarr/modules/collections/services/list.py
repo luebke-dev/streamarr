@@ -167,38 +167,16 @@ class ListService:
             ):
                 filters.append(List.list_type != ListType.SYSTEM)
 
-        # A filter may narrow the caller's visibility, never grant it.
-        if visibility == ListVisibility.PRIVATE and not current_user_guid:
-            return [], 0
+        # A filter can narrow the viewer's access, never grant it.
+        viewer = _convert_to_uuid(current_user_guid) if current_user_guid else None
+        filters.append(List.visible_to(viewer))
         if visibility:
-            if visibility == ListVisibility.PRIVATE and current_user_guid:
-                filters.append(
-                    and_(
-                        List.visibility == ListVisibility.PRIVATE,
-                        List.owner_guid == _convert_to_uuid(current_user_guid),
-                    )
-                )
-            else:
-                filters.append(List.visibility == visibility)
-        else:
-            # Default: show public lists and private lists owned by current user
-            if current_user_guid:
-                filters.append(
-                    or_(
-                        List.visibility == ListVisibility.PUBLIC,
-                        and_(
-                            List.visibility == ListVisibility.PRIVATE,
-                            List.owner_guid == _convert_to_uuid(current_user_guid),
-                        ),
-                    )
-                )
-            else:
-                filters.append(List.visibility == ListVisibility.PUBLIC)
+            filters.append(List.visibility == visibility)
 
         if update_source:
             filters.append(List.update_source == update_source)
         if update_source_prefix:
-            filters.append(List.update_source.like(f"{update_source_prefix}%"))
+            filters.append(List.update_source.startswith(update_source_prefix, autoescape=True))
 
         # Filter by content type (lists containing items of this type)
         if content_type:
@@ -262,28 +240,10 @@ class ListService:
         if owner_guid:
             filters.append(List.owner_guid == _convert_to_uuid(owner_guid))
 
+        viewer = _convert_to_uuid(current_user_guid) if current_user_guid else None
+        filters.append(List.visible_to(viewer))
         if visibility:
-            if visibility == ListVisibility.PRIVATE:
-                filters.append(
-                    and_(
-                        List.visibility == ListVisibility.PRIVATE,
-                        List.owner_guid == current_user_guid,
-                    )
-                )
-            else:
-                filters.append(List.visibility == visibility)
-        elif current_user_guid is not None:
-            filters.append(
-                or_(
-                    List.visibility == ListVisibility.PUBLIC,
-                    and_(
-                        List.visibility == ListVisibility.PRIVATE,
-                        List.owner_guid == current_user_guid,
-                    ),
-                )
-            )
-        else:
-            filters.append(List.visibility == ListVisibility.PUBLIC)
+            filters.append(List.visibility == visibility)
 
         where_clause = and_(*filters)
         total = (

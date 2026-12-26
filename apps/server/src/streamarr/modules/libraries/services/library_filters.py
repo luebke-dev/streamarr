@@ -3,7 +3,19 @@
 import uuid
 from typing import TypedDict
 
-from sqlalchemy import ColumnElement, String, and_, cast, extract, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    Text,
+    and_,
+    cast,
+    extract,
+    false,
+    func,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -14,6 +26,7 @@ from streamarr.modules.media.models.media import (
     media_genre_table,
     media_platform_table,
 )
+from streamarr.modules.media.services.normalizers import TRAILER_KEYS
 from streamarr.modules.music.services.tracks import music_query_words
 
 
@@ -47,6 +60,8 @@ class MediaFilters(TypedDict, total=False):
     has_backdrop: bool | None
     is_favorite: bool | None
     is_played: bool | None
+    list_guid: uuid.UUID | None
+    for_you: bool
     user_guid: uuid.UUID | None
     person_guid: uuid.UUID | None
     person_name: str | None
@@ -57,6 +72,17 @@ class MediaFilters(TypedDict, total=False):
     allowed_media_types: list[MediaType] | None
     include_disabled_libraries: bool
     max_age: int | None
+
+
+def trailer_metadata_clause(dialect: str) -> ColumnElement[bool]:
+    """Narrow the candidate set without serializing every JSONB document as text."""
+    data = MediaItem.extra_data
+    if dialect == "postgresql":
+        # Older serialized objects need the same Python normalization as native JSON.
+        keys = cast(list(TRAILER_KEYS), ARRAY(Text))
+        return or_(data.bool_op("?|")(keys), func.jsonb_typeof(data) == "string")
+    metadata = cast(data, String)
+    return or_(*(metadata.contains(key, autoescape=True) for key in TRAILER_KEYS))
 
 
 def _combined_int_filters(
@@ -231,6 +257,59 @@ def _artwork_and_description(query, filters: MediaFilters):
     return query
 
 
+def _list_items(query, filters: MediaFilters, *, ranked: bool):
+    """Keep list membership, access and ordering upstream of counts and paging."""
+    list_guid = filters.get("list_guid")
+    for_you = filters.get("for_you")
+    if list_guid is None and not for_you:
+        return query
+
+    from streamarr.modules.collections.models.list import List as ListModel
+    from streamarr.modules.collections.models.list import ListItem, ListType
+
+    viewer = filters.get("user_guid")
+    if viewer is None:
+        return query.where(false())
+    conditions = [
+        ListModel.is_active.is_(True),
+        ListModel.deleted_at.is_(None),
+        ListModel.visible_to(viewer),
+    ]
+    if list_guid is not None:
+        conditions.append(ListModel.guid == list_guid)
+    if for_you:
+        conditions.extend(
+            (
+                ListModel.owner_guid == viewer,
+                ListModel.list_type == ListType.SYSTEM,
+                ListModel.update_source.startswith("rec:for_you:", autoescape=True),
+            )
+        )
+    entries = (
+        select(ListItem.item_guid)
+        .join(ListModel, ListModel.guid == ListItem.list_guid)
+        .where(*conditions)
+    )
+    if not ranked:
+        return query.where(MediaItem.guid.in_(entries))
+
+    # Interleave the ranked recommendation lists, with a single row per title.
+    ranks = (
+        entries.add_columns(
+            func.min(ListItem.order_index).label("position"),
+            func.max(ListModel.updated_at).label("source_updated"),
+            func.max(ListItem.created_at).label("added"),
+        )
+        .group_by(ListItem.item_guid)
+        .subquery()
+    )
+    return query.join(ranks, ranks.c.item_guid == MediaItem.guid).order_by(
+        ranks.c.position.asc().nulls_last(),
+        ranks.c.source_updated.desc(),
+        ranks.c.added.desc(),
+    )
+
+
 def _user_history(query, filters: MediaFilters):
     is_favorite = filters.get("is_favorite")
     is_played = filters.get("is_played")
@@ -317,7 +396,7 @@ def media_text_match(
     return or_(*matches)
 
 
-def apply_media_filters(query, filters: MediaFilters):
+def apply_media_filters(query, filters: MediaFilters, *, rank_lists: bool = False):
     """Apply identical predicates regardless of projection or pagination."""
     if unknown := filters.keys() - MediaFilters.__annotations__.keys():
         raise TypeError(f"Unknown media filters: {sorted(unknown)}")
@@ -368,6 +447,7 @@ def apply_media_filters(query, filters: MediaFilters):
     query = _release_metadata(query, filters)
     query = _containers(query, filters)
     query = _artwork_and_description(query, filters)
+    query = _list_items(query, filters, ranked=rank_lists)
     query = _user_history(query, filters)
 
     return _availability(query, filters.get("availability"))
