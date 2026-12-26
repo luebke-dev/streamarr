@@ -226,3 +226,72 @@ async def test_unavailable_section_preserves_the_others_and_reports_incomplete_r
     )
     assert hits == [hit]
     assert errors == ["books"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "partial"),
+    [(None, True), ({"docs": []}, False), ({"error": "failed"}, True)],
+)
+async def test_book_provider_distinguishes_unavailable_from_no_matches(
+    monkeypatch, payload, partial
+):
+    from streamarr.integrations.openlibrary.provider import OpenLibrary
+
+    lookup = AsyncMock(return_value=payload)
+    monkeypatch.setattr(OpenLibrary, "_get_json", lookup)
+    service = SearchService(MagicMock())
+    service._active_library_types = {"MOVIES", "BOOKS"}
+    movie = {"title": "Movie", "type": "movies", "source": "tmdb", "score": 1}
+    service._get_tmdb_client = AsyncMock(return_value=MagicMock(language="en-US"))
+    service._search_tmdb_movies = AsyncMock(return_value={"hits": [movie]})
+
+    result = await service.search(
+        SearchRequest(query="Test"),
+        queue_import=False,
+        allowed_libraries=["movies", "books"],
+    )
+
+    lookup.assert_awaited_once()
+    assert result["hits"] == [movie]
+    assert result.get("partial", False) is partial
+    assert result.get("errors", []) == (["openlibrary_books"] if partial else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rate_limited", [False, True])
+async def test_openlibrary_waits_only_between_attempts(
+    monkeypatch, rate_limited, caplog
+):
+    import httpx
+
+    from streamarr.integrations.openlibrary import provider
+
+    monkeypatch.setattr(provider, "_throttle", AsyncMock())
+    monkeypatch.setattr(provider, "_RETRY_MAX_ATTEMPTS", 3)
+    sleep = AsyncMock()
+    monkeypatch.setattr(provider, "asyncio", MagicMock(sleep=sleep))
+    client = provider.OpenLibrary()
+    if rate_limited:
+        response = httpx.Response(
+            429,
+            headers={"Retry-After": "2"},
+            request=httpx.Request(
+                "GET", "https://example.org/search.json?q=private-query"
+            ),
+        )
+        get = AsyncMock(return_value=response)
+    else:
+        get = AsyncMock(side_effect=httpx.ConnectError("unavailable"))
+    monkeypatch.setattr(client.client, "get", get)
+    try:
+        # Metadata jobs keep their empty default when an upstream is down.
+        assert await client.search("private-query") == []
+    finally:
+        await client.close()
+
+    assert get.await_count == 3
+    assert [call.args[0] for call in sleep.await_args_list] == (
+        [2, 2] if rate_limited else [0.5, 1]
+    )
+    assert "private-query" not in caplog.text

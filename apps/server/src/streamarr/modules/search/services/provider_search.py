@@ -287,7 +287,7 @@ class ProviderSearchMixin:
 
             client = OpenLibrary()
             try:
-                results = await client.search(request.query or "", limit=20)
+                results = await client.search(request.query or "", limit=20, raise_on_error=True)
             finally:
                 await client.close()
 

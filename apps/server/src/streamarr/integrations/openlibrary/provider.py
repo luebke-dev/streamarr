@@ -82,7 +82,7 @@ class OpenLibrary(MetadataBase):
             await _throttle()
             try:
                 resp = await self.client.get(url, params=params)
-                if resp.status_code == 429:
+                if resp.status_code == 429 and attempt + 1 < _RETRY_MAX_ATTEMPTS:
                     backoff = _parse_retry_after(resp.headers.get("Retry-After"))
                     logger.debug(
                         "Open Library 429 on %s (attempt %d/%d) — sleeping %.1fs",
@@ -96,17 +96,18 @@ class OpenLibrary(MetadataBase):
                 # Non-429 4xx: don't retry — this is a deterministic miss
                 # (404 work id, etc.). Caller logs at the appropriate level.
                 last_exc = e
-                if e.response is not None and e.response.status_code < 500:
+                if e.response is not None and e.response.status_code < 500 and e.response.status_code != 429:
                     return None
             except Exception as e:
                 last_exc = e
                 # Transient — fall through to retry loop with a small wait.
-                await asyncio.sleep(0.5 * (attempt + 1))
+                if attempt + 1 < _RETRY_MAX_ATTEMPTS:
+                    await asyncio.sleep(0.5 * (attempt + 1))
 
         if last_exc is not None:
             logger.warning(
                 "Open Library request to %s failed after %d attempts: %s",
-                url, _RETRY_MAX_ATTEMPTS, last_exc,
+                url, _RETRY_MAX_ATTEMPTS, type(last_exc).__name__,
             )
         return None
 
@@ -130,11 +131,15 @@ class OpenLibrary(MetadataBase):
         ])
 
         data = await self._get_json("/search.json", params=params)
-        if data is None:
+        if not isinstance(data, dict) or not isinstance(data.get("docs"), list):
+            # The interactive catalog offers a retry for an unavailable source.
+            # An actual empty docs list is a successful search with no matches.
+            if kwargs.get("raise_on_error"):
+                raise httpx.RequestError("Open Library search unavailable")
             return []
 
         results = []
-        for doc in data.get("docs", []):
+        for doc in data["docs"]:
             work_id = doc.get("key", "").replace("/works/", "")
             cover_id = doc.get("cover_i")
             isbn_list = doc.get("isbn", [])
