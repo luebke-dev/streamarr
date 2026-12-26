@@ -1,14 +1,26 @@
 """Viewer-specific poster details. Never bake playback history into shared artwork."""
 
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import UUID
+
 from sqlalchemy import case, func, select, union_all
 from sqlalchemy.orm import aliased, joinedload, load_only
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.acquisition.services.acquisition import policy
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-from streamarr.modules.artwork.overlays.context import resolution_label
+from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
+from streamarr.modules.artwork.models.overlay import OverlayTemplate
+from streamarr.modules.artwork.overlays.context import (
+    resolution_label,
+    series_resolution,
+)
+from streamarr.modules.artwork.overlays.scopes import overlay_scope
 from streamarr.modules.gaming.services.container_profiles import configured_game_start
 from streamarr.modules.libraries.services.catalog_availability import download_sources
+from streamarr.modules.libraries.types.books import ALL_EXTENSIONS
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import (
     MediaFile,
@@ -19,8 +31,11 @@ from streamarr.modules.media.services.media_access import (
     can_read_media,
     visible_items,
 )
+from streamarr.modules.media.services.media_hierarchy import episode_clause
+from streamarr.modules.music.services.tracks import AUDIO_EXTENSIONS
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.decision import parse_probe_data
+from streamarr.modules.settings.services.store import SettingsService
 
 
 def _members(roots, user, permissions):
@@ -57,8 +72,25 @@ def _offer_quality(item, release) -> tuple[int, bool]:
     )
 
 
-async def _add_downloads(db, user, members, result):
-    missing = [key for key, badge in result.items() if not badge["local"]]
+@dataclass(frozen=True, slots=True)
+class _Source:
+    height: int
+    episode: bool
+    file_guid: UUID | None = None
+    hdr: bool = False
+    format: str | None = None
+
+
+def _format(ext: str | None) -> str | None:
+    if (
+        isinstance(ext, str)
+        and "." + ext.lower().lstrip(".") in ALL_EXTENSIONS | AUDIO_EXTENSIONS
+    ):
+        return ext.upper().lstrip(".")
+    return None
+
+
+async def _add_downloads(db, user, members, sources, missing):
     if not missing:
         return
     transports, enabled = await download_sources(db)
@@ -66,12 +98,13 @@ async def _add_downloads(db, user, members, result):
         return
     kinds = [kind for kind in MediaType if category_for(kind) in enabled]
     query = (
-        select(members.c.root, MediaItem)
+        select(members.c.root, MediaItem, episode_clause())
         .join(MediaItem, MediaItem.guid == members.c.member)
         .where(
             members.c.root.in_(missing),
             MediaItem.media_type.in_(kinds),
             MediaItem.releases.any(),
+            ~MediaItem.files.any(func.trim(MediaFile.file_path) != ""),
         )
     )
     fields = [MediaItem.media_type, MediaItem.monitored, MediaItem.monitored_source]
@@ -93,86 +126,211 @@ async def _add_downloads(db, user, members, result):
         )
     pairs = (await db.execute(query.options(load_only(*fields)))).all()
     choices = await AutoDownloadService(db).preferred_offers(
-        {item.guid: item for _, item in pairs}, str(user.guid), transports
+        {item.guid: item for _, item, _ in pairs}, str(user.guid), transports
     )
-    # Rank releases per episode first. Only then compare the selected versions
-    # within a series, keeping resolution and HDR together on the same release.
-    best = {}
-    for root, item in pairs:
+    for root, item, episode in pairs:
         if release := choices.get(item.guid):
-            quality = _offer_quality(item, release)
-            if root not in best or quality > best[root]:
-                best[root] = quality
-    for root, (height, hdr) in best.items():
-        result[root].update(
-            downloadable=True, resolution=resolution_label(height), hdr=hdr
-        )
+            height, hdr = _offer_quality(item, release)
+            metadata = release.release_metadata or {}
+            fmt = metadata.get("format") if isinstance(metadata, dict) else None
+            sources[root].append(
+                _Source(
+                    height, episode and item.guid != root, hdr=hdr, format=_format(fmt)
+                )
+            )
 
 
-async def poster_badges(db, user, permissions, guids):
-    from streamarr.modules.playback.services.session import _is_hdr_video
-
-    rows = await db.execute(
-        select(
-            MediaItem.guid,
-            MediaItem.media_type,
-            MediaItem.content_rating,
-            MediaItem.min_age,
-            MediaItem.inherited_min_age,
-            case((MediaItem.media_type == MediaType.GAMES, MediaItem.extra_data)).label(
-                "extra_data"
-            ),
-        ).where(MediaItem.guid.in_(guids))
-    )
-    result = {}
-    for item in rows:
-        if can_read_media(user, permissions, item):
-            result[item.guid] = {
-                "content_rating": item.content_rating,
-                "min_age": item.min_age,
-                "local": item.media_type == MediaType.GAMES
-                and configured_game_start(item),
-            }
-    if not result:
-        return {}
-    members = _members(list(result), user, permissions)
-    # Rank by height before fetching probes so a long show needs only one JSON blob.
+async def _local_files(db, members, sources):
+    # One best file per episode and one per ordinary title. Defer large probes
+    # until we know the representative file for each poster.
+    episode = episode_clause() & (members.c.member != members.c.root)
     files = (
         select(
             members.c.root,
+            episode.label("episode"),
             MediaFile.guid,
+            MediaFile.height,
+            case(
+                (
+                    MediaItem.media_type.in_(
+                        (MediaType.SONGS, MediaType.BOOKS, MediaType.AUDIOBOOK_CHAPTERS)
+                    ),
+                    MediaFile.file_path,
+                )
+            ).label("path"),
             func.row_number()
             .over(
-                partition_by=members.c.root,
+                partition_by=(members.c.root, case((episode, members.c.member))),
                 order_by=(MediaFile.height.desc().nulls_last(), MediaFile.guid),
             )
             .label("rank"),
         )
+        .join(MediaItem, MediaItem.guid == members.c.member)
         .join(MediaFile, MediaFile.media_item_guid == members.c.member)
-        .where(MediaFile.file_path != "")
+        .where(func.trim(MediaFile.file_path) != "")
         .subquery()
     )
-    best = await db.execute(
-        select(files.c.root, MediaFile.height, MediaFile.probe_data)
-        .join(MediaFile, MediaFile.guid == files.c.guid)
-        .where(files.c.rank == 1)
+    for row in await db.execute(select(files).where(files.c.rank == 1)):
+        sources[row.root].append(
+            _Source(
+                row.height or 0,
+                row.episode,
+                row.guid,
+                format=_format(Path(row.path).suffix) if row.path else None,
+            )
+        )
+
+
+def _hdr(raw):
+    from streamarr.modules.playback.services.session import _is_hdr_video
+
+    probe = parse_probe_data(raw)
+    try:
+        return _is_hdr_video(probe) or str((probe or {}).get("hdr_format")).upper() in {
+            "HDR10",
+            "HDR10+",
+            "HLG",
+            "DV",
+            "DOLBY VISION",
+        }
+    except (AttributeError, TypeError, KeyError, IndexError):
+        return False
+
+
+def _choose(sources):
+    # A season pack is a fallback, never an extra vote alongside its episodes.
+    episodes = [item for item in sources if item.episode]
+    label, counts = series_resolution(item.height for item in episodes)
+    candidates = (
+        [s for s in episodes if resolution_label(s.height) == label]
+        if label
+        else sources
     )
-    for root, height, raw in best:
-        probe = parse_probe_data(raw)
-        try:
-            hdr = _is_hdr_video(probe) or str(
-                (probe or {}).get("hdr_format")
-            ).upper() in {
-                "HDR10",
-                "HDR10+",
-                "HLG",
-                "DV",
-                "DOLBY VISION",
-            }
-        except (AttributeError, TypeError, KeyError, IndexError):
-            hdr = False
-        result[root].update(local=True, resolution=resolution_label(height), hdr=hdr)
-    await _add_downloads(db, user, members, result)
+    return max(candidates, key=lambda s: (s.height, bool(s.file_guid), s.hdr)), counts
+
+
+async def _apply_sources(db, items, enabled, sources, result):
+    probes = defaultdict(list)
+    for guid, item in items.items():
+        fields = enabled[item.scope]
+        badge = result[guid]
+        choices = sources[guid]
+        if "availability" in fields:
+            badge["local"] = item.launchable or any(s.file_guid for s in choices)
+            if any(not s.file_guid for s in choices):
+                badge["downloadable"] = True
+        if not choices:
+            continue
+        selected, counts = _choose(choices)
+        if "format" in fields and selected.format:
+            badge["format"] = selected.format
+        if "resolution" in fields:
+            badge["resolution"] = resolution_label(selected.height)
+            if counts:
+                badge["resolution_counts"] = counts
+        if "hdr" in fields:
+            if selected.file_guid:
+                probes[selected.file_guid].append(guid)
+            else:
+                badge["hdr"] = selected.hdr
+    if probes:
+        for key, probe in await db.execute(
+            select(MediaFile.guid, MediaFile.probe_data).where(
+                MediaFile.guid.in_(probes)
+            )
+        ):
+            hdr = _hdr(probe)
+            for root in probes[key]:
+                result[root]["hdr"] = hdr
+
+
+@dataclass(frozen=True, slots=True)
+class _Poster:
+    scope: Scope
+    launchable: bool
+
+
+async def _poster_items(db, user, permissions, guids, enabled, result):
+    rows = (
+        await db.execute(
+            select(
+                MediaItem.guid,
+                MediaItem.media_type,
+                MediaItem.content_rating,
+                MediaItem.min_age,
+                MediaItem.inherited_min_age,
+                case(
+                    (
+                        MediaItem.media_type.in_((MediaType.GAMES, MediaType.BOOKS)),
+                        MediaItem.extra_data,
+                    )
+                ).label("extra_data"),
+            ).where(MediaItem.guid.in_(guids))
+        )
+    ).all()
+    visible = [row for row in rows if can_read_media(user, permissions, row)]
+    books = [row.guid for row in visible if row.media_type == MediaType.BOOKS]
+    book_files = defaultdict(list)
+    if books:
+        for guid, path in await db.execute(
+            select(MediaFile.media_item_guid, MediaFile.file_path).where(
+                MediaFile.media_item_guid.in_(books)
+            )
+        ):
+            book_files[guid].append(path)
+    items = {}
+    for item in visible:
+        scope = overlay_scope(
+            item.media_type, paths=book_files[item.guid], metadata=item.extra_data
+        )
+        if scope is None:
+            continue
+        fields = enabled[scope]
+        result[item.guid] = (
+            {"content_rating": item.content_rating, "min_age": item.min_age}
+            if "age" in fields
+            else {"hide_age": True}
+        )
+        items[item.guid] = _Poster(
+            scope, scope == Scope.GAME and configured_game_start(item)
+        )
+    return items
+
+
+async def poster_badges(db, user, permissions, guids):
+    enabled = defaultdict(set)
+    if await SettingsService(db).get("overlays.enabled", True):
+        for scope, field in await db.execute(
+            select(OverlayTemplate.media_scope, OverlayTemplate.badge).where(
+                OverlayTemplate.badge.is_not(None), OverlayTemplate.enabled.is_(True)
+            )
+        ):
+            enabled[scope].add(field)
+    result = {}
+    items = await _poster_items(db, user, permissions, guids, enabled, result)
+    if not items:
+        return {}
+    members = _members(list(items), user, permissions)
+    need_sources = [
+        guid
+        for guid, item in items.items()
+        if not item.launchable and enabled[item.scope] - {"age", "progress"}
+    ]
+    sources = defaultdict(list)
+    if need_sources:
+        await _local_files(db, members, sources)
+        missing = [
+            guid
+            for guid in need_sources
+            if not sources[guid] or items[guid].scope == Scope.SHOW
+        ]
+        await _add_downloads(db, user, members, sources, missing)
+    await _apply_sources(db, items, enabled, sources, result)
+    progress = [
+        guid for guid, item in items.items() if "progress" in enabled[item.scope]
+    ]
+    if not progress:
+        return result
     history = (
         select(
             members.c.root,
@@ -186,7 +344,7 @@ async def poster_badges(db, user, permissions, guids):
             .label("rank"),
         )
         .join(ViewingHistory, ViewingHistory.media_item_guid == members.c.member)
-        .where(ViewingHistory.is_current.is_(True))
+        .where(members.c.root.in_(progress), ViewingHistory.is_current.is_(True))
         .where(ViewingHistory.user_guid == user.guid)
         .subquery()
     )

@@ -39,7 +39,6 @@ export default {
     packages: 'Subscription Packages',
     vouchers: 'Vouchers',
     smartCollections: 'Smart Collections',
-    overlays: 'Poster Overlays',
     massOperations: 'Mass Operations',
     pageLayouts: 'Page Layouts',
   },

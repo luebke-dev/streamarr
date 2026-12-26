@@ -11,22 +11,15 @@ from sqlalchemy import select
 from streamarr.core.database import sessionmanager
 from streamarr.modules.artwork.models.overlay import (
     OverlayApplication,
-    OverlayMediaScope,
     OverlayTarget,
     OverlayTemplate,
 )
 from streamarr.modules.artwork.overlays import OverlayService
+from streamarr.modules.artwork.overlays.scopes import COVER_TYPES
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
-
-
-_SCOPE_TO_MEDIA_TYPES = {
-    OverlayMediaScope.MOVIE: ("MOVIES",),
-    OverlayMediaScope.SHOW: ("SHOWS",),
-    OverlayMediaScope.BOTH: ("MOVIES", "SHOWS"),
-}
 
 
 async def _overlays_enabled() -> bool:
@@ -81,7 +74,7 @@ async def _scoped_media_types(db, target: OverlayTarget) -> tuple[str, ...]:
     scopes = (
         await db.execute(
             select(OverlayTemplate.media_scope)
-            .where(OverlayTemplate.enabled.is_(True))
+            .where(OverlayTemplate.enabled.is_(True), OverlayTemplate.badge.is_(None))
             .where(OverlayTemplate.target == target)
             .distinct()
         )
@@ -90,7 +83,7 @@ async def _scoped_media_types(db, target: OverlayTarget) -> tuple[str, ...]:
         dict.fromkeys(
             media_type
             for scope in scopes
-            for media_type in _SCOPE_TO_MEDIA_TYPES.get(scope, ())
+            for media_type in COVER_TYPES.get(scope, ())
         )
     )
 
@@ -117,17 +110,15 @@ async def tick_render_missing_overlays_impl(batch: int = 200) -> int:
             logger.debug("overlay backstop tick: no enabled POSTER template")
             return 0
 
-        # Items that *should* have an overlay (movie/show, top-level,
-        # have a poster) but for which we've never written an
-        # OverlayApplication row.
+        # Include nested album and book covers. Badges never enqueue artwork jobs.
         rows = await db.execute(
             select(MediaItem.guid)
             .outerjoin(
                 OverlayApplication,
-                OverlayApplication.media_item_guid == MediaItem.guid,
+                (OverlayApplication.media_item_guid == MediaItem.guid)
+                & (OverlayApplication.target == OverlayTarget.POSTER),
             )
             .where(MediaItem.media_type.in_(media_types))
-            .where(MediaItem.parent_guid.is_(None))
             .where(MediaItem.poster_path.isnot(None))
             .where(OverlayApplication.media_item_guid.is_(None))
             .limit(batch)
@@ -161,17 +152,14 @@ async def bulk_rerender_for_template_impl(template_guid: str) -> int:
 
     async with sessionmanager.session() as db:
         template = await db.get(OverlayTemplate, guid)
-        if template is None:
+        if template is None or template.badge is not None:
             return 0
-        media_types = _SCOPE_TO_MEDIA_TYPES.get(
-            template.media_scope, ("MOVIES", "SHOWS")
-        )
+        media_types = COVER_TYPES.get(template.media_scope, ())
 
         rows = await db.execute(
             select(MediaItem.guid)
             .where(MediaItem.media_type.in_(media_types))
             .where(MediaItem.poster_path.isnot(None))
-            .where(MediaItem.parent_guid.is_(None))
         )
         guids = [row[0] for row in rows.all()]
         target_value = template.target.value

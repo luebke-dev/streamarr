@@ -12,7 +12,11 @@ from streamarr.shared.enums import CaseInsensitiveStrEnum
 class OverlayMediaScope(CaseInsensitiveStrEnum):
     MOVIE = "MOVIE"
     SHOW = "SHOW"
-    BOTH = "BOTH"
+    BOTH = "BOTH"  # Existing shared movie and series designs.
+    MUSIC = "MUSIC"
+    GAME = "GAME"
+    BOOK = "BOOK"
+    AUDIOBOOK = "AUDIOBOOK"
 
 
 class OverlayTarget(CaseInsensitiveStrEnum):
@@ -22,6 +26,9 @@ class OverlayTarget(CaseInsensitiveStrEnum):
 
 class OverlayTemplate(Base):
     __tablename__ = "overlay_template"
+    __table_args__ = (
+        Index("uq_overlay_template_badge", "media_scope", "badge", unique=True),
+    )
 
     guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid, primary_key=True, default=uuid.uuid4
@@ -40,6 +47,10 @@ class OverlayTemplate(Base):
     target: Mapped[OverlayTarget] = mapped_column(
         default=OverlayTarget.POSTER, index=True
     )
+
+    # Dynamic, viewer-specific poster fields use the same template switches.
+    # A null badge means this is an image template rendered by the worker.
+    badge: Mapped[str | None] = mapped_column(types.String(24))
 
     # Condition tree:
     # {"all": [{"field": "resolution.height", "op": "gte", "value": 2160}]}

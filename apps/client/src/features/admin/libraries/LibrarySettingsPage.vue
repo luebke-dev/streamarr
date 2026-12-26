@@ -132,6 +132,8 @@
       </q-card-section>
     </q-card>
 
+    <LibraryOverlays v-if="configReady && lcType" :key="lcType" :library="lcType" />
+
     <!-- Naming Settings Card -->
     <q-card flat bordered class="q-mb-md">
       <q-card-section>
@@ -361,6 +363,7 @@ import {
 } from 'src/features/admin/libraries/libraryAdminService'
 import { useI18n } from 'vue-i18n'
 import ScoringConfigPanel from 'src/features/admin/libraries/ScoringConfigPanel.vue'
+import LibraryOverlays from 'src/features/admin/overlays/LibraryOverlays.vue'
 import GameLibraryAudit from 'src/features/admin/libraries/GameLibraryAudit.vue'
 import FavoriteCleanupSettings from 'src/features/admin/libraries/FavoriteCleanupSettings.vue'
 import QualityProfilePanel from 'src/features/admin/libraries/QualityProfilePanel.vue'

@@ -69,35 +69,11 @@
         </div>
       </div>
     </ArtworkImage>
-    <!-- Floating badges must not inherit QCard's first/last child corners. -->
-    <q-badge
-      v-if="ageBadge"
-      :color="ageBadgeColor"
-      text-color="white"
-      class="age-badge absolute q--avoid-card-border"
-    >
-      {{ ageBadge }}
-    </q-badge>
-    <div v-if="sourceLabel" class="file-badges q--avoid-card-border">
-      <q-icon
-        :name="badges.local ? 'mdi-check-circle' : 'mdi-cloud-download-outline'"
-        :color="badges.local ? 'green-4' : 'light-blue-3'"
-        size="14px"
-        :aria-label="sourceLabel"
-        aria-hidden="false"
-        role="img"
-      />
-      <span v-if="badges.resolution">{{ badges.resolution }}</span>
-      <span v-if="badges.hdr">HDR</span>
-      <q-tooltip>{{ sourceLabel }}</q-tooltip>
-    </div>
-    <q-linear-progress
-      v-if="badges?.progress"
-      class="absolute-bottom"
-      color="primary"
-      size="4px"
-      :value="badges.progress / 100"
-      :aria-label="$t('common.posterProgress')"
+    <PosterBadges
+      v-if="badges || !isCatalogItem"
+      :badges="badges"
+      :content-rating="contentRating || media?.content_rating"
+      :min-age="minAge ?? media?.min_age"
     />
     <PosterActions
       v-if="actionsOpen !== null && actionGuid"
@@ -118,6 +94,7 @@
 
 <script>
 import { TouchHold } from 'quasar'
+import PosterBadges from './PosterBadges.vue'
 import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
 import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
@@ -130,6 +107,7 @@ export default {
   directives: { TouchHold },
   components: {
     ArtworkImage,
+    PosterBadges,
     PosterActions: defineAsyncComponent(() => import('./PosterActions.vue')),
   },
   props: {
@@ -239,26 +217,7 @@ export default {
       actionsOpen.value = true
     }
     const badges = usePosterBadges(card, () => props.media)
-    const sourceLabel = computed(() => {
-      if (badges.value?.local) return t('common.onServer')
-      return badges.value?.downloadable ? t('common.onDemand') : ''
-    })
-    const minimum = computed(() => badges.value?.min_age ?? props.minAge ?? props.media?.min_age)
-    const ageBadge = computed(() => {
-      const rating =
-        badges.value?.content_rating || props.contentRating || props.media?.content_rating
-      return rating || (minimum.value != null ? `${minimum.value}+` : null)
-    })
-
-    const ageBadgeColor = computed(() => {
-      const age = minimum.value
-      if (age == null) return 'grey-8'
-      if (age >= 18) return 'red-9'
-      if (age >= 16) return 'deep-orange-8'
-      if (age >= 12) return 'amber-8'
-      if (age >= 6) return 'teal-7'
-      return 'green-8'
-    })
+    const isCatalogItem = computed(() => isMediaGuid(localMediaGuid(props.media)))
 
     const friendWatchersLabel = computed(() => {
       const watchers = props.friendWatchers
@@ -352,7 +311,7 @@ export default {
       actionLibrary,
       openActions,
       badges,
-      sourceLabel,
+      isCatalogItem,
       failedUrl,
       coverHue,
       cardClass,
@@ -361,8 +320,6 @@ export default {
       getStatusColor,
       handleClick,
       friendWatchersLabel,
-      ageBadge,
-      ageBadgeColor,
     }
   },
 }
@@ -384,41 +341,13 @@ export default {
   outline-offset: 3px;
   border-radius: 4px;
 }
-.age-badge,
-.file-badges {
-  border-radius: 6px;
-}
-.file-badges {
-  position: absolute;
-  left: 7px;
-  max-width: calc(100% - 14px);
-  flex-wrap: wrap;
-  bottom: 9px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
-  background: rgba(8, 11, 16, 0.86);
-  color: white;
-  line-height: 1.2;
-  font-size: 11px;
-  font-weight: 600;
-}
-.poster-card:has(.poster-overlay):is(:hover, :focus-visible, [data-tv-focus]) .file-badges {
+.poster-card:has(.poster-overlay):is(:hover, :focus-visible, [data-tv-focus]) :deep(.file-badges) {
   bottom: auto;
   top: 8px;
   max-width: 62%;
   flex-wrap: wrap;
   row-gap: 2px;
 }
-.age-badge {
-  top: 8px;
-  right: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-}
-
 .poster-card {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);

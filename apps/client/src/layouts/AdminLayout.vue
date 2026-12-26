@@ -196,7 +196,6 @@ const groups = [
       { to: '/admin/missing', label: 'acquisition.missing', icon: 'mdi-magnify' },
       { to: '/admin/lists', label: 'adminMenu.lists', icon: 'mdi-format-list-bulleted' },
       { to: '/admin/smart-collections', label: 'adminMenu.smartCollections', icon: 'mdi-auto-fix' },
-      { to: '/admin/overlays', label: 'adminMenu.overlays', icon: 'mdi-image-multiple' },
       {
         to: '/admin/mass-operations',
         label: 'adminMenu.massOperations',

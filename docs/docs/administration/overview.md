@@ -26,7 +26,7 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 | --- | --- |
 | [Requests and issues](acquisition.md) | Review requests, investigate reported issues, find missing titles and restore replaced files. |
 | [Lists](../user-guide/lists.md) and [Smart Collections](smart-collections.md) | Curate titles or fill lists from rules and sources. |
-| Poster Overlays | Choose the information added to poster artwork. |
+| [Library poster overlays](smart-collections.md#poster-overlays) | Select badges and artwork templates in each library. |
 | Mass Operations | Apply changes to multiple items. Review the selection and take a backup first. |
 | [Page Layouts](page-layouts.md) and [Banners](banners.md) | Choose which sections and notices users see. |
 

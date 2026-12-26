@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -52,6 +52,17 @@ def show_tree_types() -> frozenset[Any]:
 def is_show_tree(media_type: Any) -> bool:
     """Whether ``media_type`` is a show, a season or an episode."""
     return media_type in show_tree_types()
+
+
+def episode_clause():
+    """SQL counterpart to show_level for typed and older nested episodes."""
+    return or_(
+        MediaItem.media_type == MediaType.EPISODES,
+        and_(
+            MediaItem.media_type == MediaType.SHOWS,
+            MediaItem.parent.has(MediaItem.parent_guid.isnot(None)),
+        ),
+    )
 
 
 def is_episode_candidate(item: MediaItem) -> bool:

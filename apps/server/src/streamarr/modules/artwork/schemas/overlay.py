@@ -39,6 +39,7 @@ class OverlayTemplateUpdate(BaseSchema):
 
 
 class OverlayTemplateRead(_OverlayTemplateCommon):
+    badge: str | None = None
     guid: uuid.UUID
     version: int
     is_system: bool

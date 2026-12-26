@@ -3,7 +3,10 @@ export default {
   common: {
     parked: 'Geparkt',
     posterDetails: 'Details anzeigen',
+    retry: 'Erneut versuchen',
     onServer: 'Auf dem Server verfügbar',
+    mixedSources: 'Auf dem Server und zum Download verfügbar',
+    episodesAtQuality: '{count} Folge in {quality} | {count} Folgen in {quality}',
     onDemand: 'Zum Download verfügbar',
     posterProgress: 'Wiedergabefortschritt',
     add: 'Hinzufügen',

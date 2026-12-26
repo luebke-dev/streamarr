@@ -7,6 +7,8 @@ means subsequent template evaluation never has to walk the ORM graph.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 from streamarr.modules.media.models.media import MediaItem
@@ -29,6 +31,14 @@ def resolution_label(height: int | None) -> str | None:
     if height >= 480:
         return "480p"
     return "SD"
+
+
+def series_resolution(heights: Iterable[int | None]) -> tuple[str | None, dict[str, int]]:
+    """One selected version per episode. In a tie prefer the lower bucket."""
+    counts = Counter(
+        resolution_label(height) for height in sorted(h for h in heights if h and h > 0)
+    )
+    return (counts.most_common(1)[0][0] if counts else None), dict(counts)
 
 
 def _media_type_value(item: MediaItem) -> str:
@@ -57,8 +67,19 @@ def build_render_context(item: MediaItem, *, descendants: list[Any] | None = Non
     Values are primitives or simple containers so the DSL stays trivial.
     """
     files = [*(getattr(item, "files", None) or []), *(descendants or [])]
-    max_h = max((getattr(f, "height", None) or 0 for f in files), default=0)
-    max_w = max((getattr(f, "width", None) or 0 for f in files), default=0)
+    sizes = [
+        (getattr(f, "height", None) or 0, getattr(f, "width", None) or 0) for f in files
+    ]
+    if descendants:
+        episodes = {}
+        for file in descendants:
+            key = file.media_item_guid
+            size = (file.height or 0, file.width or 0)
+            episodes[key] = max(episodes.get(key, (0, 0)), size)
+        selected, _ = series_resolution(h for h, _ in episodes.values())
+        if selected:
+            sizes = [size for size in episodes.values() if resolution_label(size[0]) == selected]
+    height, width = max(sizes, default=(0, 0))
     return {
         # Identity / classification
         "media_type": _media_type_value(item),
@@ -74,9 +95,9 @@ def build_render_context(item: MediaItem, *, descendants: list[Any] | None = Non
         # Genres (lowercased for case-insensitive matches)
         "genres": [g.name.lower() for g in (getattr(item, "genres", None) or [])],
         # Resolution & codecs read from MediaFile rows
-        "resolution.height": max_h,
-        "resolution.width": max_w,
-        "resolution.label": resolution_label(max_h) or "",
+        "resolution.height": height,
+        "resolution.width": width,
+        "resolution.label": resolution_label(height) or "",
         "codecs.video": list(_file_attribute_any(files, "codec")),
         "codecs.audio": list(_file_attribute_any(files, "audio_codec")),
         "has_files": bool(files),

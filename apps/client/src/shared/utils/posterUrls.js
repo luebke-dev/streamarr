@@ -1,14 +1,5 @@
-/**
- * Overlay-aware poster URL helpers.
- *
- * For local MediaItems of type MOVIES/SHOWS we point the browser at the
- * overlay-serving endpoint, which returns a pre-rendered overlay on
- * cache hit and the original artwork on miss. For any
- * other media type or external item (search results without a local
- * guid), the caller's existing TMDB / artwork resolution should kick
- * in via the ``fallback`` argument.
- */
-
+/** Overlay URLs are for server-managed artwork. Keep third-party results,
+ * episode stills and album art inherited from a parent on their original URL. */
 export function isMediaGuid(guid) {
   return typeof guid === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(guid)
 }
@@ -32,9 +23,35 @@ export function localMediaGuid(item) {
 export function overlayServeUrl(item, target = 'POSTER') {
   if (!item) return null
   const type = (item.media_type || item.type || '').toUpperCase()
-  if (!['MOVIES', 'MOVIE', 'SHOWS', 'SHOW'].includes(type)) return null
   const guid = localMediaGuid(item)
   if (!guid) return null
+  if (!['MOVIES', 'MOVIE', 'SHOWS', 'SHOW'].includes(type)) {
+    if (
+      !isMediaGuid(guid) ||
+      ![
+        'GAMES',
+        'GAME',
+        'MUSIC',
+        'ARTISTS',
+        'ARTIST',
+        'ALBUMS',
+        'ALBUM',
+        'SONGS',
+        'SONG',
+        'BOOKS',
+        'BOOK',
+        'AUDIOBOOKS',
+        'AUDIOBOOK',
+        'AUTHORS',
+        'AUTHOR',
+        'AUDIOBOOK_CHAPTERS',
+      ].includes(type)
+    )
+      return null
+    const path = target === 'POSTER' ? item.poster_path : item.backdrop_path
+    if (!path || (path.startsWith('/api/') && !path.startsWith('/api/media/' + guid + '/images/')))
+      return null
+  }
   const revision = item.updated_at || item.last_metadata_updated_at
   const version = revision ? '&v=' + encodeURIComponent(revision) : ''
   return `/api/overlays/serve/${encodeURIComponent(guid)}?target=${encodeURIComponent(target)}${version}`

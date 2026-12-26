@@ -3,7 +3,10 @@ export default {
   common: {
     parked: 'Parked',
     posterDetails: 'View details',
+    retry: 'Try again',
     onServer: 'Available on the server',
+    mixedSources: 'On the server and available to download',
+    episodesAtQuality: '{count} episode in {quality} | {count} episodes in {quality}',
     onDemand: 'Available to download',
     posterProgress: 'Playback progress',
     add: 'Add',

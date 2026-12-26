@@ -1,3 +1,5 @@
+import runpy
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,6 +9,7 @@ from sqlalchemy import event
 from streamarr.integrations.tmdb.provider import TMDB
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 from streamarr.modules.artwork.jobs.poster_metadata import candidates, fill_missing
+from streamarr.modules.artwork.models.overlay import OverlayTemplate
 from streamarr.modules.artwork.overlays.badges import poster_badges
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.media.models.media import (
@@ -19,6 +22,21 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.settings.services.store import SettingsService
+
+
+@pytest.fixture(autouse=True)
+async def poster_templates(db_session):
+    migration = runpy.run_path(
+        str(
+            Path(__file__).parents[2]
+            / "migrations/versions/overlay003_library_badges.py"
+        )
+    )
+    db_session.add_all(
+        OverlayTemplate(**template, is_system=True)
+        for template in migration["_badges"]()
+    )
+    await db_session.flush()
 
 
 @pytest.fixture
@@ -179,8 +197,9 @@ async def test_series_badges_rank_each_visible_episode_and_keep_hdr_with_its_sou
     db_session.expunge_all()
     data = await poster_badges(db_session, child, permissions, ids)
     assert ids[-1] not in data
-    assert data[ids[0]]["resolution"] == "1080p"
-    assert data[ids[0]]["hdr"] is False
+    assert data[ids[0]]["resolution"] == "720p"
+    assert data[ids[0]]["resolution_counts"] == {"720p": 1, "1080p": 1}
+    assert data[ids[0]]["hdr"] is True
     for guid in ids[1:3]:
         assert data[guid]["resolution"] == "720p"
         assert data[guid]["hdr"] is True
@@ -283,6 +302,7 @@ async def test_badges_batch_history_is_private_and_series_selects_best_file(
     data = response.json()
     assert data[ids[0]] == {
         "resolution": "4K",
+        "resolution_counts": {"4K": 1},
         "local": True,
         "hdr": True,
         "progress": 36,
@@ -412,3 +432,121 @@ async def test_poster_warmup_limits_requests_and_skips_recent_checks(
     assert await job.complete_posters(1) == 1
     assert await job.complete_posters(1) == 0
     assert request.await_count == 2
+
+
+async def test_series_mode_keeps_one_vote_per_episode_including_local_files(
+    db_session, test_superuser, offers
+):
+    show = MediaItem(title="Show", media_type=MediaType.SHOWS)
+    season = MediaItem(title="S1", media_type=MediaType.SEASONS, parent=show)
+    episodes = [
+        MediaItem(title=str(i), media_type=MediaType.EPISODES, parent=season)
+        for i in range(5)
+    ]
+    db_session.add_all(episodes)
+    await db_session.flush()
+    # Two local 1080p episodes. Duplicate copies, extra offers, an unlabelled
+    # source and a matching full-season pack must not sway the vote.
+    for i, episode in enumerate(episodes[:2]):
+        for height in (720, 1080):
+            db_session.add(
+                MediaFile(
+                    media_item_guid=episode.guid,
+                    file_path=f"/e{i}.{height}p.mkv",
+                    height=height,
+                )
+            )
+        offers(episode, f"E{i}.2160p.WEB-DL.HDR")
+    offers(episodes[2], "E3.1080p.WEB-DL")
+    for i in range(6):
+        offers(episodes[3], f"E4.2160p.HDR.WEB-DL.{i}")
+    offers(episodes[4], "Unlabelled")
+    offers(season, "Season.2160p.HDR.WEB-DL")
+    await db_session.flush()
+    result = await poster_badges(
+        db_session, test_superuser, None, [show.guid, season.guid, episodes[3].guid]
+    )
+    for key in (show.guid, season.guid):
+        badge = result[key]
+        assert badge["resolution"] == "1080p" and not badge["hdr"]
+        assert badge["resolution_counts"] == {"1080p": 3, "4K": 1}
+        assert badge["local"] and badge["downloadable"]
+    assert result[episodes[3].guid]["resolution"] == "4K"
+    assert "resolution_counts" not in result[episodes[3].guid]
+
+
+async def test_library_switches_filter_each_field_and_protect_age(
+    db_session, test_superuser, client, admin_headers, user_headers
+):
+    from streamarr.modules.artwork.jobs.overlay import _scoped_media_types
+    from streamarr.modules.artwork.models.overlay import OverlayTarget
+
+    response = await client.get("/api/overlays", headers=admin_headers)
+    assert response.status_code == 200
+    fields = {(t["media_scope"], t["badge"]): t["guid"] for t in response.json()}
+    assert len(fields) == 24
+    assert {scope for scope, _ in fields} == {
+        "MOVIE",
+        "SHOW",
+        "MUSIC",
+        "GAME",
+        "BOOK",
+        "AUDIOBOOK",
+    }
+    assert not await _scoped_media_types(db_session, OverlayTarget.POSTER)
+    for scope, field in [
+        ("MOVIE", "availability"),
+        ("MOVIE", "age"),
+        ("MOVIE", "progress"),
+        ("AUDIOBOOK", "format"),
+    ]:
+        url = "/api/overlays/" + fields[(scope, field)]
+        assert (
+            await client.patch(url, headers=user_headers, json={"enabled": False})
+        ).status_code == 403
+        assert (
+            await client.patch(url, headers=admin_headers, json={"name": "Invalid"})
+        ).status_code == 422
+        assert (
+            await client.patch(url, headers=admin_headers, json={"enabled": False})
+        ).is_success
+    items = {}
+    for kind, suffix in [
+        (MediaType.MOVIES, "mkv"),
+        (MediaType.GAMES, "rom"),
+        (MediaType.SONGS, "flac"),
+        (MediaType.BOOKS, "epub"),
+        (MediaType.BOOKS, "m4b"),
+    ]:
+        item = MediaItem(title=suffix, media_type=kind, min_age=6)
+        db_session.add(item)
+        await db_session.flush()
+        db_session.add(
+            MediaFile(
+                media_item_guid=item.guid, file_path=f"/local.{suffix}", height=1080
+            )
+        )
+        db_session.add(
+            ViewingHistory(
+                user_guid=test_superuser.guid,
+                media_item_guid=item.guid,
+                progress_percentage=25,
+            )
+        )
+        items[suffix] = item.guid
+    await db_session.flush()
+    values = await poster_badges(db_session, test_superuser, None, list(items.values()))
+    assert values[items["mkv"]] == {
+        "hide_age": True,
+        "resolution": "1080p",
+        "hdr": False,
+    }
+    assert values[items["flac"]]["format"] == "FLAC"
+    assert values[items["flac"]]["progress"] == 25
+    assert "resolution" not in values[items["flac"]]
+    assert values[items["epub"]]["format"] == "EPUB"
+    assert "format" not in values[items["m4b"]]
+    assert values[items["rom"]] == {"content_rating": None, "min_age": 6, "local": True}
+    await SettingsService(db_session).set_many({"overlays.enabled": False})
+    off = await poster_badges(db_session, test_superuser, None, list(items.values()))
+    assert all(value == {"hide_age": True} for value in off.values())

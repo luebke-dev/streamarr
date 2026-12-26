@@ -14,7 +14,11 @@ Home and library rows show titles you can access with a file in the library, a c
 
 Browsing uses the latest library scan and known releases. It neither contacts each indexer nor starts any downloads. If a storage device goes offline or a release disappears, playback can still fail.
 
-On posters, a **green check** means the title is on the server. A **blue cloud** marks a release available on demand. For video, the cloud shows the resolution and HDR status of the release Streamarr would choose with your current language and quality settings, when known. A show displays the best quality among the selected episodes you can access. Individual episodes can differ. Local files take precedence.
+### Reading poster badges
+
+A **green check** means the title is on the server. A **blue cloud** marks a release available on demand. A local video takes precedence. For a title without a local file, Streamarr shows the resolution and HDR status of the release it would choose under your language and quality rules, when known.
+
+A series shows the most common resolution among the episodes you can access. Each episode with a known resolution counts once. If two resolutions are equally common, the lower one wins. Hover over the badge to see the episode counts. Administrators can [choose the badges for each library](../administration/smart-collections.md#poster-overlays).
 
 ## Continue
 

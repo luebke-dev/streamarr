@@ -367,10 +367,6 @@ const routes = [
         component: () => import('src/features/admin/collections/SmartCollectionsPage.vue'),
       },
       {
-        path: 'overlays',
-        component: () => import('src/features/admin/overlays/OverlayTemplatesPage.vue'),
-      },
-      {
         path: 'mass-operations',
         component: () => import('src/features/admin/collections/MassOperationsPage.vue'),
       },

@@ -38,8 +38,8 @@ async def test_series_uses_only_own_episode_files(db_session):
     item = await service._load_item(show.guid)
     context = await service.render_context(item)
     assert context["has_files"]
-    assert context["resolution.height"] == 1080
-    assert context["resolution.label"] == "1080p"
+    assert context["resolution.height"] == 720
+    assert context["resolution.label"] == "720p"
     assert set(context["codecs.video"]) == {"h264", "hevc"}
     assert item.files == []
 
