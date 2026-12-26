@@ -1,6 +1,5 @@
 import { allLists } from './listApi'
 import { defineStore } from 'pinia'
-import { searchMedia } from 'src/features/search/searchApi'
 import { api } from 'src/shared/api/client'
 import { ref, computed } from 'vue'
 import { useAuthStore } from 'src/shared/session/auth'
@@ -29,24 +28,9 @@ export const searchTypeToListItemType = {
   audiobook: 'AUDIOBOOK',
 }
 
-const MEDIA_GUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
-export function mediaGuidFromSearchResult(item) {
-  const guid = item?.id || item?.guid || item?.media_guid || null
-  return typeof guid === 'string' && MEDIA_GUID_PATTERN.test(guid) ? guid : null
-}
-
 export function listItemTypeFromSearchResult(item) {
   const rawType = String(item?.type || item?.media_type || '').toLowerCase()
   return searchTypeToListItemType[rawType] || null
-}
-
-export function isAddableSearchResult(item) {
-  return (
-    item?.in_library === true &&
-    Boolean(mediaGuidFromSearchResult(item) && listItemTypeFromSearchResult(item))
-  )
 }
 
 export const useListsStore = defineStore('lists', () => {
@@ -284,26 +268,6 @@ export const useListsStore = defineStore('lists', () => {
     }
   }
 
-  async function searchAddableItems(query, options = {}) {
-    const trimmedQuery = String(query || '').trim()
-    if (!trimmedQuery) {
-      return []
-    }
-
-    try {
-      const response = await searchMedia({
-        query: trimmedQuery,
-        search_type: options.searchType || 'all',
-        page: options.page ?? 1,
-        per_page: options.perPage ?? 20,
-      })
-      return (response?.hits || []).filter(isAddableSearchResult)
-    } catch (error) {
-      logger.error('[ListsStore] Failed to search addable list items:', error)
-      throw error
-    }
-  }
-
   // Add item to list
   async function addItemToList(listId, itemData) {
     try {
@@ -439,7 +403,6 @@ export const useListsStore = defineStore('lists', () => {
     fetchListItems,
     fetchPlaylistItems,
     fetchPlaylistQueue,
-    searchAddableItems,
     createList,
     updateList,
     deleteList,

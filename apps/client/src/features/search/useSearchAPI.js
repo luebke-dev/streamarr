@@ -15,6 +15,25 @@ export function buildSearchPayload(query, filters = {}, options = {}) {
   return buildPayload({ ...filters, query: query?.trim() }, options)
 }
 
+const sourceTypes = new Map([
+  ['tmdb_movies', 'movies'],
+  ['tmdb_shows', 'shows'],
+  ['igdb_games', 'games'],
+  ['openlibrary_books', 'books'],
+])
+
+function incompleteSections(response, musicErrors) {
+  if (!response?.partial) return []
+  if (!response?.errors?.length) return ['unknown']
+  return [
+    ...new Set(
+      response.errors.map((key) =>
+        musicErrors.includes(key) ? 'music' : sourceTypes.get(key) || 'unknown',
+      ),
+    ),
+  ]
+}
+
 /**
  * Composable that owns the search-results data layer:
  *
@@ -37,9 +56,8 @@ export function useSearchAPI(router) {
   const listResults = shallowRef([])
   const totalResults = ref(0)
   const searchSource = ref(null)
-  const incompleteMusic = ref(false)
+  const incompleteTypes = ref([])
   const loadingCatalog = ref(false)
-  const incompleteCatalog = ref(false)
   const loading = ref(false)
 
   // Pagination / facets
@@ -56,8 +74,7 @@ export function useSearchAPI(router) {
     listResults,
     totalResults,
     searchSource,
-    incompleteMusic,
-    incompleteCatalog,
+    incompleteTypes,
     currentPage,
     totalPages,
     typeCounts,
@@ -118,7 +135,7 @@ export function useSearchAPI(router) {
     lastSearch = { query, filters }
     if (append) loadingMore.value = true
     else {
-      incompleteMusic.value = incompleteCatalog.value = false
+      incompleteTypes.value = []
       loading.value = true
       totalPages.value = 0
       typeCounts.value = {}
@@ -154,8 +171,7 @@ export function useSearchAPI(router) {
       totalPages.value = response?.total_pages ?? 0
       searchSource.value = response?.source || null
       const missing = missingMusic(response)
-      incompleteMusic.value = missing.length > 0
-      incompleteCatalog.value = Boolean(response?.partial && !missing.length)
+      incompleteTypes.value = incompleteSections(response, missing)
       loadingCatalog.value = Boolean(
         missing.length &&
         payload.query &&
@@ -166,8 +182,9 @@ export function useSearchAPI(router) {
       if (loadingCatalog.value) {
         recoverMusic(payload, missing, signal, addMusic, (incomplete) => {
           loadingCatalog.value = false
-          incompleteMusic.value = incomplete
-          incompleteCatalog.value = response.errors.some((key) => !missing.includes(key))
+          if (!incomplete) {
+            incompleteTypes.value = incompleteTypes.value.filter((type) => type !== 'music')
+          }
         })
       }
 
@@ -186,8 +203,7 @@ export function useSearchAPI(router) {
       if (signal.aborted || error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return
       loadingCatalog.value = false
       if (preview && ![401, 403].includes(error.response?.status)) {
-        incompleteMusic.value = music
-        incompleteCatalog.value = !music
+        incompleteTypes.value = [music ? 'music' : 'unknown']
         return
       }
       notifyError('searchResultsPage.searchFailed', error)
@@ -278,8 +294,7 @@ export function useSearchAPI(router) {
     listResults,
     totalResults,
     searchSource,
-    incompleteMusic,
-    incompleteCatalog,
+    incompleteTypes,
     loadingCatalog,
     cancelSearch,
     loading,

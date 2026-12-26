@@ -7,8 +7,6 @@
     :items="items"
     :loading="loading"
     :see-all-filters="{ media_type: mediaType, is_favorite: true }"
-    :empty-text="t('common.noFavorites', 'No favorites yet')"
-    empty-icon="mdi-heart-outline"
   />
 </template>
 
@@ -49,7 +47,7 @@ const { items: favorites, loading } = useSectionData({
     // params drop in transit), and the section silently shows "no favorites".
     const response = await cachedApiGet(
       '/api/favorites',
-      { params: { per_page: 20 } },
+      { params: { available_only: true, per_page: 20 } },
       { ttlMs: 60_000, staleTtlMs: 10 * 60_000 },
     )
     return response.data.items

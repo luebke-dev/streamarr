@@ -124,6 +124,21 @@ export async function setMediaAge(guid, age) {
   return data
 }
 
+export async function searchIGDBMatches(guid, query) {
+  const { data } = await api.get(`/api/media/${guid}/metadata/identify/live`, {
+    params: { provider: 'igdb', query },
+  })
+  return data.items
+}
+
+export async function identifyGame(guid, providerId) {
+  await api.put(`/api/media/${guid}/metadata/identify`, {
+    provider: 'igdb',
+    provider_id: providerId,
+  })
+  await invalidateMediaCache(guid)
+}
+
 export async function refreshMetadata(guid) {
   const response = await api.post(`/api/media/${guid}/refresh-metadata`)
   await invalidateMediaCache(guid)
@@ -135,8 +150,9 @@ export async function reloadMediaItem(guid) {
   return getMediaItem(guid, { load_files: false, load_releases: false })
 }
 
-export async function getMediaAvailability(guid) {
-  const response = await api.get(`/api/media/${guid}/availability`)
+export async function getMediaAvailability(guid, gamePlatform) {
+  const params = gamePlatform ? { game_platform: gamePlatform } : undefined
+  const response = await api.get(`/api/media/${guid}/availability`, { params })
   return response.data
 }
 
@@ -153,12 +169,6 @@ export async function getMediaDownloads(guid) {
 
 export async function getMediaUserData(guid) {
   const response = await api.get(`/api/media/${guid}/user-data`)
-  return response.data
-}
-
-export async function setMediaLike(guid, liked) {
-  const method = liked ? 'post' : 'delete'
-  const response = await api[method](`/api/media/${guid}/like`)
   return response.data
 }
 

@@ -46,6 +46,7 @@
       <div class="game-launch-panel">
         <h1 class="text-h5 q-my-none">{{ contentInfo?.title || t('common.playGame') }}</h1>
         <q-select
+          v-if="launchOptions.some((p) => p.can_launch)"
           v-model="selectedResolution"
           outlined
           dark
@@ -58,18 +59,18 @@
           {{ t('playPage.choosePlatform') }}
         </div>
         <q-btn
-          v-for="p in gamePlatforms.length ? gamePlatforms : [{ platform: null, downloaded: true }]"
+          v-for="p in launchOptions"
           :key="p.platform || 'default'"
           color="primary"
-          icon="mdi-play"
+          :icon="p.downloaded ? 'mdi-play' : 'mdi-download'"
           no-caps
-          :label="
-            (gamePlatforms.length > 1 || p.experimental ? p.label + ' · ' : '') +
-            (p.experimental ? t('adminRuntimes.experimental') + ' · ' : '') +
-            t(p.downloaded === false ? 'playPage.downloadAndPlay' : 'playPage.play')
-          "
-          @click="onSelectPlatform(p.platform)"
+          :disable="loading || (p.downloaded && !p.can_launch)"
+          :label="platformLabel(p)"
+          @click="onSelectPlatform(p)"
         />
+        <p v-if="launchOptions.some((p) => !p.can_launch)" class="text-body2 text-grey-4 q-ma-none">
+          {{ t('playPage.gameDownloadOnly') }}
+        </p>
         <q-btn flat no-caps icon="mdi-arrow-left" :label="t('common.back')" @click="goBack" />
       </div>
     </div>
@@ -323,6 +324,7 @@ import { usePartyStore } from 'src/features/parties/party'
 import { usePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import {
   startPlayback as startUnifiedPlayback,
+  requestPlayback,
   getDirectFileUrl,
   getPlaylistUrl,
   stopStreaming,
@@ -648,6 +650,8 @@ const {
   uuid,
   status,
   loading,
+  gamePlatform: () => (contentType.value === 'game' ? selectedPlatform.value : null),
+  onUnavailable: () => playbackNavigation.replace('/media/' + uuid.value),
   // Games relaunch into the emulator once the ROM lands; everything else
   // resumes video playback. Same download-waiting screen for both.
   onAvailable: () => {
@@ -1965,16 +1969,58 @@ async function switchVideoToGame(id, current) {
 }
 onBeforeUnmount(remoteControlStore.registerGameSwitch(switchVideoToGame))
 
-// Player picked a platform/version: launch it. If its ROM isn't downloaded
-// yet the backend starts acquisition (409 → status 'downloading'); reuse the
-// same download-waiting screen + polling as movies/episodes.
+const launchOptions = computed(() =>
+  gamePlatforms.value.length
+    ? gamePlatforms.value
+    : [{ platform: null, downloaded: true, can_launch: true }],
+)
+function platformLabel(option) {
+  const action = option.downloaded
+    ? option.can_launch
+      ? 'playPage.play'
+      : 'playPage.gameInstalled'
+    : option.can_launch
+      ? 'playPage.downloadAndPlay'
+      : 'common.download'
+  return [option.label, option.experimental && t('adminRuntimes.experimental'), t(action)]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 const launchResolutions = computed(() =>
   gameResolutionOptions(t, { desktop: isDesktopApp(), android: isAndroidApp() }),
 )
-const onSelectPlatform = async (platform) => {
+async function onSelectPlatform(option) {
   if (loading.value) return
-  await launchGameStream(platform)
-  if (status.value === 'downloading') startDownloadPolling()
+  if (option.downloaded) {
+    if (!option.can_launch) return
+    await launchGameStream(option.platform)
+    if (status.value === 'downloading') startDownloadPolling()
+    return
+  }
+  if (!option.release_available) return
+
+  const id = uuid.value
+  loading.value = true
+  try {
+    const response = await requestPlayback(id, { game_platform: option.platform })
+    if (uuid.value !== id || status.value !== 'game-platform-select') return
+    if (response.status !== 'downloading') {
+      Notify.create({ type: 'warning', message: t('playPage.gameDownloadFailed') })
+      return playbackNavigation.replace('/media/' + id)
+    }
+    if (!option.can_launch) {
+      Notify.create({ type: 'positive', message: t('playPage.downloadStarted') })
+      return playbackNavigation.replace('/media/' + id)
+    }
+    selectedPlatform.value = option.platform
+    handleDownloadingResponse(response)
+  } catch {
+    if (uuid.value === id)
+      Notify.create({ type: 'negative', message: t('playPage.gameDownloadFailed') })
+  } finally {
+    if (uuid.value === id) loading.value = false
+  }
 }
 
 const searchReleases = () => {

@@ -75,7 +75,6 @@ export function createSectionConfigOptions(t, layout) {
     availabilityOptions: [
       { value: 'local', label: label('availability.local', 'Local (has files)') },
       { value: 'releases', label: label('availability.releases', 'Has releases') },
-      { value: 'none', label: label('availability.none', 'No files or releases') },
     ],
     booleanOptions: [
       { value: true, label: label('boolean.yes', 'Yes') },

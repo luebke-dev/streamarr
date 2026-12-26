@@ -5,7 +5,7 @@
       :key="group.label"
       flat
       no-caps
-      :to="{ path: '/search', query: group.params }"
+      :to="{ path: '/search', query: group.query }"
       :aria-label="t('audioPlayer.' + group.label)"
     >
       <q-icon v-if="group.icon" :name="group.icon" size="19px" />
@@ -16,6 +16,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import { buildSearchQueryParams } from 'src/features/library/home/useSectionData'
 
 const { t } = useI18n()
 const groups = [
@@ -27,7 +28,10 @@ const groups = [
     icon: 'mdi-heart-outline',
     params: { media_type: 'MUSIC', is_favorite: 'true' },
   },
-]
+].map(({ params, ...group }) => ({
+  ...group,
+  query: Object.fromEntries(buildSearchQueryParams(params)),
+}))
 </script>
 
 <style lang="scss" scoped>

@@ -133,8 +133,6 @@ export default {
     remove: 'Remove',
     actionFailed: 'Action failed',
     // Generic labels
-    like: 'Like',
-    unlike: 'Unlike',
     markPlayed: 'Mark as played',
     markUnplayed: 'Mark as unplayed',
     status: 'Status',

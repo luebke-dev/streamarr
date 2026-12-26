@@ -36,11 +36,7 @@
       <div
         v-if="
           type !== 'person' &&
-          (status ||
-            platforms?.length ||
-            rating ||
-            friendWatchers?.length ||
-            $slots['overlay-content'])
+          (status || rating || friendWatchers?.length || $slots['overlay-content'])
         "
         class="absolute-bottom poster-overlay"
       >
@@ -55,12 +51,6 @@
             size="sm"
             class="q-mt-xs"
           />
-        </div>
-
-        <!-- Platforms for games -->
-        <div v-if="platforms && platforms.length" class="text-caption q-mt-xs">
-          <q-icon name="mdi-gamepad-variant" size="xs" class="q-mr-xs" />
-          {{ platforms.map((p) => p.name).join(', ') }}
         </div>
 
         <!-- Rating for games -->
@@ -189,10 +179,6 @@ export default {
     },
     rating: {
       type: Number,
-      default: null,
-    },
-    platforms: {
-      type: Array,
       default: null,
     },
     friendWatchers: {

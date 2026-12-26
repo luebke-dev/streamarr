@@ -25,12 +25,12 @@ vi.mock('src/features/library/mediaService', () => ({
 }))
 
 let wrapper
-function setup(id, isAdmin = false) {
+function setup(id, isAdmin = false, selectDefault) {
   const guid = ref(id)
   let detail
   wrapper = mount({
     setup() {
-      detail = useDetailData(guid, { isSuperuser: ref(isAdmin) })
+      detail = useDetailData(guid, { isSuperuser: ref(isAdmin), selectDefault })
       return () => null
     },
   })
@@ -164,4 +164,39 @@ it('detaches when navigation clears the id during an outstanding request', async
   expect(detail.errorKey.value).toBe('common.noIdProvided')
   expect(detail.loading.value).toBe(false)
   expect(getMediaUserData).not.toHaveBeenCalled()
+})
+
+const editions = [
+  { guid: 'remixed', title: 'North Star IV Remixed', installed: true },
+  { guid: 'standard', title: 'North Star IV', installed: false },
+]
+
+it('prefers the installed edition before triggering the download availability check', async () => {
+  getMediaItem.mockResolvedValueOnce({
+    guid: 'standard',
+    media_type: 'GAMES',
+    game_editions: editions,
+  })
+  const selectDefault = vi.fn().mockResolvedValue(undefined)
+  setup('standard', false, selectDefault)
+  await flushPromises()
+  expect(selectDefault).toHaveBeenCalledWith('remixed')
+  expect(getMediaAvailability).not.toHaveBeenCalled()
+})
+
+it('allows an explicit switch back to another edition and retains the actual launch ID', async () => {
+  getMediaItem.mockImplementation(async (guid) => ({
+    guid,
+    media_type: 'GAMES',
+    game_editions: editions,
+  }))
+  const selectDefault = vi.fn(() => false)
+  const detail = setup('remixed', false, selectDefault)
+  await flushPromises()
+  expect(selectDefault).not.toHaveBeenCalled()
+  expect(detail.mediaItem.value.guid).toBe('remixed')
+  detail.guid.value = 'standard'
+  await flushPromises()
+  expect(detail.mediaItem.value.guid).toBe('standard')
+  expect(getMediaAvailability).toHaveBeenLastCalledWith('standard')
 })

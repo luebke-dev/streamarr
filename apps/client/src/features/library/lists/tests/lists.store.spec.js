@@ -12,12 +12,7 @@ vi.mock('src/shared/api/client', () => ({
 }))
 
 import { api } from 'src/shared/api/client'
-import {
-  isAddableSearchResult,
-  listItemTypeFromSearchResult,
-  mediaGuidFromSearchResult,
-  useListsStore,
-} from 'src/features/library/lists/lists.js'
+import { listItemTypeFromSearchResult, useListsStore } from 'src/features/library/lists/lists.js'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -173,55 +168,14 @@ describe('deleteList', () => {
   })
 })
 
-// ─── searchAddableItems ──────────────────────────────────────────────────────
-
-describe('searchAddableItems', () => {
-  const mediaGuid = '123e4567-e89b-12d3-a456-426614174000'
-
-  it('skips the API call for blank queries', async () => {
-    const store = useListsStore()
-
-    const results = await store.searchAddableItems('   ')
-
-    expect(results).toEqual([])
-    expect(api.post).not.toHaveBeenCalled()
-  })
-
-  it('returns only in-library media items with a MediaItem GUID and supported type', async () => {
-    const store = useListsStore()
-    const localMovie = { id: mediaGuid, type: 'movie', in_library: true, title: 'Local Movie' }
-    const providerMovie = { id: 550, tmdb_id: 550, type: 'movie', in_library: false }
-    const brokenLibraryHit = { id: '550', type: 'movie', in_library: true }
-    const unsupportedType = { id: mediaGuid, type: 'podcast', in_library: true }
-    api.post.mockResolvedValueOnce({
-      data: {
-        hits: [localMovie, providerMovie, brokenLibraryHit, unsupportedType],
-      },
-    })
-
-    const results = await store.searchAddableItems(' alien ')
-
-    expect(api.post).toHaveBeenCalledWith('/api/search/', {
-      query: 'alien',
-      search_type: 'all',
-      page: 1,
-      per_page: 20,
-    })
-    expect(results).toEqual([localMovie])
-  })
-
-  it('exposes reusable addable-result helpers', () => {
-    const hit = { id: mediaGuid, media_type: 'shows', in_library: true }
-
-    expect(mediaGuidFromSearchResult(hit)).toBe(mediaGuid)
-    expect(listItemTypeFromSearchResult(hit)).toBe('SHOW')
-    expect(isAddableSearchResult(hit)).toBe(true)
-    expect(isAddableSearchResult({ ...hit, id: 42 })).toBe(false)
-    expect(isAddableSearchResult({ ...hit, in_library: false })).toBe(false)
-  })
+it.each([
+  ['shows', 'SHOW'],
+  ['game', 'GAME'],
+  ['songs', 'MUSIC'],
+  ['unknown', null],
+])('maps %s for the add-to-list action on a media item', (mediaType, expected) => {
+  expect(listItemTypeFromSearchResult({ media_type: mediaType })).toBe(expected)
 })
-
-// ─── addItemToList ────────────────────────────────────────────────────────────
 
 describe('addItemToList', () => {
   it('increments item_count in userLists', async () => {

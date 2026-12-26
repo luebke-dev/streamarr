@@ -353,6 +353,8 @@ export default {
     audit_game_library_name: 'Spielebibliothek prüfen',
     audit_game_library_desc:
       'Spieldateien, Installationen und BIOS-Dateien prüfen, ohne sie zu ändern.',
+    identify_game_metadata_name: 'Spiele mit IGDB abgleichen',
+    identify_game_metadata_desc: 'Eindeutige Treffer verknüpfen und fehlende Spieldaten ergänzen.',
     backfill_age_ratings_name: 'Altersfreigaben ergänzen',
     backfill_age_ratings_desc: 'Fehlende Altersfreigaben für Filme und Serien bei TMDB abrufen.',
     refresh_downloads_name: 'Downloads aktualisieren',

@@ -6,21 +6,16 @@
 </template>
 <script setup>
 import { computed } from 'vue'
-import { getItemType } from 'src/shared/composables/useMediaFormatters'
+import { getItemType, mediaReleaseYear } from 'src/shared/composables/useMediaFormatters'
 const props = defineProps({
   item: { type: Object, required: true },
   subtitle: String,
   credit: String,
 })
-const platform = computed(() => props.item.platforms?.map?.((p) => p.name || p).join(' · '))
-const year = computed(() =>
-  String(props.item.release_date || props.item.first_air_date || props.item.year || '').slice(0, 4),
-)
 const caption = computed(() => {
+  const year = mediaReleaseYear(props.item)
   const music = ['album', 'song'].includes(getItemType(props.item))
-  const details = music
-    ? [props.subtitle, year.value]
-    : [platform.value || year.value || props.subtitle]
+  const details = music ? [props.subtitle, year] : [year || props.subtitle]
   return [...new Set([...details, props.credit].filter(Boolean))].join(' · ')
 })
 </script>

@@ -1,3 +1,4 @@
+import { RELEASE_RADAR } from './listApi'
 import { useI18n } from 'vue-i18n'
 
 /**
@@ -33,6 +34,7 @@ export function useListTranslation() {
 
   function getListDescription(list) {
     if (!list) return ''
+    if (list.update_source === RELEASE_RADAR) return t('audioPlayer.mix.radarDescription')
     const tr = list.description_translations
     if (tr) {
       if (tr[locale.value]) return tr[locale.value]

@@ -62,7 +62,7 @@
         </div>
 
         <template v-else>
-          <div v-if="typeTabs.length > 1 || loading || loadingCatalog || searchResults.length" class="results-toolbar">
+          <div v-if="typeTabs.length || loading || loadingCatalog || searchResults.length" class="results-toolbar">
             <q-tabs
               :model-value="activeTab"
               dense
@@ -78,6 +78,17 @@
               </q-tab>
               <q-tab v-for="tab in typeTabs" :key="tab.type" :name="tab.type" :icon="tab.icon">
                 <span class="q-ml-xs">{{ tab.label }}</span>
+                <q-icon
+                  v-if="tab.warning"
+                  name="mdi-cloud-alert-outline"
+                  size="16px"
+                  color="amber-5"
+                  class="q-ml-xs"
+                  role="img"
+                  :aria-label="tab.warning"
+                >
+                  <q-tooltip>{{ tab.warning }}</q-tooltip>
+                </q-icon>
                 <q-badge v-if="tab.count" class="q-ml-sm" :color="tab.color" :label="tab.count" />
               </q-tab>
             </q-tabs>
@@ -96,7 +107,7 @@
           </div>
 
           <q-banner
-            v-if="(incompleteMusic || incompleteCatalog) && !loading && !loadingCatalog"
+            v-if="catalogNotice && !loading && !loadingCatalog"
             rounded
             :inline-actions="$q.screen.gt.xs"
             class="bg-transparent q-mb-sm text-grey-4"
@@ -105,7 +116,7 @@
             <template #avatar>
               <q-icon name="mdi-cloud-alert-outline" color="amber-5" />
             </template>
-            {{ $t(incompleteMusic ? 'searchResultsPage.incompleteMusic' : 'searchResultsPage.incompleteCatalog') }}
+            {{ catalogNotice }}
             <template #action>
               <q-btn flat no-caps color="primary" :label="$t('searchResultsPage.retrySearch')" @click="retrySearch" />
             </template>
@@ -175,7 +186,6 @@
                   :title="item.title"
                   :image-url="getPosterUrl(item)"
                   :rating="item.rating"
-                  :platforms="item.platforms"
                   :couch-id="String(resultKey(item, idx))"
                   @focusin="selected = item"
                   @mouseenter="selected = item"
@@ -290,8 +300,7 @@ const {
   loadingMore,
   hasMore,
   performSearch,
-  incompleteMusic,
-  incompleteCatalog,
+  incompleteTypes,
   loadingCatalog,
   cancelSearch,
   retrySearch,
@@ -362,8 +371,7 @@ const people = usePersonResults(searchQuery, computed(() => !!filters.value.medi
 const hasNoResults = computed(
   () =>
     !loadingCatalog.value &&
-    !incompleteMusic.value &&
-    !incompleteCatalog.value &&
+    !incompleteTypes.value.length &&
     hasSearchContext.value &&
     !searchResults.value.length &&
     !listResults.value.length &&
@@ -391,7 +399,7 @@ function resultKey(item, idx) {
 const sectionConfig = buildSectionConfig(t)
 
 const typeTabs = computed(() =>
-  SECTION_ORDER.filter((type) => typeCounts.value[type]).map((type) => {
+  SECTION_ORDER.filter((type) => typeCounts.value[type] || incompleteTypes.value.includes(type)).map((type) => {
     const cfg = sectionConfig[type] || {}
     return {
       type,
@@ -399,6 +407,7 @@ const typeTabs = computed(() =>
       color: cfg.color,
       label: cfg.label ?? type,
       count: typeCounts.value[type],
+      warning: incompleteTypes.value.includes(type) ? sourceWarning(type) : null,
     }
   }),
 )
@@ -413,6 +422,22 @@ const activeTab = computed(() => {
   if (libraryForType(mediaType) === 'MUSIC') return 'music'
   const match = Object.entries(TYPE_TO_MEDIA_TYPE).find(([, value]) => value === mediaType)
   return match ? match[0] : 'all'
+})
+
+function sourceWarning(type) {
+  return t('searchResultsPage.unavailable.' + type)
+}
+
+// Partial results still belong on the page. Mark missing categories on their
+// tabs, reserving the full explanation for an affected tab or an empty result.
+const catalogNotice = computed(() => {
+  const missing = incompleteTypes.value
+  if (missing.includes('unknown')) return sourceWarning('unknown')
+  if (activeTab.value !== 'all') {
+    return missing.includes(activeTab.value) ? sourceWarning(activeTab.value) : ''
+  }
+  if (searchResults.value.length || listResults.value.length || people.value.length) return ''
+  return missing.map(sourceWarning).join(' ')
 })
 
 function selectTab(tab) {

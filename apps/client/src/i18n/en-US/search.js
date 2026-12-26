@@ -2,8 +2,14 @@ export default {
   // Search Results Page
   searchResultsPage: {
     loadingCatalog: 'Looking for more results…',
-    incompleteCatalog: 'Some sources did not respond.',
-    incompleteMusic: 'MusicBrainz could not return all results.',
+    unavailable: {
+      books: 'Open Library is unavailable. Some books may be missing.',
+      games: 'IGDB is unavailable. Some games may be missing.',
+      movies: 'TMDB could not return all movie results.',
+      shows: 'TMDB could not return all series results.',
+      music: 'MusicBrainz could not return all music results.',
+      unknown: 'The search was interrupted. Results may be incomplete.',
+    },
     retrySearch: 'Search again',
     people: 'People',
     // Header
@@ -74,6 +80,7 @@ export default {
     filterFavorite: 'Favorite',
     filterPlayed: 'Played',
     sortBy: 'Sort',
+    availReady: 'Local or downloadable',
     availLocal: 'Local file',
     availReleases: 'Releases found',
     availNone: 'Nothing found',

@@ -1,30 +1,43 @@
 import { api } from 'src/shared/api/client'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
+import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { displayPreferences } from 'src/shared/api/displayPreferences'
 
 const homeLayout = '/api/page-layouts/slug/home/rendered'
 
 export async function getHomeLayout() {
-  const { data } = await api.get(homeLayout)
+  const { data } = await api.get(homeLayout, { params: { include_empty: true } })
   return data
 }
 
-const { path, read: readHomePreferences, save: saveHomePreferences } = displayPreferences('home')
-export { readHomePreferences, saveHomePreferences }
+const { path, read: readHomePreferences, save } = displayPreferences('home')
+export { readHomePreferences }
+
+export async function saveHomePreferences(custom) {
+  const result = await save(custom)
+  // Reordering rows changes which items the server assigns to every row.
+  await invalidateApiCache(homeLayout)
+  return result
+}
 
 // Layouts contain catalog rows. Live sessions and playback progress are read
 // separately and must not wait for, or inherit, the catalog's lifetime.
 const layoutOptions = { ttlMs: 30_000, staleTtlMs: 30 * 60_000 }
 
 // The editor needs disabled and empty sections. Keep that variant in its own cache entry.
-function requestLayout(admin, mediaType, options) {
-  return cachedApiGet(
-    mediaType
-      ? '/api/page-layouts/media-type/' + mediaType.toLowerCase() + '/rendered'
-      : homeLayout,
-    admin ? { params: { include_empty: true } } : {},
-    { ...options, conditional: true },
-  )
+function requestLayout(admin, mediaType, options, continuing = []) {
+  const url = mediaType
+    ? '/api/page-layouts/media-type/' + mediaType.toLowerCase() + '/rendered'
+    : homeLayout
+  const params = admin ? { include_empty: true } : {}
+  if (continuing.length) {
+    return api.get(url, { params: { ...params, continuing }, paramsSerializer: { indexes: null } })
+  }
+  return cachedApiGet(url, admin ? { params } : {}, {
+    ...options,
+    conditional: true,
+    cacheVersion: 'selection-v2',
+  })
 }
 
 // Begin the same account-scoped request while the route modules are loading.
@@ -41,6 +54,7 @@ export async function loadPageSections(
   applyPreferences,
   mediaType = null,
   refresh = false,
+  continuing = [],
 ) {
   async function load(request, apply) {
     let refreshed = false
@@ -56,13 +70,13 @@ export async function loadPageSections(
     if (!refreshed) apply(response.data)
   }
 
-  if (!mediaType) {
+  if (!mediaType && !continuing.length) {
     void load(
       (options) => cachedApiGet(path, {}, options),
       (data) => applyPreferences(data?.custom || {}),
     ).catch(() => {})
   }
-  await load((options) => requestLayout(admin, mediaType, options), applyLayout)
+  await load((options) => requestLayout(admin, mediaType, options, continuing), applyLayout)
 }
 
 // Only rearrange the authorized layout. New rows appear after explicitly sorted ones.

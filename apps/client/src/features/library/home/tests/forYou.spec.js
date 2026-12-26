@@ -141,9 +141,9 @@ it('asks for only the active library and ignores late responses after switching 
   await flushPromises()
   expect(cachedApiGet.mock.calls.map(([url, { params }]) => [url, params])).toEqual([
     ['/api/lists', { owner: 'me', update_source: 'rec:for_you:books', per_page: 1 }],
-    ['/api/lists/books/items', { library_type: 'BOOKS', per_page: 4 }],
+    ['/api/lists/books/items', { available_only: true, library_type: 'BOOKS', per_page: 4 }],
     ['/api/lists', { owner: 'me', update_source: 'rec:for_you:music', per_page: 1 }],
-    ['/api/lists/music/items', { library_type: 'MUSIC', per_page: 4 }],
+    ['/api/lists/music/items', { available_only: true, library_type: 'MUSIC', per_page: 4 }],
   ])
   expect(
     view

@@ -2,6 +2,8 @@ import { api } from 'src/shared/api/client'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { collectPages } from 'src/shared/api/collectPages'
 
+export const RELEASE_RADAR = 'music:release-radar'
+
 export async function listPage(params, cache) {
   const url = '/api/lists'
   const { data } = cache

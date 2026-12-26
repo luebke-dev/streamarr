@@ -71,6 +71,39 @@ it.each([
   view.unmount()
 })
 
+it('shows the game year and omits the platform even on hover or without a date', async () => {
+  const game = {
+    ...movie,
+    guid: 'game',
+    media_type: 'GAMES',
+    title: 'Game',
+    platforms: [{ name: 'PC' }],
+  }
+  const view = mount(FavoritesSection, {
+    props: {
+      section: {
+        rendered_items: [
+          { ...game, release_date: '2021-01-01' },
+          { ...game, guid: 'year', year: 1996 },
+          { ...game, guid: 'undated' },
+        ],
+      },
+    },
+    global: posterOptions,
+  })
+  await flushPromises()
+  expect(view.findAll('.poster-caption .ellipsis').map((line) => line.text())).toEqual([
+    '2021',
+    '1996',
+    '',
+  ])
+  const poster = view.get('.poster-card')
+  await poster.trigger('mouseenter')
+  expect(poster.find('.poster-overlay').exists()).toBe(false)
+  expect(view.text()).not.toContain('PC')
+  view.unmount()
+})
+
 it('keeps the scroll width and reveals offscreen cards before the focus reaches them', async () => {
   const entries = Array.from({ length: 60 }, (_, i) => ({ ...movie, guid: 'movie-' + i }))
   const view = mount(ListSection, {

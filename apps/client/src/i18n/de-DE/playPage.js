@@ -102,7 +102,12 @@ export default {
     failedToStartGame: 'Spielstreaming-Sitzung konnte nicht gestartet werden',
     gameProfileBusy:
       'Dieses Spielprofil ist schon in Benutzung. Setze die laufende Sitzung unter „Weitermachen“ fort oder beende sie zuerst.',
-    choosePlatform: 'Version zum Spielen wählen',
+    choosePlatform: 'Plattform auswählen',
+    chooseGameVersion: 'Version auswählen',
+    gameSetupRequired: 'Zum Spielen muss der passende Launcher oder Emulator eingerichtet sein.',
+    gameDownloadOnly:
+      'Der Download startet das Spiel nicht. Richte anschließend den passenden Launcher oder Emulator ein.',
+    gameDownloadFailed: 'Für diese Plattform konnte kein Download gestartet werden.',
     play: 'Spielen',
     downloadAndPlay: 'Herunterladen & spielen',
     gameDownloading: 'Das Spiel wird heruntergeladen — das kann einen Moment dauern.',

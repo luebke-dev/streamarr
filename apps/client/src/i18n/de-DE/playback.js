@@ -114,6 +114,10 @@ export default {
     refreshOffline: 'Fehlende Titel auf diesem Gerät speichern',
     noLocalTracks: 'Auf dem Server sind noch keine Audiodateien verfügbar.',
     mix: {
+      radarHint: 'Jeden Freitag neue Songs für dich',
+      radarDescription:
+        'Neuerscheinungen deiner favorisierten und häufig gehörten Künstler. Jeden Freitag aktualisiert.',
+      radarEmpty: 'Diese Woche gibt es noch keine neuen Songs für dich.',
       heading: 'Deine Mixe',
       daily: 'Tagesmix',
       dailyHint: 'Ein neuer Mix für jeden Tag, zusammengestellt aus deiner Bibliothek.',

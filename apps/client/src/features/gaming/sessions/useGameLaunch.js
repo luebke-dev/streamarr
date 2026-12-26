@@ -84,7 +84,10 @@ export function useGameLaunch({
     if (attachment()) return []
     selectedResolution.value = readPreferences(qualityScope(uuid.value)).resolution
     try {
-      gamePlatforms.value = await getGamePlatforms(uuid.value)
+      const platforms = await getGamePlatforms(uuid.value)
+      const options = platforms.filter((p) => p.downloaded || p.release_available)
+      const preferred = options.find((p) => p.downloaded && p.roms?.some((r) => r.selected))
+      gamePlatforms.value = preferred ? [preferred] : options
     } catch (error) {
       logger.warn('Failed to load game platforms', error)
       gamePlatforms.value = []

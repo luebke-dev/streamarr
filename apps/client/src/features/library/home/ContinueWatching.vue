@@ -126,6 +126,7 @@
 </template>
 
 <script>
+import { reportContinueCards } from './useContinueSelection'
 import LiveMediaPreview from 'src/features/library/home/LiveMediaPreview.vue'
 import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
@@ -265,6 +266,7 @@ export default defineComponent({
       const combined = [...active, ...rest]
       return supportsGames.value ? mergeLiveGames(combined, sessions.value) : combined
     })
+    reportContinueCards(continueWatchingItems)
     const scenes = computed(() => {
       const previews = new Map()
       for (const item of continueWatchingItems.value) {
@@ -363,7 +365,7 @@ export default defineComponent({
 
       loading.value = true
       try {
-        const params = {}
+        const params = { available_only: true }
         if (props.contentType) {
           params.content_type = props.contentType
         }

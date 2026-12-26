@@ -36,7 +36,6 @@
               @tv-play="play(item)"
               :image-url="getPosterUrl(item)"
               :rating="item.rating"
-              :platforms="item.platforms"
               :content-rating="item.content_rating"
               :min-age="item.min_age"
               style="margin-bottom: 0"

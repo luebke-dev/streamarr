@@ -1,7 +1,7 @@
 <template>
   <div>
     <HeroCarousel
-      v-if="!isMusic || loading || items.length"
+      v-if="loading || items.length"
       :items="items"
       :loading="loading"
       :item-type="itemType"
@@ -76,7 +76,13 @@ const itemType = computed(() => {
 const isMusic = computed(() => itemType.value === 'music')
 const heroLabel = computed(() => {
   if (isMusic.value) return t('audioPlayer.featured')
-  return itemType.value === 'game' ? t('games') : t('common.trendingNow')
+  if (
+    itemType.value === 'game' &&
+    props.section.config?.source_type &&
+    props.section.config.source_type !== 'trending'
+  )
+    return t('games')
+  return t('common.trendingNow')
 })
 
 const emptyIcon = computed(() => {
@@ -90,7 +96,10 @@ const emptyIcon = computed(() => {
 function getPlayButtonLabel(item) {
   if (!item) return t('common.play')
   const type = getItemType(item)
-  if (type === 'game') return t('common.playGame')
+  if (type === 'game') {
+    // Don't offer a blind launch for catalog or download-only games.
+    return item.availability_status === 'available' ? t('common.playGame') : null
+  }
   if (type === 'book') return t('common.read')
   if (libraryForType(type) === 'MUSIC') return t('common.listen')
   if (type === 'show') {
@@ -175,24 +184,22 @@ async function loadFromTrending(mediaType) {
   if (mediaType && !trendingTypes[sources[0]]) return []
 
   const lists = await findSectionLists({ per_page: 100 })
-  const results = []
+  const groups = []
   for (const source of sources) {
     const list = lists.find((l) => l.update_source === source)
     if (!list) continue
     try {
       const entries = await sectionListItems(list.guid, mediaType, 10)
-      for (const item of entries)
-        results.push({ ...item, type: item.type || trendingTypes[source] })
+      groups.push(entries.map((item) => ({ ...item, type: item.type || trendingTypes[source] })))
     } catch (error) {
       logger.error(`Error loading trending ${source}:`, error)
     }
   }
 
-  const slides = results
-    .filter(posterPath)
-    .sort(() => Math.random() - 0.5)
-    .slice(0, 20)
-  return isMusic.value ? carouselItems(slides) : slides
+  const slides = Array.from({ length: 10 }, (_, rank) =>
+    groups.map((group) => group[rank]).filter(Boolean),
+  ).flat()
+  return carouselItems(slides).slice(0, 20)
 }
 
 const { items, loading } = useSectionData({

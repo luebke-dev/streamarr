@@ -15,7 +15,7 @@ vi.mock('src/features/library/recommendations', () => ({
 }))
 
 const guid = '81790e92-18b5-48ef-b809-7713ae673277'
-const neutral = { is_favorite: false, is_liked: false, is_recommendation_hidden: false }
+const neutral = { is_favorite: false, is_recommendation_hidden: false }
 function render(media, reload = vi.fn()) {
   return mount(PosterCard, {
     props: { title: 'Show', type: 'show', media },
@@ -80,15 +80,16 @@ it('reopens during the closing animation without fetching the same preview twice
   expect(api.get).toHaveBeenCalledOnce()
   wrapper.unmount()
 })
-it('keeps a newer like from a second device when undoing an old exclusion', async () => {
+it('undoes an exclusion without adding a positive rating', async () => {
   api.get.mockResolvedValue({ data: { ...neutral, is_recommendation_hidden: true } })
-  setRecommendationPreference.mockResolvedValueOnce({ hidden: false, is_liked: true })
+  setRecommendationPreference.mockResolvedValueOnce({ hidden: false })
   const wrapper = render({ media_type: 'MOVIES', guid })
   await wrapper.trigger('contextmenu')
   await flushPromises()
   await wrapper.get('[aria-label="mediaDetail.undoRecommendation"]').trigger('click')
   await flushPromises()
-  expect(wrapper.get('[aria-label="common.unlike"]').attributes('aria-pressed')).toBe('true')
+  expect(setRecommendationPreference).toHaveBeenLastCalledWith(guid, false)
+  expect(wrapper.get('.recommendation-opt-out').attributes('aria-pressed')).toBe('false')
   wrapper.unmount()
 })
 it('keeps external results and non-catalog images free of title actions', async () => {
@@ -131,30 +132,20 @@ it.each([
   ['AUTHORS', 'books'],
   ['BOOKS', 'books'],
   ['AUDIOBOOK_CHAPTERS', 'books'],
-])('supports both votes and the right favorites library on %s', async (kind, library) => {
-  api.get.mockResolvedValue({ data: { ...neutral, is_recommendation_hidden: true } })
-  api.post.mockResolvedValueOnce({ data: { ...neutral, is_liked: true } })
-  api.delete.mockResolvedValue({ data: { ...neutral } })
+])('supports only opt-out and the right favorites library on %s', async (kind, library) => {
+  api.get.mockResolvedValue({ data: neutral })
   const wrapper = render({ media_type: kind, guid, parent_guid: 'other' })
   await wrapper.trigger('contextmenu')
-  await vi.waitFor(() => expect(wrapper.findAll('.media-feedback button')).toHaveLength(2))
-  const votes = () =>
-    wrapper.findAll('.media-feedback button').map((btn) => btn.attributes('aria-pressed'))
-  expect(votes()).toEqual(['false', 'true'])
-  await wrapper.get('[aria-label="common.like"]').trigger('click')
-  await flushPromises()
-  expect(api.post).toHaveBeenLastCalledWith('/api/media/' + guid + '/like')
-  expect(votes()).toEqual(['true', 'false'])
-  await wrapper.get('[aria-label="common.unlike"]').trigger('click')
-  await flushPromises()
-  expect(api.delete).toHaveBeenLastCalledWith('/api/media/' + guid + '/like')
-  expect(votes()).toEqual(['false', 'false'])
+  await vi.waitFor(() => expect(wrapper.findAll('.recommendation-opt-out')).toHaveLength(1))
+  expect(wrapper.find('[class*="mdi-thumb-up"]').exists()).toBe(false)
+  const pressed = () => wrapper.get('.recommendation-opt-out').attributes('aria-pressed')
+  expect(pressed()).toBe('false')
   await wrapper.get('[aria-label="mediaDetail.hideRecommendation"]').trigger('click')
   await flushPromises()
-  expect(votes()).toEqual(['false', 'true'])
+  expect(pressed()).toBe('true')
   await wrapper.get('[aria-label="mediaDetail.undoRecommendation"]').trigger('click')
   await flushPromises()
-  expect(votes()).toEqual(['false', 'false'])
+  expect(pressed()).toBe('false')
   api.post.mockResolvedValueOnce({ data: { is_favorited: true } })
   await wrapper.get('[aria-pressed="false"].q-btn').trigger('click')
   await flushPromises()

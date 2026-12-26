@@ -223,6 +223,11 @@ export function formatYear(dateString) {
   return new Date(dateString).getFullYear().toString()
 }
 
+// Keep the calendar year of the release, even when a timezone shift would change it.
+export function mediaReleaseYear(item) {
+  return String(item?.release_date || item?.first_air_date || item?.year || '').slice(0, 4)
+}
+
 /**
  * Format relative time (e.g., "2 hours ago", "3 days ago").
  */

@@ -3,7 +3,7 @@
     <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
     <MediaLoadingState v-else-if="loadingLayout" />
-    <template v-else-if="catalogEmpty && !editor.editMode.value">
+    <template v-else-if="emptyReason && !editor.editMode.value">
       <SectionRenderer
         v-if="launcherSection"
         eager
@@ -11,7 +11,11 @@
         :media-type="mediaType"
         @play-item="playItem"
       />
-      <LibraryEmptyState :media-type="mediaType" />
+      <MusicMixCards
+        v-if="mediaType === MediaTypes.MUSIC && emptyReason === 'metadata'"
+        radar-only
+      />
+      <LibraryEmptyState :media-type="mediaType" :only-metadata="emptyReason === 'metadata'" />
     </template>
 
     <!-- Render sections from layout config -->
@@ -148,6 +152,7 @@
 </template>
 
 <script setup>
+import { useContinueSelection } from './home/useContinueSelection'
 import MediaLoadingState from 'src/shared/components/MediaLoadingState.vue'
 import {
   ref,
@@ -191,7 +196,7 @@ provide('reloadPosterRows', () => {
 
 // Layout state
 const loadingLayout = ref(false)
-const catalogEmpty = ref(false)
+const emptyReason = ref(null)
 const layoutSections = shallowRef([])
 const homePrefs = ref({})
 const { layoutExists } = editor
@@ -211,7 +216,7 @@ const mediaType = computed(() => {
 const isGames = computed(() => mediaType.value === MediaTypes.GAMES)
 
 // Sections to display: edit mode shows all (from editor), normal mode shows enabled only
-const displaySections = computed(() => {
+const orderedSections = computed(() => {
   if (editor.editMode.value) return editor.allSections.value
   if (isHomePage.value) {
     const visible = arrangeHome(layoutSections.value, homePrefs.value)
@@ -220,6 +225,9 @@ const displaySections = computed(() => {
   if (mediaType.value === MediaTypes.MUSIC)
     return layoutSections.value.filter((row) => row.section_type !== 'trailers')
   return layoutSections.value
+})
+const displaySections = useContinueSelection(orderedSections, (ids) => {
+  if (!editor.editMode.value && !route.meta.localOnly) void loadLayout(true, ids)
 })
 const launcherSection = computed(() =>
   isGames.value ? displaySections.value.find((row) => row.section_type === 'game_launchers') : null,
@@ -240,7 +248,7 @@ let igdbRefreshTimer = null
 
 let layoutGeneration = 0
 
-async function loadLayout(refresh = false) {
+async function loadLayout(refresh = false, continuing = []) {
   const generation = ++layoutGeneration
   const current = () => generation === layoutGeneration && !editor.editMode.value
   loadingLayout.value = !layoutSections.value.length
@@ -248,7 +256,7 @@ async function loadLayout(refresh = false) {
   function applyLayout(layout) {
     if (!current()) return
     layoutExists.value = true
-    catalogEmpty.value = layout.catalog_empty === true
+    emptyReason.value = layout.only_metadata ? 'metadata' : layout.catalog_empty ? 'empty' : null
     const expectedSlug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
     isFallbackLayout.value = !!mediaType.value && layout.slug !== expectedSlug
     const allSections = [...(layout.sections || [])].sort((a, b) => a.order_index - b.order_index)
@@ -282,10 +290,11 @@ async function loadLayout(refresh = false) {
       },
       mediaType.value,
       refresh,
+      continuing,
     )
   } catch (error) {
-    if (!current()) return
-    catalogEmpty.value = false
+    if (!current() || continuing.length) return
+    emptyReason.value = null
     if (error.response?.status === 404) {
       layoutExists.value = false
       layoutSections.value = []
@@ -388,6 +397,10 @@ function enterEditAndAddSection() {
 watch(
   () => editor.editMode.value,
   async (active) => {
+    if (!active && layoutExists.value && !route.meta.localOnly) {
+      await loadLayout(true)
+      return
+    }
     if (active) {
       layoutGeneration++
       invalidateApiCache('/api/page-layouts/')
@@ -408,12 +421,6 @@ watch(
     }
   },
 )
-
-// The editor replaces section definitions on save, reorder and reload.
-// Never traverse the rendered media catalog when observing those changes.
-watch(editor.allSections, (sections) => {
-  layoutSections.value = sections.filter((s) => s.is_enabled)
-})
 
 // IGDB Search
 async function searchIgdb() {
@@ -455,7 +462,7 @@ watch(
     }
     layoutGeneration++
     layoutExists.value = false
-    catalogEmpty.value = false
+    emptyReason.value = null
     editor.editMode.value = false
     editor.showConfigDialog.value = false
     isFallbackLayout.value = false

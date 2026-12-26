@@ -12,6 +12,7 @@
 
 export function buildAvailabilityOptions(t) {
   return [
+    { label: t('searchResultsPage.availReady'), value: 'ready' },
     { label: t('searchResultsPage.availLocal'), value: 'local' },
     { label: t('searchResultsPage.availReleases'), value: 'releases' },
     { label: t('searchResultsPage.availNone'), value: 'none' },

@@ -103,13 +103,19 @@ export function useSectionData({
  * @param {number} [opts.page=1]
  */
 export function buildSearchPayload(filters, { mediaType = null, perPage = 10, page = 1 } = {}) {
-  return buildSearchPayloadCore(filters, {
-    mediaType,
-    perPage,
-    page,
-    deriveSearchType: true,
-    extendedFilters: false,
-  })
+  const availability = ['local', 'releases'].includes(filters?.availability)
+    ? filters.availability
+    : 'ready'
+  return buildSearchPayloadCore(
+    { ...filters, availability },
+    {
+      mediaType,
+      perPage,
+      page,
+      deriveSearchType: true,
+      extendedFilters: false,
+    },
+  )
 }
 
 // Reuse the section request and only expose filters understood by the search page.
@@ -125,7 +131,7 @@ export function buildSearchQueryParams(filters) {
   // An unfiltered section still needs a browse order. Relevance alone requires a query.
   if (
     !params.has('q') &&
-    !FILTER_ONLY_KEYS.some((key) => params.has(key)) &&
+    !FILTER_ONLY_KEYS.some((key) => key !== 'availability' && params.has(key)) &&
     (!params.has('sort_by') || params.get('sort_by') === '_score')
   ) {
     params.set('sort_by', 'created_at')

@@ -136,8 +136,6 @@ export default {
     remove: 'Entfernen',
     actionFailed: 'Aktion fehlgeschlagen',
     // Generic labels
-    like: 'Gefällt mir',
-    unlike: 'Gefällt mir entfernen',
     markPlayed: 'Als abgespielt markieren',
     markUnplayed: 'Als nicht abgespielt markieren',
     status: 'Status',

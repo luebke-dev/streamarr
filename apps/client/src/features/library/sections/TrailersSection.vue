@@ -10,8 +10,6 @@
       sort_by: 'created_at',
       sort_order: 'desc',
     }"
-    :empty-text="t('trailersPage.empty')"
-    empty-icon="mdi-movie-open-outline"
   >
     <template #item="{ item: entry }">
       <PosterCard
@@ -72,7 +70,7 @@ const { items, loading } = useSectionData({
   mediaType: () => props.mediaType,
   mapRendered: (rendered) => rendered.map(normalizeTrailerEntry),
   loader: async () => {
-    const params = { limit: maxItems.value }
+    const params = { available_only: true, limit: maxItems.value }
     if (effectiveMediaType.value) params.media_type = effectiveMediaType.value
     if (searchTerm.value) params.search_term = searchTerm.value
 

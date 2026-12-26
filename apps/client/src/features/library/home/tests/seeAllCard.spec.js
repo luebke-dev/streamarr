@@ -120,7 +120,13 @@ it.each([
     expect(card.attributes('aria-keyshortcuts')).toBeUndefined()
     await card.trigger('keydown', { key: 'Enter' })
     expect(view.emitted('play-item')).toBeUndefined()
-    expect(searchRequest()).toEqual({ search_type: 'all', per_page: 50, page: 1, ...expected })
+    expect(searchRequest()).toEqual({
+      search_type: 'all',
+      per_page: 50,
+      page: 1,
+      availability: 'ready',
+      ...expected,
+    })
     expect(searchMedia).not.toHaveBeenCalled()
     view.unmount()
   },
@@ -193,7 +199,13 @@ it.each([
   const view = mount(component, { props: { section, mediaType }, global })
   await flushPromises()
   await view.get('.see-all-card').trigger('click')
-  expect(searchRequest()).toEqual({ search_type: 'all', per_page: 50, page: 1, ...expected })
+  expect(searchRequest()).toEqual({
+    search_type: 'all',
+    per_page: 50,
+    page: 1,
+    availability: 'ready',
+    ...expected,
+  })
   view.unmount()
 })
 
@@ -216,7 +228,13 @@ it('keeps only substantial automatic genre rows on Home and does not count the a
   expect(view.findAll('.section-title').map((el) => el.text())).toEqual(['Drama'])
   expect(view.findAll('.media-item')).toHaveLength(6)
   await view.get('.see-all-card').trigger('click')
-  expect(searchRequest()).toEqual({ genre_id: 5, search_type: 'all', per_page: 50, page: 1 })
+  expect(searchRequest()).toEqual({
+    genre_id: 5,
+    search_type: 'all',
+    per_page: 50,
+    page: 1,
+    availability: 'ready',
+  })
   view.unmount()
 })
 
@@ -237,7 +255,10 @@ it('skips requests for tiny genres and checks the size again after applying filt
   })
   await flushPromises()
   expect(getGenres).not.toHaveBeenCalled()
-  expect(getGenresWithItems).toHaveBeenLastCalledWith({ max_items_per_genre: 5 })
+  expect(getGenresWithItems).toHaveBeenLastCalledWith({
+    available_only: true,
+    max_items_per_genre: 5,
+  })
   expect(searchMedia.mock.calls.map(([payload]) => payload.genre_id)).toEqual([2, 3])
   expect(view.findAll('.section-title').map((el) => el.text())).toEqual(['Enough matches'])
   expect(view.findAll('.artwork-fallback')).toHaveLength(5)
@@ -291,4 +312,38 @@ it('only exposes the link once its row is ready and the last poster is rendered'
   await restored.setProps({ items: [movie], seeAllFilters: null })
   expect(restored.find('.see-all-card').exists()).toBe(false)
   restored.unmount()
+})
+
+it('uses exactly the allocated posters and never fetches a second set of genres', async () => {
+  getGenresWithItems.mockClear()
+  getGenres.mockClear()
+  searchMedia.mockClear()
+  const genre = { id: 8, name: 'Drama', items: [movie] }
+  const section = { guid: 'genres', rendered_genres: [genre] }
+  const view = mount(AllGenresSection, {
+    props: { section, mediaType: 'MOVIES' },
+    global,
+  })
+  await flushPromises()
+  expect(view.get('.section-title').text()).toBe('Drama')
+  expect(view.findAll('.media-item')).toHaveLength(2)
+  await view.get('.see-all-card').trigger('click')
+  expect(searchRequest()).toMatchObject({
+    genre_id: 8,
+    media_type: 'MOVIES',
+    availability: 'ready',
+  })
+  await view.setProps({ section: { ...section, rendered_genres: [] } })
+  expect(view.find('.media-item').exists()).toBe(false)
+  view.unmount()
+  const empty = mount(AllGenresSection, {
+    props: { section: { ...section, rendered_genres: [] } },
+    global,
+  })
+  await flushPromises()
+  expect(empty.find('.media-item').exists()).toBe(false)
+  expect(getGenresWithItems).not.toHaveBeenCalled()
+  expect(getGenres).not.toHaveBeenCalled()
+  expect(searchMedia).not.toHaveBeenCalled()
+  empty.unmount()
 })

@@ -54,8 +54,12 @@ const hasFilters = computed(() => {
 // Keep smaller explicit row limits and individual library pages useful.
 const minItems = computed(() => (props.mediaType ? 1 : Math.min(5, maxItemsPerGenre.value)))
 const hasEnoughItems = (genre) => genre.items?.length >= minItems.value
-const visibleGenres = computed(() =>
-  genres.value.filter((genre) => genre.items === null || hasEnoughItems(genre)),
+// Even an empty array is authoritative. Only unsaved editor previews lack
+// a server selection and need to look up their own genre candidates.
+const visibleGenres = computed(
+  () =>
+    props.section.rendered_genres ??
+    genres.value.filter((genre) => genre.items === null || hasEnoughItems(genre)),
 )
 
 function genreFilters(genreId) {
@@ -78,6 +82,7 @@ async function loadGenreItems(genre) {
 }
 
 onMounted(async () => {
+  if (props.section.rendered_genres != null) return
   loadingGenres.value = true
   try {
     const params = props.mediaType ? { media_type: props.mediaType } : {}
@@ -85,6 +90,7 @@ onMounted(async () => {
       // The normal case needs a single request for all rows.
       const response = await getGenresWithItems({
         ...params,
+        available_only: true,
         max_items_per_genre: maxItemsPerGenre.value,
       })
       genres.value = Array.isArray(response) ? response : []
@@ -95,7 +101,9 @@ onMounted(async () => {
     // entirely when even the unfiltered catalog cannot fill the row.
     const candidates = props.mediaType
       ? await getGenres(params)
-      : (await getGenresWithItems({ max_items_per_genre: minItems.value })).filter(hasEnoughItems)
+      : (
+          await getGenresWithItems({ available_only: true, max_items_per_genre: minItems.value })
+        ).filter(hasEnoughItems)
     genres.value = candidates.map(({ id, name }) => shallowReactive({ id, name, items: null }))
   } catch (error) {
     logger.error('Error loading genres:', error)

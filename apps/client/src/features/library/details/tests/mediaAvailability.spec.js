@@ -129,3 +129,27 @@ it('watches the next episode once and ignores a late result on a different title
   await pending
   expect(detail.availability.value.is_watched).toBe(false)
 })
+
+it('verifies the chosen platform before relaunching after a game import', async () => {
+  const onAvailable = vi.fn()
+  const polling = setup(() =>
+    useDownloadPolling({
+      uuid: ref('id'),
+      status: ref('downloading'),
+      loading: ref(false),
+      onAvailable,
+      gamePlatform: () => 'n64',
+    }),
+  )
+  getMediaAvailability
+    .mockResolvedValueOnce({ status: 'downloading', download_progress: 52 })
+    .mockResolvedValueOnce({ status: 'available' })
+  polling.start()
+  const [, id, notify] = socket.subscribe.mock.calls[0]
+  await notify('media_available', { media_item_id: id })
+  expect(getMediaAvailability).toHaveBeenCalledWith('id', 'n64')
+  expect(onAvailable).not.toHaveBeenCalled()
+  expect(polling.downloadProgress.value).toBe(52)
+  await notify('media_available', { media_item_id: id })
+  expect(onAvailable).toHaveBeenCalledTimes(1)
+})

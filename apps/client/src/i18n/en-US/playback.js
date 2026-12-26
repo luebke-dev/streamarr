@@ -114,6 +114,10 @@ export default {
     refreshOffline: 'Save missing tracks to this device',
     noLocalTracks: 'No audio files are available on the server yet.',
     mix: {
+      radarHint: 'New songs for you every Friday',
+      radarDescription:
+        'New songs from your favorite and most-played artists. Updated every Friday.',
+      radarEmpty: 'No new songs for you this week.',
       heading: 'Your mixes',
       daily: 'Daily mix',
       dailyHint: 'A new selection from your library each day.',

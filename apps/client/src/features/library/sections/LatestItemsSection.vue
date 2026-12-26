@@ -53,7 +53,7 @@ const { items, loading } = useSectionData({
   section: () => props.section,
   mediaType: () => props.mediaType,
   loader: async () => {
-    const params = { limit: maxItems.value }
+    const params = { available_only: true, limit: maxItems.value }
     if (effectiveMediaType.value) params.media_type = effectiveMediaType.value
     const response = await cachedApiGet(
       '/api/suggestions/latest',

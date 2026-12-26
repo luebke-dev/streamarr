@@ -9,7 +9,10 @@ import { useMediaTypeFlags } from './useMediaTypeFlags'
 
 const parentFields = { load_files: false, load_releases: false, load_external_ids: false }
 
-export function useDetailData(guid, { isSuperuser, onWatchError, onDiscographyRefresh }) {
+export function useDetailData(
+  guid,
+  { isSuperuser, onWatchError, onDiscographyRefresh, selectDefault },
+) {
   const loading = ref(false)
   const preview = ref(null)
   const errorKey = ref(null)
@@ -94,6 +97,14 @@ export function useDetailData(guid, { isSuperuser, onWatchError, onDiscographyRe
       })
       if (!request.current()) return
       if (data?.guid !== id) throw new Error('Unexpected detail response')
+      if (data.media_type === MediaTypes.GAMES && data.game_editions?.length > 1) {
+        const preferred = data.game_editions[0]
+        const current = data.game_editions.find((v) => v.guid === id)
+        if (preferred.installed && current && !current.installed) {
+          const redirected = selectDefault?.(preferred.guid)
+          if (redirected) return await redirected
+        }
+      }
       mediaItem.value = data
       files.value = data.files || []
       releases.value = data.releases || []

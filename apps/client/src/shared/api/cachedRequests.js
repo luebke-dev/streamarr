@@ -43,6 +43,7 @@ function cachedApiRequest(method, url, body, config, options) {
   const catalog = catalogScope(user)
   const key = [
     method,
+    ...(options.cacheVersion ? [options.cacheVersion] : []),
     getConfiguredServerUrl() || 'same-origin',
     JSON.stringify([user.guid, user.ui_language]),
     url,

@@ -31,7 +31,7 @@
           @click="favorite"
         />
         <slot />
-        <MediaFeedbackButtons
+        <RecommendationOptOut
           v-if="userData"
           :guid="guid"
           :user-data="userData"
@@ -48,7 +48,7 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useMediaUserData } from '../useMediaUserData'
 import ArtworkImage from './ArtworkImage.vue'
-import MediaFeedbackButtons from 'src/features/library/details/MediaFeedbackButtons.vue'
+import RecommendationOptOut from 'src/features/library/details/RecommendationOptOut.vue'
 
 const open = defineModel({ type: Boolean, required: true })
 const props = defineProps({

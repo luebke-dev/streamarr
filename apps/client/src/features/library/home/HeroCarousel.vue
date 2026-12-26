@@ -62,6 +62,7 @@
               </div>
               <div class="carousel-actions">
                 <q-btn
+                  v-if="heroSlide.primaryLabel"
                   color="white"
                   text-color="black"
                   unelevated
@@ -265,92 +266,21 @@ export default {
       autoplay.value = true
     }
 
-    // Get item title based on type
     function getItemTitle(item) {
-      switch (props.itemType) {
-        case 'movie':
-          return item.title
-        case 'show':
-          return item.name || item.title
-        case 'game':
-          return item.name || item.title
-        case 'mixed':
-          // For mixed content, use the item's type property to determine the correct field
-          if (item.type === 'movie') {
-            return item.title
-          } else if (item.type === 'show') {
-            return item.name || item.title
-          } else if (item.type === 'game') {
-            return item.name || item.title
-          }
-          return item.title || item.name
-        default:
-          return item.title || item.name
-      }
+      return item.title || item.name
     }
 
-    // Get item description based on type
     function getItemDescription(item) {
-      // Try multiple possible description fields
-      const description = item.description || item.overview || item.summary || item.synopsis || ''
-
-      switch (props.itemType) {
-        case 'movie':
-          return description || item.overview
-        case 'show':
-          return description || item.overview
-        case 'game':
-          return description || item.summary
-        case 'mixed':
-          if (item.type === 'game') {
-            return description || item.summary
-          }
-          return description || item.overview
-        default:
-          return description
-      }
+      return item.description || item.overview || item.summary || item.synopsis || ''
     }
 
-    // Get item release date based on type
     function getItemReleaseDate(item) {
-      switch (props.itemType) {
-        case 'movie':
-          return item.release_date
-        case 'show':
-          return item.first_air_date
-        case 'game':
-          return item.first_release_date
-        case 'mixed':
-          if (item.type === 'movie') {
-            return item.release_date
-          } else if (item.type === 'show') {
-            return item.first_air_date
-          } else if (item.type === 'game') {
-            return item.first_release_date
-          }
-          return item.release_date || item.first_air_date || item.first_release_date
-        default:
-          return item.release_date || item.first_air_date || item.first_release_date
-      }
+      return item.release_date || item.first_air_date || item.first_release_date
     }
 
-    // Get item rating based on type
     function getItemRating(item) {
-      switch (props.itemType) {
-        case 'movie':
-          return item.vote_average
-        case 'show':
-          return item.vote_average
-        case 'game':
-          return item.rating
-        case 'mixed':
-          if (item.type === 'game') {
-            return item.rating
-          }
-          return item.vote_average
-        default:
-          return item.vote_average || item.rating
-      }
+      const rating = Number(item.vote_average ?? item.rating)
+      return Number.isFinite(rating) ? rating : null
     }
 
     // Format release date to year only

@@ -26,7 +26,14 @@ import { readDownloadPhase, readDownloadProgress } from 'src/features/downloads/
  *   - onAvailable (() => Promise)   – called when the file becomes available
  *                                     (typically: startPlayback)
  */
-export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
+export function useDownloadPolling({
+  uuid,
+  status,
+  loading,
+  onAvailable,
+  gamePlatform,
+  onUnavailable,
+}) {
   const wsStore = useWebSocket()
   const downloadProgress = ref(0)
   const downloadPhase = ref('')
@@ -54,6 +61,7 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
     stop()
     if (!uuid.value) return
     const guid = String(uuid.value)
+    const platform = gamePlatform?.()
     const current = () => active === session && String(uuid.value) === guid
     let pending = false
 
@@ -71,7 +79,8 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
 
     function handleEvent(event, data) {
       if (event === 'media_available' && String(data?.media_item_id) === guid) {
-        return resumePlayback()
+        // An import of another version of this game is not our target.
+        return platform ? poll() : resumePlayback()
       }
     }
 
@@ -79,9 +88,19 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
       if (pending || !current()) return
       pending = true
       try {
-        const availability = await getMediaAvailability(guid)
+        const availability = platform
+          ? await getMediaAvailability(guid, platform)
+          : await getMediaAvailability(guid)
         if (!current()) return
         if (availability.status === 'available') return resumePlayback()
+        if (
+          platform &&
+          onUnavailable &&
+          !['downloading', 'searching'].includes(availability.status)
+        ) {
+          stop()
+          return onUnavailable(availability)
+        }
         setDownloadState(availability)
       } catch (error) {
         logger.debug('Download poll error', error)
