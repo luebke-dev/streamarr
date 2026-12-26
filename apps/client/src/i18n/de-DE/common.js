@@ -16,6 +16,8 @@ export default {
     create: 'Erstellen',
     delete: 'Löschen',
     save: 'Speichern',
+    discard: 'Verwerfen',
+    unsavedChanges: 'Ungespeicherte Änderungen',
     edit: 'Bearbeiten',
     close: 'Schließen',
     enabled: 'Aktiviert',

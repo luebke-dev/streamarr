@@ -243,6 +243,7 @@ import LinkSettings from 'src/features/admin/link/LinkSettings.vue'
 import SetupAcquisition from 'src/features/setup/SetupAcquisition.vue'
 import { getSystemSettings, saveSystemSettings } from 'src/features/admin/system/systemAdminService'
 import { useLibraryScan } from 'src/features/library/useLibraryScan'
+import { isLibraryPath } from 'src/features/library/libraryPath'
 import { publicOrigin } from 'src/shared/utils/publicOrigin'
 
 const { t } = useI18n()
@@ -271,14 +272,7 @@ function editLibrary(row) {
 }
 function validLibraryPath(path) {
   if (!path) return !draft.value.enabled || t('adminLibrary.libraryPathRequired')
-  const parts = path.split('/')
-  return (
-    (path.startsWith('/') &&
-      !parts.includes('..') &&
-      parts.some((part) => part && part !== '.') &&
-      !path.includes('\0')) ||
-    t('setupGuide.invalidLibraryPath')
-  )
+  return isLibraryPath(path) || t('setupGuide.invalidLibraryPath')
 }
 async function saveLibrary() {
   const { row, enabled, path } = draft.value

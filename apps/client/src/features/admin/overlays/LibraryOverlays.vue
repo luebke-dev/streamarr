@@ -1,5 +1,5 @@
 <template>
-  <q-card flat bordered class="q-mb-md library-overlays">
+  <q-card flat bordered class="admin-card library-overlays">
     <q-card-section>
       <div class="row items-center q-col-gutter-sm">
         <div class="col text-h6">{{ t('adminOverlays.title') }}</div>
@@ -370,6 +370,15 @@ onMounted(load)
   }
   .switches :deep(.q-item) {
     padding-inline: 0;
+  }
+}
+@container (max-width: 420px) {
+  .switches :deep(.q-item__section--side:last-child) {
+    padding-left: 6px;
+  }
+  .switches :deep(.q-item__section--avatar) {
+    min-width: 30px;
+    padding-right: 8px;
   }
 }
 </style>

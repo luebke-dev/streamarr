@@ -15,6 +15,8 @@ export default {
     cancel: 'Cancel',
     create: 'Create',
     save: 'Save',
+    discard: 'Discard',
+    unsavedChanges: 'Unsaved changes',
     delete: 'Delete',
     edit: 'Edit',
     close: 'Close',

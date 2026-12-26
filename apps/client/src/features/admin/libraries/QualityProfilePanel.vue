@@ -1,173 +1,253 @@
 <template>
-  <div>
-    <q-form @submit.prevent="onSubmit">
-      <div class="text-caption text-grey-6 q-mb-sm">
-        {{ $t('qualityProfile.orderHint') }}
-      </div>
-
-      <q-list bordered separator class="rounded-borders q-mb-md">
-        <q-item v-for="(item, idx) in form.items" :key="item.id" dense>
-          <q-item-section side>
-            <div class="column">
-              <q-btn
-                flat dense round size="sm" icon="mdi-chevron-up"
-                :disable="idx === 0"
-                @click="move(idx, -1)"
-              />
-              <q-btn
-                flat dense round size="sm" icon="mdi-chevron-down"
-                :disable="idx === form.items.length - 1"
-                @click="move(idx, 1)"
-              />
-            </div>
-          </q-item-section>
-
-          <q-item-section side>
-            <q-checkbox
-              v-model="item.allowed"
-              :aria-label="$t('qualityProfile.allowed')"
-            />
-          </q-item-section>
-
-          <q-item-section>
-            <q-item-label :class="{ 'text-grey-6': !item.allowed }">
-              {{ labelFor(item.id) }}
-            </q-item-label>
-            <q-item-label caption>{{ item.id }}</q-item-label>
-          </q-item-section>
-
-          <q-item-section side>
-            <q-radio
-              v-model="form.cutoff"
-              :val="item.id"
-              :disable="!item.allowed"
-              :label="$t('qualityProfile.cutoff')"
-            />
-          </q-item-section>
-        </q-item>
-      </q-list>
-
+  <div class="settings-panel">
+    <div class="switch-list">
       <q-toggle
+        dense
+        left-label
         v-model="form.upgrade_allowed"
-        :label="$t('qualityProfile.upgradeAllowed')"
-        class="q-mb-md"
-      />
-      <div class="text-caption text-grey-6 q-mb-md">
-        {{ $t('qualityProfile.cutoffHint') }}
-      </div>
-
-      <q-expansion-item icon="mdi-tune" :label="t('qualityProfile.formatsAndDelays')" class="q-mb-lg">
-        <div class="row q-gutter-sm">
-          <q-input v-for="key in fields" :key="key" v-model.number="form[key]" type="number" clearable :label="t('qualityProfile.' + key)" @clear="form[key] = key.endsWith('score') ? null : 0" />
+        :disable="busy"
+        :aria-label="t('qualityProfile.upgradeAllowed')"
+      >
+        <span class="switch-copy">
+          <strong>{{ t('qualityProfile.upgradeAllowed') }}</strong>
+          <span>{{ t('qualityProfile.cutoffHint') }}</span>
+        </span>
+      </q-toggle>
+    </div>
+    <q-select
+      :model-value="selection.target"
+      @update:model-value="form.cutoff = $event"
+      :disable="busy || !form.upgrade_allowed || !selection.allowed.length"
+      :options="selection.allowed"
+      option-value="id"
+      :option-label="(item) => labelFor(item.id)"
+      :label="t('qualityProfile.cutoff')"
+      emit-value
+      map-options
+      dense
+      outlined
+    />
+    <p v-if="variant === 'favorites'" class="form-note">{{ t('qualityProfile.favoritesHint') }}</p>
+  </div>
+  <div class="admin-card rule-list">
+    <q-expansion-item
+      icon="mdi-sort-variant"
+      :label="t('qualityProfile.rank')"
+      :caption="
+        t('qualityProfile.enabledCount', {
+          count: selection.allowed.length,
+          total: form.items?.length || 0,
+        })
+      "
+    >
+      <p class="form-note q-px-md q-pb-sm">{{ t('qualityProfile.orderHint') }}</p>
+      <ol class="quality-rows">
+        <li v-for="(item, idx) in form.items" :key="item.id">
+          <q-checkbox
+            dense
+            v-model="item.allowed"
+            :label="labelFor(item.id)"
+            :disable="busy"
+            :class="{ 'text-grey-6': !item.allowed }"
+          />
+          <q-btn
+            v-for="direction in [-1, 1]"
+            :key="direction"
+            flat
+            dense
+            round
+            :icon="direction < 0 ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+            :aria-label="
+              t(direction < 0 ? 'qualityProfile.moveUp' : 'qualityProfile.moveDown', {
+                name: labelFor(item.id),
+              })
+            "
+            :disable="busy || !form.items[idx + direction]"
+            @click="move(idx, direction)"
+          />
+        </li>
+      </ol>
+    </q-expansion-item>
+    <q-separator />
+    <q-expansion-item
+      v-model="formatsOpen"
+      icon="mdi-tune"
+      :label="t('qualityProfile.formatsAndDelays')"
+      :caption="
+        t('qualityProfile.delaySummary', { usenet: form.usenet_delay, torrent: form.torrent_delay })
+      "
+    >
+      <div class="q-pa-md">
+        <div class="fields three">
+          <q-input
+            v-for="key in fields"
+            :key="key"
+            v-model.number="form[key]"
+            type="number"
+            step="1"
+            dense
+            outlined
+            :disable="busy"
+            :clearable="key.endsWith('score')"
+            :label="t('qualityProfile.' + key)"
+            hide-bottom-space
+            lazy-rules
+            :rules="[(value) => validField(key, value)]"
+            @clear="form[key] = null"
+          />
         </div>
-        <div v-for="(rule,i) in form.formats" :key="i" class="row items-center q-gutter-sm">
-          <q-input v-model="rule.name" :label="t('common.name')" />
-          <q-input v-model="rule.contains" :label="t('qualityProfile.contains', { example: 'A|B' })" />
-          <q-input v-model.number="rule.points" type="number" :label="t('qualityProfile.points')" />
-          <q-toggle v-model="rule.required" :label="t('qualityProfile.required')" />
-          <q-btn flat round icon="mdi-delete" :aria-label="t('common.delete')" @click="form.formats.splice(i,1)" />
+        <div v-for="(rule, i) in form.formats" :key="i" class="format-fields">
+          <q-input
+            v-model="rule.name"
+            dense
+            outlined
+            hide-bottom-space
+            lazy-rules
+            :disable="busy"
+            maxlength="80"
+            :label="t('common.name')"
+            :rules="[required]"
+          />
+          <q-input
+            v-model="rule.contains"
+            dense
+            outlined
+            hide-bottom-space
+            lazy-rules
+            :disable="busy"
+            maxlength="300"
+            :label="t('qualityProfile.contains', { example: 'A|B' })"
+            :rules="[required]"
+          />
+          <div class="format-points">
+            <q-input
+              v-model.number="rule.points"
+              type="number"
+              dense
+              outlined
+              hide-bottom-space
+              lazy-rules
+              :disable="busy"
+              :rules="[(value) => validField('points', value)]"
+              :label="t('qualityProfile.points')"
+            />
+            <q-toggle
+              dense
+              v-model="rule.required"
+              :disable="busy"
+              :label="t('qualityProfile.required')"
+            />
+            <q-btn
+              flat
+              round
+              icon="mdi-delete-outline"
+              :disable="busy"
+              :aria-label="t('common.delete')"
+              @click="form.formats.splice(i, 1)"
+            />
+          </div>
         </div>
-        <q-btn flat icon="mdi-plus" :label="t('qualityProfile.addFormat')" @click="form.formats.push({ name:'', contains:'', points:0, required:false })" />
-      </q-expansion-item>
-      <div class="row q-gutter-sm">
-        <q-btn
-          type="submit"
-          color="primary"
-          :loading="saving"
-          :label="$t('common.save')"
-          icon="mdi-content-save"
-        />
         <q-btn
           flat
-          color="grey-7"
-          :label="resetLabel"
-          icon="mdi-restore"
-          @click="$emit('reset')"
+          no-caps
+          icon="mdi-plus"
+          color="primary"
+          class="q-mt-sm"
+          :disable="busy || form.formats.length >= 100"
+          :label="t('qualityProfile.addFormat')"
+          @click="form.formats.push({ name: '', contains: '', points: 0, required: false })"
         />
       </div>
-    </q-form>
+    </q-expansion-item>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { qualityTarget } from './qualityProfile'
 
 const { t } = useI18n()
-
+const form = defineModel('profile', { type: Object, required: true })
 const props = defineProps({
-  // QualityProfile: { name, items:[{id,allowed}], cutoff, upgrade_allowed, scoring }
-  profile: { type: Object, required: true },
-  // canonical ladder: [{ id, label, kind }]
-  qualities: { type: Array, default: () => [] },
-  saving: { type: Boolean, default: false },
-  variant: { type: String, default: 'standard' }, // 'standard' | 'favorites'
+  qualities: { type: Array, required: true },
+  busy: Boolean,
+  variant: { type: String, default: 'standard' },
 })
-
-const emit = defineEmits(['save', 'reset'])
-
-const clone = (o) => JSON.parse(JSON.stringify(o))
-
-// Ensure every canonical rung appears (so admins can enable rungs the stored
-// profile omitted), preserving the stored order first.
-const buildForm = () => {
-  const p = clone(props.profile)
-  const known = new Set((p.items || []).map((i) => i.id))
-  const items = [...(p.items || [])]
-  for (const q of props.qualities) {
-    if (!known.has(q.id)) items.push({ id: q.id, allowed: false })
-  }
-  return {
-    ...p,
-    formats: p.formats || [],
-    name: p.name || 'default',
-    items,
-    cutoff: p.cutoff || null,
-    upgrade_allowed: p.upgrade_allowed !== false,
-    scoring: p.scoring ?? null,
-  }
-}
-
 const fields = ['minimum_score', 'target_score', 'upgrade_delta', 'usenet_delay', 'torrent_delay']
-const form = ref(buildForm())
+const formatsOpen = ref(false)
+const labels = computed(() => new Map(props.qualities.map(({ id, label }) => [id, label])))
+const labelFor = (id) => labels.value.get(id) || id
+const selection = computed(() => qualityTarget(form.value))
 
-watch(
-  () => [props.profile, props.qualities],
-  () => {
-    form.value = buildForm()
-  },
-  { deep: true },
-)
-
-const labelMap = computed(() => {
-  const m = {}
-  for (const q of props.qualities) m[q.id] = q.label
-  return m
-})
-const labelFor = (id) => labelMap.value[id] || id
-
-const resetLabel = computed(() =>
-  props.variant === 'favorites'
-    ? t('qualityProfile.clearFavorites')
-    : t('qualityProfile.resetDefault'),
-)
-
-const move = (idx, delta) => {
-  const j = idx + delta
-  if (j < 0 || j >= form.value.items.length) return
-  const arr = form.value.items
-  ;[arr[idx], arr[j]] = [arr[j], arr[idx]]
+function move(index, delta) {
+  const items = form.value.items
+  if (!items[index + delta]) return
+  const [item] = items.splice(index, 1)
+  items.splice(index + delta, 0, item)
 }
 
-const onSubmit = () => {
-  const payload = clone(form.value)
-  // Drop a cutoff that points at a disallowed/absent rung.
-  const allowedIds = new Set(
-    payload.items.filter((i) => i.allowed).map((i) => i.id),
-  )
-  if (!allowedIds.has(payload.cutoff)) {
-    payload.cutoff = [...allowedIds][allowedIds.size - 1] || null
-  }
-  emit('save', payload)
+function invalid(key) {
+  formatsOpen.value = true
+  return t('qualityProfile.' + key)
+}
+function required(value) {
+  return !!value?.trim() || invalid('fieldRequired')
+}
+function validField(key, value) {
+  if (key.endsWith('score') && (value == null || value === '')) return true
+  if (value === '' || value == null || !Number.isInteger(Number(value)))
+    return invalid('wholeNumber')
+  if (key === 'upgrade_delta' && value < 1) return invalid('positiveGain')
+  if (key.endsWith('delay') && (value < 0 || value > 10080)) return invalid('delayRange')
+  if (key === 'points' && Math.abs(value) > 100000) return invalid('pointsRange')
+  return true
 }
 </script>
+
+<style scoped>
+.switch-list .q-toggle {
+  padding-top: 0;
+}
+.quality-rows {
+  list-style: none;
+  padding: 0 16px 10px;
+  margin: 0;
+}
+.quality-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 40px;
+  align-items: center;
+  min-height: 48px;
+  border-top: 1px solid var(--settings-border);
+}
+.quality-rows .q-checkbox {
+  min-height: 42px;
+  flex-wrap: nowrap;
+  overflow-wrap: anywhere;
+}
+.quality-rows .q-btn {
+  height: 40px;
+}
+.format-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(250px, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--settings-border);
+}
+.format-points {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.format-points .q-field {
+  flex: 1;
+}
+@container system-settings (max-width: 760px) {
+  .format-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

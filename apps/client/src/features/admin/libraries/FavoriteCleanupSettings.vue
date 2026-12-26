@@ -1,50 +1,62 @@
 <template>
-  <section class="cleanup q-px-md q-py-sm">
-    <q-separator class="q-mb-md" />
-    <q-toggle
-      v-model="enabled"
-      left-label
-      color="positive"
-      class="full-width justify-between text-weight-medium"
-      :label="$t('adminLibrary.cleanupTitle')"
-    />
-    <div class="cleanup-note text-caption">{{ $t('adminLibrary.cleanupAbout') }}</div>
+  <section class="settings-panel">
+    <div class="panel-header">
+      <h2 class="col">
+        <q-icon class="admin-glyph" name="mdi-delete-clock-outline" size="22px" />
+        {{ t('adminLibrary.cleanupTitle') }}
+      </h2>
+      <q-toggle
+        v-model="enabled"
+        dense
+        :disable="busy"
+        :aria-label="t('adminLibrary.cleanupTitle')"
+      />
+    </div>
+    <p class="form-note">{{ t('adminLibrary.cleanupAbout') }}</p>
     <div v-if="enabled" class="q-mt-md">
       <q-input
-        filled
+        outlined
+        dense
+        hide-bottom-space
+        :disable="busy"
         type="number"
         min="1"
         max="3650"
         step="1"
         class="duration"
-        :label="$t('adminLibrary.cleanupDays')"
+        :label="t('adminLibrary.cleanupDays')"
         :model-value="policy.days"
         :rules="[validDuration]"
         @update:model-value="changeDays"
       />
       <q-checkbox
+        :disable="busy"
+        dense
         :model-value="policy.require_release"
-        :label="$t('adminLibrary.cleanupCheck')"
+        class="q-mt-lg"
+        :label="t('adminLibrary.cleanupCheck')"
         @update:model-value="patch({ require_release: $event })"
       />
-      <div v-if="policy.require_release" class="cleanup-note text-caption q-ml-xl">
-        {{ $t('adminLibrary.cleanupCheckHint') }}
+      <div v-if="policy.require_release" class="cleanup-note text-caption q-mt-xs">
+        {{ t('adminLibrary.cleanupCheckHint') }}
       </div>
       <q-checkbox
-        class="row q-mt-sm"
+        :disable="busy"
+        dense
+        class="row q-mt-md"
         :model-value="policy.include_manual"
-        :label="$t('adminLibrary.cleanupManual')"
+        :label="t('adminLibrary.cleanupManual')"
         @update:model-value="patch({ include_manual: $event })"
       />
       <div
         v-if="!policy.require_release"
-        class="row no-wrap items-start q-gutter-x-sm q-mt-sm text-warning"
+        class="row no-wrap items-start q-gutter-x-sm q-mt-md text-warning"
         role="alert"
       >
         <q-icon name="mdi-alert-outline" size="20px" />
-        <span>{{ $t('adminLibrary.cleanupWarning') }}</span>
+        <span>{{ t('adminLibrary.cleanupWarning') }}</span>
       </div>
-      <div class="cleanup-note text-caption q-mt-md">{{ $t('adminLibrary.cleanupKeep') }}</div>
+      <div class="form-note q-pt-md">{{ t('adminLibrary.cleanupKeep') }}</div>
     </div>
   </section>
 </template>
@@ -53,6 +65,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+defineProps({ busy: Boolean })
 const policy = defineModel({ type: Object, required: true })
 const { t } = useI18n()
 
@@ -84,7 +97,8 @@ function validDuration(value) {
 <style scoped>
 .cleanup-note {
   max-width: 76ch;
-  opacity: 0.78;
+  padding-inline-start: 28px;
+  color: var(--settings-muted);
 }
 
 .duration {

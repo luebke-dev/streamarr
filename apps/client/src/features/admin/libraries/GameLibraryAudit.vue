@@ -1,5 +1,5 @@
 <template>
-  <q-card flat bordered class="q-mb-md audit">
+  <q-card flat bordered class="admin-card audit">
     <q-card-section>
       <div class="row items-center q-col-gutter-md">
         <div class="col-12 col-sm">
