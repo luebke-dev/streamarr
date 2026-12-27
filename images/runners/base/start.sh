@@ -12,6 +12,22 @@ if [[ ! -w $HOME ]]; then
     exit 73
 fi
 mkdir -p "$XDG_CONFIG_HOME"
+# The session bind contains only the host listeners and is owned by Coordinator.
+# D-Bus, Sway and Wine need their own 0700 runtime directory. Pulse uses the
+# absolute PULSE_SERVER path and keeps its per-session listener.
+if [[ ${XDG_RUNTIME_DIR:-} == /tmp/sockets && ! -O /tmp/sockets ]]; then
+    XDG_RUNTIME_DIR=$(mktemp -d /tmp/streamarr-runtime.XXXXXXXX)
+    export XDG_RUNTIME_DIR
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        [[ $WAYLAND_DISPLAY =~ ^[A-Za-z0-9_-]+$ && -S /tmp/sockets/$WAYLAND_DISPLAY ]] || exit 78
+        ln -s "/tmp/sockets/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    fi
+fi
+# NVIDIA Container Toolkit can inject the host's multiarch layout into a
+# non-multiarch runner. Keep Mesa in the search path for mixed-GPU hosts.
+if [[ -z ${GBM_BACKENDS_PATH:-} && -e /usr/lib/x86_64-linux-gnu/gbm/nvidia-drm_gbm.so ]]; then
+    export GBM_BACKENDS_PATH=/usr/lib/x86_64-linux-gnu/gbm:/usr/lib/gbm
+fi
 if [[ ${1:-} == sway-session && ( ${2:-} == linux || ${2:-} == wine ) ]]; then
     # Sway runs this once its display and control socket are ready.
     trap 'swaymsg exit >/dev/null 2>&1 || true' EXIT

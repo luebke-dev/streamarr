@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{chown, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn check_session_id(id: &str) -> io::Result<()> {
@@ -59,7 +59,16 @@ pub fn provision_session_socket_dir(
     let guard = SessionSockets(dir);
     if let Some(wl) = wayland_display {
         check_display(wl)?;
-        hard_link_socket(&Path::new(base).join(wl), &guard.0.join(wl))?;
+        let display = guard.0.join(wl);
+        hard_link_socket(&Path::new(base).join(wl), &display)?;
+        // The compositor runs as root under Docker. Its socket starts out
+        // root:root, while game processes have gid 1000 and no root groups.
+        // Adjust the listener before exposing the session, never the whole
+        // runtime directory. A rootless compositor already owns its socket.
+        if display.symlink_metadata()?.uid() == 0 {
+            chown(&display, None, Some(1000))?;
+            fs::set_permissions(&display, fs::Permissions::from_mode(0o660))?;
+        }
     }
     if let Some(socket) = audio {
         let pulse_dir = guard.0.join("pulse");
@@ -101,6 +110,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+        let display = dir.0.join("wayland-7");
+        let meta = display.symlink_metadata().unwrap();
+        if meta.uid() == 0 {
+            assert_eq!(meta.gid(), 1000);
+            assert_eq!(meta.mode() & 0o777, 0o660);
+        }
+        let _display_client = UnixStream::connect(display).unwrap();
         let _client = UnixStream::connect(dir.0.join("pulse/native")).unwrap();
         let _server = a.accept().unwrap();
         assert!(provision_session_socket_dir(path, id, None, None).is_err());

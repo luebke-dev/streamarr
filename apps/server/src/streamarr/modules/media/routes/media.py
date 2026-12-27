@@ -1266,15 +1266,21 @@ async def refresh_media_metadata(
 # ==================== Availability ====================
 
 
-@router.get("/{item_guid}/availability")
-async def get_media_availability(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-    item_guid: uuid.UUID,
-    game_platform: str | None = None,
-):
-    """Get availability status for a media item. Triggers auto-search if needed."""
+async def _availability(db, current_user, permissions, item_guid, game_platform):
+    from streamarr.modules.gaming.services import launchers
+
+    # Store cards and personal installations are virtual play targets. Use
+    # the same grants and binding as launch, never run an indexer search.
+    if launcher := launchers.identify(item_guid):
+        item, _ = await launchers.resolve(
+            db, current_user, permissions, launcher, item_guid
+        )
+        if game_platform not in (None, "pc"):
+            raise HTTPException(422, "Unknown game platform")
+        return availability_service.AvailabilityResult(
+            status="available", target_guid=item.guid
+        )
+
     media_item = await MediaService(db).get_media_item(item_guid)
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
@@ -1293,9 +1299,21 @@ async def get_media_availability(
             or game_platform not in await offered_platforms(db)
         ):
             raise HTTPException(422, "Unknown game platform")
-    avail = await availability_service.check_availability(
+    return await availability_service.check_availability(
         db, media_item, current_user.guid, game_platform=game_platform
     )
+
+
+@router.get("/{item_guid}/availability")
+async def get_media_availability(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    game_platform: str | None = None,
+):
+    """Get availability status for a media item. Triggers auto-search if needed."""
+    avail = await _availability(db, current_user, permissions, item_guid, game_platform)
     return {
         "status": avail.status,
         "target_guid": str(avail.target_guid) if avail.target_guid else None,
