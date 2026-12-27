@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
 
 from streamarr.shared.schemas import BaseSchema
 
@@ -226,9 +226,19 @@ class UserLibraryAccessResponse(BaseModel):
 
 
 class LocalLoginRequest(BaseModel):
-    """Schema for local login."""
+    """The existing email field also accepts an unambiguous username."""
 
-    email: EmailStr
+    email: str = Field(min_length=1, max_length=320)
     password: str
     device_id: str | None = None
     device_info: dict | None = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_login_name(cls, value: str) -> str:
+        value = value.strip()
+        if "@" in value:
+            return TypeAdapter(EmailStr).validate_python(value)
+        if not value or not value.isprintable():
+            raise ValueError("Invalid login name")
+        return value

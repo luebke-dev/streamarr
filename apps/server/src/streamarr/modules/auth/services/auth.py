@@ -305,15 +305,19 @@ class AuthService:
             "local_auth_disabled", "invalid_credentials",
             "no_local_password", "user_inactive"
         """
-        logger.debug("Local login attempt for %s from %s", email, client_ip or "-")
-
         if not settings.oidc.local_auth_enabled:
-            logger.warning("Local login refused: local auth disabled (email=%s)", email)
             raise ValueError("local_auth_disabled")
 
-        stmt = select(User).where(User.email == email)
-        result = await self.db.execute(stmt)
-        user = result.scalar_one_or_none()
+        if "@" in email:
+            result = await self.db.execute(select(User).where(User.email == email))
+            user = result.scalar_one_or_none()
+        else:
+            # preferred_username is not a unique identifier. Never pick one
+            # account when two local or federated identities share a name.
+            matches = (await self.db.scalars(
+                select(User).where(func.lower(User.preferred_username) == email.lower()).limit(2)
+            )).all()
+            user = matches[0] if len(matches) == 1 else None
 
         if not user:
             # Don't leak account existence at WARN; INFO is enough for ops.
@@ -321,7 +325,7 @@ class AuthService:
             # doesn't distinguish unknown emails from registered ones, and use
             # the same generic error code.
             await jwt_handler.verify_password_async(password, _DUMMY_PASSWORD_HASH)
-            logger.info("Local login failed (unknown email) email=%s ip=%s", email, client_ip or "-")
+            logger.info("Local login failed for unknown or ambiguous account")
             raise ValueError("invalid_credentials")
 
         if not user.hashed_password:
