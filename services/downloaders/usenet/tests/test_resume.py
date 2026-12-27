@@ -42,6 +42,8 @@ class Articles(socketserver.StreamRequestHandler):
             if command == b"BODY":
                 number = int(line.split()[1].strip(b"<>").split(b"@")[0])
                 self.server.requests.append(number)
+                if gate := self.server.hold.get(number):
+                    gate.wait(8)
                 if number == 37 and self.server.requests.count(number) == 1:
                     return  # Drop a real TCP connection halfway through the transfer.
                 raw = self.server.frames.get(number, bytes([number % 10 + 30]) * 4096)
@@ -75,6 +77,7 @@ class Restart(unittest.TestCase):
             socketserver.ThreadingTCPServer(("127.0.0.1", 0), Articles) as server,
         ):
             server.requests = []
+            server.hold = {}
             server.frames = {}
             server.offline = threading.Event()
             server.silent = threading.Event()
@@ -178,6 +181,71 @@ class Restart(unittest.TestCase):
             "nzb_content": base64.b64encode(f"<nzb>{parts}</nzb>".encode()).decode(),
             "priority": 5,
         }
+
+    def test_pipeline_reports_incoming_bytes_before_writing_a_batch(self):
+        with self.server(NNTP_PIPELINE_REQUESTS="10") as ctx:
+            root, _, server, api, wait, running = ctx
+            server.hold[102] = gate = threading.Event()
+            with running():
+                job = api("jobs", self.job("speed", 101, 10))["id"]
+                try:
+                    wait(lambda: 102 in server.requests)
+                    wait(lambda: api("jobs/" + job)["speed_bps"] > 0)
+                    current = api("jobs/" + job)
+                    self.assertEqual(current["downloaded_bytes"], 0)
+                    self.assertEqual(current["progress"], 0)
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                self.assertEqual((root / "speed" / "test.bin").stat().st_size, 40960)
+                self.assertEqual(api("jobs/" + job)["speed_bps"], 0)
+
+    def test_counts_all_durable_prefixes_while_some_files_still_wait(self):
+        # There are more files than worker slots. Hold every second article
+        # while checking the status of both open and not-yet-open files.
+        with self.server(SPEED_LIMIT_KBPS="0") as ctx:
+            root, database, server, api, wait, running = ctx
+            gate = threading.Event()
+            files = [f"file{index}.bin" for index in range(96)]
+            parts = "".join(
+                f'<file subject="&quot;{name}&quot;"><segments>'
+                f'<segment bytes="4096" number="1">{index + 100}@test</segment>'
+                f'<segment bytes="4096" number="2">{index + 200}@test</segment>'
+                '</segments></file>'
+                for index, name in enumerate(files)
+            )
+            with running():
+                api("control/pause", {})
+                job = api("jobs", {
+                    "name": "partial",
+                    "nzb_content": base64.b64encode(f"<nzb>{parts}</nzb>".encode()).decode(),
+                })["id"]
+            stage = root / "stage" / job
+            stage.mkdir(parents=True, exist_ok=True)
+            block = b"x" * 4096
+            with contextlib.closing(sqlite3.connect(database)) as conn:
+                for index, name in enumerate(files):
+                    server.hold[index + 200] = gate
+                    (stage / name).write_bytes(block)
+                    conn.execute(
+                        "INSERT INTO file_prefix VALUES(?,?,?,?,?)",
+                        (job, name, 1, len(block), zlib.crc32(block)),
+                    )
+                conn.commit()
+            with running():
+                try:
+                    api("control/resume", {})
+                    wait(lambda: bool(server.requests))
+                    wait(lambda: api("jobs/" + job)["downloaded_bytes"] > 0)
+                    current = api("jobs/" + job)
+                    self.assertEqual(current["downloaded_bytes"], len(files) * len(block))
+                    self.assertEqual(current["progress"], 50)
+                    self.assertEqual(current["speed_bps"], 0)
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                self.assertEqual(sorted(server.requests), list(range(200, 200 + len(files))))
+                self.assertEqual(api("jobs/" + job)["downloaded_bytes"], len(files) * len(block) * 2)
 
     def test_limit_survives_restart_and_leaves_paused_queue_alone(self):
         with self.server() as ctx:

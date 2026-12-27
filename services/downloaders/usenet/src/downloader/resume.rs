@@ -1,5 +1,5 @@
 //! A job ID pins immutable NZB contents. Only commit contiguous, flushed batches.
-use crate::db::Database;
+use crate::db::{Database, SavedPrefix};
 use std::{io, path::Path};
 use tokio::{
     fs::{File, OpenOptions},
@@ -16,8 +16,16 @@ pub(super) struct Prefix {
 }
 
 impl Prefix {
-    pub async fn restore(db: &Database, job: Uuid, path: &Path, count: usize) -> io::Result<Self> {
-        let Some((segments, bytes, crc)) = db.prefix(job, name(path)?).map_err(io::Error::other)?
+    pub async fn restore(
+        saved: Option<SavedPrefix>,
+        path: &Path,
+        count: usize,
+    ) -> io::Result<Self> {
+        let Some(SavedPrefix {
+            segments,
+            bytes,
+            crc,
+        }) = saved
         else {
             return Ok(Self::default());
         };
@@ -147,7 +155,8 @@ mod tests {
         p.commit(&db, job, &file).await.unwrap();
         p.append(&file, b"incomplete").await.unwrap();
         drop(p);
-        let mut p = Prefix::restore(&db, job, &file, 3).await.unwrap();
+        let saved = || db.prefixes(job).unwrap().remove("test.bin");
+        let mut p = Prefix::restore(saved(), &file, 3).await.unwrap();
         assert_eq!((p.bytes, p.segments), (4, 1));
         assert_eq!(std::fs::read(&file).unwrap(), b"abcd");
         p.file = None; // Reopen after losing the handle to the share.
@@ -157,12 +166,12 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"abcdef");
         std::fs::write(&file, b"abcxxx").unwrap();
         assert_eq!(
-            Prefix::restore(&db, job, &file, 3).await.unwrap().segments,
+            Prefix::restore(saved(), &file, 3).await.unwrap().segments,
             0
         );
         std::fs::write(&file, b"ab").unwrap();
         assert_eq!(
-            Prefix::restore(&db, job, &file, 3).await.unwrap().segments,
+            Prefix::restore(saved(), &file, 3).await.unwrap().segments,
             0
         );
         drop(db);
