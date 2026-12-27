@@ -30,6 +30,7 @@ async def cleanup_trickplay_cache() -> dict:
 
     from streamarr.modules.playback.services import trickplay
     from streamarr.modules.settings.services.sections import SettingsSections
+    from streamarr.modules.storage.models import FileRetention
 
     logger.info("Starting trickplay cache cleanup")
 
@@ -37,18 +38,28 @@ async def cleanup_trickplay_cache() -> dict:
         async with sessionmanager.session() as db:
             rows = await db.execute(select(MediaFile.file_path))
             known_paths = [path for (path,) in rows.all() if path]
+            retained_keys = await db.scalars(
+                select(FileRetention.trickplay_key).where(
+                    FileRetention.trickplay_key.is_not(None)
+                )
+            )
+            retained = frozenset(key for key in retained_keys if key)
 
             settings = await SettingsSections(db).get_transcoding_settings()
             budget = trickplay.bytes_for_gb(settings.get("trickplay_cache_max_gb"))
 
-        result = await asyncio.to_thread(trickplay.purge_orphans, known_paths)
+        result = await asyncio.to_thread(
+            trickplay.purge_orphans, known_paths, retained=retained
+        )
 
         if result.get("deferred"):
             return {**result, "evicted": 0}
 
         # Orphans first: they are worthless, so evicting a usable entry before
         # dropping them would be wasted work.
-        evicted = await asyncio.to_thread(trickplay.enforce_size_limit, budget)
+        evicted = await asyncio.to_thread(
+            trickplay.enforce_size_limit, budget, retained=retained
+        )
         result["evicted"] = evicted["deleted"]
         result["bytes_freed"] += evicted["bytes_freed"]
 

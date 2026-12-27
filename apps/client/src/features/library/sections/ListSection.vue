@@ -1,39 +1,44 @@
 <template>
   <MediaRowSection
     v-if="forYou"
-    :title="$t('recs.for_you')"
+    :title="section.title || $t('recs.for_you')"
     :items="recommendations"
+    :see-all-filters="rowFilters({ for_you: true })"
     :loading="loading"
     @play-item="$emit('play-item', $event)"
     @item-click="$emit('navigate-to-item', $event)"
   />
   <div v-else-if="prefix">
-    <MediaRowSection
-      @play-item="$emit('play-item', $event)"
-      @item-click="$emit('navigate-to-item', $event)"
-      v-for="sub in prefixLists"
+    <DeferredSection
+      v-for="(sub, i) in prefixLists"
       :key="sub.guid"
-      :title="getListName(sub)"
-      :items="sub.items"
-    />
+      :row-key="`${section.guid}/${sub.guid}`"
+      :eager="i === 0"
+    >
+      <MediaRowSection
+        :title="getListName(sub)"
+        :items="sub.items"
+        :see-all-filters="sub.guid ? rowFilters({ list_guid: sub.guid }) : null"
+        @play-item="$emit('play-item', $event)"
+        @item-click="$emit('navigate-to-item', $event)"
+      />
+    </DeferredSection>
   </div>
 
   <!-- Normal single-list mode -->
   <MediaRowSection
-    @play-item="$emit('play-item', $event)"
-    @item-click="$emit('navigate-to-item', $event)"
     v-else
-    :title="sectionTitle"
+    :title="sectionTitle || $t('listPage.list')"
     :items="items"
     :loading="loading"
-    :show-see-all="!!listGuid"
-    @see-all="viewAll"
+    :see-all-filters="listGuid ? rowFilters({ list_guid: listGuid }) : null"
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
   />
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import {
   findSectionLists,
   sectionListByGuid,
@@ -45,6 +50,7 @@ import { itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import { useListTranslation } from 'src/features/library/lists/useListTranslation'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
+import DeferredSection from './DeferredSection.vue'
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -53,7 +59,6 @@ const props = defineProps({
 
 defineEmits(['navigate-to-item', 'play-item'])
 
-const router = useRouter()
 const { getPosterUrl } = useMediaSection()
 const { getListName } = useListTranslation()
 
@@ -100,13 +105,12 @@ const listGuid = computed(
 )
 const sectionTitle = computed(() => {
   if (loaded.value.list) return getListName(loaded.value.list)
-  return props.section.title || 'List'
+  return props.section.title
 })
 
-function viewAll() {
-  if (listGuid.value) {
-    router.push(`/lists/${listGuid.value}`)
-  }
+function rowFilters(scope) {
+  const filters = props.section.config?.filters
+  return { ...filters, ...scope, media_type: props.mediaType || filters?.media_type }
 }
 
 async function loadFromGuid(guid, config, mediaType) {
@@ -189,6 +193,6 @@ watch(
       if (current) loading.value = false
     }
   },
-  { deep: true, immediate: true },
+  { immediate: true },
 )
 </script>

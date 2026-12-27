@@ -83,7 +83,7 @@ The helper runs inside the selected launcher. It checks installation records in 
 
 Streamarr can launch games with a supported Steam, Lutris or Heroic ID, and supported Prism instances. For other detected games, **Open in** opens the corresponding store or emulator. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
 
-Store access requires your own account and licenses. Check Linux, Wine and anti-cheat compatibility for each game. A working store does not guarantee that every title can run. To move or hide the entire row, edit the [Games layout](page-layouts.md).
+Store access requires your own account and licenses. Check Linux, Wine and anti-cheat compatibility for each game. A working store does not guarantee that every title can run. Each user can move or hide the row in [Settings → Home and libraries](../user-guide/dashboard.md#customise-a-page).
 
 The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-icons/tree/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480) under [CC0](https://github.com/simple-icons/simple-icons/blob/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480/LICENSE.md) and Material Design Icons. Trademarks belong to their respective owners.
 
@@ -357,4 +357,4 @@ Keep the server secret stable to preserve access to encrypted credentials. If th
 
 - [Games](../user-guide/games.md) for the player-facing experience
 - [Libraries](libraries.md) for scanning and platform filters
-- [Page Layouts](page-layouts.md) for the sections on the games browse page
+- [Customise the Games page](../user-guide/dashboard.md#customise-a-page)

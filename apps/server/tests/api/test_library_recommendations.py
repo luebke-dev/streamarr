@@ -10,7 +10,7 @@ from streamarr.modules.collections.models.page_layout import (
 )
 from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.libraries.models.library import Library
-from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 
 
 async def test_for_you_scopes_sources_before_row_limit_and_filters_cards_before_paging(
@@ -19,7 +19,9 @@ async def test_for_you_scopes_sources_before_row_limit_and_filters_cards_before_
     movie = MediaItem(title="Movie", media_type=MediaType.MOVIES)
     album = MediaItem(title="Album", media_type=MediaType.ALBUMS)
     book = MediaItem(title="Book", media_type=MediaType.BOOKS)
-    song = MediaItem(title="Track", media_type=MediaType.SONGS)
+    song = MediaItem(title="Track", media_type=MediaType.SONGS, parent=album)
+    for item in (movie, book, song):
+        item.files.append(MediaFile(file_path=f"/test/{item.title}"))
     now = datetime.now(UTC)
     library = Library(
         type="MUSIC",
@@ -100,6 +102,8 @@ async def test_music_layout_uses_music_subtypes_in_latest_and_favorite_rows(
 ):
     artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
     movie = MediaItem(title="Movie", media_type=MediaType.MOVIES)
+    artist.files.append(MediaFile(file_path="/test/artist"))
+    movie.files.append(MediaFile(file_path="/test/movie"))
     home = PageLayout(
         name="Home",
         slug="home",
@@ -133,8 +137,5 @@ async def test_music_layout_uses_music_subtypes_in_latest_and_favorite_rows(
     )
     assert result.status_code == 200
     sections = result.json()["sections"]
-    assert len(sections) == 2
-    assert [[item["title"] for item in s["rendered_items"]] for s in sections] == [
-        ["Artist"],
-        ["Artist"],
-    ]
+    assert [s["section_type"] for s in sections] == ["latest_items"]
+    assert [item["title"] for item in sections[0]["rendered_items"]] == ["Artist"]

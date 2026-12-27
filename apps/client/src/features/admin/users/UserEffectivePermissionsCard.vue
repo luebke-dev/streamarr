@@ -20,6 +20,10 @@
             <dt>{{ t('editUser.groups') }}</dt>
             <dd>{{ effective.group_names.join(', ') }}</dd>
           </div>
+          <div>
+            <dt>{{ t('mcp.title') }}</dt>
+            <dd>{{ t(effective.mcp_enabled ? 'mcp.on' : 'mcp.off') }}</dd>
+          </div>
           <div v-for="[key, label] in STREAM_LIMITS" :key="key">
             <dt>{{ t('adminGroups.' + label) }}</dt>
             <dd>{{ effective[key] }}</dd>

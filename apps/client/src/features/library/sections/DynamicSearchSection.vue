@@ -5,20 +5,15 @@
     :title="sectionTitle"
     :items="items"
     :loading="loading"
-    :show-see-all="true"
-    @see-all="viewAll"
+    :see-all-filters="filters"
   />
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { searchMedia } from 'src/features/search/searchApi'
-import {
-  useSectionData,
-  buildSearchPayload,
-  buildSearchQueryParams,
-} from 'src/features/library/home/useSectionData'
+import { useSectionData, buildSearchPayload } from 'src/features/library/home/useSectionData'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -28,15 +23,14 @@ const props = defineProps({
 
 defineEmits(['navigate-to-item', 'play-item'])
 
-const router = useRouter()
-
-const filters = computed(() => props.section.config?.filters || {})
-const sectionTitle = computed(() => props.section.title || 'Collection')
-
-function viewAll() {
-  const params = buildSearchQueryParams(filters.value, { mediaType: props.mediaType })
-  router.push(`/search?${params.toString()}`)
-}
+const filters = computed(() => {
+  const values = props.section.config?.filters || {}
+  return { ...values, media_type: values.media_type || props.mediaType }
+})
+const { t } = useI18n()
+const sectionTitle = computed(
+  () => props.section.title || t('pageLayouts.sectionTypes.dynamicSearch'),
+)
 
 const { items, loading } = useSectionData({
   section: () => props.section,
@@ -44,7 +38,6 @@ const { items, loading } = useSectionData({
   loader: async () => {
     // Always use search API — it supports all filters including availability and has_poster
     const searchPayload = buildSearchPayload(filters.value, {
-      mediaType: props.mediaType,
       perPage: props.section.config?.max_items || 10,
     })
     const response = await searchMedia(searchPayload, { staleMinutes: 20 })

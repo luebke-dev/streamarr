@@ -1,7 +1,8 @@
 import { syncOfflinePositions } from 'src/features/playback/progress/historyApi'
 import { api } from 'src/shared/api/client'
 import { catalogEntry, saveCatalogPage } from 'src/shared/api/apiCacheStorage'
-import { offlineScope, pinOfflineArtwork } from './offlineLibrary'
+import { downloadRevision, offlineScope, pinOfflineArtwork } from './offlineLibrary'
+import { startDeviceDownloads } from './deviceDownloads'
 
 const REFRESH_MS = 15 * 60 * 1000
 
@@ -12,6 +13,7 @@ export async function syncLocalMetadata(scope, signal) {
   const { data: versions } = await api.get(path + '/versions', { signal })
   if (!Array.isArray(versions) || versions.length !== 16)
     throw new Error('Invalid catalog versions')
+  let changed = false
   for (const [bucket, version] of versions.entries()) {
     if (!current()) return
     const prefix = bucket.toString(16)
@@ -34,17 +36,22 @@ export async function syncLocalMetadata(scope, signal) {
       after = data.next_cursor
     } while (after)
     await saveCatalogPage(scope, prefix, items, version, current)
+    changed = true
   }
   if (!current()) return
   const owner = offlineScope()
   if (owner) {
-    localStorage.setItem(owner + ':catalog', scope)
+    if (changed || localStorage.getItem(owner + ':catalog') !== scope) {
+      localStorage.setItem(owner + ':catalog', scope)
+      downloadRevision.value++
+    }
     await pinOfflineArtwork(signal)
   }
 }
 
 export function startMetadataSync(scope) {
   if (!scope) return
+  const stopDownloads = startDeviceDownloads()
   const controller = new AbortController()
   let busy = false
   async function run() {
@@ -66,6 +73,7 @@ export function startMetadataSync(scope) {
   document.addEventListener('visibilitychange', run)
   window.addEventListener('online', run)
   return () => {
+    stopDownloads?.()
     controller.abort()
     clearTimeout(timer)
     clearInterval(interval)

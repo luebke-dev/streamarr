@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
 from streamarr.modules.admin.services.admin_playbacks import (
     history_entry,
     playback_changed,
@@ -21,6 +22,7 @@ from streamarr.modules.gaming.services.coordinator import (
     stop_session,
 )
 from streamarr.modules.gaming.services.session_updates import queue_sync
+from streamarr.modules.playback.schemas.activity import PlaybackSample
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.users.models.user import User
 
@@ -74,9 +76,16 @@ async def check_session_access(
             )
 
 
-async def _session_changed(owner: UUID) -> None:
+async def session_changed(owner: UUID, *, sync_push: bool = False) -> None:
     await playback_changed()
-    await queue_sync(str(owner))
+    try:
+        await get_redis_event_service().publish(
+            channel=f"user:{owner}", event="game_sessions_changed", data={}
+        )
+    except Exception:
+        logger.warning("Unable to publish game session change")
+    if sync_push:
+        await queue_sync(str(owner))
 
 
 async def record_game_start(
@@ -90,24 +99,41 @@ async def record_game_start(
             )
         except Exception as exc:
             logger.warning("Failed to write game stream history: %s", exc)
-    await _session_changed(owner)
+    await session_changed(owner, sync_push=True)
 
 
 async def checkpoint_game(
-    db, session_id: str, record: dict, elapsed: int, *, leaving: bool
+    db,
+    session_id: str,
+    record: dict,
+    elapsed: int,
+    *,
+    leaving: bool,
+    joining: bool = False,
+    telemetry: PlaybackSample | None = None,
 ):
     """Keep the last confirmed duration even if the runner ends a disconnected game."""
-    if (not leaving and elapsed < 10) or launchers.identify(record.get("media_id")):
+    if not leaving and (not telemetry or (not joining and elapsed < 10)):
+        return
+    if launchers.identify(record.get("media_id")):
         return
     try:
         reference = playback_ref(session_id)
         # Devices report every 2.5 seconds. Coalesce writes across all of them.
-        if not leaving and not await (await get_redis()).set(
-            f"streamarr:game-time:{reference}", 1, nx=True, ex=30
-        ):
+        cache = await get_redis()
+        key = f"streamarr:game-time:{reference}"
+        if leaving and telemetry:
+            # The last viewer left. A rapid resume needs a fresh baseline.
+            await cache.delete(key)
+        elif not leaving and not await cache.set(key, 1, nx=True, ex=30):
             return
         await ViewingHistoryService(db).save_game_time(
-            UUID(record["user_id"]), UUID(record["media_id"]), reference, elapsed
+            UUID(record["user_id"]),
+            UUID(record["media_id"]),
+            reference,
+            elapsed,
+            telemetry=telemetry,
+            event="stop" if leaving else "start" if joining else "progress",
         )
     except Exception as exc:
         await db.rollback()
@@ -143,7 +169,7 @@ async def stop_game(
         ) from exc
 
     owner = admin_owner or current_user.guid
-    await _session_changed(owner)
+    await session_changed(owner, sync_push=True)
     if result.get("status") == "detached":
         return result
 

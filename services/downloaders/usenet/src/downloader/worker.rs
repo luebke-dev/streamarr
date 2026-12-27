@@ -1,7 +1,7 @@
 use super::{resume::Prefix, storage};
 use super::archive;
 use crate::config::Config;
-use crate::db::Database;
+use crate::db::{Database, SavedPrefix};
 use crate::downloader::cache::ArticleCache;
 use streamarr_downloader_common::control::DownloadControl;
 use crate::downloader::decoder::{decode_yenc, is_dmca_content};
@@ -100,14 +100,23 @@ pub struct DownloadWorker {
 }
 
 async fn loop_restore(
-    db: &Database,
-    job: Uuid,
+    saved: Option<SavedPrefix>,
     path: &Path,
     count: usize,
+    written: &AtomicU64,
 ) -> Result<Prefix, String> {
     for attempt in 0.. {
-        match Prefix::restore(db, job, path, count).await {
-            Ok(p) => return Ok(p),
+        match Prefix::restore(saved, path, count).await {
+            Ok(p) => {
+                if let Some(record) = saved {
+                    // Saved bytes were credited before checking any files. Only
+                    // a failed validation may subtract them, once per file.
+                    if p.bytes == 0 {
+                        written.fetch_sub(record.bytes, Ordering::Relaxed);
+                    }
+                }
+                return Ok(p);
+            }
             Err(e) => {
                 if !storage::backoff(&e, attempt).await {
                     return Err(DownloadWorker::disk_err("Resume", path, &e));
@@ -336,11 +345,12 @@ impl DownloadWorker {
         // On retry read the original payload again, even if its URL has expired.
         let db = self.db.clone();
         let parsed = tokio::task::spawn_blocking(move || {
-            db.nzb_content(job_id).map(|xml| parse_nzb(&xml))
+            let xml = db.nzb_content(job_id)?;
+            db.prefixes(job_id).map(|saved| (parse_nzb(&xml), saved))
         }).await;
-        let nzb = match parsed {
-            Ok(Ok(Ok(nzb))) => nzb,
-            Ok(Ok(Err(e))) => {
+        let (nzb, mut checkpoints) = match parsed {
+            Ok(Ok((Ok(nzb), saved))) => (nzb, saved),
+            Ok(Ok((Err(e), _))) => {
                 self.fail_job(job_id, &format!("NZB parse error: {e}")).await;
                 return;
             }
@@ -357,8 +367,10 @@ impl DownloadWorker {
         }
 
         // --- Pre-check: STAT a sample of segments to detect dead/DMCA'd releases ---
-        // Collect all message IDs and groups from the first data file for sampling.
-        let (precheck_ids, precheck_groups) = {
+        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
+            return;
+        }
+        if checkpoints.is_empty() {
             let data_files: Vec<_> = nzb.files.iter().filter(|f| !f.is_par2()).collect();
             let ids: Vec<String> = data_files.iter()
                 .flat_map(|f| f.segments.iter().map(|s| s.message_id.clone()))
@@ -366,14 +378,7 @@ impl DownloadWorker {
             let groups: Vec<String> = data_files.first()
                 .map(|f| f.groups.clone())
                 .unwrap_or_default();
-            (ids, groups)
-        };
-
-        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
-            return;
-        }
-        if !precheck_ids.is_empty() && !self.db.has_prefix(job_id).unwrap_or(false) {
-            match self.nntp_pool.pre_check(&precheck_ids, &precheck_groups).await {
+            match self.nntp_pool.pre_check(&ids, &groups).await {
                 Ok((missing, sampled)) if sampled > 0 => {
                     let pct = (missing as f64 / sampled as f64) * 100.0;
                     if pct > 50.0 && self.nntp_pool.server_count() == 1 {
@@ -410,7 +415,29 @@ impl DownloadWorker {
                 .await;
             return;
         }
-        { let mut jobs = self.jobs.write().await; if let Some(job) = jobs.get_mut(&job_id) { job.total_bytes = total_bytes; } }
+        let (essential_files, par2_volumes) = nzb.split_par2_volumes();
+        // Keep the last durable progress visible during the full CRC pass.
+        // Never credit unrelated records, on-demand PAR2 volumes or file tails.
+        let Some(saved_bytes) = essential_files
+            .iter()
+            .filter_map(|file| checkpoints.get(&file.filename))
+            .try_fold(0u64, |total, record| total.checked_add(record.bytes))
+        else {
+            self.pause_storage(job_id, "Invalid saved byte count").await;
+            return;
+        };
+        let percent = move |bytes: u64| {
+            if total_bytes == 0 {
+                0.0
+            } else {
+                100.0 * bytes as f64 / total_bytes as f64
+            }
+        };
+        if let Some(job) = self.jobs.write().await.get_mut(&job_id) {
+            job.total_bytes = total_bytes;
+            job.downloaded_bytes = saved_bytes;
+            job.progress = percent(saved_bytes);
+        }
 
         let dest_path = PathBuf::from(&dest_dir);
         let temp_path = self.config.download.temp_directory.join(job_id.to_string());
@@ -453,7 +480,7 @@ impl DownloadWorker {
             self.pause_storage(job_id, &e.to_string()).await;
             return;
         }
-        let downloaded_bytes = Arc::new(AtomicU64::new(0));
+        let downloaded_bytes = Arc::new(AtomicU64::new(saved_bytes));
 
         // Progress reporter
         let progress_jobs = self.jobs.clone();
@@ -470,13 +497,16 @@ impl DownloadWorker {
             // EWMA-smoothed speed so the UI number doesn't jitter every tick
             // (SABnzbd bpsmeter); resets to 0 while parked since bytes stall.
             let mut speed_ewma = 0.0f64;
-            const TICK: f64 = 0.5;
+            let mut last_sample = tokio::time::Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let bytes = progress_counter.load(Ordering::Relaxed);
-                let progress = if progress_total > 0 { (bytes as f64 / progress_total as f64) * 100.0 } else { 0.0 };
+                let progress = percent(bytes);
                 let received = progress_network.load(Ordering::Relaxed);
-                let instant = ((received.saturating_sub(last_bytes)) as f64 / TICK).max(0.0);
+                let now = tokio::time::Instant::now();
+                let elapsed = now.duration_since(last_sample).as_secs_f64().max(0.001);
+                last_sample = now;
+                let instant = received.saturating_sub(last_bytes) as f64 / elapsed;
                 speed_ewma = 0.4 * instant + 0.6 * speed_ewma;
                 last_bytes = received;
 
@@ -512,7 +542,6 @@ impl DownloadWorker {
             }
         });
 
-        let (essential_files, par2_volumes) = nzb.split_par2_volumes();
         let has_par2_files = nzb.has_par2();
         let nzb_password = nzb.password.clone();
 
@@ -577,6 +606,7 @@ impl DownloadWorker {
             let failed_counter = total_failed.clone();
             let missing_counter = perm_missing.clone();
             let file_path = temp_path.join(&file.filename);
+            let saved = checkpoints.remove(&file.filename);
             let segments = file.segments.clone();
             let groups = file.groups.clone();
             let jobs = self.jobs.clone();
@@ -609,9 +639,8 @@ impl DownloadWorker {
                 // than one batch in RAM (vs. the old whole-file BTreeMap that
                 // used ~7 GB on big releases). Byte output is identical: failed
                 // segments are skipped, the rest concatenated in order.
-                let mut prefix = loop_restore(&db,jid,&file_path,segments.len()).await?;
-                written.fetch_add(prefix.bytes,Ordering::Relaxed);
-                let skip=prefix.segments;
+                let mut prefix = loop_restore(saved, &file_path, segments.len(), &written).await?;
+                let skip = prefix.segments;
                 let mut file_failed = 0usize;
 
                 // Effective batch: pipeline depth when pipelining, otherwise a
@@ -640,17 +669,14 @@ impl DownloadWorker {
                     };
                     if pipeline_depth > 1 && segments.len() > 1 {
                         let mids: Vec<String> = chunk.iter().map(|s| s.message_id.clone()).collect();
-                        let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date).await;
+                        let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date, Some(&counter)).await;
                         for (seg, (_, result)) in chunk.iter().zip(results) {
                             let decoded = match result {
                                 Ok(body) if is_dmca_content(&body) => {
                                     Err(SegmentFailure::Missing(format!("Takedown for segment {}", seg.number)))
                                 }
                                 Ok(body) => match decode_yenc(&body) {
-                                    Ok(d) if d.crc_valid => {
-                                        counter.fetch_add(d.data.len() as u64, Ordering::Relaxed);
-                                        Ok(d.data)
-                                    }
+                                    Ok(d) if d.crc_valid => Ok(d.data),
                                     _ => Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await.map(|(_, d)| d),
                                 },
                                 Err(_) if !pool.available() => Err(SegmentFailure::Unavailable),
@@ -1019,7 +1045,7 @@ impl DownloadWorker {
                 tokio::time::sleep(Duration::from_millis(base_ms + jitter)).await;
             }
 
-            let raw_body = match pool.fetch_article(&msg_id, &groups, publish_date).await {
+            let raw_body = match pool.fetch_article(&msg_id, &groups, publish_date, Some(&counter)).await {
                 Ok(b) => {
                     unavailable = false;
                     b
@@ -1054,7 +1080,6 @@ impl DownloadWorker {
             match decode_yenc(&raw_body) {
                 Ok(result) => {
                     if result.crc_valid {
-                        counter.fetch_add(result.data.len() as u64, Ordering::Relaxed);
                         return Ok((seg_num, result.data));
                     }
                     last_err = format!("CRC32 mismatch for segment {} (attempt {})", seg_num, attempt + 1);
@@ -1232,7 +1257,7 @@ impl DownloadWorker {
             self.control.wait_if_paused().await;
             let raw = match self
                 .nntp_pool
-                .fetch_article(&seg.message_id, &file.groups, publish_date)
+                .fetch_article(&seg.message_id, &file.groups, publish_date, None)
                 .await
             {
                 Ok(raw) => raw,
@@ -1467,6 +1492,37 @@ impl DownloadWorker {
 #[cfg(test)]
 mod disk_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn restore_credits_verified_data_once_and_deducts_only_invalid_files() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let data = b"good";
+        let saved = Some(SavedPrefix {
+            segments: 1,
+            bytes: data.len() as u64,
+            crc: crc32fast::hash(data),
+        });
+        let written = AtomicU64::new(4 * 4);
+        for (i, contents) in [Some(&data[..]), Some(&b"bad!"[..]), None, Some(&b"g"[..])]
+            .into_iter()
+            .enumerate()
+        {
+            let path = dir.join(i.to_string());
+            if let Some(contents) = contents {
+                std::fs::write(&path, contents).unwrap();
+            }
+            let p = loop_restore(saved, &path, 3, &written).await.unwrap();
+            assert_eq!(p.segments, usize::from(i == 0));
+            assert_eq!(written.load(Ordering::Relaxed), 16 - i as u64 * 4);
+        }
+        let fresh = loop_restore(None, &dir.join("new"), 1, &written)
+            .await
+            .unwrap();
+        assert_eq!(fresh.segments, 0);
+        assert_eq!(written.load(Ordering::Relaxed), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn directory_creation_distinguishes_capacity_from_permissions() {

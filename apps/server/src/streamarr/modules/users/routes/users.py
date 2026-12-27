@@ -2,7 +2,7 @@ import logging
 import math
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
 from streamarr.api.rate_limit import rate_limit
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.collections.services.personal_page import personal_sections
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_LOAD_OPTIONS
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -22,11 +23,13 @@ from streamarr.modules.media.services.media_hierarchy import (
     show_level,
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.schemas.statistics import PlaybackReport, ReportParams
 from streamarr.modules.playback.schemas.viewing_history import (
     PaginatedViewingHistoryResponse,
     UserViewingStats,
     ViewingHistoryWithContent,
 )
+from streamarr.modules.playback.services.statistics import playback_statistics
 from streamarr.modules.users.schemas.invite import InviteActivity
 from streamarr.modules.users.schemas.user import (
     UserAccountRead,
@@ -46,7 +49,12 @@ from streamarr.modules.users.schemas.user import (
 from streamarr.modules.users.services.friendship import FriendshipService
 from streamarr.modules.users.services.invite import InviteService
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
-from streamarr.modules.users.services.user import UserService, UserSort
+from streamarr.modules.users.services.user import (
+    UserService,
+    UserSort,
+    display_preference_key,
+    display_preferences,
+)
 from streamarr.shared.schemas import PaginatedResponse
 
 logger = logging.getLogger(__name__)
@@ -164,6 +172,18 @@ async def get_user_library_access(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
     return await _user_library_access_response(db, user_guid)
+
+
+@router.get("/stats", response_model=PlaybackReport)
+async def server_playback_stats(
+    db: DatabaseSession,
+    administrator: CurrentSuperuser,
+    params: ReportParams,
+    response: Response,
+):
+    """Only administrators can compare accounts or view server totals."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await playback_statistics(db, params, owner=None, viewer=administrator)
 
 
 @router.get("/{user_guid}", response_model=UserAccountRead)
@@ -438,8 +458,13 @@ def _gaming_prefs_from(user) -> UserGamingPreferences:
     )
 
 
-def _display_preference_key(preference_id: str, client: str) -> str:
-    return f"{client}:{preference_id}"
+def _display_prefs_data(prefs: UserDisplayPreferences, preference_id: str, client: str) -> dict:
+    if client == "web":
+        try:
+            personal_sections(preference_id, prefs.custom)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid page sections") from exc
+    return prefs.model_dump() | {"preference_id": preference_id, "client": client}
 
 
 def _display_prefs_from(
@@ -447,10 +472,7 @@ def _display_prefs_from(
     preference_id: str,
     client: str,
 ) -> UserDisplayPreferences:
-    preferences = user.display_preferences or {}
-    raw = preferences.get(_display_preference_key(preference_id, client), {})
-    if not isinstance(raw, dict):
-        raw = {}
+    raw = display_preferences(user, preference_id, client)
     return UserDisplayPreferences(
         preference_id=preference_id,
         client=client,
@@ -520,13 +542,11 @@ async def update_my_display_preferences(
     client: str = Query("web", min_length=1, max_length=80),
 ) -> UserDisplayPreferences:
     """Update the current user's display preferences for a client/view id."""
-    preference_data = prefs.model_dump()
-    preference_data["preference_id"] = preference_id
-    preference_data["client"] = client
+    preference_data = _display_prefs_data(prefs, preference_id, client)
     service = UserService(db)
     updated_user = await service.update_display_preferences(
         current_user,
-        _display_preference_key(preference_id, client),
+        display_preference_key(preference_id, client),
         preference_data,
     )
     return _display_prefs_from(updated_user, preference_id, client)
@@ -649,12 +669,10 @@ async def update_user_display_preferences(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    preference_data = prefs.model_dump()
-    preference_data["preference_id"] = preference_id
-    preference_data["client"] = client
+    preference_data = _display_prefs_data(prefs, preference_id, client)
     updated_user = await service.update_display_preferences(
         user,
-        _display_preference_key(preference_id, client),
+        display_preference_key(preference_id, client),
         preference_data,
     )
     return _display_prefs_from(updated_user, preference_id, client)
@@ -684,11 +702,13 @@ async def update_user_parental_control(
     return UserParentalControl(parental_max_age=user.parental_max_age)
 
 
-@router.get("/{user_guid}/stats", response_model=UserViewingStats)
+@router.get("/{user_guid}/stats", response_model=PlaybackReport | UserViewingStats)
 async def get_user_stats(
     user_guid: uuid.UUID,
     db: DatabaseSession,
-    _: CurrentSuperuser,
+    administrator: CurrentSuperuser,
+    params: ReportParams,
+    response: Response,
 ):
     """Get viewing statistics for a specific user. Superuser only."""
     service = UserService(db)
@@ -698,6 +718,9 @@ async def get_user_stats(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
+    response.headers["Cache-Control"] = "private, no-store"
+    if params.days is not None or params.library:
+        return await playback_statistics(db, params, owner=user_guid, viewer=administrator)
     stats = await service.get_user_stats(user_guid)
     return UserViewingStats(**stats)
 

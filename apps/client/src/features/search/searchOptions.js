@@ -12,6 +12,7 @@
 
 export function buildAvailabilityOptions(t) {
   return [
+    { label: t('searchResultsPage.availReady'), value: 'ready' },
     { label: t('searchResultsPage.availLocal'), value: 'local' },
     { label: t('searchResultsPage.availReleases'), value: 'releases' },
     { label: t('searchResultsPage.availNone'), value: 'none' },
@@ -54,24 +55,22 @@ export function buildPlayedOptions(t) {
 }
 
 /**
- * Per-media-type section configuration (icon, color, i18n label key).
+ * Per-media-type section configuration (icon and i18n label key).
  * Use buildSectionConfig(t) to materialize translated labels.
  */
 export function buildSectionConfig(t) {
   return {
-    movies: { icon: 'mdi-movie', color: 'red', label: t('searchResultsPage.sectionMovies') },
-    shows: { icon: 'mdi-television', color: 'blue', label: t('searchResultsPage.sectionShows') },
+    movies: { icon: 'mdi-movie', label: t('searchResultsPage.sectionMovies') },
+    shows: { icon: 'mdi-television', label: t('searchResultsPage.sectionShows') },
     music: {
       icon: 'mdi-account-music',
-      color: 'purple',
       label: t('searchResultsPage.sectionArtists'),
     },
     games: {
       icon: 'mdi-gamepad-variant',
-      color: 'green',
       label: t('searchResultsPage.sectionGames'),
     },
-    books: { icon: 'mdi-book', color: 'orange', label: t('searchResultsPage.sectionBooks') },
+    books: { icon: 'mdi-book', label: t('searchResultsPage.sectionBooks') },
   }
 }
 
@@ -122,6 +121,9 @@ export const FILTER_KEYS = [
   'has_description',
   'is_favorite',
   'is_played',
+  'list_guid',
+  'for_you',
+  'has_trailer',
   'person_guid',
   'exclude_person_guid',
   'studio_name',

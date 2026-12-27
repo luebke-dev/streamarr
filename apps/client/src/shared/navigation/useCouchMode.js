@@ -1,37 +1,44 @@
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { desktopNavigation } from 'src/platform/desktop/shell'
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { desktopPads } from 'src/platform/desktop/shell'
 import { useRouter } from 'vue-router'
 import { isDesktopApp } from 'src/platform/runtime'
+import { sliderEdit } from './controllerSlider'
+import { controllerHints } from './controllerHints'
 import {
   navigationRoot,
   neighbour,
   padReader,
   remoteAction,
+  selectFilter,
   targets,
+  textField,
 } from 'src/shared/navigation/tvNavigation'
 
-// Shared by the toolbar, lists and the game player. Exactly one input reader.
+// Screen size is an explicit choice. Navigation follows the last input method.
+const scaleKey = 'streamarr:couch-mode'
+const navigating = ref(false)
 const active = ref(false),
   focusId = ref(null),
   pads = ref(0),
   isSupported = ref(false)
-const fullscreen = ref(false),
-  suppressed = ref(false)
+const suppressed = ref(false)
+const keyboard = shallowRef(null)
 const explicit = new Map(),
   historyFocus = new Map()
 let elements = new Map(),
   current = null,
   root = null,
-  returnFocus = null,
+  returnFocus = new WeakMap(),
   pending = null
-let desktop,
-  observer,
+let observer,
   timer,
   resizeTimer,
   busy = false,
   count = 0,
   generation = 0
 let readPad = padReader()
+const slider = sliderEdit()
+const hints = controllerHints()
 let waitingForContent = false
 let discardInput = false
 let route = '',
@@ -44,8 +51,17 @@ const emit = (action) =>
   !document.dispatchEvent(new CustomEvent('streamarr-tv', { detail: action, cancelable: true }))
 
 function clearFocus() {
+  slider.finish()
   current?.removeAttribute?.('data-tv-focus')
   current = null
+}
+function releaseNavigation() {
+  hints.hide()
+  if (!navigating.value) return
+  navigating.value = false
+  clearFocus()
+  focusId.value = pending = null
+  returnFocus = new WeakMap()
 }
 function highlight(id, scroll = true) {
   const el = elements.get(id)
@@ -55,14 +71,20 @@ function highlight(id, scroll = true) {
   focusId.value = id
   el.setAttribute?.('data-tv-focus', '')
   if (el.tabIndex < 0 && !el.hasAttribute?.('tabindex')) el.setAttribute?.('tabindex', '-1')
-  el.focus?.({ preventScroll: true })
+  // Moving focus from a select's search input back to its label clears its filter.
+  if (!el.matches?.('.q-field') || !el.contains(document.activeElement))
+    el.focus?.({ preventScroll: true })
   if (scroll) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
 }
 function discover() {
   const scope = navigationRoot()
   if (scope !== root) {
-    if (root === document) returnFocus = focusId.value
-    if (scope === document && returnFocus) pending = returnFocus
+    // A keyboard can open above an existing dialog. Restore each layer separately.
+    if (root && current) returnFocus.set(root, focusId.value)
+    if (returnFocus.has(scope)) {
+      pending = returnFocus.get(scope)
+      returnFocus.delete(scope)
+    }
     root = scope
     clearFocus()
   }
@@ -82,10 +104,20 @@ function discover() {
       decorative: el.dataset?.couchDecorative === 'true',
     })
   }
-  if (active.value && !blocked()) {
+  if (navigating.value && !blocked()) {
     const valid = items.filter((item) => !item.decorative)
-    const desired = valid.find((item) => item.id === pending)
-    if (desired || waitingForContent || !valid.some((item) => elements.get(item.id) === current)) {
+    const targetRow = controllerReturnTarget()
+    // Occurrence numbers can change while duplicate titles in earlier rows
+    // are still offscreen. Prefer the actual card in its original row.
+    const desired = valid.find(({ id }) => {
+      if (!targetRow?.row || !targetRow.item) return id === pending
+      const el = elements.get(id)
+      return el.dataset?.couchItem === targetRow.item && rowOf(el) === targetRow.row
+    })
+    // The label of a mounted control can change while it stays focused.
+    const selected = valid.find((item) => elements.get(item.id) === current)
+    if (selected) focusId.value = selected.id
+    if (desired || waitingForContent || !selected) {
       const preferred =
         valid.find((item) =>
           elements
@@ -94,7 +126,17 @@ function discover() {
         ) ||
         valid.find((item) => elements.get(item.id).matches?.('[data-couch-item]')) ||
         valid.find((item) => elements.get(item.id).closest?.('.q-page-container'))
-      const target = desired || preferred || valid[0]
+      const focused =
+        !current &&
+        !pending &&
+        valid.find(({ id }) => {
+          const el = elements.get(id)
+          return (
+            el === document.activeElement ||
+            (el.matches?.('.q-field') && el.contains(document.activeElement))
+          )
+        })
+      const target = desired || focused || preferred || valid[0]
       waitingForContent = !preferred && scope === document && !desired
       if (target && elements.get(target.id) === current && !desired) return items
       if (desired) pending = null
@@ -105,30 +147,51 @@ function discover() {
   return items
 }
 function reportLayout() {
-  if (isSupported.value && !blocked()) return discover()
+  if (count && !blocked()) return discover()
 }
 function refresh() {
-  if (!active.value || blocked()) return
+  if (!navigating.value || blocked()) return
   clearTimeout(resizeTimer)
   resizeTimer = setTimeout(() => {
-    if (active.value && !blocked()) discover()
+    if (navigating.value && !blocked()) {
+      discover()
+      hints.update(current)
+    }
   }, 60)
 }
+function rowOf(element) {
+  return element?.closest?.('[data-tv-row]')?.dataset.tvRow
+}
+
 function onRoute(key) {
   if (route && focusId.value && root === document) {
-    historyFocus.set(route, focusId.value)
+    historyFocus.set(route, {
+      id: focusId.value,
+      row: rowOf(current),
+      item: current?.dataset?.couchItem,
+    })
     if (historyFocus.size > 40) historyFocus.delete(historyFocus.keys().next().value)
   }
   route = key
-  returnFocus = null
+  returnFocus = new WeakMap()
+  keyboard.value = null
   waitingForContent = true
-  pending = historyFocus.get(key)
+  pending = historyFocus.get(key)?.id
   focusId.value = null
   clearFocus()
   refresh()
 }
+
+// Reveal only the deferred row and card needed to restore gamepad focus.
+export function controllerReturnTarget() {
+  if (!navigating.value || !pending || root !== document) return
+  const saved = historyFocus.get(route)
+  if (pending === saved?.id) return saved
+}
+
 async function move(direction, steps = 1) {
-  if (!active.value || blocked()) return
+  if (blocked()) return
+  navigating.value = true
   const items = reportLayout()
   if (!items) return
   pending = null
@@ -138,55 +201,68 @@ async function move(direction, steps = 1) {
   highlight(id)
 }
 async function activate() {
-  if (!active.value || blocked()) return
+  if (blocked()) return
+  navigating.value = true
   reportLayout()
+  if (slider.handle('activate', current, root)) return
+  const field = textField(current)
+  if (field) {
+    keyboard.value = { field }
+    return
+  }
   current?.click?.()
-}
-async function setFullscreen(value) {
-  if (!desktop) return null
-  const result = await desktop.fullscreen(value)
-  if (result?.kind !== 'failed') fullscreen.value = result?.fullscreen ?? value
-  return result
 }
 function setSuppressed(value) {
   suppressed.value = Boolean(value)
   if (value) {
-    clearFocus()
+    keyboard.value = null
+    releaseNavigation()
     discardInput = true
     readPad = padReader()
   } else refresh()
 }
-async function setActive(value, expand = true) {
+async function setActive(value) {
   if (!isSupported.value) return
-  const state = await desktop?.setActive(value)
-  active.value = state?.active ?? value
-  if (!active.value) readPad = padReader()
-  document.body.classList.toggle('tv-mode', active.value)
-  if (active.value) {
-    await nextTick()
-    reportLayout()
-    if (expand) await setFullscreen(true)
-  } else {
-    if (current === document.activeElement) current.blur()
-    clearFocus()
-    focusId.value = null
-    if (expand || fullscreen.value) await setFullscreen(false)
+  active.value = value
+  try {
+    if (value) localStorage.setItem(scaleKey, '1')
+    else localStorage.removeItem(scaleKey)
+  } catch {
+    // The chosen scale still works for the open page if storage is blocked.
   }
-  startPolling()
+  document.body.classList.toggle('tv-mode', active.value)
+  await nextTick()
+  refresh()
 }
+
 async function dispatch(action, steps = 1) {
   if (blocked() || !count) return
-  if (!active.value && document.querySelector('.native-playback') && emit(action)) return
-  if (!active.value && action === 'back') return emit(action)
-  if (!active.value) {
-    if (['toggle', 'pause', 'play', 'stop', 'rewind', 'forward'].includes(action))
-      return emit(action)
-    await setActive(true, false)
-    if (action === 'activate' || directions.includes(action)) return
-  }
   const portal = navigationRoot()
+  const exit = action === 'escape' || action === 'back'
+  if (keyboard.value) {
+    if (exit) {
+      keyboard.value = null
+      return
+    }
+    const keys = portal.querySelector('[data-tv-keyboard]')
+    if (!keys) return
+    if (!directions.includes(action) && action !== 'activate') {
+      keys.querySelector(`[data-tv-action="${action}"]`)?.click()
+      return
+    }
+  }
+  if (action !== 'activate' && slider.handle(action, current, portal)) return
+  if (action === 'leftBumper' || action === 'rightBumper') {
+    if (portal !== document) return
+    if (emit(action)) {
+      navigating.value = true
+      refresh()
+      return
+    }
+    action = action === 'leftBumper' ? 'rewind' : 'forward'
+  }
   if (portal !== document && portal.matches('.q-dialog__inner,.q-menu')) {
-    if (action === 'escape' || action === 'back') {
+    if (exit) {
       const target = document.activeElement || document.body
       for (const type of ['keydown', 'keyup'])
         target.dispatchEvent(
@@ -194,27 +270,50 @@ async function dispatch(action, steps = 1) {
         )
       return
     }
-  } else if (emit(action)) return
+  } else if (emit(action)) {
+    if (['menu', 'search'].includes(action) && !document.querySelector('.native-playback')) {
+      navigating.value = true
+      refresh()
+    }
+    return
+  }
   if (action === 'play' || action === 'toggle') {
+    navigating.value = true
+    reportLayout()
+    const field = action === 'play' && selectFilter(current)
+    if (field) {
+      keyboard.value = { field }
+      return
+    }
     if (current?.matches?.('.hero-btn-primary')) return activate()
     return current?.dispatchEvent?.(new CustomEvent('tv-play'))
   }
   if (directions.includes(action)) return move(action, steps)
   if (action === 'activate') return activate()
-  if (action === 'escape' || action === 'back') return setActive(false)
+  if (exit) releaseNavigation()
 }
 function queue(action, steps) {
   const token = generation
-  work = work.then(() => token === generation && dispatch(action, steps)).catch(() => {})
+  work = work
+    .then(async () => {
+      if (token !== generation) return
+      await dispatch(action, steps)
+      if (token === generation && !blocked()) hints.update(current)
+    })
+    .catch(() => {})
 }
 function keydown(event) {
   if (blocked()) return
+  // The non-bubbling keys sent directly to a slider must reach Quasar.
+  if (!event.bubbles && event.target?.matches?.('[role="slider"]')) return
+  if (event.isTrusted) hints.hide()
+  if (event.key === 'Tab') return releaseNavigation()
   const action = remoteAction(event)
   if (!action) return
   const editable = event.target?.closest?.('input,textarea,select,[contenteditable=true]')
   if (editable && !['escape', 'back'].includes(action)) return
   if (editable && event.key === 'Backspace') return
-  if (!active.value) {
+  if (!navigating.value) {
     if (!shell() || ['escape', 'activate'].includes(action)) return
     if (action === 'back' && event.key === 'Backspace') return
     if (directions.includes(action) && !event.target.matches?.('body,html,[data-tv-focus]')) return
@@ -230,8 +329,9 @@ function keydown(event) {
   if (!event.repeat || directions.includes(action)) queue(action)
 }
 async function poll() {
-  if (busy || (!active.value && !shell())) return
-  if (blocked() || (shell() && !document.hasFocus())) {
+  if (busy) return
+  if (!shell() || blocked() || !document.hasFocus()) {
+    hints.hide()
     discardInput = true
     return
   }
@@ -241,10 +341,10 @@ async function poll() {
     const skip = discardInput
     discardInput = false
     let connected
-    if (desktop) {
+    if (isDesktopApp()) {
       // SDL returns standard button indices and axes. Never read a second
       // copy from WebKit while the native controller subsystem is active.
-      connected = await desktop.pads()
+      connected = await desktopPads()
     } else {
       try {
         connected = Array.from(navigator.getGamepads?.() || []).filter(
@@ -254,47 +354,47 @@ async function poll() {
         connected = []
       }
     }
-    if (token !== generation || blocked() || (shell() && !document.hasFocus())) return
+    if (token !== generation || blocked() || !document.hasFocus()) return
+    if (Boolean(pads.value) !== Boolean(connected.length)) startPolling(connected.length)
+    if (pads.value && !connected.length) {
+      slider.finish()
+      hints.hide()
+    }
     pads.value = connected.length
     const actions = readPad(connected, performance.now())
-    if (!skip) for (const action of actions) queue(action)
+    if (!skip && actions.length) {
+      hints.wake()
+      for (const action of actions) queue(action)
+    }
   } finally {
     busy = false
   }
 }
-function startPolling() {
+function startPolling(connected = pads.value) {
   clearInterval(timer)
   // The router can still be resolving a lazy layout on the first mount.
-  timer = setInterval(poll, active.value ? 40 : 90)
+  timer = setInterval(poll, connected ? 40 : 90)
 }
 async function mount() {
   if (++count > 1) return
   const token = ++generation
-  // The shorter screen edge stays stable when a phone rotates. Keep TV
-  // navigation available to remotes and large touch displays.
-  if (
-    !isDesktopApp() &&
-    navigator.maxTouchPoints > 0 &&
-    Math.min(window.screen.width, window.screen.height) < 600
-  )
-    return
-  if (isDesktopApp()) {
-    try {
-      const controls = desktopNavigation()
-      const state = await controls.state()
-      const connected = await controls.pads()
-      if (token !== generation) return
-      desktop = controls
-      pads.value = connected.length
-      active.value = state.active
-    } catch {
-      if (!shell()) return
-    }
+  // The size preference is independent of controller navigation.
+  const compact = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600
+  isSupported.value = isDesktopApp() || !compact
+  try {
+    active.value = isSupported.value && localStorage.getItem(scaleKey) === '1'
+  } catch {
+    active.value = false
   }
-  if (token !== generation) return
-  isSupported.value = true
   document.body.classList.toggle('tv-mode', active.value)
+  if (isDesktopApp()) {
+    const connected = await desktopPads()
+    if (token !== generation) return
+    pads.value = connected?.length ?? 0
+  }
   document.addEventListener('keydown', keydown, true)
+  document.addEventListener('pointerdown', releaseNavigation, true)
+  document.addEventListener('pointermove', hints.hide, true)
   window.addEventListener('resize', refresh)
   observer = new MutationObserver(refresh)
   observer.observe(document.body, { childList: true, subtree: true })
@@ -307,8 +407,10 @@ function unmount() {
   clearInterval(timer)
   clearTimeout(resizeTimer)
   observer?.disconnect()
-  desktop = null
   document.removeEventListener('keydown', keydown, true)
+  document.removeEventListener('pointerdown', releaseNavigation, true)
+  document.removeEventListener('pointermove', hints.hide, true)
+  hints.hide()
   window.removeEventListener('resize', refresh)
   document.body.classList.remove('tv-mode')
   clearFocus()
@@ -318,37 +420,40 @@ function unmount() {
   readPad = padReader()
   route = ''
   discardInput = waitingForContent = false
-  root = returnFocus = pending = focusId.value = null
-  active.value = isSupported.value = suppressed.value = fullscreen.value = false
+  root = pending = focusId.value = keyboard.value = null
+  returnFocus = new WeakMap()
+  active.value = isSupported.value = suppressed.value = navigating.value = false
 }
-// Shared by the library and admin shells. A pinned sidebar participates in
-// page navigation, while a temporary drawer owns focus until it closes.
-export function useCouchDrawer(handleLocal) {
+// Layouts handle their own controls before falling back to route history.
+export function useControllerActions(handle) {
   const router = useRouter()
-  const leftDrawerOpen = ref(false)
-  const toggleLeftDrawer = () => {
-    leftDrawerOpen.value = !leftDrawerOpen.value
-  }
   function onAction(event) {
     if (event.defaultPrevented) return
     const action = event.detail
-    const exit = action === 'back' || action === 'escape'
-    if (handleLocal?.(action, exit)) event.preventDefault()
-    else if (action === 'menu') {
-      toggleLeftDrawer()
-      event.preventDefault()
-    } else if (exit && leftDrawerOpen.value && navigationRoot() !== document) {
-      leftDrawerOpen.value = false
-      event.preventDefault()
-    } else if (action === 'back' && router.currentRoute.value.path !== '/') {
+    if (handle(action, action === 'back' || action === 'escape')) event.preventDefault()
+    else if (action === 'back' && router.currentRoute.value.path !== '/') {
       if (router.options.history.state.back) router.back()
       else router.replace('/')
       event.preventDefault()
     }
   }
-  watch(leftDrawerOpen, () => nextTick(refresh))
   onMounted(() => document.addEventListener('streamarr-tv', onAction))
   onBeforeUnmount(() => document.removeEventListener('streamarr-tv', onAction))
+}
+
+export function useCouchDrawer() {
+  const leftDrawerOpen = ref(false)
+  const toggleLeftDrawer = () => {
+    leftDrawerOpen.value = !leftDrawerOpen.value
+  }
+  useControllerActions((action, exit) => {
+    if (action === 'menu') toggleLeftDrawer()
+    else if (exit && leftDrawerOpen.value && navigationRoot() !== document)
+      leftDrawerOpen.value = false
+    else return false
+    return true
+  })
+  watch(leftDrawerOpen, () => nextTick(refresh))
   return { leftDrawerOpen, toggleLeftDrawer }
 }
 
@@ -357,19 +462,19 @@ export function useCouchMode() {
   onBeforeUnmount(unmount)
   return {
     active,
+    keyboard,
+    hints: hints.state,
     focusId,
     pads,
-    fullscreen,
+    navigating,
     isSupported,
     setSuppressed,
     suppressed,
-    setFullscreen,
     registerElement: (id, el) => (el ? explicit.set(id, el) : explicit.delete(id)),
     reportLayout,
     move,
     activate,
     setActive,
-    toggle: () => setActive(!active.value),
     onRoute,
     refresh,
   }

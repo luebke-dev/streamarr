@@ -452,6 +452,7 @@ import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { playerTrack } from 'src/features/music/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import { getMyDevices } from 'src/shared/devices/deviceApi'
+import { videoSample } from 'src/features/playback/progress/playbackSample'
 import {
   getPlaybackResume,
   getContinueWatching,
@@ -1164,12 +1165,14 @@ function restart(seconds, paused) {
   return play({ ...current.item, progress_seconds: seconds }, paused)
 }
 
-function report(position, duration) {
+function report(position, duration, event) {
   if (!current || !player.state.value.loaded || !position || !duration) return
   saveViewingHistory({
     content_type: current.item.movie_guid ? 'movie' : 'episode',
     content_guid: current.guid,
     playback_id: current.playbackId,
+    event_name: event || (player.state.value.paused ? 'pause' : 'progress'),
+    telemetry: videoSample(current.stream?.stream_info, current.stream?.playback_method),
     progress_seconds: Math.floor(position),
     duration_seconds: Math.floor(duration),
     progress_percentage: Math.min(100, (position * 100) / duration),
@@ -1202,7 +1205,7 @@ function close(endPosition) {
     return
   }
   const { position, duration } = player.state.value
-  report(typeof endPosition === 'number' ? endPosition : position, duration)
+  report(typeof endPosition === 'number' ? endPosition : position, duration, 'stop')
   const { stream } = current
   current = null
   episode.value = null
@@ -1331,7 +1334,12 @@ async function play(item, paused = false, recovering = false) {
       startingDesktop = true
       const summary = await player.start(guid, item.progress_seconds ?? 0)
       if (id !== generation) return
-      current = { guid, item, playbackId }
+      current = {
+        guid,
+        item,
+        playbackId,
+        stream: { stream_info: summary?.stream_info, playback_method: summary?.playback_method },
+      }
       if (player.state.value.active === false) return fail()
       emit('game-volume', levels.value.pipGameVolume / 100)
       await player.setTrackProperty('volume', levels.value.pipVideoVolume)

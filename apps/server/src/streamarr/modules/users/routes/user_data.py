@@ -110,31 +110,3 @@ async def mark_media_unfavorite(
         MediaUserDataUpdate(is_favorite=False),
         background_tasks,
     )
-
-
-@router.post("/{item_guid}/like", response_model=MediaUserData)
-async def mark_media_liked(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-    item_guid: uuid.UUID,
-):
-    """Like an item for the current user."""
-    media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
-    return await apply_media_user_data_update(
-        db, current_user, media_item, MediaUserDataUpdate(is_liked=True)
-    )
-
-
-@router.delete("/{item_guid}/like", response_model=MediaUserData)
-async def mark_media_unliked(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-    item_guid: uuid.UUID,
-):
-    """Unlike an item for the current user."""
-    media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
-    return await apply_media_user_data_update(
-        db, current_user, media_item, MediaUserDataUpdate(is_liked=False)
-    )

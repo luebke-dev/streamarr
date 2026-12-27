@@ -235,7 +235,7 @@ class OIDCClient:
     def is_enabled(self) -> bool:
         """Whether OIDC is enabled and configured."""
         self._refresh_config()
-        return (
+        return bool(
             self.config.enabled
             and self.config.client_id
             and self.config.client_secret

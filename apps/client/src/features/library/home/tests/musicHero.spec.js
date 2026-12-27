@@ -2,6 +2,7 @@ import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QBtn, QCarousel, QCarouselControl, QCarouselSlide, QIcon } from 'quasar'
 import { afterEach, expect, it, vi } from 'vitest'
+import { sectionListBySource } from 'src/features/library/lists/sectionLists'
 import { api } from 'src/shared/api/client'
 import { useMediaRowActions } from 'src/features/library/home/useMediaSection'
 import { playLibraryMusic } from 'src/features/music/musicPlayback'
@@ -9,7 +10,9 @@ import { getGenresWithItems } from 'src/features/search/searchApi'
 import AllGenresSection from 'src/features/library/sections/AllGenresSection.vue'
 import HeroCarouselSection from 'src/features/library/sections/HeroCarouselSection.vue'
 import MusicLibraryLinks from 'src/features/library/sections/MusicLibraryLinks.vue'
+import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 
+vi.mock('src/features/library/lists/sectionLists', () => ({ sectionListBySource: vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
@@ -54,16 +57,57 @@ async function hero(rendered_items) {
 }
 afterEach(() => vi.clearAllMocks())
 
+it('loads resume information only for the selected show, including rapid swipes back', async () => {
+  const rendered_items = Array.from({ length: 10 }, (_, i) => ({
+    guid: 'show-' + i,
+    media_type: 'SHOWS',
+    backdrop_path: '/hero.jpg',
+    title: 'Show ' + i,
+  }))
+  let resolveFirst
+  api.get
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
+    .mockResolvedValueOnce({ data: { season_number: 4, episode_number: 5 } })
+  const view = mount(HeroCarouselSection, {
+    props: { section: { rendered_items }, mediaType: 'SHOWS' },
+    global: config(),
+  })
+  try {
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/show-0/resume')
+    const carousel = view.getComponent(QCarousel)
+    carousel.vm.$emit('update:modelValue', 2)
+    await flushPromises()
+    expect(api.get).toHaveBeenLastCalledWith('/api/media/shows/show-1/resume')
+    carousel.vm.$emit('update:modelValue', 1)
+    await flushPromises()
+    resolveFirst({ data: { season_number: 2, episode_number: 3 } })
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(view.get('.carousel-subtitle').text()).toBe('S02E03')
+  } finally {
+    view.unmount()
+  }
+})
+
 it('offers only music filters in the library and leaves search to the main navigation', () => {
   const view = mount(MusicLibraryLinks, {
     global: { components: { QBtn, QIcon } },
   })
   const filters = view.get('nav').findAllComponents(QBtn)
   expect(filters.map((button) => button.props('to'))).toEqual([
-    { path: '/search', query: { media_type: 'ALBUMS' } },
-    { path: '/search', query: { media_type: 'ARTISTS' } },
-    { path: '/search', query: { media_type: 'SONGS' } },
-    { path: '/search', query: { media_type: 'MUSIC', is_favorite: 'true' } },
+    { path: '/search', query: { availability: 'ready', media_type: 'ALBUMS' } },
+    { path: '/search', query: { availability: 'ready', media_type: 'ARTISTS' } },
+    { path: '/search', query: { availability: 'ready', media_type: 'SONGS' } },
+    {
+      path: '/search',
+      query: { availability: 'ready', media_type: 'MUSIC', is_favorite: 'true' },
+    },
   ])
   view.unmount()
 })
@@ -105,6 +149,28 @@ it('offers only listen and details in the hero, even for a single album without 
   view.unmount()
 })
 
+it('opens this account’s weekly radar as an existing playlist, even without local songs', async () => {
+  sectionListBySource.mockResolvedValueOnce({ guid: 'radar', name: 'Release Radar', item_count: 7 })
+  const view = await hero([])
+  expect(sectionListBySource).toHaveBeenCalledWith('music:release-radar')
+  const card = view.get('.release-radar')
+  expect(card.text()).toContain('Release Radar')
+  expect(card.text()).toContain('7')
+  await card.trigger('click')
+  expect(push).toHaveBeenCalledWith('/playlists/radar')
+  view.unmount()
+})
+
+it('keeps radar navigation without offering unplayable mixes in a metadata-only library', async () => {
+  sectionListBySource.mockResolvedValueOnce({ guid: 'radar', name: 'Release Radar', item_count: 2 })
+  const view = mount(MusicMixCards, { props: { radarOnly: true }, global: config() })
+  await flushPromises()
+  expect(view.findAll('.music-mix')).toHaveLength(1)
+  await view.get('.release-radar').trigger('click')
+  expect(push).toHaveBeenCalledWith('/playlists/radar')
+  view.unmount()
+})
+
 it('leaves navigation available when the selection is empty', async () => {
   const view = await hero([])
   expect(view.findAll('nav')).toHaveLength(1)
@@ -128,3 +194,32 @@ it('plays an album from a genre row through the audio player, without opening a 
   expect(push).not.toHaveBeenCalled()
   view.unmount()
 })
+
+it.each(['GAMES', null])(
+  'shows IGDB games with artwork and year, without a false Play button (%s)',
+  async (mediaType) => {
+    const item = {
+      guid: 'game-1',
+      title: 'Star Meadow',
+      media_type: 'GAMES',
+      availability_status: 'unknown',
+      release_date: '2022-10-25',
+      backdrop_path: '/hero.jpg',
+      description: 'Travel through meadows',
+    }
+    const view = mount(HeroCarouselSection, {
+      props: { section: { rendered_items: [item] }, mediaType },
+      global: config(),
+    })
+    try {
+      await flushPromises()
+      expect(view.get('.release-year').text()).toBe('2022')
+      expect(view.find('.hero-btn-primary').exists()).toBe(false)
+      await view.get('.hero-btn-secondary').trigger('click')
+      expect(view.emitted('navigate-to-item')[0][0]).toMatchObject({ guid: 'game-1' })
+      expect(api.get).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  },
+)

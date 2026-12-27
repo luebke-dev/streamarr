@@ -29,19 +29,15 @@ from streamarr.modules.artwork.overlays.renderer import (
     OverlayRenderError,
     iter_template_entries,
 )
+from streamarr.modules.artwork.overlays.scopes import item_scope, matching_scopes
 from streamarr.modules.artwork.services.image_cache import (
     ImageCacheError,
     ImageCacheService,
 )
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.media.services.media_hierarchy import episode_clause
 
 logger = logging.getLogger(__name__)
-
-
-_MEDIA_SCOPE_TOKENS = {
-    "MOVIES": OverlayMediaScope.MOVIE,
-    "SHOWS": OverlayMediaScope.SHOW,
-}
 
 
 @dataclass(slots=True)
@@ -121,9 +117,7 @@ class OverlayService:
                 skipped_reason="item-not-found",
             )
 
-        scope = _MEDIA_SCOPE_TOKENS.get(
-            getattr(item.media_type, "value", str(item.media_type)),
-        )
+        scope = item_scope(item)
         if scope is None:
             return OverlayApplyResult(
                 media_guid=media_guid,
@@ -254,9 +248,7 @@ class OverlayService:
         item = await self._load_item(media_guid)
         if item is None:
             return []
-        scope = _MEDIA_SCOPE_TOKENS.get(
-            getattr(item.media_type, "value", str(item.media_type)),
-        )
+        scope = item_scope(item)
         if scope is None:
             return []
         context = await self.render_context(item)
@@ -268,20 +260,25 @@ class OverlayService:
     # ------------------------------------------------------------------
 
     async def render_context(self, item: MediaItem) -> dict[str, Any]:
-        if item.media_type != MediaType.SHOWS:
+        if item.media_type not in (MediaType.SHOWS, MediaType.SEASONS):
             return build_render_context(item)
         # Series files live on direct children or episodes below seasons.
-        # Group by codecs so even long shows don't load each episode into memory.
+        # One vote per episode regardless of the number of copies or encodes.
         children = select(MediaItem.guid).where(MediaItem.parent_guid == item.guid)
         episodes = select(MediaItem.guid).where(MediaItem.parent_guid.in_(children))
         stmt = (
             select(
-                func.max(MediaFile.height).label("height"),
-                func.max(MediaFile.width).label("width"),
+                MediaFile.media_item_guid,
+                MediaFile.height,
+                MediaFile.width,
                 MediaFile.codec,
             )
-            .where(MediaFile.media_item_guid.in_(children.union_all(episodes)))
-            .group_by(MediaFile.codec)
+            .join(MediaItem, MediaItem.guid == MediaFile.media_item_guid)
+            .where(
+                MediaFile.media_item_guid.in_(children.union_all(episodes)),
+                episode_clause(),
+                func.trim(MediaFile.file_path) != "",
+            )
         )
         return build_render_context(item, descendants=list((await self.db.execute(stmt)).all()))
 
@@ -303,11 +300,8 @@ class OverlayService:
             select(OverlayTemplate)
             .where(OverlayTemplate.enabled.is_(True))
             .where(OverlayTemplate.target == target)
-            .where(
-                OverlayTemplate.media_scope.in_(
-                    (scope, OverlayMediaScope.BOTH)
-                )
-            )
+            .where(OverlayTemplate.badge.is_(None))
+            .where(OverlayTemplate.media_scope.in_(matching_scopes(scope)))
             .order_by(OverlayTemplate.z_order.asc(), OverlayTemplate.guid)
         )
         return list((await self.db.execute(stmt)).scalars().all())

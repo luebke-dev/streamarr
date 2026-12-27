@@ -549,6 +549,11 @@ configs:
               proxy_send_timeout 3600s;
               proxy_pass $$runner$$request_uri;
           }
+          # OAuth client discovery belongs to the API even at the origin root.
+          location /.well-known/oauth- {
+              set $$backend http://backend:8000;
+              proxy_pass $$backend;
+          }
           location /api/ {
               set $$backend http://backend:8000;
               proxy_pass $$backend;

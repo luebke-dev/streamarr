@@ -9,6 +9,7 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -16,10 +17,11 @@ from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
-from streamarr.modules.collections.models.list import List, ListItem
+from streamarr.modules.collections.services.favorite_scope import protected_items
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.media.models.media import MediaFile
 from streamarr.modules.playback.services import trickplay
+from streamarr.modules.storage.models import FileRetention
 
 logger = logging.getLogger(__name__)
 
@@ -640,7 +642,10 @@ class StorageCleanupService:
         try:
             # Find media files in this library path
             files_result = await self.db.execute(
-                select(MediaFile).where(MediaFile.file_path.like(f"{library_path}%"))
+                select(MediaFile).where(
+                    MediaFile.file_path.like(f"{library_path}%"),
+                    MediaFile.file_path.not_in(select(FileRetention.file_path)),
+                )
             )
             media_files = files_result.scalars().all()
 
@@ -751,6 +756,7 @@ class StorageCleanupService:
             select(MediaFile)
             .where(MediaFile.file_path.like(f"{mount_prefix}%"))
             .where(MediaFile.created_at < cutoff)
+            .where(MediaFile.file_path.not_in(select(FileRetention.file_path)))
         )
         candidates = list(result.scalars().all())
 
@@ -849,6 +855,8 @@ class StorageCleanupService:
         rows = await self.db.execute(
             select(MediaFile.file_path).where(
                 MediaFile.file_path.like(f"{mount_prefix}%")
+            ).union(
+                select(FileRetention.file_path).where(FileRetention.file_path.like(f"{mount_prefix}%"))
             )
         )
         referenced_top_level: set[str] = set()
@@ -895,57 +903,14 @@ class StorageCleanupService:
         if self.db is None:
             raise RuntimeError("Cannot check protected items without a database session")
 
-        from sqlalchemy import literal_column
+        return await protected_items(self.db, media_item_guids, favorites=include_favorites)
 
-        anchor = (
-            select(
-                MediaItem.guid.label("origin"),
-                MediaItem.guid.label("node"),
-                MediaItem.parent_guid,
-                literal_column("0").label("depth"),
-            )
-            .where(MediaItem.guid.in_(media_item_guids))
-            .cte(name="prot_lineage", recursive=True)
-        )
-        recursive = (
-            select(
-                anchor.c.origin,
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                (anchor.c.depth + 1),
-            )
-            .join(anchor, MediaItem.guid == anchor.c.parent_guid)
-            .where(anchor.c.depth < 3)
-        )
-        cte = anchor.union_all(recursive)
+    async def cleanup_expired_favorites(self) -> Mapping[str, int | str]:
+        from streamarr.modules.storage.services.retention_cleanup import FavoriteCleanup
 
-        protected: set = set()
-
-        # Monitored lineage — always protected.
-        mon_match = (
-            select(cte.c.origin)
-            .join(MediaItem, MediaItem.guid == cte.c.node)
-            .where(MediaItem.monitored.is_(True))
-            .distinct()
-        )
-        protected.update(
-            row[0] for row in (await self.db.execute(mon_match)).all()
-        )
-
-        # Favorited lineage — gated like the legacy behaviour.
-        if include_favorites:
-            fav_match = (
-                select(cte.c.origin)
-                .join(ListItem, ListItem.item_guid == cte.c.node)
-                .join(List, List.guid == ListItem.list_guid)
-                .where(List.list_type == "FAVORITES")
-                .distinct()
-            )
-            protected.update(
-                row[0] for row in (await self.db.execute(fav_match)).all()
-            )
-
-        return protected
+        if self.db is None:
+            return {"error": "No database session available", "files_deleted": 0}
+        return await FavoriteCleanup(self.db).run()
 
     async def run_full_cleanup(
         self,
@@ -984,6 +949,7 @@ class StorageCleanupService:
                 max_age_days=download_max_age_days,
             ),
             "orphaned_files": await self.cleanup_orphaned_media_files(),
+            "expired_favorites": await self.cleanup_expired_favorites(),
             "duplicates": duplicates,
         }
 

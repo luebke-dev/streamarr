@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
-from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.acquisition.services.release_search import ReleaseSearchService
 from streamarr.modules.acquisition.services.rss_sync import RssSyncService
+from streamarr.modules.indexers.services.indexer import IndexerService
+from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
+from streamarr.modules.media.models.media import MediaItem, MediaType
 
 
 async def _show_tree(db: AsyncSession, *, with_file: bool = False):
@@ -152,34 +152,10 @@ class TestRssAnnouncedEpisode:
         assert leaves == [movie.guid]
 
 
-class TestRssCategoryFilter:
-    def test_filter_uses_movie_and_show_categories(self):
-        class _Cat:
-            def __init__(self, cid, kind):
-                self.newznab_category_id = cid
-                self.category_type = kind
-
-        class _Indexer:
-            categories = [_Cat(2000, "movie"), _Cat(5000, "show"),
-                          _Cat(3000, "music"), _Cat(1000, "game")]
-
-        assert IndexerService._rss_category_filter(_Indexer()) == "2000,5000"
-
-    def test_filter_is_none_without_relevant_categories(self):
-        class _Cat:
-            newznab_category_id = 3000
-            category_type = "music"
-
-        class _Indexer:
-            categories = [_Cat()]
-
-        assert IndexerService._rss_category_filter(_Indexer()) is None
-
-
 class TestPromotionRecordsProvenance:
     async def test_promote_special_matches_naming_preview(self, db_session: AsyncSession, tmp_path):
-        from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
         from streamarr.modules.libraries.models.library import Library
+        from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
         from streamarr.modules.media.models.media import MediaFile
         from streamarr.modules.settings.services.store import SettingsService
 
@@ -253,7 +229,7 @@ class TestPromotionRecordsProvenance:
 
 
 class TestRssCategoryGroups:
-    def test_movies_and_shows_are_requested_separately(self):
+    def test_movie_show_and_game_feeds_are_requested_separately(self):
         """One combined request lets TV dominate the window and hides every movie."""
         class _Cat:
             def __init__(self, cid, kind):
@@ -265,10 +241,13 @@ class TestRssCategoryGroups:
                 _Cat(2000, "movie"),
                 _Cat(5000, "show"),
                 _Cat(3000, "music"),
+                _Cat(4050, "game"),
+                _Cat(1000, "game"),
+                _Cat(4050, "game"),
             ]
 
         groups = IndexerService._rss_category_groups(_Indexer())
-        assert sorted(groups) == ["2000", "5000"]
+        assert sorted(groups) == ["1000,4050", "2000", "5000"]
 
     def test_without_relevant_categories_one_unfiltered_request(self):
         class _Indexer:

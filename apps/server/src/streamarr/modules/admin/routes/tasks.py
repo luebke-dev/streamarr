@@ -181,6 +181,12 @@ AVAILABLE_TASKS: list[TaskInfo] = [
         category="search",
     ),
     TaskInfo(
+        id="identify_game_metadata",
+        name="Match games with IGDB",
+        description="Link unambiguous games and fill in missing metadata.",
+        category="metadata",
+    ),
+    TaskInfo(
         id="backfill_age_ratings",
         name="Backfill Age Ratings",
         description="Fetch TMDB certifications for every movie/show that is missing a min_age.",
@@ -433,6 +439,7 @@ async def run_task(
             "cleanup_stale_transcoding_sessions": transcoding_tasks.cleanup_stale_transcoding_sessions,
             "audit_game_library": gaming_tasks.audit_game_library,
             "cleanup_storage": storage_tasks.cleanup_storage,
+            "identify_game_metadata": metadata_tasks.identify_game_metadata,
             "backfill_age_ratings": metadata_tasks.backfill_age_ratings,
             "reindex_all": search_tasks.reindex_all,
             "reindex_movies": search_tasks.reindex_movies,

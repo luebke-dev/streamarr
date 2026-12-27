@@ -1,5 +1,6 @@
 <template>
   <q-select
+    v-if="!options.library"
     v-model="config.media_type"
     :label="$t('pageLayouts.mediaType')"
     :options="options.mediaTypeOptions"

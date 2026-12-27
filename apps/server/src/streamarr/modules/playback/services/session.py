@@ -22,7 +22,10 @@ from streamarr.modules.computing.services.runners import (
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_access import (
+    require_game_stream_access,
+    require_media_play_access,
+)
 from streamarr.modules.media.services.media_hierarchy import is_episode_candidate
 from streamarr.modules.music.services.tracks import replay_gain, track_tags
 from streamarr.modules.playback.schemas.media_marker import PlayerMarker
@@ -45,6 +48,7 @@ from streamarr.modules.playback.services.play import (
     check_transcode_capacity,
     extract_source_info,
     prefetch_next_episode,
+    request_game_download,
     resolve_play_action,
     select_streams_for_user,
     start_transcode_container,
@@ -98,6 +102,7 @@ class PlayMediaRequest:
     requested_subtitle_stream_index: int | None
     direct_file_seek: bool = False
     local_only: bool = False
+    game_platform: str | None = None
 
 
 @dataclass(frozen=True)
@@ -450,6 +455,13 @@ class PlaybackSessionService:
         media_item = await self._load_media_item(media_id, current_user, permissions)
         content_type = content_type_for_media_type(media_item.media_type)
         await self._ensure_media_source_exists(media_id, request.media_source_id)
+        if media_item.media_type == MediaType.GAMES:
+            require_game_stream_access(permissions)
+            if request.local_only or request.media_source_id:
+                raise HTTPException(422, "Launch installed games through Coordinator")
+            return _play_action_payload(await request_game_download(
+                self.db, media_item, current_user.guid, request.game_platform
+            ))
 
         action = await resolve_play_action(
             self.db,
@@ -484,13 +496,7 @@ class PlaybackSessionService:
                 return response
             return await self._direct_book_response(current_user, content_type, media_id, file)
         if media_item.media_type == MediaType.SONGS:
-            response = await self._direct_audio_response(current_user, content_type, media_id, file)
-            # Use the selected source's measurements, including files scanned before
-            # ReplayGain was shown in catalog responses. Never probe during playback.
-            gain = replay_gain(track_tags(parse_probe_data(file.probe_data)))
-            if gain:
-                response["replay_gain"] = gain
-            return response
+            return await self._direct_audio_response(current_user, content_type, media_id, file)
 
         result = await self._stream_playback_response(
             media_item=media_item,
@@ -711,6 +717,9 @@ class PlaybackSessionService:
             media_id=media_id,
             file=file,
         )
+        # Use the selected source's existing measurements. Never probe at play time.
+        probe = parse_probe_data(file.probe_data)
+        gain = replay_gain(track_tags(probe))
         return {
             "status": "ready",
             "token": play_token.token,
@@ -721,6 +730,8 @@ class PlaybackSessionService:
             "width": 0,
             "height": 0,
             "audio_only": True,
+            "audio_codec": extract_source_info(probe).get("audio_codec"),
+            **({"replay_gain": gain} if gain else {}),
             "message": "Ready to play",
             "markers": await MediaMarkerService(self.db).get_effective_markers(
                 media_id

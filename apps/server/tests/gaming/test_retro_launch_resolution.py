@@ -330,3 +330,89 @@ async def test_system_mount_rejects_missing_or_linked_files(
         "container": "/system",
         "ro": True,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("retro_profile")
+async def test_rom_choice_uses_same_file_on_next_launch_but_only_for_its_account(
+    db_session, test_user, test_user2, tmp_path, monkeypatch
+):
+    from streamarr.modules.gaming.routes import coordinator as api
+
+    monkeypatch.setattr(cp, "GAMES_LIBRARY_CONTAINER", str(tmp_path))
+    folder = tmp_path / "snes" / "Example"
+    folder.mkdir(parents=True)
+    first, other = folder / "Example (Europe).sfc", folder / "Alt (Japan).sfc"
+    first.write_bytes(b"fixture")
+    other.write_bytes(b"fixture")
+    parent = await _game_with_rom(db_session, str(first))
+    alt = await _game_with_rom(db_session, str(other))
+    alt.parent_guid = parent.guid
+    test_user.gaming_preferences = {"keyboard_layout": "de"}
+    await db_session.commit()
+    permissions = SimpleNamespace(allowed_libraries=["games"], max_game_streams=1)
+    options = await api.coordinator_platforms(
+        parent.guid, db_session, test_user, permissions
+    )
+    files = options[0].roms
+    assert {v.name for v in files} == {first.name, other.name}
+    assert str(tmp_path) not in options[0].model_dump_json()
+    chosen = next(r for r in files if r.name == other.name)
+    await api.set_game_rom(
+        parent.guid,
+        api.RomSelection(file_guid=chosen.file_guid),
+        db_session,
+        test_user,
+        permissions,
+    )
+    assert test_user.gaming_preferences["keyboard_layout"] == "de"
+    options = await api.coordinator_platforms(
+        parent.guid, db_session, test_user, permissions
+    )
+    assert [r.file_guid for r in options[0].roms if r.selected] == [chosen.file_guid]
+    for user, filename in ((test_user, other.name), (test_user2, first.name)):
+        _, _, config, _ = await api._launch_target(
+            db_session, parent.guid, api.LaunchRequest(), user, permissions
+        )
+        assert config["app_env"]["RETRO_ROM"] == "/rom/" + filename
+        if user == test_user:
+            assert config["save_game_guid"] == alt.guid
+    other.unlink()
+    with pytest.raises(api.HTTPException) as unavailable:
+        await api._launch_target(
+            db_session, parent.guid, api.LaunchRequest(), test_user, permissions
+        )
+    assert unavailable.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_rom_choice_filters_unrelated_files_and_parental_controls(
+    db_session, test_user
+):
+    from streamarr.modules.gaming.routes import coordinator as api
+
+    game = await _game_with_rom(db_session, "/library/games/roms/nes/Family (US).nes")
+    mature = await _game_with_rom(db_session, "/library/games/roms/nes/Other.nes")
+    another = await _game_with_rom(db_session, "/library/games/roms/nes/Unrelated.nes")
+    game.min_age = another.min_age = 6
+    mature.min_age = 18
+    mature.parent_guid = game.guid
+    test_user.parental_max_age = 12
+    await db_session.commit()
+    permissions = SimpleNamespace(allowed_libraries=["games"], max_game_streams=1)
+    options = await api.coordinator_platforms(
+        game.guid, db_session, test_user, permissions
+    )
+    assert [r.name for r in options[0].roms] == ["Family (US).nes"]
+    for forbidden in (mature, another):
+        await db_session.refresh(forbidden, ["files"])
+        with pytest.raises(api.HTTPException) as rejected:
+            await api.set_game_rom(
+                game.guid,
+                api.RomSelection(file_guid=forbidden.files[0].guid),
+                db_session,
+                test_user,
+                permissions,
+            )
+        assert rejected.value.status_code == 404
+    assert not test_user.gaming_preferences

@@ -49,6 +49,7 @@ describe('games carousel', () => {
     const hit = {
       id: 'local-game',
       in_library: true,
+      availability_status: 'available',
       title: 'Test',
       type: 'games',
       backdrop_path: 'https://example.org/game.jpg',

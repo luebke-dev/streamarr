@@ -12,6 +12,7 @@ from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
     MediaRelease,
     MediaReleaseLink,
+    usable_release,
 )
 
 
@@ -39,10 +40,8 @@ async def current_download(db: AsyncSession, item_id: UUID) -> Download | None:
 async def release_flags(db: AsyncSession, item_id: UUID) -> tuple[bool, bool]:
     """Check for releases and linked releases without materializing either collection."""
     releases = select(MediaRelease.guid).where(MediaRelease.media_item_guid == item_id)
-    linked = releases.join(
-        MediaReleaseLink, MediaReleaseLink.media_release_guid == MediaRelease.guid
-    ).where(MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
-    unlinked = releases.where(~MediaRelease.links.any())
+    linked = releases.where(usable_release())
+    unlinked = releases.where(MediaRelease.blacklisted_reason.is_(None), ~MediaRelease.links.any())
     result = await db.execute(select(unlinked.exists(), linked.exists()))
     has_unlinked, has_links = result.one()
     return has_unlinked or has_links, has_links

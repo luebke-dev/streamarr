@@ -3,6 +3,7 @@ import { getMediaItem } from 'src/features/library/mediaApi'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import {
   MAX_REMOTE_TRACKS,
+  audioMediaId,
   playerTrack,
   queueOptions,
   remoteMusicQueue,
@@ -130,7 +131,8 @@ export function syncMusic(player, ws, route, auth) {
       const state = musicPlaybackState(player)
       if (state === 'switching') return
       if (state === 'stopped') {
-        if (ws.currentPlayback?.value?.mediaType === 'audio') ws.clearPlaybackStatus()
+        if (['audio', 'audiobook'].includes(ws.currentPlayback?.value?.mediaType))
+          ws.clearPlaybackStatus()
         lastQueue = null
         return
       }
@@ -140,8 +142,9 @@ export function syncMusic(player, ws, route, auth) {
       const changed = queue !== lastQueue
       lastQueue = ws.isConnected.value ? queue : null
       ws.updatePlaybackStatus({
-        mediaGuid: track.guid,
-        mediaType: 'audio',
+        mediaGuid: audioMediaId(track),
+        mediaType: track.bookGuid ? 'audiobook' : 'audio',
+        ...(track.bookGuid ? { mediaSourceId: track.guid } : {}),
         mediaTitle: track.title,
         isPlaying: playing,
         position: player.currentTime,
@@ -150,7 +153,11 @@ export function syncMusic(player, ws, route, auth) {
         queue: changed && queue ? queue : undefined,
       })
       if (playing && player.currentTime > 0)
-        void confirmPlayback(track.guid, player.currentTime).catch(() => {})
+        void confirmPlayback(
+          audioMediaId(track),
+          player.currentTime,
+          track.bookGuid ? track.guid : null,
+        ).catch(() => {})
     },
   )
   return () => {
@@ -163,6 +170,11 @@ export function syncMusic(player, ws, route, auth) {
 
 export function controlMusic(player, command, payload) {
   if (!player.currentTrack) return false
+  if (
+    payload?.expected_media_guid &&
+    payload.expected_media_guid !== audioMediaId(player.currentTrack)
+  )
+    return false
   switch (command) {
     case 'playback_options':
       if (Number.isInteger(payload.sleep_minutes)) player.setSleepTimer(payload.sleep_minutes)

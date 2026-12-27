@@ -1,6 +1,7 @@
 import { nextTick, onScopeDispose, ref, watch } from 'vue'
 import { debounce } from 'quasar'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { loadSearchPage } from './searchPage'
 
 /** The header edits the URL. SearchResultsPage owns all result requests. */
 export function useHeaderSearch(router) {
@@ -8,17 +9,27 @@ export function useHeaderSearch(router) {
   const searchQuery = ref('')
   const searchInputRef = ref(null)
   const delayedSubmit = debounce(submitSearch, 200)
-  const delayedMusic = debounce(submitSearch, 500)
+  const delayedMusic = debounce(submitSearch, 320)
+
+  function prepareSearch() {
+    // Let navigation handle a failed chunk load, e.g. after a network change.
+    if (router.currentRoute.value.path !== '/search') void loadSearchPage().catch(() => {})
+  }
 
   function cancelPending() {
     delayedSubmit.cancel()
     delayedMusic.cancel()
   }
 
-  function openSearch() {
+  function currentQuery() {
     const { path, query } = router.currentRoute.value
+    return path === '/search' && typeof query.q === 'string' ? query.q : ''
+  }
+
+  function openSearch() {
     if (!searchMode.value) {
-      searchQuery.value = path === '/search' && typeof query.q === 'string' ? query.q : ''
+      prepareSearch()
+      searchQuery.value = currentQuery()
       searchMode.value = true
     }
     nextTick(() => searchInputRef.value?.focus())
@@ -41,7 +52,18 @@ export function useHeaderSearch(router) {
   function submitSearch() {
     cancelPending()
     if (!searchMode.value) return
-    const term = searchQuery.value.trim()
+    return navigate(searchQuery.value)
+  }
+
+  function controllerSearch() {
+    prepareSearch()
+    const query = searchMode.value ? searchQuery.value : currentQuery()
+    closeSearch()
+    return { query, submit: navigate }
+  }
+
+  function navigate(value) {
+    const term = value.trim()
     const { path, query } = router.currentRoute.value
     if (path !== '/search') {
       if (term.length >= 2) return router.push({ path: '/search', query: { q: term } })
@@ -68,5 +90,6 @@ export function useHeaderSearch(router) {
     closeSearch,
     updateSearch,
     submitSearch,
+    controllerSearch,
   }
 }

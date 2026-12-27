@@ -12,7 +12,6 @@
     <ListSourceFields
       v-model:list-guid="config.list_guid"
       v-model:update-source="config.list_update_source"
-      :labels="options.labels"
       :list-options="listOptions"
     />
   </template>
@@ -24,7 +23,6 @@
       :genre-options="genreOptions"
       :platform-options="platformOptions"
       mode="search"
-      @update:filters="config.filters = $event"
     />
   </template>
 </template>

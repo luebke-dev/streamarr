@@ -319,9 +319,18 @@ async def game_media(db_session: AsyncSession) -> MediaItem:
         guid=uuid_mod.uuid4(),
         title="Test Game",
         media_type=MediaType.GAMES,
+        extra_data={"coordinator": {"profile": "steam", "app_ref": "42"}},
         library_guid=library.guid,
     )
     db_session.add(media)
     await db_session.commit()
     await db_session.refresh(media)
     return media
+
+
+@pytest_asyncio.fixture
+async def mcp_enabled(db_session):
+    """Participating tests opt in just as a server administrator must."""
+    from streamarr.modules.settings.services.store import SettingsService
+
+    await SettingsService(db_session).set("permissions.mcp_enabled", True)

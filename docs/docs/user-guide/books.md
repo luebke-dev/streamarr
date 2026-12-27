@@ -8,7 +8,7 @@ Read EPUBs in Streamarr and pick up where you left off on another device. Stream
 
 ## The Books Library
 
-Open **Books** in the navigation. Your library can show favorites, unfinished books and reading lists. Select **See All** to open a full list.
+Open **Books** in the navigation. Your library can show favorites, unfinished books and reading lists. Select the **See All** card at the end of a reading list to [search within it](search.md).
 
 [![The Books library with fourteen covers in two rows for adventures, mysteries and classic novels](../assets/screenshots/previews/books-800.webp)](../assets/screenshots/books.jpg)
 
@@ -72,6 +72,10 @@ Streamarr saves your position when you turn a page or jump to a chapter. Open th
 Select **Bookmarks** and then **Add bookmark** to save a passage. Open **Bookmarks** again to return to a saved spot or remove it.
 
 Books you start appear in your [viewing history](history.md) and in the **Continue Reading** row when your library includes it.
+
+## Reading offline
+
+In the Android or desktop app, use the download icon on a supported book's detail page. Wait for the [offline copy](devices.md#offline-downloads) to finish downloading before you disconnect. Open the saved book on that device to read it.
 
 ## Downloading Book Files
 

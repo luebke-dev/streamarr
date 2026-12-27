@@ -12,6 +12,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
@@ -149,6 +150,7 @@ class TestPlayMedia:
         tmp_path, method, params, prefetch,
     ):
         from streamarr.modules.acquisition.tasks import auto_download_media_item
+        from streamarr.modules.downloads.clients.base import PREFETCH
         from streamarr.modules.indexers.services.indexer import IndexerService
         from streamarr.modules.playback.services import session, video_preparation
 
@@ -171,6 +173,16 @@ class TestPlayMedia:
         file = await _create_media_file(
             db_session, current.guid, file_name=path.name, file_path=str(path), format="mp4"
         )
+        # The worker searches only for transports configured on this server.
+        db_session.add(
+            Downloader(
+                guid=uuid.uuid4(),
+                type="usenet_downloader",
+                label="Prefetch test",
+                host="https://downloader.invalid",
+            )
+        )
+        await db_session.commit()
         # Run the queued worker inline, stopping at the indexer boundary.
         tasks = set()
         sessions = async_sessionmaker(test_db_engine, expire_on_commit=False)
@@ -195,7 +207,9 @@ class TestPlayMedia:
         assert result["playback_method"] == method
         trickplay.assert_awaited_once_with(str(path), result["session_id"] or f"direct-{file.guid}")
         if prefetch:
-            enqueue.assert_awaited_once_with(str(following.guid), None, str(test_user.guid))
+            enqueue.assert_awaited_once_with(
+                str(following.guid), None, str(test_user.guid), priority=PREFETCH
+            )
             search.assert_awaited_once()
             assert search.await_args.kwargs["query"] == "Test Series S01E02"
         else:

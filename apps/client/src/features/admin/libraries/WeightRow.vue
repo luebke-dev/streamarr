@@ -1,43 +1,69 @@
 <template>
-  <div class="row items-center q-gutter-sm">
-    <div class="col-2 text-caption text-bold" style="min-width: 90px">
-      {{ label }}
-    </div>
+  <div class="weight">
+    <strong>{{ label }}</strong>
     <q-slider
-      :model-value="modelValue"
+      :model-value="Number(value) || 0"
       :min="0"
-      :max="50"
+      :max="100"
       :step="1"
+      :disable="busy"
+      :aria-label="label"
       label
       color="primary"
-      class="col"
-      @update:model-value="$emit('update:modelValue', $event)"
+      @update:model-value="value = $event"
     />
     <q-input
-      :model-value="modelValue"
+      v-model.number="value"
+      :aria-label="label + ' · ' + t('qualityProfile.points')"
+      :disable="busy"
       type="number"
       dense
       outlined
-      :min="0"
-      :max="50"
-      style="width: 70px"
-      @update:model-value="$emit('update:modelValue', Number($event))"
+      min="0"
+      max="100"
+      step="1"
+      hide-bottom-space
+      :rules="[valid]"
     />
-    <div class="text-caption text-grey-5" style="min-width: 30px">pts</div>
   </div>
 </template>
 
 <script setup>
-defineProps({
-  label: {
-    type: String,
-    required: true,
-  },
-  modelValue: {
-    type: Number,
-    default: 0,
-  },
-})
+import { useI18n } from 'vue-i18n'
 
-defineEmits(['update:modelValue'])
+defineProps({ label: { type: String, required: true }, busy: Boolean })
+const value = defineModel({ type: [Number, String], required: true })
+const emit = defineEmits(['invalid'])
+const { t } = useI18n()
+function valid(input) {
+  const n = Number(input)
+  if (input !== '' && Number.isInteger(n) && n >= 0 && n <= 100) return true
+  emit('invalid')
+  return '0 – 100'
+}
 </script>
+
+<style scoped>
+.weight {
+  display: grid;
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr) 88px;
+  align-items: center;
+  gap: 20px;
+}
+.weight strong {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.weight :deep(.q-field__native) {
+  text-align: center;
+}
+@container system-settings (max-width: 460px) {
+  .weight {
+    grid-template-columns: minmax(0, 1fr) 72px;
+    gap: 4px 16px;
+  }
+  .weight strong {
+    grid-column: 1 / -1;
+  }
+}
+</style>

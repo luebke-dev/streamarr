@@ -1,7 +1,7 @@
 <template>
   <div>
     <HeroCarousel
-      v-if="!isMusic || loading || items.length"
+      v-if="loading || items.length"
       :items="items"
       :loading="loading"
       :item-type="itemType"
@@ -12,6 +12,7 @@
       :secondary-button-label="$t('common.moreInfo')"
       :empty-icon="emptyIcon"
       :empty-message="$t('common.noTrending', 'No trending items')"
+      @active-item="loadShowResume"
       @primary-action="$emit('play-item', $event)"
       @secondary-action="$emit('navigate-to-item', $event)"
     />
@@ -32,7 +33,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
@@ -75,7 +76,13 @@ const itemType = computed(() => {
 const isMusic = computed(() => itemType.value === 'music')
 const heroLabel = computed(() => {
   if (isMusic.value) return t('audioPlayer.featured')
-  return itemType.value === 'game' ? t('games') : t('common.trendingNow')
+  if (
+    itemType.value === 'game' &&
+    props.section.config?.source_type &&
+    props.section.config.source_type !== 'trending'
+  )
+    return t('games')
+  return t('common.trendingNow')
 })
 
 const emptyIcon = computed(() => {
@@ -89,7 +96,10 @@ const emptyIcon = computed(() => {
 function getPlayButtonLabel(item) {
   if (!item) return t('common.play')
   const type = getItemType(item)
-  if (type === 'game') return t('common.playGame')
+  if (type === 'game') {
+    // Don't offer a blind launch for catalog or download-only games.
+    return item.availability_status === 'available' ? t('common.playGame') : null
+  }
   if (type === 'book') return t('common.read')
   if (libraryForType(type) === 'MUSIC') return t('common.listen')
   if (type === 'show') {
@@ -119,21 +129,20 @@ function getSubtitle(item) {
   return null
 }
 
-async function fetchShowResumeInfo() {
-  const shows = items.value.filter((item) => getItemType(item) === 'show')
-  for (const show of shows) {
-    if (showResumeInfo.value[show.guid]) continue
-    try {
-      const res = await getShowResume(show.guid)
-      showResumeInfo.value[show.guid] = {
-        season: res?.season_number || 1,
-        episode: res?.episode_number || 1,
-      }
-    } catch (e) {
-      // Resume position unavailable; fall back to S01E01
-      logger.debug('Failed to load resume info, defaulting to S01E01', e)
-      showResumeInfo.value[show.guid] = { season: 1, episode: 1 }
+async function loadShowResume(item) {
+  const guid = item.guid
+  if (!guid || getItemType(item) !== 'show' || Object.hasOwn(showResumeInfo.value, guid)) return
+  // A fast swipe back to the same show can happen before the request completes.
+  showResumeInfo.value[guid] = null
+  try {
+    const res = await getShowResume(guid)
+    showResumeInfo.value[guid] = {
+      season: res?.season_number || 1,
+      episode: res?.episode_number || 1,
     }
+  } catch (e) {
+    logger.debug('Failed to load resume info, defaulting to S01E01', e)
+    showResumeInfo.value[guid] = { season: 1, episode: 1 }
   }
 }
 
@@ -175,24 +184,22 @@ async function loadFromTrending(mediaType) {
   if (mediaType && !trendingTypes[sources[0]]) return []
 
   const lists = await findSectionLists({ per_page: 100 })
-  const results = []
+  const groups = []
   for (const source of sources) {
     const list = lists.find((l) => l.update_source === source)
     if (!list) continue
     try {
       const entries = await sectionListItems(list.guid, mediaType, 10)
-      for (const item of entries)
-        results.push({ ...item, type: item.type || trendingTypes[source] })
+      groups.push(entries.map((item) => ({ ...item, type: item.type || trendingTypes[source] })))
     } catch (error) {
       logger.error(`Error loading trending ${source}:`, error)
     }
   }
 
-  const slides = results
-    .filter(posterPath)
-    .sort(() => Math.random() - 0.5)
-    .slice(0, 20)
-  return isMusic.value ? carouselItems(slides) : slides
+  const slides = Array.from({ length: 10 }, (_, rank) =>
+    groups.map((group) => group[rank]).filter(Boolean),
+  ).flat()
+  return carouselItems(slides).slice(0, 20)
 }
 
 const { items, loading } = useSectionData({
@@ -221,6 +228,4 @@ const { items, loading } = useSectionData({
     return loadFromTrending(mediaType)
   },
 })
-
-watch(items, fetchShowResumeInfo)
 </script>

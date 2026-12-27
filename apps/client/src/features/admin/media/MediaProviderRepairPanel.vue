@@ -4,7 +4,8 @@
       <div class="text-h6 text-white">{{ $t('mediaDetail.providerRepairs') }}</div>
     </q-card-section>
     <q-tabs v-model="providerRepairTab" dense align="left" class="text-grey-4">
-      <q-tab name="subtitles" icon="mdi-subtitles" :label="$t('mediaDetail.subtitles')" />
+      <q-tab v-if="isGame" name="igdb" icon="mdi-gamepad-variant" label="IGDB" />
+      <q-tab v-else name="subtitles" icon="mdi-subtitles" :label="$t('mediaDetail.subtitles')" />
       <q-tab
         v-if="isSong"
         name="lyrics"
@@ -15,7 +16,10 @@
     </q-tabs>
     <q-separator dark />
     <q-tab-panels v-model="providerRepairTab" animated class="bg-transparent text-white">
-      <q-tab-panel name="subtitles" class="q-gutter-md">
+      <q-tab-panel v-if="isGame" name="igdb">
+        <GameIdentification :item="mediaItem" @media-updated="emit('media-updated')" />
+      </q-tab-panel>
+      <q-tab-panel v-else name="subtitles" class="q-gutter-md">
         <div class="row q-col-gutter-sm">
           <div class="col-12 col-sm-3">
             <q-input
@@ -239,7 +243,8 @@
 </template>
 
 <script setup>
-import { toRef } from 'vue'
+import { ref, toRef } from 'vue'
+import GameIdentification from './GameIdentification.vue'
 import { useI18n } from 'vue-i18n'
 import { useMediaProviderRepair } from 'src/features/admin/media/useMediaProviderRepair'
 
@@ -249,13 +254,14 @@ const props = defineProps({
     default: null,
   },
   isSong: Boolean,
+  isGame: Boolean,
 })
 
 const emit = defineEmits(['media-updated'])
 const { t } = useI18n()
 
+const providerRepairTab = ref(props.isGame ? 'igdb' : 'subtitles')
 const {
-  providerRepairTab,
   subtitleSearch,
   subtitleResults,
   subtitleLoading,

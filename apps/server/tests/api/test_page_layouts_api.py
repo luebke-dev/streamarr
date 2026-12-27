@@ -449,6 +449,38 @@ async def test_home_posters_preserve_ratings_for_favorites_and_for_you(
         assert item["updated_at"]
 
 
+async def test_favorite_games_include_release_dates_in_home_library_and_api(
+    client, db_session, test_user, user_headers
+):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from streamarr.modules.collections.routes.page_layouts import _render_favorite_items
+    from streamarr.modules.media.models.media import MediaItem, MediaType
+
+    game = MediaItem(
+        title="Dated game", media_type=MediaType.GAMES, release_date=datetime(1996, 6, 23)
+    )
+    undated = MediaItem(title="Undated game", media_type=MediaType.GAMES)
+    db_session.add_all([game, undated])
+    await db_session.commit()
+    for item in (game, undated):
+        response = await client.post(f"/api/favorites/games/{item.guid}", headers=user_headers)
+        assert response.status_code == 200
+
+    section = SimpleNamespace(config={})
+    direct = await client.get("/api/favorites?type_prefix=games", headers=user_headers)
+    assert direct.status_code == 200
+    for rows in (
+        direct.json()["items"],
+        await _render_favorite_items(db_session, section, None, test_user),
+        await _render_favorite_items(db_session, section, "GAMES", test_user),
+    ):
+        dates = {row["media_item_guid"]: row["release_date"] for row in rows}
+        assert dates[str(game.guid)].startswith("1996-06-23")
+        assert dates[str(undated.guid)] is None
+
+
 async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_user):
     from types import SimpleNamespace
 
@@ -479,10 +511,20 @@ async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_u
     await db_session.flush()
     assert await empty()
     assert await empty("SHOWS")
-    db_session.add(MediaItem(title="Track", media_type=MediaType.SONGS))
+    from streamarr.modules.media.models.media import MediaFile
+
+    song = MediaItem(title="Track", media_type=MediaType.SONGS)
+    db_session.add(song)
+    await db_session.flush()
+    assert not await empty()
+    music = await _render_layout_payload(db_session, layout, "MUSIC", test_user, permissions)
+    assert music["only_metadata"]
+    db_session.add(MediaFile(media_item_guid=song.guid, file_path="/test/track.flac"))
     await db_session.flush()
     assert not await empty()
     assert not await empty("MUSIC")
+    music = await _render_layout_payload(db_session, layout, "MUSIC", test_user, permissions)
+    assert not music["only_metadata"]
     assert await empty("MOVIES")
     # Leave an intentionally blank layout editable.
     layout.sections[0].is_enabled = False
@@ -501,11 +543,11 @@ async def test_music_layout_never_falls_back_to_unfiltered_trailers(
     monkeypatch.setattr(page_layouts, "browse_trailers", trailers)
     section = SimpleNamespace(config={})
     assert await page_layouts._render_trailer_items(
-        db_session, section, "music", test_superuser, None
+        db_session, section, "music", test_superuser, None, None
     ) == []
     trailers.assert_not_awaited()
     await page_layouts._render_trailer_items(
-        db_session, section, None, test_superuser, None
+        db_session, section, None, test_superuser, None, None
     )
     trailers.assert_awaited_once()
 
@@ -569,3 +611,40 @@ async def test_rendered_titles_skip_the_catalog_lookup(monkeypatch, db_session, 
     result = await page_layouts._render_layout_payload(db_session, layout, "MOVIES", test_superuser, None)
     assert not result["catalog_empty"]
     lookup.assert_not_awaited()
+
+
+async def test_trending_hero_preserves_each_ranking_in_mixed_and_games_layouts(
+    db_session, test_superuser
+):
+    from streamarr.modules.collections.models.list import ListItemType
+    from streamarr.modules.collections.routes.page_layouts import _render_trending_items
+    from streamarr.modules.collections.services.list import ListService
+    from streamarr.modules.media.models.media import MediaItem, MediaType
+    from streamarr.modules.recommendations.services.trending import TrendingService
+
+    service = TrendingService(db_session)
+    lists = ListService(db_session)
+    for kind, item_type in (
+        (MediaType.MOVIES, ListItemType.MOVIE),
+        (MediaType.SHOWS, ListItemType.SHOW),
+        (MediaType.GAMES, ListItemType.GAME),
+    ):
+        target = await service._get_or_create_system_list(
+            update_source="trending_" + kind.value.lower(),
+            name=kind.value,
+            description="Chart",
+        )
+        media = [MediaItem(media_type=kind, title=f"{kind.value} {i}") for i in range(10)]
+        db_session.add_all(media)
+        await db_session.flush()
+        await lists.replace_items(
+            target.guid, [(m.guid, item_type.value, i) for i, m in enumerate(media)]
+        )
+
+    games = await _render_trending_items(db_session, "GAMES", test_superuser)
+    assert [item["title"] for item in games] == [f"GAMES {i}" for i in range(10)]
+    mixed = await _render_trending_items(db_session, None, test_superuser)
+    assert [item["title"] for item in mixed] == [
+        f"{kind} {rank}" for rank in range(7) for kind in ("MOVIES", "SHOWS", "GAMES")
+    ][:20]
+    assert await _render_trending_items(db_session, "MUSIC", test_superuser) == []

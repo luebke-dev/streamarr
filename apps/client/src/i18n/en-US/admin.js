@@ -29,7 +29,6 @@ export default {
     users: 'Users',
     groups: 'Groups',
     invites: 'Invites',
-    devices: 'Devices',
     lists: 'Lists',
     system: 'System',
     banners: 'Banners',
@@ -37,13 +36,10 @@ export default {
     tasks: 'Tasks',
     logs: 'Logs',
     coordinator: 'Coordinator',
-    parties: 'Parties',
     packages: 'Subscription Packages',
     vouchers: 'Vouchers',
     smartCollections: 'Smart Collections',
-    overlays: 'Poster Overlays',
     massOperations: 'Mass Operations',
-    pageLayouts: 'Page Layouts',
   },
   // Admin Settings Page
   adminSettings: {
@@ -349,6 +345,8 @@ export default {
     audit_game_library_name: 'Check game library',
     audit_game_library_desc:
       'Check game files, installations and BIOS files without making changes.',
+    identify_game_metadata_name: 'Match games with IGDB',
+    identify_game_metadata_desc: 'Link unambiguous games and fill in missing metadata.',
     backfill_age_ratings_name: 'Fill in age ratings',
     backfill_age_ratings_desc: 'Fetch missing age ratings for movies and shows from TMDB.',
     refresh_downloads_name: 'Refresh Downloads',

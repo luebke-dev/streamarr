@@ -10,9 +10,28 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.artwork.models.overlay import OverlayMediaScope, OverlayTemplate
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.models.user import User
+
+
+@pytest.fixture
+async def game_card_switches(db_session):
+    rows = [
+        OverlayTemplate(
+            name=field,
+            media_scope=OverlayMediaScope.GAME,
+            badge=field,
+            enabled=True,
+            is_system=True,
+            continue_card=True,
+        )
+        for field in ("year", "live_preview")
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+    return rows
 
 
 @pytest.fixture
@@ -664,7 +683,9 @@ class TestCoordinatorReconnect:
             assert result.status_code == 403
             stop.assert_not_called()
 
-    async def test_live_preview_ticket_is_bound_to_owner_and_preview(self, client, user_headers, test_user):
+    async def test_live_preview_ticket_is_bound_to_owner_and_preview(
+        self, client, user_headers, test_user, game_card_switches
+    ):
         with (
             patch(
                 "streamarr.modules.gaming.services.session_updates.session_cards",
@@ -692,7 +713,9 @@ class TestCoordinatorReconnect:
                 secret="test-only",
             )
 
-    async def test_live_game_caption_year(self, client, user_headers, game_media, db_session):
+    async def test_live_game_caption_year(
+        self, client, user_headers, game_media, db_session, game_card_switches
+    ):
         game_media.release_date = datetime(2018, 10, 26)
         await db_session.commit()
         card = {"session_id": "s1", "media_id": str(game_media.guid)}
@@ -701,6 +724,33 @@ class TestCoordinatorReconnect:
                 "/api/coordinator/sessions?previews=true&live_preview=true", headers=user_headers
             )
             assert result.json()[0]["year"] == 2018
+
+    async def test_continue_card_disables_snapshot_and_ticket_but_keeps_artwork(
+        self, client, user_headers, game_media, db_session, game_card_switches
+    ):
+        for row in game_card_switches:
+            row.enabled = False
+        game_media.release_date = datetime(2018, 10, 26)
+        game_media.poster_path = "/cover.jpg"
+        await db_session.commit()
+        card = {"session_id": "s1", "media_id": str(game_media.guid)}
+        with (
+            patch(
+                "streamarr.modules.gaming.services.session_updates.session_cards",
+                return_value=[card],
+            ) as load,
+            patch("streamarr.modules.gaming.routes.coordinator.preview_ticket") as mint,
+        ):
+            result = await client.get(
+                "/api/coordinator/sessions?previews=true&live_preview=true",
+                headers=user_headers,
+            )
+            assert result.status_code == 200
+            assert load.await_args.args[2] is False
+            mint.assert_not_called()
+            data = result.json()[0]
+            assert data["artwork"] == "/cover.jpg"
+            assert "year" not in data and "preview_ticket" not in data
 
     async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
         with patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([], [])) as owned:

@@ -8,7 +8,7 @@ Use **Smart Collections** to populate lists, **Poster Overlays** to add badges t
 
 ## Smart Collections
 
-Choose **Administration → Smart Collections → Add rule**. A rule reads a source, matches titles to your catalog and updates a list. You can show the list in a [layout section](page-layouts.md#add-sections).
+Choose **Administration → Smart Collections → Add rule**. A rule reads a source, matches titles to your catalog and updates a list. Anyone with access can add the list to [their Home or library page](../user-guide/dashboard.md#customise-a-page).
 
 ### A list of local movies from the 1990s
 
@@ -55,13 +55,26 @@ Check the existing rules before creating a new one. Some streaming-service rules
 
 ## Poster Overlays
 
-Open **Administration → Poster Overlays → Add Template**. Pick a poster or backdrop, choose movies, shows or both, then place text or images on the artwork. Use the z-order to control how matching templates stack.
+Open **Administration → Libraries**, select a library and open **Cards & overlays**. Choose **Poster** or **Continue**. The two tabs have independent switches for the badges below. Switch a badge on or off to see the effect on the example cover. Each switch saves immediately. The example uses sample data. On real posters a badge appears only when Streamarr has the information and the viewer can access it.
 
-Use a condition to limit where a badge appears. Group conditions with *all* or *any*. For example, check `resolution.height` for a resolution badge or `codecs.video` for a codec label. You can also filter by title, media type, year, availability, minimum age, genre and audio codec. Without a condition, the template applies to every item in scope.
+| Library | Available badges |
+| --- | --- |
+| Movies and shows | Availability, resolution, HDR, age rating and progress |
+| Music | Availability, file format, age rating and progress |
+| Games | Availability and age rating |
+| Books and audiobooks | Availability, file format, age rating and progress, configured separately |
 
-Paste a media item GUID into the preview before saving. To update existing artwork, choose **Re-render all items**. The worker renders artwork after imports and file probes, on request and during scheduled checks. Streamarr can show the original image until the render is ready.
+The **Continue** tab also controls the release year and, for movies, shows and games, the live preview. Turning off previews keeps the active frame and playback controls available. The progress bar follows the current episode or track. Games have no progress bar.
 
-Bundled templates include resolution, HEVC, download and family badges. They start disabled.
+New libraries start with these switches enabled. On upgrade, the Continue cards copy the library’s existing badge settings once. Built-in badges use the viewer’s current permissions, playback rules and progress. They do not modify the source image. See [Reading poster badges](../user-guide/dashboard.md#reading-poster-badges) for the video quality rules.
+
+### Custom artwork
+
+Choose **Add template** on the **Poster** tab to place images or text on posters or backdrops. Use the stacking order to position one template over another. Templates shared between movies and shows are visible in both libraries.
+
+Group conditions with *all* or *any*. For example, check `resolution.height` or `codecs.video`. You can also filter by title, media type, year, availability, minimum age, genre and audio codec. Without a condition, the template applies to every item in scope.
+
+Paste a media item GUID into the preview before saving. To update existing artwork, choose **Render images again** from the template menu. The worker renders artwork after imports and file probes, on request and during scheduled checks. Streamarr can show the original image until the render is ready.
 
 ### Artwork and metadata caching
 

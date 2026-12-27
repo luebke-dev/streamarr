@@ -4,7 +4,7 @@ import { createI18n, useI18n } from 'vue-i18n'
 import { h, nextTick, reactive } from 'vue'
 import { Dialog, Notify } from 'quasar'
 import SecuritySection from 'src/features/account/SecuritySection.vue'
-import { updateUserPassword, deleteUser } from 'src/shared/session/userApi'
+import { getCurrentUser, updateUserPassword, deleteUser } from 'src/shared/session/userApi'
 import AccountButton from 'src/features/account/AccountButton.vue'
 import PageToolbarTitle from 'src/shared/navigation/PageToolbarTitle.vue'
 import { providePageTitle } from 'src/shared/navigation/usePageTitle'
@@ -31,6 +31,8 @@ const auth = reactive({
   logout: vi.fn(),
 })
 const settings = reactive({
+  fetchSubscriptionSettings: vi.fn(),
+  fetchInviteSettings: vi.fn(),
   isFriendsEnabled: false,
   isInvitesEnabled: false,
   isSubscriptionsEnabled: false,
@@ -48,7 +50,7 @@ vi.mock('quasar', async (real) => ({
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/features/settings/settings', () => ({ useSettingsStore: () => settings }))
 vi.mock('src/shared/session/userApi', () => ({
-  getCurrentUser: async () => ({ ...user }),
+  getCurrentUser: vi.fn(async () => ({ ...user })),
   updateUser: (...args) => write(...args),
   deleteUser: vi.fn(),
   updateUserPassword: vi.fn(),
@@ -62,6 +64,9 @@ vi.mock('vue-router', async (real) => ({
 vi.mock('src/i18n', () => ({ loadLocale: vi.fn() }))
 vi.mock('src/features/account/devices/DevicesSection.vue', () => ({
   default: { template: '<span />', setup: () => ({ scheduleReload }) },
+}))
+vi.mock('src/features/account/integrations/IntegrationAccess.vue', () => ({
+  default: { template: '<span />' },
 }))
 vi.mock('src/features/account/playback/PlaybackSection.vue', () => ({
   default: { template: '<span />' },
@@ -166,7 +171,8 @@ describe('Account overview', () => {
       ['profile', 'Profil'],
       ['security', 'Sicherheit'],
       ['devices', 'Meine Geräte'],
-      ['home', 'Startseite'],
+      ['integrations', 'Integrationen'],
+      ['home', 'Startseite und Bibliotheken'],
       ['appearance', 'Darstellung'],
       ['language', 'Sprachen'],
       ['playback', 'Wiedergabe'],
@@ -185,6 +191,27 @@ describe('Account overview', () => {
     }
   })
 
+  it.each([
+    [null, de.settings.unlimitedAge],
+    [0, de.settings.allAgesOnly],
+    [12, 'Bis 12 Jahre'],
+  ])('shows the read-only age limit (%s) only on the profile', async (age, label) => {
+    getCurrentUser.mockResolvedValueOnce({ ...user, parental_max_age: age })
+    route.query = { section: 'profile' }
+    const page = await render(Settings)
+    const panel = page
+      .findAll('.q-card')
+      .find((card) => card.text().includes(de.settings.parentalControl))
+    expect(panel.get('.q-badge').text()).toBe(label)
+    expect(panel.text()).toContain(de.settings.ageManaged)
+    expect(panel.find('input, button, select, [role="combobox"]').exists()).toBe(false)
+
+    route.query = { section: 'playback' }
+    await nextTick()
+    expect(page.text()).not.toContain(de.settings.parentalControl)
+    expect(page.text()).not.toContain(de.settings.ageManaged)
+  })
+
   it('shows history once and gates the existing feature and admin destinations', async () => {
     const page = await render(Settings)
     const paths = () =>
@@ -192,7 +219,9 @@ describe('Account overview', () => {
         .findAllComponents(RouterLinkStub)
         .map((r) => r.props('to'))
         .filter((t) => typeof t === 'string')
-    expect(paths()).toEqual(['/history', '/requests', '/issues'])
+    expect(paths()).toEqual(['/history', '/statistics', '/requests', '/issues'])
+    expect(settings.fetchSubscriptionSettings).toHaveBeenCalledOnce()
+    expect(settings.fetchInviteSettings).toHaveBeenCalledOnce()
     Object.assign(settings, {
       isInvitesEnabled: true,
       isSubscriptionsEnabled: true,
@@ -208,6 +237,7 @@ describe('Account overview', () => {
       '/issues',
       '/membership',
       '/requests',
+      '/statistics',
     ])
     expect(page.get('nav').text()).toContain('Abspielhistorie')
     route.query = { section: 'administration' }
@@ -216,7 +246,14 @@ describe('Account overview', () => {
     auth.isSuperuser = false
     settings.isInvitesEnabled = false
     await nextTick()
-    expect(paths().sort()).toEqual(['/friends', '/history', '/issues', '/membership', '/requests'])
+    expect(paths().sort()).toEqual([
+      '/friends',
+      '/history',
+      '/issues',
+      '/membership',
+      '/requests',
+      '/statistics',
+    ])
   })
   it('asks before logging out', async () => {
     const page = await render(Settings)

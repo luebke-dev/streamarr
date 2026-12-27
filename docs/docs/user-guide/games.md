@@ -12,9 +12,13 @@ Open **Games** to launch a title or pick up a recent game under **Continue Playi
 
 [![Red Dead Redemption 2 and a row of recent games including World of Warcraft Forever and Age of Empires IV](../assets/screenshots/previews/games-800.webp)](../assets/screenshots/games.jpg)
 
-If the Games page has no rows, try [Search](search.md). An administrator can [assign a layout](../administration/page-layouts.md) to the Games library and add sections there. The pencil appears on editable library pages and Home.
+If the Games page has no rows, try [Search](search.md). You can [add sections](dashboard.md#customise-a-page) to the Games page in **Settings → Home and libraries**.
 
 [IGDB](../administration/plugins.md) provides game descriptions, covers, screenshots, release dates, genres, platforms, studios and ratings. What you see depends on the matched title.
+
+When IGDB links editions of the same game, you can search by either name and open a single card. Streamarr prefers an installed edition. Use **Game edition** on the detail page to switch versions. Each edition keeps its own launch settings, downloads and saves.
+
+If a title has several ROMs, choose **ROM version** on its detail page. Compare the region, language and revision shown for each file. Streamarr remembers your choice for your account. Starting the same game from another screen uses that selection.
 
 ## Opening a launcher
 
@@ -39,7 +43,11 @@ You can still start a configured game directly from its poster. Your personal in
 
     If an existing session started in ultrawide format, save your progress and start a new session to change the aspect ratio. Reconnecting can scale the video but keeps the original virtual display.
 
-**Download & play** depends on the platform, permissions and configured sources. For PC games, the server needs a working launcher or direct game entry. You may still need to sign in to a game store inside the session.
+Opening a game without a playable source can trigger a release search across supported platforms. An IGDB listing alone does not make a game available. With a matching release, a compatible downloader and the necessary permissions, **Choose a version** shows your options.
+
+- **Download & play** waits for the selected version to be ready before starting the game.
+- **Download** saves a release for a PC or a standalone emulator. A matching launcher or emulator and a suitable local installation are required before you can play. You may need to sign in to the store.
+- If there is no suitable release, use the availability notification to hear when one appears.
 
 ## Play with friends
 
@@ -73,13 +81,13 @@ For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-sc
 
 ### Switch devices during a game
 
-Open **Continue** on another device signed in to the same account. A game and its picture-in-picture video share a colored frame with a link icon in the middle. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
+Open **Continue** on another device signed in to the same account. A game and its picture-in-picture video share a colored frame with a link icon in the middle. Select the game image, then choose **Join** to share the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
 
 [![A single frame connects a live game on the left with its episode on the right](../assets/screenshots/previews/paired-session-800.webp)](../assets/screenshots/paired-session.jpg)
 
-A pulsing multicolor frame marks a running game. With reduced motion enabled the frame stays still. Selecting the card keeps the first device connected and moves sound and picture-in-picture playback to the joining device. Open **Connected devices** in the game toolbar to move sound and PiP back or disconnect the other player. Both devices must run a compatible version. The other player needs to be reachable to process a disconnect. If contact is lost, the remaining player can recover audio after about 12 seconds.
+A pulsing multicolor frame marks a running game. With reduced motion enabled the frame stays still. Joining keeps the first device connected and moves sound and picture-in-picture playback to the joining device. Open **Connected devices** in the game toolbar to move sound and PiP back or disconnect the other player. Both devices must run a compatible version. The other player needs to be reachable to process a disconnect. If contact is lost, the remaining player can recover audio after about 12 seconds.
 
-To move a session instead of sharing it, choose **Take over** in the Android notification or a supported desktop notification.
+Choose **Take over** on the game card or in a supported Android or desktop notification to move the game to this device. Choose **End stream** on the card to stop the session for everyone after confirmation.
 
 During a takeover, the original device stays connected until the new player reports its first frame. Coordinator then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
 

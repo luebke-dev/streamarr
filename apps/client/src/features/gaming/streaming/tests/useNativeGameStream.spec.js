@@ -326,12 +326,7 @@ describe('the stream is started in the shell, not in the webview', () => {
     expect(result).toBeNull()
     expect(api.state.value.error).toContain('Desktop-App')
 
-    // `game_start` was never called: the web path is not this composable's
-    // business. The assertion is on that command rather than on `invoke` as a
-    // whole, because the composable now *does* touch another one —
-    // `useCouchMode` is instantiated so the two can hand the controllers to each
-    // other, and `couch_state` is part of that. Asserting silence overall would
-    // be asserting an implementation detail rather than the behaviour.
+    // Controller discovery can run independently of starting a game.
     expect(invoke.mock.calls.some(([c]) => c === 'game_start')).toBe(false)
     expect(invoke.mock.calls.some(([c]) => c === 'game_pad_input')).toBe(false)
   })
@@ -539,7 +534,6 @@ describe('the stream is started in the shell, not in the webview', () => {
         return { kind: 'started', runId: 7, sessionId: 's', width: 64, height: 64 }
       if (command === 'game_state') return 'streaming'
       if (command === 'couch_pads') return []
-      if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
       return undefined
     })
     const { useNativeGameStream } = await freshModule()

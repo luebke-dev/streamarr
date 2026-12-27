@@ -3,6 +3,10 @@
   --library-gutter: clamp(16px, 3.5vw, 72px);
 }
 
+.section-placeholder {
+  min-height: 300px;
+}
+
 .section-container {
   max-width: var(--library-width);
   margin: 0 auto clamp(24px, 3vw, 48px);
@@ -90,11 +94,17 @@
 }
 
 .media-item {
+  --poster-width: clamp(164px, 13vw, 230px);
   flex: 0 0 auto;
-  width: clamp(164px, 13vw, 230px);
+  width: var(--poster-width);
 
   @media (max-width: 768px) {
-    width: 150px;
+    --poster-width: 150px;
+  }
+
+  // Reserve the correct width before lazy cards mount, including See all.
+  &--square {
+    width: calc(var(--poster-width) * 1.5);
   }
 }
 

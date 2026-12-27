@@ -44,6 +44,16 @@ MAX_PLAY_QUEUE_ITEMS = 500
 MAX_PLAY_MEDIA_TITLE = 200
 
 
+def audiobook_chapter_id(media_type: object, source: object) -> uuid.UUID | None:
+    """Only an audiobook can resume relative to the reported chapter file."""
+    if media_type == "audiobook" and isinstance(source, str):
+        try:
+            return uuid.UUID(source)
+        except ValueError:
+            return None
+    return None
+
+
 class MusicQueueOptions(BaseModel, extra="forbid"):
     """Playback hints for an ordered set of songs, never file paths or URLs."""
 
@@ -157,7 +167,14 @@ class GameMedia(ParkGame):
         return self
 
 
+class PlaybackTarget(BaseModel):
+    # Commands issued from a specific card must never affect a later title.
+    expected_media_guid: uuid.UUID | None = None
+
+
 PLAYER_ACTIONS = {
+    "pause": PlaybackTarget,
+    "stop": PlaybackTarget,
     "playback_options": PlaybackOptions,
     "receive_playback": ReceivePlayback,
     "play_game": PlayGame,

@@ -116,7 +116,7 @@ function positionPayload(item, position) {
   return payload
 }
 
-async function uploadPosition(item, signal) {
+async function uploadPosition(item, signal, live) {
   const { guid, key } = item
   const position = downloadPosition(item)
   const current = () => {
@@ -124,7 +124,14 @@ async function uploadPosition(item, signal) {
     return copy?.key === key && downloadPosition(copy)?.pending === position.pending
   }
   if (!position?.pending || !current() || signal?.aborted) return
-  const data = await writePosition(positionPayload(item, position), signal)
+  const payload = positionPayload(item, position)
+  // Replaying an offline checkpoint is not a new playback session.
+  if (live?.telemetry) {
+    payload.telemetry = live.telemetry
+    payload.event_name = live.event_name
+    payload.progress_seconds = live.progress_seconds ?? payload.progress_seconds
+  }
+  const data = await writePosition(payload, signal)
   if (!signal?.aborted && current()) {
     const saved = {
       ...position,
@@ -169,7 +176,7 @@ export async function saveViewingHistory(payload) {
         pending: crypto.randomUUID(),
       })
       if (!navigator.onLine) return
-      return uploadPosition(offlineItem(item.guid))
+      return uploadPosition(offlineItem(item.guid), undefined, payload)
     }
   }
   if (payload.content_type === 'book' && payload.extra_data) {
@@ -185,7 +192,7 @@ export async function saveViewingHistory(payload) {
         pending: crypto.randomUUID(),
       })
       if (!navigator.onLine) return
-      return uploadPosition(offlineItem(guid))
+      return uploadPosition(offlineItem(guid), undefined, payload)
     }
   }
   return writePosition(payload)

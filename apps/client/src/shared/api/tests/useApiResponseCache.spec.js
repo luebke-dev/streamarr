@@ -202,57 +202,116 @@ it('expires preparation and rechecks missing files', async () => {
   expect(mocks.get).toHaveBeenCalledTimes(4)
 })
 
-it('paints home from cache before layout or preferences return and isolates the editor', async () => {
+it('paints cached personal rows while revalidating without a separate preference request', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
   const { loadPageSections } = await import('src/features/library/home/homeSections')
   const layout = vi.fn()
-  const preferences = vi.fn()
-  mocks.get.mockImplementation(async (url) => ({
-    data: url.includes('/page-layouts/') ? { guid: 'old' } : { custom: { hidden: ['a'] } },
-  }))
-  await loadPageSections(false, layout, preferences)
-  await flushPromises()
+  mocks.get.mockResolvedValueOnce({ data: { guid: 'old' } })
+  await loadPageSections(layout)
+  expect(mocks.get).toHaveBeenCalledExactlyOnceWith('/api/page-layouts/slug/home/rendered', {})
+  vi.advanceTimersByTime(31_000)
   layout.mockClear()
-  preferences.mockClear()
   let finish
-  mocks.get.mockImplementation((url) => new Promise((resolve) => {
-    if (url.includes('/page-layouts/')) finish = resolve
-  }))
-  await loadPageSections(false, layout, preferences)
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  await loadPageSections(layout)
   expect(layout).toHaveBeenCalledWith({ guid: 'old' })
-  expect(preferences).toHaveBeenCalledWith({ hidden: ['a'] })
   finish({ data: { guid: 'new' } })
   await flushPromises()
   expect(layout).toHaveBeenLastCalledWith({ guid: 'new' })
-  mocks.get.mockResolvedValue({ data: { guid: 'admin' } })
-  layout.mockClear()
-  await loadPageSections(true, layout, preferences)
-  expect(layout).toHaveBeenCalledExactlyOnceWith({ guid: 'admin' })
+  expect(mocks.get).toHaveBeenCalledTimes(2)
 })
 
-it('reuses the rendered layout for a library without loading home preferences', async () => {
-  const { loadPageSections } = await import('src/features/library/home/homeSections')
+it('joins route preparation and reuses a fresh library', async () => {
+  const { loadPageSections, preparePageLayout } =
+    await import('src/features/library/home/homeSections')
   const layout = vi.fn()
-  const preferences = vi.fn()
   mocks.get.mockResolvedValue({ data: { catalog_empty: true } })
-  await loadPageSections(true, layout, preferences, 'MOVIES')
+  preparePageLayout('movies')
+  await loadPageSections(vi.fn(), 'MOVIES')
+  await loadPageSections(layout, 'MOVIES')
   expect(mocks.get).toHaveBeenCalledExactlyOnceWith(
     '/api/page-layouts/media-type/movies/rendered',
-    { params: { include_empty: true } },
+    {},
   )
   expect(layout).toHaveBeenCalledExactlyOnceWith({ catalog_empty: true })
-  expect(preferences).not.toHaveBeenCalled()
+  mocks.get.mockResolvedValue({ data: { catalog_empty: false } })
+  await loadPageSections(layout, 'MOVIES', true)
+  await flushPromises()
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+  expect(layout).toHaveBeenLastCalledWith({ catalog_empty: false })
+})
+
+it('draws stale rows during a warmup and waits to prepare the next library until refreshed', async () => {
+  const { loadPageSections, preparePageLayout } =
+    await import('src/features/library/home/homeSections')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const draw = vi.fn()
+  const open = () => loadPageSections(draw, 'MOVIES')
+  mocks.get.mockResolvedValueOnce({ data: { guid: 'old' } })
+  await open()
+  draw.mockClear()
+  vi.advanceTimersByTime(31_000)
+  let finish
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  const next = vi.fn()
+  const warmup = preparePageLayout('movies').then(next)
+  await open()
+  expect(draw).toHaveBeenCalledExactlyOnceWith({ guid: 'old' })
+  expect(next).not.toHaveBeenCalled()
+  finish({ data: { guid: 'new' } })
+  await warmup
+  expect(next).toHaveBeenCalledOnce()
+  expect(draw).toHaveBeenLastCalledWith({ guid: 'new' })
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+})
+
+it('validates unchanged rows without rebuilding them or sharing their tag across accounts', async () => {
+  const { loadPageSections } = await import('src/features/library/home/homeSections')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const first = { sections: [{ guid: 'row' }] }
+  mocks.get.mockResolvedValueOnce({ data: first, headers: { etag: '"original"' } })
+  const draw = vi.fn()
+  const open = () => loadPageSections(draw, 'GAMES')
+  await open()
+  draw.mockClear()
+  vi.advanceTimersByTime(31_000)
+  mocks.get.mockResolvedValueOnce({ status: 304, data: '' })
+  await open()
+  await flushPromises()
+  const config = mocks.get.mock.calls[1][1]
+  expect(config.headers).toEqual({ 'If-None-Match': '"original"' })
+  expect(config.validateStatus(304)).toBe(true)
+  expect(config.validateStatus(403)).toBe(false)
+  expect(draw).toHaveBeenCalledExactlyOnceWith(first)
+  await open()
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+  mocks.user.guid = 'different'
+  mocks.get.mockResolvedValueOnce({ data: { sections: [] } })
+  await open()
+  expect(mocks.get.mock.calls[2][1].headers).toBeUndefined()
+  expect(draw).toHaveBeenLastCalledWith({ sections: [] })
 })
 
 it('retains the last home when offline without sharing it with another account', async () => {
   const { loadPageSections } = await import('src/features/library/home/homeSections')
   const layout = vi.fn()
-  await loadPageSections(false, layout, vi.fn())
+  await loadPageSections(layout)
   layout.mockClear()
   mocks.get.mockRejectedValue(new Error('offline'))
-  await loadPageSections(false, layout, vi.fn())
+  await loadPageSections(layout)
   expect(layout).toHaveBeenCalledExactlyOnceWith({ title: 'Old', guid: 'show' })
   mocks.user.guid = 'another'
   layout.mockClear()
-  await expect(loadPageSections(false, layout, vi.fn())).rejects.toThrow('offline')
+  await expect(loadPageSections(layout)).rejects.toThrow('offline')
   expect(layout).not.toHaveBeenCalled()
 })

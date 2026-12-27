@@ -24,7 +24,7 @@ vi.mock('src/platform/authStorage', () => ({
 vi.mock('src/platform/nativeOffline', () => ({
   canDownloadNatively: () => true,
   canPrefetch: () => false,
-  listNativeDownloads: async () => [...files].map((mediaGuid) => ({ mediaGuid })),
+  listNativeDownloads: async () => [...files].map((mediaGuid) => ({ mediaGuid, bytes: 42 })),
   localPlaybackUrl: async (key) => (files.has(key) ? 'file://storage/' + key : null),
   localContentUrl: content,
   startNativeDownload: start,

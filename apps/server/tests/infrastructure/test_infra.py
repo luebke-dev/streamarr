@@ -871,119 +871,84 @@ class TestDownloadService:
 
     @pytest.mark.asyncio
     async def test_update_downloads_from_client_empty(self):
-        mock_db = AsyncMock()
-        svc = self._make_service(db=mock_db)
+        db = AsyncMock()
+        client = AsyncMock()
+        client.get_downloads.return_value = []
 
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = []
+        result = await self._make_service(db).update_downloads_from_client(
+            MagicMock(), client
+        )
 
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert result.updated == 0 and not result.completed and not result.failed
-
-    @pytest.mark.asyncio
-    async def test_update_downloads_from_client_with_changes(self):
-        mock_db = AsyncMock()
-        mock_db.add = MagicMock()
-        mock_download = MagicMock()
-        mock_download.external_id = "ext-1"
-        mock_download.status = "Downloading"
-        mock_download.progress = 50.0
-        mock_download.speed_bps = 0
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [mock_download]
-        mock_db.execute.return_value = mock_result
-
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "ext-1", "status": "Completed", "progress": 100.0}
-        ]
-
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert result.updated == 1
-        assert len(result.completed) == 1
-        assert mock_download.status == "Completed"
+        assert result == 0
+        db.execute.assert_not_awaited()
+        db.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_update_downloads_skips_imported(self):
-        mock_db = AsyncMock()
-        mock_download = MagicMock()
-        mock_download.external_id = "ext-1"
-        mock_download.status = "Imported"
-        mock_download.progress = 100.0
+    @pytest.mark.parametrize(
+        "terminal", ["Completed", "Failed", "Cancelled", "Imported", "Seeding"]
+    )
+    async def test_update_downloads_leaves_terminal_states_to_webhooks(self, terminal):
+        db = AsyncMock()
+        client = AsyncMock()
+        live = {"external_id": "ext-1", "status": "Downloading", "progress": 75.0}
+        # A terminal row must also suppress stale progress for the same job.
+        client.get_downloads.return_value = [live, {**live, "status": terminal}, live]
 
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [mock_download]
-        mock_db.execute.return_value = mock_result
+        result = await self._make_service(db).update_downloads_from_client(
+            MagicMock(), client
+        )
 
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "ext-1", "status": "Completed", "progress": 100.0}
-        ]
-
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert result.updated == 0
+        assert result == 0
+        db.execute.assert_not_awaited()
+        db.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_update_downloads_progress_change_only(self):
-        mock_db = AsyncMock()
-        mock_db.add = MagicMock()
-        mock_download = MagicMock()
-        mock_download.external_id = "ext-1"
-        mock_download.status = "Downloading"
-        mock_download.progress = 50.0
+    @pytest.mark.parametrize(
+        ("initial", "reported_id", "progress", "expected"),
+        [
+            ("queued", "ext-1", 50.0, (1, "Downloading", 50.0)),
+            ("Downloading", "ext-1", 75.0, (1, "Downloading", 75.0)),
+            ("Downloading", "ext-1", 50.0, (0, "Downloading", 50.0)),
+            ("Downloading", "unknown", 75.0, (0, "Downloading", 50.0)),
+            ("Imported", "ext-1", 75.0, (0, "Imported", 100.0)),
+        ],
+        ids=["status", "progress", "unchanged", "unknown-id", "imported"],
+    )
+    async def test_update_downloads_live_progress(
+        self, db_session, initial, reported_id, progress, expected
+    ):
+        from streamarr.modules.downloads.models.downloader import Downloader
+        from streamarr.modules.downloads.models.downloads import Download
 
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [mock_download]
-        mock_db.execute.return_value = mock_result
-
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "ext-1", "status": "Downloading", "progress": 75.0}
+        downloader = Downloader(
+            guid=uuid.uuid4(),
+            type="usenet_downloader",
+            label="Test",
+            host="http://example.test",
+        )
+        job = Download(
+            guid=uuid.uuid4(),
+            downloader=downloader,
+            title="Test",
+            type="movie",
+            external_id="ext-1",
+            status=initial,
+            progress=100.0 if initial == "Imported" else 50.0,
+            speed_bps=0,
+        )
+        db_session.add(job)
+        await db_session.commit()
+        client = AsyncMock()
+        client.get_downloads.return_value = [
+            {"external_id": reported_id, "status": "Downloading", "progress": progress}
         ]
 
-        result = await svc.update_downloads_from_client(downloader, mock_client)
+        updated = await self._make_service(db_session).update_downloads_from_client(
+            downloader, client
+        )
 
-        assert result.updated == 1
-        assert len(result.completed) == 0
-
-    @pytest.mark.asyncio
-    async def test_update_downloads_failed(self):
-        mock_db = AsyncMock()
-        mock_db.add = MagicMock()
-        mock_download = MagicMock()
-        mock_download.external_id = "ext-1"
-        mock_download.status = "Downloading"
-        mock_download.progress = 50.0
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [mock_download]
-        mock_db.execute.return_value = mock_result
-
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "ext-1", "status": "Failed", "progress": 0.0}
-        ]
-
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert len(result.failed) == 1
+        await db_session.refresh(job)
+        assert (updated, job.status, job.progress) == expected
 
     @pytest.mark.asyncio
     async def test_blacklist_download_no_release_link(self):
@@ -1133,52 +1098,6 @@ class TestDownloadService:
 
         assert result["success"] is False
         assert "Downloader not found" in result["error"]
-
-    @pytest.mark.asyncio
-    async def test_update_downloads_no_change(self):
-        """When status and progress are unchanged, updated should be 0."""
-        mock_db = AsyncMock()
-        mock_download = MagicMock()
-        mock_download.external_id = "ext-1"
-        mock_download.status = "Downloading"
-        mock_download.progress = 50.0
-        mock_download.speed_bps = 0
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [mock_download]
-        mock_db.execute.return_value = mock_result
-
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "ext-1", "status": "Downloading", "progress": 50.0}
-        ]
-
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert result.updated == 0
-
-    @pytest.mark.asyncio
-    async def test_update_downloads_unknown_external_id(self):
-        """Downloads not in DB should be silently ignored."""
-        mock_db = AsyncMock()
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        mock_db.execute.return_value = mock_result
-
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        mock_client = AsyncMock()
-        mock_client.get_downloads.return_value = [
-            {"external_id": "unknown-ext", "status": "Completed", "progress": 100.0}
-        ]
-
-        result = await svc.update_downloads_from_client(downloader, mock_client)
-
-        assert result.updated == 0
 
 
 # ===================================================================

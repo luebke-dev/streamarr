@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from streamarr.modules.media.schemas.person import MediaItemBrief
+from streamarr.modules.playback.schemas.activity import PlaybackSample
 from streamarr.shared.schemas import BaseSchema, PaginatedResponse
 
 if TYPE_CHECKING:
@@ -18,6 +19,10 @@ class ViewingHistoryBase(BaseSchema):
 
 
 class ViewingHistoryCreate(BaseSchema):
+    telemetry: PlaybackSample | None = None
+    event_name: Literal[
+        "start", "progress", "resume", "seek", "pause", "stop", "finish"
+    ] = "progress"
     playback_id: uuid.UUID | None = None
     from_start: bool = False
     content_type: str

@@ -99,7 +99,11 @@ export default {
     failedToStartGame: 'Failed to start game streaming session',
     gameProfileBusy:
       'This game profile is in use. Resume the active session from Continue or end it first.',
-    choosePlatform: 'Choose a version to play',
+    choosePlatform: 'Choose a platform',
+    chooseGameVersion: 'Choose a version',
+    gameSetupRequired: 'Set up the matching launcher or emulator to play this game.',
+    gameDownloadOnly: 'After downloading, set up the matching launcher or emulator before playing.',
+    gameDownloadFailed: 'Could not start a download for this platform.',
     play: 'Play',
     downloadAndPlay: 'Download & play',
     gameDownloading: 'The game is downloading — this can take a moment.',

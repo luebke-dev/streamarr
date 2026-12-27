@@ -42,7 +42,6 @@
       :platform-options="platformOptions"
       mode="availability"
       class="q-pa-sm"
-      @update:filters="config.filters = $event"
     />
   </q-expansion-item>
 </template>

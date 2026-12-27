@@ -54,6 +54,7 @@ class ReleaseParser:
     # Video quality patterns
     RESOLUTION_PATTERN = re.compile(r"\b(\d{3,4}p|2160p|4320p)\b", re.IGNORECASE)
     QUALITY_PATTERN = re.compile(r"\b(480p|720p|1080p|2160p|4320p)\b", re.IGNORECASE)
+    HEIGHT_PATTERN = re.compile(r"(?<!\d)(4320|2160|1440|1080|720|576|480)[pi]", re.IGNORECASE)
 
     # Synonyms for resolutions when no explicit tag is present
     # Only unambiguous synonyms — 4K/UHD clearly mean 2160p, 8K means 4320p
@@ -171,7 +172,7 @@ class ReleaseParser:
     TECHNICAL_START_PATTERN = re.compile(
         r"[\.\s_-](480p|720p|1080p|2160p|4320p|BluRay|BD|BDRip|BRRip|WEB-?DL|WEB-?HD|WEB-?SCREENER|WEBRip|"
         r"HDTV|DVDRip|DVD|HDCAM|HDTS|CAM|TS|TC|REMUX|x264|x265|h\.?264|h\.?265|HEVC|AVC|"
-        r"AAC|AC3|DTS|FLAC|GERMAN|ENGLISH|FRENCH|MULTI|DL|HDR|Atmos)[\.\s_-]",
+        r"AAC|AC3|DTS|FLAC|GERMAN|ENGLISH|FRENCH|MULTI|DL|HDR|Atmos)(?=[.\s_-]|$)",
         re.IGNORECASE,
     )
 
@@ -237,7 +238,8 @@ class ReleaseParser:
         # Remove file extension if present
         title = cls.CONTAINER_PATTERN.sub("", title)
 
-        if not re.search(r"-(?:19|20)\d{2}$", title):
+        # A final "-2", "-III" or "-2024" is not a release group.
+        if not re.search(r"-(?:\d+|[ivx]+)$", title, re.IGNORECASE):
             title = cls.RELEASE_GROUP_PATTERN.sub("", title)
 
         year_match = cls.movie_year_match(title)
@@ -353,6 +355,25 @@ class ReleaseParser:
             original, result.title, season, episode, year,
         )
         return result
+
+    @classmethod
+    def release_height(cls, release) -> int | None:
+        """Only explicit resolution labels are suitable for playback and poster choices."""
+        data = release.release_metadata
+        fields = (
+            (data.get("resolution"), data.get("quality"))
+            if isinstance(data, dict)
+            else ()
+        )
+        for value in (*fields, release.quality, release.title):
+            if not isinstance(value, str):
+                continue
+            if match := cls.HEIGHT_PATTERN.search(value):
+                return int(match.group(1))
+            for pattern, resolution in cls.RESOLUTION_SYNONYMS:
+                if pattern.search(value):
+                    return int(resolution[:-1])
+        return None
 
     @classmethod
     def extract_resolution(cls, title: str) -> str | None:

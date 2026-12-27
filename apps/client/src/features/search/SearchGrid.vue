@@ -1,96 +1,117 @@
 <template>
   <div ref="grid" :data-loaded="items.length" :style="padding">
-    <slot v-for="entry in visible" :key="entry.index" v-bind="entry" />
+    <!-- A size change in couch mode can affect one column without resizing the grid. -->
+    <span ref="column" class="poster-column" aria-hidden="true" />
+    <div
+      v-for="row in visible"
+      :key="row.start"
+      class="poster-line"
+      :style="{ gridTemplateColumns: row.tracks.join(' ') }"
+      :class="{ 'poster-line--center': row.center }"
+    >
+      <slot
+        v-for="(_, offset) in row.tracks"
+        :key="row.start + offset"
+        :item="items[row.start + offset]"
+        :index="row.start + offset"
+      />
+    </div>
   </div>
 </template>
 <script setup>
+import { scroll as scrollUtils } from 'quasar'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { posterRows } from './posterRows'
+
 const props = defineProps({
   items: { type: Array, required: true },
   cardType: { type: Function, required: true },
 })
 const grid = ref()
+const column = ref()
 const metrics = shallowRef(null)
 const viewport = ref(0)
-// CSS owns the breakpoints. Each row is as tall as its tallest cover plus
-// a fixed three-line caption, including rows mixing albums and movies.
-const rows = computed(() => {
-  if (!metrics.value) return []
-  const { columns, width, gap, caption } = metrics.value
-  let top = 0
-  const result = []
-  for (let i = 0; i < props.items.length; i += columns) {
-    const square = props.items
-      .slice(i, i + columns)
-      .every((item) => ['music', 'artist', 'album', 'song'].includes(props.cardType(item)))
-    const height = width * (square ? 1 : 1.5) + caption
-    result.push({ start: i, top, bottom: top + height })
-    top += height + gap
-  }
-  return result
-})
+// The CSS breakpoints select the portrait width. A square takes the full
+// poster height in both directions. Keep complete rows mounted at each edge.
+const rows = computed(() => posterRows(props.items, props.cardType, metrics.value))
 const range = computed((previous) => {
-  const list = rows.value
-  if (!list.length) return { start: 0, end: 24 }
-  const index = list.findIndex((row) => row.bottom >= viewport.value)
-  const first = Math.max(0, (index < 0 ? list.length : index) - 2)
-  const after = list.findIndex((row) => row.top > viewport.value + metrics.value.height)
-  const last = after < 0 ? list.length - 1 : Math.min(list.length - 1, after + 1)
-  const next = {
-    start: list[first].start,
-    end: list[last].start + metrics.value.columns,
-    top: list[first].top,
-    bottom: list.at(-1).bottom - list[last].bottom,
-  }
-  return previous && Object.keys(next).every((key) => previous[key] === next[key]) ? previous : next
+  const count = rows.value.length
+  if (!count) return { start: 0, end: 0 }
+  const { pitch, viewportHeight } = metrics.value
+  const start = Math.max(0, Math.min(count - 1, Math.floor(viewport.value / pitch)) - 2)
+  const end = Math.min(count, Math.max(0, Math.ceil((viewport.value + viewportHeight) / pitch)) + 2)
+  if (previous?.start === start && previous.end === end) return previous
+  return { start, end }
 })
-const padding = computed(() => ({
-  paddingTop: (range.value.top || 0) + 'px',
-  paddingBottom: (range.value.bottom || 0) + 'px',
-}))
-const visible = computed(() =>
-  props.items
-    .slice(range.value.start, range.value.end)
-    .map((item, i) => ({ item, index: range.value.start + i })),
-)
+const padding = computed(() => {
+  if (!metrics.value) return {}
+  return {
+    paddingTop: range.value.start * metrics.value.pitch + 'px',
+    paddingBottom: (rows.value.length - range.value.end) * metrics.value.pitch + 'px',
+  }
+})
+const visible = computed(() => rows.value.slice(range.value.start, range.value.end))
 function scroll() {
   viewport.value = -grid.value.getBoundingClientRect().top
 }
 function measure() {
   const css = getComputedStyle(grid.value)
-  const tracks = css.gridTemplateColumns.split(' ')
+  const gap = parseFloat(css.columnGap) || 0
+  const width = grid.value.getBoundingClientRect().width
+  const height = Math.min(width, column.value.getBoundingClientRect().width * 1.5)
+  if (!height) return
   metrics.value = {
-    columns: tracks.length,
-    width: parseFloat(tracks[0]) || grid.value.clientWidth,
-    gap: parseFloat(css.rowGap) || 0,
-    caption: parseFloat(css.getPropertyValue('--caption-height')),
-    height: window.innerHeight,
+    width,
+    height,
+    gap,
+    pitch:
+      height + parseFloat(css.getPropertyValue('--caption-height')) + (parseFloat(css.rowGap) || 0),
+    viewportHeight: window.innerHeight,
   }
   scroll()
 }
 let observer
+let scrollTarget
 onMounted(() => {
   measure()
   observer = new ResizeObserver(measure)
   observer.observe(grid.value)
-  window.addEventListener('scroll', scroll, { passive: true })
+  observer.observe(column.value)
+  scrollTarget = scrollUtils.getScrollTarget(grid.value)
+  scrollTarget.addEventListener('scroll', scroll, { passive: true })
   window.addEventListener('resize', measure)
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
-  window.removeEventListener('scroll', scroll)
+  scrollTarget?.removeEventListener('scroll', scroll)
   window.removeEventListener('resize', measure)
 })
 </script>
 <style scoped>
-div {
+.results-grid {
   --caption-height: 70px;
+  position: relative;
   overflow-anchor: none;
 }
-div :deep(.poster-caption) {
+.poster-column {
+  position: absolute;
+  grid-column: 1 / 2;
+  inset-inline: 0;
+  height: 0;
+  visibility: hidden;
+}
+.poster-line {
+  display: grid;
+  grid-column: 1 / -1;
+  column-gap: inherit;
+}
+.poster-line--center {
+  justify-content: center;
+}
+.poster-line :deep(.poster-caption) {
   height: var(--caption-height);
 }
-div :deep(.poster-card) {
+.poster-line :deep(.poster-card) {
   margin: 0;
 }
 </style>

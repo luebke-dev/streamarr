@@ -7,19 +7,19 @@
  *   1. The load/`rendered_items` short-circuit pattern: when the backend has
  *      pre-rendered a section's items they are used verbatim; otherwise a
  *      per-section `loader` fetches them. Loading state, error handling and the
- *      onMounted + deep watch wiring are handled here once.
+ *      section replacement are handled here once.
  *
  *   2. A single filter -> payload / query-param mapping, so the search API
  *      payload and the "see all" `/search` URL are always derived from the same
  *      definition instead of two hand-maintained copies.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
+import { FILTER_KEYS, FILTER_ONLY_KEYS } from 'src/features/search/searchOptions'
 import { buildSearchPayload as buildSearchPayloadCore } from 'src/features/search/searchPayload'
 
 const toGetter = (value) => (typeof value === 'function' ? value : () => value)
-const isSet = (value) => value !== undefined && value !== null
 
 /**
  * @param {Object}   opts
@@ -43,7 +43,7 @@ export function useSectionData({
   const getSection = toGetter(section)
   const getMediaType = toGetter(mediaType ?? null)
 
-  const rows = ref([])
+  const rows = shallowRef([])
   const items = computed(() => itemsForLibrary(rows.value, getMediaType()))
   const loading = ref(false)
   let generation = 0
@@ -81,8 +81,9 @@ export function useSectionData({
     return [getMediaType(), sec.config, sec.rendered_items]
   }
 
-  if (immediate) onMounted(load)
-  watch(watchSources || defaultWatch, load, { deep: true })
+  // Layout responses and editor saves replace rows. Use rendered data on the
+  // first paint instead of mounting an empty row and walking all its metadata.
+  watch(watchSources || defaultWatch, load, { immediate })
 
   return { items, loading, hasRenderedItems, load }
 }
@@ -102,48 +103,38 @@ export function useSectionData({
  * @param {number} [opts.page=1]
  */
 export function buildSearchPayload(filters, { mediaType = null, perPage = 10, page = 1 } = {}) {
-  return buildSearchPayloadCore(filters, {
-    mediaType,
-    perPage,
-    page,
-    deriveSearchType: true,
-    extendedFilters: false,
-    genresFilter: true,
-  })
+  const availability = ['local', 'releases'].includes(filters?.availability)
+    ? filters.availability
+    : 'ready'
+  return buildSearchPayloadCore(
+    { ...filters, availability },
+    {
+      mediaType,
+      perPage,
+      page,
+      deriveSearchType: true,
+      extendedFilters: false,
+    },
+  )
 }
 
-/**
- * Build the URLSearchParams for a "see all" /search link from the same filter
- * object as {@link buildSearchPayload}.
- *
- * @param {Object} filters          config.filters
- * @param {Object} [opts]
- * @param {string} [opts.mediaType] Page-level media type override.
- */
-export function buildSearchQueryParams(filters, { mediaType = null } = {}) {
-  const f = filters || {}
+// Reuse the section request and only expose filters understood by the search page.
+// Paging and the section's item limit must never truncate the full result.
+export function buildSearchQueryParams(filters) {
+  const request = buildSearchPayload(filters)
   const params = new URLSearchParams()
-
-  if (f.media_type) params.set('media_type', f.media_type)
-  if (f.genre_id) params.set('genre_id', f.genre_id)
-  if (f.platform_id) params.set('platform_id', f.platform_id)
-  if (f.genres && f.genres.length) params.set('genres', f.genres.join(','))
-  if (f.year_from) params.set('year_from', f.year_from)
-  if (f.year_to) params.set('year_to', f.year_to)
-  if (f.sort_by) params.set('sort_by', f.sort_by)
-  if (f.sort_order) params.set('sort_order', f.sort_order)
-  if (f.query) params.set('q', f.query)
-  if (f.availability) params.set('availability', f.availability)
-  if (f.studio_name) params.set('studio_name', f.studio_name)
-  if (f.container) params.set('container', f.container)
-  if (f.content_rating) params.set('content_rating', f.content_rating)
-  if (isSet(f.has_poster)) params.set('has_poster', f.has_poster)
-  if (isSet(f.has_backdrop)) params.set('has_backdrop', f.has_backdrop)
-  if (isSet(f.has_description)) params.set('has_description', f.has_description)
-  if (isSet(f.is_favorite)) params.set('is_favorite', f.is_favorite)
-  if (isSet(f.is_played)) params.set('is_played', f.is_played)
-  // Page-level media type wins when set (matches legacy behaviour).
-  if (mediaType) params.set('media_type', mediaType)
-
+  if (request.query?.trim()) params.set('q', request.query.trim())
+  for (const key of FILTER_KEYS) {
+    const value = request[key]
+    if (value != null) params.set(key, String(value))
+  }
+  // An unfiltered section still needs a browse order. Relevance alone requires a query.
+  if (
+    !params.has('q') &&
+    !FILTER_ONLY_KEYS.some((key) => key !== 'availability' && params.has(key)) &&
+    (!params.has('sort_by') || params.get('sort_by') === '_score')
+  ) {
+    params.set('sort_by', 'created_at')
+  }
   return params
 }

@@ -39,6 +39,16 @@ def user_matches(term: str) -> ColumnElement[bool]:
     )
 
 
+def display_preference_key(preference_id: str, client: str) -> str:
+    return f"{client}:{preference_id}"
+
+
+def display_preferences(user, preference_id: str, client: str) -> dict:
+    preferences = getattr(user, "display_preferences", None) or {}
+    raw = preferences.get(display_preference_key(preference_id, client))
+    return raw if isinstance(raw, dict) else {}
+
+
 class UserService:
     def __init__(self, db: AsyncSession):
         self.db = db

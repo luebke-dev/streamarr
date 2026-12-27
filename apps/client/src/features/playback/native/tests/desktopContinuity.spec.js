@@ -160,6 +160,28 @@ describe('handoff', () => {
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
+  it('transfers the live chapter and never pauses a chapter that has changed', async () => {
+    const book = (id) => {
+      const state = playing('book')
+      Object.assign(state.data.now_playing, { media_type: 'audiobook', media_source_id: id })
+      return state
+    }
+    const push = vi.fn()
+    mocks.get.mockResolvedValue(book('two'))
+    await receivePlayback(device, { push }, 'book')
+    expect(push).toHaveBeenCalledWith({
+      path: '/play/book',
+      query: { type: 'book', t: '65', media_source_id: 'two' },
+    })
+    await confirmPlayback('book', 66, 'one')
+    expect(mocks.post).not.toHaveBeenCalled()
+    await confirmPlayback('book', 66, 'two')
+    expect(mocks.post).toHaveBeenCalledOnce()
+    await receivePlayback(device, { push }, 'book')
+    mocks.get.mockResolvedValue(book('three'))
+    await confirmPlayback('book', 66, 'two')
+    expect(mocks.post).toHaveBeenCalledOnce()
+  })
   it('pauses only after a confirmed start and checks the source again', async () => {
     mocks.get.mockResolvedValue(playing('a'))
     const push = vi.fn()

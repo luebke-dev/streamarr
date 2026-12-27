@@ -807,6 +807,29 @@ def _session_key(session_id: str) -> str:
     return f"streamarr:coordinator:session:{session_id}"
 
 
+async def reserved_media_ids() -> set[str]:
+    """Protect parked games and their PiP media without using an admin identity."""
+    redis = await get_redis()
+    prefix = _session_key("")
+    keys = [
+        key async for key in redis.scan_iter(match=_session_key("*"), count=128)
+        if ":" not in key[len(prefix):]
+    ]
+    if not keys:
+        return set()
+    async with redis.pipeline(transaction=False) as pipe:
+        for key in keys:
+            pipe.hget(key, "media_id")
+            pipe.hget(f"{key}:context", "media")
+        results = await pipe.execute()
+    media = {guid for guid in results[::2] if guid}
+    for raw in results[1::2]:
+        companion = json.loads(raw) if raw else None
+        if companion and companion.get("guid"):
+            media.add(str(companion["guid"]))
+    return media
+
+
 # Atomic reserve-a-slot: prune stale entries, and only if the user is still
 # below the cap, add a short-lived reservation placeholder to the active-set
 # and return the (post-prune, pre-reserve) count. Returns -1 when the cap is

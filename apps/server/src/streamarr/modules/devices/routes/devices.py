@@ -5,10 +5,16 @@ import logging
 import math
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.api.clients import (
+    ActivityCaller,
+    DeviceCommander,
+    check_command,
+    limited,
+)
 from streamarr.core.database import get_db_session
 from streamarr.infrastructure.messaging import websocket
 from streamarr.modules.admin.schemas.activity_log import (
@@ -56,6 +62,8 @@ from streamarr.modules.devices.services.sessions import (
     now_playing_for_device,
     queue_state_for_device,
 )
+from streamarr.modules.integrations.services import commands as delegated_commands
+from streamarr.modules.integrations.services import devices as players
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.services.scene_preview import video_scene_response
 from streamarr.modules.users.models.user import User
@@ -68,13 +76,16 @@ router = APIRouter()
 
 @router.get("/me", response_model=DeviceListResponse)
 async def get_my_devices(
+    caller: ActivityCaller,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Get all devices for the current user"""
-    return await player_sessions.get_my_devices(page, page_size, current_user, session)
+    """Get all devices for the current user."""
+    rows = await player_sessions.get_my_devices(page, page_size, caller.user, session)
+    if caller.client:
+        return limited(await players.player_page(caller.client, rows))
+    return rows
 
 
 @router.get("/me/{device_guid}", response_model=DeviceRead)
@@ -209,21 +220,19 @@ def _get_session_user_ids(device) -> list[str]:
 
 
 def _session_user_read(user: User) -> DeviceSessionUserRead:
-    name = f"{user.first_name} {user.last_name}".strip() or user.email
+    name = player_sessions.session_display_name(user)
     return DeviceSessionUserRead(guid=user.guid, email=user.email, name=name)
 
 
 async def _active_session_for_device(
     session: AsyncSession,
-    *,
-    user_guid: UUID,
-    device_id: str,
+    device: Device,
 ) -> DeviceActiveSessionRead | None:
     manager = websocket.get_websocket_manager()
-    for raw_session in manager.get_active_device_sessions(str(user_guid)):
-        if raw_session.get("device_id") != device_id:
-            continue
-        return await active_session_read(session, raw_session)
+    for raw in manager.get_active_device_sessions(str(device.user_id)):
+        if raw.get("device_id") == device.device_id:
+            owner = await session.get(User, device.user_id)
+            return active_session_read(raw, device.user_id, owner, device)
     return None
 
 
@@ -245,11 +254,7 @@ async def _device_session_contract_response(
 
     return DeviceSessionContractResponse(
         device=service.enrich_device_read(device, connected_ids),
-        active_session=await _active_session_for_device(
-            session,
-            user_guid=device.user_id,
-            device_id=device.device_id,
-        ),
+        active_session=await _active_session_for_device(session, device),
         capabilities=device_capabilities_payload(device),
         now_playing=now_playing_for_device(device),
         queue_state=queue_state_for_device(device),
@@ -397,12 +402,20 @@ async def remove_device_session_user(
 async def send_device_command(
     device_guid: UUID,
     command_data: DeviceCommandCreate,
-    current_user: User = Depends(get_current_user),
+    caller: DeviceCommander,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
     """Send a remote-control command to a connected device."""
+    if caller.client:
+        await check_command(
+            request, caller.client, game=command_data.command == "play_game"
+        )
+        return limited(
+            await delegated_commands.dispatch(caller.client, device_guid, command_data)
+        )
     return await commands.send_device_command(
-        device_guid, command_data, current_user, session
+        device_guid, command_data, caller.user, session
     )
 
 
@@ -454,22 +467,43 @@ async def get_companion_video_scene(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Use the game owner's latest PiP heartbeat, independently of primary playback."""
-    from streamarr.modules.gaming.services import coordinator
-
-    record = await coordinator.get_session_record(session_id)
-    if not record or record["user_id"] != str(current_user.guid):
-        raise HTTPException(status_code=404, detail="Playback not found")
-    context = await coordinator.get_session_context(session_id)
-    media = context.get("media") or {}
-    if (
-        media.get("guid") != str(media_guid)
-        or media.get("kind") not in ("movie", "episode")
-        or not coordinator.active_companion(media, context.get("media_age_seconds", -1))
-    ):
+    media = await _owned_companion(session_id, media_guid, current_user)
+    if media.get("kind") not in ("movie", "episode"):
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(
         session, current_user, media_guid, int(media["position"])
     )
+
+
+async def _owned_companion(session_id: str, media_guid: UUID, user: User) -> dict:
+    from streamarr.modules.gaming.services import coordinator
+
+    record = await coordinator.get_session_record(session_id)
+    if not record or record["user_id"] != str(user.guid):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    context = await coordinator.get_session_context(session_id)
+    media = context.get("media") or {}
+    if media.get("guid") != str(media_guid) or not coordinator.active_companion(
+        media, context.get("media_age_seconds", -1)
+    ):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    return media
+
+
+@router.delete("/game/{session_id}/companion/{playback_id}", status_code=204)
+async def stop_my_companion(
+    session_id: str,
+    playback_id: UUID,
+    media_guid: UUID,
+    current_user: User = Depends(get_current_user),
+):
+    """Stop only this playback on the listening game client, even after a device switch."""
+    from streamarr.modules.gaming.services.coordinator import request_companion_stop
+
+    media = await _owned_companion(session_id, media_guid, current_user)
+    if media.get("playback_id") != str(playback_id):
+        raise HTTPException(409, detail="Companion playback changed")
+    await request_companion_stop(session_id, str(playback_id), str(media_guid))
 
 
 async def _current_video_scene(

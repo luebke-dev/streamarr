@@ -1,3 +1,34 @@
+const textControls = [
+  'input:not([type])',
+  'input[type="text"]',
+  'input[type="search"]',
+  'input[type="email"]',
+  'input[type="password"]',
+  'input[type="url"]',
+  'input[type="tel"]',
+  'input[type="number"]',
+  'textarea',
+].join(',')
+
+function editableField(control) {
+  const field = control?.matches?.('.q-field')
+    ? control.querySelector(textControls)
+    : control?.matches?.(textControls) && control
+  if (!field || field.disabled || field.readOnly || field.closest('[data-tv-keyboard]')) return null
+  return field
+}
+
+// A opens a select as usual. X can type a filter into an editable QSelect.
+export function textField(control) {
+  const field = editableField(control)
+  return field?.closest('.q-select,[role="combobox"]') ? null : field
+}
+
+export function selectFilter(control) {
+  const field = editableField(control)
+  return field?.matches('.q-select input[type="search"]') ? field : null
+}
+
 // The active Quasar portal owns navigation until it closes.
 const controls = [
   '[data-couch-item]',
@@ -9,12 +40,13 @@ const controls = [
   '[role="switch"]',
   '[role="checkbox"]',
   '[role="radio"]',
+  '[role="slider"]:not([aria-readonly="true"])',
   '[role="menuitemcheckbox"]',
   '[role="menuitemradio"]',
   '[role="option"]',
   '.q-item--clickable',
-  '.q-field--editable',
-  '.continue-watching-card',
+  '.q-field:not(.q-field--disabled):not(.q-field--readonly)',
+  textControls,
   '.list-result-card',
   '.platform-card.cursor-pointer',
 ].join(',')
@@ -24,7 +56,7 @@ export function navigationRoot() {
     [...document.querySelectorAll('.q-dialog__inner, .q-menu')]
       .reverse()
       .find((el) => el.getClientRects().length && !el.closest('[aria-hidden="true"]')) ||
-    document.querySelector('[data-tv-drawer="true"],.q-drawer--mobile [data-tv-drawer="inline"]') ||
+    document.querySelector('.q-drawer--mobile [data-tv-drawer="inline"]') ||
     document
   )
 }
@@ -37,8 +69,10 @@ export function targets(root = navigationRoot(), selector = controls) {
       el.closest(
         '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.disabled,.q-drawer--hidden',
       ) ||
-      el.matches(':disabled,.q-tab--disabled') ||
-      el.parentElement?.closest('.poster-card,.platform-item,.continue-watching-card,.q-field')
+      el.matches(
+        ':disabled,.q-tab--disabled,[readonly],[data-tv-keyboard] input,[data-tv-keyboard] textarea',
+      ) ||
+      el.parentElement?.closest('.poster-card,.platform-item,.q-field')
     )
       continue
     if (root === document && el.closest('.q-drawer') && !el.closest('[data-tv-drawer="inline"]'))
@@ -155,8 +189,8 @@ export function padReader() {
         back: pressed(1),
         search: pressed(3),
         menu: pressed(9),
-        rewind: pressed(4),
-        forward: pressed(5),
+        leftBumper: pressed(4),
+        rightBumper: pressed(5),
       }
       for (const [key, down] of Object.entries(inputs)) {
         if (!down) {

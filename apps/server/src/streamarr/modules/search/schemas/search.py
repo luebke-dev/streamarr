@@ -67,12 +67,15 @@ class SearchRequest(BaseSchema):
     )
     media_type: str | None = Field(default=None, description="Media type filter (MOVIES, SHOWS, GAMES, MUSIC, BOOKS)")
     library_guid: uuid.UUID | None = Field(default=None, description="Deprecated: use media_type instead")
-    availability: str | None = Field(default=None, description="Availability filter: 'local' (has files), 'releases' (has releases), 'none' (nothing)")
+    availability: str | None = Field(default=None, description="Availability filter: 'ready' (local or downloadable), 'local', 'releases', 'none'")
     has_poster: bool | None = Field(default=None, description="Filter by poster availability")
     has_backdrop: bool | None = Field(default=None, description="Filter by backdrop availability")
     has_description: bool | None = Field(default=None, description="Filter by description availability")
     is_favorite: bool | None = Field(default=None, description="Filter by favorite state")
     is_played: bool | None = Field(default=None, description="Filter by played state")
+    list_guid: uuid.UUID | None = Field(default=None, description="Items from a visible list")
+    for_you: bool = Field(default=False, description="Current user's For You recommendations")
+    has_trailer: bool = Field(default=False, description="Require a usable metadata trailer")
     person_guid: uuid.UUID | None = Field(default=None, description="Person/cast member filter")
     person_name: str | None = Field(
         default=None,
@@ -118,6 +121,9 @@ class SearchRequest(BaseSchema):
             or self.has_description is not None
             or self.is_favorite is not None
             or self.is_played is not None
+            or self.list_guid is not None
+            or self.for_you
+            or self.has_trailer
             or self.person_guid is not None
             or self.person_name
             or self.exclude_person_guid is not None
@@ -202,6 +208,7 @@ class SearchHit(BaseSchema):
     )
     tmdb_id: int | None = Field(default=None, description="TMDB id")
     igdb_id: int | None = Field(default=None, description="IGDB id")
+    igdb_group: str | None = Field(default=None, description="Shared IGDB edition family")
     musicbrainz_id: uuid.UUID | None = None
     album_mbid: uuid.UUID | None = None
     release_mbid: uuid.UUID | None = None
@@ -258,6 +265,7 @@ class SearchHit(BaseSchema):
     source: str | None = Field(
         default=None, description="Data source (provider/local)"
     )
+    availability_status: str | None = None
     in_library: bool = Field(
         default=False, description="Whether the item is already in the local library"
     )

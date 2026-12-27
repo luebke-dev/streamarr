@@ -1,4 +1,5 @@
 import EmptyLayout from 'src/layouts/EmptyLayout.vue'
+import { loadSearchPage } from 'src/features/search/searchPage'
 
 const routes = [
   {
@@ -6,6 +7,18 @@ const routes = [
     name: 'couch-controller',
     component: () => import('src/features/gaming/couch-play/CouchControllerPage.vue'),
     meta: { requiresAuth: false },
+  },
+  {
+    path: '/integrations/authorize',
+    component: EmptyLayout,
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        component: () => import('src/features/account/integrations/ConsentPage.vue'),
+        meta: { requiresAuth: true, pageTitle: 'integrations.connect' },
+      },
+    ],
   },
   // Installation route (no auth required, only available before first user)
   {
@@ -96,6 +109,11 @@ const routes = [
         meta: { requiresAuth: true, pageTitle: 'favorites.title' },
       },
       {
+        path: '/statistics',
+        component: () => import('src/features/playback/statistics/StatisticsPage.vue'),
+        meta: { requiresAuth: true, pageTitle: 'statistics.title' },
+      },
+      {
         path: '/history',
         component: () => import('src/features/account/history/ViewingHistoryPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'viewingHistory.title' },
@@ -164,7 +182,7 @@ const routes = [
       },
       {
         path: '/search',
-        component: () => import('src/features/search/SearchResultsPage.vue'),
+        component: loadSearchPage,
         meta: { requiresAuth: true, pageTitle: 'mobileNav.search', contentHeading: true },
       },
       {
@@ -192,6 +210,11 @@ const routes = [
       {
         path: '',
         component: () => import('src/features/admin/dashboard/DashboardPage.vue'),
+      },
+      {
+        path: 'statistics',
+        component: () => import('src/features/playback/statistics/StatisticsPage.vue'),
+        props: { server: true },
       },
       {
         path: 'active-sessions',
@@ -286,10 +309,6 @@ const routes = [
         component: () => import('src/features/admin/access/EditGroupPage.vue'),
       },
       {
-        path: 'devices',
-        component: () => import('src/features/admin/devices/DevicesPage.vue'),
-      },
-      {
         path: 'banners',
         component: () => import('src/features/admin/content/BannersPage.vue'),
       },
@@ -310,20 +329,6 @@ const routes = [
       {
         path: 'lists',
         component: () => import('src/features/admin/collections/ListsPage.vue'),
-      },
-      {
-        path: 'page-layouts',
-        component: () => import('src/features/admin/content/PageLayoutsPage.vue'),
-      },
-      {
-        path: 'page-layouts/create',
-        meta: { pageTitle: 'pageLayouts.create' },
-        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
-      },
-      {
-        path: 'page-layouts/:guid',
-        meta: { pageTitle: 'pageLayouts.edit' },
-        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
       },
       {
         path: 'indexers',
@@ -348,10 +353,6 @@ const routes = [
         component: () => import('src/features/admin/configuration/SettingsPage.vue'),
       },
       {
-        path: 'parties',
-        component: () => import('src/features/admin/sessions/PartiesPage.vue'),
-      },
-      {
         path: 'packages',
         component: () => import('src/features/admin/billing/PackagesPage.vue'),
       },
@@ -372,10 +373,6 @@ const routes = [
       {
         path: 'smart-collections',
         component: () => import('src/features/admin/collections/SmartCollectionsPage.vue'),
-      },
-      {
-        path: 'overlays',
-        component: () => import('src/features/admin/overlays/OverlayTemplatesPage.vue'),
       },
       {
         path: 'mass-operations',

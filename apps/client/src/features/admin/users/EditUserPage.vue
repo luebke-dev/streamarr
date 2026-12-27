@@ -60,7 +60,16 @@
               :age-restricted="record.parental_max_age != null"
               @saved="effective?.refresh()"
             />
-            <UserMcpAccess :user-guid="guid" />
+            <q-card flat class="admin-card">
+              <q-expansion-item v-model="mcpExpanded" icon="mdi-connection" :label="t('mcp.title')">
+                <IntegrationAccess
+                  v-if="mcpExpanded"
+                  :key="guid"
+                  :user-guid="guid"
+                  class="q-pa-md"
+                />
+              </q-expansion-item>
+            </q-card>
           </div>
         </q-tab-panel>
         <q-tab-panel name="playback" class="q-pa-none">
@@ -83,7 +92,7 @@ import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
 import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
 import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
 import UserGroupMembership from 'src/features/admin/users/UserGroupMembership.vue'
-import UserMcpAccess from 'src/features/admin/users/UserMcpAccess.vue'
+import IntegrationAccess from 'src/features/account/integrations/IntegrationAccess.vue'
 import UserBasicInfoForm from 'src/features/admin/users/UserBasicInfoForm.vue'
 import UserEffectivePermissionsCard from 'src/features/admin/users/UserEffectivePermissionsCard.vue'
 import UserPlaybackPreferencesForm from 'src/features/admin/users/UserPlaybackPreferencesForm.vue'
@@ -95,10 +104,12 @@ const q = useQuasar()
 const { t } = useI18n()
 const guid = computed(() => route.params.guid)
 const tab = ref('account')
+const mcpExpanded = ref(false)
 const effective = ref(null)
 const saving = ref(false)
 watch(guid, () => {
   tab.value = 'account'
+  mcpExpanded.value = false
 })
 
 const {

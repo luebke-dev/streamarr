@@ -2,7 +2,7 @@ import logging
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -12,6 +12,7 @@ from streamarr.modules.collections.schemas.favorite import (
     FavoriteListResponse,
     FavoriteStatusResponse,
 )
+from streamarr.modules.collections.services.favorite_scope import lineage
 from streamarr.modules.collections.services.list import (
     MEDIA_TYPE_TO_ITEM_TYPE,
     ListService,
@@ -78,34 +79,10 @@ class FavoriteService:
         if media_item.parent_guid is None or category_for(media_item.media_type) == "MUSIC":
             return media_item
 
-        from sqlalchemy import literal_column
-
-        # Recursive CTE: start from the immediate parent, walk up to 3 levels
-        anchor = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                literal_column("1").label("depth"),
-            )
-            .where(MediaItem.guid == media_item.parent_guid)
-            .cte(name="ancestors", recursive=True)
-        )
-
-        recursive = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                (anchor.c.depth + 1).label("depth"),
-            )
-            .join(anchor, MediaItem.guid == anchor.c.parent_guid)
-            .where(anchor.c.depth < 3)
-        )
-
-        cte = anchor.union_all(recursive)
-
+        cte = lineage({media_item.guid})
         root_item = await self.db.scalar(
             select(MediaItem)
-            .join(cte, MediaItem.guid == cte.c.guid)
+            .join(cte, MediaItem.guid == cte.c.node)
             .order_by(cte.c.depth.desc())
             .limit(1)
         )
@@ -249,6 +226,8 @@ class FavoriteService:
         *,
         library_type: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
+        catalog_filter: ColumnElement[bool] | None = None,
     ) -> FavoriteListResponse:
         """Return all favorites for a user, optionally filtered by media type."""
         list_guid = self.list_service.favorites_id(user_guid).scalar_subquery()
@@ -273,6 +252,8 @@ class FavoriteService:
             .order_by(ListItem.created_at.desc())
         )
 
+        if catalog_filter is not None:
+            query = query.where(catalog_filter)
         if type_prefix is not None:
             media_type = TYPE_PREFIX_MAP.get(type_prefix.lower())
             if media_type is None:
@@ -280,6 +261,12 @@ class FavoriteService:
             library_type = category_for(media_type) or media_type
         if library_type:
             query = query.where(MediaItem.media_type.in_(media_types_for_library(library_type)))
+        total = None
+        if offset is not None:
+            total = await self.db.scalar(
+                query.order_by(None).with_only_columns(func.count(ListItem.guid))
+            )
+            query = query.offset(offset)
         if limit is not None:
             query = query.limit(limit)
 
@@ -296,6 +283,7 @@ class FavoriteService:
                     if hasattr(media.media_type, "value")
                     else media.media_type
                 ),
+                release_date=media.release_date,
                 poster_url=resolved_poster,
                 content_rating=media.content_rating,
                 min_age=media.min_age,
@@ -307,4 +295,6 @@ class FavoriteService:
         await self._apply_translations(items, ui_language)
 
         logger.debug("Listed %d favorites for user %s (type=%s)", len(items), user_guid, type_prefix)
-        return FavoriteListResponse(items=items, total=len(items))
+        return FavoriteListResponse(
+            items=items, total=total if total is not None else len(items)
+        )

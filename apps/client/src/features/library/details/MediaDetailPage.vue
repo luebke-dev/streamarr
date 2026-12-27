@@ -1,5 +1,5 @@
 <template>
-  <div class="media-detail-page">
+  <q-page class="media-detail-page">
     <!-- Loading Indicator -->
     <div v-if="loading && preview" class="media-detail-content" aria-busy="true">
       <MediaHeroSection
@@ -79,14 +79,14 @@
           >
             <template #custom-chips>
               <q-chip
-                v-if="isGame && mediaItem.availability_status === 'available'"
+                v-if="isGame && availability?.status === 'available'"
                 icon="mdi-check"
                 color="positive"
                 text-color="white"
                 size="sm"
                 >{{ $t('playPage.gameInstalled') }}</q-chip
               >
-              <q-chip v-if="isGame && mediaItem.availability_status === 'downloadable'" size="sm">{{
+              <q-chip v-if="isGame && availability?.status === 'downloadable'" size="sm">{{
                 $t('viewingHistory.gameDownload')
               }}</q-chip>
               <q-chip v-if="isGame && lastPlayed" size="sm"
@@ -140,6 +140,22 @@
               <span>{{ $t('mediaDetail.remainingMinutes', { count: progress.minutes }) }}</span>
             </template>
           </div>
+          <div v-if="gameDownloading" class="q-mb-md" role="status">
+            <div class="q-mb-xs">{{ $t('mediaDetail.downloading', { percent: gameProgress }) }}</div>
+            <q-linear-progress rounded size="5px" :value="gameProgress / 100" :indeterminate="!gameProgress" />
+          </div>
+          <p v-if="isGame && availability?.status === 'setup_required'" class="text-body2 q-mb-sm">
+            {{ $t('playPage.gameSetupRequired') }}
+          </p>
+          <GameVersionSelect
+            v-if="isGame && (availability?.status === 'available' || mediaItem.game_editions?.length > 1)"
+            :key="mediaItem.guid + ':' + (availability?.status === 'available')"
+            :game-id="mediaItem.guid"
+            :editions="mediaItem.game_editions"
+            :installed="availability?.status === 'available'"
+            @edition="selectEdition"
+            @saving="savingRom = $event"
+          />
           <MediaActionButtons
             :show-play="hasPlayableContent || isUnavailable"
             :show-add-to-list="true"
@@ -156,7 +172,7 @@
             :played-loading="togglingPlayed"
             :instant-mix-loading="loadingInstantMix"
             :refresh-metadata-loading="refreshingMetadata"
-            :play-loading="isSearching || ((isGame || isMusicType) && playingMedia)"
+            :play-loading="savingRom || isSearching || ((isGame || isMusicType) && playingMedia)"
             :play-label="
               isUnavailable
                 ? availability?.is_watched
@@ -169,7 +185,9 @@
                 ? availability?.is_watched
                   ? 'mdi-bell-check'
                   : 'mdi-bell-outline'
-                : 'mdi-play'
+                : isGame && availability?.status === 'downloadable'
+                  ? 'mdi-download'
+                  : 'mdi-play'
             "
             :play-color="
               isUnavailable ? (availability?.is_watched ? 'positive' : 'grey-7') : 'primary'
@@ -183,7 +201,7 @@
             @refresh-metadata="refreshMetadata()"
           >
             <template #feedback>
-              <MediaFeedbackButtons
+              <RecommendationOptOut
                 v-if="mediaItem.guid && feedbackSupported"
                 :key="mediaItem.guid"
                 :guid="mediaItem.guid"
@@ -251,7 +269,7 @@
                 outline
                 icon="mdi-plus"
                 :label="$t('viewingHistory.newGameSession')"
-                :disable="playingMedia"
+                :disable="playingMedia || savingRom"
                 @click="playMedia(true)"
               />
             </template>
@@ -355,15 +373,17 @@
         </q-dialog>
       </div>
     </div>
-  </div>
+  </q-page>
 </template>
 
 <script>
 import { useDetailPlayback } from 'src/features/library/details/useDetailPlayback'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { readDownloadProgress } from 'src/features/downloads/downloadPhase'
 import { useOfflineDownload } from 'src/features/downloads/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
+import GameVersionSelect from 'src/features/gaming/sessions/GameVersionSelect.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'src/shared/session/auth'
@@ -395,7 +415,7 @@ import MediaErrorState from 'src/shared/components/MediaErrorState.vue'
 import MediaHeroSection from 'src/features/library/details/MediaHeroSection.vue'
 import PlaybackChoices from 'src/features/library/details/PlaybackChoices.vue'
 import MediaReview from 'src/features/acquisition/MediaReview.vue'
-import MediaFeedbackButtons from 'src/features/library/details/MediaFeedbackButtons.vue'
+import RecommendationOptOut from 'src/features/library/details/RecommendationOptOut.vue'
 import MediaActionButtons from 'src/features/library/details/MediaActionButtons.vue'
 import MediaMetaChips from 'src/features/library/details/MediaMetaChips.vue'
 import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
@@ -416,7 +436,8 @@ export default {
     PlaybackChoices,
     MediaReview,
     MediaActionButtons,
-    MediaFeedbackButtons,
+    GameVersionSelect,
+    RecommendationOptOut,
     MediaMetaChips,
     AgeRuleForm,
     MediaAdminPanel,
@@ -434,6 +455,11 @@ export default {
     const { t } = useI18n()
 
     const mediaGuidRef = computed(() => String(route.params.guid || ''))
+    function selectEdition(guid) {
+      // The selected game keeps its own launch and save identity. Returning
+      // from the player must not swap an explicitly chosen edition.
+      return router.replace({ path: '/media/' + guid, query: { edition: guid } })
+    }
     const $q = useQuasar()
     const authStore = useAuthStore()
     const remoteControlStore = useRemoteControlStore()
@@ -455,6 +481,7 @@ export default {
       loading, preview, errorKey, mediaItem, parentItem, showItem, files, releases, externalLinks,
       downloads, children, typeFlags, userState, admin, loadMediaItem, availability, toggleWatch,
     } = useDetailData(mediaGuidRef, {
+      selectDefault: (guid) => route.query.edition !== mediaGuidRef.value && selectEdition(guid),
       isSuperuser: computed(() => authStore.isSuperuser),
       onWatchError: (status) => $q.notify({
         type: 'warning',
@@ -469,6 +496,7 @@ export default {
     const playQuery = ref({})
     const adminOpen = ref(false)
     const playingMedia = ref(false)
+    const savingRom = ref(false)
     const loadingInstantMix = ref(false)
     watch(loading, (busy) => {
       if (!busy) return
@@ -676,7 +704,10 @@ export default {
     }
     const playButtonLabel = computed(() => {
       if (gameSession.value) return t('viewingHistory.continuePlaying')
-      if (isGame.value) return t('common.playGame')
+      if (isGame.value) {
+        if (availability.value?.status === 'downloadable') return t('playPage.chooseGameVersion')
+        return t('common.playGame')
+      }
       if (isBook.value) return t(mediaItem.value.is_audiobook ? 'common.listen' : 'common.read')
       if (isMusicType.value) {
         return remoteControlStore.hasRemoteTarget
@@ -716,11 +747,17 @@ export default {
       () => STATUS_COLORS[mediaStatus.value] || (mediaStatus.value ? 'orange' : 'grey'),
     )
 
+    const gameDownloading = computed(() =>
+      isGame.value && !gameSession.value && availability.value?.status === 'downloading',
+    )
+    const gameProgress = computed(() =>
+      Math.round(readDownloadProgress(availability.value?.download_progress) ?? 0),
+    )
     const hasPlayableContent = computed(() => {
-      if (downloadStatus.value === 'ready') return true
+      if (gameSession.value) return true
+      if (gameDownloading.value) return false
+      if (!isGame.value && downloadStatus.value === 'ready') return true
       if (availability.value?.status === 'request') return false
-      // Games always playable via Coordinator cloud streaming
-      if (isGame.value) return true
       // Use availability endpoint result when available
       if (availability.value) {
         return (
@@ -731,8 +768,7 @@ export default {
         )
       }
       // Fallback: check local data (before availability loads)
-      if (files.value.length > 0 || releases.value.length > 0) return true
-      return false
+      return !isGame.value && (files.value.length > 0 || releases.value.length > 0)
     })
 
     const isUnavailable = computed(() => {
@@ -740,7 +776,7 @@ export default {
     })
 
     const isSearching = computed(() => {
-      return availability.value?.status === 'searching'
+      return !gameSession.value && availability.value?.status === 'searching'
     })
 
     // Cast members (actors and crew)
@@ -758,7 +794,7 @@ export default {
       if (!mediaItem.value) return
 
       // Prevent double-execution
-      if (playingMedia.value) {
+      if (playingMedia.value || savingRom.value) {
         logger.warn('playMedia already in progress, ignoring duplicate call')
         return
       }
@@ -910,7 +946,7 @@ export default {
       error,
       mediaItem,
       files,
-      episode, seasonGuid, progress, adminOpen,
+      episode, seasonGuid, progress, adminOpen, selectEdition,
       canRateAge, showAdminTools, saveMediaAge,
       fileDuration, playbackData, playQuery,returnToLibrary,
       children,
@@ -920,6 +956,7 @@ export default {
       lastPlayed,
       gameSession,
       playingMedia,
+      savingRom,
       isPlayed,
       togglingPlayed,
       loadingInstantMix,
@@ -952,6 +989,8 @@ export default {
       placeholderIcon,
       placeholderText,
       playButtonLabel,
+      gameDownloading,
+      gameProgress,
       // Offline copy (Android): the composable's refs and actions, returned so the template
       // can reach them. `setup()` here is the Options API's, not `<script setup>`.
       showOffline,
@@ -1051,7 +1090,6 @@ export default {
   opacity: 0.6;
 }
 .media-detail-page {
-  min-height: 100vh;
   background: $dark;
 }
 

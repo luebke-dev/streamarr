@@ -12,8 +12,11 @@ import pytest
 import pytest_asyncio
 
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
-from streamarr.modules.search.services.search import SearchService, IMPORT_LOCK_PREFIX, IMPORT_LOCK_TTL_SECONDS
-
+from streamarr.modules.search.services.search import (
+    IMPORT_LOCK_PREFIX,
+    IMPORT_LOCK_TTL_SECONDS,
+    SearchService,
+)
 
 # ============================================================================
 # Helpers
@@ -164,6 +167,12 @@ class TestTransformIgdbGame:
         assert "abc123" in hit["poster_path"]
         assert hit["release_date"] is not None
         assert hit["genres"] == ["Action", "RPG"]
+
+    def test_missing_summary_uses_the_same_storyline_as_import(self):
+        hit = SearchService(MagicMock())._transform_igdb_game(
+            {"name": "Sample", "storyline": "A story from IGDB"}, 0
+        )
+        assert hit["description"] == "A story from IGDB"
 
     def test_no_cover(self):
         db = MagicMock()
@@ -608,6 +617,7 @@ class TestSearchProvider:
     @pytest.mark.asyncio
     async def test_games_search(self):
         db = MagicMock()
+        db.execute = AsyncMock(return_value=[])
         db.scalars = AsyncMock(return_value=[])
         svc = SearchService(db)
         svc._active_library_types = {"GAMES"}
@@ -855,7 +865,11 @@ async def test_local_game_in_unified_search_before_pagination():
 
 @pytest.mark.asyncio
 async def test_installed_games_match_alternative_titles_without_duplicates(db_session):
-    from streamarr.modules.media.models.media import AvailabilityStatus, MediaItem, MediaType
+    from streamarr.modules.media.models.media import (
+        AvailabilityStatus,
+        MediaItem,
+        MediaType,
+    )
 
     for kind, status in [
         (MediaType.GAMES, AvailabilityStatus.AVAILABLE),

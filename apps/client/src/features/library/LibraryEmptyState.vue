@@ -2,9 +2,12 @@
   <section class="library-empty" :class="{ 'library-empty--scan': afterScan }">
     <div v-if="!afterScan" class="row items-center q-gutter-sm q-mb-sm">
       <q-icon name="mdi-folder-open-outline" size="28px" color="primary" />
-      <h2 class="text-h5">{{ t('setupGuide.emptyCatalog') }}</h2>
+      <h2 class="text-h5">
+        {{ t(onlyMetadata ? 'setupGuide.noAvailableTitles' : 'setupGuide.emptyCatalog') }}
+      </h2>
     </div>
-    <p v-if="!auth.isSuperuser" class="text-grey-5">{{ t('setupGuide.emptyCatalogUser') }}</p>
+    <p v-if="onlyMetadata" class="text-grey-5">{{ t('setupGuide.discoverTitles') }}</p>
+    <p v-else-if="!auth.isSuperuser" class="text-grey-5">{{ t('setupGuide.emptyCatalogUser') }}</p>
     <template v-else>
       <p v-if="settings.availableLibrariesError" role="alert">
         {{ t('setupGuide.loadTypesFailed') }}
@@ -66,7 +69,7 @@ import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { useLibraryScan } from 'src/features/library/useLibraryScan'
 
-const props = defineProps({ mediaType: String, afterScan: Boolean })
+const props = defineProps({ mediaType: String, afterScan: Boolean, onlyMetadata: Boolean })
 const { t } = useI18n()
 const auth = useAuthStore()
 const settings = useSettingsStore()
@@ -83,7 +86,8 @@ const hasDefaultPath = computed(() =>
 )
 // The admin shell does not fetch the main navigation's library list.
 onMounted(() => {
-  if (auth.isSuperuser && props.afterScan) void settings.fetchAvailableLibraries()
+  if (auth.isSuperuser && props.afterScan && !props.onlyMetadata)
+    void settings.fetchAvailableLibraries()
 })
 </script>
 

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { videoSample } from './playbackSample'
 import { realPlayerTime } from 'src/features/playback/progress/playbackPosition'
 import { api } from 'src/shared/api/client'
 import { getPlaybackResume } from 'src/features/playback/progress/historyApi'
@@ -39,6 +40,8 @@ export function useViewingProgress({
   authStore,
   partySync,
   videoJsPlayer,
+  streamInfo,
+  playbackMethod,
   contentInfo,
   videoDuration,
   duration,
@@ -61,10 +64,19 @@ export function useViewingProgress({
     }
   }
 
-  function playbackPayload(currentTime, videoDur, { isPaused = false } = {}) {
+  function playbackPayload(
+    currentTime,
+    videoDur,
+    { isPaused = false, downloadKey: key = downloadKey?.value } = {},
+  ) {
     const durationSeconds = videoDur > 0 && isFinite(videoDur) ? Math.floor(videoDur) : null
     return {
       position_seconds: Math.max(0, Math.floor(currentTime || 0)),
+      telemetry: videoSample(
+        streamInfo?.value,
+        key ? 'offline' : playbackMethod?.value,
+        videoJsPlayer.value,
+      ),
       duration_seconds: durationSeconds,
       client_session_id: sessionId.value || playToken.value || null,
       device_id: authStore.deviceId || null,
@@ -100,10 +112,10 @@ export function useViewingProgress({
           ? 'stopped'
           : 'progress'
     try {
-      await api.post(
-        `/api/viewing-history/${mediaGuid}/${endpoint}`,
-        playbackPayload(currentTime, videoDur, options),
-      )
+      await api.post(`/api/viewing-history/${mediaGuid}/${endpoint}`, {
+        ...playbackPayload(currentTime, videoDur, options),
+        ...(['resume', 'seek'].includes(eventName) && { event_name: eventName }),
+      })
       if (key) remember()
       return true
     } catch (error) {

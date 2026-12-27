@@ -1,12 +1,20 @@
 use crate::models::job::{Job, JobStatus};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 use streamarr_downloader_common::database::{
     self, counter, field, optional, sql_counter, JobFilter,
 };
 use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub struct SavedPrefix {
+    pub segments: usize,
+    pub bytes: u64,
+    pub crc: u32,
+}
 
 pub struct Database {
     pub(crate) conn: std::sync::Arc<Mutex<Connection>>,
@@ -62,24 +70,19 @@ impl Database {
         })
     }
 
-    pub fn has_prefix(&self, id: Uuid) -> rusqlite::Result<bool> {
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM file_prefix WHERE job=?)",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-    }
-
-    pub fn prefix(&self, id: Uuid, name: &str) -> rusqlite::Result<Option<(usize, u64, u32)>> {
-        use rusqlite::OptionalExtension;
-        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        conn.query_row(
-            "SELECT segments, bytes, crc FROM file_prefix WHERE job=? AND name=?",
-            params![id.to_string(), name],
-            |r| Ok((r.get::<_, u32>(0)? as usize, counter(r, 1)?, r.get(2)?)),
-        )
-        .optional()
+    pub fn prefixes(&self, id: Uuid) -> rusqlite::Result<HashMap<String, SavedPrefix>> {
+        let conn = database::lock(&self.conn)?;
+        let mut stmt =
+            conn.prepare("SELECT name, segments, bytes, crc FROM file_prefix WHERE job=?")?;
+        let rows = stmt.query_map([id.to_string()], |r| {
+            let saved = SavedPrefix {
+                segments: r.get::<_, u32>(1)? as usize,
+                bytes: counter(r, 2)?,
+                crc: r.get(3)?,
+            };
+            Ok((r.get(0)?, saved))
+        })?;
+        rows.collect()
     }
 
     pub fn save_prefix(

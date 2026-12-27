@@ -32,7 +32,7 @@ Start with Docker Compose and your own media. Already have a server? The user gu
   [Libraries](administration/libraries.md){ #automate-your-library } · [Link](administration/link.md) · [Updates](administration/updates.md)
 - [:material-play-box-multiple-outline: **User guide**](user-guide/dashboard.md){ #explore-the-library }
   Find something to watch, listen to, read or play on your devices.<br>
-  [Playback](user-guide/streaming.md) · [Music](user-guide/music.md) · [Games](user-guide/games.md)
+  [Playback](user-guide/streaming.md) · [Music](user-guide/music.md) · [Games](user-guide/games.md) · [Home Assistant](user-guide/home-assistant.md)
 - [:material-code-tags: **Development**](developer-guide/overview.md)
   Run the code locally, test a change or build a release.<br>
   [Testing](developer-guide/overview.md#testing-and-linting) · [Coordinator](developer-guide/coordinator.md) · [Releases](developer-guide/releases.md)

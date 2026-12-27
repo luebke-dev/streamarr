@@ -59,12 +59,16 @@ def cache_key(file_path: str, *, require_source: bool = False) -> str:
     path = Path(file_path).resolve(strict=require_source)
     try:
         stat = path.stat()
-        identity = f"{path}:{stat.st_size}:{stat.st_mtime_ns}"
+        return version_key(path, stat.st_size, stat.st_mtime_ns)
     except OSError:
         if require_source:
             raise
-        identity = str(path)
-    return hashlib.sha256(identity.encode()).hexdigest()[:32]
+        return hashlib.sha256(str(path).encode()).hexdigest()[:32]
+
+
+def version_key(path: Path, size: int, modified_ns: int) -> str:
+    """The same identity can be retained once the source has gone offline."""
+    return hashlib.sha256(f"{path}:{size}:{modified_ns}".encode()).hexdigest()[:32]
 
 
 def chapters_from_probe(probe_data: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -158,6 +162,7 @@ def enforce_size_limit(
     max_bytes: int,
     *,
     now: float | None = None,
+    retained: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
     """Evict least-recently-used entries until the cache fits its budget.
 
@@ -175,7 +180,7 @@ def enforce_size_limit(
     now = now if now is not None else time.time()
     entries = []
     for entry in root.iterdir():
-        if not entry.is_dir():
+        if entry.name in retained or not entry.is_dir():
             continue
         try:
             size = _entry_size(entry)
@@ -222,7 +227,9 @@ def enforce_size_limit(
     return result
 
 
-def purge_orphans(known_paths: Iterable[str]) -> dict[str, int]:
+def purge_orphans(
+    known_paths: Iterable[str], *, retained: frozenset[str] = frozenset()
+) -> dict[str, int]:
     """Drop cache entries that no longer belong to any known media file.
 
     Deleting a file drops its sprites right away (see :func:`purge`); this
@@ -262,7 +269,7 @@ def purge_orphans(known_paths: Iterable[str]) -> dict[str, int]:
 
     for entry in entries:
         result["scanned"] += 1
-        if entry.name in keep:
+        if entry.name in keep or entry.name in retained:
             continue
         try:
             size = sum(f.stat().st_size for f in entry.glob("*") if f.is_file())

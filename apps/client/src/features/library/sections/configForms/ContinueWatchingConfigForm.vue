@@ -1,5 +1,6 @@
 <template>
   <q-select
+    v-if="!options.library"
     v-model="config.content_type"
     :label="$t('pageLayouts.contentType')"
     :options="options.contentTypeOptions"

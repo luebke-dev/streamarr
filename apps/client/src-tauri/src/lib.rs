@@ -247,8 +247,6 @@ pub fn run() {
                 broadcast::install(&window)?;
             }
 
-            app.manage(commands::couch::CouchMode::default());
-
             // Deep links: registers the `streamarr://` scheme with the desktop, and
             // installs the listener. Both are needed, and forgetting to call this at all
             // is exactly the kind of mistake that shows up only as "the browser login
@@ -346,10 +344,7 @@ pub fn run() {
             commands::game::game_resize,
             commands::game::game_stop,
             commands::game::game_toggle_fullscreen,
-            commands::couch::set_couch_mode,
-            commands::couch::couch_state,
             commands::controller::couch_pads,
-            commands::couch::couch_set_fullscreen,
         ])
         .run(context)
         .expect("error while running streamarr.media desktop app");

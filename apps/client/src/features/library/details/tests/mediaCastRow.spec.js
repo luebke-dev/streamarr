@@ -52,9 +52,11 @@ it('keeps names and roles below portraits in one navigable link per credit', asy
   expect(cards[0].get('.poster-caption .ellipsis').text()).toBe('Dr. Hale')
   expect(cards[1].get('.poster-caption .ellipsis').text()).toBe('Director')
   expect(cards[1].find('.artwork-fallback .mdi-account').exists()).toBe(true)
-  expect(wrapper.find('.poster-overlay, .poster-actions, .poster-card[tabindex]').exists()).toBe(
-    false,
-  )
+  expect(
+    wrapper
+      .find('.poster-overlay, .poster-card[aria-keyshortcuts], .poster-card[tabindex]')
+      .exists(),
+  ).toBe(false)
   await cards[0].get('.poster-caption').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/person/actor')

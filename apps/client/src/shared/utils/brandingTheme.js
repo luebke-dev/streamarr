@@ -1,9 +1,11 @@
 import { colors, Dark, getCssVar, setCssVar } from 'quasar'
+import { libraries, libraryColors } from './libraryColors'
 
 const STYLE_ID = 'streamarr-branding-css'
 const THEME_CLASS_PREFIX = 'streamarr-theme-'
 
-export const colorRoles = ['primary', 'secondary', 'accent']
+export const themeRoles = ['primary', 'secondary', 'accent']
+export const colorRoles = [...themeRoles, ...libraries]
 
 export function isOpaqueHex(value) {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
@@ -20,7 +22,7 @@ export function accountColors(values) {
 // Read the actual server theme, including custom CSS, before applying a personal palette.
 export function themeColors() {
   return Object.fromEntries(
-    colorRoles.map((role) => {
+    themeRoles.map((role) => {
       const value = getCssVar(role) || getCssVar(role, document.documentElement)
       if (isOpaqueHex(value)) return [role, value.toUpperCase()]
       const swatch = document.createElement('span')
@@ -45,8 +47,14 @@ export function applyAccountColors(values) {
   const palette = accountColors(values)
   for (const [role, value] of Object.entries(palette)) {
     const luminosity = colors.luminosity(value)
+    const ink = luminosity > 0.179 ? '#000' : '#fff'
+    if (Object.hasOwn(libraryColors, role)) {
+      set(`--streamarr-library-${role}`, value)
+      set(`--streamarr-on-library-${role}`, ink)
+      continue
+    }
     set(`--q-${role}`, value)
-    set(`--streamarr-on-${role}`, luminosity > 0.179 ? '#000' : '#fff')
+    set(`--streamarr-on-${role}`, ink)
     set(`--streamarr-${role}-ink`, luminosity < 0.34 ? colors.lighten(value, 62) : value)
     classList.add(`account-${role}`)
   }
@@ -55,7 +63,7 @@ export function applyAccountColors(values) {
       if (value) style.setProperty(name, value, priority)
       else style.removeProperty(name)
     }
-    for (const role of Object.keys(palette)) classList.remove(`account-${role}`)
+    for (const role of themeRoles) if (palette[role]) classList.remove(`account-${role}`)
   }
 }
 

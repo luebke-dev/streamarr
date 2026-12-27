@@ -14,6 +14,7 @@ class GroupBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     description: str | None = None
     is_active: bool = True
+    mcp_enabled: bool = True
 
     # Library Access
     allowed_libraries: list[str] = Field(default_factory=list)
@@ -78,6 +79,7 @@ class GroupUpdate(_GroupWrite):
     name: str | None = Field(None, min_length=1, max_length=100)
     description: str | None = None
     is_active: bool | None = None
+    mcp_enabled: bool | None = None
     allowed_libraries: list[str] | None = None
     max_concurrent_streams: int | None = Field(None, ge=0)
     max_game_streams: int | None = Field(None, ge=0)
@@ -165,6 +167,7 @@ class UserPermissions(BaseModel):
     max_concurrent_transcodings: int
     favorites_permanent: bool
     remote_access_enabled: bool
+    mcp_enabled: bool = False
     access_schedules: list[dict] = Field(default_factory=list)
     access_schedule_active: bool
 
@@ -197,6 +200,7 @@ class EffectivePermissions(BaseModel):
     max_concurrent_transcodings: int
     favorites_permanent: bool
     remote_access_enabled: bool
+    mcp_enabled: bool = False
     access_schedules: list[dict] = Field(default_factory=list)
     access_schedule_active: bool
 

@@ -119,11 +119,14 @@ export async function localPlaybackUrl(mediaGuid) {
  * Returns an async unsubscribe, like the player adapter, so a component can hand it straight to
  * `onUnmounted` without knowing how Capacitor's listener handles work.
  */
-export function onNativeDownloadEvent(handler) {
+export function onNativeDownloadEvent(
+  handler,
+  events = ['download:progress', 'download:done', 'download:error'],
+) {
   const plugin = nativePlugin()
   if (!plugin || typeof handler !== 'function') return async () => {}
 
-  const handles = ['download:progress', 'download:done', 'download:error'].map((eventName) =>
+  const handles = events.map((eventName) =>
     plugin.addListener(eventName, (payload) => handler(eventName, payload)),
   )
 

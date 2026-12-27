@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
-from streamarr.modules.collections.routes.page_layouts import _drop_gated_items
-from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.libraries.services.catalog_availability import catalog_condition
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media_access import can_read_media, visible_items
 
 from .test_media_api import _create_media_item
@@ -127,11 +127,16 @@ async def test_unrated_children_use_the_show_unless_explicitly_rated(
             visible_items(stmt, test_user, permissions, model=target)
         )
         assert set(visible) == {item.guid for item in allowed}
-    cards = [{"guid": str(item.guid)} for item in candidates]
-    assert (
-        await _drop_gated_items(db_session, cards, test_user, permissions)
-        == cards[: len(allowed)]
+    db_session.add_all(
+        [
+            MediaFile(media_item_guid=item.guid, file_path=f"/test/{item.guid}")
+            for item in candidates
+        ]
     )
+    await db_session.flush()
+    condition = await catalog_condition(db_session, test_user, permissions)
+    cards = await db_session.scalars(select(MediaItem.guid).where(condition))
+    assert set(cards) == {item.guid for item in allowed}
     assert all(can_read_media(test_user, permissions, item) for item in allowed)
     assert not any(can_read_media(test_user, permissions, item) for item in blocked)
 

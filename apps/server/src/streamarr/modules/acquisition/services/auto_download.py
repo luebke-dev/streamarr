@@ -2,15 +2,18 @@
 
 import logging
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from streamarr.modules.acquisition.models.media_watch import MediaIssue
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.downloads.clients.base import NORMAL
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD, has_active_download
@@ -23,6 +26,7 @@ from streamarr.modules.media.models.media import (
     MediaRelease,
     MediaReleaseLink,
     MediaType,
+    usable_release,
 )
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_hierarchy import is_show_tree
@@ -83,7 +87,7 @@ class AutoDownloadService:
             return None
 
         # Check eligibility
-        if not await self._is_eligible(media_item, upgrade=upgrade):
+        if not await self._is_eligible(media_item, upgrade=upgrade, platform=platform):
             # A different worker may have claimed this item since Play.
             if priority > NORMAL:
                 from streamarr.modules.downloads.services.download_control import (
@@ -128,9 +132,9 @@ class AutoDownloadService:
         search_missing: bool = True,
     ) -> ReleasePlan | None:
         """Use the same profile, language and scoring rules for every acquisition."""
-        downloaders, link_types = await self._download_options(media_item)
+        downloaders, link_types = await self._download_options()
         if not link_types:
-            logger.warning("No compatible music downloader configured")
+            logger.warning("No compatible downloader configured")
             return None
         candidates = await self._release_candidates(
             media_item, platform, link_types, user_guid, excluded_titles, search_missing
@@ -151,6 +155,12 @@ class AutoDownloadService:
                 "No suitable release found for media item %s", media_item.guid
             )
             return None
+        if media_item.media_type == MediaType.GAMES and platform:
+            # Only reached after validation against the actual release targets.
+            # Persist the selected system even if the filename omits it.
+            best_release.release_metadata = {
+                **(best_release.release_metadata or {}), "game_platform": platform,
+            }
         return ReleasePlan(media_item, best_release, downloaders, link_types)
 
     async def queue_plan(
@@ -188,15 +198,10 @@ class AutoDownloadService:
     # Internal helpers
     # ------------------------------------------------------------------ #
 
-    async def _download_options(self, item):
-        """Check music transports before scoring interchangeable NZBs and torrents."""
-        if item.media_type not in (MediaType.SONGS, MediaType.ALBUMS):
-            return None, DOWNLOAD_LINK_TYPES
+    async def _download_options(self):
+        """Check transports before scoring interchangeable NZBs and torrents."""
         downloaders = await DownloaderService(self.db).get_all()
-        return downloaders, frozenset(
-            kind for kind in DOWNLOAD_LINK_TYPES
-            if DownloaderService.compatible_clients(downloaders, kind)
-        )
+        return downloaders, DownloaderService.supported_link_types(downloaders)
 
     async def _release_candidates(
         self,
@@ -208,7 +213,7 @@ class AutoDownloadService:
         search_missing: bool = True,
     ) -> tuple[MediaItem, list[MediaRelease]] | None:
         """Search once if no cached release matches the requested format and downloader."""
-        releases = self._usable_releases(item, platform, link_types, excluded_titles)
+        releases = await self._usable_releases(item, platform, link_types, excluded_titles)
         if releases:
             return item, releases
 
@@ -217,7 +222,7 @@ class AutoDownloadService:
         refreshed = await self._search_missing(item, user_guid)
         if refreshed is None:
             return None
-        releases = self._usable_releases(
+        releases = await self._usable_releases(
             refreshed, platform, link_types, excluded_titles
         )
         if not releases:
@@ -225,7 +230,7 @@ class AutoDownloadService:
             return None
         return refreshed, releases
 
-    def _usable_releases(self, item, platform, link_types, excluded_titles):
+    async def _usable_releases(self, item, platform, link_types, excluded_titles):
         releases = self._filter_blacklisted(item.releases or [])
         if excluded_titles:
             releases = [
@@ -233,13 +238,21 @@ class AutoDownloadService:
                 for release in releases
                 if ReleaseParser.normalize_title(release.title) not in excluded_titles
             ]
-        if item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
-            # Resolution and gaming platform preferences do not apply to audio.
-            return [
-                release for release in releases
-                if any(link.link_type in link_types and not link.blacklisted_reason for link in release.links or [])
-            ]
-        return self._filter_by_platform(releases, platform) if platform else releases
+        if item.media_type == MediaType.GAMES:
+            from streamarr.modules.gaming.services.game_releases import game_releases
+
+            targets = await game_releases(self.db, item.guid, link_types=link_types)
+            eligible = targets.get(platform, set()) if platform else set().union(*targets.values())
+            return [release for release in releases if release.guid in eligible]
+        return [
+            release for release in releases
+            if any(
+                link.link_type in link_types
+                and link.blacklisted_reason is None
+                and link.link.strip()
+                for link in release.links
+            )
+        ]
 
     async def _search_missing(self, media_item, user_guid):
         guid = media_item.guid
@@ -328,11 +341,81 @@ class AutoDownloadService:
         decisions: dict[str, dict] = {}
         if not item.releases:
             return None, decisions
+        releases = item.releases
+        if item.media_type == MediaType.GAMES:
+            _, kinds = await self._download_options()
+            releases = await self._usable_releases(item, None, kinds, frozenset())
         params = await self._resolve_scoring_params(item, user_guid)
         best = await MediaService(self.db).select_best_release(
-            item, item.releases, decisions=decisions, require_links=True, **params
+            item, releases, decisions=decisions, require_links=True, **params
         )
         return best, decisions
+
+    async def preferred_offers(
+        self,
+        items: dict[uuid.UUID, MediaItem],
+        user_guid: str,
+        link_types: frozenset[str],
+    ) -> dict[uuid.UUID, MediaRelease]:
+        """Preview Play from the catalog, without fetching URLs or starting a search."""
+        if not items or not link_types:
+            return {}
+        games = {
+            key for key, item in items.items() if item.media_type == MediaType.GAMES
+        }
+        game_offers = {}
+        if games:
+            from streamarr.modules.gaming.services.game_releases import (
+                game_release_targets,
+            )
+
+            targets = await game_release_targets(self.db, link_types, game_ids=games)
+            game_offers = {
+                key: set().union(*targets.get(key, {}).values()) for key in games
+            }
+
+        service = MediaService(self.db)
+        choices = {}
+        params = {}
+        # A single page of series can cover thousands of episodes. Retain
+        # only their winners and bound both bind parameters and result size.
+        for keys in batched(items, 256, strict=False):
+            grouped = await self._offer_candidates(keys, link_types, game_offers)
+            for key, releases in grouped.items():
+                item = items[key]
+                category = plugin_key_for(item.media_type)
+                if category not in params:
+                    params[category] = await self._resolve_scoring_params(item, user_guid)
+                best = await service.select_best_release(item, releases, **params[category])
+                if best is not None:
+                    choices[key] = best
+        return choices
+
+    async def _offer_candidates(self, keys, link_types, game_offers):
+        # Check links in SQL instead of loading the link collection of every release.
+        candidates = await self.db.scalars(
+            select(MediaRelease)
+            .options(
+                load_only(
+                    MediaRelease.media_item_guid,
+                    MediaRelease.title,
+                    MediaRelease.quality,
+                    MediaRelease.release_metadata,
+                    MediaRelease.publish_date,
+                )
+            )
+            .where(
+                MediaRelease.media_item_guid.in_(keys),
+                usable_release(link_types),
+            )
+        )
+        grouped: dict[uuid.UUID, list[MediaRelease]] = defaultdict(list)
+        for release in candidates:
+            key = release.media_item_guid
+            if key not in game_offers or release.guid in game_offers[key]:
+                grouped[key].append(release)
+
+        return grouped
 
     async def load_media_item(
         self, media_item_guid: str, *, refresh: bool = False
@@ -353,7 +436,7 @@ class AutoDownloadService:
         return result.scalar_one_or_none()
 
     async def _is_eligible(
-        self, media_item: MediaItem, *, upgrade: bool = False
+        self, media_item: MediaItem, *, upgrade: bool = False, platform: str | None = None
     ) -> bool:
         """Check if media item is eligible for download.
 
@@ -363,16 +446,9 @@ class AutoDownloadService:
         old file for the new one); the in-progress check still applies so we
         never double-dispatch.
         """
-        if not upgrade:
-            if await self.db.scalar(
-                select(MediaFile.guid)
-                .where(MediaFile.media_item_guid == media_item.guid)
-                .limit(1)
-            ):
-                logger.info(
-                    "Media item %s already has a file, skipping", media_item.guid
-                )
-                return False
+        if not upgrade and await self._has_file(media_item, platform):
+            logger.info("Media item %s already has a file, skipping", media_item.guid)
+            return False
 
         # Check if download already in progress
         if await has_active_download(self.db, media_item.guid):
@@ -408,30 +484,15 @@ class AutoDownloadService:
 
         return True
 
-    def _filter_by_platform(
-        self, releases: list[MediaRelease], platform: str
-    ) -> list[MediaRelease]:
-        """Keep only releases for ``platform``.
+    async def _has_file(self, item: MediaItem, platform: str | None) -> bool:
+        owner = MediaFile.media_item_guid == item.guid
+        if not platform or item.media_type != MediaType.GAMES:
+            return bool(await self.db.scalar(select(MediaFile.guid).where(owner).limit(1)))
 
-        Prefer releases explicitly tagged with the platform (e.g. "…-N64-ROM");
-        if none are tagged, fall back to untagged releases. A release tagged for
-        a DIFFERENT known platform (3DS remake, GameCube, PC port) is always
-        excluded so we never acquire something the chosen runtime can't run.
-        """
-        from streamarr.modules.gaming.services.game_platforms import (
-            platform_from_release_title,
-        )
+        from streamarr.modules.gaming.services.game_platforms import platform_from_path
 
-        tagged = [
-            r for r in releases
-            if platform_from_release_title(getattr(r, "title", "")) == platform
-        ]
-        if tagged:
-            return tagged
-        return [
-            r for r in releases
-            if platform_from_release_title(getattr(r, "title", "")) in (None, platform)
-        ]
+        paths = await self.db.execute(select(MediaFile.file_path, MediaFile.format).where(owner))
+        return any(platform_from_path(path, fmt) in (None, platform) for path, fmt in paths)
 
     def _filter_blacklisted(self, releases: list[MediaRelease]) -> list[MediaRelease]:
         """Filter out blacklisted releases."""
@@ -459,10 +520,7 @@ class AutoDownloadService:
 
         if user_guid:
             try:
-                user_result = await self.db.execute(
-                    select(User).where(User.guid == uuid.UUID(str(user_guid)))
-                )
-                user_obj = user_result.scalar_one_or_none()
+                user_obj = await self.db.get(User, uuid.UUID(str(user_guid)))
                 if user_obj:
                     resolved_user_languages = user_obj.audio_languages
                     qp = user_obj.quality_preferences or {}
@@ -483,11 +541,7 @@ class AutoDownloadService:
         resolved_allowed_languages: list[str] = []
         settings_service = SettingsService(self.db)
         try:
-            media_type_str = (
-                media_item.media_type.value
-                if hasattr(media_item.media_type, "value")
-                else str(media_item.media_type)
-            ).lower()
+            media_type_str = plugin_key_for(media_item.media_type).lower()
             raw_allowed = await settings_service.get(
                 f"plugin.{media_type_str}.allowed_languages", []
             )
@@ -530,6 +584,7 @@ class AutoDownloadService:
                 MediaReleaseLink.media_release_guid == release.guid,
                 MediaReleaseLink.link_type.in_(link_types),
                 MediaReleaseLink.blacklisted_reason.is_(None),
+                func.trim(MediaReleaseLink.link) != "",
             )
         )
         links = links_result.scalars().all()

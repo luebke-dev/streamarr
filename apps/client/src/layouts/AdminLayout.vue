@@ -166,6 +166,7 @@ const groups = [
     key: 'adminMenu.menu',
     items: [
       { to: '/admin/', label: 'adminMenu.dashboard', icon: 'mdi-speedometer' },
+      { to: '/admin/statistics', label: 'statistics.title', icon: 'mdi-chart-bar' },
       { to: '/admin/active-sessions', label: 'adminMenu.activeSessions', icon: 'mdi-monitor-eye' },
       { to: '/admin/downloads', label: 'adminMenu.downloads', icon: 'mdi-download' },
       { to: '/admin/monitor', label: 'adminMenu.monitor', icon: 'mdi-chart-timeline-variant' },
@@ -196,16 +197,10 @@ const groups = [
       { to: '/admin/missing', label: 'acquisition.missing', icon: 'mdi-magnify' },
       { to: '/admin/lists', label: 'adminMenu.lists', icon: 'mdi-format-list-bulleted' },
       { to: '/admin/smart-collections', label: 'adminMenu.smartCollections', icon: 'mdi-auto-fix' },
-      { to: '/admin/overlays', label: 'adminMenu.overlays', icon: 'mdi-image-multiple' },
       {
         to: '/admin/mass-operations',
         label: 'adminMenu.massOperations',
         icon: 'mdi-pencil-box-multiple',
-      },
-      {
-        to: '/admin/page-layouts',
-        label: 'adminMenu.pageLayouts',
-        icon: 'mdi-view-dashboard-edit',
       },
       { to: '/admin/banners', label: 'adminMenu.banners', icon: 'mdi-bullhorn' },
     ],
@@ -216,8 +211,6 @@ const groups = [
       { to: '/admin/users', label: 'adminMenu.users', icon: 'mdi-account' },
       { to: '/admin/groups', label: 'adminMenu.groups', icon: 'mdi-account-group' },
       { to: '/admin/invites', label: 'adminMenu.invites', icon: 'mdi-account-multiple-plus' },
-      { to: '/admin/devices', label: 'adminMenu.devices', icon: 'mdi-monitor-cellphone' },
-      { to: '/admin/parties', label: 'adminMenu.parties', icon: 'mdi-account-group' },
       { to: '/admin/packages', label: 'adminMenu.packages', icon: 'mdi-package-variant-closed' },
       { to: '/admin/vouchers', label: 'adminMenu.vouchers', icon: 'mdi-ticket-percent' },
     ],

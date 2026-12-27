@@ -122,6 +122,7 @@ class User(Base):
     playback_period_minutes: Mapped[int | None] = mapped_column(nullable=True)
     favorites_permanent: Mapped[bool | None] = mapped_column(nullable=True)
     remote_access_enabled: Mapped[bool | None] = mapped_column(nullable=True)
+    mcp_enabled: Mapped[bool | None] = mapped_column(nullable=True)
     access_schedules: Mapped[list[dict] | None] = mapped_column(
         types.JSON().with_variant(JSONB, "postgresql"), nullable=True
     )

@@ -8,9 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from streamarr.modules.gaming.services.game_platforms import (
+    PC_PACKAGE,
+    PC_PACKAGE_EXTENSIONS,
     ROM_EXTENSIONS,
+    SUPPORTED_PLATFORMS,
     emulator_file,
+    is_non_game_path,
     is_xbox_manifest,
+    platform_folder,
     platform_from_path,
     platform_from_release_title,
     platform_label,
@@ -24,26 +29,75 @@ logger = logging.getLogger(__name__)
 _GAME_EXTENSIONS = {*ROM_EXTENSIONS, ".exe", ".msi"}
 
 
-def _rom_targets(files: list[Any], root: Path) -> dict[Path, Path]:
-    targets = {}
+# Do not split up disc sets or executable trees. Only group independent ROMs.
+_CARTRIDGES = frozenset(
+    "nes snes n64 gb gbc gba ds dsi 3ds pokemini virtualboy genesis mastersystem "
+    "sg1000 gamegear sega32x atari2600 atari5200 atari7800 jaguar lynx colecovision "
+    "ngp ngpc wonderswan wonderswancolor".split()
+)
+_PART = re.compile(r"\b(?:disc|track|disk|cd|part)[\s._-]*[0-9]+\b", re.I)
+
+
+def _title_folder(title: str) -> bool:
+    return bool(
+        title.strip()
+        and not title.startswith(".")
+        and not title.endswith((".", " "))
+        and not re.search(r"[/\\\x00-\x1f]", title)
+        and len(title.encode()) <= 210
+    )
+
+
+def _rom_destination(
+    path: Path, root: Path, title: str, expected: str | None = None
+) -> Path:
+    slug = expected or platform_from_path(str(path))
+    if slug in _CARTRIDGES and not _PART.search(path.name) and _title_folder(title):
+        parent = root / "roms" / slug
+        if slug == "genesis" and (root / "roms" / "megadrive").is_dir():
+            parent = root / "roms" / "megadrive"
+        dest = parent / title / path.name
+        if platform_from_path(str(dest)) == slug:
+            return dest
+    dest = root / "imported" / path.name
+    if slug and platform_from_path(str(dest)) != slug:
+        dest = dest.parent / slug / path.name
+    return dest
+
+
+def _rom_targets(
+    files: list[Any],
+    root: Path,
+    title: str = "",
+    expected: str | None = None,
+) -> dict[Path, Path]:
+    targets: dict[Path, Path] = {}
     resolved = root.resolve()
+    if expected and expected not in SUPPORTED_PLATFORMS:
+        return targets
     for source in map(Path, files):
-        if (
-            source.suffix.lower() not in ROM_EXTENSIONS
-            or source.is_symlink()
-            or not source.is_file()
-        ):
-            continue
-        if not emulator_file(source.as_posix()):
+        if source.is_symlink() or not source.is_file() or is_non_game_path(str(source)):
             continue
         path = source.resolve()
+        if path != source.absolute() or is_non_game_path(str(path)):
+            continue
+        if expected == "pc":
+            # Register in place. Copying an installer without its siblings
+            # breaks multi-file packages and needlessly duplicates large files.
+            if path.suffix.lower() in PC_PACKAGE_EXTENSIONS:
+                targets[path] = path
+            continue
+        if path.suffix.lower() not in ROM_EXTENSIONS:
+            continue
         dest = (
-            path if path.is_relative_to(resolved) else root / "imported" / source.name
+            path
+            if path.is_relative_to(resolved)
+            else _rom_destination(path, root, title, expected)
         )
-        # Keep the system directory when flattening would lose the platform.
-        slug = platform_from_path(str(source))
-        if slug and platform_from_path(str(dest)) != slug:
-            dest = dest.parent / slug / dest.name
+        if not emulator_file(str(dest)):
+            continue
+        if expected and platform_from_path(str(dest)) != expected:
+            continue
         targets.setdefault(dest, path)
     return targets
 
@@ -56,6 +110,8 @@ def _store_rom(source: Path, dest: Path, root: Path) -> int | None:
         return None
     if source == dest:
         return source.stat().st_size
+    if dest.parent.resolve() != root.resolve() / dest.parent.relative_to(root):
+        return None
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
         output = dest.open("xb")
@@ -272,8 +328,27 @@ class GameLibraryPlugin(LibraryBase):
         like "scph1001".
         """
         discovered = await asyncio.to_thread(self._scan_rom_files, path)
+        # A regional name may differ completely from the main title. Only
+        # trust our system/title layout if a matching original is present.
+        anchors = set()
         for info in discovered:
             info.update(await self.extract_metadata_from_path(info["path"]))
+            folder = Path(info["path"]).parent
+            system = info["platform"]
+            if (
+                system in _CARTRIDGES
+                and folder.parent.parent.name == "roms"
+                and platform_folder(folder.parent.name) == system
+                and info["title"] == folder.name
+                and not _PART.search(info["filename"])
+            ):
+                anchors.add((folder, system))
+        for info in discovered:
+            folder = Path(info["path"]).parent
+            if (folder, info["platform"]) in anchors and not _PART.search(
+                info["filename"]
+            ):
+                info["title"] = folder.name
         return discovered
 
     @staticmethod
@@ -343,13 +418,17 @@ class GameLibraryPlugin(LibraryBase):
 
         Unlike the movie importer (which registers huge files in-place on an
         rclone mount), ROMs are tiny, so we COPY each ROM into the games
-        library (``/library/games/imported``) and register the file at its
+        library, grouping cartridges by platform and title, and register it at its
         library path. That keeps every game a first-class library file and —
         crucially — puts it under the games-library root the launch resolver
         translates to a host bind mount, so a downloaded game is immediately
         launchable in the retro container.
         """
 
+        from streamarr.modules.gaming.services.game_releases import (
+            catalog_platforms,
+            release_platform,
+        )
         from streamarr.modules.libraries.services.library_scanner import lock_game_files
         from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile
         from streamarr.modules.playback.services.source_selection import (
@@ -357,9 +436,21 @@ class GameLibraryPlugin(LibraryBase):
         )
 
         media_item = download_context["media_item"]
+        release = download_context.get("release")
+        expected = (
+            release_platform(release.title, getattr(release, "release_metadata", None))
+            if release
+            else None
+        )
+        if release and not expected:
+            platforms = await catalog_platforms(db, media_item.guid)
+            if len(platforms) == 1:
+                expected = next(iter(platforms))
         root = Path(await self.get_default_path())
         await lock_game_files(db)
-        candidates = await asyncio.to_thread(_rom_targets, files, root)
+        candidates = await asyncio.to_thread(
+            _rom_targets, files, root, media_item.title, expected
+        )
         registered = await registered_files(db, candidates)
         platform = None
         files_imported = 0
@@ -368,7 +459,11 @@ class GameLibraryPlugin(LibraryBase):
             if any(row.media_item_guid != media_item.guid for row in owners):
                 logger.warning("ROM destination belongs to another title")
                 continue
-            size = await asyncio.to_thread(_store_rom, source, dest, root)
+            size: int | None
+            if expected == "pc":
+                size = (await asyncio.to_thread(source.stat)).st_size
+            else:
+                size = await asyncio.to_thread(_store_rom, source, dest, root)
             if size is None:
                 logger.warning("Skipping conflicting ROM filename")
                 continue
@@ -380,7 +475,10 @@ class GameLibraryPlugin(LibraryBase):
                         file_path=str(dest),
                         file_name=dest.name,
                         file_size=size,
-                        format=dest.suffix.lstrip("."),
+                        format=PC_PACKAGE
+                        if expected == "pc"
+                        else dest.suffix.lstrip("."),
+                        source_release_guid=release.guid if release else None,
                     )
                 )
             platform = platform or platform_from_path(str(dest))
@@ -388,11 +486,15 @@ class GameLibraryPlugin(LibraryBase):
 
         if files_imported == 0:
             logger.error(
-                "Game %s: completed download had no ROM files", media_item.title
+                "Game %s: no matching files in completed download", media_item.title
             )
-            return {"success": False, "error": "No ROM files in completed download"}
+            return {
+                "success": False,
+                "error": "No matching game files in completed download",
+            }
 
-        self.stamp_retro_profile(media_item, platform)
+        if expected != "pc":
+            self.stamp_retro_profile(media_item, platform)
         media_item.availability_status = AvailabilityStatus.AVAILABLE
         await db.commit()
 

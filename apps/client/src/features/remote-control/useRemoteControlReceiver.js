@@ -79,6 +79,7 @@ export function useRemoteControlReceiver({
 
   const handleRemoteControlCommand = async (data) => {
     const { command, payload } = data
+    if (payload?.expected_media_guid && payload.expected_media_guid !== wsStore.currentPlayback?.value?.mediaGuid) return
     logger.debug('[useRemoteControlReceiver] command received:', command, payload)
 
     // Ignore anything we don't explicitly support: don't act on it and don't

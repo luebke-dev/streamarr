@@ -111,6 +111,8 @@ class GroupService:
 
         # Update only provided fields
         update_data = group_data.model_dump(exclude_unset=True)
+        if update_data.get("mcp_enabled") is None:
+            update_data.pop("mcp_enabled", None)
         for field, value in update_data.items():
             setattr(group, field, value)
 
@@ -236,21 +238,23 @@ class GroupService:
         """Merge active groups before personal overrides and global caps are applied."""
         groups = await self.get_user_groups(user_id)
         libraries = {lib for group in groups for lib in group.allowed_libraries or []}
-        return UserPermissions(
-            user_id=user_id,
-            allowed_libraries=sorted(libraries),
-            max_video_quality=_highest_quality((g.max_video_quality for g in groups), VIDEO_QUALITY_RANKS),
-            max_audio_quality=_highest_quality((g.max_audio_quality for g in groups), AUDIO_QUALITY_RANKS),
-            max_concurrent_streams=max((g.max_concurrent_streams for g in groups), default=0),
-            max_game_streams=max((g.max_game_streams for g in groups), default=0),
-            max_concurrent_transcodings=max((g.max_concurrent_transcodings for g in groups), default=0),
-            favorites_permanent=any(g.favorites_permanent for g in groups),
-            remote_access_enabled=True,
-            access_schedules=[],
-            access_schedule_active=True,
-            group_names=[g.name for g in groups],
+        return UserPermissions.model_validate({
+            "user_id": user_id,
+            "allowed_libraries": sorted(libraries),
+            "max_video_quality": _highest_quality((g.max_video_quality for g in groups), VIDEO_QUALITY_RANKS),
+            "max_audio_quality": _highest_quality((g.max_audio_quality for g in groups), AUDIO_QUALITY_RANKS),
+            "max_concurrent_streams": max((g.max_concurrent_streams for g in groups), default=0),
+            "max_game_streams": max((g.max_game_streams for g in groups), default=0),
+            "max_concurrent_transcodings": max((g.max_concurrent_transcodings for g in groups), default=0),
+            "favorites_permanent": any(g.favorites_permanent for g in groups),
+            "remote_access_enabled": True,
+            # A single active group can block MCP even if another allows it.
+            "mcp_enabled": all(g.mcp_enabled is True for g in groups),
+            "access_schedules": [],
+            "access_schedule_active": True,
+            "group_names": [g.name for g in groups],
             **_group_rates(groups),
-        )
+        })
 
     async def list_groups_with_count(
         self,

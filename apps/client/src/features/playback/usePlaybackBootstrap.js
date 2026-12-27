@@ -77,7 +77,17 @@ export function usePlaybackBootstrap({
           const remote = remoteGame()
           const platforms = await fetchGamePlatforms?.()
           if (!current()) return
-          const installed = platforms?.filter((item) => item.downloaded === true)
+          if (contentInfo.value?.media_type === 'GAMES' && !platforms?.length) {
+            // Card shortcuts can skip the detail page. Let the shared availability
+            // check start discovery before offering an empty launcher.
+            const { getMediaAvailability } = await import('src/features/library/mediaService')
+            const availability = await getMediaAvailability(id)
+            if (!current()) return
+            if (availability.status !== 'available') return router.replace('/media/' + id)
+          }
+          const installed = platforms?.filter(
+            (item) => item.downloaded === true && item.can_launch !== false,
+          )
           // Explicit launch profiles return an empty list. Never choose a
           // downloadable version or guess between multiple installations.
           if (!remote || !platforms || (platforms.length && installed.length !== 1)) {

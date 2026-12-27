@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useGameLaunch } from 'src/features/gaming/sessions/useGameLaunch'
 import {
   attachGameSession,
+  getGamePlatforms,
   launchGameSession,
 } from 'src/features/gaming/sessions/coordinatorService'
 
 vi.mock('src/features/gaming/sessions/coordinatorService', () => ({
   attachGameSession: vi.fn(),
+  getGamePlatforms: vi.fn(),
   launchGameSession: vi.fn(),
   gamePreflight: vi.fn(),
 }))
@@ -285,3 +287,13 @@ it.each([false, true])(
     }
   },
 )
+
+it('only offers files and actual game releases, honoring the last ROM choice', async () => {
+  const local = { platform: 'n64', downloaded: true, can_launch: true }
+  const offer = { platform: 'pc', downloaded: false, release_available: true, can_launch: false }
+  getGamePlatforms.mockResolvedValueOnce([local, offer, { platform: 'ds', downloaded: false }])
+  expect(await game.fetchGamePlatforms()).toEqual([local, offer])
+  const preferred = { ...local, roms: [{ selected: true }] }
+  getGamePlatforms.mockResolvedValueOnce([preferred, offer])
+  expect(await game.fetchGamePlatforms()).toEqual([preferred])
+})

@@ -1,5 +1,6 @@
 // Only run against a fresh, disposable local Compose project.
-const { chromium, request } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { chromium, request, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const { checkControllerPages, checkPadFocus } = require('./controller.cjs')
 const { randomBytes } = require('node:crypto')
 const assert = require('node:assert/strict')
 const base = 'http://127.0.0.1:' + Number(process.env.FRONTEND_PORT || 3000)
@@ -154,30 +155,43 @@ async function checkRuntimeConfiguration(page) {
   console.log('Private downloaders, runner configuration and mobile profiles passed')
 }
 
-async function checkPadFocus(page, move = false) {
-  await page.locator('[data-tv-shell]').first().waitFor()
-  await page.evaluate(() => {
-    window.testPad = { index: 0, mapping: 'standard', buttons: [], axes: [0,0,0,0] }
-    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [window.testPad] })
-    window.testPad.buttons[13] = true
-  })
-  const focus = page.locator('[data-tv-focus]:visible').first()
-  await focus.waitFor()
-  if (move) {
-    const prior = await focus.elementHandle()
-    await page.evaluate(() => { window.testPad.buttons = []; window.testPad.buttons[15] = true })
-    await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
-    await focus.waitFor()
-  }
-  await page.evaluate(() => { window.testPad = null })
-  await page.keyboard.press('Escape')
-  await page.locator('body.tv-mode').waitFor({state:'detached'})
+async function setCouchMode(page, enlarged) {
+  await page.locator('.stream-toolbar .account-button').click()
+  await page.locator('.account-menu a[href*="section=appearance"]').click()
+  const scale = page.locator('.device-scale').getByRole('switch')
+  assert.equal(await scale.getAttribute('aria-checked'), String(!enlarged))
+  await scale.click()
+  const mode = page.locator('body.tv-mode')
+  await mode.waitFor({state: enlarged ? 'attached' : 'detached'})
+  await page.reload()
+  await scale.waitFor()
+  assert.equal(await scale.getAttribute('aria-checked'), String(enlarged))
+  assert.equal(await mode.count(), Number(enlarged))
+  await page.locator('.library-nav a[href="/"]').click()
+  await page.waitForURL(base + '/')
 }
 
 async function checkController(page) {
   await checkPadFocus(page)
   await page.goto(base + '/')
+  const lists = page.locator('.library-nav .lists-link')
+  const shell = page.locator('[data-tv-shell]')
+  await lists.waitFor()
+  assert.equal(await page.locator('.stream-toolbar .mdi-sofa-outline, .stream-toolbar .mdi-sofa').count(), 0)
+  assert.equal(await shell.locator('.q-drawer,.q-drawer__opener,.mdi-menu').count(), 0)
   await checkPadFocus(page, true)
+  await checkControllerPages(page, false)
+  await page.keyboard.press('ContextMenu')
+  await page.locator('.lists-dialog [data-tv-focus]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.lists-dialog').waitFor({state:'detached'})
+  await setCouchMode(page, true)
+  assert.equal(await shell.locator('.q-drawer,.q-drawer__opener,.mdi-menu').count(), 0)
+  await lists.click()
+  await page.locator('.lists-dialog button:has(.mdi-close)').click()
+  await page.locator('.lists-dialog').waitFor({state:'detached'})
+  await checkControllerPages(page, true)
+  await setCouchMode(page, false)
   await page.context().setOffline(true)
   assert.equal(await page.evaluate(() => navigator.onLine), false)
   await page.context().setOffline(false)
@@ -224,15 +238,51 @@ async function checkMobileHistory(page) {
   }
 }
 
+async function checkMobileFooter(page) {
+  // Mobile Firefox can report more layout height than is actually visible.
+  const bar = page.locator('.mobile-nav__bar')
+  await bar.waitFor()
+  const area = page.locator('.main-shell.q-layout-container > .absolute-full > .scroll')
+  const spacer = await page.addStyleTag({content: '.main-pages { min-height: 200vh }'})
+  const visible = await page.evaluate(() => {
+    const height = Math.floor(window.visualViewport.height * 0.75)
+    Object.defineProperty(window.visualViewport, 'height', {configurable: true, value: height})
+    window.visualViewport.dispatchEvent(new Event('resize'))
+    return height
+  })
+  try {
+    await page.waitForFunction(height => {
+      const rect = document.querySelector('.mobile-nav__bar')?.getBoundingClientRect()
+      return rect && Math.abs(rect.bottom - height) < 1
+    }, visible)
+    for (const top of [240, 0]) {
+      await area.evaluate((el, y) => el.scrollTo(0, y), top)
+      assert.equal(await area.evaluate(el => el.scrollTop), top)
+      assert.equal(await page.evaluate(() => window.scrollY), 0)
+      const buttons = await bar.locator('button').evaluateAll(items => items.map(button => {
+        const {left, top, width, height} = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+      }))
+      assert.deepEqual(buttons, [true, true, true])
+    }
+  } finally {
+    await spacer.evaluate(el => el.remove())
+    await page.evaluate(() => {
+      delete window.visualViewport.height
+      window.visualViewport.dispatchEvent(new Event('resize'))
+    })
+  }
+}
+
 async function checkRemotePlayback(page, email, password, title) {
   // A second context must sign in as a separate device with its own socket.
   const phone = await page.context().browser().newPage({
-    locale: 'en-US', viewport: { width: 412, height: 906 },
+    ...devices['Pixel 5'], locale: 'en-US', viewport: { width: 412, height: 906 },
   })
   try {
     await phone.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
     await phone.goto(base)
-    await phone.locator('input[type=email]').fill(email)
+    await phone.locator('input[autocomplete="username"]').fill(email)
     await phone.locator('input[type=password]').fill(password)
     await phone.locator('button[type=submit]').first().click()
     const [discovery] = await Promise.all([
@@ -251,6 +301,7 @@ async function checkRemotePlayback(page, email, password, title) {
       return video && !video.paused && video.currentTime > before + 0.25
     }, time)
     console.log('Second device paused and resumed playback in the original player')
+    await checkMobileFooter(phone)
   } finally { await phone.close() }
 }
 

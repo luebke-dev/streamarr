@@ -1,5 +1,5 @@
 <template>
-  <q-dialog :model-value="true" @hide="close">
+  <q-dialog v-model="open" @hide="close">
     <q-card class="poster-preview q-pa-md" @click.stop @keydown.stop>
       <div class="row no-wrap items-start q-gutter-md">
         <ArtworkImage v-if="imageUrl" :src="imageUrl" :alt="title" class="preview-art" />
@@ -31,7 +31,7 @@
           @click="favorite"
         />
         <slot />
-        <MediaFeedbackButtons
+        <RecommendationOptOut
           v-if="userData"
           :guid="guid"
           :user-data="userData"
@@ -48,8 +48,9 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useMediaUserData } from '../useMediaUserData'
 import ArtworkImage from './ArtworkImage.vue'
-import MediaFeedbackButtons from 'src/features/library/details/MediaFeedbackButtons.vue'
+import RecommendationOptOut from 'src/features/library/details/RecommendationOptOut.vue'
 
+const open = defineModel({ type: Boolean, required: true })
 const props = defineProps({
   guid: String,
   title: String,

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
+from streamarr.api.clients import CatalogCaller
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
@@ -50,6 +51,7 @@ from streamarr.modules.artwork.services.image_cache import (
     write_artwork_cache_file as _write_artwork_cache_file,
 )
 from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.schemas.media_edit import (
     ImageFormat,
     ImageType,
@@ -522,10 +524,10 @@ async def get_media_image_transform(
 async def proxy_media_image(
     request: Request,
     db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: CatalogCaller,
     item_guid: uuid.UUID,
     image_type: ImageType,
+    fallback: bool = False,
     width: int | None = Query(None, ge=1, le=8192),
     height: int | None = Query(None, ge=1, le=8192),
     max_width: int | None = Query(None, ge=1, le=8192),
@@ -535,17 +537,45 @@ async def proxy_media_image(
     fill_width: int | None = Query(None, ge=1, le=8192),
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
-    """Fetch and return the selected remote poster/backdrop through streamarr."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
-
-    source_url = (
-        media_item.poster_path if image_type == "poster" else media_item.backdrop_path
-    )
-    if not source_url:
-        raise HTTPException(
-            status_code=404, detail=f"{image_type.title()} image not found"
+    """Serve the selected artwork and optionally fall back to visible parent artwork."""
+    permissions = await caller.permissions(db)
+    if caller.client and any(
+        size and size > 1024
+        for size in (width, height, max_width, max_height, fill_width, fill_height)
+    ):
+        raise HTTPException(422, "Connected clients can request artwork up to 1024px")
+    media_item = await get_visible_media_item(db, item_guid, caller.user, permissions)
+    # Follow the visible hierarchy only. A song can contain a copy of its
+    # album's local URL. Never follow a media ID taken from the URL itself.
+    remaining = 2 if fallback else 0
+    while True:
+        source_url = (
+            media_item.poster_path
+            if image_type == "poster"
+            else media_item.backdrop_path
+        )
+        if source_url and artwork_storage.owns_artwork(
+            media_item.guid, image_type, source_url
+        ):
+            break
+        if not remaining or not media_item.parent_guid:
+            raise HTTPException(
+                status_code=404, detail=f"{image_type.title()} image not found"
+            )
+        remaining -= 1
+        media_item = await get_visible_media_item(
+            db, media_item.parent_guid, caller.user, permissions
         )
 
+    # Use the same CDN variants and cache as the library, including episode stills.
+    size = (
+        "w1280"
+        if image_type == "backdrop"
+        else "w300"
+        if media_item.media_type == MediaType.EPISODES
+        else "w500"
+    )
+    source_url = image_cache.provider_artwork_url(source_url, size) or source_url
     if is_provider_artwork(source_url):
         response = await _artwork_response(
             request,
@@ -564,7 +594,12 @@ async def proxy_media_image(
         response.headers["Vary"] = "Authorization"
         return response
 
-    content, media_type = await image_cache.fetch_remote_image(source_url)
+    if source_url.startswith("/api/media/"):
+        content, media_type = await _selected_artwork(
+            media_item.guid, image_type, source_url.rsplit("/", 1)[-1], source_url
+        )
+    else:
+        content, media_type = await image_cache.fetch_remote_image(source_url)
     should_transform = any(
         value is not None
         for value in (
@@ -579,7 +614,7 @@ async def proxy_media_image(
         )
     )
     if should_transform:
-        return await asyncio.to_thread(
+        response = await asyncio.to_thread(
             _transformed_image_bytes_response,
             content,
             content_type=media_type,
@@ -592,7 +627,11 @@ async def proxy_media_image(
             fill_width=fill_width,
             fill_height=fill_height,
         )
-    return Response(content=content, media_type=media_type)
+    else:
+        response = Response(content=content, media_type=media_type)
+    response.headers["Cache-Control"] = "private, max-age=600"
+    response.headers["Vary"] = "Authorization"
+    return response
 
 
 @router.put("/{item_guid}/images/{image_type}", response_model=MediaImagesResponse)

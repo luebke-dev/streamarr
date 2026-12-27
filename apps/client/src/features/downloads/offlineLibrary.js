@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { overlayServeUrl } from 'src/shared/utils/posterUrls'
 import { playbackTypeFor } from 'src/shared/composables/useMediaFormatters'
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/shared/api/apiCacheStorage'
@@ -23,6 +24,9 @@ export function offlineScope() {
     return null
   }
 }
+
+// File membership and access can change independently of playback position.
+export const downloadRevision = ref(0)
 
 function read(scope) {
   try {
@@ -70,6 +74,7 @@ export async function refreshDownloads(store, files) {
     if (remote?.expires_at) item.expires = remote.expires_at
   }
   localStorage.setItem(scope, JSON.stringify(data))
+  downloadRevision.value++
   for (const [guid, fields] of updates) {
     if (scope !== offlineScope()) break
     await store.updateOfflineItem(guid, { ...fields, deviceGuid: manifest.device_guid })
@@ -89,7 +94,11 @@ export async function checkDownloads() {
       return scope === offlineScope() && !!read(scope).allowed
   }
   if (scope !== offlineScope()) return false
-  localStorage.setItem(scope, JSON.stringify({ ...read(scope), allowed }))
+  const data = read(scope)
+  if (data.allowed !== allowed) {
+    localStorage.setItem(scope, JSON.stringify({ ...data, allowed }))
+    downloadRevision.value++
+  }
   return allowed
 }
 
@@ -163,22 +172,32 @@ export function forgetDownload(guid) {
   if (!navigator.onLine) data.items[guid] = { guid, removed: true }
   else delete data.items[guid]
   localStorage.setItem(scope, JSON.stringify(data))
+  downloadRevision.value++
 }
 
 // A catalogue entry can supply labels, never a file handle or playback permission.
-export async function describeDownload(item) {
+export async function downloadHierarchy(item, cache = new Map()) {
   const owner = offlineScope()
   const scope = owner && localStorage.getItem(owner + ':catalog')
+  if (!scope) return {}
+  const lookup = (guid) => {
+    if (!cache.has(guid)) cache.set(guid, catalogEntry(scope, guid))
+    return cache.get(guid)
+  }
+  const media = await lookup(item.guid)
+  if (media?.guid !== item.guid) return {}
+  const parent = media.parent_guid && (await lookup(media.parent_guid))
+  const root = parent?.parent_guid && (await lookup(parent.parent_guid))
+  return offlineScope() === owner ? { media, parent, root } : {}
+}
+
+export async function describeDownload(item) {
   if (item.type === 'music') {
     // Music artwork belongs to the album. Never give it TV season labels.
     return { ...item, artworkGuid: item.albumGuid || item.guid }
   }
-  if (!scope) return item
-  const media = await catalogEntry(scope, item.guid)
-  if (!media || media.guid !== item.guid) return item
-  const season = media.parent_guid && (await catalogEntry(scope, media.parent_guid))
-  const show = season?.parent_guid && (await catalogEntry(scope, season.parent_guid))
-  if (offlineScope() !== owner) return item
+  const { media, parent: season, root: show } = await downloadHierarchy(item)
+  if (!media) return item
   const artwork = [show, season, media].find((row) => row?.poster_path)
   return {
     ...item,

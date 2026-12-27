@@ -8,6 +8,17 @@ import {
 import { logger } from 'src/shared/utils/logger'
 import { historyPosterUrl } from 'src/shared/utils/posterUrls'
 
+export function historyMediaId(item) {
+  return (
+    item.song_guid ||
+    item.episode_guid ||
+    item.movie_guid ||
+    item.media_item?.guid ||
+    item.game_guid ||
+    item.book_guid
+  )
+}
+
 export function useViewingHistory() {
   const router = useRouter()
 
@@ -32,7 +43,7 @@ export function useViewingHistory() {
 
   function navigateToPlay(item) {
     const contentType = playbackTypeFor(item.content_type, item.content_type)
-    const guid = item.song_guid || item.episode_guid || item.movie_guid || item.media_item?.guid
+    const guid = historyMediaId(item)
     if (guid && contentType === 'music') {
       const resumeAt = item.is_completed ? 0 : Number(item.progress_seconds || 0)
       return import('src/features/music/musicPlayback')
@@ -43,7 +54,7 @@ export function useViewingHistory() {
         })
     }
     if (!guid) return
-    router.push({
+    return router.push({
       path: `/play/${guid}`,
       query: { type: contentType },
     })

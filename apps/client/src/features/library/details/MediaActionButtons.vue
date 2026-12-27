@@ -8,6 +8,7 @@
       :label="playLabel"
       :aria-label="playLabel"
       data-tv-default
+      :data-tv-play="!playLoading && playIcon === 'mdi-play' ? '' : undefined"
       @tv-play="!playLoading && playIcon === 'mdi-play' && $emit('play')"
       :outline="playOutline"
       size="md"

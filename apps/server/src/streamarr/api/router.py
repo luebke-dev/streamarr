@@ -48,6 +48,9 @@ from streamarr.modules.gaming.routes.coordinator import router as coordinator_ro
 from streamarr.modules.gaming.routes.game_runtimes import router as game_runtimes_router
 from streamarr.modules.gaming.routes.platforms import router as platforms_router
 from streamarr.modules.indexers.routes.indexers import router as indexers_router
+from streamarr.modules.integrations.routes.settings import (
+    router as integration_settings_router,
+)
 from streamarr.modules.libraries.routes.configuration import (
     router as libraries_configuration_router,
 )
@@ -115,6 +118,7 @@ router.include_router(
     activity_logs_router, prefix="/activity-logs", tags=["activity-logs"]
 )
 router.include_router(api_keys_router, prefix="/api-keys", tags=["api-keys"])
+router.include_router(integration_settings_router)
 router.include_router(backups_router, prefix="/backups", tags=["backups"])
 router.include_router(banners_router, prefix="/banners", tags=["banners"])
 router.include_router(branding_router, prefix="/branding", tags=["branding"])

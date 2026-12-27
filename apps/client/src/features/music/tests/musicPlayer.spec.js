@@ -339,6 +339,8 @@ it('does not undo a completed song when advancing or closing', async () => {
         content_type: 'music',
         song_guid: 'one',
         progress_seconds: 210,
+        event_name: 'finish',
+        telemetry: expect.objectContaining({ method: 'audio' }),
         duration_seconds: 210,
         playback_id: expect.any(String),
         from_start: true,

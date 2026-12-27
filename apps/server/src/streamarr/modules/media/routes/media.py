@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.exc import MultipleResultsFound
 
+from streamarr.api.clients import CatalogCaller, limited
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
@@ -21,13 +22,11 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+from streamarr.integrations.igdb.provider import IGDBUnavailable
 from streamarr.modules.acquisition.services.acquisition import set_watch
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
-from streamarr.modules.collections.services.list import (
-    ListService,
-    require_feedback_type,
-)
+from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.libraries.services.library import (
     LibraryService,
 )
@@ -141,6 +140,9 @@ def _normalize_identify_result(raw: dict) -> dict | None:
         if isinstance(raw.get("backdrop"), str)
         else None,
         "score": score,
+        "platforms": [p for p in raw.get("platforms", []) if isinstance(p, str)]
+        if isinstance(raw.get("platforms"), list)
+        else [],
     }
 
 
@@ -176,11 +178,17 @@ def _find_identify_candidate(
 @router.get("", response_model=PaginatedMediaSummaryResponse)
 async def list_media_items(
     db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: CatalogCaller,
     filters: MediaListQuery = Depends(),
 ):
     """List media items with filtering and pagination."""
+    current_user = caller.user
+    permissions = await caller.permissions(db)
+    if caller.client:
+        if filters.is_favorite is not None or filters.is_played is not None:
+            caller.client.require("activity")
+        if filters.parent_guid:
+            await caller.client.visible(filters.parent_guid)
     if not filters.media_type and filters.library_guid:
         library = await LibraryService(db).get_library(filters.library_guid)
         if library:
@@ -191,7 +199,7 @@ async def list_media_items(
                 library.name,
             )
 
-    return await media_page(
+    result = await media_page(
         db,
         current_user,
         permissions,
@@ -201,6 +209,29 @@ async def list_media_items(
         order_by=filters.order_by,
         order_desc=filters.order_desc,
     )
+    if caller.client:
+        return limited(
+            result.model_dump(
+                mode="json",
+                include={
+                    "page": True,
+                    "per_page": True,
+                    "total": True,
+                    "total_pages": True,
+                    "items": {
+                        "__all__": {
+                            "guid",
+                            "media_type",
+                            "title",
+                            "release_date",
+                            "availability_status",
+                            "updated_at",
+                        }
+                    },
+                },
+            )
+        )
+    return result
 
 
 class LocalMetadata(MediaItemSummary):
@@ -572,6 +603,8 @@ async def search_live_media_identify_candidates(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except IGDBUnavailable as exc:
+        raise HTTPException(503, "IGDB is unavailable or not configured") from exc
 
     normalized = [_normalize_identify_result(candidate) for candidate in candidates]
     items = [
@@ -582,19 +615,7 @@ async def search_live_media_identify_candidates(
     return MetadataIdentifyResponse(items=items, total=len(items))
 
 
-@router.put("/{item_guid}/metadata/identify", response_model=MediaItemRead)
-async def apply_media_identify_candidate(
-    db: DatabaseSession,
-    current_user: CurrentSuperuser,
-    item_guid: uuid.UUID,
-    body: MetadataIdentifyApply,
-):
-    """Apply a stored provider identification candidate to a media item."""
-    service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-
+def _apply_stored_candidate(media_item: MediaItem, body: MetadataIdentifyApply):
     candidate = _find_identify_candidate(
         media_item,
         provider=body.provider,
@@ -629,6 +650,71 @@ async def apply_media_identify_candidate(
     extra_data["external_ids"] = external_ids
     media_item.extra_data = extra_data
     changed_fields.append("external_ids")
+
+    return candidate, changed_fields
+
+
+async def _apply_igdb_candidate(db, media_item: MediaItem, provider_id: str):
+    """Fetch the selected ID again. Never trust metadata supplied by the UI."""
+    from streamarr.integrations.igdb import catalog
+    from streamarr.modules.metadata.jobs.game_identification import (
+        apply_links,
+        configured_igdb,
+    )
+
+    if media_item.media_type != MediaType.GAMES or media_item.parent_guid:
+        raise HTTPException(400, "IGDB requires a main game entry")
+    if not (
+        provider_id.isascii() and provider_id.isdecimal() and len(provider_id) <= 10
+    ):
+        raise HTTPException(422, "Invalid IGDB ID")
+    igdb = await configured_igdb(db)
+    if not igdb:
+        raise HTTPException(503, "IGDB is not configured")
+    number = int(provider_id)
+    try:
+        games = await catalog.game_details(igdb, [number])
+    except IGDBUnavailable as exc:
+        raise HTTPException(503, "IGDB is unavailable") from exc
+    finally:
+        await igdb.close()
+    if number not in games:
+        raise HTTPException(404, "IGDB game not found")
+    fields = (
+        "description",
+        "release_date",
+        "poster_path",
+        "backdrop_path",
+        "original_title",
+        "min_age",
+        "content_rating",
+    )
+    before = {field: getattr(media_item, field) for field in fields}
+    if not await apply_links(db, {media_item.guid: games[number]}):
+        raise HTTPException(409, "Game or IGDB ID is already linked or locked")
+    changed = [key for key, old in before.items() if old != getattr(media_item, key)]
+    return {"provider": "igdb", "provider_id": str(number)}, [*changed, "external_ids"]
+
+
+@router.put("/{item_guid}/metadata/identify", response_model=MediaItemRead)
+async def apply_media_identify_candidate(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    body: MetadataIdentifyApply,
+):
+    """Apply a provider identification candidate to a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    if body.provider.strip().lower() == "igdb":
+        candidate, changed_fields = await _apply_igdb_candidate(
+            db, media_item, body.provider_id.strip()
+        )
+    else:
+        candidate, changed_fields = _apply_stored_candidate(media_item, body)
 
     media_item.last_metadata_updated_at = datetime.now(UTC)
     media_item.updated_at = datetime.now(UTC)
@@ -734,12 +820,8 @@ async def update_recommendation_preference(
     hidden: bool,
 ):
     item = await get_visible_media_item(db, item_guid, current_user, permissions)
-    require_feedback_type(item)
-    liked, hidden = await RecommendationService(db).set_excluded(
-        current_user.guid, item, hidden
-    )
-    await clear_rendered_layout_cache("recommendation_changed")
-    return {"hidden": hidden, "is_liked": liked}
+    await RecommendationService(db).set_excluded(current_user.guid, item, hidden)
+    return {"hidden": hidden}
 
 
 @router.get("/{item_guid}/recommendation")
@@ -750,7 +832,9 @@ async def recommendation_preference(
     item_guid: uuid.UUID,
 ):
     await get_visible_media_item(db, item_guid, current_user, permissions)
-    _, hidden = await ListService(db).get_media_feedback(current_user.guid, item_guid)
+    hidden = await ListService(db).is_recommendation_hidden(
+        current_user.guid, item_guid
+    )
     return {"hidden": hidden}
 
 
@@ -1227,6 +1311,7 @@ async def get_media_availability(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
+    game_platform: str | None = None,
 ):
     """Get availability status for a media item. Triggers auto-search if needed."""
     media_item = await MediaService(db).get_media_item(item_guid)
@@ -1239,10 +1324,16 @@ async def get_media_availability(
         hide_age_denials=True,
     )
 
+    if game_platform is not None:
+        from streamarr.modules.gaming.services.game_platforms import SUPPORTED_PLATFORMS
+
+        if (
+            media_item.media_type != MediaType.GAMES
+            or game_platform not in SUPPORTED_PLATFORMS
+        ):
+            raise HTTPException(422, "Unknown game platform")
     avail = await availability_service.check_availability(
-        db,
-        media_item,
-        current_user.guid,
+        db, media_item, current_user.guid, game_platform=game_platform
     )
     return {
         "status": avail.status,

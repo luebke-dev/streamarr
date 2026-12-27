@@ -1,29 +1,46 @@
 ---
-description: Connect a remote MCP client to your Streamarr server over HTTPS. Use a personal key to search media, control your players, manage playlists and join parties.
+description: Connect an MCP client over HTTPS. Sign in through your Streamarr server or use a personal MCP key. Choose the tools each client can use.
 ---
 
 # Connect an MCP client
 
-You can use MCP on your own server without a [Streamarr Link](https://streamarr.luebke.dev/link/) account or subscription. The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports/) endpoint runs inside the Streamarr API. A remote assistant can search your library and return links to titles without a local companion process. Use a client that supports **Streamable HTTP** and a custom **Bearer token**. OAuth-only clients cannot connect yet.
+The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports/) endpoint runs inside the Streamarr API. A compatible assistant can search your library and return links to titles. It works without a [Streamarr Link](https://streamarr.luebke.dev/link/) subscription. [Home Assistant](../user-guide/home-assistant.md#connect-your-account) connects separately and works with MCP disabled.
 
 ## Prepare the server
 
-1. Configure HTTPS for your own Streamarr hostname, for example `https://media.example.org`. The client must be able to reach it. A cloud-hosted client cannot use your LAN address.
+1. Configure HTTPS for your own Streamarr hostname, such as `https://media.example.org`. The client and browser must be able to reach it.
 2. Set **Administration → Settings → General → Server address** to that exact origin and restart the API workers. A saved address overrides `APP_URL`. The API validates the Host and any Origin header against the configured address.
-3. Forward `/api/mcp` to the same web service as the rest of the [Compose deployment](../getting-started/installation.md). Preserve the public Host, including any nonstandard port, and the Authorization, Accept and MCP-Protocol-Version headers. No extra container or port is needed. If the rest of the server is private, expose only this exact path to the client.
+3. For a [Compose deployment](../getting-started/installation.md), forward the site to the Streamarr web service. Keep the public Host, including any nonstandard port, and the Authorization, Accept and MCP-Protocol-Version headers. Browser sign-in uses `/.well-known/oauth-protected-resource/api/mcp`, `/.well-known/oauth-authorization-server`, `/api/oauth/` and the normal Streamarr web app. If you only forward `/api/mcp`, use a manual key.
+4. Enable **Administration → Settings → Permissions → Allow MCP access**. MCP starts off. A block in **Groups** or under **Users → Edit → Access → Permission Overrides** takes priority, including when a user belongs to other groups.
+
+Streamarr checks access on every request. Disabling MCP suspends existing clients. To permanently disconnect a client, revoke its access.
 
 ## Connect a client
 
-1. In **Administration → Users**, edit the account whose library the assistant may see. Prefer an account with limited library access.
-2. Open **Access**, expand **MCP access**, name the client, choose its optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
-3. Use the displayed server URL as the Streamable HTTP endpoint. For example, enter `https://media.example.org/api/mcp`. Enter the raw key in a bearer-token field. If the client accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
-4. Ask the assistant to list five movies with files on this server. Select **Revoke key** in the same panel to disconnect the client. Give each client a different key.
+Enter `https://media.example.org/api/mcp` as a **Streamable HTTP** server. Replace the example hostname with your own. Choose one sign-in method.
 
-The assistant can see the results it requests, including titles and descriptions. Check the client’s data retention settings before connecting it. Library and age restrictions still apply. The key cannot authorize calls to the normal REST API. An ordinary API token cannot authorize MCP calls.
+### Sign in through a browser
+
+Use a native MCP client with OAuth authorization code support, S256 PKCE, dynamic client registration and a local loopback callback. Hosted clients that require a public callback can use a manual key if supported.
+
+1. Choose **Sign in** in your client. For example, after adding the server as `streamarr` in Pi, run `pi mcp login streamarr`. Open the browser on the same computer.
+2. Sign in to Streamarr with a local account or your OIDC provider. Check the client name and local callback. The client supplies its own name. Only approve a connection you started.
+3. Select the optional permissions. Approve access and return to your client. Ask it to list five movies with files on this server.
+
+The client receives a short-lived access token and a refresh token that changes on each renewal. It never needs your password. To disconnect the client, open **Settings → Integrations** in Streamarr and select **Disconnect** on its card.
+
+### Use a manual key
+
+1. Sign in and open **Settings → Integrations**. If the MCP option is missing, ask your administrator to check the server, group and account permissions. Administrators can manage manual MCP keys under **Administration → Users → Edit → Access → MCP access**.
+2. Select **+** at the bottom right and choose **MCP**. Name the client, review the optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
+3. Enter the raw key in the client's bearer-token field. If it accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
+4. Give each client a different key. To disconnect a client, select **Revoke key** on its card and confirm.
+
+The assistant can see the results it requests, including titles and descriptions. Check its data retention settings before connecting it. Library and age restrictions still apply. MCP credentials work only at the MCP endpoint. An ordinary API token cannot authorize MCP calls.
 
 ## Choose permissions
 
-A new key starts with catalog access. Existing keys keep that access when you update Streamarr. To change the permissions of a key, create a replacement and revoke the previous key. The server checks permissions when listing tools and again for every call. Even a key for an administrator has no administration tools.
+Each connection starts with catalog access. To change permissions, connect again and revoke the previous grant. The server checks permissions when listing tools and again for every call. Even a connection approved by an administrator has no administration tools.
 
 | Permission | What the assistant can do |
 | --- | --- |
@@ -31,7 +48,7 @@ A new key starts with catalog access. Existing keys keep that access when you up
 | Activity | Show `my_devices`, `active_playbacks`, `playback_queue`, `continue_watching`, `viewing_history_page`, `next_up`, `media_state`, `my_favorites`, `my_lists` and `list_entries`. Explore `browse_children` and `media_navigation` for tracks, episodes, chapters and markers. |
 | Control | Start a local title, album or personal music playlist with `play_on_device`. Use `control_playback`, `playback_options` and `transfer_playback` for your own devices. |
 | Groups | Discover `list_groups`, read `group_status`, `create_group`, `join_group`, `control_group` and `leave_group`. The usual visibility, friend and host rules apply. |
-| Organize | Use `set_media_state` to update favorites, reactions or watched status. Use `create_playlist`, `add_to_playlist`, `remove_from_playlist` and `remove_history_entry` for personal data. |
+| Organize | Use `set_media_state` to update favorites or watched status. Set `recommendation_hidden` to `true` to exclude a suggestion or `false` to undo that choice. Use `create_playlist`, `add_to_playlist`, `remove_from_playlist` and `remove_history_entry` for personal data. |
 | Requests | Follow your own threads with `my_requests` and `my_issues`. Use `update_request` or `update_issue` to comment or withdraw. Automatic approval of `request_media` can start a download using the library rules. |
 | Downloads | Use `download_on_demand` for an eligible title under the user's existing limits. |
 | Games | Show `my_game_sessions`, open or join with `play_game`, disconnect with `park_game` or close the session on all devices with `end_game`. Add Activity to see what is playing alongside the game. Add Control to use `game_media`. |
@@ -91,4 +108,4 @@ The result reports the number of characters typed. It cannot confirm focus or de
 
 ## Troubleshooting
 
-A **401** indicates a missing, invalid or revoked MCP key. Check the public server address and reverse proxy for **403** or **421** responses. The server uses JSON responses to POST requests. A GET request in a browser can return **405** because the optional standalone event stream is disabled.
+A **401** with a discovery header is expected at the start of browser sign-in. If it persists, reconnect or check the key. If the login page never opens, check the discovery routes and loopback support. For **403**, check the MCP permission and account access schedule. For **403** or **421**, also check the public server address and reverse proxy. The server uses JSON responses to POST requests. A GET request in a browser can return **405** because the optional standalone event stream is disabled.

@@ -11,6 +11,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.api.clients import CatalogCaller, limited
 from streamarr.api.rate_limit import rate_limit
 from streamarr.core.config import get_app_url, settings
 from streamarr.core.database import get_db_session
@@ -31,7 +32,7 @@ from streamarr.modules.auth.security.cookies import (
 from streamarr.modules.auth.security.dependencies import (
     get_current_user,
     get_current_user_optional,
-    get_pairing_session,
+    get_interactive_session,
     require_oidc_enabled,
     verify_refresh_token,
 )
@@ -375,7 +376,7 @@ class PairExchange(PairProof):
 async def approve_pairing(
     body: PairApproval,
     response: Response,
-    approval: tuple[User, int, dict] = Depends(get_pairing_session),
+    approval: tuple[User, int, dict] = Depends(get_interactive_session),
 ):
     user, issued, claims = approval
     response.headers["Cache-Control"] = "no-store"
@@ -566,6 +567,10 @@ async def reset_password(
 
 
 @router.get("/me", response_model=UserInfo)
-async def get_current_user_info(current_user: User = Depends(get_current_user)):
-    """Return information about the current user."""
-    return _user_info(current_user)
+async def get_current_user_info(caller: CatalogCaller):
+    """An external client only needs the owner ID and its granted rights."""
+    if caller.client:
+        return limited(
+            {"guid": str(caller.user.guid), "scopes": sorted(caller.client.grants)}
+        )
+    return _user_info(caller.user)

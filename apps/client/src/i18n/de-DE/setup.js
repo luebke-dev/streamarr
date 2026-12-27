@@ -20,6 +20,9 @@ export default {
     scanEmpty: 'Scan beendet. Streamarr hat keine lokalen Titel gefunden.',
     scanCancelled: 'Der Scan wurde abgebrochen.',
     emptyCatalog: 'Noch keine Titel',
+    noAvailableTitles: 'Noch keine verfügbaren Titel',
+    discoverTitles:
+      'Hier erscheinen Titel, sobald du sie abspielen, lesen oder herunterladen kannst. Über die Suche findest du auch weitere Titel.',
     emptyCatalogUser: 'Hier erscheinen Titel, sobald sie für dein Konto verfügbar sind.',
     addFiles:
       'Kopiere deine Medien in die passenden Ordner und prüfe, ob Streamarr die Dateien lesen kann. Starte danach einen neuen Scan.',

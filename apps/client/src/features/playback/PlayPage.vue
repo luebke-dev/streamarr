@@ -46,6 +46,7 @@
       <div class="game-launch-panel">
         <h1 class="text-h5 q-my-none">{{ contentInfo?.title || t('common.playGame') }}</h1>
         <q-select
+          v-if="launchOptions.some((p) => p.can_launch)"
           v-model="selectedResolution"
           outlined
           dark
@@ -58,18 +59,18 @@
           {{ t('playPage.choosePlatform') }}
         </div>
         <q-btn
-          v-for="p in gamePlatforms.length ? gamePlatforms : [{ platform: null, downloaded: true }]"
+          v-for="p in launchOptions"
           :key="p.platform || 'default'"
           color="primary"
-          icon="mdi-play"
+          :icon="p.downloaded ? 'mdi-play' : 'mdi-download'"
           no-caps
-          :label="
-            (gamePlatforms.length > 1 || p.experimental ? p.label + ' · ' : '') +
-            (p.experimental ? t('adminRuntimes.experimental') + ' · ' : '') +
-            t(p.downloaded === false ? 'playPage.downloadAndPlay' : 'playPage.play')
-          "
-          @click="onSelectPlatform(p.platform)"
+          :disable="loading || (p.downloaded && !p.can_launch)"
+          :label="platformLabel(p)"
+          @click="onSelectPlatform(p)"
         />
+        <p v-if="launchOptions.some((p) => !p.can_launch)" class="text-body2 text-grey-4 q-ma-none">
+          {{ t('playPage.gameDownloadOnly') }}
+        </p>
         <q-btn flat no-caps icon="mdi-arrow-left" :label="t('common.back')" @click="goBack" />
       </div>
     </div>
@@ -121,7 +122,7 @@
       :launch-resolution="selectedResolution"
       @back="goBack"
       @retry="checkContent"
-      @disconnected="leaveGame"
+      @disconnected="leavePlayback"
     />
 
     <!--
@@ -323,6 +324,7 @@ import { usePartyStore } from 'src/features/parties/party'
 import { usePartyConnection } from 'src/features/parties/usePartyWebSocket'
 import {
   startPlayback as startUnifiedPlayback,
+  requestPlayback,
   getDirectFileUrl,
   getPlaylistUrl,
   stopStreaming,
@@ -424,7 +426,7 @@ const route = {
 const router = useRouter()
 const playbackNavigation = {
   replace: (target) => (props.mini ? emit('advance', target) : router.replace(target)),
-  back: () => (props.mini ? emit('dismiss') : router.back()),
+  back: () => (props.mini ? emit('dismiss') : leavePlayback()),
 }
 const { t } = useI18n()
 function gameSummary({ duration, fps, bytes }) {
@@ -530,6 +532,7 @@ const showReportDialog = ref(false)
 
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
+const playbackMethod = ref(null)
 const downloadKey = ref(null)
 const playingDownload = computed(() => Boolean(downloadKey.value))
 let bypassDownload = false
@@ -596,7 +599,7 @@ const {
   toggleGameFullscreen,
 } = useGameLaunch({
   userId: () => authStore.user?.guid,
-  onDetached: leaveGame,
+  onDetached: leavePlayback,
   party: gameParty,
   attachment: () =>
     route.query.session
@@ -648,6 +651,8 @@ const {
   uuid,
   status,
   loading,
+  gamePlatform: () => (contentType.value === 'game' ? selectedPlatform.value : null),
+  onUnavailable: () => playbackNavigation.replace('/media/' + uuid.value),
   // Games relaunch into the emulator once the ROM lands; everything else
   // resumes video playback. Same download-waiting screen for both.
   onAvailable: () => {
@@ -822,6 +827,8 @@ const setupStreamablePlayback = async (playResponse, webResume = null) => {
   transcodeStartPosition.value = playResponse.start_position || 0
   streamPosition.value = 0
   streamInfo.value = playResponse.stream_info || null
+  playbackMethod.value =
+    playResponse.playback_method || (playResponse.direct_play ? 'direct_play' : null)
   markers.value = playResponse.markers || null
   playbackTargetOptions.value = {
     ...(playResponse.profile_id ? { profile_id: playResponse.profile_id } : {}),
@@ -1035,7 +1042,7 @@ const nativePlayer = useNativePlayback({
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
-    updateProgressRef.current?.(position, duration)
+    updateProgressRef.current?.(position, duration, { isPaused: nativePlayer.state.value.paused })
   },
 })
 
@@ -1585,7 +1592,7 @@ const startPlayback = async (recoveryPosition = null) => {
       ])
       if (id !== uuid.value || generation !== nativeGeneration) return
       const player = useAudioPlayerStore()
-      void player.playBook(id, playResponse, history)
+      void player.playBook(id, playResponse, history, routeStartPosition, routeMediaSourceId)
       goBack()
       return
     }
@@ -1649,6 +1656,8 @@ const startNativePlayback = async (recoveryPosition, generation) => {
       await handlePlayAction(result.play_action)
       return null
     }
+    streamInfo.value = result?.stream_info || null
+    playbackMethod.value = result?.playback_method || null
     status.value = 'native-streaming'
     loading.value = false
     lastPosition.value = 0
@@ -1754,6 +1763,8 @@ watch(nativePlayer.state, (state, previous) => {
 // Viewing-progress (load resume, periodic updates, save on unload)
 const progress = useViewingProgress({
   uuid,
+  streamInfo,
+  playbackMethod,
   downloadKey,
   contentType,
   playlistId,
@@ -1889,10 +1900,10 @@ const { desktopSprites, desktopNext } = useNativePlaybackExtras({
 async function disconnectNativeGame() {
   await stopNativeGameStream({ release: false })
   status.value = 'idle'
-  leaveGame()
+  leavePlayback()
 }
 
-function leaveGame() {
+function leavePlayback() {
   // A direct Android link can have no previous in-app entry. A cancelled
   // system Back can also have already moved the WebView's history cursor.
   if (!window.history.state?.back || window.history.state.current !== route.fullPath) {
@@ -1965,16 +1976,58 @@ async function switchVideoToGame(id, current) {
 }
 onBeforeUnmount(remoteControlStore.registerGameSwitch(switchVideoToGame))
 
-// Player picked a platform/version: launch it. If its ROM isn't downloaded
-// yet the backend starts acquisition (409 → status 'downloading'); reuse the
-// same download-waiting screen + polling as movies/episodes.
+const launchOptions = computed(() =>
+  gamePlatforms.value.length
+    ? gamePlatforms.value
+    : [{ platform: null, downloaded: true, can_launch: true }],
+)
+function platformLabel(option) {
+  const action = option.downloaded
+    ? option.can_launch
+      ? 'playPage.play'
+      : 'playPage.gameInstalled'
+    : option.can_launch
+      ? 'playPage.downloadAndPlay'
+      : 'common.download'
+  return [option.label, option.experimental && t('adminRuntimes.experimental'), t(action)]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 const launchResolutions = computed(() =>
   gameResolutionOptions(t, { desktop: isDesktopApp(), android: isAndroidApp() }),
 )
-const onSelectPlatform = async (platform) => {
+async function onSelectPlatform(option) {
   if (loading.value) return
-  await launchGameStream(platform)
-  if (status.value === 'downloading') startDownloadPolling()
+  if (option.downloaded) {
+    if (!option.can_launch) return
+    await launchGameStream(option.platform)
+    if (status.value === 'downloading') startDownloadPolling()
+    return
+  }
+  if (!option.release_available) return
+
+  const id = uuid.value
+  loading.value = true
+  try {
+    const response = await requestPlayback(id, { game_platform: option.platform })
+    if (uuid.value !== id || status.value !== 'game-platform-select') return
+    if (response.status !== 'downloading') {
+      Notify.create({ type: 'warning', message: t('playPage.gameDownloadFailed') })
+      return playbackNavigation.replace('/media/' + id)
+    }
+    if (!option.can_launch) {
+      Notify.create({ type: 'positive', message: t('playPage.downloadStarted') })
+      return playbackNavigation.replace('/media/' + id)
+    }
+    selectedPlatform.value = option.platform
+    handleDownloadingResponse(response)
+  } catch {
+    if (uuid.value === id)
+      Notify.create({ type: 'negative', message: t('playPage.gameDownloadFailed') })
+  } finally {
+    if (uuid.value === id) loading.value = false
+  }
 }
 
 const searchReleases = () => {

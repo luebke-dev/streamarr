@@ -238,9 +238,16 @@ class MediaItemWithChildren(MediaItemRead):
     children: list["MediaItemRead"] = []
 
 
+class GameEditionRead(BaseSchema):
+    guid: uuid.UUID
+    title: str
+    installed: bool
+
+
 class MediaItemDetail(MediaItemRead):
     """Detailed media item schema with all relationships."""
 
+    game_editions: list[GameEditionRead] = Field(default_factory=list)
     is_audiobook: bool = False
     files: list[MediaFileRead] = []
     releases: list[MediaReleaseRead] = []

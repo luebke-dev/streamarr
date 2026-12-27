@@ -4,6 +4,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.libraries.services.catalog_availability import BrowseSources
 from streamarr.modules.media.services.media_access import (
     max_age_for_user,
     require_library_access,
@@ -11,6 +12,7 @@ from streamarr.modules.media.services.media_access import (
 )
 from streamarr.modules.search.schemas.search import SearchRequest
 from streamarr.modules.search.services import search
+from streamarr.modules.search.services.local_search import LocalSearchService
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
 
@@ -31,6 +33,8 @@ async def search_local_content(
     search_request: SearchRequest,
     current_user: User,
     permissions: EffectivePermissions,
+    *,
+    sources: BrowseSources | None = None,
 ) -> dict[str, Any]:
     """Search the local database only.
 
@@ -44,7 +48,7 @@ async def search_local_content(
     Returns:
         SearchResponse: Search results from the local database.
     """
-    search_service = search.SearchService(db)
+    search_service = LocalSearchService(db, sources=sources)
     try:
         return await browse_visible(
             search_service, search_request, current_user, permissions
@@ -58,12 +62,10 @@ async def search_local_content(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Local search failed",
         )
-    finally:
-        await search_service.close()
 
 
 async def browse_visible(
-    service: search.SearchService,
+    service: search.SearchService | LocalSearchService,
     request: SearchRequest,
     user: User,
     permissions: EffectivePermissions,

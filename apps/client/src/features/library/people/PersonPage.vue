@@ -120,7 +120,6 @@
               :type="getCardType(item)"
               :title="item.title || '—'"
               :image-url="getPosterUrl(item)"
-              :subtitle="item.credit"
               :couch-id="item.guid"
               @click="$router.push('/media/' + item.guid)"
             />

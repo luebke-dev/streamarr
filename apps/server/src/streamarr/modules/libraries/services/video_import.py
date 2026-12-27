@@ -16,6 +16,7 @@ from streamarr.modules.media.models.media import (
     MediaItem,
 )
 from streamarr.modules.media.services.media_hierarchy import season_number, show_parents
+from streamarr.modules.media.services.probing import metadata_snapshot
 from streamarr.shared.extra_data import load_extra_data
 
 
@@ -184,34 +185,12 @@ async def archive(db, old):
     if not await asyncio.to_thread(_regular_file, path):
         return False
     stored = path.with_name(f".streamarr-{uuid.uuid4().hex}.trash")
-    data = {
-        k: getattr(old, k)
-        for k in (
-            "file_size",
-            "duration",
-            "width",
-            "height",
-            "codec",
-            "bitrate",
-            "probe_data",
-            "quality",
-            "format",
-            "quality_rank",
-            "quality_score",
-            "library_root",
-            "chromaprint_raw",
-        )
-    }
-    data["source_release_guid"] = (
-        str(old.source_release_guid) if old.source_release_guid else None
-    )
-    data["library_guid"] = str(old.library_guid) if old.library_guid else None
     db.add(
         ArchivedFile(
             media_item_guid=old.media_item_guid,
             original=str(path),
             stored=str(stored),
-            metadata_snapshot=data,
+            metadata_snapshot=metadata_snapshot(old),
         )
     )
     from streamarr.modules.acquisition.services.acquisition import record

@@ -29,10 +29,10 @@ Lists maintained automatically by the server:
 
 ## Creating a List
 
-=== "From the side menu"
+=== "From My Lists"
 
-    1. Open the side menu
-    2. Next to the **My Lists** header, click the **+** button (*Create new list*)
+    1. Select **My Lists** in the toolbar or **Library** on your phone.
+    2. Select **+** next to **My Lists**.
     3. Enter a name and confirm
     4. The list is created as a **private** user list and opens immediately
 
@@ -42,24 +42,16 @@ Lists maintained automatically by the server:
 
 ## Adding Media to Lists
 
-From a **detail page**:
-
 1. Open the detail page of a movie, show, game, album, or book
 2. Click **Add to List**
 3. A dialog shows your lists (with a search box once you have more than a few)
 4. Select a list — the item is added
 
-From the **list page** itself:
-
-1. Open your list and select **Add**
-2. Search for media in the dialog
-3. Select **Add** next to a result. Items already in the list are marked **In list**.
-
 To remove a title, open its poster menu and choose **Remove from list**. In list view, use the remove button at the end of the row. Editing controls appear when you can change the list.
 
 ## Viewing Your Lists
 
-Find **My Lists** in the side menu or open **Library** on your phone. In the side menu, use **All** or a media icon to filter lists by type.
+Select **My Lists** in the toolbar or press **Menu** on your controller. Use **All** or a media icon to filter lists by type. On your phone, open **Library** to find your lists.
 
 The header shows the collection's cover, visibility and any tags. Public lists also show the owner when available.
 
@@ -67,7 +59,7 @@ Use the buttons next to the item count to switch between **Poster view** and **L
 
 ## Editing a List
 
-1. Open the **…** menu next to **Add** and select **Edit List**.
+1. Open the **…** menu in the list header and select **Edit List**.
 2. Change the name, description, visibility or comma-separated tags. Open **Translations** to enter a name and description for each interface language.
 3. Click **Save**
 
@@ -83,7 +75,7 @@ To delete a list, select **Delete List** in the same menu and confirm. Your favo
 
 - Public lists show up in [search results](search.md) in their own **Lists** section, and display a *by &lt;user&gt;* chip so people know who curated them.
 - Other users can **like** your public and unlisted lists with the heart button; you cannot like your own lists.
-- Depending on the [home page layout](dashboard.md) configured by your admin, lists can also appear as rows on the home page.
+- [Add a list as a section](dashboard.md#customise-a-page) on Home or in a library.
 
 !!! tip "Share by link"
     Set a list to **Unlisted** to share it with friends via its link without making it visible to the whole server.

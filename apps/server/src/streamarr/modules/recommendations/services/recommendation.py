@@ -122,26 +122,13 @@ class RecommendationService:
         self._list_service = ListService(db)
         self._tmdb: TmdbClient | None = None
 
-    EXCLUSIONS = ListService.EXCLUDED_MEDIA_UPDATE_SOURCE
-
-    def excluded(self, owner: uuid.UUID):
-        return (
-            select(ListItem.item_guid)
-            .join(List, List.guid == ListItem.list_guid)
-            .where(
-                List.owner_guid == owner,
-                List.list_type == ListType.SYSTEM,
-                List.update_source == self.EXCLUSIONS,
-                List.deleted_at.is_(None),
-            )
-        )
-
     async def set_excluded(
         self, owner: uuid.UUID, item: MediaItem, hidden: bool
-    ) -> tuple[bool, bool]:
-        return await self._list_service.set_media_feedback(
-            owner, item, source=self.EXCLUSIONS, enabled=hidden
-        )
+    ) -> None:
+        from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+
+        await self._list_service.set_recommendation_hidden(owner, item, hidden)
+        await clear_rendered_layout_cache("recommendation_changed")
 
     # ------------------------------------------------------------------
     # Redis + external caching
@@ -209,9 +196,9 @@ class RecommendationService:
         user_uuid = _u(user_guid)
         mt = media_type.upper()
 
-        # Genre histogram from viewing history, favorites and explicit likes.
+        # Genre histogram from viewing history and favorites.
         # Episodes resolve to parent show before genre lookup (episodes have no genres).
-        excluded = set(await self.db.scalars(self.excluded(user_uuid)))
+        excluded = set(await self.db.scalars(self._list_service.excluded_media(user_uuid)))
 
         genre_counts: dict[int, float] = defaultdict(float)
         language_counts: dict[str, float] = defaultdict(float)
@@ -228,8 +215,8 @@ class RecommendationService:
 
         # Count each series once, even when a whole season was watched in one day.
         history = self._title_signals(user_uuid, mt).subquery()
-        votes = self._title_signals(user_uuid, mt, votes=True).subquery()
-        for source, base in ((history, 1.0), (votes, 1.05)):
+        favorites = self._title_signals(user_uuid, mt, favorites=True).subquery()
+        for source, base in ((history, 1.0), (favorites, 1.05)):
             recent = (
                 select(source.c.guid, source.c.latest)
                 .where(source.c.guid.not_in(excluded))
@@ -326,19 +313,16 @@ class RecommendationService:
     # ------------------------------------------------------------------
     # Retrieval
     # ------------------------------------------------------------------
-    def _title_signals(self, owner: uuid.UUID, mt: str, *, votes: bool = False):
+    def _title_signals(self, owner: uuid.UUID, mt: str, *, favorites: bool = False):
         """One timestamp per title, including episodes under seasons or directly under shows."""
-        if votes:
+        if favorites:
             source = (
                 select(ListItem.item_guid.label("item"), ListItem.created_at.label("at"))
                 .join(List, List.guid == ListItem.list_guid)
                 .where(
                     List.owner_guid == owner,
                     List.deleted_at.is_(None),
-                    or_(
-                        List.list_type == ListType.FAVORITES,
-                        List.update_source == ListService.LIKED_MEDIA_UPDATE_SOURCE,
-                    ),
+                    List.list_type == ListType.FAVORITES,
                 )
             )
         else:
@@ -375,12 +359,12 @@ class RecommendationService:
         return set(await self.db.scalars(select(history.c.guid)))
 
     async def _recent_anchors(
-        self, user_uuid: uuid.UUID, mt: str, limit: int = 5, *, include_votes: bool = False
+        self, user_uuid: uuid.UUID, mt: str, limit: int = 5, *, include_favorites: bool = False
     ) -> list[MediaItem]:
-        # Keep "Because you watched" literal. Only "For you" can use unwatched likes.
+        # Keep "Because you watched" literal. Only "For you" can use unwatched favorites.
         signals = self._title_signals(user_uuid, mt)
-        if include_votes:
-            signals = signals.union_all(self._title_signals(user_uuid, mt, votes=True))
+        if include_favorites:
+            signals = signals.union_all(self._title_signals(user_uuid, mt, favorites=True))
         signals = signals.subquery()
         latest = (
             select(signals.c.guid, func.max(signals.c.latest).label("at"))
@@ -390,7 +374,7 @@ class RecommendationService:
         res = await self.db.execute(
             select(MediaItem)
             .join(latest, latest.c.guid == MediaItem.guid)
-            .where(MediaItem.guid.not_in(self.excluded(user_uuid)))
+            .where(MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)))
             .order_by(latest.c.at.desc(), MediaItem.guid)
             .limit(limit)
             .options(
@@ -576,7 +560,7 @@ class RecommendationService:
         # Load items + genres + cast (batch)
         item_res = await self.db.execute(
             select(MediaItem)
-            .where(MediaItem.guid.in_(candidates), MediaItem.guid.not_in(self.excluded(user_uuid)))
+            .where(MediaItem.guid.in_(candidates), MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)))
             .options(selectinload(MediaItem.genres), selectinload(MediaItem.cast))
         )
         items = {it.guid: it for it in item_res.scalars().unique().all()}
@@ -668,7 +652,7 @@ class RecommendationService:
 
         candidates: list[uuid.UUID] = []
         if not is_cold:
-            for anchor in await self._recent_anchors(user_uuid, mt, limit=5, include_votes=True):
+            for anchor in await self._recent_anchors(user_uuid, mt, limit=5, include_favorites=True):
                 anchor_ids = await self.retrieve_by_anchor(anchor, mt, limit=40)
                 for g in anchor_ids:
                     if g not in watched and g not in candidates:
@@ -886,7 +870,7 @@ class RecommendationService:
             return []
         query = select(MediaItem).where(MediaItem.guid.in_(guids))
         if user_uuid is not None:
-            query = query.where(MediaItem.guid.not_in(self.excluded(user_uuid)))
+            query = query.where(MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)))
         res = await self.db.execute(query)
         by_guid = {it.guid: it for it in res.scalars().all()}
         return [by_guid[g] for g in guids if g in by_guid]

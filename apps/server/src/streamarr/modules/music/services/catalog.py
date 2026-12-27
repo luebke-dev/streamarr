@@ -18,9 +18,9 @@ from streamarr.modules.music.services.tracks import name_key
 from streamarr.shared.dates import parse_partial_date
 from streamarr.shared.extra_data import load_extra_data
 
-ARTIST = "musicbrainz_artist"
+ARTIST = MusicBrainz.artist_key
 ALBUM = "musicbrainz_album"
-RECORDING = "musicbrainz_recording"
+RECORDING = MusicBrainz.recording_key
 KINDS = {
     "artist": MediaType.ARTISTS,
     "album": MediaType.ALBUMS,
@@ -224,13 +224,22 @@ class MusicCatalog:
         item.extra_data = {**extra, "metadata_provenance": provenance}
 
     async def album(
-        self, group_id: str, *, recording: str | None = None, edition: str | None = None
+        self,
+        group_id: str,
+        *,
+        recording: str | None = None,
+        edition: str | None = None,
+        expected_artist: str | None = None,
+        require_response: bool = False,
     ):
-        data = await self.client.get_album_details(group_id)
+        data = await self.client.get_album_details(
+            group_id, require_response=require_response
+        )
         artist_id = valid_mbid(data.get("artist_mbid"))
         names = data.get("artists") or []
         if (
             not artist_id
+            or (expected_artist and artist_id != expected_artist)
             or not names
             or data.get("mbid") != group_id
             or not data.get("title")
@@ -240,7 +249,9 @@ class MusicCatalog:
         if not edition:
             return None
         # The release endpoint also verifies the release-group relationship.
-        rows = await self.client.get_album_tracks(group_id, release_mbid=edition)
+        rows = await self.client.get_album_tracks(
+            group_id, release_mbid=edition, require_response=require_response
+        )
         rows = [
             r
             for r in rows

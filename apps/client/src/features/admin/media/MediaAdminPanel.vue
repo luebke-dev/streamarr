@@ -11,6 +11,8 @@
   />
 
   <MediaProviderRepairPanel
+    :key="mediaItem.guid"
+    :is-game="isGame"
     :media-item="mediaItem"
     :is-song="isSong"
     @media-updated="$emit('media-updated')"

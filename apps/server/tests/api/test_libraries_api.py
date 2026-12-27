@@ -3147,3 +3147,25 @@ async def test_book_naming_variables_use_preview_examples(client, admin_headers)
     variables = response.json()["naming"]["schema"]["variables"]
     examples = {entry["name"]: entry["example"] for entry in variables}
     assert examples == {"author": "Frank Herbert", "title": "Dune", "year": "1965"}
+
+
+@pytest.mark.parametrize("kind", ["movies", "shows", "music", "books", "games"])
+async def test_retention_policy_is_admin_only_and_isolated_by_library(
+    client, admin_headers, user_headers, kind
+):
+    path = f"/api/libraries/{kind}/config"
+    policy = {"days": 28, "include_manual": True, "require_release": False}
+    default = {"days": 0, "include_manual": False, "require_release": True}
+    response = await client.get(path, headers=admin_headers)
+    assert response.status_code == 200 and response.json()["favorite_cleanup"] == default
+    payload = {"favorite_cleanup": policy}
+    assert (await client.put(path, headers=user_headers, json=payload)).status_code == 403
+    bad = {"favorite_cleanup": {"days": -1}}
+    assert (await client.put(path, headers=admin_headers, json=bad)).status_code == 422
+    response = await client.put(path, headers=admin_headers, json=payload)
+    assert response.status_code == 200 and response.json()["favorite_cleanup"] == policy
+    response = await client.put(path, headers=admin_headers, json={"enable_library": True})
+    assert response.status_code == 200 and response.json()["favorite_cleanup"] == policy
+    other = "music" if kind != "music" else "shows"
+    response = await client.get(f"/api/libraries/{other}/config", headers=admin_headers)
+    assert response.json()["favorite_cleanup"] == default

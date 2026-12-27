@@ -47,6 +47,12 @@ Place backend tests in `apps/server/tests/<domain>/`, HTTP tests in `apps/server
 and import checks in `apps/server/tests/architecture/`. Run Alembic from
 `apps/server/`. Its revision history is in `migrations/versions/`.
 
+### Add a music release source
+
+The metadata registry under `modules/metadata/services/metadata.py` opens enabled providers with the `new_recordings` capability. Implement `RecordingProvider` from `modules/metadata/providers/recordings.py` to add another source. Resolve a public artist ID, return dated `NewRecording` entries for the requested interval and map each selected recording to a catalog song. Keep provider-specific edition checks in that adapter. A failed request must raise an error so a temporary outage cannot clear a playlist.
+
+The worker handles favorites, play counts, visibility, duplicate songs and the weekly schedule. Run `tests/api/test_release_radar.py` and `tests/music/test_musicbrainz_catalog.py` to check the contract.
+
 ## Client modules
 
 Start in [apps/client/src/features](https://github.com/luebke-dev/streamarr/tree/main/apps/client/src/features). Keep a feature's pages, components, Pinia stores, API calls and tests together. For example, `gaming/couch-play` owns player seats, while `gaming/controllers` handles input across game modes.
@@ -173,7 +179,7 @@ bash tests/installation/test-installer.sh
 
 Backend CI requires at least 80% line coverage. After the tests pass, GitHub Actions uploads `apps/server/coverage.xml` to [Codecov](https://app.codecov.io/gh/luebke-dev/streamarr). The report covers the Python backend and highlights changed lines in pull requests. Codecov checks are advisory. Local test runs keep the report on your machine.
 
-Production lint and the core type check must pass, including payments, downloads and MCP. For the rest of the backend, CI compares mypy diagnostics and Ruff findings in tests and migrations with the base commit. Moving a line keeps an existing finding, while adding a duplicate or replacing it with a different error fails the check. Fetch `origin/main` before running the comparison locally.
+Production lint and the core type check must pass, including payments, downloads, personal integrations and MCP. For the rest of the backend, CI compares mypy diagnostics and Ruff findings in tests and migrations with the base commit. Moving a line keeps an existing finding, while adding a duplicate or replacing it with a different error fails the check. Fetch `origin/main` before running the comparison locally.
 
 For faster feedback, use `uv run --locked pytest -k search` in `apps/server` or `yarn test:unit:watch` in `apps/client`. The frontend `format` command rewrites files.
 

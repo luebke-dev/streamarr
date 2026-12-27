@@ -49,6 +49,24 @@
       <slot name="launcher" />
     </div>
     <div>
+      <q-toggle
+        v-if="scope === 'server'"
+        v-model="values.mcp_enabled"
+        :disable="busy"
+        :label="t('mcp.enable')"
+      />
+      <q-toggle
+        v-else
+        :model-value="values.mcp_enabled === false"
+        :disable="busy"
+        :label="t('mcp.block')"
+        @update:model-value="
+          (blocked) => (values.mcp_enabled = blocked ? false : individual ? null : true)
+        "
+      />
+      <p class="note">{{ t(scope === 'server' ? 'mcp.serverHint' : 'mcp.denyHint') }}</p>
+    </div>
+    <div>
       <h3>{{ t('adminGroups.qualityLimits') }}</h3>
       <div class="qualities">
         <q-select

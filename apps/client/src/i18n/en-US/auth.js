@@ -1,6 +1,8 @@
 export default {
   // Login page specific translations
   auth: {
+    loginName: 'Email or username',
+    loginNameRequired: 'Enter your email or username.',
     loginTitle: 'Login',
     deviceQrTitle: 'This Device',
     showQr: 'Sign in with QR code',

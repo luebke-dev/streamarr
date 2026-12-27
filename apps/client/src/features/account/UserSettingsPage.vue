@@ -143,6 +143,21 @@
             </q-card>
             <q-card flat bordered class="q-mt-md">
               <q-card-section>
+                <div class="row items-center q-gutter-sm q-mb-sm">
+                  <q-icon name="mdi-shield-account" size="sm" />
+                  <h2 class="text-h6 q-mb-none">{{ t('settings.parentalControl') }}</h2>
+                  <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
+                    {{ ageLimitLabel(account.parental_max_age, t) }}
+                  </q-badge>
+                </div>
+                <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
+                <p class="text-caption text-grey-5 q-mb-none">
+                  {{ t('settings.parentalControlDescription') }}
+                </p>
+              </q-card-section>
+            </q-card>
+            <q-card flat bordered class="q-mt-md">
+              <q-card-section>
                 <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h2>
                 <dl class="facts">
                   <div>
@@ -344,25 +359,14 @@
             </q-card>
           </template>
           <keep-alive>
-            <HomeSection v-if="active === 'home'" />
+            <HomeSection v-if="active === 'home'" :key="authStore.user?.guid" />
           </keep-alive>
           <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
-          <q-card v-if="active === 'playback'" flat bordered class="q-mb-lg">
-            <q-card-section>
-              <div class="row items-center q-gutter-sm q-mb-sm">
-                <q-icon name="mdi-shield-account" size="sm" />
-                <span class="text-h6">{{ t('settings.parentalControl') }}</span>
-                <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
-                  {{ ageLimitLabel(account.parental_max_age, t) }}
-                </q-badge>
-              </div>
-              <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
-              <p class="text-caption text-grey-5 q-mb-none">
-                {{ t('settings.parentalControlDescription') }}
-              </p>
-            </q-card-section>
-          </q-card>
+          <IntegrationAccess
+            v-if="active === 'integrations'"
+            :mcp-enabled="!!permissions?.mcp_enabled"
+          />
           <AppearanceSection v-if="active === 'appearance'" />
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
@@ -397,6 +401,9 @@ import { logger } from 'src/shared/utils/logger'
 import AvatarField from 'src/features/account/AvatarField.vue'
 import AppearanceSection from 'src/features/account/appearance/AppearanceSection.vue'
 import QrScanner from 'src/features/devices/QrScanner.vue'
+import IntegrationAccess from 'src/features/account/integrations/IntegrationAccess.vue'
+import { accountPermissions } from 'src/shared/session/accountPermissions'
+import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import SecuritySection from './SecuritySection.vue'
 import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'
@@ -424,6 +431,7 @@ const desktopServerUrl = ref(isDesktop ? getServerUrl() : '')
 // State
 const userInfo = ref({})
 const devicesSection = ref(null)
+const { data: permissions } = useAsyncResource(accountPermissions, { immediate: true })
 const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
@@ -435,6 +443,7 @@ const groups = computed(() =>
       items: [
         { key: 'profile', icon: 'mdi-account-outline' },
         { key: 'history', icon: 'mdi-history', to: '/history', label: 'viewingHistory.title' },
+        { key: 'statistics', icon: 'mdi-chart-bar', to: '/statistics', label: 'statistics.title' },
         {
           key: 'requests',
           icon: 'mdi-inbox-arrow-down-outline',
@@ -444,6 +453,7 @@ const groups = computed(() =>
         { key: 'issues', icon: 'mdi-flag-outline', to: '/issues', label: 'acquisition.myIssues' },
         { key: 'security', icon: 'mdi-shield-lock-outline' },
         { key: 'devices', icon: 'mdi-devices' },
+        { key: 'integrations', icon: 'mdi-connection' },
         ...(settingsStore.isSubscriptionsEnabled
           ? [
               {
@@ -513,15 +523,12 @@ const selected = computed(() =>
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
 usePageTitle(() => (selected.value ? 'settings.' + active.value : null))
 const sectionHints = {
-  appearance: 'settings.colors.hint',
   home: 'settings.homeHint',
   gaming: 'settings.gamingDescription',
   playback: 'settings.playbackDescription',
   language: 'settings.languageDescription',
 }
-const needsAccount = computed(() =>
-  ['profile', 'security', 'language', 'playback'].includes(active.value),
-)
+const needsAccount = computed(() => ['profile', 'security', 'language'].includes(active.value))
 const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore.user || {}))
 const displayName = computed(() =>
   getDisplayName(account.value, account.value.username || t('settings.profile')),
@@ -689,6 +696,8 @@ function onCurrentDeviceRemoved() {
 
 // Lifecycle
 onMounted(() => {
+  void settingsStore.fetchSubscriptionSettings()
+  void settingsStore.fetchInviteSettings()
   loadUserInfo()
 })
 

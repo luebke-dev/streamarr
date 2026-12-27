@@ -33,18 +33,6 @@ export async function getActivityLogs(params = {}) {
   return response.data
 }
 
-// --- Watch parties (admin) ---
-
-export async function getAdminParties() {
-  const response = await api.get('/api/parties/admin/all')
-  return response.data
-}
-
-export async function endAdminParty(guid) {
-  const response = await api.delete(`/api/parties/admin/${guid}`)
-  return response.data
-}
-
 // --- Tasks ---
 
 export async function getTasks() {

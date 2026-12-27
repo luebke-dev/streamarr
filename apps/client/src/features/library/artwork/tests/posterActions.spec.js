@@ -15,7 +15,7 @@ vi.mock('src/features/library/recommendations', () => ({
 }))
 
 const guid = '81790e92-18b5-48ef-b809-7713ae673277'
-const neutral = { is_favorite: false, is_liked: false, is_recommendation_hidden: false }
+const neutral = { is_favorite: false, is_recommendation_hidden: false }
 function render(media, reload = vi.fn()) {
   return mount(PosterCard, {
     props: { title: 'Show', type: 'show', media },
@@ -24,10 +24,23 @@ function render(media, reload = vi.fn()) {
       provide: { reloadPosterRows: reload },
       components: { QCard, QBtn, QIcon, QSeparator },
       directives: { ClosePopup },
-      stubs: { QDialog: { name: 'QDialog', template: '<div><slot /></div>' }, ArtworkImage: true },
+      stubs: {
+        QDialog: { name: 'QDialog', props: ['modelValue'], template: '<div><slot /></div>' },
+        ArtworkImage: true,
+      },
     },
   })
 }
+it('opens details on a short tap without rendering a menu button or loading the preview', async () => {
+  const wrapper = render({ media_type: 'MOVIES', guid })
+  expect(wrapper.find('button, .mdi-dots-horizontal').exists()).toBe(false)
+  expect(wrapper.attributes('aria-keyshortcuts')).toBe('Shift+F10')
+  await wrapper.trigger('click')
+  expect(wrapper.emitted('click')).toHaveLength(1)
+  expect(api.get).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
 it('loads feedback only on demand and refreshes the rows once after editing', async () => {
   const reload = vi.fn()
   api.get.mockResolvedValue({ data: neutral })
@@ -37,7 +50,7 @@ it('loads feedback only on demand and refreshes the rows once after editing', as
     reload,
   )
   expect(api.get).not.toHaveBeenCalled()
-  await wrapper.get('.poster-actions').trigger('click')
+  await wrapper.trigger('contextmenu')
   await vi.waitFor(() => expect(wrapper.text()).toContain('Story'))
   await flushPromises()
   expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/' + guid + '/user-data')
@@ -53,18 +66,33 @@ it('loads feedback only on demand and refreshes the rows once after editing', as
   expect(reload).toHaveBeenCalledOnce()
   wrapper.unmount()
 })
-it('keeps a newer like from a second device when undoing an old exclusion', async () => {
-  api.get.mockResolvedValue({ data: { ...neutral, is_recommendation_hidden: true } })
-  setRecommendationPreference.mockResolvedValueOnce({ hidden: false, is_liked: true })
+it('reopens during the closing animation without fetching the same preview twice', async () => {
+  api.get.mockClear().mockResolvedValue({ data: neutral })
   const wrapper = render({ media_type: 'MOVIES', guid })
-  await wrapper.get('.poster-actions').trigger('click')
+  await wrapper.trigger('contextmenu')
+  await vi.waitFor(() => expect(wrapper.findComponent({ name: 'QDialog' }).exists()).toBe(true))
+  const dialog = wrapper.getComponent({ name: 'QDialog' })
+  dialog.vm.$emit('update:modelValue', false)
+  await flushPromises()
+  expect(dialog.props('modelValue')).toBe(false)
+  await wrapper.trigger('keydown', { key: 'F10', shiftKey: true })
+  expect(dialog.props('modelValue')).toBe(true)
+  expect(api.get).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+it('undoes an exclusion without adding a positive rating', async () => {
+  api.get.mockResolvedValue({ data: { ...neutral, is_recommendation_hidden: true } })
+  setRecommendationPreference.mockResolvedValueOnce({ hidden: false })
+  const wrapper = render({ media_type: 'MOVIES', guid })
+  await wrapper.trigger('contextmenu')
   await flushPromises()
   await wrapper.get('[aria-label="mediaDetail.undoRecommendation"]').trigger('click')
   await flushPromises()
-  expect(wrapper.get('[aria-label="common.unlike"]').attributes('aria-pressed')).toBe('true')
+  expect(setRecommendationPreference).toHaveBeenLastCalledWith(guid, false)
+  expect(wrapper.get('.recommendation-opt-out').attributes('aria-pressed')).toBe('false')
   wrapper.unmount()
 })
-it('keeps external results and non-catalog images free of title actions', () => {
+it('keeps external results and non-catalog images free of title actions', async () => {
   for (const item of [
     { guid: 'tmdb:42', media_type: 'MOVIES' },
     { guid, media_type: 'PHOTOS' },
@@ -72,7 +100,10 @@ it('keeps external results and non-catalog images free of title actions', () => 
     { guid, media_type: 'PERSON' },
   ]) {
     const wrapper = render(item)
-    expect(wrapper.find('.poster-actions').exists()).toBe(false)
+    expect(wrapper.attributes('aria-keyshortcuts')).toBeUndefined()
+    await wrapper.trigger('contextmenu')
+    await flushPromises()
+    expect(wrapper.find('.poster-preview').exists()).toBe(false)
     wrapper.unmount()
   }
 })
@@ -101,30 +132,20 @@ it.each([
   ['AUTHORS', 'books'],
   ['BOOKS', 'books'],
   ['AUDIOBOOK_CHAPTERS', 'books'],
-])('supports both votes and the right favorites library on %s', async (kind, library) => {
-  api.get.mockResolvedValue({ data: { ...neutral, is_recommendation_hidden: true } })
-  api.post.mockResolvedValueOnce({ data: { ...neutral, is_liked: true } })
-  api.delete.mockResolvedValue({ data: { ...neutral } })
+])('supports only opt-out and the right favorites library on %s', async (kind, library) => {
+  api.get.mockResolvedValue({ data: neutral })
   const wrapper = render({ media_type: kind, guid, parent_guid: 'other' })
-  await wrapper.get('.poster-actions').trigger('click')
-  await vi.waitFor(() => expect(wrapper.findAll('.media-feedback button')).toHaveLength(2))
-  const votes = () =>
-    wrapper.findAll('.media-feedback button').map((btn) => btn.attributes('aria-pressed'))
-  expect(votes()).toEqual(['false', 'true'])
-  await wrapper.get('[aria-label="common.like"]').trigger('click')
-  await flushPromises()
-  expect(api.post).toHaveBeenLastCalledWith('/api/media/' + guid + '/like')
-  expect(votes()).toEqual(['true', 'false'])
-  await wrapper.get('[aria-label="common.unlike"]').trigger('click')
-  await flushPromises()
-  expect(api.delete).toHaveBeenLastCalledWith('/api/media/' + guid + '/like')
-  expect(votes()).toEqual(['false', 'false'])
+  await wrapper.trigger('contextmenu')
+  await vi.waitFor(() => expect(wrapper.findAll('.recommendation-opt-out')).toHaveLength(1))
+  expect(wrapper.find('[class*="mdi-thumb-up"]').exists()).toBe(false)
+  const pressed = () => wrapper.get('.recommendation-opt-out').attributes('aria-pressed')
+  expect(pressed()).toBe('false')
   await wrapper.get('[aria-label="mediaDetail.hideRecommendation"]').trigger('click')
   await flushPromises()
-  expect(votes()).toEqual(['false', 'true'])
+  expect(pressed()).toBe('true')
   await wrapper.get('[aria-label="mediaDetail.undoRecommendation"]').trigger('click')
   await flushPromises()
-  expect(votes()).toEqual(['false', 'false'])
+  expect(pressed()).toBe('false')
   api.post.mockResolvedValueOnce({ data: { is_favorited: true } })
   await wrapper.get('[aria-pressed="false"].q-btn').trigger('click')
   await flushPromises()

@@ -14,6 +14,15 @@ function makeRoute(query = {}) {
 }
 
 describe('useSearchFilters', () => {
+  it('retains the row scope when narrowing by tab and removes it independently', () => {
+    const { route, router } = makeRoute({ for_you: 'true', q: 'sample' })
+    const { filters } = useSearchFilters(route, router)
+    filters.value = { ...filters.value, media_type: 'SHOWS' }
+    expect(route.query).toEqual({ for_you: 'true', q: 'sample', media_type: 'SHOWS' })
+    filters.value = { ...filters.value, for_you: null }
+    expect(route.query).toEqual({ q: 'sample', media_type: 'SHOWS' })
+  })
+
   it('normalizes array filters from repeated and comma-separated query values', () => {
     const { route, router } = makeRoute({
       genre_ids: ['1', '2'],

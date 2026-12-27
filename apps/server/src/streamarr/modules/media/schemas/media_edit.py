@@ -93,6 +93,7 @@ class MetadataIdentifyResult(BaseModel):
     poster_path: str | None = None
     backdrop_path: str | None = None
     score: float | None = None
+    platforms: list[str] = Field(default_factory=list)
 
 
 class MetadataIdentifyResponse(BaseModel):

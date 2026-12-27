@@ -299,6 +299,7 @@ async def test_offline_worker_no_release(db_session, test_user):
 
     from streamarr.modules.acquisition import tasks as worker
     from streamarr.modules.acquisition.models.media_watch import MediaRequest
+    from streamarr.modules.downloads.models.downloader import Downloader
 
     db = db_session
     a = item()
@@ -307,7 +308,11 @@ async def test_offline_worker_no_release(db_session, test_user):
         user_guid=test_user.guid,
         status="queued",
     )
-    db.add_all([a, case])
+    # Reach the missing-release search with a configured transport.
+    downloader = Downloader(
+        type="usenet_downloader", label="Test", host="http://test.invalid"
+    )
+    db.add_all([a, case, downloader])
     await db.commit()
 
     @asynccontextmanager

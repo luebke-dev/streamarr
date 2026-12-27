@@ -59,7 +59,7 @@ class SavedQueue(BaseModel):
     radio_seed: UUID | None = None
 
 
-async def _library(db, user, permissions):
+async def _library(db, user, permissions, *, local_only=True):
     require_library_access_for_media_type(user, permissions, MediaType.SONGS)
     if MediaType.SONGS.value in await LibraryService(db).get_disabled_media_types():
         raise HTTPException(404, "Music library disabled")
@@ -78,9 +78,10 @@ async def _library(db, user, permissions):
             MediaItem.media_type == MediaType.SONGS,
             Album.media_type == MediaType.ALBUMS,
             Artist.media_type == MediaType.ARTISTS,
-            MediaItem.files.any(),
         )
     )
+    if local_only:
+        query = query.where(MediaItem.files.any())
     for model in (MediaItem, Album, Artist):
         query = visible_items(query, user, permissions, model=model)
     return query
@@ -115,7 +116,7 @@ def _track(row) -> ListeningTrack:
     )
 
 
-def _snapshot(raw: dict, song_id: UUID) -> MusicQueueSnapshot | None:
+def queue_snapshot(raw: dict, song_id: UUID) -> MusicQueueSnapshot | None:
     if not isinstance(raw, dict):
         return None
     try:
@@ -125,16 +126,19 @@ def _snapshot(raw: dict, song_id: UUID) -> MusicQueueSnapshot | None:
             order=raw.get("order"),
             repeat=raw.get("repeat_mode"),
             radio_seed=raw.get("radio_seed"),
+            local_only=raw.get("local_only") is True,
         )
     except (ValueError, KeyError, TypeError):
         return None
     return snapshot if snapshot.ids[snapshot.index] == song_id else None
 
 
-async def saved_queue(db, user, permissions, song_id: UUID) -> SavedQueue | None:
+async def saved_queue(
+    db, user, permissions, song_id: UUID, *, device_guid: UUID | None = None
+) -> SavedQueue | None:
     """Reuse the last durable device report. A WebSocket need not still be open."""
     query = await _library(db, user, permissions)
-    snapshots = await db.scalars(
+    reports = (
         select(Device.device_info["queue_state"])
         .where(Device.user_id == user.guid, Device.is_active.is_(True))
         .order_by(
@@ -142,7 +146,14 @@ async def saved_queue(db, user, permissions, song_id: UUID) -> SavedQueue | None
             Device.updated_at.desc(),
         )
     )
-    saved = next((q for raw in snapshots if (q := _snapshot(raw, song_id))), None)
+    if device_guid:
+        reports = reports.where(
+            Device.guid == device_guid,
+            Device.current_media_guid == song_id,
+            Device.current_media_type == "audio",
+        )
+    snapshots = await db.scalars(reports)
+    saved = next((q for raw in snapshots if (q := queue_snapshot(raw, song_id))), None)
     if not saved:
         return None
     local = await db.execute(query.where(MediaItem.guid.in_(set(saved.ids))))
@@ -167,8 +178,8 @@ async def saved_queue(db, user, permissions, song_id: UUID) -> SavedQueue | None
     )
 
 
-def _plays(user_id):
-    return (
+def _plays(user_id, *, since=None, until=None):
+    query = (
         select(
             ViewingHistory.media_item_guid.label("song"),
             func.count().label("plays"),
@@ -178,8 +189,12 @@ def _plays(user_id):
             ViewingHistory.user_guid == user_id, ViewingHistory.is_completed.is_(True)
         )
         .group_by(ViewingHistory.media_item_guid)
-        .subquery()
     )
+    if since is not None:
+        query = query.where(ViewingHistory.last_watched_at >= since)
+    if until is not None:
+        query = query.where(ViewingHistory.last_watched_at < until)
+    return query.subquery()
 
 
 async def _radio(db, library, seed):

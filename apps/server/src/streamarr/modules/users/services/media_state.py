@@ -1,19 +1,16 @@
-"""Personal history, favorites, ratings and playback preferences."""
+"""Personal history, favorites, recommendation exclusions and playback preferences."""
 
 import uuid
 from datetime import datetime
 
 from fastapi import BackgroundTasks
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache import control
 from streamarr.modules.collections.schemas.favorite import FavoriteStatusResponse
 from streamarr.modules.collections.services.favorite import FavoriteService
-from streamarr.modules.collections.services.list import (
-    ListService,
-    require_feedback_type,
-)
+from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
@@ -39,7 +36,6 @@ class MediaUserData(BaseModel):
     media_item_guid: uuid.UUID
     is_favorite: bool = False
     favorite_monitored: bool = False
-    is_liked: bool = False
     is_recommendation_hidden: bool = False
     is_played: bool = False
     playback_position_seconds: int = 0
@@ -51,12 +47,12 @@ class MediaUserData(BaseModel):
     selected_subtitle_track_id: str | None = None
     selected_audio_language: str | None = None
     selected_subtitle_language: str | None = None
-    liked_at: datetime | None = None
 
 
 class MediaUserDataUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     is_favorite: bool | None = None
-    is_liked: bool | None = None
     is_played: bool | None = None
     playback_position_seconds: int | None = Field(default=None, ge=0)
     duration_seconds: int | None = Field(default=None, ge=0)
@@ -82,7 +78,7 @@ async def _build_user_data(
         favorite = await FavoriteService(db).status_for_item(
             media_item, current_user.guid
         )
-    like_item, hidden = await list_service.get_media_feedback(
+    hidden = await list_service.is_recommendation_hidden(
         current_user.guid, media_item.guid
     )
     playback_preferences = _get_playback_preferences(history)
@@ -90,7 +86,6 @@ async def _build_user_data(
         media_item_guid=media_item.guid,
         is_favorite=favorite.is_favorited,
         favorite_monitored=favorite.monitored,
-        is_liked=like_item is not None,
         is_recommendation_hidden=hidden,
         is_played=bool(history.is_completed) if history else False,
         playback_position_seconds=history.progress_seconds if history else 0,
@@ -102,7 +97,6 @@ async def _build_user_data(
         selected_subtitle_track_id=playback_preferences.get("subtitle_track_id"),
         selected_audio_language=playback_preferences.get("audio_language"),
         selected_subtitle_language=playback_preferences.get("subtitle_language"),
-        liked_at=like_item.created_at if like_item else None,
     )
 
 
@@ -113,11 +107,6 @@ async def apply_media_user_data_update(
     body: MediaUserDataUpdate,
     background_tasks: BackgroundTasks | None = None,
 ) -> MediaUserData:
-    list_service = ListService(db)
-
-    if body.is_liked is not None:
-        require_feedback_type(media_item)
-
     favorite = None
     if body.is_favorite is not None:
         favorite, changed = await FavoriteService(db).change_for_item(
@@ -127,14 +116,6 @@ async def apply_media_user_data_update(
             background_tasks.add_task(
                 control.clear_rendered_layout_cache, "favorites_changed"
             )
-
-    if body.is_liked is not None:
-        await list_service.set_liked(
-            user_guid=current_user.guid,
-            media_item=media_item,
-            liked=body.is_liked,
-        )
-        await control.clear_rendered_layout_cache("recommendation_changed")
 
     should_update_history = any(
         value is not None

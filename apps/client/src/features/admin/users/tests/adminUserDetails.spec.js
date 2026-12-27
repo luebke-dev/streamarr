@@ -61,7 +61,10 @@ async function show() {
         QResizeObserver: true,
         UserAvatar: true,
         RouterLink: RouterLinkStub,
-        DeviceSessionDialog: true,
+        QDialog: {
+          props: ['modelValue'],
+          template: '<div v-if="modelValue" role="dialog"><slot /></div>',
+        },
         ArtworkImage: true,
       },
     },
@@ -92,6 +95,32 @@ it('only reads the profile on entry and loads device sessions separately', async
   })
   expect(get).toHaveBeenCalledTimes(2)
   expect(view.text()).toContain(de.adminUserPage.noDevices)
+})
+it('opens a device session on demand and ignores late replies from another device', async () => {
+  await show()
+  const items = [
+    { guid: 'one', name: 'Desktop' },
+    { guid: 'two', name: 'Phone' },
+  ]
+  get.mockResolvedValueOnce({ data: { items, total: items.length } })
+  await tab(2)
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    '/api/users/alpha',
+    '/api/devices/user/alpha',
+  ])
+  const [desktop, phone] = view.findAll('.device-link')
+  let finish
+  get.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+  await desktop.trigger('click')
+  expect(get).toHaveBeenLastCalledWith('/api/devices/one/session')
+  get.mockResolvedValueOnce({ data: { device: { device_id: 'phone-id' } } })
+  await phone.trigger('click')
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith('/api/devices/two/session')
+  finish({ data: { device: { device_id: 'desktop-id' } } })
+  await flushPromises()
+  expect(view.get('[role="dialog"]').text()).toContain('phone-id')
+  expect(view.get('[role="dialog"]').text()).not.toContain('desktop-id')
 })
 it('uses totals for visible lists and invites and defers unrelated activity until expanded', async () => {
   await show()

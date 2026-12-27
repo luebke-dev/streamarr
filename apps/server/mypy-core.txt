@@ -59,3 +59,4 @@ src/streamarr/modules/transcoding/tasks.py
 src/streamarr/modules/billing
 src/streamarr/modules/downloads
 src/streamarr/modules/mcp
+src/streamarr/modules/integrations

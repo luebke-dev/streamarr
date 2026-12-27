@@ -213,4 +213,5 @@ class MediaListQuery:
             "is_played": self.is_played,
             "search_term": self.search_term,
             "top_level_only": self.parent_guid is None and not self.include_children,
+            "include_music_children": self.include_children,
         }

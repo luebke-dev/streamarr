@@ -260,6 +260,14 @@ describe('first run', () => {
     expect(wrapper.text()).toContain('setupGuide.' + label)
     if (label === 'scanBusy') expect(wrapper.text()).not.toContain('setupGuide.rescan')
   })
+  it('keeps setup actions out of a library that already has metadata', async () => {
+    svc.isSuperuser = true
+    await render(LibraryEmptyState, { mediaType: 'BOOKS', onlyMetadata: true })
+    expect(wrapper.text()).toContain('setupGuide.noAvailableTitles')
+    expect(wrapper.text()).toContain('setupGuide.discoverTitles')
+    expect(wrapper.text()).not.toContain('/library')
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
   it('only shows enabled folders and actions to admins', async () => {
     svc.availableLibraries.push(
       { guid: 'books', type: 'BOOKS', path: '/library/books', enabled: true },

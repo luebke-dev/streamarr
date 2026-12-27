@@ -54,6 +54,17 @@ beforeEach(() => {
 
 afterEach(() => wrapper?.unmount())
 
+it.each(['lists', 'playlists'])(
+  'offers management but no item picker on owned %s',
+  async (kind) => {
+    await openList(kind, [], 0)
+    const actions = wrapper.get('.list-actions').findAll('button')
+    expect(actions).toHaveLength(1)
+    expect(actions[0].attributes('aria-haspopup')).toBe('menu')
+    expect(wrapper.get('.list-notice').text()).toContain('listPage.noItemsDesc')
+  },
+)
+
 describe('list scrolling', () => {
   it.each(['playlists', 'lists'])('shares one loader across both views for %s', async (kind) => {
     await openList(

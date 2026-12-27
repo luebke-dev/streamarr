@@ -14,8 +14,6 @@ import {
   QCardActions,
 } from 'quasar'
 import de from 'src/i18n/de-DE'
-import DeviceSessionDialog from 'src/features/admin/devices/DeviceSessionDialog.vue'
-import { getDeviceSession } from 'src/features/admin/devices/deviceAdmin'
 import PlaybackPreview from 'src/features/admin/sessions/PlaybackPreview.vue'
 import PlaybackHistory from 'src/features/admin/sessions/PlaybackHistory.vue'
 import { playbackScene, getActivityLogs } from 'src/features/admin/system/systemAdminService'
@@ -126,51 +124,6 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
   } finally {
     wrapper.unmount()
   }
-})
-
-vi.mock('src/features/admin/devices/deviceAdmin', () => ({ getDeviceSession: vi.fn() }))
-
-it('loads device sessions only on demand and ignores late replies from another device', async () => {
-  let finish
-  getDeviceSession
-    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
-    .mockResolvedValueOnce({ device: { device_id: 'second' } })
-  const wrapper = mount(DeviceSessionDialog, {
-    global: {
-      plugins: [createI18n({ legacy: false, locale: 'de-DE', messages: { 'de-DE': de } })],
-      renderStubDefaultSlot: true,
-      stubs: Object.fromEntries(
-        [
-          'QDialog',
-          'QCard',
-          'QCardSection',
-          'QBtn',
-          'QIcon',
-          'QSpace',
-          'QSeparator',
-          'QSpinner',
-          'QList',
-          'QItem',
-          'QItemSection',
-          'QItemLabel',
-          'QBadge',
-          'QChip',
-          'QCardActions',
-        ].map((name) => [name, true]),
-      ),
-      directives: { ClosePopup: {} },
-    },
-  })
-  expect(getDeviceSession).not.toHaveBeenCalled()
-  wrapper.vm.open({ guid: 'one' })
-  wrapper.vm.open({ guid: 'two' })
-  await flushPromises()
-  finish({ device: { device_id: 'first' } })
-  await flushPromises()
-  expect(getDeviceSession).toHaveBeenLastCalledWith('two')
-  expect(wrapper.text()).toContain('second')
-  expect(wrapper.text()).not.toContain('first')
-  wrapper.unmount()
 })
 
 it('loads the companion frame using the PiP playback identifier', async () => {

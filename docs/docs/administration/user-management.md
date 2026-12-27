@@ -1,5 +1,5 @@
 ---
-description: Add users, invite people, set library and streaming limits, verify effective permissions and manage registered devices.
+description: Add users, invite people, set library and streaming limits, verify effective permissions and inspect device sessions.
 ---
 
 # Users and groups
@@ -21,7 +21,7 @@ When editing a user, leave the password blank to keep it. The editor also has la
 
 Search by name or email under **Users**. Search and sorting cover the whole directory. More results load as you scroll. The **Groups** directory uses the same controls and shows the member count for each group.
 
-Select a name to open the account. **Overview** shows sign-in details, dates and language preferences. Open **Activity** for viewing history, downloads, visible lists, invitation usage and friendships. Counts include entries beyond the first page. Only lists visible to you are counted. Use **Invites** to copy an invitation link. **Devices** shows the active devices for this account.
+Select a name to open the account. **Overview** shows sign-in details, dates and language preferences. Open **Activity** for viewing history, downloads, visible lists, invitation usage and friendships. Counts include entries beyond the first page. Only lists visible to you are counted. Use **Invites** to copy an invitation link. **Devices** shows the [devices registered to this account](#devices-and-sessions).
 
 Use the pencil to edit. Under **Account**, you can change account and language settings. **Access** covers parental controls, group membership, permissions and MCP access. **Playback** controls how intros and credits are handled. Save changes in the relevant section.
 
@@ -29,7 +29,7 @@ Use the pencil to edit. Under **Account**, you can change account and language s
 
 | Layer | Where to change it | What to check |
 | --- | --- | --- |
-| Server | **Settings → Permissions** | Upper limits for libraries, streams, game streams, transcodes and quality. |
+| Server | **Settings → Permissions** | Allowed libraries, stream and quality limits, and the MCP access switch. |
 | Group | **Groups → Create Group** or edit a group | The rules shared by group members. Multiple memberships can affect the result. |
 | User | **Users → Edit → Access → Permission Overrides** | Set individual values within the server limits. An empty field inherits the group or server setting. |
 
@@ -37,7 +37,7 @@ Under **Access → Group membership**, choose **Add** or **Remove** next to an a
 
 Leave **Choose libraries for this account** off to inherit library access. Turn it on and save an empty selection to block access to every library. For numeric overrides, clearing a field restores inheritance. An explicit zero remains a limit.
 
-**Reset permissions** restores inherited library and limit settings and removes the explicit launcher grant. Remote access and access schedules stay unchanged.
+**Reset permissions** restores inherited MCP, library and limit settings and removes the explicit launcher grant. Remote access and access schedules stay unchanged.
 
 ### Common access problems
 
@@ -48,7 +48,7 @@ Leave **Choose libraries for this account** off to inherit library access. Turn 
 
 ## Parental control
 
-Open **Administration → Users**, edit a regular account and save the highest allowed age under **Access → Parental control**. The account holder can see this limit under **Settings → Playback**. Only server administrators can change it.
+Open **Administration → Users**, edit a regular account and save the highest allowed age under **Access → Parental control**. The account holder can see this limit under [Settings → Profile → Parental control](../user-guide/settings.md#profile-and-security). Only server administrators can change it.
 
 A limit of **0** allows titles rated for all ages. **No limit** removes age restrictions. For a limited account, the server blocks movies, shows and games with missing or excessive ratings. Episodes use their own rating first, then the season and show. Unrated music and books remain accessible. Library permissions still apply, including when joining a party by code.
 
@@ -68,10 +68,10 @@ The separate [Invitations](../user-guide/friends.md#invites) page creates person
 
 ## Devices and sessions
 
-Open **Devices** for device name, owner, last activity, address and connection status. **Show inactive** includes older devices. The user detail page shows one account’s devices. Users can also [remove their own devices](../user-guide/devices.md).
+Open **Users**, select an account and choose **Devices** to see each device’s name, platform, status, last activity and last IP address. Select a device name to inspect its connection, playback and queue. Users can [remove their own devices](../user-guide/devices.md).
 
 Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#active-playbacks), including shared games. Ending playback and removing device access are separate actions.
 
 ## API keys
 
-Use [MCP access](mcp.md) under **Users → Edit → Access** to give an assistant catalog access and choose any additional permissions. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.
+Enable [MCP access](mcp.md) under **Settings → Permissions** to let users authorize MCP clients under **Settings → Integrations**. A block in any active group or on the account disables both MCP keys and MCP browser connections. Administrators can revoke manual MCP keys under **Users → Edit → Access**. [Home Assistant](../user-guide/home-assistant.md) uses separate personal permissions.

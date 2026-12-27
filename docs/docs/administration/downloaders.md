@@ -105,7 +105,7 @@ Select **Unlimited** or enter `0` to remove the limit. Usenet accepts limits sta
 Each built-in downloader gives all available download slots to the highest active priority.
 
 1. **Play now** downloads a missing title when someone presses Play.
-2. **Next episode** prefetches the following episode when **Enable Prefetch Downloads** is on for shows.
+2. **Next episode** prefetches the following episode when **Prefetch next episode** is enabled in **Libraries → Shows → General**.
 3. **Background** covers regular downloads, including library updates.
 
 Lower priorities yield at the next checkpoint and resume automatically. Pressing Play for a queued or running episode raises its priority in place. Explicit pauses and speed limits stay in effect. Browsing a library or checking availability leaves priorities unchanged.

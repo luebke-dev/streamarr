@@ -6,7 +6,6 @@ import { logger } from 'src/shared/utils/logger'
 import {
   getItemType,
   getMediaImageUrl,
-  formatYear,
   libraryForType,
 } from 'src/shared/composables/useMediaFormatters'
 import { musicPerformer } from 'src/features/music/musicTracks'
@@ -17,12 +16,7 @@ export function useMediaSection() {
   }
 
   function getItemSubtitle(item) {
-    if (['album', 'song'].includes(getItemType(item))) {
-      const byline = musicPerformer(item)
-      if (byline) return byline
-    }
-    const date = item.release_date || item.first_air_date
-    return date ? formatYear(date) : ''
+    return ['album', 'song'].includes(getItemType(item)) ? musicPerformer(item) : ''
   }
 
   return { getItemType, getPosterUrl, getItemSubtitle }

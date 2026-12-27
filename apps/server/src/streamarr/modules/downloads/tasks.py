@@ -223,6 +223,7 @@ async def handle_completed_download(
                         None,
                         retry_info["user_guid"],
                         priority=retry_info["priority"],
+                        platform=retry_info.get("platform"),
                     )
                     await note_retry(download_guid, "search")
 

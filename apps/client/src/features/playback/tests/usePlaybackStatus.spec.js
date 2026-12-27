@@ -28,6 +28,28 @@ function setup() {
 }
 
 describe('playback status', () => {
+  it('clears a finished video once and ignores further decoder updates until replay', async () => {
+    const { wsStore, nativeState, nativeVolume } = setup()
+    nativeState.value = {
+      active: true,
+      loaded: true,
+      itemGuid: 'episode',
+      position: 59,
+      duration: 60,
+    }
+    await nextTick()
+    nativeState.value = { ...nativeState.value, position: 60, ended: true }
+    await nextTick()
+    nativeState.value.paused = true
+    nativeVolume.value = 0.9
+    await nextTick()
+    expect(wsStore.currentPlayback.value).toEqual({})
+    expect(wsStore.clearPlaybackStatus).toHaveBeenCalledOnce()
+    nativeState.value = { ...nativeState.value, position: 0, ended: false, paused: false }
+    await nextTick()
+    expect(wsStore.currentPlayback.value.isPlaying).toBe(true)
+  })
+
   it('distinguishes paused video at zero from a blocked start', () => {
     const { wsStore, status } = setup()
     const frame = { position: 0, duration: 60, volume: 1, isPlaying: false }

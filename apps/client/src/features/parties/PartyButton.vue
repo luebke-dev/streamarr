@@ -8,11 +8,12 @@
 </template>
 
 <script setup>
+import { defineAsyncComponent } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
 import { usePartyStore } from 'src/features/parties/party'
-import PartyDialog from './PartyDialog.vue'
 
+const PartyDialog = defineAsyncComponent(() => import('./PartyDialog.vue'))
 const props = defineProps({ games: Boolean })
 
 const $q = useQuasar()

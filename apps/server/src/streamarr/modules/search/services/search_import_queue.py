@@ -3,6 +3,9 @@
 import logging
 from typing import TypedDict
 
+from redis.asyncio import Redis
+
+from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.search.schemas.search import SearchType
 
 logger = logging.getLogger(__name__)
@@ -23,6 +26,12 @@ class SearchImportQueueMixin:
 
     Mixed into :class:`streamarr.modules.search.services.search.SearchService`.
     """
+
+    # Tests may inject a dedicated client. The normal path borrows the shared pool.
+    _redis: Redis | None = None
+
+    async def _get_redis(self) -> Redis:
+        return self._redis if self._redis is not None else await get_redis()
 
     # ── Redis import locks ───────────────────────────────────────────────
 
@@ -54,7 +63,7 @@ class SearchImportQueueMixin:
     # ── Background import queue ───────────────────────────────────────────
 
     @staticmethod
-    async def _dispatch_import(hit_type, hit: dict, external_id) -> None:
+    async def _dispatch_import(hit_type: SearchType, external_id: int | str) -> None:
         """Send a single item to the appropriate import worker task."""
         from streamarr.modules.metadata.tasks import (
             import_book,
@@ -64,63 +73,22 @@ class SearchImportQueueMixin:
         )
 
         if hit_type == SearchType.BOOKS:
-            await import_book.kiq(external_id)
+            await import_book.kiq(str(external_id))
             logger.debug("Queued book import: OpenLibrary %s", external_id)
         elif hit_type == SearchType.MOVIES:
-            await import_movie.kiq(external_id)
+            await import_movie.kiq(int(external_id))
             logger.debug("Queued movie import: TMDB %s", external_id)
         elif hit_type == SearchType.SHOWS:
-            await import_show.kiq(external_id)
+            await import_show.kiq(int(external_id))
             logger.debug("Queued show import: TMDB %s", external_id)
         elif hit_type == SearchType.GAMES:
-            await import_game.kiq(external_id)
+            await import_game.kiq(int(external_id))
             logger.debug("Queued game import: IGDB %s", external_id)
 
-    async def _queue_imports(self, hits: list[dict], search_type: SearchType) -> None:
-        """
-        Queue search results for metadata import.
-
-        Only queues items that:
-        1. Have an active library for their type
-        2. Don't already exist in the library
-        3. Don't have an existing import lock (not already queued)
-        """
-        try:
-            active_types = await self._get_active_library_types()
-
-            for hit in hits:
-                resolved = self._resolve_hit_provider(hit, fallback_type=search_type)
-                if not resolved:
-                    continue
-                external_id, provider, type_str, media_type = resolved
-
-                # Import only the music that the user explicitly opens.
-                if type_str == "MUSIC":
-                    continue
-                if type_str not in active_types:
-                    logger.info(
-                        "Skipping import for %s %s - no active %s library (active: %s)",
-                        provider, external_id, type_str, active_types,
-                    )
-                    continue
-
-                try:
-                    if await self._exists_in_library(provider, external_id, media_type):
-                        logger.debug("Skipping import for %s %s - already in library", provider, external_id)
-                        continue
-
-                    if not await self._acquire_import_lock(type_str, external_id):
-                        logger.info("Skipping import for %s %s - already queued (lock exists)", provider, external_id)
-                        continue
-
-                    hit_type = hit.get("type", search_type)
-                    logger.info("Dispatching import: type=%s provider=%s id=%s", hit_type, provider, external_id)
-                    await self._dispatch_import(hit_type, hit, external_id)
-
-                except Exception as e:
-                    logger.warning("Failed to queue import for %s %s: %s", provider, external_id, e)
-
-        except ImportError as e:
-            logger.warning("Could not import worker tasks for queuing: %s", e)
-        except Exception as e:
-            logger.error("Error queuing imports: %s", e)
+    async def _dispatch_pending(self, pending: list[tuple[SearchType, int | str]]) -> None:
+        for kind, external_id in pending:
+            try:
+                if await self._acquire_import_lock(kind.name, external_id):
+                    await self._dispatch_import(kind, external_id)
+            except Exception as exc:
+                logger.warning("Failed to queue import for %s %s: %s", kind, external_id, exc)

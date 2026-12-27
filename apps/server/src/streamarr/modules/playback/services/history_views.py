@@ -218,6 +218,7 @@ async def get_continue_watching(
     permissions: EffectivePermissions,
     content_type: str | None,
     limit: int,
+    available_only: bool = False,
 ):
     service = ViewingHistoryService(db)
     items = await service.get_continue_watching(
@@ -225,6 +226,7 @@ async def get_continue_watching(
         permissions,
         content_type=content_type,
         limit=limit,
+        available_only=available_only,
     )
     return [_history_to_continue_watching(item) for item in items]
 

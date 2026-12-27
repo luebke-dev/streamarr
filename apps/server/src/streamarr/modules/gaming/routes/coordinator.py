@@ -9,9 +9,10 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jose import JWTError, jwt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select
 
+from streamarr.api.clients import GameCloser, GameViewer, check_command, limited
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
@@ -21,16 +22,18 @@ from streamarr.api.dependencies import (
 from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.integrations.steam.importer import import_steam_games
 from streamarr.modules.admin.services.admin_playbacks import (
-    playback_changed,
     playback_ref,
 )
+from streamarr.modules.artwork.models.overlay import OverlayMediaScope
+from streamarr.modules.artwork.overlays.badges import enabled_badges
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
-from streamarr.modules.gaming.services import couch, launchers, session_control
+from streamarr.modules.gaming.services import couch, launchers, roms, session_control
 from streamarr.modules.gaming.services.container_profiles import (
     EmulatorSetupError,
     available_platforms,
     compute_app_id,
+    configured_game_start,
     resolve_launch_config,
     valid_image_reference,
 )
@@ -60,10 +63,15 @@ from streamarr.modules.gaming.services.session_control import (
     stop_game,
 )
 from streamarr.modules.gaming.services.session_updates import personal_session_cards
+from streamarr.modules.integrations.services import games as personal_games
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_access import (
+    require_game_stream_access,
+    require_media_play_access,
+)
+from streamarr.modules.playback.schemas.activity import PlaybackSample
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.watchparty.services import games as party_games
 
@@ -90,13 +98,24 @@ class LaunchRequest(BaseModel):
     platform: str | None = Field(default=None, max_length=32)
 
 
+class RomSelection(BaseModel):
+    file_guid: UUID
+
+
+class RomOption(RomSelection):
+    name: str
+    selected: bool
+
+
 class GamePlatform(BaseModel):
     platform: str
     label: str
     runtime: str
     downloaded: bool
     release_available: bool
+    can_launch: bool
     experimental: bool = False
+    roms: list[RomOption] = Field(default_factory=list)
 
 
 class LaunchResponse(BaseModel):
@@ -109,6 +128,10 @@ class LaunchResponse(BaseModel):
 
 class SessionRequest(BaseModel):
     session_id: str
+
+
+class EndSessionRequest(SessionRequest):
+    confirmed: StrictBool = False
 
 
 class ReconnectRequest(SessionRequest):
@@ -287,8 +310,7 @@ async def game_preflight(
     response.headers["Cache-Control"] = "private, no-store"
     if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(media_id):
         return {"ice_servers": []}
-    if not permissions or permissions.max_game_streams <= 0:
-        raise HTTPException(403, "Game streaming disabled")
+    require_game_stream_access(permissions)
     await _game_target(db, media_id, current_user, permissions)
     if request.headers.get("x-streamarr-remote") != "1":
         return {"ice_servers": []}
@@ -318,38 +340,20 @@ def _input_preferences(gaming_prefs: dict) -> tuple[str | None, float | None]:
     return keyboard_layout, mouse_speed
 
 
-async def _request_rom(db, media_item, current_user, dl_platform):
-    # Acquire a release for the chosen platform specifically (so a
-    # multi-platform title grabs the N64 ROM, not the 3DS remake / PC port).
-    if not dl_platform:
-        retro = [
-            p["platform"]
-            for p in await available_platforms(db, media_item)
-            if p["runtime"] == "retro"
-        ]
-        dl_platform = retro[0] if retro else None
-    try:
-        from streamarr.modules.acquisition.tasks import auto_download_media_item
-        from streamarr.modules.downloads.clients.base import PLAY_NOW
-        from streamarr.modules.downloads.services.download_control import (
-            prioritize_playback,
-        )
-        from streamarr.modules.playback.queries import current_download
+async def _request_rom(db, media_item, current_user, platform):
+    """Only acknowledge a pending start after a real transfer has been claimed."""
+    from streamarr.modules.playback.services.play import request_game_download
 
-        existing = await current_download(db, media_item.guid)
-        if existing:
-            await prioritize_playback(db, existing)
-        else:
-            await auto_download_media_item.kiq(
-                str(media_item.guid), None, str(current_user.guid),
-                platform=dl_platform, priority=PLAY_NOW,
-            )
-    except Exception as exc:
-        logger.warning("Failed to enqueue game download for %s: %s", media_item.guid, exc)
-    raise HTTPException(
-        status_code=409,
-        detail="Game is being downloaded — try Play again shortly.",
-    )
+    if not platform:
+        choices = [
+            p["platform"] for p in await available_platforms(db, media_item)
+            if p["can_launch"] and p["release_available"] and not p["downloaded"]
+        ]
+        if len(choices) == 1:
+            platform = choices[0]
+    action = await request_game_download(db, media_item, current_user.guid, platform)
+    code = {"downloading": 409, "searching": 425, "request": 403, "error": 429}
+    raise HTTPException(code.get(action.status, 422), action.message)
 
 
 async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, media_id: str) -> str:
@@ -379,18 +383,22 @@ async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, m
     return reservation
 
 
-def _stream_limit(permissions) -> int:
-    limit = permissions.max_game_streams if permissions else 0
-    if limit <= 0:
-        raise HTTPException(403, "Game streaming is not allowed for your account.")
-    return limit
+async def _preferred_rom(db, user, permissions, media_id, platform):
+    preferred = roms.preferred_id(user, media_id)
+    if not preferred:
+        return None
+    for option in await roms.choices(db, user, permissions, media_id):
+        if str(option.guid) == preferred:
+            # An explicit platform choice still wins over a saved preference.
+            return option if not platform or platform == option.platform else None
+    raise HTTPException(422, "The selected ROM is unavailable. Choose a version on the game page.")
 
 
 async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
-    limit = _stream_limit(permissions)
-    if launcher and body.platform is not None:
-        raise HTTPException(400, "A launcher has no platform selection")
+    limit = require_game_stream_access(permissions)
+    if body.platform is not None and (launcher or configured_game_start(game)):
+        raise HTTPException(400, "A configured game has no platform selection")
     if launcher and (body.party_id or body.couch):
         raise HTTPException(400, "A launcher cannot be shared")
     if body.couch and (body.party_id or body.controllers != 1):
@@ -398,13 +406,40 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
     if body.party_id:
         room = await party_games.host_room(db, body.party_id, current_user.guid)
         body.controllers = 1 if room.game_mode == "single" else 4
+    rom = None if launcher else await _preferred_rom(
+        db, current_user, permissions, media_id, body.platform
+    )
     try:
         config = await resolve_launch_config(
-            db, game, body.platform, launcher_profile=launcher
+            db, game, rom.platform if rom else body.platform,
+            launcher_profile=launcher, selected_rom=rom,
         )
+        if rom:
+            # Regional titles keep the per-user save directory they used before grouping.
+            config["save_game_guid"] = rom.owner
     except EmulatorSetupError as exc:
         raise HTTPException(422, str(exc)) from exc
     return game, launcher, config, limit
+
+
+async def _launch_environment(db, media_item, launcher_profile, launch_config, current_user, platform):
+    """Check the selected payload before merging per-user controller overrides."""
+    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
+
+    if launcher_profile is None and not configured_game_start(media_item):
+        env = app_env or {}
+        if launch_config.get("profile_name") == "retro" and not env.get("RETRO_ROM"):
+            await _request_rom(db, media_item, current_user, platform)
+        if not (env.get("RETRO_ROM") or env.get("STREAMARR_GAME_FILE")):
+            # An IGDB hit or a downloaded installer must never open the default
+            # store desktop, let alone execute a newly downloaded program.
+            raise HTTPException(422, "Configure the game or emulator before launching.")
+    # Per-user controller settings (retro container reads RETRO_* to build a
+    # RetroArch input override). Harmless to non-retro images, which ignore them.
+    controller_env = _controller_env(current_user.gaming_preferences or {})
+    if controller_env:
+        app_env = {**(app_env or {}), **controller_env}
+    return app_env
 
 
 @router.post("/launch/{media_id}", response_model=LaunchResponse)
@@ -430,22 +465,9 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
 
     docker_image = _validate_coordinator_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
-    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
-
-    # A retro game with no ROM for the chosen platform can't launch — the ROM
-    # isn't downloaded yet. Kick off the acquisition and tell the player to
-    # retry, instead of booting an empty emulator.
-    if (
-        launcher_profile is None
-        and launch_config.get("profile_name") == "retro"
-        and not (app_env or {}).get("RETRO_ROM")
-    ):
-        await _request_rom(db, media_item, current_user, body.platform)
-    # Per-user controller settings (retro container reads RETRO_* to build a
-    # RetroArch input override). Harmless to non-retro images, which ignore them.
-    controller_env = _controller_env(gaming_prefs)
-    if controller_env:
-        app_env = {**(app_env or {}), **controller_env}
+    app_env = await _launch_environment(
+        db, media_item, launcher_profile, launch_config, current_user, body.platform
+    )
     # Sanctioned host→container bind mounts merged from the container profile +
     # per-game config. Already normalised/validated to {host,container,ro} by
     # resolve_launch_config; Coordinator enforces the host-path allowlist.
@@ -459,7 +481,7 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
         user_guid=str(current_user.guid),
         game_guid=str(
             launchers.BY_KEY[launcher_profile.launcher].guid
-            if launcher_profile else media_item.guid
+            if launcher_profile else launch_config.get("save_game_guid", media_item.guid)
         ),
         state_scope=launch_config.get("state_scope") or "game",
         profile_name=launch_config.get("profile_name"),
@@ -633,35 +655,68 @@ async def admin_game_sessions(
 @router.get("/sessions")
 async def active_sessions(
     session: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: GameViewer,
     response: Response,
     previews: bool = False,
     live_preview: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    if caller.client:
+        owned = await personal_games.owned_games(caller.client)
+        return limited(
+            [
+                {
+                    "session_id": row["session_id"],
+                    "media_id": row["media_guid"],
+                    "title": row["title"],
+                    "devices": row["connected_devices"],
+                    "context": {"resolution": row["resolution"]},
+                    "input_idle_seconds": row["idle_seconds"],
+                }
+                for row in owned.values()
+            ]
+        )
+    current_user = caller.user
+    permissions = await caller.permissions(session)
     owner = str(current_user.guid)
-    cards = await personal_session_cards(current_user, permissions, session, previews)
-    if live_preview and previews:
-        # Active games may have fallen out of the limited continue-watching history.
-        ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]
-        years = {}
-        if ids:
-            dates = await session.execute(
-                select(MediaItem.guid, MediaItem.release_date).where(
-                    MediaItem.guid.in_(ids), MediaItem.media_type == MediaType.GAMES
-                )
-            )
-            years = {str(guid): date.year for guid, date in dates if date}
+    if not (live_preview and previews):
+        return await personal_session_cards(
+            current_user, permissions, session, previews
+        )
+    # Suppress the upstream snapshot request as well as the live preview ticket.
+    fields = (await enabled_badges(session, continue_card=True))[OverlayMediaScope.GAME]
+    snapshots = "live_preview" in fields
+    cards = await personal_session_cards(current_user, permissions, session, snapshots)
+    await _game_card_details(session, cards, fields)
+    if snapshots:
         for card in cards:
-            if year := years.get(card.get("media_id")):
-                card["year"] = year
-            # The preview endpoint uses a separate ticket namespace. Never
-            # issue a playable session ticket to a library card.
+            # Preview tickets cannot start a playable session.
             ticket = await preview_ticket(owner, card["session_id"])
             if ticket:
                 card["preview_ticket"] = ticket
     return cards
+
+
+async def _game_card_details(session, cards, fields):
+    # Active games may have fallen out of the limited continue-watching history.
+    ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]
+    if not ids:
+        return
+    rows = await session.execute(
+        select(
+            MediaItem.guid,
+            MediaItem.release_date,
+            MediaItem.backdrop_path,
+            MediaItem.poster_path,
+        ).where(MediaItem.guid.in_(ids), MediaItem.media_type == MediaType.GAMES)
+    )
+    details = {str(row.guid): row for row in rows}
+    for card in cards:
+        if game := details.get(card.get("media_id")):
+            if "year" in fields and game.release_date:
+                card["year"] = game.release_date.year
+            if cover := game.backdrop_path or game.poster_path:
+                card["artwork"] = cover
 
 
 class CompanionMedia(BaseModel):
@@ -693,6 +748,7 @@ class GameDevice(BaseModel):
 
 
 class SessionContext(SessionRequest):
+    telemetry: PlaybackSample | None = None
     device: GameDevice | None = None
     resolution: str = Field(pattern=r"^([0-9]{1,5}[x×][0-9]{1,5})?$")
     fps: int = Field(ge=0, le=1000)
@@ -703,25 +759,48 @@ class SessionContext(SessionRequest):
     media: CompanionMedia | None = None
 
 
+def _game_sample(body: SessionContext, state: dict | None) -> PlaybackSample | None:
+    # A second device mirroring a game must not count the same seconds twice.
+    owner = (state or {}).get("owner")
+    if body.device and owner and owner != str(body.device.id):
+        return None
+    sample = body.telemetry or PlaybackSample()
+    # Signalling can use Link while the actual WebRTC media flows directly.
+    return PlaybackSample(
+        method="game",
+        client=body.device.kind if body.device else sample.client,
+        display_resolution=sample.display_resolution,
+        stream_resolution=body.resolution,
+        video_codec=body.codec,
+        audio_codec=sample.audio_codec,
+        network=sample.network,
+        connection=sample.connection if sample.connection in {"direct", "turn"} else None,
+    )
+
+
 @router.post("/sessions/context")
 async def report_context(body: SessionContext, current_user: CurrentUser, db: DatabaseSession):
     record = await get_session_record(body.session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Session not found")
-    values = body.model_dump(mode="json", exclude_unset=True, exclude={"session_id", "device"})
+    values = body.model_dump(
+        mode="json", exclude_unset=True, exclude={"session_id", "device", "telemetry"}
+    )
     device = body.device.model_dump(mode="json") if body.device else None
     media = values.get("media") or {}
     if encoder := media.pop("encoder_session", None):
         media["encoder_ref"] = playback_ref(encoder)
     state = await update_session_context(body.session_id, values, device)
     if body.device and body.device.action in {"join", "leave", "disconnect"}:
-        await playback_changed()
+        await session_control.session_changed(current_user.guid)
     started_at = record.get("started_at")
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
     if elapsed and record.get("media_id"):
         await session_control.checkpoint_game(
             db, body.session_id, record, int(elapsed),
             leaving=bool(body.device and body.device.action == "leave"),
+            joining=bool(body.device and body.device.action == "join"),
+            telemetry=_game_sample(body, state),
         )
     return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
 
@@ -754,7 +833,7 @@ async def reconnect(
     if guest and (body.mode == "takeover" or
                   (body.mode == "join" or body.media_id) and str(body.media_id) != record["media_id"]):
         raise HTTPException(404, "Session not found")
-    _stream_limit(permissions)
+    require_game_stream_access(permissions)
     ice = None
     extra: dict[str, Any] = {}
     try:
@@ -798,10 +877,15 @@ async def coordinator_stop(
 
 @router.post("/sessions/stop")
 async def end_own_session(
-    body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
+    body: EndSessionRequest, db: DatabaseSession, caller: GameCloser, request: Request
 ):
     """Notification actions are strictly owner-only, even for administrators."""
-    return await stop_game(body.session_id, db, current_user, end=True)
+    if caller.client:
+        await check_command(request, caller.client, end=True)
+        if not body.confirmed:
+            raise HTTPException(400, "Confirm ending the selected game")
+        return limited(await personal_games.end_game(caller.client, body.session_id))
+    return await stop_game(body.session_id, db, caller.user, end=True)
 
 
 @router.get("/stats/{session_id}")
@@ -830,11 +914,36 @@ async def coordinator_platforms(
     Each entry says whether that platform is already downloaded and whether a
     release is available to acquire, so the UI can offer "Play" vs "Download".
     """
+    return await _platform_options(media_id, db, current_user, permissions)
+
+
+async def _platform_options(media_id: UUID, db, current_user, permissions) -> list[GamePlatform]:
     media_item, profile = await _game_target(db, media_id, current_user, permissions)
     if profile is not None:
         return []
-    plats = await available_platforms(db, media_item)
-    return [GamePlatform(**p) for p in plats]
+    plats = [GamePlatform(**p) for p in await available_platforms(db, media_item)]
+    installed = {p.platform: p for p in plats if p.downloaded and p.platform != "pc"}
+    if installed:
+        preferred = roms.preferred_id(current_user, media_id)
+        for option in await roms.choices(db, current_user, permissions, media_id):
+            if platform := installed.get(option.platform):
+                platform.roms.append(RomOption(
+                    file_guid=option.guid, name=option.name, selected=str(option.guid) == preferred
+                ))
+    return plats
+
+
+@router.put("/platforms/{media_id}/rom", status_code=204)
+async def set_game_rom(
+    media_id: UUID, body: RomSelection, db: DatabaseSession, current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Select a file for future launches, never alter a running session."""
+    platforms = await _platform_options(media_id, db, current_user, permissions)
+    if not any(r.file_guid == body.file_guid for p in platforms for r in p.roms):
+        raise HTTPException(404, "ROM not found for this game")
+    await roms.save(db, current_user, media_id, body.file_guid)
+
 
 
 # ── Steam library link / import ──────────────────────────────────────────────
@@ -855,6 +964,13 @@ async def coordinator_steam_import(
         )
 
     result = await import_steam_games(db, games)
+    if imported := result.get("items"):
+        from streamarr.modules.metadata.tasks import identify_scanned_media
+
+        try:
+            await identify_scanned_media.kiq(game_ids=imported)
+        except Exception:
+            logger.warning("IGDB lookup could not be queued after Steam import")
     return SteamImportResponse(
         created=int(result.get("created", 0)),
         updated=int(result.get("updated", 0)),

@@ -167,6 +167,10 @@ def ensure_playlist_access(playlist: List, current_user) -> None:
 
 
 def ensure_playlist_owner(playlist: List, current_user) -> None:
+    if playlist.is_release_radar:
+        raise HTTPException(
+            status_code=403, detail="The release radar is managed by Streamarr"
+        )
     if current_user.is_superuser:
         return
     if str(playlist.owner_guid) != str(current_user.guid):

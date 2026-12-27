@@ -42,14 +42,17 @@
                 </q-input>
 
                 <q-input
-                  v-model="email"
-                  type="email"
-                  :label="$t('auth.emailLabel')"
+                  v-model.trim="email"
+                  type="text"
+                  autocomplete="username"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  :label="$t('auth.loginName')"
                   outlined
                   dark
                   dense
                   :disable="loading"
-                  :rules="[(val) => !!val || $t('auth.emailRequired')]"
+                  :rules="[(val) => !!val || $t('auth.loginNameRequired')]"
                 >
                   <template v-slot:prepend>
                     <q-icon name="mdi-at" />

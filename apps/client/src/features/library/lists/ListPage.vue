@@ -61,43 +61,32 @@
             :title="getListName(list)"
             :prepare="offlinePlaylist"
           />
-          <template v-if="canEditList">
-            <q-btn
-              unelevated
-              no-caps
-              rounded
-              icon="mdi-plus"
-              class="add-items"
-              :label="t('common.add')"
-              :aria-label="t('listPage.addItems')"
-              @click="showAddItemDialog = true"
-            />
-            <q-btn
-              flat
-              round
-              icon="mdi-dots-horizontal"
-              :aria-label="t('common.actions')"
-              aria-haspopup="menu"
-            >
-              <q-menu auto-close anchor="bottom right" self="top right" :offset="[0, 6]">
-                <q-list dark>
-                  <q-item clickable @click="editList">
-                    <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
-                    <q-item-section>{{ t('listPage.editList') }}</q-item-section>
-                  </q-item>
-                  <q-item
-                    v-if="list.list_type !== 'FAVORITES'"
-                    clickable
-                    class="text-red-4"
-                    @click="confirmDeleteList"
-                  >
-                    <q-item-section avatar><q-icon name="mdi-delete-outline" /></q-item-section>
-                    <q-item-section>{{ t('listPage.deleteList') }}</q-item-section>
-                  </q-item>
-                </q-list>
-              </q-menu>
-            </q-btn>
-          </template>
+          <q-btn
+            v-if="canEditList"
+            flat
+            round
+            icon="mdi-dots-horizontal"
+            :aria-label="t('common.actions')"
+            aria-haspopup="menu"
+          >
+            <q-menu auto-close anchor="bottom right" self="top right" :offset="[0, 6]">
+              <q-list dark>
+                <q-item clickable @click="editList">
+                  <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
+                  <q-item-section>{{ t('listPage.editList') }}</q-item-section>
+                </q-item>
+                <q-item
+                  v-if="list.list_type !== 'FAVORITES'"
+                  clickable
+                  class="text-red-4"
+                  @click="confirmDeleteList"
+                >
+                  <q-item-section avatar><q-icon name="mdi-delete-outline" /></q-item-section>
+                  <q-item-section>{{ t('listPage.deleteList') }}</q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </q-btn>
           <q-btn
             v-else-if="authStore.isAuthenticated"
             flat
@@ -143,10 +132,8 @@
               :title="getItemTitle(item)"
               :image-url="getItemPoster(item)"
               :type="cardType(item)"
-              :subtitle="getItemYear(item)"
-              :platforms="item.platforms"
               :couch-id="couchIdFor(item)"
-              :couch-focused="couch.active.value && couch.focusId.value === couchIdFor(item)"
+              :couch-focused="couch.focusId.value === couchIdFor(item)"
               @click="navigateToItem(item)"
             >
               <template v-if="canEditList" #actions>
@@ -160,10 +147,7 @@
                 />
               </template>
             </PosterCard>
-            <PosterCaption
-              :item="{ ...item, title: getItemTitle(item) }"
-              :subtitle="getItemYear(item)"
-            />
+            <PosterCaption :item="{ ...item.item_data, title: getItemTitle(item) }" />
             <q-btn
               v-if="canEditList && !item.item_data?.guid"
               class="absolute-top-right"
@@ -180,7 +164,7 @@
           v-else
           type="list"
           class="list-rows"
-          scroll-target="body"
+          :scroll-target="MOBILE_SCROLL_TARGET"
           :items="listItems"
           :virtual-scroll-item-size="72"
           v-slot="{ item }"
@@ -238,19 +222,11 @@
       </div>
       <div v-else-if="!listItems.length" class="list-notice">
         <q-icon :name="listIcon" size="42px" />
-        <h3>{{ t('listPage.noItems') }}</h3>
-        <p v-if="canEditList">{{ t('listPage.noItemsDesc') }}</p>
+        <h3>{{ t(isReleaseRadar ? 'audioPlayer.mix.radarEmpty' : 'listPage.noItems') }}</h3>
+        <p v-if="canEditList">{{ t('listPage.noItemsDesc', { action: t('common.addToList') }) }}</p>
       </div>
       <PageEndTrigger v-else-if="nextPage" @load="loadMoreItems" />
     </template>
-
-    <ListItemPicker
-      v-if="showAddItemDialog && list && canEditList"
-      :key="list.guid"
-      :list-guid="list.guid"
-      @added="loadListItems"
-      @close="showAddItemDialog = false"
-    />
   </div>
 </template>
 
@@ -263,7 +239,6 @@ import { useI18n } from 'vue-i18n'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useListsStore } from 'src/features/library/lists/lists'
-import ListItemPicker from 'src/features/library/lists/ListItemPicker.vue'
 import { playTracks } from 'src/features/music/musicPlayback'
 import MusicDownloadButton from 'src/features/music/MusicDownloadButton.vue'
 import { playerTrack, localSong } from 'src/features/music/musicTracks'
@@ -275,10 +250,13 @@ import SearchGrid from 'src/features/search/SearchGrid.vue'
 import {
   getArtworkImageUrl,
   getItemType,
+  mediaReleaseYear,
   playbackTypeFor,
 } from 'src/shared/composables/useMediaFormatters'
 import { posterUrl } from 'src/shared/utils/posterUrls'
 import { usePageTitle } from 'src/shared/navigation/usePageTitle'
+import { MOBILE_SCROLL_TARGET } from 'src/shared/navigation/mobileNav'
+import { RELEASE_RADAR } from 'src/features/library/lists/listApi'
 import { useListTranslation } from 'src/features/library/lists/useListTranslation'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
@@ -298,7 +276,6 @@ const { getListName, getListDescription, typeLabel } = useListTranslation()
 const error = ref(null)
 const viewMode = ref('grid')
 const playingPlaylist = ref(false)
-const showAddItemDialog = ref(false)
 const pageSize = 50
 const nextPage = ref(null)
 const itemsError = ref(false)
@@ -349,7 +326,9 @@ const liked = computed(
     ) || false,
 )
 
+const isReleaseRadar = computed(() => list.value?.update_source === RELEASE_RADAR)
 const canEditList = computed(() => {
+  if (isReleaseRadar.value) return false
   if (!list.value || !authStore.user || !authStore.isAuthenticated) return false
   return list.value.owner_guid === authStore.user.guid || authStore.isSuperuser
 })
@@ -366,7 +345,7 @@ function cardType(item) {
 }
 
 function itemDetails(item) {
-  return [typeLabel(item.item_type), getItemYear(item)].filter(Boolean).join(' · ')
+  return [typeLabel(item.item_type), mediaReleaseYear(item.item_data)].filter(Boolean).join(' · ')
 }
 
 function getItemPoster(item) {
@@ -378,10 +357,6 @@ function getItemPoster(item) {
 
 function getItemTitle(item) {
   return item.item_data?.title || item.item_data?.name || t('listPage.unknownItem')
-}
-
-function getItemYear(item) {
-  return String(item.item_data?.release_date || item.item_data?.first_air_date || '').slice(0, 4)
 }
 
 // Format visibility
@@ -468,7 +443,6 @@ async function loadList() {
   }
 
   error.value = null
-  showAddItemDialog.value = false
   listsStore.clearCurrentList()
   try {
     if (isPlaylistRoute.value) {
@@ -716,9 +690,6 @@ h1 {
     background: #f5f7fb;
     color: #0c0d0f;
   }
-  .add-items {
-    background: #ffffff16;
-  }
 }
 .list-tools {
   margin-top: 20px;
@@ -853,9 +824,6 @@ h1 {
   }
 }
 @media (max-width: 359px) {
-  .list-actions .add-items :deep(.q-icon) {
-    display: none;
-  }
   .list-actions .q-btn--rounded {
     padding: 5px 7px;
   }

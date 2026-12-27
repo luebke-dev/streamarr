@@ -64,15 +64,26 @@ def category(item):
     return plugin_key_for(item.media_type)
 
 
+def _instant_key(category: str) -> str:
+    return f"plugin.{category.lower()}.enable_on_demand_downloads"
+
+
 async def instant(db, item):
     key = category(item)
-    if not key:
-        return True
     return (
-        await SettingsService(db).get(
-            f"plugin.{key.lower()}.enable_on_demand_downloads", True
-        )
-    ) is not False
+        not key or await SettingsService(db).get(_instant_key(key), True) is not False
+    )
+
+
+async def instant_categories(db):
+    """The same on-demand policy as playback, read in one batch for mixed rows."""
+    from streamarr.modules.libraries.types.categories import DOWNLOADABLE_CATEGORIES
+
+    keys = {_instant_key(category): category for category in DOWNLOADABLE_CATEGORIES}
+    settings = await SettingsService(db).get_many(list(keys), default=True)
+    return {
+        category for key, category in keys.items() if settings.get(key) is not False
+    }
 
 
 def assignment(item, rules):

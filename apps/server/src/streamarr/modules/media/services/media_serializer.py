@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import quote
 
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -34,7 +35,7 @@ def _provider_key(provider: str) -> str:
     return provider.strip().lower().replace("-", "_")
 
 
-def _external_link(provider: str, provider_id: str, media_type: MediaType) -> MediaExternalLinkRead | None:
+def _external_link(provider: str, provider_id: str, media_type: MediaType, *, slug: str | None = None) -> MediaExternalLinkRead | None:
     key = _ALIASES.get(provider, provider)
     if key == "tmdb":
         key = "tmdb_tv" if media_type == MediaType.SHOWS else "tmdb_movie"
@@ -43,6 +44,8 @@ def _external_link(provider: str, provider_id: str, media_type: MediaType) -> Me
     display_name, template = _PROVIDERS[key]
     if key == "openlibrary" and provider_id.startswith("/"):
         url = f"https://openlibrary.org{provider_id}"
+    elif key == "igdb" and slug and re.fullmatch(r"[a-z0-9-]+", slug):
+        url = template.format(id=slug)
     else:
         url = template.format(id=quote(provider_id, safe=""))
     return MediaExternalLinkRead(
@@ -75,8 +78,10 @@ def _external_id_entries(media_item: MediaItem) -> list[tuple[str, str]]:
 
 def external_links_for_media(media_item: MediaItem) -> list[MediaExternalLinkRead]:
     links = []
+    data = load_extra_data(media_item)
+    slug = data.get("igdb_slug") or data.get("slug")
     for provider, provider_id in _external_id_entries(media_item):
-        link = _external_link(provider, provider_id, media_item.media_type)
+        link = _external_link(provider, provider_id, media_item.media_type, slug=slug if isinstance(slug, str) else None)
         if link:
             links.append(link)
     return links

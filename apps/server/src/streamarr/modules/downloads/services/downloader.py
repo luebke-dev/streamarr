@@ -98,6 +98,14 @@ class DownloaderService:
             return UsenetDownloader(downloader.host, verify_ssl=downloader.verify_ssl)
         raise ValueError(f"Unknown downloader type: {downloader.type}")
 
+    @classmethod
+    def supported_link_types(cls, downloaders) -> frozenset[str]:
+        from streamarr.modules.media.models.media import DOWNLOAD_LINK_TYPES
+
+        return frozenset(
+            kind for kind in DOWNLOAD_LINK_TYPES if cls.compatible_clients(downloaders, kind)
+        )
+
     @staticmethod
     def compatible_clients(downloaders, link_type):
         """Use the same protocol and VPN policy for initial dispatch and retries."""

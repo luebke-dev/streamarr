@@ -2,11 +2,17 @@
 export function gameTransport(report, rtcpRtt = 0) {
   let selected,
     pair,
+    audioCodec,
     payload = 0
   report.forEach((row) => {
     if (row.type === 'transport' && row.selectedCandidatePairId)
       selected = row.selectedCandidatePairId
-    if (row.type === 'inbound-rtp') payload += Number(row.bytesReceived) || 0
+    if (row.type === 'inbound-rtp') {
+      payload += Number(row.bytesReceived) || 0
+      if ((row.kind ?? row.mediaType) === 'audio') {
+        audioCodec = report.get(row.codecId)?.mimeType?.replace('audio/', '')
+      }
+    }
     if (row.type === 'candidate-pair' && row.state === 'succeeded' && (!pair || row.nominated))
       pair = row
   })
@@ -15,6 +21,7 @@ export function gameTransport(report, rtcpRtt = 0) {
   const remote = report.get(pair?.remoteCandidateId)?.candidateType
   const iceRtt = pair?.currentRoundTripTime * 1000
   return {
+    audioCodec,
     route: local === 'relay' || remote === 'relay' ? 'turn' : local && remote ? 'direct' : null,
     rtt: Number.isFinite(iceRtt) && iceRtt > 0 ? iceRtt : rtcpRtt,
     availableMbps:

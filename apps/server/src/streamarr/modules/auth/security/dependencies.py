@@ -28,6 +28,7 @@ from streamarr.modules.auth.security.oidc_client import oidc_client
 from streamarr.modules.auth.security.token_revocation import consume_refresh
 from streamarr.modules.link.services import link_remote
 from streamarr.modules.users.models.user import User
+from streamarr.modules.users.schemas.group import EffectivePermissions
 from streamarr.modules.users.services.permission import PermissionService
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,13 @@ async def device_session_valid(
     return result is not None
 
 
+async def require_mcp_access(session: AsyncSession, user: User) -> EffectivePermissions:
+    permissions = await PermissionService(session).resolve_user_permissions(user.guid)
+    if not permissions.mcp_enabled:
+        raise HTTPException(403, "MCP is disabled for this account")
+    return permissions
+
+
 async def _resolve_user_from_api_key(
     raw_key: str,
     session: AsyncSession,
@@ -139,6 +147,7 @@ async def _resolve_user_from_api_key(
         return None
 
     if mcp_request is not None:
+        mcp_request.state.mcp_policy = await require_mcp_access(session, user)
         mcp_request.state.mcp_permissions = frozenset(api_key.mcp_permissions)
     api_key.last_used_at = datetime.now(UTC)
     await session.commit()
@@ -190,12 +199,17 @@ async def enforce_user_policy(
     user: User,
     session: AsyncSession,
     request: HTTPConnection | None,
+    *,
+    permissions: EffectivePermissions | None = None,
 ) -> None:
     """Enforce schedule and remote-access policy for authenticated users."""
     if user.is_superuser:
         return
 
-    permissions = await PermissionService(session).resolve_user_permissions(user.guid)
+    if permissions is None:
+        permissions = await PermissionService(session).resolve_user_permissions(
+            user.guid
+        )
     if not permissions.access_schedule_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -274,12 +288,12 @@ async def get_current_user(
     return user
 
 
-async def get_pairing_session(
+async def get_interactive_session(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session: AsyncSession = Depends(get_db_session),
 ) -> tuple[User, int, dict]:
-    """Only interactive access tokens may approve new sessions, never API keys."""
+    """Require a signed-in client when delegating access to a device or an assistant."""
     if not credentials:
         raise HTTPException(401, "Sign in required")
     user, claims = await _resolve_user_from_token(
@@ -300,18 +314,35 @@ async def get_mcp_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session: AsyncSession = Depends(get_db_session),
 ) -> User:
-    """MCP credentials and general API credentials are mutually exclusive."""
-    user = None
-    if credentials:
-        user = await _resolve_user_from_api_key(
-            credentials.credentials, session, mcp_request=request
-        )
-    if not user:
-        raise HTTPException(
-            401, "MCP key required", headers={"WWW-Authenticate": "Bearer"}
-        )
-    await enforce_user_policy(user, session, request)
-    return user
+    """Accept an MCP key or an OAuth access token bound to this MCP resource."""
+    from streamarr.core.config import get_app_url
+    from streamarr.modules.integrations.services.scopes import MCP
+    from streamarr.modules.integrations.services.tokens import (
+        ACCESS_PREFIX,
+        authenticate,
+    )
+
+    raw = credentials.credentials if credentials else ""
+    if raw.startswith(ACCESS_PREFIX):
+        access = await authenticate(session, request, raw, MCP)
+        if access:
+            request.state.mcp_policy = access.permissions
+            request.state.mcp_permissions = frozenset(access.grant.scopes)
+            return access.user
+    elif raw.startswith(MCP_KEY_PREFIX):
+        user = await _resolve_user_from_api_key(raw, session, mcp_request=request)
+        if user:
+            await enforce_user_policy(
+                user, session, request, permissions=request.state.mcp_policy
+            )
+            return user
+
+    meta = get_app_url() + "/.well-known/oauth-protected-resource" + MCP
+    raise HTTPException(
+        401,
+        "MCP key or access token required",
+        headers={"WWW-Authenticate": f'Bearer resource_metadata="{meta}"'},
+    )
 
 
 async def get_current_superuser(

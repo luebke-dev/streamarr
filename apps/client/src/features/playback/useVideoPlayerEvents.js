@@ -128,6 +128,7 @@ export function useVideoPlayerEvents({
     // A ready player can sit at frame zero indefinitely when the browser
     // blocks autoplay. Only announce the session once playback actually starts.
     let started = false
+    let paused = false
     vjsPlayer.on('playing', () => {
       if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
       const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
@@ -139,7 +140,9 @@ export function useVideoPlayerEvents({
         volume: state.muted ? 0 : state.volume,
       })
       if (!started) reportPlaybackStarted?.(position, mediaDuration)
+      else if (paused) updateProgress(position, mediaDuration, { eventName: 'resume' })
       started = true
+      paused = false
     })
 
     vjsPlayer.on('play', () => {
@@ -150,9 +153,11 @@ export function useVideoPlayerEvents({
     vjsPlayer.on('pause', () => {
       if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
       isPlaying.value = false
+      if (vjsPlayer.ended?.()) return
       const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
       const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
       if (!started && !position) return
+      paused = true
       updateProgress(position, mediaDuration, { isPaused: true })
       playbackStatus.publish({
         isPlaying: false,
@@ -164,6 +169,13 @@ export function useVideoPlayerEvents({
     })
 
     vjsPlayer.on('seeked', () => {
+      if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
+      if (started) {
+        const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
+        const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
+        updateProgress(position, mediaDuration, { eventName: 'seek', isPaused: vjsPlayer.paused() })
+        lastPosition.value = position
+      }
       partySync.pushPlayerState(vjsPlayer, !vjsPlayer.paused())
     })
 
@@ -213,7 +225,7 @@ export function useVideoPlayerEvents({
 
   function onTimeUpdate() {
     // Use playerState from mounted event
-    if (!playerState.value) return
+    if (!playerState.value || videoJsPlayer.value?.ended?.()) return
 
     try {
       const currentTime = playerState.value.currentTime || 0
@@ -253,7 +265,7 @@ export function useVideoPlayerEvents({
         const currentInterval = Math.floor(realPosition / 10)
         const lastInterval = Math.floor(lastPosition.value / 10)
         if (currentInterval > lastInterval || (realPosition > 5 && lastPosition.value === 0)) {
-          updateProgress(realPosition, videoDuration.value)
+          updateProgress(realPosition, videoDuration.value, { isPaused: !playerState.value.playing })
           lastPosition.value = realPosition
         }
       }

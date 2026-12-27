@@ -3,7 +3,6 @@ import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 
 export function useMediaProviderRepair({ mediaItem, t, onMediaUpdated }) {
-  const providerRepairTab = ref('subtitles')
   const subtitleSearch = ref({ language: 'en', provider: '', query: '' })
   const subtitleResults = ref([])
   const subtitleLoading = ref(false)
@@ -165,7 +164,6 @@ export function useMediaProviderRepair({ mediaItem, t, onMediaUpdated }) {
   }
 
   return {
-    providerRepairTab,
     subtitleSearch,
     subtitleResults,
     subtitleLoading,

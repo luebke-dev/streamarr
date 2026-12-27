@@ -1,9 +1,16 @@
 export default {
   // Search Results Page
   searchResultsPage: {
-    loadingMusic: 'Weitere Musiktitel werden geladen …',
-    incompleteMusic: 'MusicBrainz hat nur einen Teil der Ergebnisse geliefert.',
-    retryMusic: 'Erneut suchen',
+    loadingCatalog: 'Weitere Treffer werden gesucht …',
+    unavailable: {
+      books: 'Open Library ist nicht erreichbar. Es können Bücher fehlen.',
+      games: 'IGDB ist nicht erreichbar. Es können Spiele fehlen.',
+      movies: 'TMDB konnte nicht alle Filme liefern.',
+      shows: 'TMDB konnte nicht alle Serien liefern.',
+      music: 'MusicBrainz konnte nicht alle Musiktreffer liefern.',
+      unknown: 'Die Suche wurde unterbrochen. Es können Ergebnisse fehlen.',
+    },
+    retrySearch: 'Erneut suchen',
     people: 'Personen',
     // Header
     searchResults: 'Suchergebnisse',
@@ -74,6 +81,7 @@ export default {
     filterFavorite: 'Favorit',
     filterPlayed: 'Gesehen',
     sortBy: 'Sortieren',
+    availReady: 'Lokal oder herunterladbar',
     availLocal: 'Lokal vorhanden',
     availReleases: 'Releases gefunden',
     availNone: 'Nichts gefunden',

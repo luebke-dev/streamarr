@@ -2,7 +2,9 @@ import { expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/features/playback/usePlaybackBootstrap'
 import { useMediaCastPlayback } from 'src/features/remote-control/useMediaCastPlayback'
+import { getMediaAvailability } from 'src/features/library/mediaService'
 import { getMediaItem } from 'src/features/library/mediaApi'
+vi.mock('src/features/library/mediaService', () => ({ getMediaAvailability: vi.fn() }))
 vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: vi.fn() }))
 
 it('opens an EPUB from its detail page with the same book route as a reading list', () => {
@@ -186,3 +188,27 @@ it('initiates acquisition once for a downloadable episode without files', async 
   expect(startPlayback).toHaveBeenCalledOnce()
   expect(startDownloadPolling).not.toHaveBeenCalled()
 })
+
+it.each(['searching', 'request', 'unavailable', 'setup_required'])(
+  'checks a bare game shortcut and goes back to details for %s instead of starting Steam',
+  async (availability) => {
+    getMediaItem.mockResolvedValueOnce({ title: 'Catalog game', media_type: 'GAMES' })
+    getMediaAvailability.mockResolvedValueOnce({ status: availability })
+    const replace = vi.fn()
+    const launchGameStream = vi.fn()
+    const { checkContent } = usePlaybackBootstrap({
+      uuid: ref('id'),
+      contentType: ref('game'),
+      contentInfo: ref(),
+      status: ref('idle'),
+      loading: ref(false),
+      errorMessage: ref(),
+      router: { replace },
+      fetchGamePlatforms: async () => [],
+      launchGameStream,
+    })
+    await checkContent()
+    expect(replace).toHaveBeenCalledWith('/media/id')
+    expect(launchGameStream).not.toHaveBeenCalled()
+  },
+)

@@ -37,6 +37,8 @@ afterEach(() => {
   disposePinia(pinia)
   vi.restoreAllMocks()
   document.body.removeAttribute('style')
+  document.body.classList.remove('streamarr-theme-test')
+  document.getElementById('streamarr-branding-css')?.remove()
   document.documentElement.removeAttribute('style')
 })
 
@@ -48,10 +50,85 @@ async function show() {
   return wrapper
 }
 
+it('changes the size immediately on this device without editing the account palette', async () => {
+  const page = await show()
+  const toggle = page.get('.device-scale [role="switch"]')
+  expect(toggle.text()).toContain('Couchmodus')
+  expect(toggle.attributes('aria-checked')).toBe('false')
+  await toggle.trigger('click')
+  expect(document.body.classList.contains('tv-mode')).toBe(true)
+  expect(toggle.attributes('aria-checked')).toBe('true')
+  expect(store.dirty).toBe(false)
+  expect(api.put).not.toHaveBeenCalled()
+  await toggle.trigger('click')
+  expect(document.body.classList.contains('tv-mode')).toBe(false)
+})
+
+it('keeps the six library colors independent of presets and resets them without erasing the theme', async () => {
+  api.get.mockResolvedValueOnce(response({ movies: '#113355', games: 'red' }))
+  const page = await show()
+  const fields = page.findAll('.libraries .custom-colors input')
+  const reset = page.get('.libraries button')
+  const variable = (key) => document.body.style.getPropertyValue('--streamarr-' + key)
+  expect(fields).toHaveLength(6)
+  expect(variable('library-movies')).toBe('#113355')
+  expect(variable('on-library-movies')).toBe('#fff')
+  expect(variable('library-games')).toBe('')
+  expect(color('movies')).toBe('')
+  await fields[5].setValue('#ddeeff')
+  await page.findAll('.scheme')[1].trigger('click')
+  expect(variable('library-audiobooks')).toBe('#DDEEFF')
+  expect(variable('on-library-audiobooks')).toBe('#000')
+  expect(variable('library-movies')).toBe('#113355')
+  await page.findAll('.q-card__actions button')[1].trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledWith(path, {
+    preference_id: 'appearance',
+    custom: {
+      colors: {
+        primary: '#29D3BB',
+        secondary: '#49ACFF',
+        accent: '#CFEC73',
+        movies: '#113355',
+        audiobooks: '#DDEEFF',
+      },
+    },
+  })
+  await reset.trigger('click')
+  expect(variable('library-movies')).toBe('')
+  expect(color()).toBe('#29D3BB')
+  await page.findAll('.q-card__actions button')[0].trigger('click')
+  expect(variable('library-movies')).toBe('#113355')
+  disconnect()
+  disconnect = null
+  expect(variable('library-movies')).toBe('')
+  expect(variable('on-library-audiobooks')).toBe('')
+})
+
+it('keeps the active palette over a late server theme and restores the new defaults on logout', async () => {
+  api.get.mockResolvedValueOnce(response({ primary: '#AADDEE' }))
+  disconnect = store.connect()
+  await flushPromises()
+  store.edit({ primary: '#223344' })
+  store.setServerTheme({}, { id: 'test', colors: { primary: '#CC5522', accent: '#2211CC' } })
+  expect(store.defaults.primary).toBe('#CC5522')
+  expect(store.values.accent).toBe('#2211CC')
+  expect(color()).toBe('#223344')
+  store.discard()
+  expect(color()).toBe('#AADDEE')
+  disconnect()
+  disconnect = null
+  expect(color()).toBe('#CC5522')
+})
+
 it('previews the preset, cancels and saves only the individually edited colors', async () => {
   const page = await show()
   expect(api.get).toHaveBeenCalledExactlyOnceWith(path)
-  expect(store.values).toEqual({ primary: '#123456', secondary: '#568ABC', accent: '#ABABAB' })
+  expect(store.values).toMatchObject({
+    primary: '#123456',
+    secondary: '#568ABC',
+    accent: '#ABABAB',
+  })
   const [reset, lagoon] = page.findAll('.scheme')
   const [cancel, save] = page.findAll('.q-card__actions button')
   expect(reset.attributes('aria-pressed')).toBe('true')

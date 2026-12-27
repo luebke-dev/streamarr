@@ -1364,7 +1364,10 @@ export function useCoordinatorStreaming({
       const s = await current.getStats()
       if (pc !== current) return
       const recentTiming = performance.now() - timingAt < 3000 ? timing : undefined
-      const { rtt, route, availableMbps, payload } = gameTransport(s, recentTiming?.rtcpRtt ?? 0)
+      const { rtt, route, audioCodec, availableMbps, payload } = gameTransport(
+        s,
+        recentTiming?.rtcpRtt ?? 0,
+      )
       receivedBytes += payload >= lastPayload ? payload - lastPayload : payload
       lastPayload = payload
       let jitter = 0
@@ -1478,6 +1481,7 @@ export function useCoordinatorStreaming({
             videoBytes,
             receivedBytes,
             route,
+            audioCodec,
             powerSave: s.powerSave,
             warm: s.warm,
             hot: s.hot,

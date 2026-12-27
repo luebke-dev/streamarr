@@ -175,6 +175,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "permissions.allowed_libraries": ["movies", "series", "games", "books", "music"],
     "permissions.max_concurrent_streams": 3,
     "permissions.max_game_streams": 1,
+    "permissions.mcp_enabled": False,
     "permissions.max_video_quality": "uhd",
     "permissions.max_audio_quality": "lossless",
     "permissions.max_concurrent_transcodings": 2,

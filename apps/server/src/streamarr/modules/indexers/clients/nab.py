@@ -64,14 +64,18 @@ class NabIndexer(IndexerBase):
     link_type = "nzb"
 
     @staticmethod
-    def _extract_size(item: dict[str, Any]) -> int | None:
-        sizes = [_attributes(item.get("enclosure")).get("length"), item.get("size")]
+    def _values(item: dict[str, Any], name: str):
         for key in ("attr", "newznab:attr", "torznab:attr"):
             attrs = item.get(key)
             for attr in attrs if isinstance(attrs, list) else [attrs]:
                 values = _attributes(attr)
-                if values.get("name") == "size":
-                    sizes.append(values.get("value"))
+                if values.get("name") == name:
+                    yield values.get("value")
+
+    @classmethod
+    def _extract_size(cls, item: dict[str, Any]) -> int | None:
+        sizes = [_attributes(item.get("enclosure")).get("length"), item.get("size")]
+        sizes.extend(cls._values(item, "size"))
         for raw in sizes:
             try:
                 size = int(raw)
@@ -81,14 +85,32 @@ class NabIndexer(IndexerBase):
                 return size
         return None
 
+    @classmethod
+    def _seeders(cls, item: dict[str, Any]) -> int | None:
+        raw = next(cls._values(item, "seeders"), item.get("seeders"))
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            return max(0, int(raw))
+        except (ValueError, TypeError, OverflowError):
+            return None
+
     def _result(self, item: dict[str, Any]) -> dict[str, Any]:
         link = _attributes(item.get("enclosure")).get("url") or item.get("link")
         if not isinstance(link, str):
             link = None
+        # XML feeds put movie identifiers in attributes, JSON feeds can
+        # supply them directly. A search by ID alone is not proof of a hit.
+        ids = {}
+        for key in ("imdbid", "tmdbid"):
+            if value := next(self._values(item, key), None):
+                ids[key] = value
         return {
+            **ids,
             **item,
             "indexer_id": self.id,
             "size": self._extract_size(item),
+            **({"seeders": self._seeders(item)} if self.link_type == "torrent" else {}),
             "publish_date": item.get("pubDate"),
             "link": link,
             "link_type": "magnet"
@@ -151,6 +173,24 @@ class NabIndexer(IndexerBase):
 
     async def get_feed(self):
         return await self.fetch_recent()
+
+    async def search_game(
+        self,
+        q: str | None = None,
+        categories: str | None = None,
+        **kwargs,
+    ) -> list[dict[str, Any]]:
+        """Search console and PC games together, honoring custom indexer mappings."""
+        rows = await self._search("search", {"q": q, "cat": categories or "1000,4050"})
+        for row in rows:
+            # Standard PC/Games category. A generic Console category says
+            # nothing about the particular console, so don't invent one.
+            codes = {str(value) for value in self._values(row, "category")}
+            if "4050" in codes and not any(
+                code.startswith("1") and len(code) == 4 for code in codes
+            ):
+                row["_game_platform_hint"] = "pc"
+        return rows
 
     async def search_music(
         self,

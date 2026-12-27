@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
@@ -24,12 +24,15 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import visible_items
 from streamarr.modules.media.services.media_hierarchy import (
     SHOW,
+    episode_clause,
     hierarchy_labels,
     is_show_tree,
     season_number,
     show_level,
 )
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.schemas.activity import PlaybackSample
+from streamarr.modules.playback.services.activity import record_activity
 from streamarr.modules.playback.services.playthroughs import (
     COMPLETION_THRESHOLD,
     UNCOMPLETE_THRESHOLD,
@@ -43,6 +46,13 @@ from streamarr.modules.users.models.friendship import Friendship, FriendshipStat
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
 from streamarr.shared.extra_data import load_extra_data
+
+
+class ContinueTarget(NamedTuple):
+    guid: uuid.UUID
+    last_watched_at: datetime
+    history: ViewingHistory | None
+    context_guid: uuid.UUID | None
 
 
 @dataclass(slots=True)
@@ -78,22 +88,11 @@ class _EpisodeChoice(NamedTuple):
     seconds: int
 
 
-def _episode_filter():
-    """Match explicit episodes and legacy SHOWS rows below a season."""
-    return or_(
-        MediaItem.media_type == MediaType.EPISODES,
-        and_(
-            MediaItem.media_type == MediaType.SHOWS,
-            MediaItem.parent.has(MediaItem.parent_guid.isnot(None)),
-        ),
-    )
-
-
 def _history_filter(content_type: str | None):
     """Resolve the same aliases and filters for full history and the continue row."""
     kind = (content_type or "").lower().removesuffix("s")
     if kind == "episode":
-        return kind, _episode_filter()
+        return kind, episode_clause()
     groups = {
         "movie": (MediaType.MOVIES,),
         "game": (MediaType.GAMES,),
@@ -354,6 +353,7 @@ class ViewingHistoryService:
         progress_percentage: float | None = None,
         extra_data: str | None | Callable[[ViewingHistory | None], str] = None,
         event: PlaybackEvent = PlaybackEvent(),
+        telemetry: PlaybackSample | None = None,
     ) -> ViewingHistory:
         """Create or update viewing history for a media item.
 
@@ -406,6 +406,16 @@ class ViewingHistoryService:
         _apply_progress(history, progress_percentage, is_new=history.guid is None)
         if history.guid is None:
             self.db.add(history)
+        if telemetry is not None:
+            await self.db.flush()
+            await record_activity(
+                self.db,
+                history,
+                telemetry,
+                now=history.last_watched_at,
+                position=int(history.progress_seconds),
+                event=event.kind,
+            )
         await self.db.commit()
         await self.db.refresh(history)
         if history.is_completed and not was_completed:
@@ -433,11 +443,23 @@ class ViewingHistoryService:
         media_item_guid: uuid.UUID,
         reference: str,
         elapsed: int,
+        *,
+        telemetry: PlaybackSample | None = None,
+        event: str = "progress",
     ) -> None:
         """A delayed heartbeat must not overwrite a newer launch or undo deletion."""
         row = await self.get_history_entry(user_guid, media_item_guid, lock=True)
         if row and load_extra_data(row).get("game_session", reference) == reference:
             row.progress_seconds = max(row.progress_seconds, elapsed)
+            if telemetry is not None:
+                await record_activity(
+                    self.db,
+                    row,
+                    telemetry,
+                    now=datetime.now(UTC),
+                    position=elapsed,
+                    event=event,
+                )
         await self.db.commit()
 
     async def update_playback_preferences(
@@ -591,43 +613,18 @@ class ViewingHistoryService:
         permissions: EffectivePermissions,
         content_type: str | None = None,
         limit: int = 10,
+        *,
+        available_only: bool = False,
     ) -> list[Continuation]:
-        """Resolve finished episodes in batches before loading artwork and files."""
-        query = self._continue_candidates(user, permissions, content_type)
-        selected = []
-        offset = 0
-        batch_size = max(20, limit)
-        while len(selected) < limit:
-            rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
-            finished = [show_id for entry, show_id in rows if entry.is_completed]
-            choices = await self._episode_choices(user, permissions, finished)
-            for entry, context_guid in rows:
-                if entry.is_completed:
-                    choice = choices.get(context_guid)
-                    if choice is None or choice.action != "next":
-                        continue  # Do not replay a finale or start an unrelated show.
-                    selected.append(
-                        (choice.guid, entry.last_watched_at, None, context_guid)
-                    )
-                else:
-                    selected.append(
-                        (
-                            entry.media_item_guid,
-                            entry.last_watched_at,
-                            entry,
-                            context_guid,
-                        )
-                    )
-                if len(selected) == limit:
-                    break
-            if len(rows) < batch_size:
-                break
-            offset += len(rows)
+        """Load artwork and file details only for the selected playback targets."""
+        selected = await self.continue_targets(
+            user, permissions, content_type, limit, available_only=available_only
+        )
         if not selected:
             return []
         media = await self.db.scalars(
             select(MediaItem)
-            .where(MediaItem.guid.in_([item[0] for item in selected]))
+            .where(MediaItem.guid.in_([item.guid for item in selected]))
             .options(
                 *MEDIA_ITEM_LOAD_OPTIONS,
                 selectinload(MediaItem.parent).selectinload(MediaItem.parent),
@@ -639,6 +636,78 @@ class ViewingHistoryService:
             for guid, watched_at, history, context_guid in selected
             if guid in by_id
         ]
+
+    async def continue_targets(
+        self,
+        user: User,
+        permissions: EffectivePermissions,
+        content_type: str | None = None,
+        limit: int = 10,
+        *,
+        available_only: bool = True,
+        catalog_filter: ColumnElement[bool] | None = None,
+    ) -> list[ContinueTarget]:
+        """Resolve the same next episode or music context for layouts and the live row."""
+        query = self._continue_candidates(user, permissions, content_type)
+        selected: list[ContinueTarget] = []
+        offset = 0
+        batch_size = max(20, limit)
+        while len(selected) < limit:
+            rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
+            finished = [show_id for entry, show_id in rows if entry.is_completed]
+            choices = await self._episode_choices(user, permissions, finished)
+            candidates = []
+            for entry, context_guid in rows:
+                if entry.is_completed:
+                    choice = choices.get(context_guid)
+                    if choice is None or choice.action != "next":
+                        continue  # Do not replay a finale or start an unrelated show.
+                    candidates.append(
+                        ContinueTarget(
+                            choice.guid, entry.last_watched_at, None, context_guid
+                        )
+                    )
+                else:
+                    candidates.append(
+                        ContinueTarget(
+                            entry.media_item_guid,
+                            entry.last_watched_at,
+                            entry,
+                            context_guid,
+                        )
+                    )
+            if available_only and candidates:
+                from streamarr.modules.libraries.services.catalog_availability import (
+                    browse_sources,
+                    catalog_condition,
+                )
+                from streamarr.modules.media.services.media_access import (
+                    max_age_for_user,
+                )
+
+                # Resolve the actual next episode first. Continue cards point at
+                # playable leaves, so sibling files must not qualify this target.
+                if catalog_filter is None:
+                    sources = await browse_sources(
+                        self.db, max_age_for_user(user), include_parents=False
+                    )
+                    catalog_filter = await catalog_condition(
+                        self.db, user, permissions, sources=sources
+                    )
+                eligible = set(
+                    await self.db.scalars(
+                        select(MediaItem.guid).where(
+                            MediaItem.guid.in_([row.guid for row in candidates]),
+                            catalog_filter,
+                        )
+                    )
+                )
+                candidates = [row for row in candidates if row.guid in eligible]
+            selected.extend(candidates[: limit - len(selected)])
+            if len(rows) < batch_size:
+                break
+            offset += len(rows)
+        return selected
 
     async def get_recently_watched(
         self, user_guid: uuid.UUID, limit: int = 10
@@ -662,7 +731,7 @@ class ViewingHistoryService:
             select(
                 func.count(),
                 func.count().filter(done, MediaItem.media_type == MediaType.MOVIES),
-                func.count().filter(done, _episode_filter()),
+                func.count().filter(done, episode_clause()),
                 func.coalesce(func.sum(history.progress_seconds), 0),
                 func.count().filter(done),
                 func.count().filter(

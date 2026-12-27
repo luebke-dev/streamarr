@@ -914,6 +914,25 @@ class TestNextUp:
             assert card["duration_seconds"] is None
             assert card["playlist_guid"] is None
 
+        from streamarr.modules.media.models.media import MediaFile
+
+        url = "/api/viewing-history/continue-watching?available_only=true"
+        db_session.add(
+            MediaFile(
+                media_item_guid=show_hierarchy["ep1"].guid, file_path="/test/first"
+            )
+        )
+        await db_session.commit()
+        assert (await client.get(url, headers=user_headers)).json() == []
+        db_session.add(
+            MediaFile(
+                media_item_guid=show_hierarchy["ep2"].guid, file_path="/test/next"
+            )
+        )
+        await db_session.commit()
+        (card,) = (await client.get(url, headers=user_headers)).json()
+        assert card["episode_guid"] == str(show_hierarchy["ep2"].guid)
+
         history = await client.get("/api/viewing-history", headers=user_headers)
         assert history.json()["total"] == 1
         assert history.json()["items"][0]["episode_guid"] == str(

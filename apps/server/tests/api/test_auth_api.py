@@ -1,5 +1,6 @@
 """Tests for auth API endpoints (/api/auth/*)."""
 
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -8,6 +9,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.config import settings
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -19,6 +21,16 @@ from streamarr.modules.users.models.user import User
 # GET /api/auth/status
 # ---------------------------------------------------------------------------
 class TestAuthStatus:
+    async def test_status_configured_oidc_is_boolean(self, client, monkeypatch):
+        monkeypatch.setattr(settings.oidc, "enabled", True)
+        monkeypatch.setattr(settings.oidc, "client_id", "login")
+        monkeypatch.setattr(settings.oidc, "client_secret", secrets.token_urlsafe(32))
+        monkeypatch.setattr(settings.oidc, "issuer", "https://identity.example.org")
+        result = await client.get("/api/auth/status")
+        assert result.status_code == 200
+        assert result.json()["oidc_enabled"] is True
+        assert "oidc" in result.json()["auth_methods"]
+
     async def test_status_unauthenticated(self, client: AsyncClient):
         resp = await client.get("/api/auth/status")
         assert resp.status_code == 200
@@ -48,6 +60,28 @@ class TestAuthStatus:
 # POST /api/auth/local/login
 # ---------------------------------------------------------------------------
 class TestLocalLogin:
+    async def test_login_unique_username_or_email(
+        self, client, db_session, test_user, test_superuser
+    ):
+        test_user.preferred_username = "StreamPlayer"
+        await db_session.commit()
+        path = "/api/auth/local/login"
+        login = {"email": " streamplayer ", "password": "TestPassword123"}
+        response = await client.post(path, json=login)
+        assert response.status_code == 200
+        identity = await client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {response.json()['access_token']}"},
+        )
+        assert identity.json()["email"] == test_user.email
+
+        test_superuser.preferred_username = "STREAMPLAYER"
+        await db_session.commit()
+        ambiguous = await client.post(path, json=login)
+        assert ambiguous.status_code == 401
+        direct = await client.post(path, json={**login, "email": test_user.email})
+        assert direct.status_code == 200
+
     async def test_login_success(self, client: AsyncClient, test_user: User):
         resp = await client.post(
             "/api/auth/local/login",

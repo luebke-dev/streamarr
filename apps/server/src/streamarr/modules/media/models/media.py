@@ -495,6 +495,15 @@ class MediaRelease(Base):
 DOWNLOAD_LINK_TYPES = frozenset({"nzb", "magnet", "torrent"})
 
 
+def usable_release(link_types: frozenset[str] = DOWNLOAD_LINK_TYPES):
+    """SQL predicate for a release with a nonempty, permitted transport."""
+    return MediaRelease.blacklisted_reason.is_(None) & MediaRelease.links.any(
+        MediaReleaseLink.link_type.in_(link_types)
+        & MediaReleaseLink.blacklisted_reason.is_(None)
+        & (func.trim(MediaReleaseLink.link) != "")
+    )
+
+
 def is_download_link(link) -> bool:
     """Legacy catalog URLs are metadata, not fetchable releases."""
     return getattr(link, "link_type", "nzb") in DOWNLOAD_LINK_TYPES

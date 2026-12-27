@@ -1,6 +1,7 @@
 // Configuration for your app
 // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file
 
+import compression from 'compression'
 import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -10,6 +11,12 @@ const { version, description } = createRequire(import.meta.url)('./package.json'
 
 export default defineConfig((ctx) => {
   const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM)
+  // Only the local Vite proxy needs the backend origin. Keep it out of the bundle.
+  const remote = ctx.dev && process.env.STREAMARR_DEV_API
+  const devApi = new URL(remote || 'http://localhost:8000')
+  if (remote && (devApi.protocol !== 'https:' || devApi.username || devApi.password)) {
+    throw new Error('STREAMARR_DEV_API requires an HTTPS origin without credentials')
+  }
 
   // Packaged clients load their UI from a local origin. HTML audio and
   // video use the selected server directly, outside the Axios transport.
@@ -25,15 +32,7 @@ export default defineConfig((ctx) => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: [
-      'i18n',
-      'frontendErrors',
-      'axios',
-      'branding',
-      'websocket',
-      'remoteControl',
-      'desktop',
-    ],
+    boot: ['i18n', 'frontendErrors', 'axios', 'branding', 'websocket', 'remoteControl', 'desktop'],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
     css: ['app.scss'],
@@ -76,7 +75,27 @@ export default defineConfig((ctx) => {
       // polyfillModulePreload: true,
       // distDir
 
-      // extendViteConf (viteConf) {},
+      // Dev serves unbundled modules, including inline source maps. Keep the
+      // phone preview lightweight and leave API, media and HMR traffic alone.
+      extendViteConf(config) {
+        if (!ctx.dev) return
+        config.plugins.push({
+          name: 'streamarr:dev-modules',
+          enforce: 'pre',
+          configureServer({ middlewares }) {
+            const compress = compression({ level: 1 })
+            for (const prefix of [
+              '/src',
+              '/node_modules',
+              '/.quasar',
+              '/@vite',
+              '/@vite-plugin-checker-runtime',
+            ]) {
+              middlewares.use(prefix, compress)
+            }
+          },
+        })
+      },
       // viteVuePluginOptions: {},
 
       vitePlugins: [
@@ -113,19 +132,23 @@ export default defineConfig((ctx) => {
     // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#devserver
     devServer: {
       // https: true,
-      open: !isTauri,
+      open: !isTauri && !process.env.CI,
+      ...(remote && { host: '127.0.0.1' }),
       port: 9000,
       strictPort: true,
       proxy: {
-        '^/api/(coordinator-ws|ws)(/|[?]|$)': {
-          target: 'ws://localhost:8000',
+        '^/api/(coordinator-ws|ws|integrations/events)(/|[?]|$)': {
+          target: devApi.origin.replace(/^http/, 'ws'),
           ws: true,
           changeOrigin: true,
         },
-        '/api': {
-          target: 'http://localhost:8000',
+        '/.well-known/oauth-': {
+          target: devApi.origin,
           changeOrigin: true,
-          secure: false,
+        },
+        '/api': {
+          target: devApi.origin,
+          changeOrigin: true,
         },
       },
     },

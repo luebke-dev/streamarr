@@ -82,6 +82,11 @@ async def _dispatch(
             detail="Device is inactive",
         )
 
+    expected = command_data.payload.get("expected_media_guid")
+    if command_data.command in {"pause", "stop"} and expected is not None:
+        if not device.is_playing or str(device.current_media_guid) != expected:
+            raise HTTPException(409, detail="Playback changed")
+
     manager = websocket.get_websocket_manager()
     try:
         result = await manager.send_remote_control_command(

@@ -1,4 +1,15 @@
 <template>
+  <q-card v-if="isSupported" flat bordered class="q-mb-md device-scale">
+    <q-toggle
+      left-label
+      class="full-width justify-between no-wrap q-pa-md"
+      :model-value="active"
+      @update:model-value="setActive"
+    >
+      <span class="text-subtitle1 text-weight-medium">{{ t('couch.scale') }}</span>
+      <span class="block text-body2 text-grey-5">{{ t('couch.scope') }}</span>
+    </q-toggle>
+  </q-card>
   <q-linear-progress v-if="palette.status === 'loading'" indeterminate />
   <q-banner v-else-if="palette.status === 'error'" rounded class="bg-grey-10" role="alert">
     {{ t('settings.colors.loadError') }}
@@ -18,11 +29,11 @@
           class="scheme"
           :aria-pressed="matches(colors)"
           :disable="palette.saving"
-          @click="palette.edit(colors)"
+          @click="setGroup(themeRoles, colors)"
         >
           <span class="swatches" aria-hidden="true">
             <span
-              v-for="role in colorRoles"
+              v-for="role in themeRoles"
               :key="role"
               :style="{ backgroundColor: colors[role] ?? palette.defaults[role] }"
             />
@@ -32,24 +43,38 @@
         </q-btn>
       </div>
     </q-card-section>
-    <q-separator />
-    <q-card-section>
-      <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.colors.custom') }}</h2>
-      <div class="custom-colors">
-        <ColorField
-          v-for="role in colorRoles"
-          :key="role"
-          opaque
-          hide-bottom-space
-          :label="t('settings.colors.' + role)"
-          :model-value="palette.values[role]"
-          :disable="palette.saving"
-          :error="!isOpaqueHex(palette.values[role])"
-          :error-message="t('settings.colors.invalid')"
-          @update:model-value="(value) => change(role, value)"
-        />
-      </div>
-    </q-card-section>
+    <template v-for="group in groups" :key="group.name">
+      <q-separator />
+      <q-card-section :class="group.name">
+        <div class="row items-center justify-between q-mb-md">
+          <h2 class="text-h6 q-my-none">{{ t('settings.colors.' + group.name) }}</h2>
+          <q-btn
+            v-if="group.name === 'libraries'"
+            flat
+            dense
+            no-caps
+            icon="mdi-restore"
+            :label="t('common.reset')"
+            :disable="palette.saving || !libraries.some((key) => key in palette.current)"
+            @click="setGroup(libraries)"
+          />
+        </div>
+        <div class="custom-colors">
+          <ColorField
+            v-for="role in group.roles"
+            :key="role"
+            opaque
+            hide-bottom-space
+            :label="t(group.prefix + role)"
+            :model-value="palette.values[role]"
+            :disable="palette.saving"
+            :error="!isOpaqueHex(palette.values[role])"
+            :error-message="t('settings.colors.invalid')"
+            @update:model-value="(value) => change(role, value)"
+          />
+        </div>
+      </q-card-section>
+    </template>
     <q-card-actions align="right">
       <q-btn
         flat
@@ -77,10 +102,17 @@ import { Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import ColorField from 'src/shared/components/ColorField.vue'
 import { useAppearanceStore } from 'src/features/account/appearance/appearance'
-import { colorRoles, isOpaqueHex } from 'src/shared/utils/brandingTheme'
+import { themeRoles, isOpaqueHex } from 'src/shared/utils/brandingTheme'
+import { libraries } from 'src/shared/utils/libraryColors'
+import { useCouchMode } from 'src/shared/navigation/useCouchMode'
 
 const { t } = useI18n()
+const { active, isSupported, setActive } = useCouchMode()
 const palette = useAppearanceStore()
+const groups = [
+  { name: 'custom', prefix: 'settings.colors.', roles: themeRoles },
+  { name: 'libraries', prefix: 'statistics.media.', roles: libraries },
+]
 const presets = {
   server: {},
   lagoon: { primary: '#29D3BB', secondary: '#49ACFF', accent: '#CFEC73' },
@@ -88,8 +120,14 @@ const presets = {
   sunset: { primary: '#FF9763', secondary: '#FF626E', accent: '#FFD36B' },
 }
 
+function setGroup(roles, colors = {}) {
+  const next = { ...palette.current }
+  for (const role of roles) delete next[role]
+  palette.edit({ ...next, ...colors })
+}
+
 function matches(colors) {
-  return colorRoles.every((role) => palette.current[role] === colors[role])
+  return themeRoles.every((role) => palette.current[role] === colors[role])
 }
 
 function change(role, value) {

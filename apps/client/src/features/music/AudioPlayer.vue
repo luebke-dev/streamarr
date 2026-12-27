@@ -233,7 +233,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -268,7 +268,7 @@ const {
   failed,
   refresh,
 } = useNowPlaying()
-const expanded = ref(false)
+const expanded = toRef(local, 'expanded')
 const panel = ref('')
 const deviceName = computed(() => (deviceKey.value ? musicDeviceName(remote.targetDevice) : ''))
 const title = computed(

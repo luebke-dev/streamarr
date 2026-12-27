@@ -49,6 +49,7 @@ export function buildLibraryOptions(t) {
 export function permissionDefaults(individual = false) {
   const values = {
     allowed_libraries: individual ? null : [],
+    mcp_enabled: individual ? null : true,
     max_concurrent_streams: individual ? null : 1,
     max_game_streams: individual ? null : 0,
     max_concurrent_transcodings: individual ? null : 1,

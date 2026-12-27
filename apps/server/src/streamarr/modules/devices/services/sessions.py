@@ -1,9 +1,10 @@
 """Playback state, queue snapshots and commands for personal devices."""
 
+from itertools import batched
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import Row, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging import websocket
@@ -22,6 +23,7 @@ from streamarr.modules.devices.schemas.device import (
 from streamarr.modules.devices.services import commands
 from streamarr.modules.devices.services.device import DeviceService
 from streamarr.modules.users.models.user import User
+from streamarr.shared.remote_control import audiobook_chapter_id
 
 
 async def get_my_devices(
@@ -31,7 +33,13 @@ async def get_my_devices(
     skip = (page - 1) * page_size
 
     devices = await service.get_by_user(current_user.guid, skip=skip, limit=page_size)
-    total = await service.count_by_user(current_user.guid)
+    # A short, non-empty page already gives the exact total. An empty page
+    # after the first could be past the end, so still count in that case.
+    total = (
+        skip + len(devices)
+        if len(devices) < page_size and (not skip or devices)
+        else await service.count_by_user(current_user.guid)
+    )
 
     # Enrich devices with WebSocket connection status
     manager = websocket.get_websocket_manager()
@@ -74,51 +82,25 @@ def device_capabilities_payload(device) -> DeviceCapabilitiesResponse:
     )
 
 
-def _user_display_name(user: User | None) -> str | None:
-    if not user:
-        return None
+def session_display_name(user: User | Row) -> str:
     return f"{user.first_name} {user.last_name}".strip() or user.email
 
 
-async def active_session_read(
-    session: AsyncSession,
+def active_session_read(
     item: dict,
-) -> DeviceActiveSessionRead | None:
-    try:
-        user_guid = UUID(str(item["user_id"]))
-    except (KeyError, TypeError, ValueError):
-        return None
-
-    device_id = str(item.get("device_id") or "")
-    if not device_id:
-        return None
-
-    user = await session.get(User, user_guid)
-    device = await session.scalar(
-        select(Device)
-        .where(Device.user_id == user_guid)
-        .where(Device.device_id == device_id)
-    )
+    user_guid: UUID,
+    user: User | Row | None,
+    device: Device | Row | None,
+) -> DeviceActiveSessionRead:
     is_playing = device.is_playing if device else False
     position = device.current_playback_position if device else 0
     duration = device.current_playback_duration if device else 0
-    playback_state = (
-        "playing"
-        if is_playing
-        else "paused"
-        if device and device.current_media_guid
-        else "idle"
-    )
-    progress_percentage = (
-        round(max(0, min(position, duration)) / duration * 100, 2) if duration else None
-    )
-
     return DeviceActiveSessionRead(
         user_id=user_guid,
         user_email=user.email if user else None,
-        user_name=_user_display_name(user),
+        user_name=session_display_name(user) if user else None,
         device_guid=device.guid if device else None,
-        device_id=device_id,
+        device_id=item["device_id"],
         device_name=device.name if device else None,
         browser=device.browser if device else None,
         platform=device.platform if device else None,
@@ -126,14 +108,14 @@ async def active_session_read(
         subscription_count=item.get("subscription_count", 0),
         connected_at=item["connected_at"],
         last_seen_at=item["last_seen_at"],
-        playback_state=playback_state,
+        playback_state=_playback_state_for_device(device) if device else "idle",
         is_playing=is_playing,
         current_media_type=device.current_media_type if device else None,
         current_media_guid=device.current_media_guid if device else None,
         current_media_title=device.current_media_title if device else None,
         current_playback_position=position,
         current_playback_duration=duration,
-        progress_percentage=progress_percentage,
+        progress_percentage=_progress_percentage(position, duration),
     )
 
 
@@ -146,15 +128,53 @@ async def active_sessions_response(
     raw_sessions = manager.get_active_device_sessions(
         str(user_id) if user_id else None,
     )
-    items = []
-    for raw_session in raw_sessions:
-        active_session = await active_session_read(session, raw_session)
-        if active_session is not None:
-            items.append(active_session)
+    # Different accounts can use the same physical device. Keep both keys
+    # and the last-seen ordering from the presence registry.
+    live: dict[tuple[UUID, str], dict] = {}
+    for entry in raw_sessions:
+        try:
+            owner = UUID(str(entry["user_id"]))
+        except (KeyError, ValueError):
+            continue
+        key = entry.get("device_id")
+        if isinstance(key, str) and key and (user_id is None or user_id == owner):
+            live[owner, key] = entry
+
+    items: list[DeviceActiveSessionRead] = []
+    # Keep presence snapshots out of the ORM identity map. A busy host can
+    # report hundreds of devices, but only the display fields are needed here.
+    for keys in batched(live, 256, strict=False):
+        users = await session.execute(
+            select(User.guid, User.first_name, User.last_name, User.email).where(
+                User.guid.in_({owner for owner, _ in keys})
+            )
+        )
+        owners = {user.guid: user for user in users}
+        rows = await session.execute(
+            select(
+                Device.guid,
+                Device.user_id,
+                Device.device_id,
+                Device.name,
+                Device.platform,
+                Device.browser,
+                Device.current_media_type,
+                Device.current_media_guid,
+                Device.current_media_title,
+                Device.current_playback_position,
+                Device.current_playback_duration,
+                Device.is_playing,
+            ).where(tuple_(Device.user_id, Device.device_id).in_(keys))
+        )
+        devices = {(row.user_id, row.device_id): row for row in rows}
+        items.extend(
+            active_session_read(live[key], key[0], owners.get(key[0]), devices.get(key))
+            for key in keys
+        )
     return DeviceActiveSessionsResponse(items=items, total=len(items))
 
 
-def _playback_state_for_device(device: Device) -> str:
+def _playback_state_for_device(device: Device | Row) -> str:
     if device.is_playing:
         return "playing"
     if device.current_media_guid:
@@ -183,6 +203,9 @@ def now_playing_for_device(device: Device) -> DeviceNowPlayingRead | None:
     volume = info.get("playback_volume")
     return DeviceNowPlayingRead(
         volume=volume if type(volume) in (float, int) and 0 <= volume <= 1 else None,
+        media_source_id=audiobook_chapter_id(
+            device.current_media_type, info.get("media_source_id")
+        ),
         media_guid=device.current_media_guid,
         media_type=device.current_media_type,
         media_title=device.current_media_title,

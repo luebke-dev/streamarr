@@ -286,11 +286,15 @@ class DownloadControlService:
         await self.pause_all()
 
     @staticmethod
-    async def status(downloader: Downloader) -> DownloaderStatus:
-        """One authenticated snapshot. Do not fetch payloads or job history."""
+    async def status(
+        downloader: Downloader, *, require_provider: bool = False
+    ) -> DownloaderStatus:
+        """One authenticated snapshot. Only retention needs an NNTP readiness check."""
         client = DownloaderService.get_client(downloader)
         try:
             async with asyncio.timeout(4):
+                if require_provider:
+                    await client.require_configured_provider()
                 result = DownloaderStatus.model_validate(await client.get_status())
             if downloader.guid is not None:
                 _queue_paused[downloader.guid] = result.paused

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
+from streamarr.modules.libraries.services.catalog_availability import catalog_condition
 from streamarr.modules.media.models.genre import Genre
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.schemas.media import MediaItemSummary
@@ -260,9 +261,12 @@ async def get_latest_items(
     ),
     parent_guid: uuid.UUID | None = Query(None, description="Filter by parent item"),
     limit: int = Query(20, ge=1, le=100),
+    available_only: bool = False,
 ):
     """Return latest visible library items for the current user."""
     conditions = _visibility_conditions(current_user, permissions, media_type)
+    if available_only:
+        conditions.append(await catalog_condition(db, current_user, permissions))
     items = await SuggestionService(db).latest(conditions, limit, parent_guid=parent_guid)
     return LatestItemsResponse(
         items=await media_summaries(db, items, current_user.ui_language),

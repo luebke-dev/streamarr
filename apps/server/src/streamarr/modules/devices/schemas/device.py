@@ -92,7 +92,7 @@ class DeviceAdminListResponse(BaseModel):
     page_size: int
 
 
-class DeviceCommandCreate(BaseModel):
+class DeviceCommandCreate(BaseModel, extra="forbid"):
     """Remote-control command to send to a connected device."""
 
     command: RemoteControlCommand
@@ -212,6 +212,7 @@ class DeviceNowPlayingRead(BaseModel):
     """Normalized now-playing state for a device session."""
 
     volume: float | None = None
+    media_source_id: uuid.UUID | None = None
 
     media_guid: uuid.UUID | None = None
     media_type: str | None = None

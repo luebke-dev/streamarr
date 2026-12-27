@@ -12,7 +12,7 @@ Choose a season below the show summary to see its episodes. Use the play button 
 
 [![The Last of Us with the next episode and show actions above the season tabs, episode list and cast](../assets/screenshots/previews/series-800.webp)](../assets/screenshots/series.jpg)
 
-Select a name or portrait in the cast list to explore the person’s filmography. You can [rate the show, a season or an episode](favorites.md#adjusting-personal-recommendations) separately using the two thumbs.
+Select a name or portrait in the cast list to explore the person’s filmography. Use **Not interested** to [exclude the show, a season or an episode](favorites.md#adjusting-personal-recommendations) individually.
 
 | Level | What you see |
 |-------|--------------|
@@ -21,7 +21,7 @@ Select a name or portrait in the cast list to explore the person’s filmography
 | **Episode** | Titled "Show · S1E3", with the episode overview and its own play button |
 
 !!! note "Season 0 (Specials)"
-    Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide Season 0 (Specials)** switch in the show library settings.
+    Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide season 0 (specials)** switch in the show library settings.
 
 ## Which episode will play?
 

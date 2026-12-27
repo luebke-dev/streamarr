@@ -1,251 +1,168 @@
 <template>
   <div>
-    <q-form @submit.prevent="onSubmit">
-      <!-- Resolution Weights -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-monitor-screenshot" class="q-mr-xs" />
-            {{ $t('scoringRules.resolution') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              v-for="key in resolutionKeys"
-              :key="key"
-              :label="key"
-              :model-value="form.resolution[key]"
-              @update:model-value="form.resolution[key] = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Source Weights -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-disc" class="q-mr-xs" />
-            {{ $t('scoringRules.source') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              v-for="key in sourceKeys"
-              :key="key"
-              :label="key"
-              :model-value="form.source[key]"
-              @update:model-value="form.source[key] = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Codec Weights -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-video-box" class="q-mr-xs" />
-            {{ $t('scoringRules.codec') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              v-for="key in codecKeys"
-              :key="key"
-              :label="key"
-              :model-value="form.codec[key]"
-              @update:model-value="form.codec[key] = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Audio Weights -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-volume-high" class="q-mr-xs" />
-            {{ $t('scoringRules.audio') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              v-for="key in audioKeys"
-              :key="key"
-              :label="key"
-              :model-value="form.audio[key]"
-              @update:model-value="form.audio[key] = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Bonuses -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-star-plus" class="q-mr-xs" />
-            {{ $t('scoringRules.bonuses') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              label="HDR"
-              :model-value="form.hdr_bonus"
-              @update:model-value="form.hdr_bonus = $event"
-            />
-            <WeightRow
-              label="Dolby Vision"
-              :model-value="form.dolby_vision_bonus"
-              @update:model-value="form.dolby_vision_bonus = $event"
-            />
-            <WeightRow
-              v-if="mediaType === 'movies'"
-              label="Remux"
-              :model-value="form.remux_bonus"
-              @update:model-value="form.remux_bonus = $event"
-            />
-            <WeightRow
-              label="PROPER"
-              :model-value="form.proper_bonus"
-              @update:model-value="form.proper_bonus = $event"
-            />
-            <WeightRow
-              label="REPACK"
-              :model-value="form.repack_bonus"
-              @update:model-value="form.repack_bonus = $event"
-            />
-            <WeightRow
-              :label="$t('scoringRules.trustedGroupBonus')"
-              :model-value="form.trusted_group_bonus"
-              @update:model-value="form.trusted_group_bonus = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Trusted Groups -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-shield-check" class="q-mr-xs" />
-            {{ $t('scoringRules.trustedGroups') }}
-          </div>
-          <div class="text-caption text-grey-6 q-mb-sm">
-            {{ $t('scoringRules.trustedGroupsHint') }}
-          </div>
-          <q-select
-            v-model="form.trusted_groups"
-            multiple
-            use-chips
-            use-input
-            new-value-mode="add-unique"
-            outlined
-            dense
-            :label="$t('scoringRules.trustedGroups')"
-          />
-        </q-card-section>
-      </q-card>
-
-      <!-- Blocked Groups -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-shield-off" class="q-mr-xs" />
-            {{ $t('scoringRules.blockedGroups') }}
-          </div>
-          <div class="text-caption text-grey-6 q-mb-sm">
-            {{ $t('scoringRules.blockedGroupsHint') }}
-          </div>
-          <q-select
-            v-model="form.blocked_groups"
-            multiple
-            use-chips
-            use-input
-            new-value-mode="add-unique"
-            outlined
-            dense
-            :label="$t('scoringRules.blockedGroups')"
-          />
-        </q-card-section>
-      </q-card>
-
-      <!-- Language Scoring -->
-      <q-card flat bordered class="q-mb-md">
-        <q-card-section>
-          <div class="text-subtitle1 q-mb-sm">
-            <q-icon name="mdi-translate" class="q-mr-xs" />
-            {{ $t('scoringRules.languageSection') }}
-          </div>
-          <div class="q-gutter-sm">
-            <WeightRow
-              :label="$t('scoringRules.languageMatchBonus')"
-              :model-value="form.language_match_bonus"
-              @update:model-value="form.language_match_bonus = $event"
-            />
-            <WeightRow
-              :label="$t('scoringRules.languageMismatchPenalty')"
-              :model-value="form.language_mismatch_penalty"
-              @update:model-value="form.language_mismatch_penalty = $event"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <!-- Actions -->
-      <div class="row q-gutter-sm">
-        <q-btn
-          type="submit"
-          color="primary"
-          icon="mdi-content-save"
-          :label="$t('common.save')"
-          :loading="saving"
+    <SettingsForm
+      track-changes
+      :label="t('common.save')"
+      :load="() => getScoring(mediaType)"
+      :save="(values) => saveScoring(mediaType, values)"
+      @dirty="$emit('dirty', $event)"
+      @saving="$emit('saving', $event)"
+    >
+      <template #default="{ values, saving }">
+        <div class="settings-panel">
+          <h2>{{ t('scoringRules.title') }}</h2>
+          <p class="form-note">{{ t('scoringRules.description') }}</p>
+        </div>
+        <div class="admin-card rule-list">
+          <template v-for="group in groups(values)" :key="group.key">
+            <q-expansion-item
+              :icon="group.icon"
+              :label="t('scoringRules.' + group.key)"
+              :caption="summary(group)"
+              :model-value="expanded === group.key"
+              @update:model-value="expanded = $event ? group.key : ''"
+            >
+              <div class="weights">
+                <WeightRow
+                  v-for="[key, label] in group.fields"
+                  :key="key"
+                  v-model="group.data[key]"
+                  :label="label"
+                  :busy="saving"
+                  @invalid="expanded = group.key"
+                />
+              </div>
+            </q-expansion-item>
+            <q-separator />
+          </template>
+          <q-expansion-item
+            :model-value="expanded === 'groups'"
+            @update:model-value="expanded = $event ? 'groups' : ''"
+            icon="mdi-account-group-outline"
+            :label="t('scoringRules.groups')"
+            :caption="
+              t('scoringRules.groupCount', {
+                trusted: values.trusted_groups.length,
+                blocked: values.blocked_groups.length,
+              })
+            "
+          >
+            <div class="fields q-pa-md">
+              <q-select
+                v-for="[key, label] in lists"
+                :key="key"
+                v-model="values[key]"
+                :disable="saving"
+                multiple
+                use-chips
+                use-input
+                new-value-mode="add-unique"
+                outlined
+                dense
+                :label="t('scoringRules.' + label)"
+                :hint="t('scoringRules.' + label + 'Hint')"
+              />
+            </div>
+          </q-expansion-item>
+        </div>
+      </template>
+      <template #actions="{ apply, saving }">
+        <ResetRulesButton
+          :disable="saving"
+          :label="t('qualityProfile.resetDefault')"
+          :title="t('scoringRules.resetTitle')"
+          :message="t('scoringRules.resetConfirm')"
+          @confirm="apply(() => resetScoring(mediaType))"
         />
-        <q-btn
-          flat
-          color="negative"
-          icon="mdi-restore"
-          :label="$t('scoringRules.resetButton')"
-          @click="$emit('reset')"
-        />
-      </div>
-    </q-form>
+      </template>
+    </SettingsForm>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'
-import WeightRow from 'src/features/admin/libraries/WeightRow.vue'
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import SettingsForm from '../configuration/SettingsForm.vue'
+import { getScoring, resetScoring, saveScoring } from './libraryAdminService'
+import ResetRulesButton from './ResetRulesButton.vue'
+import WeightRow from './WeightRow.vue'
 
-const props = defineProps({
-  config: {
-    type: Object,
-    required: true,
-  },
-  mediaType: {
-    type: String,
-    required: true,
-  },
-  loading: Boolean,
-  saving: Boolean,
-})
+defineProps({ mediaType: { type: String, required: true } })
+defineEmits(['dirty', 'saving'])
+const { t } = useI18n()
+const expanded = ref('')
+const lists = [
+  ['trusted_groups', 'trustedGroups'],
+  ['blocked_groups', 'blockedGroups'],
+]
+const rows = [
+  ['resolution', 'mdi-monitor-screenshot'],
+  ['source', 'mdi-disc'],
+  ['codec', 'mdi-video-outline'],
+  ['audio', 'mdi-volume-high'],
+]
+const labels = {
+  bluray: 'Blu-ray',
+  webrip: 'WEBRip',
+  'web-dl': 'WEB-DL',
+  remux: 'Remux',
+  screener: 'Screener',
+  truehd: 'TrueHD',
+  atmos: 'Atmos',
+  'dts-hd': 'DTS-HD',
+}
 
-const emit = defineEmits(['save', 'reset'])
-
-// Deep clone to avoid mutating prop
-const form = ref(JSON.parse(JSON.stringify(props.config)))
-
-watch(
-  () => props.config,
-  (newConfig) => {
-    form.value = JSON.parse(JSON.stringify(newConfig))
-  },
-  { deep: true },
-)
-
-// Dynamic keys based on what's in the config
-const resolutionKeys = computed(() => Object.keys(form.value.resolution || {}))
-const sourceKeys = computed(() => Object.keys(form.value.source || {}))
-const codecKeys = computed(() => Object.keys(form.value.codec || {}))
-const audioKeys = computed(() => Object.keys(form.value.audio || {}))
-
-function onSubmit() {
-  emit('save', JSON.parse(JSON.stringify(form.value)))
+function groups(data) {
+  const groups = rows.map(([key, icon]) => ({
+    key,
+    icon,
+    data: data[key],
+    fields: Object.keys(data[key]).map((id) => [
+      id,
+      key === 'resolution' ? id : labels[id] || id.toUpperCase(),
+    ]),
+  }))
+  const bonuses = [
+    ['hdr_bonus', 'HDR'],
+    ['dolby_vision_bonus', 'Dolby Vision'],
+    ['remux_bonus', 'Remux'],
+    ['proper_bonus', 'PROPER'],
+    ['repack_bonus', 'REPACK'],
+    ['trusted_group_bonus', t('scoringRules.trustedGroupBonus')],
+  ].filter(([key]) => key in data)
+  return [
+    ...groups,
+    { key: 'bonuses', icon: 'mdi-star-plus-outline', data, fields: bonuses },
+    {
+      key: 'languageSection',
+      icon: 'mdi-translate',
+      data,
+      fields: [
+        ['language_match_bonus', t('scoringRules.languageMatchBonus')],
+        ['language_mismatch_penalty', t('scoringRules.languageMismatchPenalty')],
+      ],
+    },
+  ]
+}
+function summary({ fields, data }) {
+  return fields
+    .slice(0, 3)
+    .map(
+      ([key, label]) =>
+        label +
+        '\u00a0(' +
+        (key === 'language_mismatch_penalty' && data[key] ? '−' : '') +
+        data[key] +
+        ')',
+    )
+    .join(' · ')
 }
 </script>
+
+<style scoped>
+.weights {
+  padding: 6px clamp(14px, 3cqi, 24px) 18px;
+  display: grid;
+  gap: 12px;
+}
+</style>

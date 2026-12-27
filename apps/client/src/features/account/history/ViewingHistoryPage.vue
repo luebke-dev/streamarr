@@ -75,6 +75,7 @@
                   .join(' · ')
               "
               @click="navigateToPlay(entry.row)"
+              data-tv-play
               @tv-play.stop="navigateToPlay(entry.row)"
             >
               <span class="artwork" :class="{ square: entry.type === 'music' }">

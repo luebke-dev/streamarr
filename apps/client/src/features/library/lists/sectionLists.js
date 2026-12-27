@@ -20,7 +20,7 @@ export async function sectionListByGuid(guid) {
 
 // Scope in the query so unrelated items cannot consume the first page of a mixed list.
 export async function sectionListItems(guid, mediaType, limit = 20) {
-  const params = { per_page: Math.max(1, Math.min(100, Number(limit) || 20)) }
+  const params = { available_only: true, per_page: Math.max(1, Math.min(100, Number(limit) || 20)) }
   if (mediaType) params.library_type = mediaType
   const { data } = await cachedApiGet(
     `/api/lists/${guid}/items`,

@@ -18,7 +18,7 @@ The API and Coordinator can run on the same machine. They then see the same host
 
 CPU and traffic need two samples after a restart. Missing readings leave gaps. If a runner reports **GPU data only**, update that Coordinator instance for CPU, RAM and network counters. A host that misses a sample stays visible. Check its connection and credentials under [Coordinator](coordinator.md).
 
-For a current session, open [Active Sessions](dashboard.md#active-playbacks). For an individual download, open [Downloads](downloaders.md#monitoring-the-download-queue). **Parties** lists shared video sessions and participants. **Devices** lists registered clients.
+For a current session, open [Active Sessions](dashboard.md#active-playbacks). For an individual download, open [Downloads](downloaders.md#monitoring-the-download-queue). To inspect a [registered device](user-management.md#devices-and-sessions), open **Users**, select an account and choose **Devices**.
 
 ## Logs
 

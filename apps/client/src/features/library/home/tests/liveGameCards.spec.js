@@ -1,10 +1,27 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
+import { QBtn, QCardSection, QItem, QItemLabel, QItemSection, QList, QSelect } from 'quasar'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import ContinueWatching from 'src/features/library/home/ContinueWatching.vue'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn(), music: vi.fn() }))
-vi.mock('src/shared/api/client', () => ({ api: { get: mocks.get } }))
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  remove: vi.fn(),
+  push: vi.fn(),
+  music: vi.fn(),
+  audio: { close: vi.fn() },
+  clearRemote: vi.fn(),
+}))
+vi.mock('src/features/music/audioPlayer', () => ({ useAudioPlayerStore: () => mocks.audio }))
+vi.mock('src/features/remote-control/remoteControl', () => ({
+  useRemoteControlStore: () => ({ clearTargetDevice: mocks.clearRemote }),
+}))
+const fields = ref()
+vi.mock('src/features/library/artwork/usePosterBadges', () => ({ usePosterBadges: () => fields }))
+vi.mock('src/shared/api/client', () => ({
+  api: { get: mocks.get, post: mocks.post, delete: mocks.remove },
+}))
 vi.mock('src/features/music/musicPlayback', () => ({ playLibraryMusic: mocks.music }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
@@ -32,7 +49,9 @@ function show(props = {}) {
     props,
     global: {
       mocks: { $t: (key) => key },
+      components: { QBtn, QCardSection, QItem, QItemLabel, QItemSection, QList, QSelect },
       stubs: {
+        QDialog: { name: 'QDialog', template: '<div><slot /></div>' },
         QCard: { template: '<div><slot /></div>' },
         QImg: { template: '<div class="picture"><slot /></div>' },
         QIcon: true,
@@ -46,15 +65,26 @@ function show(props = {}) {
 beforeEach(() => {
   vi.useFakeTimers()
   ws.currentPlayback.value = {}
+  fields.value = { show_progress: true, show_year: true, live_preview: true }
+  mocks.post.mockReset().mockResolvedValue({})
+  mocks.remove.mockReset().mockResolvedValue({})
   ws.onGlobalEvent.mockClear()
   auth.user = { guid: 'me' }
   mocks.push.mockReset()
   mocks.music.mockReset()
+  mocks.audio.close.mockReset()
+  mocks.clearRemote.mockReset()
+  mocks.audio.expanded = false
   mocks.get.mockReset().mockImplementation(async (path) => ({
     data: path.endsWith('sessions')
       ? [active]
       : [
-          { guid: 'movie', content_type: 'movie', media_item: { guid: 'movie', title: 'Movie' } },
+          {
+            guid: 'movie',
+            content_type: 'movie',
+            progress_percentage: 52,
+            media_item: { guid: 'movie', title: 'Movie' },
+          },
           { guid: 'history', content_type: 'game', media_item: { guid: 'game', title: 'RDR' } },
         ],
   }))
@@ -80,11 +110,11 @@ it('plays an unstarted follow-up directly and shows no empty progress track', as
     ],
   })
   await show({ contentType: 'episode' })
-  const card = wrapper.get('[data-couch-item="episode"]')
+  const card = wrapper.get('[data-continue-id="episode"]')
   expect(card.text()).toContain('Test Series')
   expect(card.text()).toContain('The Return')
   expect(card.find('q-linear-progress-stub').exists()).toBe(false)
-  await card.trigger('tv-play')
+  await card.get('.preview').trigger('tv-play')
   expect(mocks.push).toHaveBeenCalledWith({ path: '/play/episode', query: { type: 'episode' } })
 })
 
@@ -102,7 +132,8 @@ it('keeps the pulse on parked games and resumes the same session', async () => {
   const card = wrapper.get('.live-frame')
   expect(card.get('.parked-game').text()).toBe('common.parked')
   expect(card.attributes('aria-label')).toContain('common.parked')
-  await card.trigger('click')
+  await card.get('.preview').trigger('click')
+  await flushPromises()
   expect(mocks.push).toHaveBeenCalledWith({
     path: '/play/game',
     query: { type: 'game', session: 'running', mode: 'join' },
@@ -118,9 +149,9 @@ it('does not label a party with only guest connections as parked', async () => {
   expect(wrapper.find('.parked-game').exists()).toBe(false)
 })
 
-it('promotes one live preview above history and joins the same session via TV play', async () => {
+it('promotes a live preview and offers join, takeover or stop before TV play', async () => {
   await show()
-  const cards = wrapper.findAll('[data-couch-item]')
+  const cards = wrapper.findAll('[data-continue-id]')
   expect(cards).toHaveLength(2)
   expect(cards[0].classes()).toContain('live-frame')
   expect(cards[1].classes()).not.toContain('live-frame')
@@ -132,38 +163,40 @@ it('promotes one live preview above history and joins the same session via TV pl
   expect(cards[1].find('q-linear-progress-stub').exists()).toBe(true)
   expect(cards[0].text()).not.toMatch(/2404x1080|60 FPS|23 ms|0\.4%|packetLoss/)
   expect(cards[0].find('.picture').attributes('src')).toBe('data:image/jpeg;base64,YWJj')
-  await cards[0].trigger('tv-play')
-  expect(mocks.push).toHaveBeenCalledWith({
+  await cards[0].get('.poster-caption').trigger('click')
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith('/media/game')
+  mocks.push.mockClear()
+  await cards[0].get('.preview').trigger('tv-play')
+  expect(mocks.push).not.toHaveBeenCalled()
+  expect(wrapper.findAll('[data-action]').map((row) => row.attributes('data-action'))).toEqual([
+    'takeover',
+    'join',
+    'stop',
+  ])
+  await wrapper.get('[data-action="join"]').trigger('click')
+  await flushPromises()
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
     path: '/play/game',
     query: { type: 'game', session: 'running', mode: 'join' },
   })
-  expect(wrapper.find('.takeover').exists()).toBe(false)
-  expect(wrapper.text()).not.toContain('viewingHistory.takeOverGame')
-  await cards[0].trigger('click')
-  expect(cards[0].find('.picture .play-icon').exists()).toBe(false)
-  await cards[0].get('.play-icon').trigger('click')
-  await cards[0].trigger('keydown.enter')
-  expect(mocks.push).toHaveBeenCalledTimes(4)
-  for (const [route] of mocks.push.mock.calls) {
-    expect(route.query).toEqual({ type: 'game', session: 'running', mode: 'join' })
-  }
+  expect(mocks.post).not.toHaveBeenCalled()
   mocks.get.mockResolvedValueOnce({ data: [] })
   await vi.advanceTimersByTimeAsync(15000)
   expect(wrapper.find('.live-frame').exists()).toBe(false)
-  expect(wrapper.findAll('[data-couch-item]')).toHaveLength(2)
+  expect(wrapper.findAll('[data-continue-id]')).toHaveLength(2)
 })
 
-it('explains why a full session cannot be joined without adding a play prompt', async () => {
+it('offers stop even when both device slots are occupied', async () => {
   mocks.get.mockImplementation(async (path) => ({
     data: path.endsWith('sessions') ? [{ ...active, devices: 2 }] : [],
   }))
   await show()
   expect(wrapper.get('.continue-watching-card').text()).toContain('viewingHistory.twoDevices')
-  expect(wrapper.find('.takeover').exists()).toBe(false)
-  expect(wrapper.find('.play-icon').exists()).toBe(false)
-  const card = wrapper.get('[data-couch-item]')
-  await card.trigger('click')
-  await card.trigger('tv-play')
+  const card = wrapper.get('[data-continue-id]')
+  await card.get('.preview').trigger('click')
+  expect(wrapper.get('[data-action="join"]').classes()).toContain('disabled')
+  expect(wrapper.get('[data-action="takeover"]').classes()).toContain('disabled')
+  expect(wrapper.get('[data-action="stop"]').classes()).not.toContain('disabled')
   expect(mocks.push).not.toHaveBeenCalled()
   expect(wrapper.find('q-linear-progress-stub').exists()).toBe(false)
 })
@@ -173,7 +206,7 @@ it('never loads previews in movie rows', async () => {
   expect(mocks.get).toHaveBeenCalledWith('/api/coordinator/sessions', {
     params: { previews: false },
   })
-  expect(wrapper.find('[data-couch-item="live-running"]').exists()).toBe(false)
+  expect(wrapper.find('[data-continue-id="live-running"]').exists()).toBe(false)
   expect(wrapper.find('.live-frame').exists()).toBe(false)
 })
 
@@ -208,17 +241,17 @@ it('refreshes the live frame after the server cache expires and stops on unmount
   expect(mocks.get).not.toHaveBeenCalled()
 })
 
-it('tracks active devices independently without changing the action on a movie', async () => {
+it('tracks active devices independently and opens movie details from the title', async () => {
   await show({ contentType: 'movie' })
   const update = ws.onGlobalEvent.mock.calls[0][1]
-  const movie = wrapper.get('[data-couch-item="movie"]')
+  const movie = wrapper.get('[data-continue-id="movie"]')
   const event = { device_id: 'tv', media_guid: 'movie', is_playing: true }
   update(event)
   update({ ...event, device_id: 'pc' })
   update({ ...event, is_playing: false })
   await flushPromises()
   expect(movie.classes()).toContain('live-frame')
-  await movie.trigger('click')
+  await movie.get('.poster-caption').trigger('click')
   expect(mocks.push).toHaveBeenCalledWith('/media/movie')
   update({ ...event, device_id: 'pc', media_guid: null })
   await flushPromises()
@@ -270,7 +303,7 @@ it('marks a connected player on load and ignores an older event after pause', as
       },
     })
   await show({ contentType: 'movie' })
-  expect(wrapper.get('.live-frame').attributes('data-couch-item')).toBe('row')
+  expect(wrapper.get('.live-frame').attributes('data-continue-id')).toBe('row')
   expect(wrapper.findAll('.live-frame')).toHaveLength(1)
   const update = ws.onGlobalEvent.mock.calls[0][1]
   update({
@@ -297,12 +330,12 @@ it('discovers a remote episode even when the initial resume list is empty', asyn
     return { data: { items: [] } }
   })
   await show()
-  expect(wrapper.find('[data-couch-item]').exists()).toBe(false)
+  expect(wrapper.find('[data-continue-id]').exists()).toBe(false)
   const update = ws.onGlobalEvent.mock.calls[0][1]
   const event = { device_id: 'pc', media_guid: 'ep', media_type: 'episode', is_playing: true }
   update(event)
   await flushPromises()
-  expect(wrapper.get('[data-couch-item="entry"]').classes()).toContain('live-frame')
+  expect(wrapper.get('[data-continue-id="entry"]').classes()).toContain('live-frame')
   expect(lookup).toHaveBeenCalledWith({ content_guid: 'ep', current_only: true, per_page: 1 })
   update({ ...event, position_seconds: 45 })
   await flushPromises()
@@ -312,7 +345,7 @@ it('discovers a remote episode even when the initial resume list is empty', asyn
   update({ ...event, is_playing: false })
   await flushPromises()
   expect(history).toHaveBeenCalledTimes(2)
-  expect(wrapper.get('[data-couch-item="entry"]').classes()).not.toContain('live-frame')
+  expect(wrapper.get('[data-continue-id="entry"]').classes()).not.toContain('live-frame')
 })
 
 it('reloads history on return and reconnect, keeping series out of movie rows', async () => {
@@ -330,12 +363,12 @@ it('reloads history on return and reconnect, keeping series out of movie rows', 
   saved = [{ guid: 'resumed', content_type: 'movie', movie_guid: 'movie' }]
   document.dispatchEvent(new Event('visibilitychange'))
   await flushPromises()
-  expect(wrapper.find('[data-couch-item="resumed"]').exists()).toBe(true)
+  expect(wrapper.find('[data-continue-id="resumed"]').exists()).toBe(true)
   saved = []
   ws.onReconnected.mock.lastCall[0]()
   await flushPromises()
   expect(history).toHaveBeenCalledTimes(3)
-  expect(wrapper.find('[data-couch-item="resumed"]').exists()).toBe(false)
+  expect(wrapper.find('[data-continue-id="resumed"]').exists()).toBe(false)
 })
 
 it('requests a preview ticket and keeps the snapshot under the live canvas', async () => {
@@ -379,7 +412,7 @@ it.each([null, 'episode'])(
     }))
     await show({ contentType })
     const frames = () =>
-      wrapper.findAll('.live-frame').map((card) => card.attributes('data-couch-item'))
+      wrapper.findAll('.live-frame').map((card) => card.attributes('data-continue-id'))
     const games = contentType ? [] : ['live-running']
     expect(frames()).toEqual([...games, 'history-row'])
     media.paused = true
@@ -424,20 +457,22 @@ it.each([true, false])(
     })
     await show()
     expect(wrapper.findAll('.session-pair .live-frame')).toHaveLength(2)
-    expect(wrapper.find('[data-couch-item="old-card"]').exists()).toBe(false)
-    const current = wrapper.get('[data-couch-item="new-card"]')
+    expect(wrapper.find('[data-continue-id="old-card"]').exists()).toBe(false)
+    const current = wrapper.get('[data-continue-id="new-card"]')
     expect(Number(current.get('q-linear-progress-stub').attributes('value'))).toBeCloseTo(
       2460 / 2610,
     )
-    await current.trigger('tv-play')
-    expect(mocks.push.mock.calls[0][0].path).toBe('/play/new')
+    await current.get('.preview').trigger('tv-play')
+    expect(wrapper.find('[data-action="takeover"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+    expect(mocks.push).not.toHaveBeenCalled()
     context.media_age_seconds = 10
     await vi.advanceTimersByTimeAsync(8500)
     expect(lookups).toBe(1)
     await vi.advanceTimersByTimeAsync(2001)
     expect(wrapper.find('.session-pair').exists()).toBe(false)
-    expect(wrapper.find('[data-couch-item="new-card"]').exists()).toBe(false)
-    expect(wrapper.find('[data-couch-item="old-card"]').exists()).toBe(previous)
+    expect(wrapper.find('[data-continue-id="new-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-continue-id="old-card"]').exists()).toBe(previous)
   },
 )
 
@@ -496,12 +531,12 @@ it('links only the matching PiP card and keeps both actions and the rest of the 
   expect(pair.attributes('role')).toBe('group')
   expect(pair.get('.session-link').attributes('aria-hidden')).toBe('true')
   const ids = () =>
-    wrapper.findAll('[data-couch-item]').map((el) => el.attributes('data-couch-item'))
+    wrapper.findAll('[data-continue-id]').map((el) => el.attributes('data-continue-id'))
   expect(ids()).toEqual(['live-running', 'series-row', 'live-other', 'unrelated'])
   expect(pair.findAll('.continue-watching-card')).toHaveLength(2)
-  await pair.get('[data-couch-item="live-running"]').trigger('click')
-  expect(mocks.push.mock.calls[0][0].query.session).toBe('running')
-  await pair.get('[data-couch-item="series-row"]').trigger('click')
+  await pair.get('[data-continue-id="live-running"] .poster-caption').trigger('click')
+  expect(mocks.push.mock.calls[0][0]).toBe('/media/game')
+  await pair.get('[data-continue-id="series-row"] .poster-caption').trigger('click')
   expect(mocks.push).toHaveBeenLastCalledWith('/media/series')
   companion.paused = true
   await vi.advanceTimersByTimeAsync(8500)
@@ -572,6 +607,7 @@ it('uses poster captions below the paired previews, including game and episode y
               episode_guid: media.guid,
               content_type: 'episode',
               show_title: 'Universe',
+              duration_seconds: 420,
               season_number: 1,
               episode_number: 4,
               media_item: { guid: media.guid, title: 'Darkness', release_date: '2009-10-16' },
@@ -591,7 +627,7 @@ it('uses poster captions below the paired previews, including game and episode y
 })
 
 it.each(['music', 'song', 'songs'])(
-  'opens the %s album on the cover and resumes the saved song only on Play',
+  'opens the %s album from its title and resumes the saved song on the cover',
   async (content_type) => {
     const song = {
       guid: 'row',
@@ -621,11 +657,11 @@ it.each(['music', 'song', 'songs'])(
     expect(card.getComponent({ name: 'ArtworkImage' }).props('src')).toBe('/api/album.jpg')
     expect(card.get('.poster-caption strong').text()).toBe('Album')
     expect(card.get('.poster-caption .ellipsis').text()).toBe('1993 · Artist')
-    await card.get('.music-cover').trigger('click')
+    await card.get('.poster-caption').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/media/album')
     expect(mocks.music).not.toHaveBeenCalled()
-    expect(card.get('.play-icon').attributes('aria-label')).toContain('Track')
-    await card.get('.play-icon').trigger('click')
+    expect(card.get('.preview').attributes('aria-label')).toContain('Track')
+    await card.get('.preview').trigger('click')
     await flushPromises()
     expect(mocks.music).toHaveBeenCalledWith({ guid: 'song' }, { resumeAt: 85 })
     expect(mocks.push).toHaveBeenCalledTimes(1)
@@ -646,10 +682,10 @@ it('opens an artist for an albumless track and keeps the TV play shortcut', asyn
   await show()
   const card = wrapper.get('.music-card .continue-watching-card')
   expect(card.get('.poster-caption strong').text()).toBe('Artist')
-  await card.trigger('keydown.enter')
+  await card.get('.poster-caption').trigger('keydown.enter')
   expect(mocks.push).toHaveBeenCalledWith('/media/artist')
   expect(mocks.music).not.toHaveBeenCalled()
-  await card.trigger('tv-play')
+  await card.get('.preview').trigger('tv-play')
   await flushPromises()
   expect(mocks.music).toHaveBeenCalledWith({ guid: 'song' }, { resumeAt: 42 })
 })
@@ -674,14 +710,317 @@ it('pairs the playing song with the game once and restores the album card afterw
     return { data: { items: [track('new')] } }
   })
   await show()
-  const playing = wrapper.get('.session-pair [data-couch-item="new-row"]')
+  const playing = wrapper.get('.session-pair [data-continue-id="new-row"]')
   expect(playing.get('.poster-caption strong').text()).toBe('Album')
-  expect(wrapper.find('[data-couch-item="old-row"]').exists()).toBe(false)
-  await playing.get('.music-play').trigger('click')
-  await flushPromises()
-  expect(mocks.music).toHaveBeenCalledWith({ guid: 'new' }, { resumeAt: 56 })
+  expect(wrapper.find('[data-continue-id="old-row"]').exists()).toBe(false)
+  await playing.get('.preview').trigger('click')
+  expect(wrapper.find('[data-action="takeover"]').exists()).toBe(true)
+  expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+  expect(mocks.music).not.toHaveBeenCalled()
   media.paused = true
   await vi.advanceTimersByTimeAsync(8500)
   expect(wrapper.find('.session-pair').exists()).toBe(false)
-  expect(wrapper.get('.music-card [data-couch-item="old-row"]').exists()).toBe(true)
+  expect(wrapper.get('.music-card [data-continue-id="old-row"]').exists()).toBe(true)
+})
+
+it.each(['movie', 'book', 'game'])(
+  'plays an inactive %s from the artwork, and opens details only from the title',
+  async (type) => {
+    const item = { guid: 'row', content_type: type, media_item: { guid: 'id', title: 'Title' } }
+    mocks.get.mockImplementation(async (path) => ({
+      data: path.endsWith('continue-watching') ? [item] : [],
+    }))
+    await show({ contentType: type })
+    await wrapper.get('.preview').trigger('click')
+    await flushPromises()
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith({ path: '/play/id', query: { type } })
+    expect(wrapper.find('.stream-choice').exists()).toBe(false)
+    await wrapper.get('.poster-caption').trigger('click')
+    expect(mocks.push).toHaveBeenLastCalledWith('/media/id')
+    expect(mocks.push).toHaveBeenCalledTimes(2)
+  },
+)
+
+it('offers a takeover of exactly the selected game without creating another session', async () => {
+  await show()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  expect(mocks.push).not.toHaveBeenCalled()
+  await wrapper.get('[data-action="takeover"]').trigger('click')
+  await flushPromises()
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
+    path: '/play/game',
+    query: { type: 'game', session: 'running', mode: 'takeover' },
+  })
+  expect(mocks.post).not.toHaveBeenCalled()
+})
+
+it('confirms ending a game and rejects a replaced session, even for the same game', async () => {
+  await show()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  await wrapper.get('[data-action="stop"]').trigger('click')
+  expect(wrapper.text()).toContain('viewingHistory.confirmEndGame')
+  expect(mocks.post).not.toHaveBeenCalled()
+  mocks.get.mockResolvedValueOnce({ data: [{ ...active, session_id: 'changed' }] })
+  const confirm = () => wrapper.get('.stream-choice button.bg-negative').trigger('click')
+  await confirm()
+  await flushPromises()
+  expect(mocks.post).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('viewingHistory.streamChanged')
+  await confirm()
+  await flushPromises()
+  expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/api/coordinator/sessions/stop', {
+    session_id: 'running',
+  })
+})
+
+it('never silently joins a parked game that someone resumed meanwhile', async () => {
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...active, devices: 0 }] : [],
+  }))
+  await show()
+  mocks.get.mockResolvedValueOnce({ data: [active] })
+  await wrapper.get('.live-frame .preview').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-action="join"]').exists()).toBe(true)
+  expect(mocks.push).not.toHaveBeenCalled()
+})
+
+it('takes over a remote movie at its current position and pauses only after a local heartbeat', async () => {
+  const { confirmPlayback } = await import('src/features/remote-control/mediaHandoff')
+  await show({ contentType: 'movie' })
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  update({
+    device_id: 'tv',
+    media_guid: 'movie',
+    media_type: 'movie',
+    position_seconds: 4,
+    is_playing: true,
+  })
+  await flushPromises()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+  expect(mocks.push).not.toHaveBeenCalled()
+  const playing = {
+    media_guid: 'movie',
+    media_type: 'movie',
+    position_seconds: 55,
+    is_playing: true,
+  }
+  mocks.get.mockResolvedValue({ data: { now_playing: playing } })
+  await wrapper.get('[data-action="takeover"]').trigger('click')
+  await flushPromises()
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
+    path: '/play/movie',
+    query: { type: 'movie', t: '55' },
+  })
+  expect(mocks.post).not.toHaveBeenCalled()
+  await confirmPlayback('movie', 56)
+  expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/api/devices/by-id/tv/commands', {
+    command: 'pause',
+    payload: { expected_media_guid: 'movie' },
+  })
+})
+
+it('lets the user stop just one of two devices, and drops the open dialog on logout', async () => {
+  await show({ contentType: 'movie' })
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  for (const id of ['tv', 'pc'])
+    update({
+      device_id: id,
+      device_name: id.toUpperCase(),
+      media_guid: 'movie',
+      media_type: 'movie',
+      is_playing: true,
+    })
+  await flushPromises()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  const sources = wrapper.getComponent(QSelect)
+  expect(sources.props('options').map((o) => o.label)).toEqual(['TV', 'PC'])
+  sources.vm.$emit('update:modelValue', 1)
+  await wrapper.get('[data-action="stop"]').trigger('click')
+  await flushPromises()
+  expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/api/devices/by-id/pc/commands', {
+    command: 'stop',
+    payload: { expected_media_guid: 'movie' },
+  })
+  await wrapper.get('.live-frame .preview').trigger('click')
+  auth.user = null
+  await flushPromises()
+  expect(wrapper.find('.stream-choice').exists()).toBe(false)
+})
+
+it.each(['takeover', 'stop'])(
+  'targets only the PiP playback with %s and leaves the game connected',
+  async (action) => {
+    const { confirmPlayback } = await import('src/features/remote-control/mediaHandoff')
+    const media = { playback_id: 'one', guid: 'movie', kind: 'movie', position: 56 }
+    mocks.get.mockImplementation(async (path) => ({
+      data: path.endsWith('sessions')
+        ? [{ ...active, context: { media, media_age_seconds: 1 } }]
+        : path.endsWith('continue-watching')
+          ? [
+              {
+                guid: 'card',
+                content_type: 'movie',
+                movie_guid: 'movie',
+                media_item: { guid: 'movie', title: 'Title' },
+              },
+            ]
+          : [],
+    }))
+    await show()
+    await wrapper.get('.session-pair [data-continue-id="card"] .preview').trigger('click')
+    expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+    await wrapper.get('[data-action="' + action + '"]').trigger('click')
+    await flushPromises()
+    if (action === 'takeover') {
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
+        path: '/play/movie',
+        query: { type: 'movie', t: '57' },
+      })
+      expect(mocks.remove).not.toHaveBeenCalled()
+      await confirmPlayback('movie', 58)
+    } else expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(
+      '/api/devices/game/running/companion/one',
+      { params: { media_guid: 'movie' } },
+    )
+    expect(mocks.post).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps the active frame when previews, year and progress are switched off', async () => {
+  const movie = {
+    guid: 'row',
+    content_type: 'movie',
+    progress_percentage: 35,
+    media_item: { guid: 'film', year: 2020, title: 'Film' },
+  }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('continue-watching') ? [movie] : [],
+  }))
+  await show()
+  ws.onGlobalEvent.mock.calls[0][1]({
+    device_id: 'tv',
+    media_guid: 'film',
+    media_type: 'movie',
+    position_seconds: 80,
+    is_playing: true,
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('2020')
+  expect(wrapper.findComponent({ name: 'LiveMediaPreview' }).exists()).toBe(true)
+  expect(wrapper.get('q-linear-progress-stub').attributes('value')).toBe('0.35')
+  fields.value = {
+    live_preview: false,
+    show_year: false,
+    show_progress: false,
+    resolution: '4K',
+    local: true,
+  }
+  await flushPromises()
+  expect(wrapper.find('.live-frame').exists()).toBe(true)
+  expect(wrapper.findComponent({ name: 'LiveMediaPreview' }).exists()).toBe(false)
+  expect(wrapper.find('q-linear-progress-stub').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('2020')
+  expect(wrapper.text()).toContain('4K')
+})
+
+it('uses the same book for audiobook history, live controls and takeover', async () => {
+  const book = {
+    guid: 'row',
+    content_type: 'books',
+    media_item: { guid: 'book', title: 'Book', media_type: 'BOOKS' },
+  }
+  const now = {
+    media_guid: 'book',
+    media_type: 'audiobook',
+    is_playing: true,
+    position_seconds: 29,
+  }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('continue-watching')
+      ? [book]
+      : path.endsWith('/session')
+        ? { now_playing: now }
+        : [],
+  }))
+  await show({ contentType: 'book' })
+  ws.onGlobalEvent.mock.calls[0][1]({ device_id: 'phone', ...now })
+  await flushPromises()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+  await wrapper.get('[data-action="takeover"]').trigger('click')
+  await flushPromises()
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
+    path: '/play/book',
+    query: { type: 'book', t: '29' },
+  })
+  expect(mocks.clearRemote).toHaveBeenCalledOnce()
+  expect(mocks.post).not.toHaveBeenCalled()
+  const { confirmPlayback } = await import('src/features/remote-control/mediaHandoff')
+  await confirmPlayback('book', 30)
+  expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/api/devices/by-id/phone/commands', {
+    command: 'pause',
+    payload: { expected_media_guid: 'book' },
+  })
+})
+
+it.each(['takeover', 'stop'])(
+  'opens or closes the local audio player without restarting the song (%s)',
+  async (action) => {
+    mocks.audio.currentTrack = { guid: 'song' }
+    mocks.audio.isPlaying = true
+    ws.currentPlayback.value = { mediaGuid: 'song', mediaType: 'audio', isPlaying: true }
+    mocks.get.mockImplementation(async (path) => ({
+      data: path.endsWith('continue-watching')
+        ? [
+            {
+              guid: 'history',
+              content_type: 'music',
+              song_guid: 'song',
+              media_item: { guid: 'song', title: 'Song', media_type: 'SONGS' },
+            },
+          ]
+        : [],
+    }))
+    await show({ contentType: 'music' })
+    await wrapper.get('.live-frame .preview').trigger('click')
+    expect(wrapper.find('[data-action="join"]').exists()).toBe(false)
+    await wrapper.get('[data-action="' + action + '"]').trigger('click')
+    await flushPromises()
+    expect(mocks.audio.expanded).toBe(action === 'takeover')
+    expect(mocks.audio.close).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0)
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.music).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+  },
+)
+
+it('discards a pending transfer if the user switches accounts during the session read', async () => {
+  await show({ contentType: 'movie' })
+  const now = {
+    device_id: 'tv',
+    media_guid: 'movie',
+    media_type: 'movie',
+    is_playing: true,
+    position_seconds: 19,
+  }
+  ws.onGlobalEvent.mock.calls[0][1](now)
+  await flushPromises()
+  await wrapper.get('.live-frame .preview').trigger('click')
+  let resolve
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise((next) => {
+        resolve = next
+      }),
+  )
+  await wrapper.get('[data-action="takeover"]').trigger('click')
+  auth.user = { guid: 'different' }
+  resolve({ data: { now_playing: now } })
+  await flushPromises()
+  expect(mocks.push).not.toHaveBeenCalled()
+  expect(mocks.post).not.toHaveBeenCalled()
+  expect(wrapper.find('.stream-choice').exists()).toBe(false)
 })

@@ -5,7 +5,8 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 candidate=${1:?Pass the candidate image tag}
 [[ $candidate =~ ^[[:alnum:]_][[:alnum:]_.-]{0,127}$ ]] || exit 2
-baseline=${2:-2026.12.0-beta.3}
+baseline=${2:-2026.12.0-beta.4}
+baseline_runner=lightrays
 # Pin the released Compose file itself so moving paths or rewriting history
 # cannot change which configuration is paired with the baseline images.
 case "$baseline" in
@@ -18,6 +19,12 @@ case "$baseline" in
         baseline_compose_blob=fcb153a32802b174b70952c9c0a01a3322e0ea7c
         expected_schema=billinglink001
         expected_grants='["activity"]'
+        ;;
+    2026.12.0-beta.4)
+        baseline_compose_blob=5ba9028c6633906c28e742929e21f3bb34c69be7
+        expected_schema=plays001
+        expected_grants='["activity"]'
+        baseline_runner=coordinator
         ;;
     *) echo "Unsupported upgrade baseline: $baseline" >&2; exit 2 ;;
 esac
@@ -115,12 +122,20 @@ WITH movie AS (
 )
 INSERT INTO viewing_history (user_guid, media_item_guid, progress_seconds, progress_percentage, is_completed)
 SELECT "user".guid, file.media_item_guid, 31, 25, false FROM "user", file;
+SELECT to_regclass('public.media_case') IS NOT NULL AS shared_cases \gset
+\if :shared_cases
 INSERT INTO media_case (guid, user_guid, media_item_guid, kind, quality, status, thread, dispatch_id)
 SELECT gen_random_uuid(), user_guid, media_item_guid, 'request', 'hd', 'queued',
        '[{"text":"Please add"}]', gen_random_uuid() FROM viewing_history;
 INSERT INTO media_case (guid, user_guid, media_item_guid, kind, quality, status, thread)
 SELECT gen_random_uuid(), user_guid, media_item_guid, 'broken_file', 'auto', 'pending',
        '[{"text":"No picture"}]' FROM viewing_history;
+\else
+INSERT INTO media_request (guid, user_guid, media_item_guid, status, thread, dispatch_id)
+SELECT gen_random_uuid(), user_guid, media_item_guid, 'queued', '[{"text":"Please add"}]', gen_random_uuid() FROM viewing_history;
+INSERT INTO media_issue (guid, user_guid, media_item_guid, reason, status, thread)
+SELECT gen_random_uuid(), user_guid, media_item_guid, 'broken_file', 'pending', '[{"text":"No picture"}]' FROM viewing_history;
+\endif
 WITH client AS (
     INSERT INTO downloader (label, type, host, ssl, verify_ssl)
     VALUES ('Fixture', 'usenet_downloader', 'http://127.0.0.1:1', false, true)
@@ -132,20 +147,29 @@ INSERT INTO api_key (guid, user_guid, name, key_prefix, key_hash, created_at)
 SELECT gen_random_uuid(), guid, 'Fixture', 'unused', 'disabled', now() FROM "user";
 INSERT INTO container_profile (name, kind, docker_image, env, state_scope)
 VALUES ('upgrade-fixture', 'steam', 'example.invalid/custom:1', '{"FLAG":"test"}', 'user');
+SQL
+sql <<SQL
 INSERT INTO media_item (guid, title, media_type, availability_status, monitored, created_at, updated_at, extra_data)
 VALUES (gen_random_uuid(), 'Game upgrade fixture', 'GAMES', 'AVAILABLE', false, now(), now(),
-        '{"lightrays":{"profile":"upgrade-fixture","app_ref":"123"},"other":true}');
+        '{"$baseline_runner":{"profile":"upgrade-fixture","app_ref":"123"},"other":true}');
 INSERT INTO settings (id, key, value, created_at, updated_at)
-VALUES (gen_random_uuid(), 'computing.lightrays_hosts', '[{"id":"default"}]', now(), now()),
-       (gen_random_uuid(), 'lightrays.inactivity_notification', '30', now(), now())
+VALUES (gen_random_uuid(), 'computing.${baseline_runner}_hosts', '[{"id":"default"}]', now(), now()),
+       (gen_random_uuid(), '$baseline_runner.inactivity_notification', '30', now(), now())
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 SQL
 if [[ $expected_grants != '[]' ]]; then
     sql <<<"UPDATE api_key SET mcp_permissions = '$expected_grants' WHERE name = 'Fixture'"
 fi
 original=$(library_state)
-request=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_case WHERE kind='request'")
-issue=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, kind FROM media_case WHERE kind='broken_file'")
+request_sql='SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_request'
+issue_sql='SELECT guid, user_guid, media_item_guid, status, thread, reason FROM media_issue WHERE automation_state IS NULL'
+if [[ $baseline_runner == coordinator ]]; then
+    request=$(sql <<<"$request_sql")
+    issue=$(sql <<<"$issue_sql")
+else
+    request=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_case WHERE kind='request'")
+    issue=$(sql <<<"SELECT guid, user_guid, media_item_guid, status, thread, kind FROM media_case WHERE kind='broken_file'")
+fi
 test -n "$request" && test -n "$issue" || exit 1
 grep -Fq '|/library/movies/Upgrade.webm|' <<<"$original"
 grep -Fq '|Paused|35' <<<"$original"
@@ -153,13 +177,13 @@ grep -Fq '|Paused|35' <<<"$original"
 docker compose exec -T backend sh -ec 'printf "saved" > /user-data/upgrade-test.save'
 key=$(key_hash)
 test -n "$key"
-runner_key=$(runner_key_hash lightrays)
+runner_key=$(runner_key_hash "$baseline_runner")
 test -n "$runner_key"
-# The older baseline has its game service behind an optional profile.
+# Write only the test profile in the current baseline's state directory.
 docker compose run --rm --no-deps -T --entrypoint sh init -ec '
-    mkdir -p /state/lightrays/state/apps_state
-    printf "game profile" > /state/lightrays/state/apps_state/upgrade-test
-'
+    mkdir -p "/state/$1/state/apps_state"
+    printf "game profile" > "/state/$1/state/apps_state/upgrade-test"
+' sh "$baseline_runner"
 bash streamarr.sh backup
 snapshots=(snapshots/*)
 test "${#snapshots[@]}" = 1
@@ -174,8 +198,8 @@ after=$(schema)
 test -n "$after" && test "$before" != "$after" || exit 1
 verify
 verify_runner coordinator
-test "$(sql <<<'SELECT guid, user_guid, media_item_guid, status, thread, dispatch_id FROM media_request')" = "$request"
-test "$(sql <<<'SELECT guid, user_guid, media_item_guid, status, thread, reason FROM media_issue WHERE automation_state IS NULL')" = "$issue"
+test "$(sql <<<"$request_sql")" = "$request"
+test "$(sql <<<"$issue_sql")" = "$issue"
 echo "Verified separate requests and issues, including comments and queued dispatch"
 docker compose exec -T backend sh -ec 'test "$(cat /state/coordinator/apps_state/upgrade-test)" = "game profile"'
 echo "Verified Coordinator key, host and game settings and persistent game profiles"
@@ -194,5 +218,5 @@ export DATA_DIR="$root/restored"
 bash streamarr.sh restore "$snapshot"
 test "$(schema)" = "$before"
 verify
-verify_runner lightrays
+verify_runner "$baseline_runner"
 echo "Rollback verified: $before"

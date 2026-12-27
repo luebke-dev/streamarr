@@ -14,7 +14,7 @@ The user guide explains [how to sign in](../user-guide/account.md) and [where to
 
 - **Browser**. Open your server URL. The web player uses the formats your browser supports.
 - **[Android](../user-guide/android.md)**. Choose a signed APK for the native video and game players, system media controls and offline files.
-- **[Desktop](../user-guide/desktop.md)**. Get a Linux or Windows build and check its playback dependencies.
+- **[Desktop](../user-guide/desktop.md)**. Get a Linux or Windows build and check its playback dependencies. Both the desktop and Android apps can [save movies, episodes, music and books offline](../user-guide/devices.md#offline-downloads).
 - **Apple platforms**. [iPhone, iPad, Mac and Apple TV builds](https://github.com/luebke-dev/streamarr/blob/main/apps/client/native/apple/README.md) are experimental and have different feature sets.
 
 The guides use English button names. To change the language for your account, open **Settings → Languages**.
@@ -91,6 +91,14 @@ sudo bash /opt/streamarr/streamarr.sh check-gpu
 Choose the cards to test. The command uses the installed image and leaves running services and device grants unchanged.
 
 ## Storage
+
+### How much space do you need?
+
+With a fast internet connection, you can get started with a smaller disk. Set up [on-demand downloads](../administration/acquisition.md) with your own indexers and downloaders. When you press **Play** on a missing movie, TV episode or song, Streamarr looks for a matching release. Some videos can start during the download. Music waits for the selected track to be imported.
+
+Budget for the files you want to keep, such as your favorite albums or series, plus room for your largest simultaneous downloads, extraction and transcoding. For example, unpacking a 20 GB archive into 20 GB of video can briefly take 40 GB before you count the rest of the library. Downloaded files still use space until you remove them or your cleanup rules do.
+
+### Where to store each kind of data
 
 Keep the database, artwork and preview caches on an SSD when possible. The guided setup defaults to `/var/lib/streamarr`. Manual Compose defaults to `./data`. You can split the following folders during [installation](installation.md#before-you-confirm). Check free space on the disk that holds Docker images as well. You can keep movies and shows on a NAS and choose a separate folder for games.
 

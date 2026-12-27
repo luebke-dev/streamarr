@@ -51,6 +51,10 @@ export async function getGamePlatforms(mediaGuid) {
   return response.data
 }
 
+export function selectGameRom(mediaGuid, fileGuid) {
+  return api.put(`/api/coordinator/platforms/${mediaGuid}/rom`, { file_guid: fileGuid })
+}
+
 /** Stop a running game-streaming session. */
 export function stopGameSession(sessionId) {
   return api.post('/api/coordinator/stop', { session_id: sessionId })

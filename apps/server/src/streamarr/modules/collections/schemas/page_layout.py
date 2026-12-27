@@ -46,6 +46,7 @@ class PageSectionRendered(PageSectionRead):
     rendered_items: list[dict[str, Any]] = Field(default_factory=list)
     rendered_prefix_lists: list[dict[str, Any]] = Field(default_factory=list)
     rendered_list_guid: uuid.UUID | None = None
+    rendered_genres: list[dict[str, Any]] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +91,7 @@ class PageLayoutRenderedRead(PageLayoutBase):
     cache_status: str = "fresh"
     # Distinct from an empty custom layout or a row with no matches.
     catalog_empty: bool = False
+    only_metadata: bool = False
     # Count of sections the server skipped because they had no content
     # for this user. Surfaced for admin/debug tooling — frontend doesn't
     # need to react.

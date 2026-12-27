@@ -24,11 +24,6 @@ export async function setUserAgeLimit(guid, age) {
 
 // --- Account detail panels ---
 
-export async function getUserStats(guid) {
-  const { data } = await api.get('/api/users/' + guid + '/stats')
-  return data
-}
-
 export async function getUserViewingHistory(guid, page, perPage) {
   const { data } = await api.get('/api/users/' + guid + '/viewing-history', {
     params: { page, per_page: perPage },
@@ -52,6 +47,11 @@ export async function getUserDevices(guid, page, pageSize) {
   const { data } = await api.get('/api/devices/user/' + guid, {
     params: { page, page_size: pageSize },
   })
+  return data
+}
+
+export async function getDeviceSession(guid) {
+  const { data } = await api.get(`/api/devices/${guid}/session`)
   return data
 }
 
@@ -132,21 +132,3 @@ export async function updateInvite(guid, inviteData) {
 }
 
 // MCP uses the existing per-user API key lifecycle with its own explicit grants.
-export async function getMcpAccess(userGuid) {
-  return (await api.get('/api/api-keys/mcp', { params: { user_guid: userGuid } })).data
-}
-
-export async function createMcpKey(userGuid, name, permissions = []) {
-  return (
-    await api.post('/api/api-keys', {
-      scope: 'mcp',
-      user_guid: userGuid,
-      name,
-      mcp_permissions: permissions,
-    })
-  ).data
-}
-
-export async function revokeMcpKey(guid) {
-  await api.post(`/api/api-keys/${guid}/revoke`)
-}

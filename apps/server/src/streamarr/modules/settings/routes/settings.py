@@ -625,6 +625,7 @@ def _permission_settings_response(settings: dict) -> PermissionSettingsResponse:
         ),
         max_concurrent_streams=settings.get("permissions.max_concurrent_streams", 3),
         max_game_streams=settings.get("permissions.max_game_streams", 1),
+        mcp_enabled=settings.get("permissions.mcp_enabled") is True,
         max_video_quality=settings.get("permissions.max_video_quality", "uhd"),
         max_audio_quality=settings.get("permissions.max_audio_quality", "lossless"),
         max_concurrent_transcodings=settings.get(

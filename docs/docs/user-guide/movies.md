@@ -4,7 +4,7 @@ description: Find movies in Streamarr, select a release and use Smart Play to do
 
 # Movies
 
-Open **Movies** or [search](search.md) for a title. Select a poster for the synopsis, artwork and actions. The rows on the Movies page depend on your server’s [layout](../administration/page-layouts.md).
+Open **Movies** or [search](search.md) for a title. Select a poster for the synopsis, artwork and actions. You can [choose the rows](dashboard.md#customise-a-page) on the Movies page.
 
 ## The media detail page
 
@@ -18,7 +18,7 @@ Open **Movies** or [search](search.md) for a title. Select a poster for the syno
 | **Notify when available** | Follow a missing movie in **My requests**. You get a notification when a matching release is found. |
 | **Add to List** | Opens a dialog to pick one of your [lists](lists.md) |
 | **Favorite** | Heart icon — adds the title to your [favorites](favorites.md) |
-| **Like** / **Not interested** | [Rate this movie](favorites.md#adjusting-personal-recommendations) or select the same thumb again to clear your vote |
+| **Not interested** | [Hide this suggestion](favorites.md#adjusting-personal-recommendations) or select the thumbs-down button again to undo it |
 | **Mark as played** / **Mark as unplayed** | Change the movie’s watched status |
 | **Report Problem** | Select the flag to report an issue with the movie. |
 | **Acquisition** | Admins can select the sliders to review release decisions for this movie. |

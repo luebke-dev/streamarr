@@ -4,7 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from streamarr.modules.libraries.services.library_post_scan import PostScanEnqueuers, dispatch_post_scan
+from streamarr.modules.libraries.services.library_post_scan import (
+    PostScanEnqueuers,
+    dispatch_post_scan,
+)
 from streamarr.modules.libraries.services.library_scanner import LibraryReconcileResult
 
 
@@ -19,7 +22,7 @@ def _order_recorder():
     order: list[str] = []
 
     def _step(name):
-        async def _fn(*args, **kwargs):
+        async def _fn(*_args, **_kwargs):
             order.append(name)
         return _fn
 
@@ -81,3 +84,23 @@ async def test_nothing_breaks_without_an_identify_enqueuer():
 
     assert counts["identify"] == 0
     assert order == ["metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("providers, expected", [(None, 1), ([], 0), (["tmdb"], 0), (["igdb"], 1)])
+async def test_only_one_igdb_batch_per_game_scan(providers, expected):
+    from unittest.mock import AsyncMock
+
+    library = SimpleNamespace(type="GAMES", settings={})
+    if providers is not None:
+        library.settings = {"options": {"metadata_providers": providers}}
+    identify, refresh = AsyncMock(), AsyncMock()
+    counts = await dispatch_post_scan(
+        library,
+        LibraryReconcileResult(added=2, media_item_guids=["a", "b", "a"]),
+        PostScanEnqueuers(identify=identify, metadata=refresh),
+    )
+    assert counts["identify"] == identify.await_count == expected
+    refresh.assert_not_awaited()
+    if expected:
+        identify.assert_awaited_once_with(game_ids=["a", "b"])

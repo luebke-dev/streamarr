@@ -10,10 +10,11 @@
 </template>
 
 <script setup>
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useIntersection } from 'quasar'
 import { usePosterSource } from 'src/features/library/artwork/usePosterSource'
 
-const props = defineProps({ src: String })
+const props = defineProps({ src: String, eager: Boolean })
 const emit = defineEmits(['error'])
 const image = ref(null)
 const failed = ref(false)
@@ -23,34 +24,23 @@ watch(
     failed.value = false
   },
 )
-const visible = ref(typeof IntersectionObserver === 'undefined' || !props.src?.startsWith('/api/'))
+// Authenticated images use blobs, so loading="lazy" alone cannot defer them.
+// Quasar pools observers for every poster sharing this margin.
+const immediate = computed(
+  () =>
+    props.eager || typeof IntersectionObserver === 'undefined' || !props.src?.startsWith('/api/'),
+)
+const { isIntersecting } = useIntersection(() => ({
+  target: image,
+  disabled: immediate.value,
+  rootMargin: '400px',
+  once: true,
+}))
 const url = usePosterSource(
-  () => (visible.value ? props.src : null),
+  () => (immediate.value || isIntersecting.value ? props.src : null),
   () => {
     failed.value = true
     emit('error')
   },
 )
-
-// Authenticated images are fetched as blobs, so native loading="lazy" alone
-// cannot defer requests for cards outside a long carousel.
-let observer
-onMounted(() => {
-  const el = image.value?.$el
-  if (visible.value || !el) {
-    visible.value = true
-    return
-  }
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) {
-        visible.value = true
-        observer.disconnect()
-      }
-    },
-    { rootMargin: '400px' },
-  )
-  observer.observe(el)
-})
-onBeforeUnmount(() => observer?.disconnect())
 </script>

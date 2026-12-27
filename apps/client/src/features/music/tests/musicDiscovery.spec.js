@@ -28,16 +28,16 @@ it('keeps playable hits while a music source is busy and retries only the curren
     })
     await search.performSearch('Moon', { media_type: 'SONGS' })
     expect(search.searchResults.value).toEqual([local])
-    expect(search.incompleteMusic.value).toBe(true)
+    expect(search.incompleteTypes.value).toEqual(['music'])
     const saved = search.snapshot()
     search.resume(saved, 'Moon', { media_type: 'SONGS' })
     api.post.mockResolvedValueOnce({ data: { hits: [local] } })
     await search.retrySearch()
     expect(api.post.mock.calls[1][1]).toEqual(api.post.mock.calls[0][1])
-    expect(search.incompleteMusic.value).toBe(false)
+    expect(search.incompleteTypes.value).toEqual([])
     api.post.mockResolvedValueOnce({ data: { hits: [], partial: true, errors: ['tmdb_movies'] } })
     await search.performSearch('Film', { media_type: 'MOVIES' })
-    expect(search.incompleteMusic.value).toBe(false)
+    expect(search.incompleteTypes.value).toEqual(['movies'])
   } finally {
     app.unmount()
   }
@@ -97,6 +97,36 @@ const waitingForAlbum = {
   facets: { types: [{ key: 'music', doc_count: 1 }] },
 }
 
+it('tracks missed types independently and clears them after a successful retry', async () => {
+  api.post.mockReset()
+  const { search, app } = mountedSearch()
+  try {
+    api.post.mockResolvedValueOnce({
+      data: {
+        hits: [playable],
+        partial: true,
+        errors: ['openlibrary_books', 'musicbrainz_album', 'musicbrainz_artist'],
+      },
+    })
+    await search.performSearch('Moon')
+    expect(search.incompleteTypes.value).toEqual(['books', 'music'])
+    expect(search.searchResults.value).toEqual([playable])
+    const snapshot = search.snapshot()
+    api.post.mockResolvedValueOnce({
+      data: { hits: [], partial: true, errors: ['openlibrary_books'] },
+    })
+    await search.performSearch('Moon', { media_type: 'BOOKS' })
+    expect(search.incompleteTypes.value).toEqual(['books'])
+    search.resume(snapshot, 'Moon', {})
+    expect(search.incompleteTypes.value).toEqual(['books', 'music'])
+    api.post.mockResolvedValueOnce({ data: { hits: [] } })
+    await search.retrySearch()
+    expect(search.incompleteTypes.value).toEqual([])
+  } finally {
+    app.unmount()
+  }
+})
+
 it('shows local music early and automatically adds only the missing album section once', async () => {
   vi.useFakeTimers()
   api.post.mockReset()
@@ -117,7 +147,7 @@ it('shows local music early and automatically adds only the missing album sectio
     expect(api.post.mock.calls[1][1].availability).toBe('local')
     expect(search.searchResults.value).toEqual([playable])
     expect(search.loading.value).toBe(false)
-    expect(search.loadingMusic.value).toBe(true)
+    expect(search.loadingCatalog.value).toBe(true)
     finish({ data: waitingForAlbum })
     await pending
     await vi.advanceTimersByTimeAsync(4000)
@@ -126,8 +156,8 @@ it('shows local music early and automatically adds only the missing album sectio
     expect(search.searchResults.value).toEqual([playable, album])
     expect(search.totalResults.value).toBe(2)
     expect(search.typeCounts.value.music).toBe(2)
-    expect(search.incompleteMusic.value).toBe(false)
-    expect(search.loadingMusic.value).toBe(false)
+    expect(search.incompleteTypes.value).toEqual([])
+    expect(search.loadingCatalog.value).toBe(false)
   } finally {
     app.unmount()
     vi.useRealTimers()
@@ -146,8 +176,8 @@ it('preserves local results after a failed retry and never repeats an opt-in on 
     await search.performSearch('Moon', { media_type: 'MUSIC' })
     await vi.advanceTimersByTimeAsync(16000)
     expect(search.searchResults.value).toEqual([playable])
-    expect(search.loadingMusic.value).toBe(false)
-    expect(search.incompleteMusic.value).toBe(true)
+    expect(search.loadingCatalog.value).toBe(false)
+    expect(search.incompleteTypes.value).toEqual(['music'])
     await search.performSearch('Moon')
     await vi.advanceTimersByTimeAsync(16000)
     expect(api.post).toHaveBeenCalledTimes(3)

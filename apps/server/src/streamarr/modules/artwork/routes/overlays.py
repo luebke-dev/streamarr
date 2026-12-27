@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -26,10 +26,12 @@ from streamarr.modules.artwork.models.overlay import (
 )
 from streamarr.modules.artwork.overlays import OverlayService
 from streamarr.modules.artwork.overlays.renderer import iter_template_entries
-from streamarr.modules.artwork.overlays.service import (
-    _MEDIA_SCOPE_TOKENS,
-    _resolve_image_url,
+from streamarr.modules.artwork.overlays.scopes import (
+    COVER_TYPES,
+    item_scope,
+    matching_scopes,
 )
+from streamarr.modules.artwork.overlays.service import _resolve_image_url
 from streamarr.modules.artwork.routes._media_artwork import artwork_cache_url
 from streamarr.modules.artwork.schemas.overlay import (
     BulkRerenderResponse,
@@ -39,6 +41,7 @@ from streamarr.modules.artwork.schemas.overlay import (
     OverlayTemplateUpdate,
 )
 from streamarr.modules.artwork.services.image_cache import ImageCacheError
+from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import get_visible_media_item
 
 logger = logging.getLogger(__name__)
@@ -67,7 +70,7 @@ def invalidate_overlay_template_probe() -> None:
 
 async def _has_renderable_template(
     db: DatabaseSession,
-    media_type: object,
+    item: MediaItem,
     target: OverlayTarget,
 ) -> bool:
     """Whether enabling a render for this media type could produce anything.
@@ -79,12 +82,11 @@ async def _has_renderable_template(
     """
     from streamarr.modules.settings.services.store import SettingsService
 
-    token = getattr(media_type, "value", str(media_type))
-    scope = _MEDIA_SCOPE_TOKENS.get(token)
+    scope = item_scope(item)
     if scope is None:
         return False
 
-    cache_key = (token, target.value)
+    cache_key = (scope.value, target.value)
     now = time.monotonic()
     cached = _TEMPLATE_PROBE_CACHE.get(cache_key)
     if cached is not None and (now - cached[0]) < _TEMPLATE_PROBE_TTL_SECONDS:
@@ -97,7 +99,8 @@ async def _has_renderable_template(
                 select(OverlayTemplate.guid)
                 .where(OverlayTemplate.enabled.is_(True))
                 .where(OverlayTemplate.target == target)
-                .where(OverlayTemplate.media_scope == scope)
+                .where(OverlayTemplate.badge.is_(None))
+                .where(OverlayTemplate.media_scope.in_(matching_scopes(scope)))
                 .limit(1)
             )
         ).first() is not None
@@ -118,11 +121,20 @@ async def get_poster_badges(
     permissions: UserPermissionsDep,
     response: Response,
     guids: list[uuid.UUID] = Body(min_length=1, max_length=64),
+    include_parts: bool = False,
+    continue_card: bool = False,
 ):
     from streamarr.modules.artwork.overlays.badges import poster_badges
 
     response.headers["Cache-Control"] = "private, no-store"
-    return await poster_badges(db, current_user, permissions, guids)
+    return await poster_badges(
+        db,
+        current_user,
+        permissions,
+        guids,
+        include_parts=include_parts,
+        continue_card=continue_card,
+    )
 
 
 @router.get("", response_model=list[OverlayTemplateRead])
@@ -156,6 +168,22 @@ async def get_template(
     return template
 
 
+async def _invalidate_images(db: DatabaseSession, template: OverlayTemplate):
+    # A cached composite may include more than its primary template. Invalidate
+    # only the affected scope and target, never the source artwork.
+    if template.badge is not None:
+        return
+    ids = select(MediaItem.guid).where(
+        MediaItem.media_type.in_(COVER_TYPES[template.media_scope])
+    )
+    await db.execute(
+        delete(OverlayApplication).where(
+            OverlayApplication.target == template.target,
+            OverlayApplication.media_item_guid.in_(ids),
+        ).execution_options(synchronize_session=False)
+    )
+
+
 @router.post("", response_model=OverlayTemplateRead, status_code=201)
 async def create_template(
     payload: OverlayTemplateCreate,
@@ -175,6 +203,8 @@ async def create_template(
         version=1,
     )
     db.add(template)
+    if template.enabled:
+        await _invalidate_images(db, template)
     await db.commit()
     await db.refresh(template)
     invalidate_overlay_template_probe()
@@ -199,12 +229,20 @@ async def update_template(
             detail="System templates are read-only except for the 'enabled' toggle",
         )
 
+    if any(changes.get(key, True) is None for key in ("name", "enabled", "target", "media_scope", "elements", "z_order")):
+        raise HTTPException(422, detail="A required template field cannot be null")
+    old_scope = template.media_scope, template.target
+    was_enabled = template.enabled
+    if was_enabled:
+        await _invalidate_images(db, template)
     bump_version = any(
         key in changes
         for key in ("condition", "elements", "target", "media_scope", "z_order")
     )
     for key, value in changes.items():
         setattr(template, key, value)
+    if template.enabled and (not was_enabled or old_scope != (template.media_scope, template.target)):
+        await _invalidate_images(db, template)
     if bump_version:
         template.version = (template.version or 1) + 1
     template.updated_at = datetime.now(UTC)
@@ -227,6 +265,7 @@ async def delete_template(
         raise HTTPException(
             422, detail="System templates cannot be deleted; disable instead"
         )
+    await _invalidate_images(db, template)
     await db.delete(template)
     await db.commit()
     invalidate_overlay_template_probe()
@@ -321,6 +360,8 @@ async def rerender_template(
     if template is None:
         raise HTTPException(404, detail="Overlay template not found")
 
+    if template.badge is not None:
+        raise HTTPException(422, detail="Live poster fields do not need rendering")
     from streamarr.modules.artwork.tasks import bulk_rerender_overlays_for_template
 
     await bulk_rerender_overlays_for_template.kiq(str(template_guid))
@@ -396,7 +437,7 @@ async def serve_overlay_artwork(
         raise HTTPException(404, detail="No source artwork for this item")
 
     render_queued = False
-    if await _has_renderable_template(db, item.media_type, target):
+    if await _has_renderable_template(db, item, target):
         try:
             from streamarr.modules.artwork.tasks import render_overlay_for_item
 
