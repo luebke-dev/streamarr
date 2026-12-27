@@ -26,7 +26,16 @@ assert os.geteuid() == 1000
 assert set(BY_KEY) == set(INSTALLERS)
 assert shutil.which("gamescope")
 assert os.access("/opt/streamarr/start.sh", os.X_OK)
-runner, *keys = sys.argv[1:]
+runner, declared, *keys = sys.argv[1:]
+manifest = json.loads(archive.with_name("runner.json").read_text())
+assert manifest == json.loads(declared)
+assert manifest["home"] == str(agent.HOME)
+if runner == "retro":
+    for core in set(manifest["cores"].values()):
+        assert (Path("/cores") / f"{core}_libretro.so").stat().st_size
+        assert (Path("/usr/lib/libretro") / f"{core}_libretro.info").stat().st_size
+if runner == "switch2":
+    assert Path("/opt/save").resolve() == agent.HOME / "save"
 requirements = {
     "wine": ["wine", "wineserver", "setup_dxvk", "zenity"],
     "linux": ["bsdtar", "java", "zenity"],
@@ -102,7 +111,7 @@ def main() -> None:
     )["include"]
     with tempfile.TemporaryDirectory() as context:
         subprocess.run(
-            [sys.executable, "-B", BUILDER, "--context", context], check=True
+            [sys.executable, "-B", BUILDER, "--context", context, "base"], check=True
         )
         digest = hashlib.sha256((Path(context) / "agent.pyz").read_bytes()).hexdigest()
     for target in targets:
@@ -130,6 +139,9 @@ def main() -> None:
                 "-S",
                 "-",
                 key,
+                json.dumps(
+                    {k: v for k, v in target.items() if k not in ("image", "runner")}
+                ),
                 *target["launchers"],
             ],
             input=PROBE,

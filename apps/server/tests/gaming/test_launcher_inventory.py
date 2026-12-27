@@ -148,7 +148,7 @@ def test_prism_instances_require_a_manifest(tmp_path):
         ),
         (
             "itchio",
-            "users/retro/AppData/Roaming/itch/apps/An Example/.itch/receipt.json.gz",
+            ".config/itch/apps/An Example/.itch/receipt.json.gz",
             "",
             "An Example",
         ),
@@ -157,7 +157,7 @@ def test_prism_instances_require_a_manifest(tmp_path):
 def test_store_records_open_the_store_without_exporting_paths(
     key, filename, content, title, tmp_path
 ):
-    prefix = tmp_path / "Games/test/drive_c"
+    prefix = tmp_path if key == "itchio" else tmp_path / ".wine/drive_c"
     _write(prefix / filename, content)
     if key == "battlenet":
         _write(prefix / "Games/World of Warcraft/.build.info", "Active!DEC:1\n1")

@@ -219,11 +219,6 @@ const groups = [
     key: 'adminMenu.playbackStreaming',
     items: [
       { to: '/admin/coordinator', label: 'adminMenu.coordinator', icon: 'mdi-server-network' },
-      {
-        to: '/admin/game-profiles',
-        label: 'adminRuntimes.title',
-        icon: 'mdi-gamepad-variant-outline',
-      },
       { to: '/admin/link', label: 'Streamarr Link', icon: 'mdi-link-variant' },
     ],
   },

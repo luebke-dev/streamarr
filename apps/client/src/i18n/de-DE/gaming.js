@@ -1,5 +1,11 @@
 export default {
   gameSaves: {
+    detection: {
+      catalog: 'Ludusavi erkennt die Spielstände dieses Titels.',
+      runner: 'Ludusavi sichert die Spielstandordner des Runners.',
+      fallback: 'Findet Ludusavi keine Spielstände, werden die Ordner des Runners verwendet.',
+      unconfigured: 'Für diesen Emulator sind keine Spielstandordner hinterlegt.',
+    },
     title: 'Spielstände',
     preview: 'Wiederherstellung prüfen',
     backup: 'Jetzt sichern',
@@ -302,8 +308,6 @@ export default {
     compatibility: 'Start und Kompatibilität',
     support:
       'Die verfügbaren Optionen hängen vom Image ab. Nach dem Ändern des Wine-Prefix können bisherige Spielstände fehlen.',
-    legacy:
-      'Das klassische Steam-Profil ignoriert zusätzliche Umgebungsvariablen. Für Startoptionen das Profil gow-app verwenden.',
     on: 'Ein',
     off: 'Aus',
     auto: 'Automatisch',

@@ -158,7 +158,7 @@ it.each(limits)('validates %s at the limits', (key, label, min, max) => {
 it('only manages supported options and preserves existing custom launcher fields', () => {
   expect(runnerFields('wine', 'gow-app').has('GAME_EXE')).toBe(true)
   expect(runnerFields('retroarch', 'gow-app').has('RETRO_CORE')).toBe(true)
-  expect(runnerFields('steam', 'gow-steam').has('STEAM_STARTUP_FLAGS')).toBe(false)
+  expect(runnerFields('steam', 'none').has('STEAM_STARTUP_FLAGS')).toBe(false)
   const fields = runnerFields('custom', 'gow-app', { GAME_ARGS: '', OTHER: 'x' })
   expect(fields.has('GAME_ARGS')).toBe(true)
   expect(fields.has('OTHER')).toBe(false)

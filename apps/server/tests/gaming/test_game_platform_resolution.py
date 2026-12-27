@@ -16,8 +16,8 @@ from streamarr.modules.gaming.services.game_platforms import (
     normalize_platform,
     platform_from_extension,
     platform_from_path,
-    platform_label,
     platform_from_release_title,
+    platform_label,
     requires_bios,
     retro_core_for,
 )
@@ -179,7 +179,6 @@ class TestNewlyRegisteredSystems:
             "sega32x",
             "virtualboy",
         ):
-            assert bios_dir_for(slug) is None
             assert requires_bios(slug) is False
 
     def test_colecovision_requires_its_os7_bios(self):
@@ -241,17 +240,26 @@ class TestBiosRequirements:
     )
     def test_platforms_needing_bios(self, slug, bios_dir):
         assert bios_dir_for(slug) == bios_dir
-        assert requires_bios(slug) is True
+        assert requires_bios(slug) == (slug not in {"arcade", "psx"})
 
     @pytest.mark.parametrize(
         "slug",
-        ["nes", "snes", "n64", "gb", "gbc", "gba", "genesis", "mastersystem",
-         "gamegear", "atari2600", "pcengine"],
+        [
+            "nes",
+            "snes",
+            "n64",
+            "gb",
+            "gbc",
+            "gba",
+            "genesis",
+            "mastersystem",
+            "gamegear",
+            "atari2600",
+            "pcengine",
+        ],
     )
     def test_cartridge_systems_need_none(self, slug):
-        # A cartridge system boots straight from the ROM; mounting a system dir
-        # for it would be pointless (and hides real BIOS problems).
-        assert bios_dir_for(slug) is None
+        # Optional boot ROMs must never become launch requirements.
         assert requires_bios(slug) is False
 
     def test_unknown_platform_needs_none(self):

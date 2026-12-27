@@ -40,7 +40,7 @@ SESSION_BOOKKEEPING_SECONDS = 3600 + 60
 COORDINATOR_URL = os.environ.get("COORDINATOR_URL", "http://coordinator:8080")
 COORDINATOR_PUBLIC_URL = os.environ.get("COORDINATOR_PUBLIC_URL", "")
 COORDINATOR_DEFAULT_RUNTIME_PROFILE = os.environ.get(
-    "COORDINATOR_DEFAULT_RUNTIME_PROFILE", "gow-steam"
+    "COORDINATOR_DEFAULT_RUNTIME_PROFILE", "gow-app"
 )
 COORDINATOR_JWT_SECRET = os.environ.get("COORDINATOR_JWT_SECRET", "")
 
@@ -114,7 +114,9 @@ async def session_host(session_id: str, record: dict | None = None) -> runners.H
 
 
 async def session_endpoint(
-    owner: str, session_id: str, action: Literal["snapshot", "input", "keyboard-mouse", "party", "controller"]
+    owner: str,
+    session_id: str,
+    action: Literal["snapshot", "input", "keyboard-mouse", "party", "controller"],
 ) -> tuple[str, dict[str, str]] | None:
     """Address exactly one action on the host that owns this game."""
     if not re.fullmatch(r"[a-f0-9]{16}", session_id):
@@ -125,7 +127,7 @@ async def session_endpoint(
 
 
 async def session_command(
-    owner: str, session_id: str, action: Literal["party","controller"], body: dict
+    owner: str, session_id: str, action: Literal["party", "controller"], body: dict
 ) -> dict:
     """This internal route accepts only an owner token scoped to one session."""
     try:
@@ -176,7 +178,9 @@ async def snapshot_frame(owner: str, session_id: str) -> bytes | None:
     async with client.stream(
         "GET", url, headers=headers, timeout=5.0, follow_redirects=False
     ) as response:
-        mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        mime = (
+            response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        )
         if response.status_code != 200 or mime != "image/jpeg":
             return None
         image = bytearray()
@@ -199,7 +203,9 @@ async def select_game_host() -> runners.Host:
 async def preview_ticket(owner: str, sid: str) -> str | None:
     try:
         node = await session_host(sid)
-        return node.token(owner, "coordinator:ws", session_id=f"preview:{sid}", minutes=1)
+        return node.token(
+            owner, "coordinator:ws", session_id=f"preview:{sid}", minutes=1
+        )
     except runners.Unavailable:
         # Keep the user's session list available even without a preview.
         return None
@@ -328,7 +334,9 @@ async def launch_session(
     # field is intentionally not used. System-level env is set by Coordinator.
     if limits:
         payload["runner_limits"] = limits
-    environment = {key: value for key, value in (app_env or {}).items() if key not in RUNNER_LIMITS}
+    environment = {
+        key: value for key, value in (app_env or {}).items() if key not in RUNNER_LIMITS
+    }
     if environment:
         payload["app_env"] = environment
     # Sanctioned per-game/profile host→container bind mounts (e.g. a Wine game
@@ -371,7 +379,16 @@ async def launch_session(
                 # override, never from the end user), which the Coordinator S-C1
                 # gate requires for any `docker_image`.
                 headers={
-                    **(node.headers(user_id, "coordinator:image coordinator:couch" if couch else "coordinator:image") if node.secret else {}),
+                    **(
+                        node.headers(
+                            user_id,
+                            "coordinator:image coordinator:couch"
+                            if couch
+                            else "coordinator:image",
+                        )
+                        if node.secret
+                        else {}
+                    ),
                     **({"X-Streamarr-Media-Id": media_id} if media_id else {}),
                 },
             ),
@@ -390,7 +407,9 @@ async def launch_session(
         data["websocket_url"] = session_websocket_url(
             data.get("session_id", ""), node.id, data.get("ws_url")
         )
-        logger.info("Coordinator session launched session_id=%s", data.get("session_id"))
+        logger.info(
+            "Coordinator session launched session_id=%s", data.get("session_id")
+        )
 
     # Optional atomic bookkeeping: record the session and roll back the launch
     # if recording fails, so a Coordinator-side session is never left orphaned.
@@ -447,7 +466,9 @@ async def _rollback_launch(
 
 def _device_state(state: dict, device: dict, now: float) -> tuple[dict, bool]:
     """Track responsive players only. Coordinator still enforces admission and ownership."""
-    clients = {k: v for k, v in state.get("clients", {}).items() if now - v["seen"] < 12}
+    clients = {
+        k: v for k, v in state.get("clients", {}).items() if now - v["seen"] < 12
+    }
     current = device["id"]
     action = device["action"]
     target = device.get("target")
@@ -502,10 +523,11 @@ async def request_companion_stop(sid: str, playback_id: str, guid: str):
     await redis.set(f"{_session_key(sid)}:stop:{playback_id}", guid, ex=12)
 
 
-async def update_session_context(sid: str, values: dict, device: dict | None = None) -> dict | None:
+async def update_session_context(
+    sid: str, values: dict, device: dict | None = None
+) -> dict | None:
     """Atomically select one audio and PiP publisher across backend workers."""
     from redis.exceptions import WatchError
-
 
     redis = await get_redis()
     key = f"{_session_key(sid)}:context"
@@ -529,7 +551,9 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                 if "media" in payload:
                     payload["media_updated_at"] = time.time()
                 if payload:
-                    pipe.hset(key, mapping={k: json.dumps(v) for k, v in payload.items()})
+                    pipe.hset(
+                        key, mapping={k: json.dumps(v) for k, v in payload.items()}
+                    )
                 pipe.expire(_session_key(sid), SESSION_BOOKKEEPING_SECONDS + 60)
                 pipe.expire(key, SESSION_BOOKKEEPING_SECONDS if device else 120)
                 media = payload.get("media") or {}
@@ -586,8 +610,16 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
     if not rows:
         return []
 
-
-    fields = ("sampled_at", "client_kind", "resolution", "fps", "ping", "loss", "codec", "mbps")
+    fields = (
+        "sampled_at",
+        "client_kind",
+        "resolution",
+        "fps",
+        "ping",
+        "loss",
+        "codec",
+        "mbps",
+    )
     redis = await get_redis()
     async with redis.pipeline(transaction=False) as pipe:
         for row in rows:
@@ -625,12 +657,22 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
                 media = json.loads(raw_media)
                 if active_companion(media, now - float(updated)):
                     item["companion"] = {
-                        k: media[k] for k in ("guid", "kind", "position", "duration", "playback_id", "encoder_ref")
+                        k: media[k]
+                        for k in (
+                            "guid",
+                            "kind",
+                            "position",
+                            "duration",
+                            "playback_id",
+                            "encoder_ref",
+                        )
                         if k in media
                     }
             if row["devices"] and sample[0] and now - float(sample[0]) < 15:
                 item["stats"] = {
-                    k: json.loads(v) for k, v in zip(fields, sample, strict=True) if v is not None
+                    k: json.loads(v)
+                    for k, v in zip(fields, sample, strict=True)
+                    if v is not None
                 }
         items.append(item)
     return sorted(items, key=lambda item: (-item["devices"], item["session_id"]))
@@ -672,7 +714,11 @@ async def owned_sessions(
                 "devices": row["devices"],
                 # A party guest does not consume one of the owner's device slots.
                 "parked": row.get("parked", row["devices"] == 0),
-                **({"local_pads": row["local_pads"]} if row.get("local_pads") in (2, 3, 4) else {}),
+                **(
+                    {"local_pads": row["local_pads"]}
+                    if row.get("local_pads") in (2, 3, 4)
+                    else {}
+                ),
                 "context": context,
                 "input_idle_seconds": row.get("input_idle_seconds", -1),
                 **(
@@ -812,8 +858,9 @@ async def reserved_media_ids() -> set[str]:
     redis = await get_redis()
     prefix = _session_key("")
     keys = [
-        key async for key in redis.scan_iter(match=_session_key("*"), count=128)
-        if ":" not in key[len(prefix):]
+        key
+        async for key in redis.scan_iter(match=_session_key("*"), count=128)
+        if ":" not in key[len(prefix) :]
     ]
     if not keys:
         return set()
@@ -878,7 +925,9 @@ async def reserve_session_slot(
     # One atomic reservation covers all runners sharing this user's storage.
     # An abandoned launch only needs to survive the request timeout and cleanup.
     token = f"reserve:{app_id}:{uuid.uuid4().hex}"
-    pending_ttl = min(SESSION_BOOKKEEPING_SECONDS, COORDINATOR_LAUNCH_READ_TIMEOUT_SECS + 60)
+    pending_ttl = min(
+        SESSION_BOOKKEEPING_SECONDS, COORDINATOR_LAUNCH_READ_TIMEOUT_SECS + 60
+    )
     result = await r.eval(
         _RESERVE_SLOT_LUA,
         1,
@@ -909,7 +958,11 @@ async def release_session_slot(user_id: str, token: str) -> None:
 
 
 async def record_session(
-    *, user_id: str, session_id: str, media_id: str, runner_id: str = runners.PRIMARY,
+    *,
+    user_id: str,
+    session_id: str,
+    media_id: str,
+    runner_id: str = runners.PRIMARY,
     app_id: str | None = None,
 ) -> float:
     """Record a freshly-launched coordinator session for ``user_id``.

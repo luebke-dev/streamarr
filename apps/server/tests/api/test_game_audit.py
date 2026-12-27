@@ -2,13 +2,13 @@ import os
 from uuid import uuid4
 
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
+from streamarr.modules.gaming.services import container_profiles
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
     MediaItem,
     MediaType,
 )
-from streamarr.modules.gaming.services import container_profiles
 
 URL = "/api/game-runtimes/audit"
 
@@ -54,7 +54,7 @@ async def test_game_audit(client, admin_headers, db_session, tmp_path, monkeypat
     os.link(tmp_path / "roms/first.nes", tmp_path / "roms/link.nes")
     game("Empty", "roms/empty.nes", content=b"")
     game("No core", "roms/example.xyz", content=b"unknown")
-    game("No BIOS", "roms/example.pbp", content=b"psx")
+    game("No BIOS", "roms/ps2/example.iso", content=b"ps2")
     game("Support", "PC/Game/fg-01.bin")
     game("Orphan")
     game("PC", ref=str(pc.guid))
@@ -133,19 +133,20 @@ def test_runner_storage_counts_shared_install_once_and_rejects_stale_data(
 def test_opera_bios_requires_supported_name_and_contents(tmp_path, monkeypatch):
     import hashlib
 
-    from streamarr.modules.gaming.services.game_audit import _OPERA_BIOS, _bios_file
+    from streamarr.modules.gaming.services.game_firmware import bios_file
+    from streamarr.modules.gaming.services.game_platforms import OPERA_BIOS
 
     file = tmp_path / "panafz10.bin"
     file.write_bytes(b"fixture")
-    assert not _bios_file("3do", file)
+    assert not bios_file("3do", file)
     monkeypatch.setitem(
-        _OPERA_BIOS,
+        OPERA_BIOS,
         file.name,
         hashlib.md5(b"fixture", usedforsecurity=False).hexdigest(),
     )
-    assert _bios_file("3do", file)
+    assert bios_file("3do", file)
     renamed = file.rename(tmp_path / "other.bin")
-    assert not _bios_file("3do", renamed)
+    assert not bios_file("3do", renamed)
 
 
 async def test_partial_scan_keeps_complete_report(client, admin_headers, monkeypatch):

@@ -39,7 +39,7 @@ async def selection(db: AsyncSession, names: list[str]) -> dict:
     selected = {platform_folder(name): name for name in names if isinstance(name, str)}
     active = await db.scalars(
         select(ContainerProfile.launcher).where(
-            ContainerProfile.launcher.in_(BY_KEY), ContainerProfile.launcher_enabled
+            ContainerProfile.launcher.in_(BY_KEY), ContainerProfile.enabled
         )
     )
     return {
@@ -92,7 +92,7 @@ async def _select_launchers(db: AsyncSession, keys: list[str]) -> None:
         and profile.kind in {"linux", "wine"}
     }
     for key, profile in catalog.items():
-        profile.launcher_enabled = key in keys
+        profile.enabled = key in keys
     for key in sorted(set(keys) - catalog.keys()):
         store = BY_KEY[key]
         runner = runners.get(store.runner)

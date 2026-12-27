@@ -37,7 +37,8 @@ enum Action {
 struct Game {
     title: String,
     #[serde(default)]
-    retro: bool,
+    folders: Vec<String>,
+    emulator: Option<String>,
     store: Option<String>,
     steam_id: Option<u32>,
 }
@@ -196,6 +197,23 @@ pub(super) async fn handle(
         || req.target.title.len() > 1024
         || req.target.title.contains('\0')
         || req.target.store.as_ref().is_some_and(|s| s.len() > 48)
+        || req.target.folders.len() > 8
+        || req
+            .target
+            .folders
+            .iter()
+            .any(|p| p.is_empty() || p.len() > 240)
+        || req
+            .target
+            .emulator
+            .as_deref()
+            .is_some_and(|e| !matches!(e, "libretro" | "emulator"))
+        || ((!req.target.folders.is_empty() || req.target.emulator.is_some())
+            && (req.target.store.is_some()
+                || !req
+                    .app
+                    .strip_prefix(&format!("{owner}-"))
+                    .is_some_and(|suffix| Uuid::parse_str(suffix).is_ok())))
         || req.revision.as_ref().is_some_and(|s| s.len() != 64)
         || req.version.as_ref().is_some_and(|s| s.len() != 19)
     {

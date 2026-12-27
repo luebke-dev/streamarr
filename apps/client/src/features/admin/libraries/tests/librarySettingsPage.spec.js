@@ -15,6 +15,8 @@ const svc = vi.hoisted(() => ({
   getLibraryConfig: vi.fn(),
   saveLibraryConfig: vi.fn(),
   launcherPresets: vi.fn(),
+  listRuntimes: vi.fn(),
+  getFirmware: vi.fn(),
   getScoring: vi.fn(),
   getQualityLadder: vi.fn(),
   getQualityProfile: vi.fn(),
@@ -64,7 +66,6 @@ async function render(path) {
         component: LibrarySettingsPage,
         props: (route) => ({ libraryId: route.params.id }),
       },
-      { path: '/admin/game-profiles', component: { template: '<div />' } },
       { path: '/other', component: { template: '<div />' } },
     ],
   })
@@ -103,6 +104,8 @@ beforeEach(() => {
     naming: { ...config(type).naming, current: patch.naming ?? config(type).naming.current },
   }))
   svc.previewNaming.mockResolvedValue({ full_path: '/example' })
+  svc.listRuntimes.mockResolvedValue([])
+  svc.getFirmware.mockResolvedValue([])
   svc.launcherPresets.mockResolvedValue([{ launcher: 'steam', title: 'Steam', runner: 'linux' }])
 })
 afterEach(() => {

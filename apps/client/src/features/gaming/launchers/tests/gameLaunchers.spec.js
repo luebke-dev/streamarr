@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import GameLaunchersSection from 'src/features/gaming/launchers/GameLaunchersSection.vue'
-import GameRuntimesPage from 'src/features/admin/game-runtimes/GameRuntimesPage.vue'
+import GameLibraryRuntimes from 'src/features/admin/game-runtimes/GameLibraryRuntimes.vue'
 import UserPermissionOverridesForm from 'src/features/admin/users/UserPermissionOverridesForm.vue'
 import {
   getSectionComponent,
@@ -41,7 +41,7 @@ const binding = {
   runtime_profile: 'gow-app',
   runner_guid: wine.guid,
   env: { GAME_ARGS: '--profile' },
-  launcher_enabled: true,
+  enabled: true,
 }
 
 async function profileEditor(existing = []) {
@@ -51,20 +51,10 @@ async function profileEditor(existing = []) {
           { ...steam, runner: 'linux' },
           { ...battle, runner: 'wine' },
         ]
-      : uri.endsWith('/emulator-presets')
-        ? [
-            {
-              name: 'switch',
-              kind: 'emulator',
-              title: 'Switch',
-              docker_image: 'streamarr-switch:local',
-              runtime_profile: 'gow-app',
-              state_scope: 'game',
-            },
-          ]
-        : existing,
+      : existing,
   }))
-  const view = mount(GameRuntimesPage, {
+  const view = mount(GameLibraryRuntimes, {
+    props: { section: 'runners' },
     global: {
       mocks: { $t: (key) => key },
       stubs: {
@@ -116,6 +106,8 @@ it('clones only a runner and preserves custom variables', async () => {
     state_scope: 'game',
     docker_image: wine.docker_image,
     env: wine.env,
+    platforms: [],
+    save_folders: [],
   })
   view.unmount()
 })
@@ -123,10 +115,15 @@ it('clones only a runner and preserves custom variables', async () => {
 it('keeps emulator targets independent of account launchers', async () => {
   const view = await profileEditor()
   const form = view.vm
-  form.selectEmulator(form.emulators[0])
+  form.openEdit({
+    ...wine,
+    name: 'switch',
+    kind: 'emulator',
+    manifest: { id: 'switch', local_build: true },
+  })
   expect(form.binding).toBe(false)
   expect(form.emulatorCommand).toBe('python3 images/runners/build.py switch')
-  form.selectEmulator(null)
+  form.openCreate()
   expect(form.emulatorCommand).toBe('')
   view.unmount()
 })
@@ -406,4 +403,44 @@ it('renders only the launchers offered by the server, in a single request', asyn
   expect(row.findAll('[data-store]:disabled')).toHaveLength(0)
   expect(api.get).toHaveBeenCalledTimes(1)
   row.unmount()
+})
+
+it('lets admins toggle a runner without clearing its store selection', async () => {
+  const view = await profileEditor([linux, { ...wine, enabled: false }, binding])
+  const editor = view.vm
+  expect(editor.stores.find((store) => store.launcher === 'battlenet')).toMatchObject({
+    disabled: true,
+    row: { enabled: true },
+  })
+  api.put.mockResolvedValueOnce({ data: { ...wine, enabled: true } })
+  await editor.setEnabled(wine, true)
+  expect(api.put).toHaveBeenCalledWith('/api/game-runtimes/runner-wine', { enabled: true })
+  view.unmount()
+})
+
+it('only sends relative save folder declarations for a custom per-game home', async () => {
+  const view = await profileEditor([linux])
+  const editor = view.vm
+  editor.clone({ ...linux, manifest: { platforms: ['pc'], save_folders: ['saves'] } })
+  Object.assign(editor.form, { name: 'local', savePaths: ' data/saves  \n\nSaved Games' })
+  api.post.mockResolvedValue({ data: { guid: 'added' } })
+  await editor.save()
+  expect(api.post).toHaveBeenLastCalledWith(
+    '/api/game-runtimes',
+    expect.objectContaining({
+      name: 'local',
+      platforms: ['pc'],
+      save_folders: ['data/saves', 'Saved Games'],
+    }),
+  )
+  editor.form.state_scope = 'user'
+  await editor.save()
+  expect(api.post).toHaveBeenLastCalledWith(
+    '/api/game-runtimes',
+    expect.objectContaining({
+      state_scope: 'user',
+      save_folders: [],
+    }),
+  )
+  view.unmount()
 })

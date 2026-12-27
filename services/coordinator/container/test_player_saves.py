@@ -21,7 +21,7 @@ class PlayerSaves(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.one, self.two, self.game = (str(uuid4()) for _ in range(3))
-        self.target = {"title": "Example", "retro": True}
+        self.target = {"title": "Example", "emulator": "libretro", "folders": ["saves", "states"]}
         for player in self.one, self.two:
             self.slot(player).parent.mkdir(parents=True)
             self.slot(player).write_text(player)
@@ -47,6 +47,53 @@ class PlayerSaves(unittest.TestCase):
                 shutil.copyfile(home / name, folder / name)
             return folder
         self.enterContext(patch.object(ludusavi, "export", export))
+
+    def test_runner_folders_require_a_per_game_home_and_cannot_escape(self):
+        for folder in ("", "user", "..", "/saves", "data/../saves", "data//saves", ".ssh/saves"):
+            with self.subTest(folder=folder), self.assertRaisesRegex(SaveError, "unsafe_path"):
+                self.run_action("backup", target={"folders": [folder]})
+        with self.assertRaisesRegex(SaveError, "unsafe_path"):
+            self.run_action("backup", app=f"{self.one}-store")
+        with self.assertRaisesRegex(SaveError, "unsafe_path"):
+            self.run_action("settings", target={"store": "steam", "folders": ["saves"]})
+        (self.home(self.one) / "states").symlink_to(self.home(self.two) / "saves")
+        with self.assertRaisesRegex(SaveError, "unsafe_path"):
+            self.run_action("backup")
+
+    def test_no_folder_fallback_on_ludusavi_or_storage_error(self):
+        self.target = {"title": "Example", "folders": ["saves"]}
+        for error in ("discovery_failed", "limit", "unsafe_path"):
+            with patch.object(ludusavi, "_paths", side_effect=SaveError(error)):
+                with self.assertRaisesRegex(SaveError, error):
+                    self.run_action("backup")
+
+    @unittest.skipUnless(os.environ.get("TEST_LUDUSAVI"), "Set TEST_LUDUSAVI to the pinned bundle")
+    def test_real_runner_manifest_and_unknown_title_fallback(self):
+        bundle = Path(os.environ["TEST_LUDUSAVI"]).resolve()
+        for attr, name in (("BINARY", "ludusavi"), ("MANIFEST", "manifest.yaml")):
+            self.enterContext(patch.object(ludusavi, attr, bundle / name))
+        for target, folder, filename in (
+            ({"emulator": "libretro", "title": "Example"}, "saves", "test.srm"),
+            ({"emulator": "emulator", "title": "Example PS5"}, "_SaveData", "Game/Slot/1/save.dat"),
+            ({"title": "Unknown test title 39884722"}, "game/Saved Games", "slot.sav"),
+        ):
+            self.target = dict(target, folders=[folder])
+            slot = self.home(self.one) / folder / filename
+            slot.parent.mkdir(parents=True, exist_ok=True)
+            slot.write_bytes(b"progress")
+            for excluded in ("login.txt", "game.rom", "other.exe"):
+                (slot.parent / excluded).write_bytes(b"skip")
+            result = self.run_action("backup")
+            self.assertEqual("runner", result["last"]["method"])
+            self.assertEqual(1, result["versions"][0]["files"])
+            version = result["saved"]
+            slot.unlink()
+            preview = self.run_action("preview", version=version)["preview"]
+            self.run_action("restore", confirmed=True, version=version, revision=preview["revision"])
+            self.assertEqual(b"progress", slot.read_bytes())
+            self.target = {"title": "Example", "emulator": "emulator", "folders": ["other/saves"]}
+            with self.assertRaisesRegex(SaveError, "unrecognized"):
+                self.run_action("preview", version=version)
 
     def test_two_players_share_one_game_not_their_saves(self):
         self.fake_export()

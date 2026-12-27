@@ -77,7 +77,7 @@ class TestSystemSettingsStorageAndCoordinator:
     async def test_get_coordinator_settings_defaults(self, svc):
         result = await svc.get_coordinator_settings()
         assert result["url"] == "http://coordinator:8080"
-        assert result["default_runtime_profile"] == "gow-steam"
+        assert result["default_runtime_profile"] == "gow-app"
         assert result["default_fps"] == 60
         assert result["default_bitrate_kbps"] == 10000
 
@@ -85,12 +85,12 @@ class TestSystemSettingsStorageAndCoordinator:
     async def test_update_coordinator_settings(self, svc):
         result = await svc.update_coordinator_settings(
             url="http://custom:9090",
-            default_runtime_profile="gow-steam",
+            default_runtime_profile="gow-app",
             default_fps=30,
             default_bitrate_kbps=5000,
         )
         assert result["url"] == "http://custom:9090"
-        assert result["default_runtime_profile"] == "gow-steam"
+        assert result["default_runtime_profile"] == "gow-app"
         assert result["default_fps"] == 30
         assert result["default_bitrate_kbps"] == 5000
 

@@ -11,23 +11,24 @@ are a global, security-sensitive resource (they pin the Docker image and env a
 game launches with).
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
-from streamarr.integrations.launchers.catalog import runner_image
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services import container_profiles as profiles
-from streamarr.modules.gaming.services import launchers
+from streamarr.modules.gaming.services import game_firmware, launchers, runner_catalog
 from streamarr.modules.gaming.services.coordinator import (
     runner_inventory,
     save_runner_settings,
@@ -40,7 +41,7 @@ router = APIRouter()
 
 # runtime_profile values Coordinator knows how to resolve (see launch.rs
 # build_container_config). "gow-app" is the generic, GOW-agnostic launcher.
-ALLOWED_RUNTIME_PROFILES = {"none", "gow-steam", "gow-app"}
+ALLOWED_RUNTIME_PROFILES = {"none", "gow-app"}
 # Persistent-state scope for the /home/retro mount (see ContainerProfile).
 ALLOWED_STATE_SCOPES = {"game", "user"}
 
@@ -52,7 +53,9 @@ class RuntimeResponse(BaseModel):
     guid: UUID
     launcher: str | None = None
     launcher_title: str | None = None
-    launcher_enabled: bool | None = None
+    enabled: bool
+    available: bool
+    manifest: dict[str, Any]
     runner_guid: UUID | None = None
     name: str
     kind: str
@@ -65,7 +68,12 @@ class RuntimeResponse(BaseModel):
     updated_at: datetime | None = None
 
 
-class RuntimeCreateRequest(BaseModel, extra="forbid"):
+class RunnerCapabilities(BaseModel, extra="forbid"):
+    platforms: list[str] | None = Field(default=None, max_length=128)
+    save_folders: list[str] | None = Field(default=None, max_length=8)
+
+
+class RuntimeCreateRequest(RunnerCapabilities):
     name: str = Field(min_length=1, max_length=64)
     kind: str = Field(min_length=1, max_length=32)
     docker_image: str = Field(min_length=1, max_length=255)
@@ -74,7 +82,8 @@ class RuntimeCreateRequest(BaseModel, extra="forbid"):
     env: dict[str, str] = {}
 
 
-class RuntimeUpdateRequest(BaseModel, extra="forbid"):
+class RuntimeUpdateRequest(RunnerCapabilities):
+    enabled: bool | None = None
     runner_guid: UUID | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
     kind: str | None = Field(default=None, min_length=1, max_length=32)
@@ -84,6 +93,32 @@ class RuntimeUpdateRequest(BaseModel, extra="forbid"):
     env: dict[str, str] | None = None
 
 
+def _capabilities(body: RunnerCapabilities, scope: str, profile=None) -> dict:
+    fields = {}
+    if (
+        profile
+        and profile.is_builtin
+        and {"platforms", "save_folders"} & body.model_fields_set
+    ):
+        raise HTTPException(
+            422, "Clone a built-in runner to customize its capabilities."
+        )
+    try:
+        if body.platforms is not None:
+            fields["platforms"] = runner_catalog.validate_platforms(body.platforms)
+        if body.save_folders is not None:
+            fields["save_folders"] = runner_catalog.validate_save_folders(
+                body.save_folders
+            )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if scope != "game" and fields.get(
+        "save_folders", getattr(profile, "save_folders", None)
+    ):
+        raise HTTPException(422, "Save folders require isolated per-game storage.")
+    return fields
+
+
 def _serialize(profile: Any) -> RuntimeResponse:
     return RuntimeResponse(
         guid=profile.guid,
@@ -91,7 +126,9 @@ def _serialize(profile: Any) -> RuntimeResponse:
         launcher_title=launchers.BY_KEY[profile.launcher].title
         if profile.launcher in launchers.BY_KEY
         else None,
-        launcher_enabled=profile.launcher_enabled if profile.launcher else None,
+        enabled=profile.enabled,
+        available=profile.available,
+        manifest=profiles.metadata(profile) if not profile.launcher else {},
         runner_guid=profile.runner_guid,
         name=profile.name,
         kind=profile.kind,
@@ -304,28 +341,44 @@ async def configure_runner(
     raise HTTPException(503, "Runner settings unavailable")
 
 
-@router.get("/emulator-presets")
-async def emulator_presets(_admin: CurrentSuperuser):
-    """Offer local builds without publishing them as account launchers."""
-    from streamarr.modules.gaming.services.game_platforms import (
-        STANDALONE_PROFILES,
-        platform_label,
-        platform_spec,
-    )
+@router.get("/firmware")
+async def firmware_status(_admin: CurrentSuperuser):
+    """Report known system slots. Never return file contents or host paths."""
+    try:
+        return await asyncio.to_thread(
+            game_firmware.inventory,
+            Path(profiles.GAMES_LIBRARY_CONTAINER),
+            profiles.GAMES_BIOS_SUBDIR,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, "Games storage unavailable.") from exc
 
-    return [
-        {
-            "name": slug,
-            "title": platform_label(slug),
-            "emulator": spec.standalone,
-            "kind": "emulator",
-            "docker_image": runner_image(slug),
-            "runtime_profile": "gow-app",
-            "state_scope": "game",
-        }
-        for slug in sorted(STANDALONE_PROFILES)
-        if (spec := platform_spec(slug)) is not None
-    ]
+
+@router.put("/firmware/{platform}", status_code=204)
+async def upload_firmware(
+    platform: str, path: str, request: Request, _admin: CurrentSuperuser
+):
+    """Write a predefined file, with explicit confirmation for replacements."""
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Send a single binary system file.")
+    try:
+        await game_firmware.install(
+            Path(profiles.GAMES_LIBRARY_CONTAINER),
+            profiles.GAMES_BIOS_SUBDIR,
+            platform,
+            path,
+            request.stream(),
+            request.headers.get("if-match"),
+        )
+    except game_firmware.FirmwareConflict as exc:
+        revision = exc.args[0] if exc.args else None
+        raise HTTPException(
+            409, {"code": "confirm_replacement", "revision": revision}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, "Cannot write to the system directory.") from exc
 
 
 @router.get("/launcher-presets")
@@ -384,6 +437,7 @@ async def create_runtime(
             runtime_profile=runtime_profile,
             env=validated_env(body.env),
             state_scope=state_scope,
+            **_capabilities(body, state_scope),
         )
     return _serialize(profile)
 
@@ -435,7 +489,9 @@ async def _edit_binding(db, profile: ContainerProfile, body: RuntimeUpdateReques
 
 
 async def _runner_changes(db, profile, body: RuntimeUpdateRequest) -> dict[str, Any]:
-    fields: dict[str, Any] = {}
+    fields = _capabilities(body, body.state_scope or profile.state_scope, profile)
+    if body.enabled is not None:
+        fields["enabled"] = body.enabled
     if body.name is not None:
         name = body.name.strip()
         if not name:
@@ -465,6 +521,8 @@ async def _runner_changes(db, profile, body: RuntimeUpdateRequest) -> dict[str, 
     if body.runtime_profile is not None:
         fields["runtime_profile"] = _validate_runtime_profile(body.runtime_profile)
     if body.state_scope is not None:
+        if profile.is_builtin and body.state_scope != profile.state_scope:
+            raise HTTPException(409, "Built-in storage scope is fixed.")
         fields["state_scope"] = _validate_state_scope(body.state_scope)
     if body.env is not None:
         fields["env"] = validated_env(body.env)

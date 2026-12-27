@@ -9,8 +9,7 @@ name or guid via ``extra_data.coordinator.profile`` and may override the image
 (``extra_data.coordinator.docker_image``) or extend the env
 (``extra_data.coordinator.env``) per-game.
 
-The default profile is named ``steam`` (seeded as a builtin), so a game that
-references no profile launches with the same image and behaviour as before.
+The platform selects a built-in runner when the game has no explicit profile.
 """
 
 import asyncio
@@ -26,12 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.integrations.launchers.catalog import BY_KEY, runner_image
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
+from streamarr.modules.gaming.services.game_firmware import missing_system_files
 from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_platforms import (
     PC_PACKAGE,
     STANDALONE_PROFILES,
     SUPPORTED_PLATFORMS,
-    SYSTEM_FILES,
     bios_dir_for,
     is_retro_platform,
     is_xbox_manifest,
@@ -40,6 +39,7 @@ from streamarr.modules.gaming.services.game_platforms import (
     platform_label,
     platform_spec,
     profile_for_platform,
+    requires_bios,
     retro_core_for,
 )
 from streamarr.modules.gaming.services.game_releases import (
@@ -47,12 +47,36 @@ from streamarr.modules.gaming.services.game_releases import (
     game_releases,
 )
 from streamarr.modules.gaming.services.roms import Rom
+from streamarr.modules.gaming.services.runner_catalog import (
+    BUILTINS,
+    image_runner,
+    runner_manifest,
+)
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PROFILE_NAME = "steam"
+DEFAULT_PROFILE_NAME = "linux"
 _SEEDED_RETRO_IMAGE = "ghcr.io/luebke-dev/streamarr-retro:latest"
+
+
+def metadata(profile: ContainerProfile) -> dict[str, Any]:
+    """Resolve the same capabilities advertised inside the official images."""
+    if getattr(profile, "runner_guid", None):
+        if profile.runner is None:
+            raise EmulatorSetupError("The launcher has no runner.")
+        profile = profile.runner
+    key = image_runner(profile.docker_image)
+    if getattr(profile, "is_builtin", False):
+        name = profile.kind if profile.kind in {"linux", "wine"} else profile.name
+        if name in BUILTINS:
+            key = name
+    data = runner_manifest(key) if key else {}
+    for field in ("platforms", "save_folders"):
+        value = getattr(profile, field, None)
+        if value:
+            data[field] = value
+    return data
 
 
 def effective_image(profile: ContainerProfile) -> str:
@@ -132,6 +156,23 @@ async def get_by_name(db: AsyncSession, name: str) -> ContainerProfile | None:
     return result.scalar_one_or_none()
 
 
+async def _platform_runner(db: AsyncSession, key: str) -> ContainerProfile | None:
+    # PC runners may have been seeded with a different name to preserve an
+    # administrator's pre-existing profile. Explicit game references still use
+    # the exact name or ID, including any such custom profile.
+    if key not in {"linux", "wine"}:
+        return await get_by_name(db, key)
+    return await db.scalar(
+        select(ContainerProfile)
+        .where(
+            ContainerProfile.is_builtin.is_(True),
+            ContainerProfile.kind == key,
+            ContainerProfile.runner_guid.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+
+
 async def create(
     db: AsyncSession,
     *,
@@ -142,7 +183,8 @@ async def create(
     env: dict[str, str] | None = None,
     is_builtin: bool = False,
     state_scope: str = "game",
-    launcher: str | None = None,
+    platforms: list[str] | None = None,
+    save_folders: list[str] | None = None,
 ) -> ContainerProfile:
     """Create and persist a new container profile."""
     profile = ContainerProfile(
@@ -153,7 +195,8 @@ async def create(
         env=env or {},
         is_builtin=is_builtin,
         state_scope=state_scope,
-        launcher=launcher,
+        platforms=platforms or [],
+        save_folders=save_folders or [],
     )
     db.add(profile)
     await db.commit()
@@ -177,6 +220,9 @@ async def update(
         "env",
         "state_scope",
         "runner",
+        "enabled",
+        "platforms",
+        "save_folders",
     }
     for key, value in fields.items():
         if key in mutable:
@@ -383,8 +429,7 @@ async def catalog_game_starts(
         ref
         for name, guid in await db.execute(
             select(ContainerProfile.name, ContainerProfile.guid).where(
-                ContainerProfile.launcher.is_not(None),
-                ~ContainerProfile.launcher_enabled,
+                ~ContainerProfile.available,
             )
         )
         for ref in (name, str(guid))
@@ -453,6 +498,7 @@ async def available_platforms(
         for name, kind in await db.execute(
             select(ContainerProfile.name, ContainerProfile.kind).where(
                 ContainerProfile.name.in_(runtimes),
+                ContainerProfile.available,
                 ContainerProfile.launcher.is_(None),
                 ContainerProfile.runtime_profile == "gow-app",
             )
@@ -599,31 +645,11 @@ class EmulatorSetupError(ValueError):
     """The game's system files or runtime are missing or inconsistent."""
 
 
-def missing_system_files(platform: str | None, folder: Path) -> list[str]:
-    """Check only the files for this system, without following symbolic links."""
-
-    def present(pattern):
-        return any(
-            file.is_file() and file.resolve() == file and file.stat().st_size
-            for file in folder.glob(pattern)
-        )
-
-    return [
-        " or ".join(choices)
-        for choices in SYSTEM_FILES.get(platform or "", ())
-        if not any(map(present, choices))
-    ]
-
-
 def _bios_mount(platform: str | None) -> dict[str, Any] | None:
     """Bind mount for a platform's BIOS directory, or ``None`` if not needed.
 
-    PSX / Mega-CD / 3DO cores refuse to boot without their BIOS, and RetroArch
-    looks it up by bare filename in its system directory — so the *per-system*
-    BIOS folder has to be mounted flat at ``/system``. Cartridge systems need
-    nothing and get no mount. Returns ``None`` when the directory is absent, so
-    a collection without BIOS files simply launches without one (the core then
-    reports the missing BIOS) rather than failing on a bad bind.
+    Only the requested platform is mounted, never the entire BIOS library.
+    BIOS scope is independent of whether the core also has an HLE fallback.
 
     Existence is checked through the BACKEND's view of the library
     (``/library/games/…``); the mount itself carries the HOST path, because the
@@ -660,7 +686,7 @@ def _bios_mount(platform: str | None) -> dict[str, Any] | None:
 
 def _system_mount(platform: str | None):
     mount = _bios_mount(platform)
-    if platform in SYSTEM_FILES:
+    if platform and requires_bios(platform):
         folder = Path(GAMES_LIBRARY_CONTAINER, GAMES_BIOS_SUBDIR, platform)
         if not mount or missing_system_files(platform, folder):
             raise EmulatorSetupError(
@@ -680,7 +706,9 @@ async def _emulator_config(
             db, media_item, selected_platform, selected_rom
         )
         if profile.kind == "emulator" and (
-            not rom_app_ref or profile.name != rom_platform
+            not rom_app_ref
+            or rom_platform
+            not in (metadata(profile).get("platforms") or [profile.name])
         ):
             raise EmulatorSetupError("No matching local game for this emulator.")
         if rom_app_ref:
@@ -694,7 +722,7 @@ async def _emulator_config(
             # tell an Atari 2600 .bin from a Mega Drive one.
             if rom_core:
                 derived_env["RETRO_CORE"] = rom_core
-            # PSX / Mega-CD / 3DO need their BIOS mounted at /system.
+            # Hand the emulator only its platform-specific firmware, read-only.
             bios_mount = await asyncio.to_thread(_system_mount, rom_platform)
             if bios_mount:
                 derived_mounts.append(bios_mount)
@@ -707,8 +735,12 @@ async def _emulator_config(
 def _runtime_for(profile, per_game_image, per_game_mounts) -> ContainerProfile:
     """A managed store always inherits the selected runner image and protocol."""
     managed = getattr(profile, "runner_guid", None) is not None
-    if getattr(profile, "launcher", None) and profile.launcher_enabled is False:
-        raise EmulatorSetupError("This launcher is disabled in the Games library.")
+    if not getattr(profile, "available", True):
+        raise EmulatorSetupError(
+            "This runner or launcher is disabled in the Games library."
+        )
+    if bool(getattr(profile, "launcher", None)) != managed:
+        raise EmulatorSetupError("A launcher requires a runner binding.")
     if managed:
         store = BY_KEY.get(profile.launcher or "")
         if not store or not profile.runner or profile.runner.kind != store.runner:
@@ -718,6 +750,22 @@ def _runtime_for(profile, per_game_image, per_game_mounts) -> ContainerProfile:
                 "Store games must use their configured runner and home."
             )
     return profile.runner if managed else profile
+
+
+def _runner_storage(runner, profile, platform, per_game_image) -> dict:
+    """Only trusted per-game profiles may turn a folder into a save source."""
+    capabilities = metadata(runner)
+    declared = capabilities.get("platforms")
+    if declared and platform and platform not in declared:
+        raise EmulatorSetupError("The selected runner does not support this platform.")
+    if per_game_image or profile.launcher or profile.state_scope != "game":
+        return {}
+    storage = {}
+    if profile.kind in ("libretro", "emulator"):
+        storage["emulator"] = profile.kind
+    if folders := capabilities.get("save_folders"):
+        storage["folders"] = folders
+    return storage
 
 
 async def resolve_launch_config(
@@ -740,7 +788,7 @@ async def resolve_launch_config(
     "state_scope", "profile_name"}`` where:
 
     - The profile is chosen from ``extra_data.coordinator.profile`` (name OR
-      guid); falling back to the default ``steam`` profile by name. If no
+      guid), falling back to the platform default. If no
       matching profile exists, degrades gracefully (image from per-game
       override or ``None``, ``runtime_profile`` ``None`` so the caller's
       default applies).
@@ -799,7 +847,7 @@ async def resolve_launch_config(
         requested = profile_for_platform(selected_platform)
         if not requested:
             raise EmulatorSetupError("Unknown game platform.")
-        profile = await get_by_name(db, requested)
+        profile = await _platform_runner(db, requested)
     elif ref:
         profile = await get_by_name(db, ref)
         if profile is None:
@@ -807,10 +855,10 @@ async def resolve_launch_config(
     else:
         # No explicit per-game profile: pick a sensible default from the game's
         # platform. A console game (N64/SNES/…) defaults to the retro container,
-        # not Steam. Steam-imported games carry an explicit profile so they
+        # not a PC runner. Store games carry an explicit profile so they
         # never reach this branch.
         requested = await _default_profile_name(db, media_item)
-        profile = await get_by_name(db, requested)
+        profile = await _platform_runner(db, requested)
 
     if requested in STANDALONE_PROFILES and launcher_profile is None:
         if (
@@ -863,8 +911,13 @@ async def resolve_launch_config(
     env = _apply_app_ref({**profile_env, **derived_env, **per_game_env}, app_ref)
     if profile.kind in ("libretro", "emulator") and not rom_platform:
         rom_platform = configured_platform(env, app_ref)
+    platform = rom_platform or selected_platform
+    if not platform and profile.kind not in ("libretro", "emulator"):
+        platform = "pc"
+    storage = _runner_storage(runner, profile, platform, per_game_image)
     return {
         "docker_image": per_game_image or effective_image(profile),
+        **({"save_storage": storage} if storage else {}),
         "runtime_profile": runner.runtime_profile,
         **({"launcher_binding": profile} if profile.launcher else {}),
         **({"platform": rom_platform} if rom_platform else {}),

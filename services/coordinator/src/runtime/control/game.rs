@@ -96,19 +96,17 @@ fn approved_image(image: &str, default: &str, extra: &[String]) -> bool {
         || name
             .strip_prefix("ghcr.io/luebke-dev/streamarr-")
             .is_some_and(|s| {
-                !s.contains('/')
-                    && (matches!(
-                        s,
-                        "runner-linux"
-                            | "runner-wine"
-                            | "retro"
-                            | "ps5"
-                            | "switch"
-                            | "switch2"
-                            | "xboxone"
-                            | "xboxseries"
-                    ) || s.starts_with("game-")
-                        || s.starts_with("launcher-"))
+                matches!(
+                    s,
+                    "runner-linux"
+                        | "runner-wine"
+                        | "retro"
+                        | "ps5"
+                        | "switch"
+                        | "switch2"
+                        | "xboxone"
+                        | "xboxseries"
+                )
             })
         || extra.iter().any(|r| r == name)
 }
@@ -304,9 +302,10 @@ mod tests {
         let allowed = |s: &str| approved_image(s, image, &extra);
         assert!(allowed("registry.example:5000/games/client:next"));
         assert!(allowed("registry.example:5000/games/custom:latest"));
-        assert!(allowed(
+        assert!(!allowed(
             "ghcr.io/luebke-dev/streamarr-launcher-steam:stable"
         ));
+        assert!(!allowed("ghcr.io/luebke-dev/streamarr-game-test:stable"));
         for key in [
             "runner-wine",
             "runner-linux",

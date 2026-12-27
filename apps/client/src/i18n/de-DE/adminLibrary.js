@@ -14,6 +14,7 @@ export default {
       'Nur die Mediendatei wird entfernt. Poster, Analysedaten, Marker, Vorschaubilder und der Wiedergabeverlauf bleiben erhalten.',
     sections: {
       offerings: 'Plattformen & Launcher',
+      runners: 'Runner',
       general: 'Allgemein',
       overlays: 'Karten & Overlays',
       quality: 'Qualität',
@@ -48,7 +49,6 @@ export default {
       'Beim ersten Start lädt der Runner den Launcher herunter. Jeder Nutzer meldet sich selbst an. Die Berechtigung für Launcher bleibt erforderlich.',
     launchersPc:
       'Für Launcher muss der PC als Plattform aktiv sein. Deine Auswahl bleibt gespeichert.',
-    launchersFailed: 'Launcher konnten nicht geladen werden.',
     settingsLoadError: 'Die Bibliothekseinstellungen konnten nicht geladen werden.',
     discardChanges: 'Änderungen in „{sections}“ verwerfen und die Bibliothek verlassen?',
     namingSettings: 'Ordner und Dateien',

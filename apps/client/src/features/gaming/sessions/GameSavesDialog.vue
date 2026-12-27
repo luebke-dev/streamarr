@@ -74,6 +74,9 @@
               {{ t('gameSaves.stored', { count: state.versions.length }) }} ·
               {{ formatFileSize(state.bytes) }}
             </div>
+            <div v-if="state.detection" class="text-caption text-grey-5">
+              {{ t('gameSaves.detection.' + state.detection) }}
+            </div>
             <div v-if="state.last" class="text-caption text-grey-5">
               {{ t('gameSaves.last.' + state.last.action) }} · {{ date(state.last.time) }}
               <div v-if="state.last.error && !error" class="text-warning">

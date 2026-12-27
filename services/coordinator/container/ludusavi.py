@@ -92,36 +92,50 @@ def _folders(home, target):
             if path.is_relative_to(home) and path != home and path.is_dir():
                 roots.append({"path": str(path), "store": "steam"})
                 break
-    if store != "steam":
-        candidates = [home / ".wine"]
-        if store and re.fullmatch(r"[a-z0-9-]{1,48}", store):
-            candidates.append(home / "Games" / store)
-        for prefix in candidates:
-            if (prefix / "drive_c").is_dir():
-                plain_path(home, prefix / "drive_c")
-                prefixes = ["--wine-prefix", str(prefix)]
-                break
+    if store != "steam" and (home / ".wine/drive_c").is_dir():
+        plain_path(home, home / ".wine/drive_c")
+        prefixes = ["--wine-prefix", str(home / ".wine")]
     return roots, prefixes
 
 
-def _emulator(home):
-    # RetroArch's kiosk configuration uses a dedicated per-game home. Only RAM
-    # saves and state slots qualify, never ROMs, screenshots or system files.
-    for directory in ("saves", "states"):
+def validate_storage(app, owner, target):
+    """Fixed folders are valid only under a dedicated game UUID, never a shared home."""
+    folders = target.get("folders", [])
+    if not folders and not target.get("emulator"):
+        return
+    if (target.get("store") or len(folders) > 8 or
+            not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", app.removeprefix(owner + "-"))):
+        raise SaveError("unsafe_path")
+    for folder in folders:
+        path = Path(folder)
+        if (len(folder) > 240 or len(path.parts) > 12 or path.as_posix() != folder
+                or not checked_name(path / "slot")
+                or not re.fullmatch(r"_?(?:save(?:d? ?games?|s|data)?|states?)", path.name, re.I)):
+            raise SaveError("unsafe_path")
+
+
+def _runner_files(home, target):
+    """Use only the declared per-game folders and never follow links."""
+    retro = target.get("emulator") == "libretro"
+    scanned = 0
+    for directory in target["folders"]:
         base = home / directory
+        plain_path(home, base)
         if not base.is_dir():
             continue
-        plain_path(home, base)
-        for folder, _, names in os.walk(base, followlinks=False):
+        for folder, directories, names in os.walk(base, followlinks=False):
+            scanned += len(directories) + len(names)
+            if scanned > 4 * MAX_FILES or len(Path(folder).relative_to(base).parts) > 28:
+                raise SaveError("limit")
             for name in names:
-                if re.search(r"\.(?:srm|sav|rtc|state(?:\d+|\.auto)?)$", name, re.I):
-                    yield Path(folder, name).relative_to(home)
+                if retro and not re.search(r"\.(?:srm|sav|rtc|state(?:\d+|\.auto)?)$", name, re.I):
+                    continue
+                if re.search(r"\.(?:rom|nro|iso|nsp|xci|elf|apk|vhd|qcow2|pup|n64|z64|chd|img|dmg|appimage)$", name, re.I):
+                    continue
+                yield Path(folder, name).relative_to(home)
 
 
 def _paths(home, target, work):
-    if target.get("retro"):
-        yield from _emulator(home)
-        return
     roots, wine = _folders(home, target)
     _config(work, roots)
     (work / "manifest.yaml").symlink_to(MANIFEST)
@@ -146,18 +160,35 @@ def _paths(home, target, work):
             yield path.relative_to(home)
 
 
+def _collect(home, candidates):
+    paths = set()
+    for relative in candidates:
+        if checked_name(relative):
+            plain_path(home, home / relative)
+            paths.add(str(relative))
+        if len(paths) > MAX_FILES:
+            raise SaveError("limit")
+    return sorted(paths)
+
+
 def discover(home, target, vault):
     if not home.is_dir():
-        return []
-    with tempfile.TemporaryDirectory(dir=vault) as work:
-        paths = set()
-        for relative in _paths(home, target, Path(work)):
-            if checked_name(relative):
-                plain_path(home, home / relative)
-                paths.add(str(relative))
-            if len(paths) > MAX_FILES:
-                raise SaveError("limit")
-        return sorted(paths)
+        raise SaveError("not_played")
+    # An emulated game can share a title with an unrelated PC port. The
+    # per-game runner declaration is its Ludusavi manifest in that case.
+    if not target.get("emulator"):
+        with tempfile.TemporaryDirectory(dir=vault) as work:
+            try:
+                paths = _collect(home, _paths(home, target, Path(work)))
+            except SaveError as exc:
+                if exc.code != "unsupported" or not target.get("folders"):
+                    raise
+            else:
+                if paths or not target.get("folders"):
+                    return paths, "catalog"
+    if not target.get("folders"):
+        raise SaveError("unsupported")
+    return _collect(home, _runner_files(home, target)), "runner"
 
 
 def export(home, paths, work):

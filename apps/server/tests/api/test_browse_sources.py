@@ -628,10 +628,12 @@ async def test_game_rows_use_enabled_platforms_and_store_bindings(db_session):
 
     store = ContainerProfile(
         name="private-steam",
-        kind="linux",
+        kind="launcher",
         launcher="steam",
-        launcher_enabled=False,
-        docker_image="test:linux",
+        enabled=False,
+        runner=ContainerProfile(
+            name="private-linux", kind="linux", docker_image="test:linux"
+        ),
         env={},
     )
     game = card(
@@ -651,6 +653,6 @@ async def test_game_rows_use_enabled_platforms_and_store_bindings(db_session):
     )
     assert await selected(db_session, MediaType.GAMES, mode="local") == {"Both"}
     assert await selected(db_session, MediaType.GAMES, mode="releases") == {"Other"}
-    store.launcher_enabled = True
+    store.enabled = True
     await db_session.flush()
     assert await selected(db_session, MediaType.GAMES) == {"Both", "Other", "Store"}

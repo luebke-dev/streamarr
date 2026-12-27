@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, func, text, types
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
@@ -19,7 +20,8 @@ class ContainerProfile(Base):
     __table_args__ = (
         Index("uq_profile_launcher", "launcher", unique=True),
         CheckConstraint(
-            "(runner_guid IS NULL AND docker_image IS NOT NULL) OR "
+            "(runner_guid IS NULL AND launcher IS NULL AND docker_image IS NOT NULL "
+            "AND kind <> 'launcher') OR "
             "(runner_guid IS NOT NULL AND runner_guid <> guid AND launcher IS NOT NULL "
             "AND docker_image IS NULL AND kind = 'launcher')",
             name="profile_runner_source",
@@ -40,9 +42,35 @@ class ContainerProfile(Base):
     launcher: Mapped[str | None] = mapped_column(types.String(32))
     kind: Mapped[str] = mapped_column(index=True)
     docker_image: Mapped[str | None] = mapped_column()
-    launcher_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    platforms: Mapped[list[str]] = mapped_column(
+        types.JSON().with_variant(JSONB, "postgresql"),
+        default=list,
+        server_default=text("'[]'"),
+    )
+    save_folders: Mapped[list[str]] = mapped_column(
+        types.JSON().with_variant(JSONB, "postgresql"),
+        default=list,
+        server_default=text("'[]'"),
+    )
+
+    @hybrid_property
+    def available(self) -> bool:
+        """A store's own switch survives disabling and re-enabling its runner."""
+        return self.enabled is not False and (
+            self.runner_guid is None
+            or (self.runner is not None and self.runner.enabled is not False)
+        )
+
+    @available.inplace.expression
+    @classmethod
+    def _available_expression(cls):
+        return cls.enabled & (cls.runner_guid.is_(None) | cls.runner.has(cls.enabled))
+
     runner_guid: Mapped[uuid.UUID | None] = mapped_column(
-        types.Uuid, ForeignKey("container_profile.guid", ondelete="RESTRICT"), index=True
+        types.Uuid,
+        ForeignKey("container_profile.guid", ondelete="RESTRICT"),
+        index=True,
     )
     runner: Mapped["ContainerProfile | None"] = relationship(
         remote_side=[guid], lazy="joined", join_depth=1
@@ -55,9 +83,7 @@ class ContainerProfile(Base):
     # ``"game"`` gives each game its own state (default, legacy behaviour);
     # ``"user"`` shares ONE state per user across all games on this profile
     # (e.g. a single Steam login + one shared library for all Steam games).
-    state_scope: Mapped[str] = mapped_column(
-        default="game", server_default="game"
-    )
+    state_scope: Mapped[str] = mapped_column(default="game", server_default="game")
 
     # Shared, admin-controlled container env (string→string). Merged with the
     # per-game env at launch time; JSONB on PostgreSQL, JSON on SQLite (tests).

@@ -627,7 +627,7 @@ mod tests {
             fps: 240,
             bitrate_kbps: 999_999,
             title: "Half-Life".into(),
-            runtime_profile: Some("gow-steam".into()),
+            runtime_profile: Some("gow-app".into()),
             app_id: Some("70".into()),
             keyboard_layout: None,
             start_virtual_compositor: None,
@@ -643,7 +643,7 @@ mod tests {
         let json = serde_json::to_string(&req).unwrap();
         // Unset optional fields are omitted rather than sent as null.
         assert!(!json.contains("keyboard_layout"));
-        assert!(json.contains(r#""runtime_profile":"gow-steam""#));
+        assert!(json.contains(r#""runtime_profile":"gow-app""#));
         assert_eq!(serde_json::from_str::<LaunchRequest>(&json).unwrap(), req);
     }
 }

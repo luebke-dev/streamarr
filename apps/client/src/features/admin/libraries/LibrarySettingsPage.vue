@@ -20,7 +20,7 @@
     v-slot="{ active, opened, current }"
   >
     <section :aria-label="current.label" :data-section="active">
-      <template v-for="area in ['general', 'offerings', 'naming', 'cleanup']" :key="area">
+      <template v-for="area in ['general', 'naming', 'cleanup']" :key="area">
         <SettingsForm
           v-if="opened.has(area)"
           v-show="active === area"
@@ -38,12 +38,6 @@
             :model-value="values"
             :busy="busy"
           />
-          <GameOfferings
-            v-else-if="area === 'offerings'"
-            :model-value="values"
-            :platforms="data.config.game_platforms"
-            :busy="busy"
-          />
           <LibraryNaming
             v-else-if="area === 'naming'"
             v-model="values.naming"
@@ -54,6 +48,17 @@
           <FavoriteCleanupSettings v-else v-model="values.favorite_cleanup" :busy="busy" />
         </SettingsForm>
       </template>
+      <GameLibraryRuntimes
+        v-if="opened.has('offerings') || opened.has('runners')"
+        :section="active"
+        :platforms="data.config.game_platforms"
+        :load-offerings="
+          opened.has('offerings') ? () => project('offerings', data.config) : undefined
+        "
+        :save-offerings="(values, saved) => save('offerings', values, saved)"
+        @dirty="mark(dirty, 'offerings', $event)"
+        @saving="mark(saving, 'offerings', $event)"
+      />
       <LibraryOverlays
         v-if="opened.has('overlays')"
         v-show="active === 'overlays'"
@@ -90,7 +95,7 @@ import SettingsForm from '../configuration/SettingsForm.vue'
 import LibraryOverlays from '../overlays/LibraryOverlays.vue'
 import { getLibrary, getLibraryConfig, saveLibraryConfig } from './libraryAdminService'
 import LibraryGeneral from './LibraryGeneral.vue'
-import GameOfferings from './GameOfferings.vue'
+import GameLibraryRuntimes from '../game-runtimes/GameLibraryRuntimes.vue'
 import LibraryNaming from './LibraryNaming.vue'
 import FavoriteCleanupSettings from './FavoriteCleanupSettings.vue'
 import GameLibraryAudit from './GameLibraryAudit.vue'
@@ -131,6 +136,7 @@ const sections = computed(() => {
   return [
     ['general', 'mdi-tune'],
     ['offerings', 'mdi-gamepad-variant-outline', type === 'games'],
+    ['runners', 'mdi-cube-outline', type === 'games'],
     ['overlays', 'mdi-image-multiple-outline'],
     ['quality', 'mdi-sort-variant'],
     ['scoring', 'mdi-scale-balance', ['movies', 'shows'].includes(type)],

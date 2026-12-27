@@ -15,6 +15,7 @@ export default {
       'Only media files are removed. Artwork, analysis data, markers, preview images and playback history are preserved.',
     sections: {
       offerings: 'Platforms & launchers',
+      runners: 'Runners',
       general: 'General',
       overlays: 'Cards & overlays',
       quality: 'Quality',
@@ -48,7 +49,6 @@ export default {
     launcherHelp:
       'The runner downloads the launcher on first use. Each player signs in separately and needs launcher permission.',
     launchersPc: 'Include PC to offer launchers. Your selection stays saved.',
-    launchersFailed: 'Could not load launchers.',
     settingsLoadError: 'Could not load library settings.',
     discardChanges: 'Discard changes in {sections} and leave this library?',
     namingSettings: 'Folders and files',

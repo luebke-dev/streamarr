@@ -1,5 +1,11 @@
 export default {
   gameSaves: {
+    detection: {
+      catalog: 'Ludusavi detects saves for this title.',
+      runner: 'Ludusavi backs up the runner’s save folders.',
+      fallback: 'If Ludusavi finds no saves, Streamarr uses the runner’s folders.',
+      unconfigured: 'This emulator has no configured save folders.',
+    },
     title: 'Game saves',
     preview: 'Review restore',
     backup: 'Back up now',
@@ -288,8 +294,6 @@ export default {
     invalid: 'Check the CPU, RAM, FPS and bitrate limits.',
     compatibility: 'Launch and compatibility',
     support: 'Support depends on the image. Changing the Wine prefix may hide existing saves.',
-    legacy:
-      'The legacy Steam profile ignores environment overrides. Use gow-app for launch options.',
     on: 'On',
     off: 'Off',
     auto: 'Automatic',

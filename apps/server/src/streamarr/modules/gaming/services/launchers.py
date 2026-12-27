@@ -66,7 +66,7 @@ def has_inventory(profile: ContainerProfile, launcher: Launcher) -> bool:
     """Trust the server's runner binding. An image name is not a capability."""
     return bool(
         profile.launcher == launcher.key
-        and profile.launcher_enabled
+        and profile.available
         and profile.runner_guid
         and profile.runner
         and profile.runner.kind == launcher.runner
@@ -106,7 +106,7 @@ async def installations(
 async def _profiles(db: AsyncSession) -> dict[str, ContainerProfile]:
     rows = await db.scalars(
         select(ContainerProfile).where(
-            ContainerProfile.launcher.is_not(None), ContainerProfile.launcher_enabled
+            ContainerProfile.launcher.is_not(None), ContainerProfile.available
         )
     )
     return {row.launcher: row for row in rows if row.launcher in BY_KEY}
@@ -121,7 +121,7 @@ async def steam_games(
     launcher = BY_KEY["steam"]
     profile = await db.scalar(
         select(ContainerProfile).where(
-            ContainerProfile.launcher == launcher.key, ContainerProfile.launcher_enabled
+            ContainerProfile.launcher == launcher.key, ContainerProfile.available
         )
     )
     if not profile:
@@ -183,7 +183,7 @@ async def resolve(
         profile = await db.scalar(
             select(ContainerProfile).where(
                 ContainerProfile.launcher == launcher.key,
-                ContainerProfile.launcher_enabled,
+                ContainerProfile.available,
             )
         )
     if profile is None:

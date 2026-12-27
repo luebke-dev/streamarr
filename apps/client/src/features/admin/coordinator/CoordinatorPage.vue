@@ -22,7 +22,11 @@ const { t } = useI18n()
 
 function createProfile(image) {
   // Only the image reference crosses pages, never a private binding or its mounts.
-  return router.push({ name: 'admin-game-profiles', state: { profileImage: image } })
+  return router.push({
+    path: '/admin/libraries/games',
+    query: { section: 'runners' },
+    state: { profileImage: image },
+  })
 }
 
 onBeforeRouteLeave((to) => {

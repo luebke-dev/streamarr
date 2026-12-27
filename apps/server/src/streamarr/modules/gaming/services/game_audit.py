@@ -14,10 +14,10 @@ from sqlalchemy import select
 from streamarr.integrations.steam.library import _parse_appmanifest
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.gaming.services import container_profiles as profiles
+from streamarr.modules.gaming.services.game_firmware import missing_system_files
 from streamarr.modules.gaming.services.game_platforms import (
     PC_SUPPORT_FILE,
     STANDALONE_PROFILES,
-    SYSTEM_FILES,
     bios_dir_for,
     is_non_game_path,
     platform_from_path,
@@ -215,33 +215,6 @@ def _runtime(row, path, runtimes, report):
     return (profile, retro)
 
 
-# System ROMs listed by https://docs.libretro.com/library/opera/ .
-# A font ROM or a README in the system folder is not a bootable BIOS.
-_OPERA_BIOS = {
-    "panafz1.bin": "f47264dd47fe30f73ab3c010015c155b",
-    "panafz10.bin": "51f2f43ae2f3508a14d9f56597e2d3ce",
-    "panafz10-norsa.bin": "1477bda80dc33731a65468c1f5bcbee9",
-    "panafz10e-anvil.bin": "a48e6746bd7edec0f40cff078f0bb19f",
-    "panafz10e-anvil-norsa.bin": "cf11bbb5a16d7af9875cca9de9a15e09",
-    "panafz1j.bin": "a496cfdded3da562759be3561317b605",
-    "panafz1j-norsa.bin": "f6c71de7470d16abe4f71b1444883dc8",
-    "goldstar.bin": "8639fd5e549bd6238cfee79e3e749114",
-    "sanyotry.bin": "35fa1a1ebaaeea286dc5cd15487c13ea",
-    "3do_arcade_saot.bin": "8970fc987ab89a7f64da9f8a8c4333ff",
-}
-
-
-def _bios_file(slug, path):
-    if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-        return False
-    if slug != "3do":
-        return True
-    if path.name not in _OPERA_BIOS or path.stat().st_size > 2 * 1024**2:
-        return False
-    digest = hashlib.md5(path.read_bytes(), usedforsecurity=False)
-    return digest.hexdigest() == _OPERA_BIOS[path.name]
-
-
 def _platform(row, path, retro, root, bios, report):
     # A missing or misconfigured runtime must not turn a console file into a PC game.
     slug = platform_from_path(str(path)) or ("unknown" if retro else "pc")
@@ -253,11 +226,7 @@ def _platform(row, path, retro, root, bios, report):
             bios[slug] = (
                 folder.resolve().is_relative_to(root)
                 and bool(profiles._bios_mount(slug))
-                and (
-                    not profiles.missing_system_files(slug, folder)
-                    if slug in SYSTEM_FILES
-                    else any(_bios_file(slug, f) for f in folder.iterdir())
-                )
+                and not missing_system_files(slug, folder)
             )
         except (RuntimeError, OSError):
             bios[slug] = False

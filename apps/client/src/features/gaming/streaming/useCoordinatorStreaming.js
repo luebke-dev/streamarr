@@ -122,7 +122,7 @@ export function useCoordinatorStreaming({
           fps,
           bitrate_kbps: bitrateKbps,
           title: appConfig.title,
-          runtime_profile: appConfig.runtime_profile || 'gow-steam',
+          runtime_profile: appConfig.runtime_profile || 'gow-app',
           app_id: appConfig.app_id,
           keyboard_layout: appConfig.keyboard_layout,
           start_virtual_compositor: appConfig.start_virtual_compositor,

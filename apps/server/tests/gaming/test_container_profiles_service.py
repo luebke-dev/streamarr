@@ -69,9 +69,7 @@ class TestContainerProfileCRUD:
 
     @pytest.mark.asyncio
     async def test_list_profiles(self, db_session: AsyncSession, steam_profile):
-        await cp.create(
-            db_session, name="aaa", kind="generic", docker_image="repo/a:1"
-        )
+        await cp.create(db_session, name="aaa", kind="generic", docker_image="repo/a:1")
         profiles = await cp.list_profiles(db_session)
         names = [p.name for p in profiles]
         assert names == sorted(names)
@@ -142,28 +140,48 @@ class TestContainerProfileCRUD:
 
 class TestResolveLaunchConfig:
     @pytest.mark.asyncio
-    async def test_default_profile_used(
-        self, db_session: AsyncSession, steam_profile
-    ):
-        # A game referencing no profile falls back to the builtin "steam"
-        # profile → same image/runtime_profile as today, and its user-scoped
-        # state_scope/profile_name surface for the app_id computation.
+    async def test_builtin_has_priority_for_implicit_game_only(self, db_session):
+        await cp.create(
+            db_session, name="linux", kind="custom", docker_image="test:private"
+        )
+        runner = await cp.create(
+            db_session,
+            name="runner-linux",
+            kind="linux",
+            docker_image="test:builtin",
+            is_builtin=True,
+        )
+        default = await cp.resolve_launch_config(db_session, _media(None))
+        assert default["docker_image"] == "test:builtin"
+        await cp.update(db_session, runner, enabled=False)
+        with pytest.raises(cp.EmulatorSetupError):
+            await cp.resolve_launch_config(db_session, _media(None))
+        explicit = await cp.resolve_launch_config(
+            db_session, _media({"profile": "linux"})
+        )
+        assert explicit["docker_image"] == "test:private"
+
+    @pytest.mark.asyncio
+    async def test_default_profile_used(self, db_session: AsyncSession, steam_profile):
+        # No implicit launcher or access to a shared account home.
+        await cp.create(
+            db_session,
+            name="linux",
+            kind="linux",
+            docker_image="test:linux",
+            is_builtin=True,
+        )
         cfg = await cp.resolve_launch_config(db_session, _media(None))
-        assert cfg == {
-            "docker_image": STEAM_IMAGE,
-            "runtime_profile": "gow-app",
-            "app_env": {},
-            "app_mounts": [],
-            "state_scope": "user",
-            "profile_name": "steam",
-        }
+        assert cfg["docker_image"] == "test:linux"
+        assert cfg["profile_name"] == "linux"
+        assert cfg["state_scope"] == "game"
 
     @pytest.mark.asyncio
     async def test_per_game_image_override(
         self, db_session: AsyncSession, steam_profile
     ):
         cfg = await cp.resolve_launch_config(
-            db_session, _media({"docker_image": "custom/img:tag"})
+            db_session, _media({"profile": "steam", "docker_image": "custom/img:tag"})
         )
         assert cfg["docker_image"] == "custom/img:tag"
         assert cfg["runtime_profile"] == "gow-app"
@@ -250,7 +268,9 @@ class TestAppRefTemplate:
     @pytest.mark.asyncio
     async def test_app_ref_substituted(self, db_session: AsyncSession):
         await self._steam_with_template(db_session)
-        cfg = await cp.resolve_launch_config(db_session, _media({"app_ref": "440"}))
+        cfg = await cp.resolve_launch_config(
+            db_session, _media({"profile": "steam", "app_ref": "440"})
+        )
         assert cfg["app_env"] == {
             "STEAM_STARTUP_FLAGS": "-bigpicture steam://rungameid/440"
         }
@@ -266,10 +286,13 @@ class TestAppRefTemplate:
         assert cfg["app_env"] == {}
 
     @pytest.mark.asyncio
-    async def test_per_game_env_still_merges_with_app_ref(self, db_session: AsyncSession):
+    async def test_per_game_env_still_merges_with_app_ref(
+        self, db_session: AsyncSession
+    ):
         await self._steam_with_template(db_session)
         cfg = await cp.resolve_launch_config(
-            db_session, _media({"app_ref": "70", "env": {"EXTRA": "1"}})
+            db_session,
+            _media({"profile": "steam", "app_ref": "70", "env": {"EXTRA": "1"}}),
         )
         assert cfg["app_env"] == {
             "STEAM_STARTUP_FLAGS": "-bigpicture steam://rungameid/70",
@@ -286,9 +309,7 @@ class TestResolveAppMounts:
     each normalised to ``{host,container,ro}`` with invalid entries dropped."""
 
     @pytest.mark.asyncio
-    async def test_empty_when_no_mounts(
-        self, db_session: AsyncSession, steam_profile
-    ):
+    async def test_empty_when_no_mounts(self, db_session: AsyncSession, steam_profile):
         cfg = await cp.resolve_launch_config(db_session, _media(None))
         assert cfg["app_mounts"] == []
 
@@ -367,9 +388,7 @@ class TestResolveAppMounts:
         assert cfg["app_mounts"] == [{"host": "/ok", "container": "/ok", "ro": False}]
 
     @pytest.mark.asyncio
-    async def test_no_profile_still_returns_game_mounts(
-        self, db_session: AsyncSession
-    ):
+    async def test_no_profile_still_returns_game_mounts(self, db_session: AsyncSession):
         # Empty DB (no profile resolves): app_mounts still carries the game's
         # own mounts.
         cfg = await cp.resolve_launch_config(
@@ -379,9 +398,7 @@ class TestResolveAppMounts:
         assert cfg["app_mounts"] == [{"host": "/a", "container": "/b", "ro": False}]
 
     @pytest.mark.asyncio
-    async def test_profile_mounts_precede_game_mounts(
-        self, db_session: AsyncSession
-    ):
+    async def test_profile_mounts_precede_game_mounts(self, db_session: AsyncSession):
         # A profile that carries mounts (via a duck-typed attribute the model
         # may grow later) contributes them first; per-game mounts follow.
         profile = await cp.create(
@@ -414,12 +431,14 @@ class TestResolveStateScope:
     ):
         # The user-scoped (steam) profile surfaces state_scope="user" and its
         # canonical name for the per-user state key.
-        cfg = await cp.resolve_launch_config(db_session, _media(None))
+        cfg = await cp.resolve_launch_config(db_session, _media({"profile": "steam"}))
         assert cfg["state_scope"] == "user"
         assert cfg["profile_name"] == "steam"
 
     @pytest.mark.asyncio
-    async def test_collection_uses_one_launcher_per_user(self, db_session: AsyncSession):
+    async def test_collection_uses_one_launcher_per_user(
+        self, db_session: AsyncSession
+    ):
         await cp.create(
             db_session,
             name="local-trilogy",
@@ -434,10 +453,15 @@ class TestResolveStateScope:
                 db_session, _media({"profile": "local-trilogy", "app_ref": part})
             )
             assert cfg["app_env"] == {"GAME": part}
-            keys.add(cp.compute_app_id("alice", part, cfg["state_scope"], cfg["profile_name"]))
-            assert cp.compute_app_id(
-                "bob", part, cfg["state_scope"], cfg["profile_name"]
-            ) == "bob-local-trilogy"
+            keys.add(
+                cp.compute_app_id(
+                    "alice", part, cfg["state_scope"], cfg["profile_name"]
+                )
+            )
+            assert (
+                cp.compute_app_id("bob", part, cfg["state_scope"], cfg["profile_name"])
+                == "bob-local-trilogy"
+            )
         assert keys == {"alice-local-trilogy"}
 
     @pytest.mark.asyncio
@@ -446,9 +470,7 @@ class TestResolveStateScope:
         await cp.create(
             db_session, name="generic", kind="generic", docker_image="repo/g:1"
         )
-        cfg = await cp.resolve_launch_config(
-            db_session, _media({"profile": "generic"})
-        )
+        cfg = await cp.resolve_launch_config(db_session, _media({"profile": "generic"}))
         assert cfg["state_scope"] == "game"
         assert cfg["profile_name"] == "generic"
 
@@ -502,9 +524,7 @@ class TestComputeAppId:
     def test_user_scope_name_slugged_ascii_safe(self):
         # Admin-authored names are slugged to an ascii-safe, deterministic
         # token before use as a mount key.
-        key = cp.compute_app_id(
-            self.USER, self.GAME, "user", profile_name="Mön Steam!"
-        )
+        key = cp.compute_app_id(self.USER, self.GAME, "user", profile_name="Mön Steam!")
         assert key == f"{self.USER}-MnSteam"
         assert all(ch.isascii() for ch in key)
 

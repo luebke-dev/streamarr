@@ -67,7 +67,7 @@ impl RunnerSettings {
             ws_ticket_ttl_secs: seconds("COORDINATOR_WS_TICKET_TTL_SECS", 120),
             gow_image: std::env::var("COORDINATOR_GOW_IMAGE")
                 .or_else(|_| std::env::var("COORDINATOR_DEFAULT_IMAGE"))
-                .unwrap_or_else(|_| "ghcr.io/games-on-whales/steam:edge".into()),
+                .unwrap_or_else(|_| "ghcr.io/luebke-dev/streamarr-runner-linux:dev".into()),
             prefer_vulkan: Some(false),
             gow_compositor: std::env::var("COORDINATOR_GOW_COMPOSITOR")
                 .unwrap_or_else(|_| "gamescope".into())

@@ -182,8 +182,8 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     let runtime_profile = req
         .runtime_profile
         .clone()
-        .unwrap_or_else(|| "gow-steam".into());
-    if !matches!(runtime_profile.as_str(), "gow-steam" | "gow-app" | "none") {
+        .unwrap_or_else(|| "gow-app".into());
+    if !matches!(runtime_profile.as_str(), "gow-app" | "none") {
         return Err(bad_request("unsupported runtime_profile"));
     }
 
@@ -193,7 +193,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     };
     if runtime_profile == "none" && docker_image.is_some() {
         return Err(bad_request(
-            "docker_image is only supported for the gow-steam and gow-app runtime_profiles",
+            "docker_image is only supported for the gow-app runtime profile",
         ));
     }
 
@@ -547,21 +547,6 @@ pub fn build_container_config(
 ) -> Result<Option<ContainerConfig>, JsonError> {
     match launch.runtime_profile.as_str() {
         "none" => Ok(None),
-        // The established Steam profile does not merge any extra app env and
-        // takes no app_mounts; it shares the exact same builder as `gow-app`
-        // with an empty overlay and no extra binds, so its behaviour is
-        // byte-for-byte identical to before.
-        "gow-steam" => Ok(Some(build_gow_container_config(
-            config,
-            launch,
-            owner_sub,
-            &HashMap::new(),
-            &[],
-        ))),
-        // Generic, GOW-agnostic profile: same session isolation and streaming
-        // contract as gow-steam, but additionally merges the sanctioned
-        // `app_env` (e.g. a Steam AppID) into the container env and appends the
-        // strictly-validated sanctioned bind mounts.
         "gow-app" => {
             // Strict, security-critical validation of the admin-gated mounts
             // against the config allow-list (fail-closed when it is empty).
@@ -570,7 +555,6 @@ pub fn build_container_config(
                 config,
                 launch,
                 owner_sub,
-                &launch.app_env,
                 &app_mount_binds,
             )))
         }
@@ -578,23 +562,18 @@ pub fn build_container_config(
     }
 }
 
-/// Build the GOW container spec shared by the `gow-steam` and `gow-app`
-/// profiles. `app_env` is an optional sanctioned overlay merged FIRST; the
-/// coordinator-managed streaming-contract variables are applied afterwards so
-/// they always win and `app_env` can never break the stream contract.
-/// `app_mount_binds` are already-validated Docker bind strings (empty for
-/// gow-steam) appended to the container's mount list after the standard binds.
+/// Build the container from the validated environment and permitted mount list.
 fn build_gow_container_config(
     config: &RunnerSettings,
     launch: &ValidatedLaunch,
     owner_sub: &str,
-    app_env: &HashMap<String, String>,
     app_mount_binds: &[String],
 ) -> ContainerConfig {
     // Ordered key/value list so env output is deterministic and duplicate-free.
     let mut env: Vec<(String, String)> = Vec::new();
 
     // 1. Sanctioned app env goes in first (sorted for a stable ordering).
+    let app_env = &launch.app_env;
     let mut app_keys: Vec<&String> = app_env.keys().collect();
     app_keys.sort();
     for key in app_keys {
@@ -631,7 +610,7 @@ fn build_gow_container_config(
             .unwrap_or_else(|| config.gow_image.clone()),
         env: env.into_iter().map(|(k, v)| format!("{k}={v}")).collect(),
         // Standard binds are added by `build_volume_binds`; the sanctioned
-        // app_mounts (empty for gow-steam) are appended after them there.
+        // app_mounts are appended after them there.
         mounts: app_mount_binds.to_vec(),
         app_id: launch.app_id.clone(),
         owner_sub: owner_sub.to_string(),
@@ -691,7 +670,7 @@ mod tests {
             packet_size: None,
             bitrate_kbps: Some(10_000),
             title: Some("Steam".to_string()),
-            runtime_profile: Some("gow-steam".to_string()),
+            runtime_profile: Some("gow-app".to_string()),
             docker_image: None,
             keyboard_layout: Some("de".to_string()),
             mouse_speed: None,
@@ -739,7 +718,7 @@ mod tests {
     #[test]
     fn launch_validation_accepts_profile_contract() {
         let launch = validate_launch_request(&base_launch()).expect("valid launch");
-        assert_eq!(launch.runtime_profile, "gow-steam");
+        assert_eq!(launch.runtime_profile, "gow-app");
         assert_eq!(launch.docker_image, None);
         assert_eq!(launch.keyboard_layout, "de");
     }
@@ -839,26 +818,14 @@ mod tests {
     }
 
     #[test]
-    fn gow_steam_env_is_unchanged_and_has_no_app_env() {
+    fn default_profile_validates_the_same_mounts_as_an_explicit_runner() {
         let config = test_config();
-        // Even if a caller supplies app_env, the established gow-steam profile
-        // ignores it and produces the exact historical env vector.
-        let mut app_env = std::collections::HashMap::new();
-        app_env.insert("STEAM_APP_ID".to_string(), "570".to_string());
         let mut req = base_launch();
-        req.runtime_profile = Some("gow-steam".to_string());
-        req.app_env = Some(app_env);
+        req.runtime_profile = None;
+        req.app_mounts = Some(vec![mount("/srv/games/x", "/mnt/x", false)]);
         let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &[], &launch, "alice")
-            .expect("valid")
-            .expect("some container");
-        assert_eq!(
-            cfg.env,
-            vec![
-                "XKB_DEFAULT_LAYOUT=de".to_string(),
-                "RUN_GAMESCOPE=1".to_string(),
-            ]
-        );
+        assert_eq!(launch.runtime_profile, "gow-app");
+        assert!(build_container_config(&config, &[], &launch, "alice").is_err());
     }
 
     fn mount(host: &str, container: &str, ro: bool) -> AppMount {
@@ -1018,30 +985,6 @@ mod tests {
         req.app_mounts = Some(vec![mount("/srv/games/x", "/mnt/x", false)]);
         let launch = validate_launch_request(&req).expect("valid");
         assert!(build_container_config(&config, &[], &launch, "alice").is_err());
-    }
-
-    #[test]
-    fn gow_steam_ignores_app_mounts_and_stays_identical() {
-        let config = test_config();
-        // Even with a permissive allow-list AND requested mounts, the
-        // established gow-steam profile never adds app_mounts.
-        let mut req = base_launch();
-        req.runtime_profile = Some("gow-steam".to_string());
-        req.app_mounts = Some(vec![mount("/srv/games/x", "/mnt/x", false)]);
-        let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &["/srv/games".to_string()], &launch, "alice")
-            .expect("valid")
-            .expect("some container");
-        // No app_mounts leak into the steam profile.
-        assert!(cfg.mounts.is_empty());
-        // Device grants are resolved later by the runtime.
-        assert_eq!(
-            cfg.env,
-            vec![
-                "XKB_DEFAULT_LAYOUT=de".to_string(),
-                "RUN_GAMESCOPE=1".to_string(),
-            ]
-        );
     }
 
     #[test]

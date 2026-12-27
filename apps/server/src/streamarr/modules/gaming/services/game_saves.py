@@ -61,11 +61,16 @@ def target(game, config: dict) -> dict:
             ref = match[1] if match else ""
         if re.fullmatch(r"[0-9]{1,10}", ref) and 0 < int(ref) <= 4294967295:
             steam_id = int(ref)
+    storage = (
+        config.get("save_storage")
+        if not store and config.get("state_scope") == "game"
+        else None
+    )
     return {
+        **(storage or {}),
         "store": store,
         "title": game.original_title or game.title,
         "steam_id": steam_id,
-        "retro": bool(env.get("RETRO_ROM") and config.get("state_scope") == "game"),
     }
 
 

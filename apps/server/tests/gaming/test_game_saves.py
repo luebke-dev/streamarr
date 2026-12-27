@@ -93,8 +93,16 @@ def test_save_target_never_forwards_environment_or_mounts():
         "title": "Original",
         "store": "steam",
         "steam_id": 144,
-        "retro": False,
     }
-    assert saves.target(
+    assert "folders" not in saves.target(
         item, {"state_scope": "game", "app_env": {"RETRO_ROM": "/file"}}
-    )["retro"]
+    )
+    storage = {"folders": ["saves", "states"], "emulator": "libretro"}
+    assert "folders" not in saves.target(item, {**config, "save_storage": storage})
+    assert "folders" not in saves.target(
+        item, {"state_scope": "user", "save_storage": storage}
+    )
+    assert (
+        saves.target(item, {"state_scope": "game", "save_storage": storage})["folders"]
+        == storage["folders"]
+    )

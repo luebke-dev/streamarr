@@ -383,11 +383,6 @@ const routes = [
         name: 'admin-coordinator',
         component: () => import('src/features/admin/coordinator/CoordinatorPage.vue'),
       },
-      {
-        path: 'game-profiles',
-        name: 'admin-game-profiles',
-        component: () => import('src/features/admin/game-runtimes/GameRuntimesPage.vue'),
-      },
     ],
   },
 

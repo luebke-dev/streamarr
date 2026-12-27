@@ -16,8 +16,21 @@ export async function launcherPresets() {
   return (await api.get('/api/game-runtimes/launcher-presets')).data
 }
 
-export async function emulatorPresets() {
-  return (await api.get('/api/game-runtimes/emulator-presets')).data
+const firmwareUrl = '/api/game-runtimes/firmware'
+
+export async function getFirmware() {
+  return (await api.get(firmwareUrl)).data
+}
+
+export function uploadFirmware(platform, path, file, revision, onUploadProgress) {
+  const headers = { 'Content-Type': 'application/octet-stream' }
+  if (revision) headers['If-Match'] = revision
+  return api.put(firmwareUrl + '/' + encodeURIComponent(platform), file, {
+    params: { path },
+    headers,
+    onUploadProgress,
+    timeout: 15 * 60 * 1000,
+  })
 }
 
 /** Create a new runtime. */

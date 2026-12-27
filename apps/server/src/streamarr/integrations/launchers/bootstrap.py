@@ -25,12 +25,9 @@ def _inside(home: Path, folder: Path) -> Path:
 
 
 def _prefix(home: Path, key: str) -> Path:
+    # A store always runs in the Wine runner's own prefix. Per-game overrides
+    # apply only to explicitly configured standalone executables.
     if key:
-        # Prefer an earlier installation when the same launcher already owns
-        # this home. Never discover other prefixes by running a recursive scan.
-        old = home / "Games" / key
-        if not (home / ".wine").exists() and (old / "drive_c").is_dir():
-            return _inside(home, old)
         return _inside(home, home / ".wine")
     return _inside(home, Path(os.getenv("WINEPREFIX") or home / ".wine"))
 

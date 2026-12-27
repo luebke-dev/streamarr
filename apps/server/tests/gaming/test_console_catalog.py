@@ -43,8 +43,10 @@ def test_distinct_release_tags(tag, slug, core):
 
 def test_catalog_is_covered_by_build_targets():
     repo = Path(__file__).resolve().parents[4]
-    containerfile = (repo / "images/runners/Containerfile").read_text()
-    cores = set(containerfile.split('ARG CORES="', 1)[1].split('"', 1)[0].split())
+    runners = repo / "images/runners"
+    from streamarr.modules.gaming.services.runner_catalog import runner_manifest
+
+    cores = set(runner_manifest("retro")["cores"].values())
     labels = runpy.run_path(
         str(repo / "apps/server/migrations/versions/console001_seed_console_catalog.py")
     )["_LABELS"]
@@ -56,7 +58,9 @@ def test_catalog_is_covered_by_build_targets():
         if spec.core:
             assert spec.core in cores
         else:
-            assert spec.standalone and f" AS {slug}\n" in containerfile
+            assert spec.standalone
+            recipe = (runners / slug / "Containerfile").read_text()
+            assert f'CMD ["{slug}"]' in recipe
 
 
 @pytest.mark.parametrize(

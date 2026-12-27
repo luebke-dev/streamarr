@@ -469,12 +469,40 @@ def emulator_file(path: str) -> bool:
     return platform_from_path(path) not in {None, "pc"}
 
 
+# System ROMs listed by https://docs.libretro.com/library/opera/ .
+# A font ROM or a README in the system folder is not a bootable BIOS.
+OPERA_BIOS = {
+    "panafz1.bin": "f47264dd47fe30f73ab3c010015c155b",
+    "panafz10.bin": "51f2f43ae2f3508a14d9f56597e2d3ce",
+    "panafz10-norsa.bin": "1477bda80dc33731a65468c1f5bcbee9",
+    "panafz10e-anvil.bin": "a48e6746bd7edec0f40cff078f0bb19f",
+    "panafz10e-anvil-norsa.bin": "cf11bbb5a16d7af9875cca9de9a15e09",
+    "panafz1j.bin": "a496cfdded3da562759be3561317b605",
+    "panafz1j-norsa.bin": "f6c71de7470d16abe4f71b1444883dc8",
+    "goldstar.bin": "8639fd5e549bd6238cfee79e3e749114",
+    "sanyotry.bin": "35fa1a1ebaaeea286dc5cd15487c13ea",
+    "3do_arcade_saot.bin": "8970fc987ab89a7f64da9f8a8c4333ff",
+}
+
+
 # Required files relative to the read-only, per-platform system mount. Each
 # group contains alternatives. Existing region-specific platforms keep their
 # own validation (e.g. the 3DO checksum check in the game audit).
 _DOLPHIN = (("dolphin-emu/Sys/codehandler.bin",),)
 SYSTEM_FILES = {
-    "ps2": (("pcsx2/bios/*",),),
+    "ps2": (("pcsx2/bios/*.bin",),),
+    "3do": (tuple(OPERA_BIOS),),
+    "channel_f": (("sl31253.bin",), ("sl31254.bin",), ("sl90025.bin",)),
+    "colecovision": (
+        (
+            "colecovision.rom",
+            "coleco.rom",
+            "os7.u2",
+            "gearcoleco/colecovision.rom",
+            "gearcoleco/coleco.rom",
+            "gearcoleco/os7.u2",
+        ),
+    ),
     "ps3": (("PS3UPDAT.PUP",),),
     "vita": (("vita3k/firmware.pup",), ("vita3k/preinst.pup",)),
     "psp": (("PPSSPP/ppge_atlas.zim",),),
@@ -494,19 +522,66 @@ SYSTEM_FILES = {
     "odyssey2": (("o2rom.bin", "c52.bin", "g7400.bin", "jopac.bin"),),
     "intellivision": (("exec.bin",), ("grom.bin",)),
 }
-_REQUIRED_SYSTEMS = frozenset(SYSTEM_FILES) | {
-    "psx",
-    "megacd",
-    "3do",
-    "arcade",
-    "colecovision",
+# System files not needed for every game must never block ordinary launches.
+# Regional firmware and arcade sets depend on the title.
+REGIONAL_SYSTEM_FILES = {
+    "megacd": ("bios_CD_E.bin", "bios_CD_U.bin", "bios_CD_J.bin"),
+    "arcade": ("fbneo/*.zip",),
 }
-_OPTIONAL_SYSTEMS = {"ds", "dreamcast", "wiiu", "ps4", "3ds"}
+OPTIONAL_SYSTEM_FILES = {
+    "psx": (
+        "scph5500.bin",
+        "scph5501.bin",
+        "scph5502.bin",
+        "scph1001.bin",
+        "psxonpsp660.bin",
+        "scph*.bin",
+    ),
+    "ds": ("firmware.bin", "bios7.bin", "bios9.bin"),
+    "dreamcast": ("dc/dc_boot.bin", "dc/naomi.zip", "dc/naomi2.zip"),
+    "n64": ("Mupen64plus/IPL.n64",),
+    "nes": ("disksys.rom",),
+    "snes": ("BS-X.bin", "STBIOS.bin"),
+    "gb": ("gb_bios.bin",),
+    "gbc": ("gbc_bios.bin",),
+    "gba": ("gba_bios.bin",),
+    "genesis": ("bios_MD.bin",),
+    "mastersystem": ("bios.sms",),
+    "gamegear": ("bios.gg",),
+    "lynx": ("lynxboot.img",),
+    "pokemini": ("bios.min",),
+    "atari5200": ("5200.rom",),
+    "atari7800": ("7800 BIOS (U).rom",),
+    "jaguar": ("jagboot_m.rom", "jagboot.rom"),
+    "vita": ("vita3k/font.pup",),
+    "xbox": ("xemu/xbox_eeprom.bin",),
+}
+_OPTIONAL_SYSTEMS = {"wiiu", "ps4", "3ds"}
 
 
 def requires_bios(slug: str | None) -> bool:
-    return slug in _REQUIRED_SYSTEMS
+    return slug in SYSTEM_FILES or slug == "megacd"
 
 
 def bios_dir_for(slug: str | None) -> str | None:
-    return slug if requires_bios(slug) or slug in _OPTIONAL_SYSTEMS else None
+    if (
+        slug in SYSTEM_FILES
+        or slug in OPTIONAL_SYSTEM_FILES
+        or slug in REGIONAL_SYSTEM_FILES
+    ):
+        return slug
+    return slug if slug in _OPTIONAL_SYSTEMS else None
+
+
+def firmware_requirements(slug: str) -> list[dict]:
+    rules = [
+        {"requirement": "required", "paths": list(choices)}
+        for choices in SYSTEM_FILES.get(slug, ())
+    ]
+    for files, requirement in (
+        (REGIONAL_SYSTEM_FILES, "conditional"),
+        (OPTIONAL_SYSTEM_FILES, "optional"),
+    ):
+        if slug in files:
+            rules.append({"requirement": requirement, "paths": list(files[slug])})
+    return rules

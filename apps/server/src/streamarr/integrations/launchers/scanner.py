@@ -91,50 +91,36 @@ def _install_id(path: Path) -> str:
     return hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
 
 
-def _prefixes(home: Path) -> Iterator[Path]:
-    for base in (
-        home / ".wine",
-        home / "Games",
-    ):
-        if (base / "drive_c").is_dir():
-            yield base / "drive_c"
-        if base.name == "Games":
-            yield from itertools.islice(base.glob("*/drive_c"), 64)
-
-
-def _store_manifests(key: str, drives: list[Path]) -> Iterator[Candidate]:
-    for drive in drives:
-        if key == "epic-games-store":
-            manifests = drive / "ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
-            for path in itertools.islice(manifests.glob("*.item"), MAX_GAMES):
+def _store_manifests(key: str, drive: Path) -> Iterator[Candidate]:
+    if key == "epic-games-store":
+        manifests = drive / "ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
+        for path in itertools.islice(manifests.glob("*.item"), MAX_GAMES):
+            data = _json(path)
+            if (
+                isinstance(data, dict)
+                and not data.get("bIsIncompleteInstall")
+                and not data.get("bIsDLC")
+                and data.get("LaunchExecutable")
+            ):
+                yield key, data.get("AppName", ""), data.get("DisplayName", "")
+    if key == "gog-galaxy":
+        for folder in (
+            drive / "GOG Games",
+            drive / "Program Files (x86)/GOG Galaxy/Games",
+        ):
+            for path in itertools.islice(folder.glob("*/goggame-*.info"), MAX_GAMES):
                 data = _json(path)
                 if (
                     isinstance(data, dict)
-                    and not data.get("bIsIncompleteInstall")
-                    and not data.get("bIsDLC")
-                    and data.get("LaunchExecutable")
+                    and data.get("gameId")
+                    and data.get("playTasks")
                 ):
-                    yield key, data.get("AppName", ""), data.get("DisplayName", "")
-        if key == "gog-galaxy":
-            for folder in (
-                drive / "GOG Games",
-                drive / "Program Files (x86)/GOG Galaxy/Games",
-            ):
-                for path in itertools.islice(
-                    folder.glob("*/goggame-*.info"), MAX_GAMES
-                ):
-                    data = _json(path)
-                    if (
-                        isinstance(data, dict)
-                        and data.get("gameId")
-                        and data.get("playTasks")
-                    ):
-                        yield key, str(data["gameId"]), data.get("name", "")
+                    yield key, str(data["gameId"]), data.get("name", "")
 
 
 def _store_games(key: str, home: Path) -> Iterator[Candidate]:
-    drives = list(_prefixes(home))
-    yield from _store_manifests(key, drives)
+    drive = home / ".wine/drive_c"
+    yield from _store_manifests(key, drive)
     # Restrict directory checks to the stores' game folders. Never recurse
     # through a Wine dosdevices tree or scan credentials, registry or save data.
     roots = {
@@ -142,15 +128,14 @@ def _store_games(key: str, home: Path) -> Iterator[Candidate]:
         "ea-app": ("Program Files/EA Games", "Program Files (x86)/Origin Games"),
         "ubisoft-connect": ("Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games",),
         "rockstar-games-launcher": ("Program Files/Rockstar Games",),
-        "itchio": ("users/retro/AppData/Roaming/itch/apps",),
     }.get(key, ())
-    if not roots:
-        return
-    locations = [drive / sub for drive in drives for sub in roots]
+    locations = (
+        [home / ".config/itch/apps"]
+        if key == "itchio"
+        else [drive / sub for sub in roots]
+    )
     if key == "battlenet":
         locations.append(home / "Games")
-    if key == "itchio":
-        locations.append(home / ".config/itch/apps")
     for folder in locations:
         for directory in itertools.islice(folder.glob("*"), MAX_GAMES):
             if (

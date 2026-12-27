@@ -129,8 +129,15 @@ class TestCoreIsPinned:
     )
     @pytest.mark.asyncio
     async def test_core_pinned_from_rom_path(
-        self, db_session: AsyncSession, retro_profile, rom_path, expected_core
+        self,
+        db_session: AsyncSession,
+        retro_profile,
+        rom_path,
+        expected_core,
+        monkeypatch,
     ):
+        # Core routing is independent from the separate system-file check.
+        monkeypatch.setattr(cp, "_system_mount", lambda platform: None)
         game = await _game_with_rom(db_session, rom_path)
 
         cfg = await cp.resolve_launch_config(db_session, game)
@@ -193,12 +200,16 @@ class TestBiosSystemMount:
 
     @pytest.mark.asyncio
     async def test_megacd_gets_bios_mount(
-        self, db_session: AsyncSession, retro_profile, monkeypatch
+        self, db_session: AsyncSession, retro_profile, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(cp.os.path, "isdir", lambda _p: True)
-        game = await _game_with_rom(
-            db_session, "/library/games/roms/megacd/Sonic CD.chd"
-        )
+        monkeypatch.setattr(cp, "GAMES_LIBRARY_CONTAINER", str(tmp_path))
+        monkeypatch.setenv("COORDINATOR_GAMES_LIBRARY_HOST", str(tmp_path))
+        game = await _game_with_rom(db_session, f"{tmp_path}/roms/megacd/Sonic CD.chd")
+        folder = tmp_path / cp.GAMES_BIOS_SUBDIR / "megacd"
+        folder.mkdir(parents=True)
+        with pytest.raises(cp.EmulatorSetupError):
+            await cp.resolve_launch_config(db_session, game)
+        (folder / "bios_CD_E.bin").write_bytes(b"test data")
 
         cfg = await cp.resolve_launch_config(db_session, game)
 
@@ -217,8 +228,8 @@ class TestBiosSystemMount:
     async def test_cartridge_systems_get_no_bios_mount(
         self, db_session: AsyncSession, retro_profile, monkeypatch, rom_path
     ):
-        # Even when a BIOS directory exists, a cartridge system must not get one.
-        monkeypatch.setattr(cp.os.path, "isdir", lambda _p: True)
+        # Standard cartridges boot without a system directory.
+        monkeypatch.setattr(cp.os.path, "isdir", lambda _p: False)
         game = await _game_with_rom(db_session, rom_path)
 
         cfg = await cp.resolve_launch_config(db_session, game)
@@ -279,12 +290,21 @@ async def test_standalone_is_an_explicit_local_profile(db_session, slug, file):
     assert not await cp.available_platforms(db_session, game)
     with pytest.raises(cp.EmulatorSetupError, match="Configure"):
         await cp.resolve_launch_config(db_session, game)
-    preset = next(
-        r for r in await runtime_api.emulator_presets(None) if r["name"] == slug
+    from streamarr.integrations.launchers.catalog import runner_image
+
+    runner = await cp.create(
+        db_session,
+        name=slug,
+        kind="emulator",
+        is_builtin=True,
+        docker_image=runner_image(slug),
     )
-    await cp.create(
-        db_session, **{k: preset[k] for k in ("name", "kind", "docker_image")}
-    )
+    assert runtime_api._serialize(runner).manifest["platforms"] == [slug]
+    await cp.update(db_session, runner, enabled=False)
+    assert not await cp.available_platforms(db_session, game)
+    with pytest.raises(cp.EmulatorSetupError, match="disabled"):
+        await cp.resolve_launch_config(db_session, game, slug)
+    await cp.update(db_session, runner, enabled=True)
     [option] = await cp.available_platforms(db_session, game)
     assert (
         option["experimental"] and option["downloaded"] and option["platform"] == slug

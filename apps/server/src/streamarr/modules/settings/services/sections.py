@@ -64,13 +64,14 @@ class SettingsSections:
 
         plugin = get_plugin_instance(library_type)
         if not plugin:
-            logger.warning("Requested settings for unknown library type: %s", library_type)
+            logger.warning(
+                "Requested settings for unknown library type: %s", library_type
+            )
             raise ValueError(f"Unknown library type: {library_type}")
 
         schema = plugin.get_settings_schema()
         defaults = {
-            field.get("key", name): field["default"]
-            for name, field in schema.items()
+            field.get("key", name): field["default"] for name, field in schema.items()
         }
         values = await LibraryConfigService(self.session).read_type_settings(
             f"plugin.{library_type.lower()}", defaults
@@ -89,7 +90,9 @@ class SettingsSections:
 
         plugin = get_plugin_instance(library_type)
         if not plugin:
-            logger.warning("Cannot update settings for unknown library type: %s", library_type)
+            logger.warning(
+                "Cannot update settings for unknown library type: %s", library_type
+            )
             raise ValueError(f"Unknown library type: {library_type}")
 
         schema = plugin.get_settings_schema()
@@ -98,8 +101,12 @@ class SettingsSections:
         for field_name, value in kwargs.items():
             key = schema.get(field_name, {}).get("key", field_name)
             values["enable_library" if key == "enabled" else key] = value
-        await LibraryConfigService(self.session).write_type_settings(f"plugin.{prefix}", values)
-        logger.debug("Updated library settings for %s: %s", library_type, list(kwargs.keys()))
+        await LibraryConfigService(self.session).write_type_settings(
+            f"plugin.{prefix}", values
+        )
+        logger.debug(
+            "Updated library settings for %s: %s", library_type, list(kwargs.keys())
+        )
         return await self.get_library_settings(library_type)
 
     async def get_library_settings_with_schema(
@@ -114,7 +121,11 @@ class SettingsSections:
             if plugin:
                 settings["naming_schema"] = plugin.get_naming_schema()
         except Exception:
-            logger.warning("Failed to load naming schema for library type %s", library_type, exc_info=True)
+            logger.warning(
+                "Failed to load naming schema for library type %s",
+                library_type,
+                exc_info=True,
+            )
             settings["naming_schema"] = None
         return settings
 
@@ -141,7 +152,9 @@ class SettingsSections:
             raise ValueError(f"Unknown library type: {library_type}")
         config = LibraryConfigService(self.session)
         prefix = f"plugin.{library_type.lower()}"
-        await config.write_type_settings(prefix, {"naming": plugin.naming_values(kwargs)})
+        await config.write_type_settings(
+            prefix, {"naming": plugin.naming_values(kwargs)}
+        )
         return await config.read_naming(prefix, plugin.get_naming_schema())
 
     async def preview_naming(self, library_type: str, **kwargs) -> dict[str, str]:
@@ -236,9 +249,17 @@ class SettingsSections:
     ) -> dict[str, Any]:
         """Update email settings."""
         await self._set_section(
-            "email", enabled=enabled, smtp_host=smtp_host, smtp_port=smtp_port,
-            smtp_user=smtp_user, smtp_password=smtp_password, smtp_use_tls=smtp_use_tls,
-            smtp_use_ssl=smtp_use_ssl, from_email=from_email, from_name=from_name, reply_to=reply_to,
+            "email",
+            enabled=enabled,
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_user=smtp_user,
+            smtp_password=smtp_password,
+            smtp_use_tls=smtp_use_tls,
+            smtp_use_ssl=smtp_use_ssl,
+            from_email=from_email,
+            from_name=from_name,
+            reply_to=reply_to,
         )
         return await self.get_email_settings()
 
@@ -257,11 +278,16 @@ class SettingsSections:
             "prefer_compatible_codecs": False,
             "trickplay_cache_max_gb": trickplay.DEFAULT_MAX_CACHE_GB,
         }
-        keys = {f"transcoding.{name}": name for name in TranscodingSettingsUpdate.model_fields}
+        keys = {
+            f"transcoding.{name}": name
+            for name in TranscodingSettingsUpdate.model_fields
+        }
         missing = object()
         values = await self._settings_service.get_many(list(keys), default=missing)
         return {
-            name: DEFAULT_SETTINGS.get(key, defaults.get(name)) if values[key] is missing else values[key]
+            name: DEFAULT_SETTINGS.get(key, defaults.get(name))
+            if values[key] is missing
+            else values[key]
             for key, name in keys.items()
         }
 
@@ -331,15 +357,15 @@ class SettingsSections:
                 "subtitles.fallback_font_enabled", fallback_font_enabled
             )
         if subtitle_providers is not None:
-            await self._settings_service.set(
-                "subtitles.providers", subtitle_providers
-            )
+            await self._settings_service.set("subtitles.providers", subtitle_providers)
         if subtitle_provider_urls is not None:
             await self._settings_service.set(
                 "subtitles.provider_urls", subtitle_provider_urls
             )
         if subtitle_provider_api_keys is not None:
-            existing = await self._settings_service.get("subtitles.provider_api_keys", {})
+            existing = await self._settings_service.get(
+                "subtitles.provider_api_keys", {}
+            )
             if not isinstance(existing, dict):
                 existing = {}
             updated = dict(existing)
@@ -405,18 +431,14 @@ class SettingsSections:
             "bind_host": await self._settings_service.get(
                 "network.bind_host", "0.0.0.0"
             ),
-            "bind_port": await self._settings_service.get(
-                "network.bind_port", 8000
-            ),
+            "bind_port": await self._settings_service.get("network.bind_port", 8000),
             "enable_https": await self._settings_service.get(
                 "network.enable_https", False
             ),
             "ssl_certificate_path": await self._settings_service.get(
                 "network.ssl_certificate_path"
             ),
-            "ssl_key_path": await self._settings_service.get(
-                "network.ssl_key_path"
-            ),
+            "ssl_key_path": await self._settings_service.get("network.ssl_key_path"),
             "remote_access_enabled": await self._settings_service.get(
                 "network.remote_access_enabled", True
             ),
@@ -571,7 +593,7 @@ class SettingsSections:
                 "coordinator.url", "http://coordinator:8080"
             ),
             "default_runtime_profile": await self._settings_service.get(
-                "coordinator.default_runtime_profile", "gow-steam"
+                "coordinator.default_runtime_profile", "gow-app"
             ),
             "default_fps": await self._settings_service.get(
                 "coordinator.default_fps", 60
@@ -766,9 +788,7 @@ class SettingsSections:
     ) -> dict[str, bool]:
         """Update favorites settings."""
         if favorites_permanent is not None:
-            await self._settings_service.set(
-                "favorites.permanent", favorites_permanent
-            )
+            await self._settings_service.set("favorites.permanent", favorites_permanent)
         return await self.get_favorites_settings()
 
     # Automation (library scans / auto-download / upgrades / RSS sync)

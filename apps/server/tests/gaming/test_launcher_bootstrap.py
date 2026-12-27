@@ -129,9 +129,9 @@ def test_wine_cancel_reuses_verified_package_and_preserves_saves(
 ):
     spec = fake_store(b"test installer", kind)
     monkeypatch.setitem(INSTALLERS, "battlenet", spec)
-    old = tmp_path / "Games/battlenet/drive_c"
-    old.mkdir(parents=True)
-    save = old / "save.dat"
+    prefix = tmp_path / ".wine/drive_c"
+    prefix.mkdir(parents=True)
+    save = prefix / "save.dat"
     save.write_bytes(b"player")
     download = Mock(
         side_effect=lambda _, pending: pending.write_bytes(b"test installer")
@@ -140,17 +140,17 @@ def test_wine_cancel_reuses_verified_package_and_preserves_saves(
     with patch.object(subprocess, "run") as run:
         with pytest.raises(SetupError, match="incomplete"):
             bootstrap.prepare("wine", "battlenet", tmp_path)
-        assert os.getenv("WINEPREFIX") == str(old.parent)
+        assert os.getenv("WINEPREFIX") == str(prefix.parent)
         cmd = run.call_args.args[0]
         assert cmd[:-1] == (["wine", "msiexec", "/i"] if kind == "msi" else ["wine"])
         assert Path(cmd[-1]).is_file()
 
         def run_installer(command, **_):
             if command == cmd:
-                (old / "test-store").touch()
+                (prefix / "test-store").touch()
 
         run.side_effect = run_installer
-        expected = ["wine", str(old / "test-store")]
+        expected = ["wine", str(prefix / "test-store")]
         assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected
         assert not Path(cmd[-1]).exists()
         assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected

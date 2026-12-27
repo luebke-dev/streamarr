@@ -139,12 +139,12 @@ const sharedRuntime = computed(() => selected.value?.state_scope === 'user')
 
 const runtimeOptions = computed(() =>
   runtimes.value
-    .filter((r) => r.launcher_enabled !== false || r === selected.value)
+    .filter((r) => r.available !== false || r === selected.value)
     .map((r) => ({
       label: [
         r.launcher_title || r.name,
         r.launcher ? t('adminLibrary.allowedLaunchers') : r.kind,
-        r.launcher_enabled === false && t('adminRuntimes.inactive'),
+        r.available === false && t('adminRuntimes.inactive'),
         r.is_builtin && t('adminRuntimes.builtin'),
         r.state_scope === 'user' && t('adminRuntimes.scope.user'),
       ]

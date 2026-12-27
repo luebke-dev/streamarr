@@ -151,7 +151,6 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
                 "title": game.title,
                 "steam_id": 321,
                 "store": "steam",
-                "retro": False,
             }
 
         write_report(dirs[test_user.guid], encode(template, []))
@@ -212,7 +211,7 @@ def test_shared_wine_runner_keeps_distinct_profiles_and_reports():
     profile = ContainerProfile(
         guid=uuid4(),
         launcher=battle.key,
-        launcher_enabled=True,
+        enabled=True,
         name="store",
         state_scope="user",
         runtime_profile="gow-app",
@@ -360,7 +359,7 @@ async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
         LIB, headers=admin_headers, json={"allowed_launchers": ["battlenet"]}
     )
     assert removed.json()["allowed_launchers"] == ["battlenet"]
-    assert not (await client.get(url, headers=admin_headers)).json()["launcher_enabled"]
+    assert not (await client.get(url, headers=admin_headers)).json()["enabled"]
     assert (
         await client.get(f"/api/media/{target}", headers=admin_headers)
     ).status_code == 404
@@ -583,7 +582,7 @@ async def test_unpublished_launcher_loses_session_cards_and_reconnect(
             len(await session_updates.session_cards(owner, db_session, previews=True))
             == 2
         )
-        assert profile["launcher_enabled"]
+        assert profile["enabled"]
         saved = await client.put(
             LIB, headers=admin_headers, json={"allowed_launchers": []}
         )
@@ -771,3 +770,82 @@ async def test_store_rejects_incompatible_runner_and_inherits_tuning(
     again = await publish(client, admin_headers, "battlenet")
     assert again["runner_guid"] == runner["guid"]
     assert again["env"]["VERSION"] == "2"
+
+
+@pytest.mark.usefixtures("games")
+async def test_runner_toggle_keeps_its_bindings_and_blocks_starts(
+    client, admin_headers, db_session
+):
+    from streamarr.modules.gaming.services import container_profiles as cp
+
+    steam = await publish(client, admin_headers, "steam")
+    binding_url = f"{ADMIN}/{steam['guid']}"
+    url = f"{ADMIN}/{steam['runner_guid']}"
+    before = await client.get(url, headers=admin_headers)
+    assert before.json()["manifest"]["platforms"] == ["pc"]
+    assert before.json()["enabled"]
+    assert (
+        await client.put(binding_url, headers=admin_headers, json={"enabled": False})
+    ).status_code == 422
+    assert (
+        await client.put(url, headers=admin_headers, json={"save_folders": ["saves"]})
+    ).status_code == 422
+    response = await client.put(url, headers=admin_headers, json={"enabled": False})
+    assert response.status_code == 200 and not response.json()["available"]
+    store = (await client.get(binding_url, headers=admin_headers)).json()
+    assert store["enabled"] and not store["available"]
+    assert "steam" not in await launchers._profiles(db_session)
+    media = MediaItem(
+        guid=uuid4(),
+        title="Game",
+        extra_data={"coordinator": {"profile": store["name"]}},
+    )
+    with pytest.raises(cp.EmulatorSetupError, match="disabled"):
+        await cp.resolve_launch_config(db_session, media)
+    await client.put(url, headers=admin_headers, json={"enabled": True})
+    assert (await client.get(binding_url, headers=admin_headers)).json()["available"]
+    assert str((await launchers._profiles(db_session))["steam"].guid) == steam["guid"]
+
+
+async def test_custom_runner_platforms_and_private_folders(
+    client, admin_headers, db_session
+):
+    from streamarr.modules.gaming.services import container_profiles as cp
+
+    body = {
+        "name": "My runner",
+        "kind": "custom",
+        "docker_image": "localhost/custom:example",
+        "platforms": ["pc"],
+        "save_folders": ["data/saves", "Saved Games"],
+    }
+    for changes in (
+        {"platforms": ["unknown"]},
+        {"save_folders": ["../saves"]},
+        {"save_folders": [".wine"]},
+        {"state_scope": "user"},
+        {"save_folders": ["/home/retro/saves"]},
+    ):
+        assert (
+            await client.post(ADMIN, headers=admin_headers, json=body | changes)
+        ).status_code == 422
+    created = await client.post(ADMIN, headers=admin_headers, json=body)
+    assert created.status_code == 201
+    profile = created.json()
+    assert profile["manifest"]["save_folders"] == body["save_folders"]
+    media = MediaItem(
+        guid=uuid4(),
+        title="Local game",
+        extra_data={"coordinator": {"profile": body["name"]}},
+    )
+    assert (await cp.resolve_launch_config(db_session, media))["save_storage"][
+        "folders"
+    ] == body["save_folders"]
+    url = f"{ADMIN}/{profile['guid']}"
+    assert (
+        await client.put(url, headers=admin_headers, json={"state_scope": "user"})
+    ).status_code == 422
+    updated = await client.put(url, headers=admin_headers, json={"platforms": ["n64"]})
+    assert updated.json()["manifest"]["platforms"] == ["n64"]
+    with pytest.raises(cp.EmulatorSetupError, match="platform"):
+        await cp.resolve_launch_config(db_session, media)

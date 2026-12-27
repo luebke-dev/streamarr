@@ -34,48 +34,46 @@
         <q-icon class="admin-glyph" name="mdi-rocket-launch-outline" size="22px" />
         {{ t('adminLibrary.allowedLaunchers') }}
       </h2>
-      <q-btn
-        flat
-        no-caps
-        dense
-        to="/admin/game-profiles"
-        icon-right="mdi-chevron-right"
-        :label="t('adminRuntimes.runners')"
-      />
     </div>
     <p class="text-body2 text-grey-5 q-mt-sm">{{ t('adminLibrary.launcherHelp') }}</p>
     <q-banner v-if="!hasPc" dense rounded class="bg-grey-10 text-warning">
       {{ t('adminLibrary.launchersPc') }}
     </q-banner>
-    <q-skeleton v-if="loading" height="120px" />
-    <q-banner v-else-if="error" dense rounded class="bg-grey-10 text-warning" role="alert">
-      {{ t('adminLibrary.launchersFailed') }}
-      <template #action>
-        <q-btn flat no-caps :label="t('common.retry')" @click="refresh" />
-      </template>
-    </q-banner>
-    <div v-else class="stores">
-      <label
-        v-for="store in data"
-        :key="store.launcher"
-        class="store"
-        :class="{ 'store-disabled': busy || !hasPc }"
-      >
-        <GameLauncherIcon :launcher="store.launcher" class="text-h5" />
-        <span class="col">
-          <strong>{{ store.title }}</strong>
-          <span class="block text-caption text-grey-5">{{
-            store.runner === 'linux' ? 'Linux' : 'Wine'
-          }}</span>
-        </span>
-        <q-toggle
-          v-model="values.allowed_launchers"
-          :val="store.launcher"
-          :aria-label="store.title"
-          :disable="busy || !hasPc"
+    <div class="stores">
+      <div v-for="store in stores" :key="store.launcher" class="store">
+        <label class="store-toggle" :class="{ 'store-disabled': busy || !hasPc || store.disabled }">
+          <GameLauncherIcon :launcher="store.launcher" class="text-h5" />
+          <span class="store-info">
+            <strong>{{ store.title }}</strong>
+            <span class="block text-caption text-grey-5"
+              >{{ store.runnerName
+              }}<template v-if="store.disabled">
+                · {{ t('adminRuntimes.inactive') }}</template
+              ></span
+            >
+          </span>
+          <q-toggle
+            v-model="values.allowed_launchers"
+            :val="store.launcher"
+            :aria-label="store.title"
+            :disable="busy || !hasPc || store.disabled"
+            dense
+          />
+        </label>
+        <q-btn
+          v-if="store.row"
+          class="store-edit"
+          flat
+          round
           dense
-        />
-      </label>
+          icon="mdi-cog-outline"
+          :aria-label="t('adminRuntimes.editLauncher', { name: store.title })"
+          :disable="busy"
+          @click="$emit('edit', store.row)"
+        >
+          <q-tooltip>{{ t('adminRuntimes.editLauncher', { name: store.title }) }}</q-tooltip>
+        </q-btn>
+      </div>
     </div>
   </div>
 </template>
@@ -84,16 +82,15 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
-import { launcherPresets } from '../game-runtimes/gameRuntimesService'
-import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 
-const props = defineProps({ platforms: { type: Array, required: true }, busy: Boolean })
+const props = defineProps({
+  platforms: { type: Array, required: true },
+  stores: { type: Array, required: true },
+  busy: Boolean,
+})
+defineEmits(['edit'])
 const values = defineModel({ type: Object, required: true })
 const { t } = useI18n()
-const { data, loading, error, refresh } = useAsyncResource(launcherPresets, {
-  immediate: true,
-  initial: [],
-})
 const hasPc = computed(
   () =>
     !values.value.allowed_platforms.length ||
@@ -115,19 +112,32 @@ function filter(text, update) {
 <style scoped>
 .stores {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: 10px;
   margin-top: 12px;
 }
 .store {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px;
+  gap: 8px;
+  padding: 0 12px;
   background: rgb(255 255 255 / 3%);
   border: 1px solid var(--settings-border);
   border-radius: 12px;
+}
+.store-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-block: 12px;
   cursor: pointer;
+}
+.store-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .store:focus-within {
   outline: 2px solid var(--q-primary);

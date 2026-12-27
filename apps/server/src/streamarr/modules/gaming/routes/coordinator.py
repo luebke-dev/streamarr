@@ -282,7 +282,10 @@ async def signal_target(request: Request):
 
 @router.get("/launchers")
 async def game_launchers(
-    response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     """Show the catalogue to eligible users, including personal installations."""
     response.headers["Cache-Control"] = "private, no-store"
@@ -315,7 +318,9 @@ async def game_preflight(
 ):
     """Check remote gaming access and ICE before allocating a GPU session."""
     response.headers["Cache-Control"] = "private, no-store"
-    if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(media_id):
+    if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(
+        media_id
+    ):
         return {"ice_servers": []}
     require_game_stream_access(permissions)
     await _game_target(db, media_id, current_user, permissions)
@@ -353,7 +358,8 @@ async def _request_rom(db, media_item, current_user, platform):
 
     if not platform:
         choices = [
-            p["platform"] for p in await available_platforms(db, media_item)
+            p["platform"]
+            for p in await available_platforms(db, media_item)
             if p["can_launch"] and p["release_available"] and not p["downloaded"]
         ]
         if len(choices) == 1:
@@ -363,7 +369,9 @@ async def _request_rom(db, media_item, current_user, platform):
     raise HTTPException(code.get(action.status, 422), action.message)
 
 
-async def _reserve_game_slot(user_id: str, max_game_streams: int, app_id: str, media_id: str) -> str:
+async def _reserve_game_slot(
+    user_id: str, max_game_streams: int, app_id: str, media_id: str
+) -> str:
     # Atomically reserve a concurrency slot. ``None`` means the user is
     # already at the cap. The reservation counts toward the cap until the
     # real session record replaces it, closing the count→check→launch race.
@@ -401,10 +409,14 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
             if option.platform not in await offered_platforms(db):
                 return None
             return option if not platform or platform == option.platform else None
-    raise HTTPException(422, "The selected ROM is unavailable. Choose a version on the game page.")
+    raise HTTPException(
+        422, "The selected ROM is unavailable. Choose a version on the game page."
+    )
 
 
-async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
+async def _launch_target(
+    db, media_id: UUID, body: LaunchRequest, current_user, permissions
+):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
     limit = require_game_stream_access(permissions)
     if body.platform is not None and body.platform not in await offered_platforms(db):
@@ -418,13 +430,20 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
     if body.party_id:
         room = await party_games.host_room(db, body.party_id, current_user.guid)
         body.controllers = 1 if room.game_mode == "single" else 4
-    rom = None if launcher else await _preferred_rom(
-        db, current_user, permissions, media_id, body.platform
+    rom = (
+        None
+        if launcher
+        else await _preferred_rom(
+            db, current_user, permissions, media_id, body.platform
+        )
     )
     try:
         config = await resolve_launch_config(
-            db, game, rom.platform if rom else body.platform,
-            launcher_profile=launcher, selected_rom=rom,
+            db,
+            game,
+            rom.platform if rom else body.platform,
+            launcher_profile=launcher,
+            selected_rom=rom,
         )
         if rom:
             # Regional titles keep the per-user save directory they used before grouping.
@@ -444,7 +463,8 @@ def _game_home(current_user, media_item, launcher_profile, launch_config):
         user_guid=str(current_user.guid),
         game_guid=str(
             launchers.BY_KEY[launcher_profile.launcher].guid
-            if launcher_profile else launch_config.get("save_game_guid", media_item.guid)
+            if launcher_profile
+            else launch_config.get("save_game_guid", media_item.guid)
         ),
         state_scope=launch_config.get("state_scope") or "game",
         profile_name=launch_config.get("profile_name"),
@@ -453,7 +473,9 @@ def _game_home(current_user, media_item, launcher_profile, launch_config):
 
 @router.post(
     "/saves/{media_id}",
-    dependencies=[Depends(rate_limit(max_calls=20, window_seconds=60, scope="game-saves"))],
+    dependencies=[
+        Depends(rate_limit(max_calls=20, window_seconds=60, scope="game-saves"))
+    ],
 )
 async def player_saves(
     media_id: UUID,
@@ -465,12 +487,19 @@ async def player_saves(
 ):
     """Use exactly the game, store, permissions and home used by Play."""
     response.headers["Cache-Control"] = "private, no-store"
-    game, launcher, config, _ = await _launch_target(db, media_id, LaunchRequest(), current_user, permissions)
+    game, launcher, config, _ = await _launch_target(
+        db, media_id, LaunchRequest(), current_user, permissions
+    )
     if launcher and media_id == launchers.BY_KEY[launcher.launcher].guid:
         raise HTTPException(422, "Select a game, not a launcher")
     app = _game_home(current_user, game, launcher, config)
     return await game_saves.request(
-        db, str(current_user.guid), str(game.guid), app, game_saves.target(game, config), body
+        db,
+        str(current_user.guid),
+        str(game.guid),
+        app,
+        game_saves.target(game, config),
+        body,
     )
 
 
@@ -480,10 +509,14 @@ async def _check_game_offering(db, config, game, body, user, permissions):
     platform = config.get("platform") or body.platform
     profile = config.get("launcher_binding")
     if profile is not None:
-        if not profile.launcher_enabled or not await launchers.permitted(db, user, permissions):
+        if not profile.available or not await launchers.permitted(
+            db, user, permissions
+        ):
             raise HTTPException(403, "Launcher unavailable")
         if body.couch == "guest":
-            raise HTTPException(403, "A temporary player cannot use a personal launcher.")
+            raise HTTPException(
+                403, "A temporary player cannot use a personal launcher."
+            )
     if not platform:
         if not configured_game_start(game) and config.get("profile_name") == "retro":
             # A missing ROM can still initiate a download, which is independently scoped.
@@ -493,10 +526,13 @@ async def _check_game_offering(db, config, game, body, user, permissions):
         raise HTTPException(403, "This platform is disabled in the Games library.")
 
 
-async def _launch_environment(db, media_item, launcher_profile, launch_config, current_user, platform):
+async def _launch_environment(
+    db, media_item, launcher_profile, launch_config, current_user, platform
+):
     """Check the selected payload before merging per-user controller overrides."""
     app_env = launchers.launch_environment(
-        launch_config.get("app_env"), launch_config.get("launcher_binding") or launcher_profile
+        launch_config.get("app_env"),
+        launch_config.get("launcher_binding") or launcher_profile,
     )
 
     if launcher_profile is None and not configured_game_start(media_item):
@@ -528,11 +564,16 @@ async def coordinator_launch(
     return await _start_game(media_id, body, request, db, current_user, permissions)
 
 
-async def _start_game(media_id, body: LaunchRequest, request, db, current_user, permissions) -> LaunchResponse:
+async def _start_game(
+    media_id, body: LaunchRequest, request, db, current_user, permissions
+) -> LaunchResponse:
     # The actual count and slot reservation are atomic just before launch.
-    media_item, launcher_profile, launch_config, max_game_streams = await _launch_target(
-        db, media_id, body, current_user, permissions
-    )
+    (
+        media_item,
+        launcher_profile,
+        launch_config,
+        max_game_streams,
+    ) = await _launch_target(db, media_id, body, current_user, permissions)
     gaming_prefs = current_user.gaming_preferences or {}
     keyboard_layout, mouse_speed = _input_preferences(gaming_prefs)
 
@@ -586,7 +627,10 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
             media_id=str(media_item.guid),
         )
     except ProfileInUse:
-        raise HTTPException(423, "This profile is already in use. Resume or end the active session first.") from None
+        raise HTTPException(
+            423,
+            "This profile is already in use. Resume or end the active session first.",
+        ) from None
     except HTTPException:
         raise
     except runners.Unavailable:
@@ -606,7 +650,9 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
     owner, game_id = current_user.guid, media_item.guid
     shared = None
     if body.party_id:
-        shared = await party_games.publish(db, body.party_id, owner, media_item, session_id)
+        shared = await party_games.publish(
+            db, body.party_id, owner, media_item, session_id
+        )
     await session_control.record_game_start(db, session_id, owner, game_id)
     return LaunchResponse(
         party_shared=shared,
@@ -618,13 +664,23 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
             session_id,
             data.get("ice_servers", []),
             via_link=request.headers.get("x-streamarr-remote") == "1",
-        ) or [],
+        )
+        or [],
     )
 
 
-@router.post("/couch/create", dependencies=[Depends(rate_limit(max_calls=20, window_seconds=60, scope="couch-screen"))])
+@router.post(
+    "/couch/create",
+    dependencies=[
+        Depends(rate_limit(max_calls=20, window_seconds=60, scope="couch-screen"))
+    ],
+)
 async def create_screen(
-    body: couch.ScreenRequest, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    body: couch.ScreenRequest,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     """Offer one local screen for a specific game for three minutes."""
     response.headers["Cache-Control"] = "private, no-store"
@@ -633,7 +689,11 @@ async def create_screen(
 
 @router.post("/couch/preview", dependencies=[Depends(join_rate_limit)])
 async def preview_screen(
-    body: couch.Lookup, response: Response, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    body: couch.Lookup,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return await couch.preview(db, body, current_user, permissions)
@@ -641,15 +701,23 @@ async def preview_screen(
 
 @router.post("/couch/approve", dependencies=[Depends(join_rate_limit)])
 async def approve_screen(
-    body: couch.Pairing, request: Request, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    body: couch.Pairing,
+    request: Request,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     """Consent on the player's device. Never return an owner ticket to the display."""
     grant = await couch.reserve(db, body, current_user, permissions)
     launched = None
     try:
         launched = await _start_game(
-            grant.media_id, LaunchRequest(couch="host", width=1280, height=720, bitrate_kbps=6000),
-            request, db, current_user, permissions
+            grant.media_id,
+            LaunchRequest(couch="host", width=1280, height=720, bitrate_kbps=6000),
+            request,
+            db,
+            current_user,
+            permissions,
         )
         await couch.attach(body, grant, launched.session_id)
     except (Exception, asyncio.CancelledError):
@@ -687,7 +755,11 @@ async def shared_screen(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return await couch.display(
-        db, body, current_user, permissions, via_link=request.headers.get("x-streamarr-remote")=="1"
+        db,
+        body,
+        current_user,
+        permissions,
+        via_link=request.headers.get("x-streamarr-remote") == "1",
     )
 
 
@@ -698,7 +770,9 @@ async def get_inactivity(session: DatabaseSession, current_user: CurrentSuperuse
 
 @router.put("/inactivity")
 async def update_inactivity(
-    settings: InactivitySettings, session: DatabaseSession, current_user: CurrentSuperuser
+    settings: InactivitySettings,
+    session: DatabaseSession,
+    current_user: CurrentSuperuser,
 ):
     await SettingsService(session).set(_INACTIVITY_KEY, settings.model_dump())
     logger.info("Admin %s updated game inactivity alerts", current_user.guid)
@@ -835,12 +909,16 @@ def _game_sample(body: SessionContext, state: dict | None) -> PlaybackSample | N
         video_codec=body.codec,
         audio_codec=sample.audio_codec,
         network=sample.network,
-        connection=sample.connection if sample.connection in {"direct", "turn"} else None,
+        connection=sample.connection
+        if sample.connection in {"direct", "turn"}
+        else None,
     )
 
 
 @router.post("/sessions/context")
-async def report_context(body: SessionContext, current_user: CurrentUser, db: DatabaseSession):
+async def report_context(
+    body: SessionContext, current_user: CurrentUser, db: DatabaseSession
+):
     record = await get_session_record(body.session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Session not found")
@@ -858,7 +936,10 @@ async def report_context(body: SessionContext, current_user: CurrentUser, db: Da
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
     if elapsed and record.get("media_id"):
         await session_control.checkpoint_game(
-            db, body.session_id, record, int(elapsed),
+            db,
+            body.session_id,
+            record,
+            int(elapsed),
             leaving=bool(body.device and body.device.action == "leave"),
             joining=bool(body.device and body.device.action == "join"),
             telemetry=_game_sample(body, state),
@@ -891,8 +972,11 @@ async def reconnect(
         raise HTTPException(status_code=404, detail="Session not found")
     owner = record["user_id"]
     guest = owner != user_id
-    if guest and (body.mode == "takeover" or
-                  (body.mode == "join" or body.media_id) and str(body.media_id) != record["media_id"]):
+    if guest and (
+        body.mode == "takeover"
+        or (body.mode == "join" or body.media_id)
+        and str(body.media_id) != record["media_id"]
+    ):
         raise HTTPException(404, "Session not found")
     require_game_stream_access(permissions)
     ice = None
@@ -901,7 +985,9 @@ async def reconnect(
         node = await session_host(body.session_id, record)
         if guest:
             # Recheck current library, age and membership before granting video.
-            extra = await party_games.watch(db, body.session_id, current_user.guid, record, node)
+            extra = await party_games.watch(
+                db, body.session_id, current_user.guid, record, node
+            )
         else:
             scope = "coordinator:ws"
             if body.mode != "reconnect":
@@ -968,7 +1054,10 @@ async def coordinator_stats(session_id: str, current_user: CurrentUser):
 
 @router.get("/platforms/{media_id}", response_model=list[GamePlatform])
 async def coordinator_platforms(
-    media_id: UUID, db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep
+    media_id: UUID,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
 ):
     """List the platforms a game can be played on (for the player's picker).
 
@@ -978,7 +1067,9 @@ async def coordinator_platforms(
     return await _platform_options(media_id, db, current_user, permissions)
 
 
-async def _platform_options(media_id: UUID, db, current_user, permissions) -> list[GamePlatform]:
+async def _platform_options(
+    media_id: UUID, db, current_user, permissions
+) -> list[GamePlatform]:
     media_item, profile = await _game_target(db, media_id, current_user, permissions)
     if profile is not None:
         return []
@@ -988,15 +1079,22 @@ async def _platform_options(media_id: UUID, db, current_user, permissions) -> li
         preferred = roms.preferred_id(current_user, media_id)
         for option in await roms.choices(db, current_user, permissions, media_id):
             if platform := installed.get(option.platform):
-                platform.roms.append(RomOption(
-                    file_guid=option.guid, name=option.name, selected=str(option.guid) == preferred
-                ))
+                platform.roms.append(
+                    RomOption(
+                        file_guid=option.guid,
+                        name=option.name,
+                        selected=str(option.guid) == preferred,
+                    )
+                )
     return plats
 
 
 @router.put("/platforms/{media_id}/rom", status_code=204)
 async def set_game_rom(
-    media_id: UUID, body: RomSelection, db: DatabaseSession, current_user: CurrentUser,
+    media_id: UUID,
+    body: RomSelection,
+    db: DatabaseSession,
+    current_user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
     """Select a file for future launches, never alter a running session."""
@@ -1004,7 +1102,6 @@ async def set_game_rom(
     if not any(r.file_guid == body.file_guid for p in platforms for r in p.roms):
         raise HTTPException(404, "ROM not found for this game")
     await roms.save(db, current_user, media_id, body.file_guid)
-
 
 
 # ── Steam library link / import ──────────────────────────────────────────────

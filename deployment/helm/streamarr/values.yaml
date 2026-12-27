@@ -284,7 +284,7 @@ coordinator:
   hostXdgRuntimeDir: /var/lib/streamarr/coordinator/runtime
   # Optional public origin for the signaling proxy. Empty uses same origin.
   publicUrl: ""
-  defaultRuntimeProfile: gow-steam
+  defaultRuntimeProfile: gow-app
   # Configure the default image, relay and session limits in Administration > Coordinator.
   corsOrigins: "*"
   gpu:

@@ -43,12 +43,13 @@ def _size(records):
     return sum(entry["size"] for entry in records.values())
 
 
-def _snapshot(vault, home, records, kind):
+def _snapshot(vault, home, records, kind, folders):
     """Publish a version only after Ludusavi copied the exact inspected files."""
     previous = versions(vault)
     if kind != "safety" and previous:
         latest = previous[-1]
-        if _load(latest / "info.json")["records"] == records:
+        info = _load(latest / "info.json")
+        if info["records"] == records and info.get("folders", []) == folders:
             if inspect_files(latest / "files", records) == records:
                 return latest
     if shutil.disk_usage(vault).free < _size(records) + 32 * 1024**2:
@@ -65,6 +66,7 @@ def _snapshot(vault, home, records, kind):
         files.rename(stage / "files")
         write_json(stage / "info.json", {
             "version": version.name, "created_at": _now(), "kind": kind,
+            "folders": folders,
             "bytes": _size(records), "files": len(records), "records": records,
         })
         stage.rename(version)
@@ -107,7 +109,7 @@ def _preview(version, selected, current):
     }
 
 
-def _restore(vault, home, req, current, keep):
+def _restore(vault, home, req, current, keep, folders):
     version = req.get("version")
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]{19}", version):
         raise SaveError("invalid")
@@ -116,6 +118,8 @@ def _restore(vault, home, req, current, keep):
         raise SaveError("not_found")
     plain_path(vault, folder / "files")
     info = _load(folder / "info.json")
+    if info.get("folders") and info["folders"] != req["target"].get("folders", []):
+        raise SaveError("unrecognized")
     selected = info["records"]
     if info["version"] != version or not selected:
         raise SaveError("corrupt")
@@ -135,7 +139,7 @@ def _restore(vault, home, req, current, keep):
         raise SaveError("changed")
     if not (preview["added"] or preview["replaced"]):
         return {"restored": version}
-    safety = _snapshot(vault, home, current, "safety") if current else None
+    safety = _snapshot(vault, home, current, "safety", folders) if current else None
     if inspect_files(home, current) != current:
         raise SaveError("changed")
     restore_files(folder / "files", home, safety / "files" if safety else None, current, selected)
@@ -168,6 +172,8 @@ def _execute(vault, home, req):
     busy = req.get("busy", False)
     config = vault / "settings.json"
     settings = _load(config) if config.exists() else {}
+    if action != "after_exit":
+        ludusavi.validate_storage(req["app"], req["owner"], req["target"])
     if action == "settings":
         keep = req["keep"]
         if (type(keep) is not int or not MIN_KEEP <= keep <= MAX_KEEP
@@ -177,7 +183,13 @@ def _execute(vault, home, req):
         # Apply a shorter retention period only after the next successful backup.
         write_json(config, settings)
     if action in ("settings", "status"):
-        return _status(vault, home, settings, busy)
+        target = req["target"]
+        detection = "catalog"
+        if target.get("folders"):
+            detection = "runner" if target.get("emulator") else "fallback"
+        elif target.get("emulator"):
+            detection = "unconfigured"
+        return {**_status(vault, home, settings, busy), "detection": detection}
     if busy:
         raise SaveError("busy")
     after = action == "after_exit"
@@ -186,21 +198,25 @@ def _execute(vault, home, req):
     if action not in ("after_exit", "backup", "preview", "restore"):
         raise SaveError("invalid")
     target = settings["target"] if after else req["target"]
+    if after:
+        ludusavi.validate_storage(req["app"], req["owner"], target)
     keep = settings.get("keep", DEFAULT_KEEP)
     stamp = {"time": _now(), "action": action}
     try:
         if not home.is_dir():
             raise SaveError("not_played")
-        names = ludusavi.discover(home, target, vault)
+        names, method = ludusavi.discover(home, target, vault)
+        stamp["method"] = method
+        folders = target.get("folders", []) if method == "runner" else []
         current = inspect_files(home, names)
         if action in ("backup", "after_exit"):
             if not current:
                 raise SaveError("empty")
-            created = _snapshot(vault, home, current, "automatic" if after else "manual")
+            created = _snapshot(vault, home, current, "automatic" if after else "manual", folders)
             _trim(vault, keep, (created,))
             result = {"saved": created.name}
         else:
-            result = _restore(vault, home, req, current, keep)
+            result = _restore(vault, home, req, current, keep, folders)
     except (OSError, SaveError) as exc:
         error = exc if isinstance(exc, SaveError) else SaveError("storage")
         if action != "preview":

@@ -58,9 +58,6 @@
         </div>
       </div>
     </template>
-    <div v-if="profile === 'gow-steam'" class="text-caption text-amber q-mt-md">
-      {{ t('runner.legacy') }}
-    </div>
   </div>
 </template>
 <script setup>
