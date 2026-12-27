@@ -37,9 +37,6 @@
           </div>
           <div class="text-caption text-grey-5">
             {{ t('adminRuntimes.scope.' + row.state_scope) }}
-            <template v-if="row.manifest?.local_build">
-              · {{ t('adminRuntimes.localBuild') }}</template
-            >
           </div>
           <code class="runtime-image" :title="row.docker_image">{{
             compactImage(row.docker_image)
@@ -131,9 +128,7 @@ const groups = computed(() =>
   [
     {
       key: 'included',
-      rows: props.runners
-        .filter((r) => r.is_builtin)
-        .sort((a, b) => Number(!!a.manifest?.local_build) - Number(!!b.manifest?.local_build)),
+      rows: props.runners.filter((r) => r.is_builtin),
     },
     { key: 'personal', rows: props.runners.filter((r) => !r.is_builtin) },
   ].filter((group) => group.rows.length),

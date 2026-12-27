@@ -224,6 +224,11 @@ export default {
   launchers: {
     title: 'Launcher',
     manage: 'Verwalten',
+    trustSaveFailed: 'Bestätigung konnte nicht gespeichert werden. Bitte versuche es erneut.',
+    trustTitle: 'Diesem Server mit deinem Konto bei {title} vertrauen?',
+    trustMessage:
+      'Du meldest dich auf diesem Server bei {title} an. Der Serveradministrator kann gespeicherte Anmeldedaten und Sitzungen auslesen und dadurch vollen Zugriff auf dein Konto erhalten. Melde dich nur an, wenn du dem Administrator vertraust.',
+    trustOpen: 'Verstanden und öffnen',
     installedCount: '{count} installiert',
     myGames: 'Meine installierten Spiele',
     noGames: 'Keine passenden Spiele gefunden.',
@@ -236,7 +241,9 @@ export default {
     grantHint:
       'Stores bieten auch Spiele außerhalb der Bibliothek an. Der Zugriff erfordert die Spielebibliothek und mindestens einen erlaubten Spielstream.',
     steam: 'Big Picture',
-    heroic: 'Epic, GOG und Amazon',
+    epic: 'Legendary',
+    gog: 'gogdl',
+    amazon: 'Nile',
     wine: 'Wine',
     linux: 'Linux',
     prism: 'Minecraft Java Edition',
@@ -327,8 +334,12 @@ export default {
     grace: 'Wiederverbindung',
     clone: 'Spielprofil duplizieren',
     missing: 'Das ausgewählte Profil fehlt. Bitte Zuordnung prüfen.',
+    STREAMARR_GE_PROTON: 'GE-Proton',
+    steamProton:
+      'GE-Proton in Steam bereitstellen. Wähle die Version im Spiel unter Eigenschaften → Kompatibilität.',
+    gameProton:
+      'Für eine Windows-EXE mit dem Linux-Runner aktivieren. Streamarr startet sie mit umu und einem eigenen Windows-Profil. Der Server lädt GE-Proton und die Steam-Laufzeit beim ersten Start.',
     STEAM_STARTUP_FLAGS: 'Steam-Startoptionen',
-    HEROIC_STARTUP_FLAGS: 'Heroic-Startoptionen',
     STREAMARR_SKIP_VKD3D: 'VKD3D-Proton überspringen',
     GAME_EXE: 'Ausführbare Datei im Container',
     GAME_ARGS: 'Spielargumente',

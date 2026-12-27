@@ -958,6 +958,8 @@ use crate::AppState;
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GameStartOutcome {
+    /// A verified package is being prepared. No session exists yet.
+    PreparingRunner,
     /// The stream started; `width`/`height` are the clamped size.
     Started {
         #[serde(rename = "runId")]
@@ -1072,6 +1074,12 @@ async fn start_stream(
         crate::api::RawBody::Text(text) => text.clone(),
         _ => String::new(),
     };
+    if response.status == 202
+        && serde_json::from_str::<serde_json::Value>(&text)
+            .is_ok_and(|body| body["status"] == "preparing_runner")
+    {
+        return Ok(GameStartOutcome::PreparingRunner);
+    }
     if !(200..300).contains(&response.status) {
         return Ok(GameStartOutcome::Refused {
             problem: format!(

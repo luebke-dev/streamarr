@@ -32,6 +32,13 @@ export default {
     autoHint: 'Devices available in Docker. Automatic selection can fall back to the CPU.',
     noTasks: 'Unavailable for these tasks',
     noGpu: 'No GPU available. Video can use the CPU.',
+    valveProfile: 'AppArmor and seccomp',
+    valveHint:
+      'Allow Valve’s nested sandbox only for the selected launches. Leave a switch off to use the standard Docker restrictions.',
+    valveUnavailable:
+      'Install the profile on the Docker host and enable it for the runtime service first.',
+    steam_apparmor: 'Steam launcher',
+    proton_apparmor: 'Standalone games using GE-Proton',
     gamingGpu: 'Gaming GPU',
     videoGpu: 'Transcoding GPU',
     limit: 'Concurrent transcodes',
@@ -64,9 +71,9 @@ export default {
     codecs: 'Codecs',
   },
   adminRuntimes: {
-    localBuild: 'Local image',
+    ps5Formats: 'KytyPS5 accepts ELF and ZAR files.',
     emulatorHint:
-      'Build this image on each gaming host before enabling it. Supply any required system files yourself.',
+      'Streamarr prepares each program version once per server. Supply your own games, keys and firmware.',
     included: 'Built in',
     personal: 'Custom runners',
     enable: 'Enable {name}',

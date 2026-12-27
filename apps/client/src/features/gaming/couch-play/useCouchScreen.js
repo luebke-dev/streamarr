@@ -1,3 +1,4 @@
+import { waitForRunner } from 'src/features/gaming/sessions/waitForRunner'
 import { ref, watch } from 'vue'
 import { useCoordinatorStreaming } from 'src/features/gaming/streaming/useCoordinatorStreaming'
 import {
@@ -146,12 +147,19 @@ export function useCouchScreen(seat, index, native) {
       } else {
         const retry = Boolean(session)
         if (!session)
-          session = await launchGameSession(seat.mediaId, {
-            couch: seat.kind,
-            width: 1280,
-            height: 720,
-            bitrateKbps: 6000,
-          })
+          session = await waitForRunner(
+            () =>
+              launchGameSession(seat.mediaId, {
+                couch: seat.kind,
+                width: 1280,
+                height: 720,
+                bitrateKbps: 6000,
+              }),
+            () => closed,
+            (pending) => {
+              phase.value = pending ? 'preparingRunner' : 'launching'
+            },
+          )
         if (closed) return await release()
         await connect(retry)
       }

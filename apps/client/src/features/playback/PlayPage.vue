@@ -17,6 +17,7 @@
     <PlayStatusScreen
       v-if="loading || status === 'downloading' || status === 'error' || status === 'no-release'"
       :loading="loading"
+      :preparing-runner="preparingRunner"
       :status="status"
       :content-info="contentInfo"
       :content-type="contentType"
@@ -583,6 +584,7 @@ const gameParty = useGameParty({ store: partyStore, auth: authStore, uuid, conte
 const { controller: partyController, guest: partyGuest, localPads } = gameParty
 
 const {
+  preparingRunner,
   gameSessionId,
   gameSize,
   wsTicket,

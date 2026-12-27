@@ -34,6 +34,13 @@ export default {
     autoHint: 'Geräte aus Docker. Bei automatischer Auswahl kann die CPU einspringen.',
     noTasks: 'Für die aktuellen Aufgaben nicht verwendbar',
     noGpu: 'Keine GPU freigegeben. Für die Videoumwandlung steht die CPU zur Verfügung.',
+    valveProfile: 'AppArmor und Seccomp',
+    valveHint:
+      'Das geprüfte Profil erlaubt die verschachtelte Sandbox von Valve nur für die gewählten Starts. Ausgeschaltet gelten die normalen Docker-Regeln.',
+    valveUnavailable:
+      'Das Profil muss zuerst am Docker-Host installiert und für den Startdienst freigegeben werden.',
+    steam_apparmor: 'Steam-Launcher',
+    proton_apparmor: 'Einzelspiele mit GE-Proton',
     gamingGpu: 'GPU für Spiele',
     videoGpu: 'GPU für Transcoding',
     limit: 'Gleichzeitige Transcodes',
@@ -68,9 +75,9 @@ export default {
     codecs: 'Codecs',
   },
   adminRuntimes: {
-    localBuild: 'Lokales Image',
+    ps5Formats: 'Unterstützte Formate für KytyPS5 sind ELF und ZAR.',
     emulatorHint:
-      'Baue das Image vor dem Aktivieren auf jedem Spielehost. Benötigte Systemdateien stellst du selbst bereit.',
+      'Die benötigten Programme werden pro Version einmal für den Server bereitgestellt. Spiele, Schlüssel und Firmware stellst du selbst bereit.',
     included: 'Integriert',
     personal: 'Eigene Runner',
     enable: '{name} aktivieren',

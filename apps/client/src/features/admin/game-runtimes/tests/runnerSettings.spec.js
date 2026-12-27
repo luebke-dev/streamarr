@@ -159,6 +159,12 @@ it('only manages supported options and preserves existing custom launcher fields
   expect(runnerFields('wine', 'gow-app').has('GAME_EXE')).toBe(true)
   expect(runnerFields('retroarch', 'gow-app').has('RETRO_CORE')).toBe(true)
   expect(runnerFields('steam', 'none').has('STEAM_STARTUP_FLAGS')).toBe(false)
+  for (const kind of ['steam', 'linux-game']) {
+    expect(runnerFields(kind, 'gow-app').has('STREAMARR_GE_PROTON')).toBe(true)
+  }
+  for (const kind of ['wine', 'linux', 'store-wine', 'retroarch']) {
+    expect(runnerFields(kind, 'gow-app').has('STREAMARR_GE_PROTON')).toBe(false)
+  }
   const fields = runnerFields('custom', 'gow-app', { GAME_ARGS: '', OTHER: 'x' })
   expect(fields.has('GAME_ARGS')).toBe(true)
   expect(fields.has('OTHER')).toBe(false)

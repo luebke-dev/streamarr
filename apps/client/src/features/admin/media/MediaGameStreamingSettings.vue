@@ -59,7 +59,9 @@
           :kind="
             selected?.runner_guid
               ? bindingFields(selected.launcher, parentRunner?.kind)
-              : selected?.kind
+              : selected?.kind === 'linux' && selected?.is_builtin
+                ? 'linux-game'
+                : selected?.kind
           "
           :profile="selected?.runtime_profile"
           :inherited="{ ...parentRunner?.env, ...selected?.env }"

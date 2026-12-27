@@ -97,6 +97,9 @@ export default {
     capacityReached:
       'Server-Transkodierungskapazität erreicht. Bitte versuchen Sie es später erneut.',
     launchingGame: 'Spielsitzung wird gestartet…',
+    preparingRunner:
+      'Der Server lädt und prüft die benötigte Software. Das kann beim ersten Start einige Minuten dauern.',
+    runnerTimeout: 'Die Vorbereitung dauert länger als erwartet. Bitte versuche den Start erneut.',
     gameHostUnresolved:
       'Der Servername konnte nicht aufgelöst werden. Prüfe deine WLAN- oder VPN-Verbindung und versuche es erneut.',
     failedToStartGame: 'Spielstreaming-Sitzung konnte nicht gestartet werden',

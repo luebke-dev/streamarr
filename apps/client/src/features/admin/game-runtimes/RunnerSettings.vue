@@ -24,6 +24,9 @@
     <p v-if="!validLimits(modelValue)" class="text-negative">{{ t('runner.invalid') }}</p>
     <template v-if="extras.length">
       <div class="text-subtitle1 text-weight-medium q-mt-md">{{ t('runner.compatibility') }}</div>
+      <p v-if="extras.includes('STREAMARR_GE_PROTON')" class="text-caption text-grey-5">
+        {{ t(kind === 'steam' ? 'runner.steamProton' : 'runner.gameProton') }}
+      </p>
       <p v-if="extras.includes('WINEPREFIX')" class="text-caption text-grey-5">
         {{ t('runner.support') }}
       </p>
@@ -73,6 +76,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 const flags = [
+  'STREAMARR_GE_PROTON',
   'WINEESYNC',
   'WINEFSYNC',
   'STREAMARR_SKIP_DXVK',

@@ -192,6 +192,30 @@
                 :error-message="t('hosts.limitRange')"
               />
             </div>
+            <section
+              v-if="
+                role === 'gaming' &&
+                draft.roles.includes(role) &&
+                (caps?.runtime === 'docker' || draft.steam_apparmor || draft.proton_apparmor)
+              "
+              class="valve-sandbox"
+            >
+              <strong>{{ t('hosts.valveProfile') }}</strong>
+              <p class="text-caption q-mb-xs">
+                {{ t(sandboxReady ? 'hosts.valveHint' : 'hosts.valveUnavailable') }}
+              </p>
+              <q-toggle
+                v-for="key in ['steam_apparmor', 'proton_apparmor']"
+                :key="key"
+                v-model="draft[key]"
+                :data-policy="key"
+                :label="t('hosts.' + key)"
+                :aria-label="t('hosts.' + key)"
+                :disable="busy || (!sandboxReady && !draft[key])"
+                dense
+                left-label
+              />
+            </section>
             <q-expansion-item
               v-if="role === 'video' && draft.roles.includes(role)"
               :key="current.id"
@@ -376,6 +400,12 @@ const roleIcons = {
   video: 'mdi-movie-open-outline',
   gaming: 'mdi-gamepad-variant-outline',
 }
+const sandboxReady = computed(
+  () =>
+    caps.value?.runtime === 'docker' &&
+    caps.value?.roles.includes('gaming') &&
+    caps.value?.valve_apparmor === true,
+)
 const roles = Object.keys(roleIcons)
 const loadItems = [
   { key: 'transcodes', icon: 'mdi-movie-play' },
@@ -412,6 +442,8 @@ function policy(item) {
     name,
     roles: [...item.roles].sort(),
     gaming_gpu,
+    steam_apparmor: item.steam_apparmor === true,
+    proton_apparmor: item.proton_apparmor === true,
     video_gpu,
     max_transcodes,
     transcoding: hostTranscoding(item.transcoding),
@@ -755,6 +787,20 @@ usePageRefresh(load, 15000, {
   :deep(.q-toggle__label) {
     padding-right: 14px;
     min-width: 0;
+  }
+}
+.valve-sandbox {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  .text-caption {
+    color: var(--muted);
+  }
+  .q-toggle {
+    min-height: 44px;
+  }
+  :deep(.q-toggle__label) {
+    font-size: 14px;
   }
 }
 .task-copy {

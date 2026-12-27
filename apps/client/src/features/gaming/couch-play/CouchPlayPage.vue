@@ -265,7 +265,8 @@ import { usesNativeGameStream } from 'src/features/gaming/streaming/useNativeGam
 import { screenLayout, screenTiles } from 'src/features/gaming/couch-play/couchLayout'
 
 const { t } = useI18n()
-const label = (key, values = {}) => t('party.couch.' + key, values)
+const label = (key, values = {}) =>
+  t(key === 'preparingRunner' ? 'playPage.preparingRunner' : 'party.couch.' + key, values)
 const player = (i) => label('player', { n: i + 1 })
 const route = useRoute()
 const router = useRouter()
@@ -342,7 +343,7 @@ function bounds([x, y, w, h]) {
   return { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' }
 }
 function inProgress(phase) {
-  return ['connecting', 'queued', 'launching'].includes(phase)
+  return ['connecting', 'queued', 'launching', 'preparingRunner'].includes(phase)
 }
 function resumeControls() {
   hold.value = false

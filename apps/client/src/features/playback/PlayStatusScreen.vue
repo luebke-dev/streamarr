@@ -26,7 +26,11 @@
       </div>
 
       <div class="play-status__progress">
-        <template v-if="isImporting">
+        <template v-if="preparingRunner">
+          <q-spinner-gears size="40px" color="primary" />
+          <div class="play-status__step" role="status">{{ t('playPage.preparingRunner') }}</div>
+        </template>
+        <template v-else-if="isImporting">
           <q-spinner-gears size="40px" color="primary" />
           <div class="play-status__step">{{ downloadStepLabel }}</div>
         </template>
@@ -109,6 +113,7 @@ import {
 
 const props = defineProps({
   loading: { type: Boolean, default: false },
+  preparingRunner: Boolean,
   status: { type: String, default: '' },
   contentInfo: { type: Object, default: null },
   contentType: { type: String, default: '' },

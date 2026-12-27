@@ -94,6 +94,9 @@ export default {
     transcodingTimeout: 'Transcoding timed out',
     capacityReached: 'Server transcoding capacity reached. Please try again later.',
     launchingGame: 'Launching game session…',
+    preparingRunner:
+      'The server is downloading and verifying the required software. This can take a few minutes on first use.',
+    runnerTimeout: 'Setup is taking longer than expected. Please try starting again.',
     gameHostUnresolved:
       'Could not resolve the server name. Check your Wi-Fi or VPN connection and try again.',
     failedToStartGame: 'Failed to start game streaming session',

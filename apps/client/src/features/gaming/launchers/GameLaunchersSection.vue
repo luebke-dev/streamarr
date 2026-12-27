@@ -169,7 +169,9 @@ const visible = computed(
 )
 const captions = {
   steam: 'steam',
-  heroic: 'heroic',
+  epic: 'epic',
+  gog: 'gog',
+  amazon: 'amazon',
   prismlauncher: 'prism',
   itchio: 'linux',
 }
@@ -219,18 +221,46 @@ function playInstallation(game, launcher) {
   return open(launcher, game.direct ? game : launcher)
 }
 
+// Only a launcher login stores new credentials. Resuming a stream or starting
+// an already installed game directly must not ask again.
+function confirmLauncher(title) {
+  return new Promise((resolve) => {
+    $q.dialog({
+      title: t('launchers.trustTitle', { title }),
+      message: t('launchers.trustMessage', { title }),
+      ok: { label: t('launchers.trustOpen'), noCaps: true },
+      cancel: { label: t('common.cancel'), flat: true, noCaps: true },
+      focus: 'cancel',
+    })
+      .onOk(() => resolve(true))
+      .onDismiss(() => resolve(false))
+  })
+}
+
 async function open(item, target = item) {
   if (!item.available || opening.value) return
   opening.value = item.guid
   const token = generation
   try {
-    if (!(await resume(target.guid)) && generation === token)
-      emit('play-item', {
-        guid: target.guid,
-        title: target.title,
-        launcher: item.launcher,
-        media_type: 'GAMES',
-      })
+    if ((await resume(target.guid)) || generation !== token || !active) return
+    if (item === target && !item.acknowledged) {
+      if (!(await confirmLauncher(item.title)) || generation !== token || !active) return
+      try {
+        await auth.updateGamingPreferences({ launcher_acknowledgements: [item.launcher] })
+        item.acknowledged = true
+      } catch {
+        if (generation === token && active)
+          $q.notify({ type: 'warning', message: t('launchers.trustSaveFailed') })
+        return
+      }
+    }
+    if (generation !== token || !active) return
+    emit('play-item', {
+      guid: target.guid,
+      title: target.title,
+      launcher: item.launcher,
+      media_type: 'GAMES',
+    })
   } finally {
     if (generation === token) opening.value = ''
   }
@@ -300,8 +330,8 @@ onBeforeUnmount(() => {
   &[data-store='battlenet'] {
     --accent: 0 124 255;
   }
-  &[data-store='heroic'] {
-    --accent: 71 194 176;
+  &[data-store='amazon'] {
+    --accent: 255 153 0;
   }
   &[data-store='ea-app'] {
     --accent: 255 83 63;
@@ -312,10 +342,10 @@ onBeforeUnmount(() => {
   &[data-store='rockstar-games-launcher'] {
     --accent: 255 173 0;
   }
-  &[data-store='epic-games-store'] {
+  &[data-store='epic'] {
     --accent: 179 188 208;
   }
-  &[data-store='gog-galaxy'] {
+  &[data-store='gog'] {
     --accent: 174 108 250;
   }
   &[data-store='itchio'] {

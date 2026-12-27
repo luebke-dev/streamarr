@@ -9,7 +9,7 @@ export const limits = [
 
 export function bindingFields(launcher, runner) {
   if (launcher === 'steam') return 'steam'
-  if (launcher === 'heroic') return 'heroic'
+  if (['epic', 'gog', 'amazon'].includes(launcher)) return 'store-wine'
   return runner === 'wine' ? 'launcher-wine' : 'launcher-linux'
 }
 
@@ -31,8 +31,8 @@ export function runnerFields(kind, profile, env = {}) {
   if (profile !== 'gow-app') return keys
   const type = (kind || '').toLowerCase()
   if (type.includes('steam')) keys.add('STEAM_STARTUP_FLAGS')
-  if (type === 'heroic') keys.add('HEROIC_STARTUP_FLAGS')
-  if (type === 'linux') {
+  if (type === 'steam' || type === 'linux-game') keys.add('STREAMARR_GE_PROTON')
+  if (type === 'linux' || type === 'linux-game') {
     keys.add('GAME_EXE')
     keys.add('GAME_ARGS')
   }

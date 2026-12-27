@@ -66,11 +66,11 @@
             <div class="text-caption text-grey-5">{{ t('adminRuntimes.inherit') }}</div>
           </template>
           <template v-else>
-            <q-banner v-if="emulatorCommand" dense rounded class="bg-grey-10 text-grey-4">
-              <strong>{{ form.manifest.title }} · {{ t('adminRuntimes.localBuild') }}</strong>
+            <q-banner v-if="form.kind === 'emulator'" dense rounded class="bg-grey-10 text-grey-4">
+              <strong>{{ form.manifest.title }}</strong>
               <div v-if="form.manifest.id === 'switch2'">{{ t('adminRuntimes.homebrewOnly') }}</div>
+              <div v-else-if="form.manifest.id === 'ps5'">{{ t('adminRuntimes.ps5Formats') }}</div>
               <div>{{ t('adminRuntimes.emulatorHint') }}</div>
-              <code class="launcher-build">{{ emulatorCommand }}</code>
             </q-banner>
             <q-input
               v-model.trim="form.name"
@@ -370,11 +370,6 @@ function emptyForm() {
   }
 }
 
-const emulatorCommand = computed(() => {
-  const { local_build, id } = form.value.manifest
-  if (!local_build || !/^[a-z0-9]+$/.test(id)) return ''
-  return 'python3 images/runners/build.py ' + id
-})
 async function setEnabled(row, enabled) {
   if (loading.value || saving.value || failed.value) return
   saving.value = true

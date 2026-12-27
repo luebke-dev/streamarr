@@ -178,6 +178,7 @@ export function useNativeGameStream({ onEnded, selectedResolution, qualityScope,
         if (outcome?.kind === 'started') await detach(outcome.runId)
         return null
       }
+      if (outcome?.kind === 'preparingRunner') return { status: 'preparing_runner' }
       state.value = reduceGameOutcome({ ...emptyGameState(), network: transport }, outcome, t)
       if (state.value.running) {
         // Order matters: the couch poll is stopped *before* this one starts, so

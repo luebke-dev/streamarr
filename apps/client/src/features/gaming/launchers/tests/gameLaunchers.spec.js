@@ -11,10 +11,29 @@ import {
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 const push = vi.hoisted(() => vi.fn())
 const notify = vi.hoisted(() => vi.fn())
-const auth = vi.hoisted(() => ({ isSuperuser: false, user: { guid: 'account' } }))
+const dialog = vi.hoisted(() =>
+  vi.fn(() => ({
+    onOk(callback) {
+      callback()
+      return this
+    },
+    onDismiss(callback) {
+      callback()
+      return this
+    },
+  })),
+)
+const auth = vi.hoisted(() => ({
+  isSuperuser: false,
+  user: { guid: 'account' },
+  updateGamingPreferences: vi.fn(async () => ({})),
+}))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('quasar', async (original) => ({ ...(await original()), useQuasar: () => ({ notify }) }))
+vi.mock('quasar', async (original) => ({
+  ...(await original()),
+  useQuasar: () => ({ notify, dialog }),
+}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: {} } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, vars) => vars?.title || key }) }))
 vi.mock('src/shared/utils/logger', () => ({ logger: { debug: vi.fn(), error: vi.fn() } }))
@@ -119,12 +138,12 @@ it('keeps emulator targets independent of account launchers', async () => {
     ...wine,
     name: 'switch',
     kind: 'emulator',
-    manifest: { id: 'switch', local_build: true },
+    manifest: { id: 'switch', title: 'Ryujinx', platforms: ['switch'] },
   })
   expect(form.binding).toBe(false)
-  expect(form.emulatorCommand).toBe('python3 images/runners/build.py switch')
+  expect(form.form.manifest.platforms).toEqual(['switch'])
   form.openCreate()
-  expect(form.emulatorCommand).toBe('')
+  expect(form.form.manifest.id).toBeUndefined()
   view.unmount()
 })
 
@@ -236,6 +255,52 @@ it('ignores unavailable launchers even on a direct handler call', async () => {
   expect(row.emitted('play-item')).toBeUndefined()
   expect(push).not.toHaveBeenCalled()
   expect(api.get).toHaveBeenCalledTimes(1)
+  row.unmount()
+})
+
+it('requires explicit consent before opening a launcher on the server', async () => {
+  dialog.mockImplementationOnce(() => ({
+    onOk() {
+      return this
+    },
+    onDismiss(callback) {
+      callback()
+      return this
+    },
+  }))
+  api.get.mockResolvedValueOnce({ data: [steam] }).mockResolvedValue({ data: [] })
+  const row = view()
+  await flushPromises()
+  await row.get('[data-store="steam"]').trigger('click')
+  await flushPromises()
+  expect(dialog).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'Steam', message: 'Steam', focus: 'cancel' }),
+  )
+  expect(row.emitted('play-item')).toBeUndefined()
+  expect(push).not.toHaveBeenCalled()
+  expect(auth.updateGamingPreferences).not.toHaveBeenCalled()
+  expect(row.vm.opening).toBe('')
+  row.unmount()
+})
+
+it('remembers confirmed launchers for this account across devices', async () => {
+  api.get
+    .mockResolvedValueOnce({ data: [{ ...steam, acknowledged: true }, { ...battle }] })
+    .mockResolvedValue({ data: [] })
+  const row = view()
+  await flushPromises()
+  await row.get('[data-store="steam"]').trigger('click')
+  await flushPromises()
+  expect(dialog).not.toHaveBeenCalled()
+  for (let i = 0; i < 2; ++i) {
+    await row.get('[data-store="battlenet"]').trigger('click')
+    await flushPromises()
+  }
+  expect(row.emitted('play-item')).toHaveLength(3)
+  expect(dialog).toHaveBeenCalledTimes(1)
+  expect(auth.updateGamingPreferences).toHaveBeenCalledExactlyOnceWith({
+    launcher_acknowledgements: ['battlenet'],
+  })
   row.unmount()
 })
 

@@ -5,9 +5,11 @@
 
 <script setup>
 import { computed } from 'vue'
+import { fabAmazon } from '@quasar/extras/fontawesome-v6'
 
 const props = defineProps({ launcher: { type: String, required: true } })
 const symbols = {
+  amazon: fabAmazon,
   prismlauncher: 'mdi-cube-outline',
 }
 const icon = computed(() => {

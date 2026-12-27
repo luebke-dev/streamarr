@@ -1,3 +1,4 @@
+import { waitForRunner } from './waitForRunner'
 import { desktopGame } from 'src/platform/desktop/game'
 import { Notify } from 'quasar'
 import { androidGameNetwork } from 'src/platform/android/game'
@@ -49,6 +50,10 @@ export function useGameLaunch({
   errorMessage,
   t,
 }) {
+  const preparingRunner = ref(false)
+  const setPreparing = (value) => {
+    preparingRunner.value = value
+  }
   const gameSize = ref(null)
   const gameSessionId = ref('')
   const wsTicket = ref('')
@@ -109,6 +114,7 @@ export function useGameLaunch({
   async function launchGameStream(platform = null) {
     const id = ++launchId
     const game = uuid.value
+    preparingRunner.value = false
     const stale = () => id !== launchId || uuid.value !== game
     selectedPlatform.value = platform
     const target = attachment()
@@ -187,11 +193,11 @@ export function useGameLaunch({
       // Only a failed name lookup proves the launch POST never reached the host.
       const data = target
         ? await attachGameSession(game, { ...target, ...size })
-        : await launch().catch(async (error) => {
+        : await waitForRunner(launch, stale, setPreparing).catch(async (error) => {
             if (!isDnsFailure(error) || document.hidden) throw error
             await new Promise((resolve) => setTimeout(resolve, 2000))
             if (stale() || document.hidden) throw error
-            return launch()
+            return waitForRunner(launch, stale, setPreparing)
           })
 
       if (stale()) return
@@ -217,9 +223,12 @@ export function useGameLaunch({
       }
       logger.error('Failed to start game streaming session', error)
       status.value = 'error'
-      errorMessage.value = isDnsFailure(error)
-        ? t('playPage.gameHostUnresolved')
-        : launchFailure(error.response?.status, error.response?.data?.detail)
+      errorMessage.value =
+        error.code === 'RUNNER_TIMEOUT'
+          ? t('playPage.runnerTimeout')
+          : isDnsFailure(error)
+            ? t('playPage.gameHostUnresolved')
+            : launchFailure(error.response?.status, error.response?.data?.detail)
       loading.value = false
     }
   }
@@ -233,13 +242,25 @@ export function useGameLaunch({
    */
   async function launchNativeGameStream(platform, target, partyId, stale) {
     loading.value = true
-    const result = await native.start(
-      uuid.value,
-      platform,
-      target?.session_id,
-      target?.mode,
-      ...(party?.localPads?.value ? [null, party.localPads.value] : partyId ? [partyId] : []),
-    )
+    const start = () =>
+      native.start(
+        uuid.value,
+        platform,
+        target?.session_id,
+        target?.mode,
+        ...(party?.localPads?.value ? [null, party.localPads.value] : partyId ? [partyId] : []),
+      )
+    let result
+    try {
+      result = await waitForRunner(start, stale, setPreparing)
+    } catch (error) {
+      if (stale()) return null
+      status.value = 'error'
+      errorMessage.value =
+        error.code === 'RUNNER_TIMEOUT' ? t('playPage.runnerTimeout') : error.message
+      loading.value = false
+      return null
+    }
     if (stale()) return null
     loading.value = false
     if (result?.running) {
@@ -280,6 +301,7 @@ export function useGameLaunch({
   }
 
   return {
+    preparingRunner,
     gameSessionId,
     gameSize,
     wsTicket,

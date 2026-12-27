@@ -187,6 +187,8 @@ it('sends only an independent revisioned policy, never a secret or the inventory
     name: 'Home',
     roles: ['video'],
     gaming_gpu: 'auto',
+    steam_apparmor: false,
+    proton_apparmor: false,
     video_gpu: gpu.id,
     max_transcodes: 2,
     transcoding: {},
@@ -330,4 +332,23 @@ it('refreshes pending GPU probes without resetting unsaved roles and stops when 
     view.unmount()
     vi.useRealTimers()
   }
+})
+
+it('offers the fixed profile independently for Steam and GE-Proton only on opted-in hosts', async () => {
+  const view = await page()
+  const steam = view.get('[data-policy="steam_apparmor"]')
+  const proton = view.get('[data-policy="proton_apparmor"]')
+  await steam.trigger('click')
+  expect(view.vm.draft.steam_apparmor).toBe(false)
+  view.vm.current.capabilities.valve_apparmor = true
+  await view.vm.$nextTick()
+  await proton.trigger('click')
+  expect(view.vm.draft.proton_apparmor).toBe(true)
+  expect(view.vm.draft.steam_apparmor).toBe(false)
+  api.updateRunnerHost.mockImplementation(async (policy) => create({ ...policy, revision: 4 }))
+  await view.vm.save()
+  expect(api.updateRunnerHost).toHaveBeenCalledWith(
+    expect.objectContaining({ steam_apparmor: false, proton_apparmor: true }),
+  )
+  view.unmount()
 })
