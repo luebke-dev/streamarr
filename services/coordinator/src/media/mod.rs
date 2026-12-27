@@ -173,10 +173,14 @@ async fn capabilities(
     if runner.state.media_encoders.get().is_some() {
         roles.extend(["analysis", "video"]);
     }
-    if runner.state.runtime.is_some() {
+    let valve_apparmor = if let Some(runtime) = &runner.state.runtime {
         roles.push("gaming");
-    }
+        runtime.valve_apparmor().await
+    } else {
+        false
+    };
     Ok(Json(serde_json::json!({
+        "valve_apparmor": valve_apparmor,
         "protocol":1, "hostname":config.hostname(), "roles":roles, "devices":devices,
         "games":games, "game_limit":config.max_sessions_global,
         "transcodes":active, "analysis":previews + 4-runner.analysis.available_permits(),

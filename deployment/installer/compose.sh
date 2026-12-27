@@ -130,6 +130,7 @@ write_env_file() (
         if [[ $PROXY_MODE != local ]]; then printf 'APP_URL=https://%s\n' "$DOMAIN"; fi
         if [[ $files != compose.yaml ]]; then printf 'COMPOSE_FILE=%s\n' "$files"; fi
         if [[ -n ${IMAGE_TAG:-} ]]; then printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG"; fi
+        if $GAMING && $VALVE_SANDBOX; then printf 'COORDINATOR_VALVE_SANDBOX=apparmor\n'; fi
         if $ENABLE_ELASTICSEARCH; then printf 'COMPOSE_PROFILES=search\n'; fi
     } > "$INSTALL_DIR/.env"
 )

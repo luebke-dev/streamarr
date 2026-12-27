@@ -14,7 +14,7 @@ pub(super) const MOUNT: &str = "/run/streamarr-launcher";
 pub(super) const REPORT_GROUP: u32 = 61004;
 const REPORTS: &str = "apps_state/.launcher_inventory";
 
-fn keys(app: &ContainerConfig) -> Result<Option<(Uuid, Uuid)>> {
+pub(super) fn keys(app: &ContainerConfig) -> Result<Option<(Uuid, Uuid)>> {
     if app.temporary() {
         return Ok(None);
     }
@@ -94,6 +94,7 @@ mod tests {
         let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
+            valve_apparmor: false,
             title: "Test".into(),
             image: "local/test".into(),
             env: vec![],

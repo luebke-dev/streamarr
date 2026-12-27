@@ -14,6 +14,7 @@ INSTALL_DIR=/opt/streamarr
 STATE_ROOT=/var/lib/streamarr
 WEB_PORT=3000
 GAMING=false
+VALVE_SANDBOX=false
 PROXY_MODE=local
 DOMAIN=
 CERT_FILE=
@@ -64,6 +65,7 @@ yes_no() {
 source "$SCRIPT_DIR/installer/storage.sh"
 
 source "$SCRIPT_DIR/installer/hardware.sh"
+source "$SCRIPT_DIR/installer/sandbox.sh"
 
 source "$SCRIPT_DIR/installer/probe.sh"
 
@@ -79,6 +81,7 @@ configure_hardware() {
     GAMING=false
     if yes_no "Enable game containers on this trusted host?"; then GAMING=true; fi
     select_gpus
+    configure_valve_profile
 }
 
 configure() {
@@ -114,6 +117,7 @@ show_plan() {
     info "Web setup    $(setup_url)"
     info "Docker game containers: $GAMING. Only the networkless coordinator-runtime service gets the Docker socket."
     info "Socket access gives Coordinator control of Docker on this host."
+    if $VALVE_SANDBOX; then info "Install and load /etc/apparmor.d/streamarr-steam for eligible game containers only."; fi
     if $INSTALL_DOCKER; then info "Docker Engine and Compose will be installed and enabled."; fi
 }
 
@@ -214,7 +218,7 @@ print_summary() {
 
 install_streamarr() {
     [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fatal "The prebuilt images require Linux on x86-64."
-    unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_PATH_SEPARATOR FRONTEND_BIND FRONTEND_PORT DATA_DIR APP_URL REGISTRY
+    unset COORDINATOR_VALVE_SANDBOX COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_PATH_SEPARATOR FRONTEND_BIND FRONTEND_PORT DATA_DIR APP_URL REGISTRY
     heading "Streamarr · Guided installation"
     info "One server. Endless entertainment."
     info "Use Enter to accept a default. Review everything before any changes are made."
@@ -238,6 +242,7 @@ install_streamarr() {
     if $INSTALL_DOCKER; then install_docker; fi
     preflight_gpus
     validate_configuration
+    if $VALVE_SANDBOX; then install_valve_profile; fi
     mkdir -p -- "$INSTALL_DIR"
     write_docker_compose
     write_env_file
@@ -256,6 +261,7 @@ Streamarr for Linux
 
   status | start | stop | restart           Show or control services
   check-gpu                                 Test selected GPUs in the installed runner image
+  install-valve-profile                     Install the bundled Steam AppArmor policy on this host
   backup                                    Save the database, keys and configuration
   update                                    Back up, pull configured images and start
   setup-key                                 Issue a private, 30-minute first-admin key
@@ -272,6 +278,13 @@ main() {
     case ${1:-} in
         -h|--help) usage; return ;;
         --bundle) shift; bundle "$@"; return ;;
+        install-valve-profile)
+            (($# == 1)) || fatal "Unexpected argument. Use --help."
+            install_valve_profile
+            info "Set COORDINATOR_VALVE_SANDBOX=apparmor in your gaming project's .env and recreate coordinator-runtime."
+            info "Select the allowed launches under Administration → Coordinator → Gaming."
+            return ;;
+
         --dry-run) DRY_RUN=true; shift ;;
         --dir) target=${2:?Supply the path to your existing Streamarr directory}; shift 2 ;;
     esac

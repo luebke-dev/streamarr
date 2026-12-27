@@ -7,7 +7,9 @@ mod inventory;
 pub(crate) mod kubernetes;
 pub(crate) mod launch;
 pub(crate) mod local_apps;
+pub(crate) mod packages;
 pub(crate) mod sockets;
+mod steam;
 pub(crate) mod workload;
 
 use anyhow::Result;
@@ -44,6 +46,11 @@ impl Connection {
 
 #[async_trait]
 pub trait Runtime: Send + Sync {
+    /// Whether this host operator made the fixed Valve sandbox available.
+    async fn valve_apparmor(&self) -> bool {
+        false
+    }
+
     /// Health check — returns `Ok(())` if the backend is reachable.
     async fn ping(&self) -> Result<()>;
 

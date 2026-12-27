@@ -13,7 +13,7 @@ bundle() {
                 tail -n +2 "$SCRIPT_DIR/installer/$entry"
             fi
         elif [[ $line == '        # BUNDLED_ASSETS' ]]; then
-            for file in "${ASSETS[@]}"; do
+            for file in "${ASSETS[@]}" steam/streamarr-steam; do
                 src="$SCRIPT_DIR/docker/$file"
                 if [[ -n ${1:-} ]]; then
                     case $file in

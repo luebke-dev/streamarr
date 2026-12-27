@@ -46,6 +46,9 @@ pub struct RunnerLimits {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct LaunchRequest {
+    /// Set from the admin's host policy. The broker still validates the workload.
+    #[serde(default)]
+    pub valve_apparmor: bool,
     pub runner_limits: Option<RunnerLimits>,
     // Stream settings
     pub width: Option<u32>,
@@ -99,6 +102,7 @@ pub struct LaunchRequest {
 }
 
 pub struct ValidatedLaunch {
+    pub valve_apparmor: bool,
     pub runner_limits: RunnerLimits,
     pub width: u32,
     pub height: u32,
@@ -277,6 +281,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
         return Err(bad_request("Runner resource limit out of range"));
     }
     Ok(ValidatedLaunch {
+        valve_apparmor: req.valve_apparmor,
         runner_limits,
         width,
         height,
@@ -404,7 +409,7 @@ pub fn validate_image_registry(image: &str, allowed: &[String]) -> Result<(), Js
 /// including everything beneath them. These are the paths coordinator relies on
 /// for the streaming contract, the session sockets, and host integrity; a
 /// bind that clobbered one could break isolation or hijack the session.
-const FORBIDDEN_MOUNT_SUBTREES: [&str; 7] = [
+const FORBIDDEN_MOUNT_SUBTREES: [&str; 8] = [
     "/tmp/sockets", // per-session XDG_RUNTIME_DIR / compositor + pulse sockets
     "/dev",
     "/proc",
@@ -412,6 +417,7 @@ const FORBIDDEN_MOUNT_SUBTREES: [&str; 7] = [
     "/etc",
     "/opt/streamarr",
     super::inventory::MOUNT,
+    super::packages::MOUNT,
 ];
 
 /// True when a path contains a `..` segment (traversal). Split on `/` so
@@ -603,6 +609,7 @@ fn build_gow_container_config(
     ContainerConfig {
         gpu: None,
         runner_limits: launch.runner_limits,
+        valve_apparmor: launch.valve_apparmor,
         title: launch.title.clone(),
         image: launch
             .docker_image
@@ -661,6 +668,7 @@ mod tests {
     fn base_launch() -> LaunchRequest {
         LaunchRequest {
             runner_limits: None,
+            valve_apparmor: false,
             width: Some(1920),
             height: Some(1080),
             fps: Some(60),

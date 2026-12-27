@@ -228,7 +228,7 @@ class PlayerSaves(unittest.TestCase):
             (self.home(player) / "games").symlink_to(shared)
         for store, path in (
             ("", ".config/StardewValley/Saves"),
-            ("gog-galaxy", ".wine/drive_c/users/retro/AppData/Roaming/StardewValley/Saves"),
+            ("gog", ".wine/drive_c/users/retro/AppData/Roaming/StardewValley/Saves"),
             ("steam", ".local/share/Steam/steamapps/compatdata/413150/pfx/drive_c/users/steamuser/AppData/Roaming/StardewValley/Saves"),
         ):
             with self.subTest(store=store):

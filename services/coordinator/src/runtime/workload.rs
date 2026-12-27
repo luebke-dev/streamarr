@@ -4,6 +4,7 @@ use std::collections::HashMap;
 /// Server-side container configuration resolved from an allowlisted runtime
 /// profile. This must not contain raw host config supplied by a browser.
 pub struct ContainerConfig {
+    pub valve_apparmor: bool,
     pub gpu: Option<crate::media::gpu::Gpu>,
     pub runner_limits: crate::runtime::launch::RunnerLimits,
     pub title: String,

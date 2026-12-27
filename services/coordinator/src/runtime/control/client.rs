@@ -102,9 +102,18 @@ impl Client {
 
 #[async_trait]
 impl Runtime for Client {
+    async fn valve_apparmor(&self) -> bool {
+        matches!(
+            timeout(HANDSHAKE, Self::call(Request::Ping)).await,
+            Ok(Ok(Reply::Ready {
+                valve_apparmor: true
+            }))
+        )
+    }
+
     async fn ping(&self) -> Result<()> {
         match Self::call(Request::Ping).await? {
-            Reply::Ok => Ok(()),
+            Reply::Ready { .. } => Ok(()),
             _ => bail!("Invalid runtime reply"),
         }
     }

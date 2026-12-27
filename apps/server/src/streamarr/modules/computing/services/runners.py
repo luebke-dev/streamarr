@@ -119,6 +119,8 @@ class Policy(BaseModel):
         default_factory=lambda: list(ROLES), max_length=len(ROLES)
     )
     gaming_gpu: str = Field(default="auto", pattern=_ACCEL)
+    steam_apparmor: bool = Field(default=False, strict=True)
+    proton_apparmor: bool = Field(default=False, strict=True)
     video_gpu: str = Field(default="auto", pattern=_ACCEL)
     max_transcodes: int = Field(default=0, ge=0, le=64, strict=True)
     transcoding: HostTranscoding = Field(default_factory=HostTranscoding)
@@ -205,6 +207,7 @@ class Capabilities(BaseModel):
     analysis: int = Field(ge=0)
     encoders: list[str]
     runtime: Literal["docker", "kubernetes"]
+    valve_apparmor: bool = False
 
 
 def _context(id: str, url: str) -> bytes:

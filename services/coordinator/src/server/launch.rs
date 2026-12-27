@@ -83,11 +83,17 @@ pub(super) async fn handle_launch(
         Err(e) => return e.into_response(),
     };
 
-    if req.runner_limits.is_some()
+    if (req.runner_limits.is_some()
+        || req.valve_apparmor
+        || launch
+            .app_env
+            .keys()
+            .any(|key| crate::runtime::packages::is_package_key(key)))
         && !principal.has_scope("coordinator:image")
         && !principal.has_scope("coordinator:admin")
     {
-        return forbidden("Runner limits require a trusted launch").into_response();
+        return forbidden("Runner limits, packages and sandbox policy require a trusted launch")
+            .into_response();
     }
 
     // S-C1: a `docker_image` runs inside a game container, so it is a

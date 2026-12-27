@@ -56,6 +56,8 @@ pub struct KubernetesRunner {
     /// per-app directory. Mirrors `COORDINATOR_HOST_STATE_DIR` from the
     /// Docker path.
     host_state_dir: String,
+    cache_host: Option<String>,
+    cache_claim: Option<String>,
 }
 
 impl KubernetesRunner {
@@ -73,6 +75,8 @@ impl KubernetesRunner {
             node_selector,
             host_xdg,
             host_state_dir,
+            cache_host: std::env::var("COORDINATOR_HOST_CACHE_DIR").ok(),
+            cache_claim: std::env::var("COORDINATOR_CACHE_PVC").ok(),
         }
     }
 
@@ -85,7 +89,11 @@ impl KubernetesRunner {
         app: &ContainerConfig,
         session: &ContainerSession,
         inventory: Option<String>,
-    ) -> Pod {
+    ) -> Result<Pod> {
+        anyhow::ensure!(
+            !app.valve_apparmor,
+            "The Valve AppArmor profile requires Docker"
+        );
         let name = format!("coordinator-{}", session.session_id);
         let home = app.home().map(|(owner, key)| HostPathVolumeSource {
             path: format!("{}/apps_state/{owner}/{key}", self.host_state_dir),
@@ -160,6 +168,41 @@ impl KubernetesRunner {
                 mount_path: super::inventory::MOUNT.into(),
                 ..Default::default()
             });
+        }
+        for package in super::packages::requested(&app.env)? {
+            let name = format!("package-{}", package.slot);
+            let mut volume = Volume {
+                name: name.clone(),
+                ..Default::default()
+            };
+            let mut mount = VolumeMount {
+                name,
+                read_only: Some(true),
+                mount_path: format!("{}/{}", super::packages::MOUNT, package.slot),
+                ..Default::default()
+            };
+            if let Some(claim) = self.cache_claim.as_ref().filter(|v| !v.is_empty()) {
+                volume.persistent_volume_claim = Some(
+                    k8s_openapi::api::core::v1::PersistentVolumeClaimVolumeSource {
+                        claim_name: claim.clone(),
+                        read_only: Some(true),
+                    },
+                );
+                mount.sub_path = Some(package.directory);
+            } else {
+                let cache = self
+                    .cache_host
+                    .as_deref()
+                    .filter(|p| p.starts_with('/') && *p != "/")
+                    .context("Session packages require a shared cache volume")?;
+                super::docker::validate_directory(&format!("/cache/{}", package.directory))?;
+                volume.host_path = Some(HostPathVolumeSource {
+                    path: format!("{cache}/{}", package.directory),
+                    type_: Some("Directory".into()),
+                });
+            }
+            volumes.push(volume);
+            volume_mounts.push(mount);
         }
         // Only pass nodes provisioned by this runner for the current player.
         for (index, node) in session.pad_devices.iter().enumerate() {
@@ -243,7 +286,7 @@ impl KubernetesRunner {
         );
         labels.insert("coordinator.session-id".into(), session.session_id.clone());
 
-        Pod {
+        Ok(Pod {
             metadata: ObjectMeta {
                 name: Some(name),
                 namespace: Some(self.namespace.clone()),
@@ -275,7 +318,7 @@ impl KubernetesRunner {
                 ..Default::default()
             }),
             ..Default::default()
-        }
+        })
     }
 
     async fn wait_for_running(&self, name: &str) -> Result<()> {
@@ -315,7 +358,7 @@ impl Runtime for KubernetesRunner {
         _request: &super::launch::LaunchRequest,
     ) -> Result<String> {
         let inventory = super::inventory::prepare(config, &self.host_state_dir, true).await?;
-        let pod = self.build_pod(config, session, inventory);
+        let pod = self.build_pod(config, session, inventory)?;
         let name = pod
             .metadata
             .name
@@ -452,10 +495,13 @@ mod tests {
             node_selector: Default::default(),
             host_xdg: "/state/runtime".into(),
             host_state_dir: "/state/data".into(),
+            cache_claim: Some("runner-cache".into()),
+            cache_host: None,
         };
         let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
+            valve_apparmor: false,
             title: "Test".into(),
             image: "local/test".into(),
             env: vec![],
@@ -472,8 +518,42 @@ mod tests {
             wayland_display: None,
             audio_sink: None,
         };
+        app.valve_apparmor = true;
+        assert!(runner.build_pod(&app, &session, None).is_err());
+        app.valve_apparmor = false;
+        let digest = "d".repeat(64);
+        app.env.push(format!("STREAMARR_RUNNER_PACKAGE={digest}"));
+        let pod = runner
+            .build_pod(&app, &session, None)
+            .unwrap()
+            .spec
+            .unwrap();
+        let package = pod.containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|m| m.mount_path == "/run/streamarr-packages/runner")
+            .unwrap();
+        assert_eq!(package.read_only, Some(true));
+        assert_eq!(package.sub_path, Some(format!("runner-packages/{digest}")));
+        let volume = pod
+            .volumes
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|v| v.name == package.name)
+            .unwrap();
+        let claim = volume.persistent_volume_claim.as_ref().unwrap();
+        assert_eq!(claim.claim_name, "runner-cache");
+        assert_eq!(claim.read_only, Some(true));
+        app.env.clear();
         app.app_id = Some(format!("guest:{}", uuid::Uuid::new_v4().simple()));
-        let temporary = runner.build_pod(&app, &session, None).spec.unwrap();
+        let temporary = runner
+            .build_pod(&app, &session, None)
+            .unwrap()
+            .spec
+            .unwrap();
         app.app_id = None;
         let volumes = temporary.volumes.unwrap();
         let home = volumes
@@ -491,7 +571,11 @@ mod tests {
                 .0,
             "2Gi"
         );
-        let spec = runner.build_pod(&app, &session, None).spec.unwrap();
+        let spec = runner
+            .build_pod(&app, &session, None)
+            .unwrap()
+            .spec
+            .unwrap();
         assert_eq!(spec.automount_service_account_token, Some(false));
         assert!(spec
             .security_context
@@ -530,6 +614,7 @@ mod tests {
         let report_path = "/state/data/apps_state/.launcher_inventory/owner/profile";
         let with_inventory = runner
             .build_pod(&app, &session, Some(report_path.into()))
+            .unwrap()
             .spec
             .unwrap();
         assert_eq!(

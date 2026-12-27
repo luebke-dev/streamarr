@@ -59,6 +59,7 @@ enum Action {
 
 #[derive(Serialize, Deserialize)]
 enum Reply {
+    Ready { valve_apparmor: bool },
     Ok,
     GameStarted(String),
     HostManaged,

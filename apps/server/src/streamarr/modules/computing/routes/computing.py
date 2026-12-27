@@ -154,6 +154,19 @@ async def update_host(
     caps = await runners.host(row).sample(fresh=True)
     if not caps and not set(updated.roles).issubset(row.roles):
         raise HTTPException(409, "Cannot enable new roles on an offline host")
+    if any(
+        getattr(updated, key) and not getattr(row, key)
+        for key in ("steam_apparmor", "proton_apparmor")
+    ) and (
+        "gaming" not in updated.roles
+        or not caps
+        or "gaming" not in caps.roles
+        or caps.runtime != "docker"
+        or not caps.valve_apparmor
+    ):
+        raise HTTPException(
+            409, "The host must enable the Valve AppArmor profile first."
+        )
     for role, key in (("gaming", updated.gaming_gpu), ("video", updated.video_gpu)):
         if key in ("auto", "cpu") or key == getattr(row, role + "_gpu"):
             continue

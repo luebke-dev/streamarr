@@ -18,6 +18,7 @@ use tokio::{
 };
 
 struct Service {
+    valve_apparmor: bool,
     runner: DockerRunner,
     games: Option<Policy>,
     media: Option<MediaHost>,
@@ -63,7 +64,13 @@ pub(crate) async fn serve() -> Result<()> {
     } else {
         None
     };
+    let valve_apparmor = games.is_some()
+        && crate::runtime::steam::permitted()
+        && tokio::time::timeout(std::time::Duration::from_secs(2), runner.valve_apparmor())
+            .await
+            .unwrap_or(false);
     let service = Arc::new(Service {
+        valve_apparmor,
         runner,
         games,
         media,
@@ -122,7 +129,9 @@ impl Service {
         match timeout(HANDSHAKE, receive(socket)).await?? {
             Request::Ping => {
                 self.runner.ping().await?;
-                Ok(Reply::Ok)
+                Ok(Reply::Ready {
+                    valve_apparmor: self.valve_apparmor,
+                })
             }
             Request::CheckHome { owner, app } => {
                 let profile = self.games()?;

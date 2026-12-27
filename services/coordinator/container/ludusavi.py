@@ -92,9 +92,10 @@ def _folders(home, target):
             if path.is_relative_to(home) and path != home and path.is_dir():
                 roots.append({"path": str(path), "store": "steam"})
                 break
-    if store != "steam" and (home / ".wine/drive_c").is_dir():
-        plain_path(home, home / ".wine/drive_c")
-        prefixes = ["--wine-prefix", str(home / ".wine")]
+    prefix = home / (".proton" if not store and target.get("ge_proton") else ".wine")
+    if store != "steam" and (prefix / "drive_c").is_dir():
+        plain_path(home, prefix / "drive_c")
+        prefixes = ["--wine-prefix", str(prefix)]
     return roots, prefixes
 
 

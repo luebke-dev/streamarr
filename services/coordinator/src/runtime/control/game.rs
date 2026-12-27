@@ -77,7 +77,7 @@ fn host_source(roots: &[MountPoint], path: &str) -> Result<String> {
     Ok(source.into())
 }
 
-fn repository(image: &str) -> &str {
+pub(in crate::runtime) fn repository(image: &str) -> &str {
     let reference = image.split('@').next().unwrap_or_default();
     match reference.rsplit_once(':') {
         Some((path, tag)) if !tag.contains('/') => path,
@@ -104,14 +104,28 @@ fn approved_image(image: &str, default: &str, extra: &[String]) -> bool {
                         | "ps5"
                         | "switch"
                         | "switch2"
-                        | "xboxone"
-                        | "xboxseries"
+                        | "xvalkyrie"
                 )
             })
         || extra.iter().any(|r| r == name)
 }
 
 impl Policy {
+    pub(in crate::runtime) fn package_binds(&self, app: &ContainerConfig) -> Result<Vec<String>> {
+        use crate::runtime::packages::{requested, MOUNT};
+        requested(&app.env)?
+            .into_iter()
+            .map(|package| {
+                let cache = host_source(&self.roots, "/cache")?;
+                validate_directory(&format!("/cache/{}", package.directory))?;
+                Ok(format!(
+                    "{cache}/{}:{MOUNT}/{}:ro",
+                    package.directory, package.slot
+                ))
+            })
+            .collect()
+    }
+
     pub(super) fn discover(info: &ContainerInspectResponse) -> Result<Self> {
         let defaults = RunnerSettings::from_env();
         let (registries, prefixes) = runtime_policy(&defaults);
@@ -312,7 +326,7 @@ mod tests {
             "retro",
             "switch",
             "ps5",
-            "xboxseries",
+            "xvalkyrie",
         ] {
             assert!(allowed(&format!("ghcr.io/luebke-dev/streamarr-{key}:dev")));
         }

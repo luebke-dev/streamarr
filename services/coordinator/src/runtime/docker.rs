@@ -259,6 +259,7 @@ impl DockerRunner {
         let container_name = format!("{}{}", container_prefix(), session.session_id);
 
         log::info!("Starting game container");
+        let valve = super::steam::requested(app, super::steam::permitted())?;
 
         ensure_image(&self.docker, &app.image, true).await?;
         // Both socket links were created by the coordinator before this call.
@@ -269,6 +270,10 @@ impl DockerRunner {
         let mut home = game_home(app, host_state_dir).await?;
         let local = if let Some((source, _)) = home.as_mut() {
             let profile = crate::runtime::local_apps::resolve(app)?;
+            anyhow::ensure!(
+                !valve || profile.is_none(),
+                "Unsupported external game profile"
+            );
             if let Some(profile) = &profile {
                 source.clone_from(&profile.home);
             }
@@ -284,6 +289,7 @@ impl DockerRunner {
             home.as_ref().map(|(host, _)| host.as_str()),
             extra,
         );
+        binds.extend(policy.package_binds(app)?);
         if let Some(source) = super::inventory::prepare(app, host_state_dir, false).await? {
             binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
         }
@@ -340,7 +346,7 @@ impl DockerRunner {
         // Sibling containers do not inherit the Coordinator runtime. The driver's
         // Vulkan manifest can be missing with an NVIDIA device request alone.
         let request = app.gpu.as_ref().and_then(|gpu| gpu.request());
-        let engine = if request.is_some() {
+        let engine = if request.is_some() || valve {
             tokio::time::timeout(std::time::Duration::from_secs(2), self.docker.info())
                 .await
                 .ok()
@@ -348,7 +354,7 @@ impl DockerRunner {
         } else {
             None
         };
-        let host_config = HostConfig {
+        let mut host_config = HostConfig {
             network_mode: Some(network),
             binds: Some(binds),
             // No host directory or anonymous volume for an unregistered visitor.
@@ -365,7 +371,11 @@ impl DockerRunner {
             ..game_sandbox(request, engine.as_ref())
         };
 
+        if valve {
+            super::steam::confine(&mut host_config, engine.as_ref())?;
+        }
         let config = Config {
+            user: valve.then(|| "1000:1000".into()),
             labels: Some(labels),
             image: Some(app.image.clone()),
             env: Some(env),
@@ -418,6 +428,11 @@ impl DockerRunner {
                 Ok(r) => {
                     log::info!("Game container exited with code {}", r.status_code);
                     r.status_code
+                }
+                Err(bollard::errors::Error::DockerContainerWaitError { code, .. }) => {
+                    // Bollard reports a normal nonzero exit as a typed error.
+                    log::warn!("Game container exited with code {code}");
+                    code
                 }
                 Err(_) => {
                     log::warn!("Failed to wait for game container exit");
@@ -627,6 +642,13 @@ impl DockerRunner {
                     .as_deref()
                     .is_some_and(|source| std::path::Path::new(source).starts_with(home))
             }))
+    }
+
+    pub(super) async fn valve_apparmor(&self) -> bool {
+        self.docker
+            .info()
+            .await
+            .is_ok_and(|info| super::steam::supported(&info))
     }
 
     pub(super) async fn ping(&self) -> Result<()> {

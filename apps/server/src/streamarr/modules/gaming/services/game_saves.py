@@ -69,6 +69,11 @@ def target(game, config: dict) -> dict:
     return {
         **(storage or {}),
         "store": store,
+        **(
+            {"ge_proton": True}
+            if not store and env.get("STREAMARR_GE_PROTON") == "1"
+            else {}
+        ),
         "title": game.original_title or game.title,
         "steam_id": steam_id,
     }

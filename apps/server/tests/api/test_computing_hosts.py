@@ -255,3 +255,49 @@ async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket
         assert ok.status_code == 204 and ok.headers["x-streamarr-runner"] == active.url
         assert not ok.content
     by_id.assert_awaited_with(active.id)
+
+
+async def test_fixed_valve_sandbox_is_operator_gated_and_independently_revocable(
+    client, admin_headers, user_headers, monkeypatch
+):
+    caps = capabilities()
+    sample = AsyncMock(return_value=caps)
+    monkeypatch.setattr(runners.Host, "sample", sample)
+    url = URL + "/default"
+    body = {"id": "default", "roles": ["gaming"], "steam_apparmor": True}
+    assert (await client.put(url, headers=user_headers, json=body)).status_code == 403
+    assert (await client.put(url, headers=admin_headers, json=body)).status_code == 409
+    caps.valve_apparmor = True
+    assert (
+        await client.put(url, headers=admin_headers, json=body | {"apparmor": "custom"})
+    ).status_code == 422
+    caps.runtime = "kubernetes"
+    assert (await client.put(url, headers=admin_headers, json=body)).status_code == 409
+    caps.runtime = "docker"
+    saved = await client.put(url, headers=admin_headers, json=body)
+    assert saved.status_code == 200 and saved.json()["steam_apparmor"]
+    assert not saved.json()["proton_apparmor"]
+    body.update(revision=1, proton_apparmor=True, steam_apparmor=False)
+    saved = await client.put(url, headers=admin_headers, json=body)
+    assert saved.status_code == 200 and saved.json()["proton_apparmor"]
+    assert not saved.json()["steam_apparmor"]
+    sample.return_value = None
+    body.update(revision=2, proton_apparmor=False)
+    assert (await client.put(url, headers=admin_headers, json=body)).status_code == 200
+
+
+def test_valve_profile_is_only_attached_to_the_selected_workload():
+    from streamarr.modules.gaming.services.coordinator import _valve_apparmor
+
+    steam = {"STREAMARR_LAUNCHER": "steam", "STREAMARR_LAUNCHER_BINDING": str(uuid4())}
+    proton = {"STREAMARR_GE_PROTON": "1"}
+    policy = runners.Policy(id="default", steam_apparmor=True)
+    assert _valve_apparmor(policy, steam, "profile")
+    assert not _valve_apparmor(policy, proton, "game")
+    assert not _valve_apparmor(policy, steam, f"guest:{uuid4().hex}")
+    policy.steam_apparmor, policy.proton_apparmor = False, True
+    assert _valve_apparmor(policy, proton, "game")
+    assert not _valve_apparmor(policy, steam | proton, "profile")
+    assert not _valve_apparmor(
+        policy, steam | proton | {"STREAMARR_LAUNCHER": "other"}, "profile"
+    )

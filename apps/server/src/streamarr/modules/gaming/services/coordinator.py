@@ -193,6 +193,37 @@ async def snapshot_frame(owner: str, session_id: str) -> bytes | None:
         return bytes(image)
 
 
+def _launch_options(
+    policy: runners.Policy, app_id: str | None, app_env: dict[str, str] | None
+) -> dict:
+    from streamarr.modules.gaming.services.container_profiles import RUNNER_LIMITS
+
+    environment = {
+        key: value for key, value in (app_env or {}).items() if key not in RUNNER_LIMITS
+    }
+    options: dict = {}
+    if environment:
+        options["app_env"] = environment
+    if _valve_apparmor(policy, environment, app_id):
+        options["valve_apparmor"] = True
+    return options
+
+
+def _valve_apparmor(
+    policy: runners.Policy, env: dict[str, str], app_id: str | None
+) -> bool:
+    """A host can opt into the fixed sandbox separately for each managed use."""
+    if not app_id or app_id.startswith("guest:"):
+        return False
+    if "STREAMARR_LAUNCHER" in env:
+        return bool(
+            env["STREAMARR_LAUNCHER"] == "steam"
+            and env.get("STREAMARR_LAUNCHER_BINDING")
+            and policy.steam_apparmor
+        )
+    return env.get("STREAMARR_GE_PROTON") == "1" and policy.proton_apparmor
+
+
 async def select_game_host() -> runners.Host:
     choices = await runners.candidates("gaming", fresh=True)
     if not choices:
@@ -283,7 +314,6 @@ async def launch_session(
     # send an unauthenticated image/mount-bearing request. (A default-profile
     # launch without image/mounts still works in local dev without a secret.)
     from streamarr.modules.gaming.services.container_profiles import (
-        RUNNER_LIMITS,
         runner_limits,
     )
 
@@ -329,16 +359,9 @@ async def launch_session(
         payload["app_id"] = effective_app_id
     if docker_image:
         payload["docker_image"] = docker_image
-    # Merged profile + per-game container env (admin-controlled). Sent as the
-    # new ``app_env`` field only when non-empty; the deprecated raw ``env``
-    # field is intentionally not used. System-level env is set by Coordinator.
     if limits:
         payload["runner_limits"] = limits
-    environment = {
-        key: value for key, value in (app_env or {}).items() if key not in RUNNER_LIMITS
-    }
-    if environment:
-        payload["app_env"] = environment
+    payload.update(_launch_options(node.policy, effective_app_id, app_env))
     # Sanctioned per-game/profile host→container bind mounts (e.g. a Wine game
     # folder), resolved from the container profile + extra_data.coordinator.mounts.
     # Sent as the new ``app_mounts`` field only when non-empty; the deprecated

@@ -41,6 +41,8 @@ struct Game {
     emulator: Option<String>,
     store: Option<String>,
     steam_id: Option<u32>,
+    #[serde(default)]
+    ge_proton: bool,
 }
 
 #[derive(Deserialize, Serialize)]
