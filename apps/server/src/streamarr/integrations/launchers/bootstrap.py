@@ -11,10 +11,11 @@ import tarfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agent
-from .catalog import BY_KEY
+from . import agent, proton
+from .catalog import BY_KEY, DIRECT_STORES
 from .install import SetupError, ensure_installed
 from .recipes import INSTALLERS
+from .startup import run_launcher
 
 
 def _inside(home: Path, folder: Path) -> Path:
@@ -51,8 +52,6 @@ def _native_folder(home: Path, key: str) -> Path:
 def _args(key: str) -> list[str]:
     if key == "steam":
         return shlex.split(os.environ.get("STEAM_STARTUP_FLAGS", "-bigpicture"))
-    if key == "heroic":
-        return shlex.split(os.environ.get("HEROIC_STARTUP_FLAGS", ""))
     if key == "prismlauncher":
         instance = os.environ.get("STREAMARR_PRISM_INSTANCE")
         return ["--launch", instance] if instance else []
@@ -77,8 +76,14 @@ def prepare(runner: str, key: str, home: Path) -> list[str]:
     if key:
         if runner == "linux":
             folder = _native_folder(home, key)
-        cache = _inside(home, home / ".cache/streamarr/installers" / key)
-        executable = ensure_installed(INSTALLERS[key], folder, cache)
+        executable = ensure_installed(INSTALLERS[key], folder)
+        if key == "steam":
+            proton.expose_to_steam(
+                folder, enabled=os.environ.get("STREAMARR_GE_PROTON") == "1"
+            )
+        if key in DIRECT_STORES:
+            # Native store tools start Windows games with the prepared prefix.
+            return [str(executable)]
     else:
         executable = Path(os.environ.get("GAME_EXE", ""))
         if not executable.is_absolute() or not executable.is_file():
@@ -119,8 +124,23 @@ def session(runner: str, home: Path) -> int:
             command = prepare(runner, key, home)
             if not command:
                 return 0
-            executable = Path(command[1] if runner == "wine" else command[0])
-            status = subprocess.run(command, cwd=executable.parent).returncode
+            if key in DIRECT_STORES:
+                from .store import open_store
+
+                status = open_store(BY_KEY[key], home, Path(command[0]))
+            elif (
+                not key
+                and runner == "linux"
+                and os.environ.get("STREAMARR_GE_PROTON") == "1"
+            ):
+                status = proton.run_game(command, home)
+            else:
+                executable = Path(command[1] if runner == "wine" else command[0])
+                status = (
+                    run_launcher(command, executable.parent, BY_KEY[key])
+                    if key
+                    else subprocess.run(command, cwd=executable.parent).returncode
+                )
             if runner == "wine":
                 # Launchers can spawn the game, then close their first process.
                 subprocess.run(["wineserver", "-w"], check=True)

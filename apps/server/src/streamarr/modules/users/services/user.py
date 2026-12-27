@@ -80,7 +80,9 @@ class UserService:
         )
         return list(result)
 
-    async def get_by_guid(self, user_guid: uuid.UUID, *, for_update: bool = False) -> User | None:
+    async def get_by_guid(
+        self, user_guid: uuid.UUID, *, for_update: bool = False
+    ) -> User | None:
         """Fetch a single user by GUID, or None if not found."""
         stmt = select(User).where(User.guid == user_guid)
         if for_update:
@@ -106,20 +108,25 @@ class UserService:
 
     async def _protect_last_admin(self, user: User) -> None:
         """Serialize removals in a consistent order, including concurrent demotions."""
-        admins = (await self.db.execute(
-            select(User.guid, (User.hashed_password.is_not(None) | User.oidc_sub.is_not(None)))
-            .where(User.is_active, User.is_superuser)
-            .order_by(User.guid)
-            .with_for_update()
-        )).all()
+        admins = (
+            await self.db.execute(
+                select(
+                    User.guid,
+                    (User.hashed_password.is_not(None) | User.oidc_sub.is_not(None)),
+                )
+                .where(User.is_active, User.is_superuser)
+                .order_by(User.guid)
+                .with_for_update()
+            )
+        ).all()
         if any(guid == user.guid for guid, _ in admins) and not any(
             guid != user.guid and can_sign_in for guid, can_sign_in in admins
         ):
-            raise HTTPException(409, "Keep at least one active administrator who can sign in")
+            raise HTTPException(
+                409, "Keep at least one active administrator who can sign in"
+            )
 
-    async def update_user(
-        self, user: User, user_update: UserUpdate
-    ) -> User:
+    async def update_user(self, user: User, user_update: UserUpdate) -> User:
         """Apply partial updates to an existing user model and persist."""
         update_data = user_update.model_dump(exclude_unset=True)
         if "avatar" in update_data:
@@ -133,7 +140,10 @@ class UserService:
         for flag in ("is_active", "is_superuser"):
             if flag in update_data and update_data[flag] is None:
                 raise HTTPException(422, "Account flags must be booleans")
-        if update_data.get("is_active") is False or update_data.get("is_superuser") is False:
+        if (
+            update_data.get("is_active") is False
+            or update_data.get("is_superuser") is False
+        ):
             await self._protect_last_admin(user)
         if update_data.get("is_active") is False:
             user.token_valid_after = datetime.now(UTC)
@@ -173,9 +183,7 @@ class UserService:
         await revoke_user_refresh_tokens(user.guid)
         logger.info("Changed password for user %s", user.guid)
 
-    async def update_language_settings(
-        self, user: User, update_data: dict
-    ) -> User:
+    async def update_language_settings(self, user: User, update_data: dict) -> User:
         """Update language-related fields on the user."""
         for field, value in update_data.items():
             if hasattr(user, field):
@@ -185,9 +193,7 @@ class UserService:
         logger.info("Updated language settings for user %s", user.guid)
         return user
 
-    async def update_codec_settings(
-        self, user: User, codec_data: dict
-    ) -> User:
+    async def update_codec_settings(self, user: User, codec_data: dict) -> User:
         """Merge codec settings into quality_preferences and persist."""
         qp = dict(user.quality_preferences or {})
         qp.update(codec_data)
@@ -196,9 +202,7 @@ class UserService:
         await self.db.refresh(user)
         return user
 
-    async def update_playback_preferences(
-        self, user: User, prefs_data: dict
-    ) -> User:
+    async def update_playback_preferences(self, user: User, prefs_data: dict) -> User:
         """Keep independent music and video settings when either editor saves."""
         user.playback_preferences = {**(user.playback_preferences or {}), **prefs_data}
         await self.db.commit()
@@ -206,12 +210,18 @@ class UserService:
         logger.info("Updated playback preferences for user %s", user.guid)
         return user
 
-    async def update_gaming_preferences(
-        self, user: User, prefs_data: dict
-    ) -> User:
+    async def update_gaming_preferences(self, user: User, prefs_data: dict) -> User:
         """Merge gaming_preferences on the user and persist."""
-        merged = dict(user.gaming_preferences or {})
-        merged.update(prefs_data)
+        # Concurrent clients may acknowledge different launchers or update
+        # their controller layout. Merge with the current row, not a stale copy.
+        await self.db.refresh(user, ["gaming_preferences"], with_for_update=True)
+        existing = user.gaming_preferences or {}
+        merged = {**existing, **prefs_data}
+        if "launcher_acknowledgements" in prefs_data:
+            merged["launcher_acknowledgements"] = sorted(
+                set(existing.get("launcher_acknowledgements", ()))
+                | set(prefs_data["launcher_acknowledgements"])
+            )
         user.gaming_preferences = merged
         await self.db.commit()
         await self.db.refresh(user)
@@ -234,15 +244,17 @@ class UserService:
         )
         return user
 
-    async def update_permission_overrides(
-        self, user: User, overrides: dict
-    ) -> User:
+    async def update_permission_overrides(self, user: User, overrides: dict) -> User:
         """Apply permission override fields to user and persist."""
         for field, value in overrides.items():
             setattr(user, field, value)
         await self.db.commit()
         await self.db.refresh(user)
-        logger.info("Updated permission overrides for user %s, fields: %s", user.guid, list(overrides.keys()))
+        logger.info(
+            "Updated permission overrides for user %s, fields: %s",
+            user.guid,
+            list(overrides.keys()),
+        )
         return user
 
     async def get_user_stats(self, user_guid: uuid.UUID) -> dict:

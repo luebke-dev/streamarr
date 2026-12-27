@@ -116,6 +116,18 @@ class UserGamingPreferences(BaseSchema):
     keyboard_layout: str = "us"
     mouse_speed: float = Field(1.0, ge=0.1, le=5.0)
 
+    # Acknowledging a warning never grants permission to use a launcher.
+    launcher_acknowledgements: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("launcher_acknowledgements")
+    @classmethod
+    def validate_launcher_acknowledgements(cls, values: list[str]) -> list[str]:
+        from streamarr.integrations.launchers.catalog import BY_KEY
+
+        if any(key not in BY_KEY for key in values):
+            raise ValueError("Unknown launcher")
+        return sorted(set(values))
+
     # Controller (gamepad) settings for retro/libretro streaming sessions.
     # ``analog_deadzone`` maps to RetroArch ``input_analog_deadzone``.
     # ``dpad_mode`` maps the D-pad to an analog stick (or leaves it as the

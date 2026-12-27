@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from streamarr.integrations.launchers.catalog import image_key
 from streamarr.modules.gaming.services import game_platforms as gp
 from streamarr.modules.libraries.types.games import GameLibraryPlugin, _rom_targets
 
@@ -59,8 +60,9 @@ def test_catalog_is_covered_by_build_targets():
             assert spec.core in cores
         else:
             assert spec.standalone
-            recipe = (runners / slug / "Containerfile").read_text()
-            assert f'CMD ["{slug}"]' in recipe
+            runner = image_key(slug)
+            recipe = (runners / runner / "Containerfile").read_text()
+            assert f'CMD ["{runner}"]' in recipe
 
 
 @pytest.mark.parametrize(

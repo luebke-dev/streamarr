@@ -33,6 +33,7 @@ from streamarr.modules.gaming.services import (
     game_saves,
     launchers,
     roms,
+    runner_packages,
     session_control,
 )
 from streamarr.modules.gaming.services.container_profiles import (
@@ -561,7 +562,10 @@ async def coordinator_launch(
     permissions: UserPermissionsDep,
 ):
     """Start a game or a published launcher through the same session service."""
-    return await _start_game(media_id, body, request, db, current_user, permissions)
+    try:
+        return await _start_game(media_id, body, request, db, current_user, permissions)
+    except runner_packages.Preparing as pending:
+        return pending.response()
 
 
 async def _start_game(
@@ -582,6 +586,7 @@ async def _start_game(
     app_env = await _launch_environment(
         db, media_item, launcher_profile, launch_config, current_user, body.platform
     )
+    app_env = await runner_packages.prepare(launch_config, app_env)
     # Sanctioned host→container bind mounts merged from the container profile +
     # per-game config. Already normalised/validated to {host,container,ro} by
     # resolve_launch_config; Coordinator enforces the host-path allowlist.
@@ -720,6 +725,9 @@ async def approve_screen(
             permissions,
         )
         await couch.attach(body, grant, launched.session_id)
+    except runner_packages.Preparing as pending:
+        await couch.release_reservation(body, grant)
+        return pending.response()
     except (Exception, asyncio.CancelledError):
         # Never terminate an existing profile. Only roll back the fresh launch
         # made here if the screen closed or attaching it failed.

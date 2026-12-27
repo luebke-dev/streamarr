@@ -208,6 +208,14 @@ Pulls passwords from the Secret produced by secrets.yaml.
   value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.linuxImage) | quote }}
 - name: STREAMARR_WINE_IMAGE
   value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.wineImage) | quote }}
+- name: STREAMARR_SWITCH_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.switchImage) | quote }}
+- name: STREAMARR_SWITCH2_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.switch2Image) | quote }}
+- name: STREAMARR_PS5_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.ps5Image) | quote }}
+- name: STREAMARR_XVALKYRIE_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.xvalkyrieImage) | quote }}
 - name: COORDINATOR_PUBLIC_URL
   value: {{ .Values.coordinator.publicUrl | quote }}
 - name: COORDINATOR_DEFAULT_RUNTIME_PROFILE

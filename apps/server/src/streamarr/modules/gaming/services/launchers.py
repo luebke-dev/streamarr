@@ -75,6 +75,16 @@ def has_inventory(profile: ContainerProfile, launcher: Launcher) -> bool:
     )
 
 
+RESERVED_ENV = (
+    "STREAMARR_LAUNCHER",
+    "STREAMARR_SAVE_",
+    "STREAMARR_RUNNER_PACKAGE",
+    "STREAMARR_PROTON_PACKAGE",
+    "STREAMARR_RUNTIME_PACKAGE",
+    "STREAMARR_CONSOLE",
+)
+
+
 def launch_environment(
     app_env: dict[str, str] | None, profile: ContainerProfile | None
 ) -> dict[str, str] | None:
@@ -82,7 +92,7 @@ def launch_environment(
     env = {
         key: value
         for key, value in (app_env or {}).items()
-        if not key.startswith(("STREAMARR_LAUNCHER", "STREAMARR_SAVE_"))
+        if not key.startswith(RESERVED_ENV)
     }
     if profile is not None and profile.launcher:
         launcher = BY_KEY[profile.launcher]
@@ -146,7 +156,13 @@ async def catalog(
         profile = profiles.get(launcher.key)
         if profile is None:
             continue
-        card = {**launcher.card(), "available": True, "games": []}
+        card = {
+            **launcher.card(),
+            "available": True,
+            "acknowledged": launcher.key
+            in (user.gaming_preferences or {}).get("launcher_acknowledgements", ()),
+            "games": [],
+        }
         binding = binding_id(profile, launcher)
         games = await installations(user, profile, launcher)
         card["games"] = [

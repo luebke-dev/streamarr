@@ -12,7 +12,7 @@ FROM ${RUNNER_BASE}
 USER root
 COPY --chmod=755 install-pc.sh /tmp/install-pc.sh
 RUN /tmp/install-pc.sh && rm /tmp/install-pc.sh
-RUN install-packages wine wine-mono wine-gecko winetricks cabextract
+RUN install-packages wine wine-mono wine-gecko winetricks cabextract python-gobject webkit2gtk-4.1
 RUN --mount=from=windows-libraries,target=/dl --network=none set -eu; \
     mkdir -p /opt/streamarr/dxvk /opt/streamarr/vkd3d; \
     tar -xf /dl/dxvk.tar.gz -C /opt/streamarr/dxvk --strip-components=1 --no-same-owner; \

@@ -11,8 +11,7 @@ class PlatformSpec:
     core: str | None
     extensions: str
     aliases: tuple[str, ...] = ()
-    # Standalone targets are opt-in. The administrator must install an image
-    # and create the matching container profile before it becomes selectable.
+    # Enable the matching built-in runner and platform to offer standalone targets.
     standalone: str | None = None
     experimental: bool = False
 

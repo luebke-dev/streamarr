@@ -130,8 +130,8 @@ async def _user_library_access_response(
     service = PermissionService(db)
     permissions = await service.resolve_user_permissions(user_id)
     libraries = (
-        await db.execute(select(Library).order_by(Library.name.asc()))
-    ).scalars().all()
+        (await db.execute(select(Library).order_by(Library.name.asc()))).scalars().all()
+    )
     allowed_keys = set(permissions.allowed_libraries)
     items = []
     for library in libraries:
@@ -210,7 +210,9 @@ async def get_user(
 
 
 _limit_email_change = rate_limit(
-    max_calls=3, window_seconds=300, scope="profile-email",
+    max_calls=3,
+    window_seconds=300,
+    scope="profile-email",
     key_fn=lambda request: str(request.path_params["user_guid"]),
 )
 
@@ -317,7 +319,9 @@ async def change_password(
     except ValueError as exc:
         if str(exc) != "weak_password":
             raise
-        raise HTTPException(400, "The new password does not meet the password policy") from exc
+        raise HTTPException(
+            400, "The new password does not meet the password policy"
+        ) from exc
     logger.info("User %s changed password for user %s", current_user.guid, user_guid)
 
     return {"message": "Password updated successfully"}
@@ -455,15 +459,20 @@ def _gaming_prefs_from(user) -> UserGamingPreferences:
         analog_deadzone=prefs.get("analog_deadzone", 0.15),
         dpad_mode=prefs.get("dpad_mode", "dpad"),
         controller_profiles=prefs.get("controller_profiles"),
+        launcher_acknowledgements=prefs.get("launcher_acknowledgements", []),
     )
 
 
-def _display_prefs_data(prefs: UserDisplayPreferences, preference_id: str, client: str) -> dict:
+def _display_prefs_data(
+    prefs: UserDisplayPreferences, preference_id: str, client: str
+) -> dict:
     if client == "web":
         try:
             personal_sections(preference_id, prefs.custom)
         except (ValueError, TypeError) as exc:
-            raise HTTPException(status_code=422, detail="Invalid page sections") from exc
+            raise HTTPException(
+                status_code=422, detail="Invalid page sections"
+            ) from exc
     return prefs.model_dump() | {"preference_id": preference_id, "client": client}
 
 
@@ -694,7 +703,8 @@ async def update_user_parental_control(
         )
     if user.is_superuser and settings.parental_max_age is not None:
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, detail="Administrators have unrestricted access"
+            status.HTTP_400_BAD_REQUEST,
+            detail="Administrators have unrestricted access",
         )
     user.parental_max_age = settings.parental_max_age
     await db.commit()
@@ -720,7 +730,9 @@ async def get_user_stats(
 
     response.headers["Cache-Control"] = "private, no-store"
     if params.days is not None or params.library:
-        return await playback_statistics(db, params, owner=user_guid, viewer=administrator)
+        return await playback_statistics(
+            db, params, owner=user_guid, viewer=administrator
+        )
     stats = await service.get_user_stats(user_guid)
     return UserViewingStats(**stats)
 
@@ -859,7 +871,10 @@ async def get_user_invites(
         )
 
     invites, total = await InviteService(db).get_by_user_paginated(
-        user_id=user_guid, skip=(page - 1) * per_page, limit=per_page, activity_only=True
+        user_id=user_guid,
+        skip=(page - 1) * per_page,
+        limit=per_page,
+        activity_only=True,
     )
     return PaginatedResponse[InviteActivity](
         items=[InviteActivity.model_validate(item) for item in invites],

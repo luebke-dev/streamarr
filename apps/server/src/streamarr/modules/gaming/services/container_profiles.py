@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.integrations.launchers.catalog import BY_KEY, runner_image
+from streamarr.integrations.launchers.catalog import BY_KEY, image_key, runner_image
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services.game_firmware import missing_system_files
 from streamarr.modules.gaming.services.game_offerings import offered_platforms
@@ -85,10 +85,11 @@ def effective_image(profile: ContainerProfile) -> str:
         if not profile.runner:
             raise EmulatorSetupError("The launcher's runner no longer exists.")
         profile = profile.runner
-    if profile.is_builtin and profile.kind in {"linux", "wine"}:
-        if profile.docker_image == runner_image(profile.kind):
+    if profile.is_builtin:
+        key = profile.kind if profile.kind in {"linux", "wine"} else profile.name
+        if key in BUILTINS and profile.docker_image == runner_image(key):
             return (
-                os.getenv(f"STREAMARR_{profile.kind.upper()}_IMAGE", "").strip()
+                os.getenv(f"STREAMARR_{image_key(key).upper()}_IMAGE", "").strip()
                 or profile.docker_image
             )
     if (

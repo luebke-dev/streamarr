@@ -87,6 +87,10 @@ case "$RETRO_CORE" in
     *.so) CORE_SO="$CORES_DIR/$RETRO_CORE" ;;
     *) CORE_SO="$CORES_DIR/${RETRO_CORE}_libretro.so" ;; # short name given
 esac
+if [[ -n ${STREAMARR_RUNNER_PACKAGE:-} ]]; then
+    [[ $RETRO_CORE =~ ^[a-z0-9_]+$ ]] || exit 64
+    CORE_SO="/run/streamarr-packages/runner/${RETRO_CORE}_libretro.so"
+fi
 if [ ! -f "$CORE_SO" ]; then
     log "ERROR: core '$RETRO_CORE' not found at '$CORE_SO'. Available cores:"
     ls -1 "$CORES_DIR" 2>/dev/null | sed 's/^/[streamarr-retro]   /' >&2 || true

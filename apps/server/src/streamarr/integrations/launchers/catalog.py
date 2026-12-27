@@ -13,13 +13,22 @@ RUNNER_IMAGES = {
     "linux": "streamarr-runner-linux",
     "wine": "streamarr-runner-wine",
     "retro": "streamarr-retro",
+    "switch": "streamarr-switch",
+    "switch2": "streamarr-switch2",
+    "ps5": "streamarr-ps5",
+    "xvalkyrie": "streamarr-xvalkyrie",
 }
 
 
+XBOX_PROFILES = frozenset({"xboxone", "xboxseries"})
+
+
+def image_key(runner: str) -> str:
+    return "xvalkyrie" if runner in XBOX_PROFILES else runner
+
+
 def runner_image(runner: str) -> str:
-    name = RUNNER_IMAGES.get(runner, f"streamarr-{runner}")
-    tag = "dev" if runner in RUNNER_IMAGES else "local"
-    return f"ghcr.io/luebke-dev/{name}:{tag}"
+    return f"ghcr.io/luebke-dev/{RUNNER_IMAGES[image_key(runner)]}:dev"
 
 
 @dataclass(frozen=True)
@@ -50,17 +59,18 @@ class Launcher:
 LAUNCHERS = (
     Launcher("steam", "Steam", "linux"),
     Launcher("battlenet", "Battle.net", "wine"),
-    Launcher("heroic", "Heroic", "linux"),
+    Launcher("epic", "Epic Games", "wine"),
+    Launcher("gog", "GOG", "wine"),
+    Launcher("amazon", "Amazon Games", "wine"),
     Launcher("ea-app", "EA app", "wine"),
     Launcher("ubisoft-connect", "Ubisoft Connect", "wine"),
     Launcher("rockstar-games-launcher", "Rockstar Games Launcher", "wine"),
-    Launcher("epic-games-store", "Epic Games Store", "wine"),
-    Launcher("gog-galaxy", "GOG Galaxy", "wine"),
     Launcher("itchio", "itch.io", "linux"),
     Launcher("prismlauncher", "Prism Launcher", "linux"),
 )
 BY_KEY = {launcher.key: launcher for launcher in LAUNCHERS}
 BY_GUID = {launcher.guid: launcher for launcher in LAUNCHERS}
+DIRECT_STORES = frozenset({"epic", "gog", "amazon"})
 STORE_KEYS = frozenset(
     launcher.key for launcher in LAUNCHERS if launcher.runner == "wine"
 )

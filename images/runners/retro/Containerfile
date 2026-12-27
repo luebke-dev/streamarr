@@ -2,33 +2,29 @@
 
 ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
 
+FROM ${RUNNER_BASE} AS core-build
+USER root
+RUN install-packages gcc make cmake ninja nasm pkgconf
+WORKDIR /build
+COPY install-cores.py sources.json ./
+RUN python3 install-cores.py fetch
+RUN --network=none python3 install-cores.py build
+
+FROM scratch AS controllers
+ADD --checksum=sha256:2d146eb5e4f0d6d39a6046bda8e2161e82b1493577591d44fadde5ebd350818e \
+    https://codeload.github.com/libretro/retroarch-joypad-autoconfig/tar.gz/054056810fc306ab307498511d0c2971cadd7420 /joypads.tar.gz
+
 FROM ${RUNNER_BASE}
 USER root
-RUN install-packages retroarch
+RUN install-packages retroarch libretro-core-info
 COPY --chmod=644 runner.json /opt/streamarr/runner.json
-COPY install-cores.py /tmp/install-cores.py
-ARG LIBRETRO_BUILDBOT=https://buildbot.libretro.com/nightly/linux/x86_64/latest
-ARG LIBRETRO_INFO=https://raw.githubusercontent.com/libretro/libretro-super/master/dist/info
-RUN mkdir -p /cores /usr/lib/libretro && \
-    python3 /tmp/install-cores.py "$LIBRETRO_BUILDBOT" "$LIBRETRO_INFO" && \
-    rm /tmp/install-cores.py
+COPY --from=core-build /out/cores/ /cores/
+COPY --from=core-build /out/licenses/ /usr/share/licenses/streamarr-cores/
+COPY --from=core-build /out/sources/ /usr/src/streamarr-cores/
+COPY install-cores.py sources.json Containerfile /usr/src/streamarr-cores/
+RUN --mount=from=controllers,target=/dl --network=none mkdir -p /usr/share/libretro/autoconfig && \
+    tar -xf /dl/joypads.tar.gz -C /usr/share/libretro/autoconfig --strip-components=1 --no-same-owner
 
-# ---------------------------------------------------------------------------
-# Gamepad autoconfig profiles (RetroPad autodetection across all cores)
-# ---------------------------------------------------------------------------
-# One physical->RetroPad mapping is reused by EVERY core, so a recognised pad
-# "just works" with no per-system input setup. Fetch the upstream profiles
-# into the configured joypad_autoconfig_dir.
-RUN mkdir -p /usr/share/libretro/autoconfig && \
-    curl -fsSL --retry 5 --retry-all-errors --proto '=https' "https://codeload.github.com/libretro/retroarch-joypad-autoconfig/tar.gz/refs/heads/master" \
-         -o /tmp/autoconf.tar.gz && \
-    tar -xzf /tmp/autoconf.tar.gz -C /tmp && \
-    cp -r /tmp/retroarch-joypad-autoconfig-master/* /usr/share/libretro/autoconfig/ && \
-    rm -rf /tmp/autoconf.tar.gz /tmp/retroarch-joypad-autoconfig-master
-
-# ---------------------------------------------------------------------------
-# streamarr entrypoint + baked kiosk config
-# ---------------------------------------------------------------------------
 COPY retroarch-kiosk.cfg /opt/streamarr/retroarch-kiosk.cfg
 COPY --chmod=755 run.sh /opt/streamarr/retroarch.sh
 

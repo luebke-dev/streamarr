@@ -2,16 +2,79 @@
 
 ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
 
-FROM scratch AS kyty
-ADD --checksum=sha256:7587680a2eb97ab91e5a6fb66173252ff26b38dc78bc993a9787356ab92dfd25 \
-    https://github.com/KytyPS5/KytyPS5/releases/download/KytyPS5-2026-12-04-d3e3251/KytyPS5-2026-12-04-d3e3251-Linux-x86_64.tar.gz /archive
+FROM scratch AS sources
+ADD --checksum=sha256:6210a9013060857d28804aa46c7c3ad2cebbdd38f259e6017e9d21c2fa1f37f5 \
+    https://codeload.github.com/shadps4-emu/ext-LibAtrac9/tar.gz/ec8899dadf393f655f2871a94e0fe4b3d6220c9a /3rdparty/LibAtrac9.tar.gz
+ADD --checksum=sha256:d246967187a4f37cc850608dbaf5cff9d1df4d731259903d25539755cdfcc657 \
+    https://codeload.github.com/libsdl-org/SDL/tar.gz/fa2c02bb6e21974a89ea9824bc53c9932abe5f9c /3rdparty/SDL3.tar.gz
+ADD --checksum=sha256:494bd30dc13ba798af70edd989f8df82c90757c8ce9433598480f5e00e04c454 \
+    https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/01e0577914a75a2569c846778c2f93aa8e6feddd /3rdparty/SPIRV-Headers.tar.gz
+ADD --checksum=sha256:0a92e4be5c0a60203048fcbfaa95061b1838038e62ccd57d7a6f17539d6d6daa \
+    https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/7f2d9ee926f98fc77a3ed1e1e0f113b8c9c49458 /3rdparty/SPIRV-Tools.tar.gz
+ADD --checksum=sha256:66e0dc7932203def85d94bf65a4fa3a3b29e61366713404f0465cdeb02e6ffd3 \
+    https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/2fa203425eb4af9dfc6b03f97ef72b0b5bcb8350 /3rdparty/Vulkan-Headers.tar.gz
+ADD --checksum=sha256:850406caac450abd5eb4d9988d45229587232f96ddc10f5e0fcb5568237e9dcd \
+    https://codeload.github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tar.gz/a1d434708c217b2a6c7b365f1fe41fa03a562e59 /3rdparty/VulkanMemoryAllocator.tar.gz
+ADD --checksum=sha256:7465e374dc24a8f01dde5618dcb04d66692bec9190371fd8ea4349f409867e10 \
+    https://codeload.github.com/fmtlib/fmt/tar.gz/11ddbcb7898d2d3445d431a54814367b21dee6ad /3rdparty/fmt.tar.gz
+ADD --checksum=sha256:f30be7f3e2136615b1848a9afb72f6dfd8a60820ddf1c1a85997bf3b722e7cfc \
+    https://codeload.github.com/ocornut/imgui/tar.gz/f1cc2ae15e53a861a874c3034aae6798fde194ab /3rdparty/imgui.tar.gz
+ADD --checksum=sha256:cb805cb9ea6c4e28e361bf861deb4a243888418cfb9f8ae7a7bbe18c35753fef \
+    https://codeload.github.com/Neargye/magic_enum/tar.gz/1384769c66bd16ec9bb1353f45fe8ec8ccc12dbd /3rdparty/magic_enum.tar.gz
+ADD --checksum=sha256:c26b09c6a1c47ce8692f10e7b5dd3a665ac8291f9b0f749b7dc4f19bf3399549 \
+    https://codeload.github.com/nlohmann/json/tar.gz/272411c5e6ea45919af7673524e74e60c62116df /3rdparty/nlohmann_json.tar.gz
+ADD --checksum=sha256:6a3e5f80058ecf994a6885d7db5013629a259c659ab40a6f17db8963ceb211b2 \
+    https://codeload.github.com/kcat/openal-soft/tar.gz/b2c48f7718ef3fcf67921a8b6534c4914e328970 /3rdparty/openal-soft.tar.gz
+ADD --checksum=sha256:1a1c28029a478843d32b8833d4b6bf9b5d2e10a679960f18eb6d9565ac04f68f \
+    https://codeload.github.com/gabime/spdlog/tar.gz/8671ca4d492c8ee1cdfd3dd88afb9f88dd268178 /3rdparty/spdlog.tar.gz
+ADD --checksum=sha256:e9d527343623435de954a72ad211a1ae4b205cb877d5cc81b8bd505aac0a2cde \
+    https://codeload.github.com/wolfpld/tracy/tar.gz/30997d5ca6bb632cc10807a1da8a6d3de0aeeb3c /3rdparty/tracy.tar.gz
+ADD --checksum=sha256:714198f8441f56eeaec0f287c2a846ee2f07c646e9d8e40cf2bb8b2e759d2830 \
+    https://codeload.github.com/Cyan4973/xxHash/tar.gz/e573d4d2aaeaba0f3e5a0a9a54144a1f2b4b56e7 /3rdparty/xxHash.tar.gz
+ADD --checksum=sha256:18e9d9e26565e279753aafb6823a482ef85ea9fddbfdcdbff8fd095b12dd96b6 \
+    https://codeload.github.com/xiph/opus/tar.gz/ddbe48383984d56acd9e1ab6a090c54ca6b735a6 /deps/opus.tar.gz
+ADD --checksum=sha256:1681e0f6c9633c73117c2fc376d1fe71cbd6fdd2aeb896ed5854ff022aa82eaa \
+    https://codeload.github.com/KhronosGroup/OpenXR-SDK/tar.gz/f2448a8797c85814aa892efc1ab8707900fbcc78 /deps/openxr.tar.gz
+ADD --checksum=sha256:b5ff11ffdbcdb2fe8c7a441a25a6ed63c2ef2760a018b5ebb81969eaad96fafb \
+    https://codeload.github.com/herumi/xbyak/tar.gz/44a72f369268f7d552650891b296693e91db86bb /deps/xbyak.tar.gz
+ADD --checksum=sha256:2ed57a3bd77a2a10fe354638ea5a487582bb944b0d897b58c0e4d2acf466c126 \
+    https://codeload.github.com/zyantific/zydis/tar.gz/120e0e705f8e3b507dc49377ac2879979f0d545c /deps/zydis.tar.gz
+ADD --checksum=sha256:fcc8de568292cf8f1793bf62e9fcf12bc70ea661a54c932690607f5ac2a8cb5c \
+    https://codeload.github.com/zyantific/zycore-c/tar.gz/38d4f0285e6157ee840ea82a9b90aba71c8a705d /deps/zycore.tar.gz
+ADD --checksum=sha256:4b0bd1f0cfb25e61b9103c35f27395530ff5b4c0d2513a00fd745849e85ea52c \
+    https://codeload.github.com/facebook/zstd/tar.gz/f8745da6ff1ad1e7bab384bd1f9d742439278e99 /deps/zstd.tar.gz
+ADD --checksum=sha256:96a1be457dd289c24e33a76a1020d0a974d992f771dd3cb7a6dac9c8427e6f8e \
+    https://codeload.github.com/Exzap/ZArchive/tar.gz/d2c717730092c7bf8cbb033b12fd4001b7c4d932 /deps/zarchive_source.tar.gz
+ADD --checksum=sha256:f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/42af67ccd12bc0e31ed85384bf73e39248265374/fonts/LICENSE /fonts/LICENSE
+ADD --checksum=sha256:478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/42af67ccd12bc0e31ed85384bf73e39248265374/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf /fonts/NotoSans-Regular.ttf
+ADD --checksum=sha256:1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/42af67ccd12bc0e31ed85384bf73e39248265374/fonts/NotoSans/hinted/ttf/NotoSans-Bold.ttf /fonts/NotoSans-Bold.ttf
+ADD --checksum=sha256:467e3f89eeca4108bb8710a2b9e0cf2281ac56d5b0609211a83776d0505eecb5 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/42af67ccd12bc0e31ed85384bf73e39248265374/fonts/NotoSans/hinted/ttf/NotoSans-Italic.ttf /fonts/NotoSans-Italic.ttf
+ADD --checksum=sha256:1b602a9d6353be42c91df097a4857b69fa2696f26703d7a33b54a15d87c2622c \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/42af67ccd12bc0e31ed85384bf73e39248265374/fonts/NotoSans/hinted/ttf/NotoSans-BoldItalic.ttf /fonts/NotoSans-BoldItalic.ttf
+ADD --checksum=sha256:855c599cf30481ecbbaba9f1f7ceef8e70bf8b5966daaacdb6565cdb7eebb481 \
+    https://codeload.github.com/KytyPS5/KytyPS5/tar.gz/d3e325159e5ce6cdb580c6f6b360430489fd0cda /kyty.tar.gz
+
+FROM ${RUNNER_BASE} AS build
+USER root
+RUN install-packages clang lld cmake ninja git glslang pkgconf wayland-protocols ffmpeg
+COPY build.sh /tmp/build.sh
+WORKDIR /src
+RUN --mount=from=sources,target=/dl --network=none bash /tmp/build.sh
 
 FROM ${RUNNER_BASE}
 USER root
+RUN install-packages ffmpeg
+COPY --from=build /src/out/kyty_emulator /opt/kyty/kyty_emulator
+COPY --from=build /src/out/assets /opt/kyty/assets
+COPY --from=build /src/LICENSE /usr/share/licenses/KytyPS5/LICENSE
+COPY --from=build /src/LICENSES /usr/share/licenses/KytyPS5/
+COPY --from=sources / /usr/src/KytyPS5/sources/
+COPY build.sh /usr/src/KytyPS5/
 COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
-RUN --mount=from=kyty,target=/dl --network=none mkdir /opt/kyty && \
-    tar -xf /dl/archive --no-same-owner -C /opt/kyty && \
-    chmod -R a+rX /opt/kyty && test -x /opt/kyty/kyty_emulator
 COPY --chmod=644 runner.json /opt/streamarr/runner.json
 USER 1000:1000
 CMD ["ps5"]

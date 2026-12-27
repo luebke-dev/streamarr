@@ -201,6 +201,15 @@ async def attach(data: Pairing, grant: _Grant, session: str):
         raise _missing()
 
 
+async def release_reservation(data: Pairing, grant: _Grant) -> None:
+    # Only the pending owner's exact grant can be returned. Never recreate
+    # a code after the screen or another client has cancelled it.
+    if grant.session or not await _swap(
+        data.code, grant, grant.model_copy(update={"owner": None}), PENDING_SECONDS
+    ):
+        raise _missing()
+
+
 async def cancel(data: Pairing, grant: _Grant):
     await _swap(data.code, grant, None)
 

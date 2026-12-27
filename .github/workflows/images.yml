@@ -15,8 +15,8 @@ name: Build and publish images
 #   for migrate/worker/scheduler, which are that Containerfile with a different
 #   command.
 #
-#   Shared base, Linux, Wine and RetroArch runners. Build once and use its digest
-#   for every child and sign all four. Stores install at runtime.
+#   Shared base for PC and console runners. Build once and use its digest
+#   for every child and sign each image. Stores install at runtime.
 #
 # Push candidates by commit. Only the promotion job writes release channels.
 
@@ -243,6 +243,14 @@ jobs:
             name: streamarr-runner-wine
           - runner: retro
             name: streamarr-retro
+          - runner: switch
+            name: streamarr-switch
+          - runner: switch2
+            name: streamarr-switch2
+          - runner: ps5
+            name: streamarr-ps5
+          - runner: xvalkyrie
+            name: streamarr-xvalkyrie
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Assemble a single runner

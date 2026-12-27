@@ -1,4 +1,4 @@
-"""First-party downloads pinned when building the runner. No URLs from clients."""
+"""Pinned launcher and store tools. No URLs from clients."""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -8,11 +8,18 @@ from typing import Literal
 class Installer:
     url: str
     sha256: str
-    package: Literal["steam", "archive", "appimage", "exe", "msi"]
+    package: Literal[
+        "steam", "archive", "appimage", "exe", "tool", "zip", "tar", "runtime"
+    ]
     executables: tuple[str, ...]
     redirects: tuple[str, ...] = ()
     # Offset of the SquashFS payload in this exact, checksum-pinned AppImage.
     squashfs_offset: int | None = None
+    tree_digest: str | None = None
+
+    @property
+    def filename(self) -> str:
+        return "payload.exe" if self.package == "exe" else "payload"
 
 
 INSTALLERS = {
@@ -50,21 +57,26 @@ INSTALLERS = {
         "exe",
         ("Program Files/Rockstar Games/Launcher/Launcher.exe",),
     ),
-    "epic-games-store": Installer(
-        "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
-        "d55d79710edfeaa107a62f2ea007bec1eeeac8b715a43c2ba3858eec7bc60337",
-        "msi",
-        (
-            "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
-            "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win32/EpicGamesLauncher.exe",
-        ),
-        ("epicgames-download1.akamaized.net",),
+    "epic": Installer(
+        "https://github.com/legendary-gl/legendary/releases/download/0.21.1/legendary_linux_x64",
+        "dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45",
+        "tool",
+        (),
+        ("release-assets.githubusercontent.com",),
     ),
-    "gog-galaxy": Installer(
-        "https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe",
-        "826eef5ab19f127a77e79719a5af515d6a6c1ff6d4bf664dbf868a19e6d4287d",
-        "exe",
-        ("Program Files (x86)/GOG Galaxy/GalaxyClient.exe",),
+    "gog": Installer(
+        "https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_linux_x86_64",
+        "685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c",
+        "tool",
+        (),
+        ("release-assets.githubusercontent.com",),
+    ),
+    "amazon": Installer(
+        "https://github.com/imLinguin/nile/releases/download/v1.2.0/nile_linux_x86_64",
+        "d73519514df9d52c50c6feec629373cc3a0d9504e087b6c7372a8ca8a95e7bfe",
+        "tool",
+        (),
+        ("release-assets.githubusercontent.com",),
     ),
     "steam": Installer(
         "https://repo.steampowered.com/steam/archive/stable/steam_latest.deb",
@@ -78,14 +90,6 @@ INSTALLERS = {
         "archive",
         ("itch",),
         ("release-assets.githubusercontent.com",),
-    ),
-    "heroic": Installer(
-        "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-linux-x86_64.AppImage",
-        "1664fc3c8e746325f049273272a0eae5a7f653bd3eb4534c2e2a26ef90086e99",
-        "appimage",
-        ("AppRun",),
-        ("release-assets.githubusercontent.com",),
-        squashfs_offset=188392,
     ),
     "prismlauncher": Installer(
         "https://github.com/PrismLauncher/PrismLauncher/releases/download/12.0.0/PrismLauncher-Linux-x86_64.AppImage",

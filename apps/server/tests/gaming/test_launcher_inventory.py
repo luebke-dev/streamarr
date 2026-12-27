@@ -1,6 +1,5 @@
 """No real launchers, accounts, display, credentials or game files involved."""
 
-import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -64,47 +63,6 @@ def test_only_the_selected_store_is_scanned(tmp_path):
     assert [g.title for g in scan(BY_KEY["itchio"], tmp_path)] == ["Native Game"]
 
 
-def test_heroic_uses_local_install_records_not_the_account_library(tmp_path):
-    games = tmp_path / "example/games"
-    games.mkdir(parents=True)
-    base = tmp_path / ".config/heroic"
-    _write(
-        base / "legendaryConfig/legendary/installed.json",
-        json.dumps(
-            {
-                "SomeGame": {"title": "Game A", "install_path": str(games)},
-                "Other": {"title": "Removed", "install_path": str(games / "removed")},
-                "AddOn": {
-                    "title": "A pack",
-                    "is_dlc": True,
-                    "install_path": str(games),
-                },
-            }
-        ),
-    )
-    _write(
-        base / "gog_store/installed.json",
-        json.dumps(
-            {
-                "installed": [
-                    {"appName": "312", "name": "Game B", "install_path": str(games)}
-                ]
-            }
-        ),
-    )
-    _write(
-        base / "nile_config/nile/installed.json",
-        json.dumps([{"id": "110", "title": "Game C", "path": str(games)}]),
-    )
-    found = scan(BY_KEY["heroic"], tmp_path)
-    assert [g.title for g in found] == ["Game A", "Game B", "Game C"]
-    assert [g.direct_env()["HEROIC_STARTUP_FLAGS"] for g in found] == [
-        "heroic://launch/legendary/SomeGame",
-        "heroic://launch/gog/312",
-        "heroic://launch/nile/110",
-    ]
-
-
 def test_prism_instances_require_a_manifest(tmp_path):
     base = tmp_path / ".local/share/PrismLauncher/instances"
     _write(base / "pack 1/instance.cfg", "name=My first pack")
@@ -121,18 +79,6 @@ def test_prism_instances_require_a_manifest(tmp_path):
     ("key", "filename", "content", "title"),
     [
         ("battlenet", "Games/World of Warcraft/Data/content", "", "World of Warcraft"),
-        (
-            "gog-galaxy",
-            "GOG Games/Title/goggame-1.info",
-            '{"gameId":1,"name":"Title","playTasks":[{}]}',
-            "Title",
-        ),
-        (
-            "epic-games-store",
-            "ProgramData/Epic/EpicGamesLauncher/Data/Manifests/a.item",
-            '{"AppName":"abc","DisplayName":"Test","LaunchExecutable":"game.exe"}',
-            "Test",
-        ),
         ("ea-app", "Program Files/EA Games/EA title/game.exe", "", "EA title"),
         (
             "ubisoft-connect",
@@ -186,7 +132,7 @@ def test_untrusted_game_ids_and_titles_are_not_commands():
     ]
     data = encode(launcher, games)
     assert decode(launcher, data) == games[:1]
-    assert decode(BY_KEY["heroic"], data) is None
+    assert decode(BY_KEY["epic"], data) is None
     assert decode(launcher, b"{") is None
     assert decode(launcher, b"\xff") is None
     assert decode(launcher, data + b" " * MAX_BYTES) is None

@@ -132,6 +132,13 @@ spec:
               value: {{ .Values.coordinator.hostXdgRuntimeDir | quote }}
             - name: COORDINATOR_HOST_STATE_DIR
               value: {{ .Values.coordinator.hostStateDir | quote }}
+            {{- if eq .Values.persistence.mode "hostPath" }}
+            - name: COORDINATOR_HOST_CACHE_DIR
+              value: {{ printf "%s/data/cache" .Values.persistence.hostPath.base | quote }}
+            {{- else }}
+            - name: COORDINATOR_CACHE_PVC
+              value: {{ printf "%s-cache" (include "streamarr.fullname" .) | quote }}
+            {{- end }}
             - name: COORDINATOR_RUNTIME
               value: {{ .Values.coordinator.runtime | quote }}
             - name: COORDINATOR_K8S_POD_NAME

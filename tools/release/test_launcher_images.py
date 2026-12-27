@@ -44,7 +44,7 @@ class RunnerImageTests(unittest.TestCase):
             build.build_plan(["wine"]),
         )
         self.assertEqual(
-            build.build_plan(["steam", "heroic", "battlenet"]),
+            build.build_plan(["steam", "epic", "gog", "amazon", "battlenet"]),
             build.build_plan(["linux", "wine"]),
         )
         self.assertEqual(build.build_plan(["switch"])[0]["launchers"], [])

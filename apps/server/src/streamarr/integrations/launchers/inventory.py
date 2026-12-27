@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from .catalog import STEAM_LAUNCH_TEMPLATE, STORE_KEYS, Launcher
+from .catalog import DIRECT_STORES, STEAM_LAUNCH_TEMPLATE, STORE_KEYS, Launcher
 
 VERSION = 1
 MAX_BYTES = 1280 * 1024
@@ -23,7 +23,6 @@ FILENAME = "games.json"
 _NUMERIC = re.compile(r"[1-9][0-9]{0,9}")
 _SLUG = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}")
 _INSTANCE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_. -]{0,95}")
-_HEROIC = frozenset({"legendary", "nile", "gog"})
 
 
 @dataclass(frozen=True)
@@ -45,8 +44,8 @@ class Installation:
         """Only for ids that passed installation(). Never interpolate a title."""
         if self.kind == "steam":
             return {"STEAM_STARTUP_FLAGS": STEAM_LAUNCH_TEMPLATE}
-        if self.kind in _HEROIC:
-            return {"HEROIC_STARTUP_FLAGS": f"heroic://launch/{self.kind}/{self.ref}"}
+        if self.kind in DIRECT_STORES:
+            return {"STREAMARR_STORE_GAME": self.ref}
         if self.kind == "prismlauncher":
             return {"STREAMARR_PRISM_INSTANCE": self.ref}
         return None
@@ -63,8 +62,8 @@ def installation(
         return None
     if kind == "steam":
         valid = launcher.key == "steam" and _NUMERIC.fullmatch(ref)
-    elif kind in _HEROIC:
-        valid = launcher.key == "heroic" and _SLUG.fullmatch(ref)
+    elif kind == "gog":
+        valid = launcher.key == kind and _NUMERIC.fullmatch(ref)
     elif kind == "prismlauncher":
         valid = launcher.key == kind and _INSTANCE.fullmatch(ref)
     elif kind in STORE_KEYS or kind == "itchio":

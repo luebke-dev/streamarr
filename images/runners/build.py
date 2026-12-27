@@ -16,8 +16,10 @@ sys.path.insert(0, str(SERVER))
 from streamarr.integrations.launchers.catalog import (
     BY_KEY,
     RUNNER_IMAGES,
+    image_key,
     runner_image,
 )
+from streamarr.integrations.runner_packages.bundled import BUNDLED
 from streamarr.modules.gaming.services.runner_catalog import runner_manifest
 
 SOURCES = (
@@ -28,13 +30,17 @@ SOURCES = (
     "launchers/agent.py",
     "launchers/bootstrap.py",
     "launchers/install.py",
+    "launchers/startup.py",
     "launchers/recipes.py",
+    "launchers/proton.py",
+    "launchers/store.py",
+    "launchers/store_auth.py",
+    "launchers/store_client.py",
     "steam/__init__.py",
     "steam/library.py",
 )
 # Only these assets and the selected Containerfile enter the build context.
 # Shared files are flattened so no build can read another runner's sources.
-_XBOX = ("shared/standalone.sh", "shared/install-xbox.sh")
 ASSETS = {
     "base": ("install-packages.sh", "start.sh"),
     "linux": ("shared/install-pc.sh",),
@@ -42,9 +48,8 @@ ASSETS = {
     "retro": ("run.sh", "retroarch-kiosk.cfg", "install-cores.py"),
     "switch": ("shared/standalone.sh",),
     "switch2": ("shared/standalone.sh",),
-    "ps5": ("shared/standalone.sh",),
-    "xboxone": _XBOX,
-    "xboxseries": _XBOX,
+    "ps5": ("shared/standalone.sh", "build.sh"),
+    "xvalkyrie": ("shared/standalone.sh",),
 }
 
 
@@ -80,6 +85,9 @@ def make_context(folder: Path, runner: str) -> None:
     manifest.chmod(0o644)
     if runner == "base":
         package_agent(folder)
+    elif runner == "retro":
+        lock = {name: info._asdict() for name, info in BUNDLED.items()}
+        (folder / "sources.json").write_text(json.dumps(lock, sort_keys=True) + "\n")
 
 
 def build_plan(keys: list[str]) -> list[dict]:
@@ -87,7 +95,7 @@ def build_plan(keys: list[str]) -> list[dict]:
         keys = list(ASSETS)
     elif keys == ["all"]:
         keys = list(RUNNER_IMAGES)
-    runners = [BY_KEY[key].runner if key in BY_KEY else key for key in keys]
+    runners = [BY_KEY[key].runner if key in BY_KEY else image_key(key) for key in keys]
     if set(runners) - ASSETS.keys():
         raise ValueError(
             "Unknown runner or launcher. Use --list to see available targets."

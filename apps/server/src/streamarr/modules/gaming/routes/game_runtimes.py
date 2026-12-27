@@ -303,7 +303,9 @@ async def inventory(
 
 
 def validated_env(env: dict[str, str]) -> dict[str, str]:
-    if any(key.startswith(("STREAMARR_LAUNCHER", "STREAMARR_SAVE_")) for key in env):
+    if any(
+        key.startswith((*launchers.RESERVED_ENV, "STREAMARR_STORE_")) for key in env
+    ):
         raise HTTPException(422, "Reserved runner environment variable")
     try:
         profiles.runner_limits(env)
@@ -407,7 +409,11 @@ async def _publishing(db):
 async def list_runtimes(db: DatabaseSession, _admin: CurrentSuperuser):
     """List all game runtimes (container profiles), ordered by name."""
     items = await profiles.list_profiles(db)
-    return [_serialize(p) for p in items]
+    # Retired store profiles can still own installations. Only expose bindings
+    # supported by the current catalog, without repurposing their state.
+    return [
+        _serialize(p) for p in items if not p.launcher or p.launcher in launchers.BY_KEY
+    ]
 
 
 @router.post("", response_model=RuntimeResponse, status_code=201)

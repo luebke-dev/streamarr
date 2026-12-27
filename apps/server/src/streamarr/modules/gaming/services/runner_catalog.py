@@ -6,8 +6,10 @@ from typing import Final
 from streamarr.integrations.launchers.catalog import (
     LAUNCHERS,
     RUNNER_IMAGES,
+    XBOX_PROFILES,
     runner_image,
 )
+from streamarr.integrations.runner_packages.bundled import BUNDLED
 
 from .game_platforms import (
     STANDALONE_PROFILES,
@@ -17,7 +19,7 @@ from .game_platforms import (
     retro_core_for,
 )
 
-BUILTINS: Final = (RUNNER_IMAGES.keys() - {"base"}) | STANDALONE_PROFILES
+BUILTINS: Final = (RUNNER_IMAGES.keys() - {"base", "xvalkyrie"}) | STANDALONE_PROFILES
 _XBOX_SAVES = (
     "windows/drive_c/users/retro/AppData/Roaming/xvalkyrie/profiles/Player/saves"
 )
@@ -28,6 +30,7 @@ _FOLDERS = {
     "switch": (".config/Ryujinx/bis/user/save",),
     "switch2": ("save",),
     "ps5": ("_SaveData",),
+    "xvalkyrie": (_XBOX_SAVES,),
     "xboxone": (_XBOX_SAVES,),
     "xboxseries": (_XBOX_SAVES,),
 }
@@ -38,6 +41,7 @@ _TITLES = {
     "switch": "Ryujinx",
     "switch2": "NeXo2",
     "ps5": "KytyPS5",
+    "xvalkyrie": "XValkyrie",
     "xboxone": "XValkyrie · Xbox One",
     "xboxseries": "XValkyrie · Xbox Series",
     "base": "Streamarr Runner Base",
@@ -45,6 +49,8 @@ _TITLES = {
 
 
 def built_in_platforms(key: str) -> list[str]:
+    if key == "xvalkyrie":
+        return sorted(XBOX_PROFILES)
     if key in {"linux", "wine"}:
         return ["pc"]
     return sorted(p for p in SUPPORTED_PLATFORMS if profile_for_platform(p) == key)
@@ -60,19 +66,26 @@ def runner_manifest(key: str) -> dict:
         "launchers": [item.key for item in LAUNCHERS if item.runner == key],
         "home": "/home/retro",
         "save_folders": list(_FOLDERS.get(key, ())),
-        "local_build": key in STANDALONE_PROFILES,
     }
     if key == "retro":
         manifest["firmware"] = {
             p: rules for p in platforms if (rules := firmware_requirements(p))
         }
+        manifest["bundled_cores"] = sorted(BUNDLED)
         manifest["cores"] = {p: retro_core_for(p) for p in platforms}
     return manifest
 
 
 def image_runner(image: str | None) -> str | None:
     repo = (image or "").split("@", 1)[0].split(":", 1)[0]
-    return next((k for k in BUILTINS if runner_image(k).split(":")[0] == repo), None)
+    return next(
+        (
+            k
+            for k in RUNNER_IMAGES
+            if k != "base" and runner_image(k).split(":")[0] == repo
+        ),
+        None,
+    )
 
 
 def validate_platforms(platforms: list[str]) -> list[str]:

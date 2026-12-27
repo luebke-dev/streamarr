@@ -11,13 +11,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..steam.library import read_steam_library
-from .catalog import LAUNCHERS, Launcher
+from .catalog import BY_KEY, DIRECT_STORES, LAUNCHERS, Launcher
 from .inventory import MAX_GAMES, Installation, installation
 
 Candidate = tuple[str, str, str]
 _IGNORE = {x.title.casefold() for x in LAUNCHERS} | {
     "battle.net setup",
-    "epic games launcher",
 }
 
 
@@ -41,37 +40,123 @@ def _json(path: Path):
         return None
 
 
-def _heroic(home: Path) -> Iterator[Candidate]:
-    base = home / ".config/heroic"
-    for runner, path in (
-        ("legendary", base / "legendaryConfig/legendary/installed.json"),
-        ("legendary", home / ".config/legendary/installed.json"),
-        ("gog", base / "gog_store/installed.json"),
-        ("nile", base / "nile_config/nile/installed.json"),
-    ):
-        data = _json(path)
-        if data is None:
+def store_root(home: Path, key: str) -> Path:
+    return home / "Games" / key
+
+
+def gog_folder(home: Path, ref: str) -> Path | None:
+    """gogdl appends the game's installDirectory to our per-product folder."""
+    root = store_root(home, "gog") / ref
+    if not ref.isdecimal() or not root.is_dir() or root.resolve() != root:
+        return None
+    for manifest in itertools.islice(root.glob(f"*/goggame-{ref}.info"), 16):
+        game = manifest.parent
+        if (
+            not game.is_symlink()
+            and manifest.is_file()
+            and not manifest.is_symlink()
+            and not (game / ".gogdl-resume").exists()
+        ):
+            return game
+    return None
+
+
+def _game_file(game: Path, relative: object) -> bool:
+    if not isinstance(relative, str) or not relative.strip():
+        return False
+    part = Path(relative.replace("\\", "/"))
+    if part.is_absolute() or ".." in part.parts or "\x00" in relative:
+        return False
+    path = game / part
+    try:
+        return path.resolve() == path and path.is_file() and path.stat().st_size > 0
+    except (OSError, RuntimeError):
+        return False
+
+
+def _gog(home: Path) -> Iterator[Candidate]:
+    manifests = home / ".config/heroic_gogdl/manifests"
+    for folder in itertools.islice(store_root(home, "gog").glob("*"), MAX_GAMES):
+        ref = folder.name
+        # Both manifest generations write this only at the end of the download.
+        if not ref.isdecimal() or not _game_file(manifests, ref):
             continue
-        if runner == "gog" and isinstance(data, dict):
-            data = data.get("installed", [])
-        if not isinstance(data, (dict, list)):
-            continue
-        rows = data.items() if isinstance(data, dict) else (("", g) for g in data)
-        for key, row in rows:
-            if (
-                not isinstance(row, dict)
-                or row.get("is_dlc")
-                or row.get("needs_verification")
+        game = gog_folder(home, ref)
+        if game:
+            try:
+                data = _json(game / f"goggame-{ref}.info")
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or str(data.get("gameId")) != ref:
+                continue
+            tasks = data.get("playTasks")
+            if isinstance(tasks, list) and any(
+                isinstance(task, dict)
+                and task.get("isPrimary")
+                and any(
+                    _game_file(base, task.get("path")) for base in (game, game / "game")
+                )
+                for task in tasks
             ):
-                continue
-            folder = row.get("install_path") or row.get("path")
-            if not isinstance(folder, str) or not os.path.isabs(folder):
-                continue
-            game = Path(folder)
-            if not game.is_dir() or (game / ".gogdl-resume").exists():
-                continue
-            ref = row.get("app_name") or row.get("appName") or row.get("id") or key
-            yield runner, str(ref), row.get("title") or row.get("name") or game.name
+                yield "gog", ref, data.get("name", "")
+
+
+def _amazon_titles(config: Path) -> dict[str, str]:
+    # Nile keeps the product titles in library.json, not in installed.json.
+    library = _json(config / "library.json")
+    return (
+        {
+            str(row["product"].get("id")): row["product"]["title"]
+            for row in library
+            if isinstance(row, dict)
+            and isinstance(row.get("product"), dict)
+            and row["product"].get("title")
+        }
+        if isinstance(library, list)
+        else {}
+    )
+
+
+def _direct_games(key: str, home: Path) -> Iterator[Candidate]:
+    config_dir = home / ".config"
+    if config_dir.resolve() != config_dir or store_root(
+        home, key
+    ).resolve() != store_root(home, key):
+        return
+    if key == "gog":
+        yield from _gog(home)
+        return
+    config = home / ".config" / ("legendary" if key == "epic" else "nile")
+    if config.is_symlink():
+        return
+    data = _json(config / "installed.json")
+    if not data or not isinstance(data, (list, dict)):
+        return
+    titles = _amazon_titles(config) if key == "amazon" else {}
+    rows = data.items() if isinstance(data, dict) else (("", g) for g in data)
+    for name, row in rows:
+        if (
+            not isinstance(row, dict)
+            or row.get("is_dlc")
+            or row.get("needs_verification")
+        ):
+            continue
+        ref = str(row.get("app_name") or row.get("id") or name)
+        title = row.get("title") or titles.get(ref)
+        if not (installed := installation(BY_KEY[key], key, ref, title)):
+            continue
+        game = store_root(home, key) / ref
+        path = row.get("install_path") or row.get("path")
+        if (
+            path == str(game)
+            and game.is_dir()
+            and game.resolve() == game
+            and _game_file(
+                game, row.get("executable") if key == "epic" else "fuel.json"
+            )
+            and (key != "amazon" or _game_file(config / "manifests", ref))
+        ):
+            yield key, ref, installed.title
 
 
 def _prism(home: Path) -> Iterator[Candidate]:
@@ -91,36 +176,8 @@ def _install_id(path: Path) -> str:
     return hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
 
 
-def _store_manifests(key: str, drive: Path) -> Iterator[Candidate]:
-    if key == "epic-games-store":
-        manifests = drive / "ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
-        for path in itertools.islice(manifests.glob("*.item"), MAX_GAMES):
-            data = _json(path)
-            if (
-                isinstance(data, dict)
-                and not data.get("bIsIncompleteInstall")
-                and not data.get("bIsDLC")
-                and data.get("LaunchExecutable")
-            ):
-                yield key, data.get("AppName", ""), data.get("DisplayName", "")
-    if key == "gog-galaxy":
-        for folder in (
-            drive / "GOG Games",
-            drive / "Program Files (x86)/GOG Galaxy/Games",
-        ):
-            for path in itertools.islice(folder.glob("*/goggame-*.info"), MAX_GAMES):
-                data = _json(path)
-                if (
-                    isinstance(data, dict)
-                    and data.get("gameId")
-                    and data.get("playTasks")
-                ):
-                    yield key, str(data["gameId"]), data.get("name", "")
-
-
 def _store_games(key: str, home: Path) -> Iterator[Candidate]:
     drive = home / ".wine/drive_c"
-    yield from _store_manifests(key, drive)
     # Restrict directory checks to the stores' game folders. Never recurse
     # through a Wine dosdevices tree or scan credentials, registry or save data.
     roots = {
@@ -165,10 +222,10 @@ def _candidates(launcher: Launcher, home: Path) -> Iterator[Candidate]:
     if launcher.key == "steam":
         for game in read_steam_library(home, installed_only=True):
             yield "steam", game["app_id"], game["name"] or f"Steam {game['app_id']}"
+    elif launcher.key in DIRECT_STORES:
+        yield from _direct_games(launcher.key, home)
     elif launcher.runner == "wine" or launcher.key == "itchio":
         yield from _store_games(launcher.key, home)
-    elif launcher.key == "heroic":
-        yield from _heroic(home)
     elif launcher.key == "prismlauncher":
         yield from _prism(home)
 

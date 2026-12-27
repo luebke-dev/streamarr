@@ -15,7 +15,7 @@ ADD --checksum=sha256:9008c56f8d3e1227916660c53a885ba628c063bfb86c64ea116772416e
 
 FROM ${RUNNER_BASE} AS nexo-build
 USER root
-RUN install-packages gcc cmake ninja
+RUN install-packages gcc cmake ninja pkgconf
 WORKDIR /src
 RUN --mount=from=nexo-sources,target=/dl --network=none set -eu; \
     tar -xf /dl/nexo.tar.gz --strip-components=1 --no-same-owner; \
@@ -23,7 +23,7 @@ RUN --mount=from=nexo-sources,target=/dl --network=none set -eu; \
     for dep in imgui Vulkan-Headers volk; do \
         mkdir -p "externals/$dep"; \
         tar -xf "/dl/$dep.tar.gz" --strip-components=1 --no-same-owner -C "externals/$dep"; \
-        cp "externals/$dep"/LICENSE.* "licences/$dep"; \
+        mkdir -p "licences/$dep"; cp -r "externals/$dep"/LICENSE* "licences/$dep/"; \
     done; \
     sed -i '/^add_subdirectory(".*\/SDL" /cfind_package(SDL3 CONFIG REQUIRED)\nadd_library(SDL3-shared ALIAS SDL3::SDL3-shared)' CMakeLists.txt
 RUN --network=none cmake -B out -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -35,6 +35,8 @@ USER root
 RUN ln -s /home/retro/save /opt/save
 COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
 COPY --from=nexo-build /src/out/NeXo2 /opt/NeXo2
+COPY --from=nexo-sources / /usr/src/NeXo2/sources/
+COPY --from=nexo-build /src/CMakeLists.txt /usr/src/NeXo2/CMakeLists.txt
 COPY --from=nexo-build /src/licences /usr/share/licenses/NeXo2
 COPY --chmod=644 runner.json /opt/streamarr/runner.json
 USER 1000:1000

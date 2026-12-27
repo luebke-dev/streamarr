@@ -1,0 +1,135 @@
+"""Prepare immutable runner software before reserving a game or GPU slot."""
+
+from __future__ import annotations
+
+import asyncio
+from functools import partial
+
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+
+from streamarr.integrations.launchers.catalog import XBOX_PROFILES
+from streamarr.integrations.launchers.install import SetupError
+from streamarr.integrations.launchers.recipes import INSTALLERS
+from streamarr.integrations.runner_packages.archives import (
+    GE_PROTON,
+    PROGRAMS,
+    STEAM_RUNTIME,
+)
+from streamarr.integrations.runner_packages.bundled import BUNDLED
+from streamarr.integrations.runner_packages.cache import Package, acquire, package_key
+from streamarr.integrations.runner_packages.cores import Core
+
+from .game_platforms import retro_core_for
+from .runner_catalog import image_runner, runner_manifest
+
+_CORES = frozenset(runner_manifest("retro")["cores"].values())
+_WAIT_SECONDS = 3
+_pending: dict[str, asyncio.Task[str]] = {}
+
+
+class Preparing(Exception):
+    """No session or reservation was created. Only this response is safe to retry."""
+
+    @staticmethod
+    def response() -> JSONResponse:
+        return JSONResponse(
+            {"status": "preparing_runner"},
+            status_code=202,
+            headers={"Cache-Control": "no-store", "Retry-After": "7"},
+        )
+
+
+def _forget(key: str, task: asyncio.Task[str]) -> None:
+    if _pending.get(key) is task:
+        del _pending[key]
+
+
+def _finished(key: str, task: asyncio.Task[str]) -> None:
+    if not task.cancelled():
+        # A player may have closed the page during the download.
+        task.exception()
+    if _pending.get(key) is task:
+        task.get_loop().call_later(30, _forget, key, task)
+
+
+def _preparing(spec: Package) -> asyncio.Task[str]:
+    key = package_key(spec)
+    task = _pending.get(key)
+    if task is None:
+        task = asyncio.create_task(asyncio.to_thread(acquire, spec))
+        _pending[key] = task
+        task.add_done_callback(partial(_finished, key))
+    return task
+
+
+def required(
+    runner: str | None, platform: str | None, env: dict[str, str]
+) -> dict[str, Package]:
+    packages: dict[str, Package] = {}
+    if (
+        runner == "retro"
+        and not env.get("RETRO_CORE")
+        and (core := retro_core_for(platform))
+    ):
+        env["RETRO_CORE"] = core
+    if launcher := env.get("STREAMARR_LAUNCHER"):
+        if launcher not in INSTALLERS:
+            raise HTTPException(422, "Unknown launcher.")
+        packages["STREAMARR_RUNNER_PACKAGE"] = INSTALLERS[launcher]
+    elif runner == "retro" and (core := env.get("RETRO_CORE")):
+        if core not in _CORES:
+            raise HTTPException(
+                422, "Select a supported RetroArch core or a custom runner."
+            )
+        if core not in BUNDLED:
+            packages["STREAMARR_RUNNER_PACKAGE"] = Core(core)
+    elif runner in PROGRAMS:
+        if runner == "xvalkyrie":
+            if platform not in XBOX_PROFILES:
+                raise HTTPException(422, "Select the Xbox console for this game.")
+            env["STREAMARR_CONSOLE"] = platform
+        packages["STREAMARR_RUNNER_PACKAGE"] = PROGRAMS[runner]
+    if env.get("STREAMARR_GE_PROTON") == "1":
+        if runner != "linux" or launcher not in (None, "steam"):
+            raise HTTPException(422, "GE-Proton requires Steam or the Linux runner.")
+        if not launcher:
+            if not env.get("GAME_EXE", "").lower().endswith(".exe"):
+                raise HTTPException(422, "Select a Windows executable for GE-Proton.")
+            packages["STREAMARR_RUNTIME_PACKAGE"] = STEAM_RUNTIME
+        packages["STREAMARR_PROTON_PACKAGE"] = GE_PROTON
+    return packages
+
+
+async def prepare(config: dict, env: dict[str, str] | None) -> dict[str, str] | None:
+    """The API supplies content IDs only. Neither paths nor URLs come from players."""
+    resolved = dict(env or {})
+    runner = image_runner(config.get("docker_image"))
+    platform = config.get("platform")
+    if not platform and config.get("profile_name") in XBOX_PROFILES:
+        platform = config["profile_name"]
+    specs = required(runner, platform, resolved)
+    if "STREAMARR_RUNTIME_PACKAGE" in specs and config.get("state_scope") == "user":
+        raise HTTPException(422, "Standalone GE-Proton needs a per-game profile.")
+    if not specs:
+        return resolved or env
+    tasks = {slot: _preparing(spec) for slot, spec in specs.items()}
+    # A slow download outlives the request, without occupying a database
+    # connection or a stream slot. A retry rechecks all current permissions.
+    _, pending = await asyncio.wait(tasks.values(), timeout=_WAIT_SECONDS)
+    for slot, task in tasks.items():
+        if task.done():
+            try:
+                resolved[slot] = task.result()
+            except SetupError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(
+                    503, "Runner storage unavailable. Check free space and permissions."
+                ) from exc
+            finally:
+                if not pending or task.cancelled() or task.exception() is not None:
+                    _forget(package_key(specs[slot]), task)
+    if pending:
+        raise Preparing
+    return resolved

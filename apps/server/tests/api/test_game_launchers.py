@@ -10,6 +10,7 @@ from streamarr.integrations.launchers.inventory import Installation, encode
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services import (
     launchers,
+    runner_packages,
     session_control,
     session_updates,
 )
@@ -20,6 +21,12 @@ API = "/api/coordinator"
 LIB = "/api/libraries/games/config"
 ADMIN = "/api/game-runtimes"
 ROUTE = "streamarr.modules.gaming.routes.coordinator"
+
+
+@pytest.fixture(autouse=True)
+def verified_test_packages(monkeypatch):
+    # No vendor network access. The API still selects and validates the packages.
+    monkeypatch.setattr(runner_packages, "acquire", runner_packages.package_key)
 
 
 @pytest.mark.usefixtures("games")
@@ -82,6 +89,12 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
         assert launchers.identify(target) == template
         detail = (await client.get(f"/api/media/{target}", headers=headers)).json()
         assert detail["title"] == game.title
+        available = await client.get(
+            f"/api/media/{target}/availability", headers=headers
+        )
+        assert (
+            available.status_code == 200 and available.json()["target_guid"] == target
+        )
         assert detail["extra_data"] == {"launcher": "steam"}
         status = await client.get(f"{API}/steam/status", headers=headers)
         assert status.json()["linked"] and status.json()["games"] == 1
@@ -95,6 +108,11 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
             ).status_code == 404
         assert (
             await client.get(f"/api/media/{targets[0]}", headers=admin_headers)
+        ).status_code == 404
+        assert (
+            await client.get(
+                f"/api/media/{targets[0]}/availability", headers=admin_headers
+            )
         ).status_code == 404
         start.assert_not_awaited()
         url = f"{API}/launch/{targets[0]}"
@@ -335,10 +353,41 @@ async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
         "Battle.net",
     ]
     assert all(
-        set(row) == {"title", "launcher", "guid", "available", "games"}
+        set(row) == {"title", "launcher", "guid", "available", "games", "acknowledged"}
         for row in rows.json()
     )
+    assert not any(row["acknowledged"] for row in rows.json())
+    settings = "/api/users/me/gaming-preferences"
+    confirmed = await client.put(
+        settings, headers=admin_headers, json={"launcher_acknowledgements": ["steam"]}
+    )
+    assert confirmed.status_code == 200
+    updated = await client.put(
+        settings, headers=admin_headers, json={"mouse_speed": 1.5}
+    )
+    assert updated.json()["launcher_acknowledgements"] == ["steam"]
+    again = await client.get(f"{API}/launchers", headers=admin_headers)
+    assert [row["acknowledged"] for row in again.json()] == [True, False]
+    assert (
+        await client.put(
+            settings,
+            headers=admin_headers,
+            json={"launcher_acknowledgements": ["unknown"]},
+        )
+    ).status_code == 422
     target = rows.json()[0]["guid"]
+    for params in ({}, {"game_platform": "pc"}):
+        available = await client.get(
+            f"/api/media/{target}/availability", headers=admin_headers, params=params
+        )
+        assert available.status_code == 200
+        assert available.json()["status"] == "available"
+        assert available.json()["target_guid"] == target
+        assert available.json()["download_status"] is None
+    wrong_platform = await client.get(
+        f"/api/media/{target}/availability?game_platform=ps5", headers=admin_headers
+    )
+    assert wrong_platform.status_code == 422
     item = await client.get(f"/api/media/{target}", headers=admin_headers)
     assert item.status_code == 200
     assert item.json()["extra_data"] == {"launcher": "steam"}
@@ -371,8 +420,8 @@ async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
 async def test_launcher_access_is_enforced_everywhere(
     client, games, admin_headers, user_headers, test_user, db_session
 ):
-    await publish(client, admin_headers, "heroic")
-    target = str(launchers.BY_KEY["heroic"].guid)
+    await publish(client, admin_headers, "epic")
+    target = str(launchers.BY_KEY["epic"].guid)
     assert (
         await client.get(f"{ADMIN}/launcher-presets", headers=user_headers)
     ).status_code == 403
@@ -384,7 +433,11 @@ async def test_launcher_access_is_enforced_everywhere(
                 await client.post(path, headers=user_headers, json={})
             ).status_code == 404
         launch.assert_not_called()
-    for path in (f"{API}/platforms/{target}", f"/api/media/{target}"):
+    for path in (
+        f"{API}/platforms/{target}",
+        f"/api/media/{target}",
+        f"/api/media/{target}/availability",
+    ):
         assert (await client.get(path, headers=user_headers)).status_code == 404
     record = {"user_id": str(test_user.guid), "media_id": target}
     with patch(f"{ROUTE}.get_session_record", AsyncMock(return_value=record)):
@@ -638,7 +691,7 @@ async def test_game_library_offerings_are_admin_only_and_persist(
 ):
     picks = {
         "allowed_platforms": ["pc", "n64"],
-        "allowed_launchers": ["battlenet", "ea-app", "heroic", "steam"],
+        "allowed_launchers": ["battlenet", "ea-app", "itchio", "steam"],
     }
     assert (await client.put(LIB, headers=user_headers, json=picks)).status_code == 403
     response = await client.put(LIB, headers=admin_headers, json=picks)
@@ -665,8 +718,8 @@ async def test_game_library_offerings_are_admin_only_and_persist(
     stores = {row["launcher"]: row for row in rows if row["launcher"]}
     assert set(stores) == set(picks["allowed_launchers"])
     assert stores["battlenet"]["runner_guid"] == stores["ea-app"]["runner_guid"]
-    assert stores["heroic"]["runner_guid"] == stores["steam"]["runner_guid"]
-    assert stores["heroic"]["runner_guid"] != stores["battlenet"]["runner_guid"]
+    assert stores["itchio"]["runner_guid"] == stores["steam"]["runner_guid"]
+    assert stores["itchio"]["runner_guid"] != stores["battlenet"]["runner_guid"]
     assert {row["state_scope"] for row in stores.values()} == {"user"}
 
     target = str(launchers.BY_KEY["steam"].guid)
@@ -849,3 +902,116 @@ async def test_custom_runner_platforms_and_private_folders(
     assert updated.json()["manifest"]["platforms"] == ["n64"]
     with pytest.raises(cp.EmulatorSetupError, match="platform"):
         await cp.resolve_launch_config(db_session, media)
+
+
+@pytest.mark.parametrize("key", ["epic", "gog", "amazon"])
+@pytest.mark.usefixtures("games")
+async def test_direct_store_reuses_private_profile_and_rechecks_installation(
+    client,
+    admin_headers,
+    user_headers,
+    test_superuser,
+    db_session,
+    tmp_path,
+    monkeypatch,
+    key,
+):
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
+    await publish(client, admin_headers, key)
+    template = launchers.BY_KEY[key]
+    profile = await db_session.scalar(
+        select(ContainerProfile).where(ContainerProfile.launcher == key)
+    )
+    binding = launchers.binding_id(profile, template)
+    game = Installation(key, "572", "Local fixture")
+    folder = (
+        tmp_path
+        / "apps_state"
+        / ".launcher_inventory"
+        / str(test_superuser.guid)
+        / str(binding)
+    )
+    folder.mkdir(parents=True)
+    write_report(folder, encode(template, [game]))
+    row = (await client.get(f"{API}/launchers", headers=admin_headers)).json()[0]
+    [entry] = row["games"]
+    assert entry["direct"]
+    url = f"{API}/launch/{entry['guid']}"
+    with patch(
+        f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "test"})
+    ) as start:
+        assert (await client.post(url, headers=user_headers, json={})).status_code in {
+            403,
+            404,
+        }
+        write_report(folder, encode(template, []))
+        assert (
+            await client.post(url, headers=admin_headers, json={})
+        ).status_code == 404
+        start.assert_not_awaited()
+        write_report(folder, encode(template, [game]))
+        launched = await client.post(url, headers=admin_headers, json={})
+        assert launched.status_code == 200, launched.text
+        sent = start.await_args.kwargs
+        assert sent["app_id"] == f"{test_superuser.guid}-{profile.name}"
+        assert sent["app_env"]["STREAMARR_LAUNCHER"] == key
+        assert sent["app_env"]["STREAMARR_STORE_GAME"] == "572"
+        assert sent["app_env"]["STREAMARR_LAUNCHER_BINDING"] == str(binding)
+        assert (
+            sent["app_env"]["STREAMARR_RUNNER_PACKAGE"]
+            == runner_packages.INSTALLERS[key].sha256
+        )
+        assert "runner-wine" in sent["docker_image"]
+        assert (
+            await db_session.scalar(
+                select(MediaItem).where(MediaItem.title == game.title)
+            )
+            is None
+        )
+
+
+@pytest.mark.usefixtures("games")
+async def test_runner_preparation_does_not_consume_a_slot_or_start_twice(
+    client, admin_headers, monkeypatch
+):
+    import asyncio
+
+    await publish(client, admin_headers, "steam")
+    url = f"{API}/launch/{launchers.BY_KEY['steam'].guid}"
+    release = asyncio.Event()
+    calls = []
+
+    async def slow_prepare(spec):
+        calls.append(spec)
+        await release.wait()
+        return runner_packages.package_key(spec)
+
+    monkeypatch.setattr(runner_packages, "_WAIT_SECONDS", 0.02)
+    monkeypatch.setattr(runner_packages, "_pending", {})
+    fake = type(
+        "Async",
+        (),
+        {
+            "to_thread": staticmethod(lambda _, spec: slow_prepare(spec)),
+            "wait": staticmethod(asyncio.wait),
+            "create_task": staticmethod(asyncio.create_task),
+        },
+    )
+    monkeypatch.setattr(runner_packages, "asyncio", fake)
+    with patch(
+        f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "demo"})
+    ) as start:
+        with patch(f"{ROUTE}._reserve_game_slot") as slot:
+            for _ in range(2):
+                response = await client.post(url, headers=admin_headers, json={})
+                assert response.status_code == 202
+                assert response.json() == {"status": "preparing_runner"}
+                assert response.headers["retry-after"] == "7"
+            assert len(calls) == 1
+            slot.assert_not_called()
+            start.assert_not_awaited()
+        release.set()
+        result = await client.post(url, headers=admin_headers, json={})
+        assert result.status_code == 200
+        assert len(calls) == 1
+        start.assert_awaited_once()

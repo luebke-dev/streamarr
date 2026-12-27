@@ -18,6 +18,10 @@ IMAGES = (
     "runner-base",
     "runner-linux",
     "runner-wine",
+    "switch",
+    "switch2",
+    "ps5",
+    "xvalkyrie",
 )
 ISSUER = "https://token.actions.githubusercontent.com"
 ROOT = Path(__file__).resolve().parents[2]

@@ -31,20 +31,23 @@ manifest = json.loads(archive.with_name("runner.json").read_text())
 assert manifest == json.loads(declared)
 assert manifest["home"] == str(agent.HOME)
 if runner == "retro":
-    for core in set(manifest["cores"].values()):
+    bundled = set(manifest["bundled_cores"])
+    assert bundled and bundled < set(manifest["cores"].values())
+    assert {p.name for p in Path("/cores").iterdir()} == {f"{c}_libretro.so" for c in bundled}
+    for core in bundled:
         assert (Path("/cores") / f"{core}_libretro.so").stat().st_size
-        assert (Path("/usr/lib/libretro") / f"{core}_libretro.info").stat().st_size
+        assert (Path("/usr/src/streamarr-cores") / f"{core}.tar.gz").stat().st_size
+        assert (Path("/usr/share/licenses/streamarr-cores") / core).is_dir()
 if runner == "switch2":
     assert Path("/opt/save").resolve() == agent.HOME / "save"
 requirements = {
     "wine": ["wine", "wineserver", "setup_dxvk", "zenity"],
-    "linux": ["bsdtar", "java", "zenity"],
+    "linux": ["bsdtar", "java", "zenity", "umu-run"],
     "retro": ["retroarch"],
     "ps5": ["/opt/kyty/kyty_emulator"],
-    "switch": ["/opt/ryujinx/Ryujinx"],
+    "switch": ["/opt/streamarr/standalone.sh"],
     "switch2": ["/opt/NeXo2"],
-    "xboxone": ["wine"],
-    "xboxseries": ["wine"],
+    "xvalkyrie": ["wine"],
 }
 for binary in requirements.get(runner, []):
     assert shutil.which(binary), binary
@@ -56,16 +59,20 @@ def write(path, data=""):
 
 write(".local/share/Steam/steamapps/appmanifest_123.acf",
       '"AppState" { "appid" "123" "name" "Fixture" "StateFlags" "4" }')
+write("Games/epic/Fixture/game.exe", "fixture")
 write(".config/legendary/installed.json",
-      '{"fixture":{"title":"Fixture","install_path":"/home/retro"}}')
+      '{"Fixture":{"title":"Fixture","executable":"game.exe","install_path":"/home/retro/Games/epic/Fixture"}}')
+write("Games/amazon/123/fuel.json", "{}")
+write(".config/nile/manifests/123", "fixture")
+write(".config/nile/installed.json", '[{"id":"123","path":"/home/retro/Games/amazon/123"}]')
+write(".config/nile/library.json", '[{"product":{"id":"123","title":"Fixture"}}]')
+write("Games/gog/1/Fixture/game.exe", "fixture")
+write("Games/gog/1/Fixture/goggame-1.info", '{"playTasks":[{"isPrimary":true,"path":"game.exe"}],"gameId":1,"name":"Fixture"}')
+write(".config/heroic_gogdl/manifests/1", "{}")
 write(".local/share/PrismLauncher/instances/test/instance.cfg", "name=Fixture")
 write(".local/share/PrismLauncher/instances/test/mmc-pack.json", "{}")
 write(".config/itch/apps/Fixture/.itch/receipt.json.gz")
 drive = ".wine/drive_c/"
-write(drive + "ProgramData/Epic/EpicGamesLauncher/Data/Manifests/test.item",
-      '{"LaunchExecutable":"game.exe","AppName":"Test","DisplayName":"Fixture"}')
-write(drive + "GOG Games/Fixture/goggame-1.info",
-      '{"playTasks":[{}],"gameId":1,"name":"Fixture"}')
 write(drive + "Games/Fixture/.build.info")
 write(drive + "Games/Fixture/Data/fixture")
 for root in ("Program Files/EA Games", "Program Files/Rockstar Games",

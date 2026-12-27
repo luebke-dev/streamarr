@@ -10,6 +10,13 @@ bash "$deployment/streamarr.sh" --bundle > "$tmp/streamarr.sh"
 bash -n "$tmp/streamarr.sh"
 # shellcheck source=../../deployment/streamarr.sh
 source "$tmp/streamarr.sh"
+asset steam/streamarr-steam | cmp - "$deployment/docker/steam/streamarr-steam"
+(
+    valve_host_type() { printf 'selinux'; }
+    GAMING=true
+    configure_valve_profile </dev/null | grep -q 'SELinux'
+    [[ $VALVE_SANDBOX == false ]]
+)
 INSTALL_DIR="$tmp/project"
 STATE_ROOT="$tmp/data"
 # Exercise the interactive defaults with no legacy service ports in the environment.

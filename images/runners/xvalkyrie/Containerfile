@@ -4,9 +4,8 @@ ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
 
 FROM ${RUNNER_BASE}
 USER root
+RUN install-packages wine
 COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
-COPY --chmod=755 install-xbox.sh /tmp/install-xbox.sh
-RUN /tmp/install-xbox.sh && rm /tmp/install-xbox.sh
 COPY --chmod=644 runner.json /opt/streamarr/runner.json
 USER 1000:1000
-CMD ["xboxone"]
+CMD ["xvalkyrie"]

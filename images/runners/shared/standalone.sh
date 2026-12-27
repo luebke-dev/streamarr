@@ -11,7 +11,7 @@ mkdir -p "$XDG_CONFIG_HOME"
 cd "$HOME"
 case "$1:${rom,,}" in
     switch:*.nro|switch:*.nsp|switch:*.xci)
-        command=(/opt/ryujinx/Ryujinx -f "$rom")
+        command=(/run/streamarr-packages/runner/publish/Ryujinx -f "$rom")
         ;;
     switch2:*.nro)
         mkdir -p "$HOME/save"
@@ -20,11 +20,14 @@ case "$1:${rom,,}" in
     ps5:*.elf|ps5:*.zar)
         command=(/opt/kyty/kyty_emulator --game "$rom" --fullscreen)
         ;;
-    xboxone:/rom/appxmanifest.xml|xboxseries:/rom/appxmanifest.xml)
-        model=xbox_one
-        if [[ "$1" == xboxseries ]]; then model=series_x; fi
+    xvalkyrie:/rom/appxmanifest.xml)
+        case "${STREAMARR_CONSOLE:-}" in
+            xboxone) model=xbox_one ;;
+            xboxseries) model=series_x ;;
+            *) echo "Invalid console for XValkyrie" >&2; exit 64 ;;
+        esac
         export WINEPREFIX="$HOME/windows" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
-        command=(wine /opt/xv/xvboot.exe exec "Z:\\rom\\${rom##*/}" --no-config
+        command=(wine /run/streamarr-packages/runner/xvboot.exe exec "Z:\\rom\\${rom##*/}" --no-config
                  --console "$model" --fullscreen borderless --backend vulkan)
         ;;
     *)

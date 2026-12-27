@@ -14,6 +14,8 @@ from streamarr.integrations.launchers import bootstrap, install
 from streamarr.integrations.launchers.catalog import BY_KEY
 from streamarr.integrations.launchers.install import SetupError
 from streamarr.integrations.launchers.recipes import INSTALLERS, Installer
+from streamarr.integrations.runner_packages import cache as server_cache
+from streamarr.integrations.runner_packages import download as fetcher
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +25,7 @@ def offline(monkeypatch):
     monkeypatch.delenv("WINEPREFIX", raising=False)
     monkeypatch.delenv("GAME_ARGS", raising=False)
     monkeypatch.setattr(
-        install.urllib.request, "build_opener", Mock(side_effect=AssertionError)
+        fetcher.urllib.request, "build_opener", Mock(side_effect=AssertionError)
     )
 
 
@@ -49,13 +51,13 @@ def archive(name="test-store", payload=b"not a real program"):
 def test_catalog_is_fixed_to_validated_installers():
     assert set(BY_KEY) == set(INSTALLERS)
     for key, spec in INSTALLERS.items():
-        install._check_url(spec, spec.url)
+        fetcher._check_url(spec, spec.url)
         assert len(bytes.fromhex(spec.sha256)) == 32
         assert all(
             not Path(name).is_absolute() and ".." not in Path(name).parts
             for name in spec.executables
         )
-        assert (spec.package in {"exe", "msi"}) == (BY_KEY[key].runner == "wine")
+        assert (spec.package in {"exe", "tool"}) == (BY_KEY[key].runner == "wine")
 
 
 @pytest.mark.parametrize(
@@ -71,9 +73,9 @@ def test_catalog_is_fixed_to_validated_installers():
 )
 def test_redirect_confined_to_vendor(target):
     spec = fake_store(b"x")
-    install._check_url(spec, "https://cdn.example.org/file")
+    fetcher._check_url(spec, "https://cdn.example.org/file")
     with pytest.raises(SetupError):
-        install._VendorRedirect(spec).redirect_request(None, None, 302, "", {}, target)
+        fetcher._VendorRedirect(spec).redirect_request(None, None, 302, "", {}, target)
 
 
 def test_wrong_or_interrupted_download_cannot_be_executed_or_reused(
@@ -86,20 +88,24 @@ def test_wrong_or_interrupted_download_cannot_be_executed_or_reused(
     stream.status = 200
     mock = Mock()
     mock.open.return_value = stream
-    monkeypatch.setattr(install.urllib.request, "build_opener", lambda *_: mock)
+    monkeypatch.setattr(fetcher.urllib.request, "build_opener", lambda *_: mock)
     spec = fake_store(b"expected data", "exe")
-    folder, cache = tmp_path / "drive_c", tmp_path / "cache"
+    cache = tmp_path / "cache"
     with (
         pytest.raises(SetupError, match="changed"),
         patch.object(subprocess, "run") as run,
     ):
-        install.ensure_installed(spec, folder, cache)
+        server_cache.acquire(spec, cache)
     run.assert_not_called()
-    assert not list(cache.iterdir())
+    assert not (cache / spec.sha256).exists()
+    assert not list(cache.glob("*.partial"))
+    mock.open.reset_mock()
     mock.open.side_effect = TimeoutError
+    monkeypatch.setattr(fetcher.time, "sleep", lambda _: None)
     with pytest.raises(SetupError, match="failed"):
-        install.ensure_installed(spec, folder, cache)
-    assert not list(cache.iterdir())
+        server_cache.acquire(spec, tmp_path / "offline")
+    assert mock.open.call_count == 3
+    assert not list((tmp_path / "offline").glob("*.partial"))
 
 
 def test_native_installs_once_per_home_and_ignores_modified_cache(
@@ -109,25 +115,32 @@ def test_native_installs_once_per_home_and_ignores_modified_cache(
     spec = fake_store(data)
     monkeypatch.setitem(INSTALLERS, "itchio", spec)
     download = Mock(side_effect=lambda _, pending: pending.write_bytes(data))
-    monkeypatch.setattr(install, "_download", download)
-    for number, name in enumerate(("first", "second"), 1):
+    monkeypatch.setattr(server_cache, "download", download)
+    root = tmp_path / "shared"
+    for name in ("first", "second"):
         home = tmp_path / name
-        cache = home / ".cache/streamarr/installers/itchio"
-        cache.mkdir(parents=True)
-        (cache / f"{spec.sha256}.archive").write_bytes(b"partial")
+        home.mkdir()
+        cache = root / server_cache.acquire(spec, root)
+        monkeypatch.setattr(install, "PACKAGE_DIR", cache)
         (executable,) = bootstrap.prepare("linux", "itchio", home)
         assert Path(executable).is_relative_to(home)
         assert os.access(executable, os.X_OK)
         assert bootstrap.prepare("linux", "itchio", home) == [executable]
-        assert download.call_count == number
-        assert not list(cache.iterdir())
+        download.assert_called_once()
+        assert not (home / ".cache").exists()
+        assert (cache / spec.filename).read_bytes() == data
+    # Corrupted content is never executed and the server repairs only this version.
+    path = cache / spec.filename
+    path.chmod(0o644)
+    path.write_bytes(b"partial")
+    with pytest.raises(SetupError, match="invalid"):
+        bootstrap.prepare("linux", "itchio", tmp_path / "third")
+    server_cache.acquire(spec, root)
+    assert download.call_count == 2 and path.read_bytes() == data
 
 
-@pytest.mark.parametrize("kind", ["exe", "msi"])
-def test_wine_cancel_reuses_verified_package_and_preserves_saves(
-    tmp_path, monkeypatch, kind
-):
-    spec = fake_store(b"test installer", kind)
+def test_wine_cancel_reuses_verified_package_and_preserves_saves(tmp_path, monkeypatch):
+    spec = fake_store(b"test installer", "exe")
     monkeypatch.setitem(INSTALLERS, "battlenet", spec)
     prefix = tmp_path / ".wine/drive_c"
     prefix.mkdir(parents=True)
@@ -136,13 +149,15 @@ def test_wine_cancel_reuses_verified_package_and_preserves_saves(
     download = Mock(
         side_effect=lambda _, pending: pending.write_bytes(b"test installer")
     )
-    monkeypatch.setattr(install, "_download", download)
+    monkeypatch.setattr(server_cache, "download", download)
+    root = tmp_path / "server"
+    monkeypatch.setattr(install, "PACKAGE_DIR", root / server_cache.acquire(spec, root))
     with patch.object(subprocess, "run") as run:
         with pytest.raises(SetupError, match="incomplete"):
             bootstrap.prepare("wine", "battlenet", tmp_path)
         assert os.getenv("WINEPREFIX") == str(prefix.parent)
         cmd = run.call_args.args[0]
-        assert cmd[:-1] == (["wine", "msiexec", "/i"] if kind == "msi" else ["wine"])
+        assert cmd[:-1] == ["wine"]
         assert Path(cmd[-1]).is_file()
 
         def run_installer(command, **_):
@@ -152,7 +167,7 @@ def test_wine_cancel_reuses_verified_package_and_preserves_saves(
         run.side_effect = run_installer
         expected = ["wine", str(prefix / "test-store")]
         assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected
-        assert not Path(cmd[-1]).exists()
+        assert Path(cmd[-1]).is_file()
         assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected
         assert [c.args for c in run.call_args_list].count((cmd,)) == 2
         download.assert_called_once()

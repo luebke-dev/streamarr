@@ -284,7 +284,7 @@ class TestNonRetroUnaffected:
         ("ps5", "Example.elf"),
     ],
 )
-async def test_standalone_is_an_explicit_local_profile(db_session, slug, file):
+async def test_standalone_is_an_explicit_published_runner(db_session, slug, file):
     game = await _game_with_rom(db_session, f"/library/games/roms/{slug}/{file}")
     game.extra_data = {"coordinator": {"profile": slug}}
     assert not await cp.available_platforms(db_session, game)
@@ -310,7 +310,7 @@ async def test_standalone_is_an_explicit_local_profile(db_session, slug, file):
         option["experimental"] and option["downloaded"] and option["platform"] == slug
     )
     cfg = await cp.resolve_launch_config(db_session, game, slug)
-    assert cfg["docker_image"] == f"ghcr.io/luebke-dev/streamarr-{slug}:local"
+    assert cfg["docker_image"] == runner_image(slug)
     assert cfg["app_env"] == {"STREAMARR_GAME_FILE": "/rom/" + file.split("/")[-1]}
     assert cfg["state_scope"] == "game"
     assert len(cfg["app_mounts"]) == 1
