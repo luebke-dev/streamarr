@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import tempfile
 import time
 from pathlib import Path
@@ -38,7 +37,7 @@ def main(runtime: str) -> None:
     if os.geteuid() != 1000:
         return
     launcher = BY_KEY.get(os.environ.get("STREAMARR_LAUNCHER", ""))
-    if not launcher or launcher.image != runtime or not OUTBOX.is_dir():
+    if not launcher or launcher.runner != runtime or not OUTBOX.is_dir():
         return
     os.environ.clear()
     os.chdir("/")
@@ -52,6 +51,6 @@ def main(runtime: str) -> None:
                 write_report(OUTBOX, data)
                 last = data
             pending = data
-        except (OSError, sqlite3.Error, ValueError, RecursionError):
+        except (OSError, ValueError, RecursionError):
             pending = None
         time.sleep(2 if pending != last else 10)

@@ -39,7 +39,7 @@
         />
       </div>
 
-      <div class="col-12">
+      <div v-if="!selected?.runner_guid && (!selected || originalImage)" class="col-12">
         <q-input
           v-model.trim="dockerImage"
           dense
@@ -56,9 +56,13 @@
       <div class="col-12">
         <RunnerSettings
           v-model="gameEnv"
-          :kind="selected?.kind"
+          :kind="
+            selected?.runner_guid
+              ? bindingFields(selected.launcher, parentRunner?.kind)
+              : selected?.kind
+          "
           :profile="selected?.runtime_profile"
-          :inherited="selected?.env"
+          :inherited="{ ...parentRunner?.env, ...selected?.env }"
         />
         <q-banner
           v-if="runtime && !selected && !loadingRuntimes"
@@ -83,7 +87,11 @@
 
 <script setup>
 import RunnerSettings from 'src/features/admin/game-runtimes/RunnerSettings.vue'
-import { validLimits } from 'src/features/admin/game-runtimes/runnerSettings'
+import {
+  validLimits,
+  bindingFields,
+  validImage,
+} from 'src/features/admin/game-runtimes/runnerSettings'
 import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -113,10 +121,10 @@ const saving = ref(false)
 const runtimes = ref([])
 const loadingRuntimes = ref(false)
 
-const DOCKER_IMAGE_PATTERN = /^[A-Za-z0-9._/:@-]+$/
-
 const isGame = computed(() => props.mediaItem?.media_type === MediaTypes.GAMES)
-const normalizedImage = computed(() => normalizeDockerImage(dockerImage.value))
+const normalizedImage = computed(() =>
+  selected.value?.runner_guid ? '' : normalizeDockerImage(dockerImage.value),
+)
 const validationError = computed(() => validateDockerImage(normalizedImage.value))
 
 const gameEnv = ref({})
@@ -124,22 +132,35 @@ const originalEnv = ref('{}')
 const selected = computed(() =>
   runtimes.value.find((r) => r.name === runtime.value || r.guid === runtime.value),
 )
+const parentRunner = computed(() =>
+  runtimes.value.find((row) => row.guid === selected.value?.runner_guid),
+)
 const sharedRuntime = computed(() => selected.value?.state_scope === 'user')
 
 const runtimeOptions = computed(() =>
-  runtimes.value.map((r) => ({
-    label: [
-      r.name,
-      r.is_builtin && t('adminRuntimes.builtin'),
-      r.state_scope === 'user' && t('adminRuntimes.scope.user'),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-    value: r.name,
-  })),
+  runtimes.value
+    .filter((r) => r.launcher_enabled !== false || r === selected.value)
+    .map((r) => ({
+      label: [
+        r.launcher_title || r.name,
+        r.launcher ? t('adminLibrary.allowedLaunchers') : r.kind,
+        r.launcher_enabled === false && t('adminRuntimes.inactive'),
+        r.is_builtin && t('adminRuntimes.builtin'),
+        r.state_scope === 'user' && t('adminRuntimes.scope.user'),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      value: r.name,
+    })),
 )
 
-const runtimeLabel = computed(() => runtime.value || t('mediaDetail.defaultRuntime'))
+const runtimeLabel = computed(
+  () =>
+    selected.value?.launcher_title ||
+    selected.value?.name ||
+    runtime.value ||
+    t('mediaDetail.defaultRuntime'),
+)
 
 const hasChanges = computed(
   () =>
@@ -208,15 +229,7 @@ function readCoordinator(mediaItem) {
 }
 
 function validateDockerImage(image) {
-  if (!image) return ''
-  const hasInvalidShape =
-    image.length > 255 ||
-    /^[-/:]/.test(image) ||
-    image.endsWith('/') ||
-    image.includes('//') ||
-    image.includes('..') ||
-    !DOCKER_IMAGE_PATTERN.test(image)
-  return hasInvalidShape ? t('mediaDetail.invalidDockerImage') : ''
+  return validImage(image) ? '' : t('adminRuntimes.invalidDockerImage')
 }
 
 async function save() {

@@ -3,13 +3,13 @@
 from fastapi import APIRouter, Response
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession
+from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_platforms import (
     normalize_platform,
     platform_spec,
 )
 from streamarr.modules.gaming.services.platform import PlatformService
 from streamarr.modules.media.schemas.media import PlatformRead
-from streamarr.modules.settings.services.store import SettingsService
 
 router = APIRouter()
 
@@ -23,10 +23,9 @@ async def list_platforms(
 ):
     """Optionally scope the platform row without exposing the admin configuration."""
     platforms = await PlatformService(db).list_all()
-    if library_only:
-        allowed = await SettingsService(db).get("plugin.games.allowed_platforms", [])
-        if isinstance(allowed, list) and allowed:
-            platforms = [platform for platform in platforms if platform.name in allowed]
+    if library_only or not current_user.is_superuser:
+        allowed = await offered_platforms(db)
+        platforms = [p for p in platforms if normalize_platform(p.name) in allowed]
         response.headers["Cache-Control"] = "private, no-cache"
     else:
         response.headers["Cache-Control"] = "private, max-age=3600"

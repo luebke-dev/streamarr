@@ -1,26 +1,30 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Index, func, text, types
+from sqlalchemy import CheckConstraint, ForeignKey, Index, func, text, types
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from streamarr.core.database import Base
 
 
 class ContainerProfile(Base):
-    """Global (not per-user) container profile for Coordinator game launches.
+    """Either a runner image or a store binding to exactly one runner.
 
-    Describes how a "game" (a generic container) is launched: which Docker
-    image, which server-side ``runtime_profile`` Coordinator resolves, and a
-    shared, admin-controlled container environment (``env``). Individual games
-    reference a profile by name/guid via ``extra_data.coordinator.profile`` and
-    may override the image or extend the env per-game.
+    Games reference either by UUID/name. The binding owns its persistent home
+    and arguments. Only the runner provides the image and runtime.
     """
 
     __tablename__ = "container_profile"
-    __table_args__ = (Index("uq_profile_launcher", "launcher", unique=True),)
-
+    __table_args__ = (
+        Index("uq_profile_launcher", "launcher", unique=True),
+        CheckConstraint(
+            "(runner_guid IS NULL AND docker_image IS NOT NULL) OR "
+            "(runner_guid IS NOT NULL AND runner_guid <> guid AND launcher IS NOT NULL "
+            "AND docker_image IS NULL AND kind = 'launcher')",
+            name="profile_runner_source",
+        ),
+    )
     guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid,
         primary_key=True,
@@ -35,7 +39,14 @@ class ContainerProfile(Base):
     # Opt-in only. A shared image can power many games and just one launcher.
     launcher: Mapped[str | None] = mapped_column(types.String(32))
     kind: Mapped[str] = mapped_column(index=True)
-    docker_image: Mapped[str] = mapped_column()
+    docker_image: Mapped[str | None] = mapped_column()
+    launcher_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    runner_guid: Mapped[uuid.UUID | None] = mapped_column(
+        types.Uuid, ForeignKey("container_profile.guid", ondelete="RESTRICT"), index=True
+    )
+    runner: Mapped["ContainerProfile | None"] = relationship(
+        remote_side=[guid], lazy="joined", join_depth=1
+    )
     runtime_profile: Mapped[str] = mapped_column(
         default="gow-app", server_default="gow-app"
     )

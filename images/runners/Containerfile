@@ -1,14 +1,65 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# Shared graphics runtime for the RetroArch kiosk and opt-in standalone
-# targets. Only the last (retro) stage is published by the images workflow.
-FROM docker.io/library/archlinux:latest@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334 AS graphics
-RUN pacman -Syu --noconfirm --needed gamescope xorg-xwayland mesa vulkan-intel vulkan-radeon vulkan-icd-loader vulkan-tools libpulse unzip wget ca-certificates && pacman -Scc --noconfirm && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /var/log/* /tmp/*
-RUN pacman -S --noconfirm --needed sdl3 libxcomposite libxcursor libxdamage \
-      libxrandr libxi libxinerama libxkbcommon-x11 libxtst alsa-lib openal ttf-dejavu && \
-    pacman -Scc --noconfirm && install -d -m 0777 /home/retro
+# images/runners/build.py prepares a minimal, reproducible build context.
+# Each target is a runner. No account data, store clients or games are baked in.
+FROM docker.io/library/archlinux:latest@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334 AS base
+RUN printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf && \
+    pacman -Syu --noconfirm --needed \
+      python sqlite ca-certificates dbus gamescope xorg-xwayland xorg-xrandr \
+      mesa vulkan-intel vulkan-radeon vulkan-icd-loader vulkan-tools libpulse \
+      sdl3 libxcomposite libxcursor libxdamage libxrandr libxi libxinerama \
+      libxkbcommon-x11 libxtst alsa-lib openal ttf-dejavu unzip wget && \
+    pacman -Scc --noconfirm && \
+    groupadd -g 1000 retro && useradd -u 1000 -g retro -m -s /bin/bash retro
+COPY --chmod=755 install-packages.sh /usr/local/bin/install-packages
+COPY --chmod=755 start.sh /opt/streamarr/start.sh
+COPY --chmod=644 agent.pyz /opt/streamarr/agent.pyz
 ENV HOME=/home/retro XDG_CONFIG_HOME=/home/retro/.config
+LABEL dev.streamarr.runner.version="1" dev.streamarr.inventory.version="1"
+USER 1000:1000
+ENTRYPOINT ["/opt/streamarr/start.sh"]
+CMD ["base"]
 
-FROM graphics AS standalone
+# Both PC runners support 32-bit games. A launcher uses the same runner
+# and persistent home as the game started from that launcher.
+FROM base AS pc
+USER root
+RUN install-packages \
+      lib32-glibc lib32-gcc-libs lib32-mesa lib32-vulkan-icd-loader \
+      lib32-vulkan-intel lib32-vulkan-radeon lib32-libpulse lib32-gnutls \
+      lib32-libxcrypt-compat lib32-libx11 lib32-alsa-plugins lib32-fontconfig \
+      lib32-libxss lib32-libxinerama lib32-libnm lib32-libva lib32-nss lib32-pipewire \
+      lib32-libgpg-error lib32-systemd libxcrypt-compat xdg-user-dirs zenity \
+      bubblewrap xdg-utils lsb-release lsof usbutils nss libxss libnotify \
+      gtk3 desktop-file-utils libarchive sway xorg-xauth xorg-xprop
+# Arch ships Sway with CAP_SYS_NICE. A nested compositor needs no such
+# privilege and cannot start under a restricted capability bounding set.
+RUN if [ -n "$(getcap /usr/bin/sway)" ]; then setcap -r /usr/bin/sway; fi
+
+FROM pc AS linux
+RUN install-packages jre21-openjdk squashfs-tools
+USER 1000:1000
+CMD ["linux"]
+
+FROM scratch AS windows-libraries
+ADD --checksum=sha256:18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c \
+    https://github.com/doitsujin/dxvk/releases/download/v3.2.1/dxvk-3.2.1.tar.gz /dxvk.tar.gz
+ADD --checksum=sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b \
+    https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst /vkd3d.tar.zst
+
+FROM pc AS wine
+RUN install-packages wine wine-mono wine-gecko winetricks cabextract
+RUN --mount=from=windows-libraries,target=/dl --network=none set -eu; \
+    mkdir -p /opt/streamarr/dxvk /opt/streamarr/vkd3d; \
+    tar -xf /dl/dxvk.tar.gz -C /opt/streamarr/dxvk --strip-components=1 --no-same-owner; \
+    tar -xf /dl/vkd3d.tar.zst -C /opt/streamarr/vkd3d --strip-components=1 --no-same-owner; \
+    test -f /opt/streamarr/dxvk/x64/dxgi.dll && test -f /opt/streamarr/vkd3d/x64/d3d12.dll
+COPY --chmod=755 setup_dxvk /usr/local/bin/setup_dxvk
+COPY --chmod=755 wine.sh /opt/streamarr/wine.sh
+USER 1000:1000
+CMD ["wine"]
+
+FROM base AS standalone
+USER root
 COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
 
 FROM scratch AS ryubing
@@ -19,7 +70,8 @@ FROM standalone AS switch
 RUN --mount=from=ryubing,target=/dl --network=none mkdir /opt/ryujinx && \
     tar -xf /dl/archive --no-same-owner --strip-components=1 -C /opt/ryujinx && \
     chmod -R a+rX /opt/ryujinx && test -x /opt/ryujinx/Ryujinx
-ENTRYPOINT ["/opt/streamarr/standalone.sh", "switch"]
+USER 1000:1000
+CMD ["switch"]
 
 FROM scratch AS kyty
 ADD --checksum=sha256:7587680a2eb97ab91e5a6fb66173252ff26b38dc78bc993a9787356ab92dfd25 \
@@ -29,7 +81,8 @@ FROM standalone AS ps5
 RUN --mount=from=kyty,target=/dl --network=none mkdir /opt/kyty && \
     tar -xf /dl/archive --no-same-owner -C /opt/kyty && \
     chmod -R a+rX /opt/kyty && test -x /opt/kyty/kyty_emulator
-ENTRYPOINT ["/opt/streamarr/standalone.sh", "ps5"]
+USER 1000:1000
+CMD ["ps5"]
 
 # The upstream Linux tools only inspect metadata. Build the Windows runtime
 # locally with Wine. Retain the accompanying notices and third-party licences.
@@ -38,15 +91,17 @@ ADD --checksum=sha256:ca819a7ae293a23e95059b5323a4cf3c88c2fde2b2c951a192eaf9b9f8
     https://github.com/sammwyy/xvalkyrie/releases/download/0.1.0/XValkyrie-Win-x86_64-Portable.zip /archive
 
 FROM standalone AS xvalkyrie
-RUN pacman -S --noconfirm --needed wine && pacman -Scc --noconfirm
+RUN install-packages wine
 RUN --mount=from=xv,target=/dl --network=none unzip -q /dl/archive -d /opt/xv && \
     chmod -R a+rX /opt/xv && test -f /opt/xv/xvboot.exe
 
 FROM xvalkyrie AS xboxone
-ENTRYPOINT ["/opt/streamarr/standalone.sh", "xboxone"]
+USER 1000:1000
+CMD ["xboxone"]
 
 FROM xvalkyrie AS xboxseries
-ENTRYPOINT ["/opt/streamarr/standalone.sh", "xboxseries"]
+USER 1000:1000
+CMD ["xboxseries"]
 
 # Early Switch 2 homebrew support. Build just the Linux SDL frontend.
 FROM scratch AS nexo-sources
@@ -59,8 +114,9 @@ ADD --checksum=sha256:539ff8eaa4abf22fddbd98225c68a0c5ddb940075a4048c8b7f5d04449
 ADD --checksum=sha256:9008c56f8d3e1227916660c53a885ba628c063bfb86c64ea116772416e6444c1 \
     https://codeload.github.com/zeux/volk/tar.gz/0dc3ce00bf98b9f0b6fe708ca0f7eb74e2830173 /volk.tar.gz
 
-FROM graphics AS nexo-build
-RUN pacman -S --noconfirm --needed gcc cmake ninja
+FROM base AS nexo-build
+USER root
+RUN install-packages gcc cmake ninja
 WORKDIR /src
 RUN --mount=from=nexo-sources,target=/dl --network=none set -eu; \
     tar -xf /dl/nexo.tar.gz --strip-components=1 --no-same-owner; \
@@ -78,10 +134,12 @@ RUN --network=none cmake -B out -G Ninja -DCMAKE_BUILD_TYPE=Release \
 FROM standalone AS switch2
 COPY --from=nexo-build /src/out/NeXo2 /opt/NeXo2
 COPY --from=nexo-build /src/licences /usr/share/licenses/NeXo2
-ENTRYPOINT ["/opt/streamarr/standalone.sh", "switch2"]
+USER 1000:1000
+CMD ["switch2"]
 
-FROM graphics AS retro
-RUN pacman -S --noconfirm --needed retroarch && pacman -Scc --noconfirm
+FROM base AS retro
+USER root
+RUN install-packages retroarch
 ARG CORES="nestopia snes9x mupen64plus_next gambatte mgba genesis_plus_gx mednafen_pce_fast pcsx_rearmed mednafen_psx_hw fbneo stella opera atari800 prosystem gearcoleco virtualjaguar handy mednafen_vb picodrive azahar cemu dolphin flycast gearsystem gw mednafen_ngp mednafen_pcfx mednafen_saturn mednafen_wswan melondsds neocd pcsx2 pokemini ppsspp rpcs3 shadps4 vita3k xemu xenia_edge mednafen_supergrafx vecx freechaf freeintv o2em potator ardens"
 ARG LIBRETRO_BUILDBOT=https://buildbot.libretro.com/nightly/linux/x86_64/latest
 ARG LIBRETRO_INFO=https://raw.githubusercontent.com/libretro/libretro-super/master/dist/info
@@ -111,10 +169,10 @@ RUN mkdir -p /usr/share/libretro/autoconfig && \
 # streamarr entrypoint + baked kiosk config
 # ---------------------------------------------------------------------------
 COPY retroarch-kiosk.cfg /opt/streamarr/retroarch-kiosk.cfg
-COPY run.sh /opt/streamarr/run.sh
-RUN chmod +x /opt/streamarr/run.sh
+COPY --chmod=755 retroarch.sh /opt/streamarr/retroarch.sh
 
 ENV CORES_DIR=/cores \
     STREAMARR_IMAGE=streamarr-retro
 
-ENTRYPOINT ["/opt/streamarr/run.sh"]
+USER 1000:1000
+CMD ["retro"]

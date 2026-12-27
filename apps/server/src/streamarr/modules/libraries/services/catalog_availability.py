@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.services.acquisition import instant_categories
 from streamarr.modules.downloads.services.downloader import DownloaderService
-from streamarr.modules.gaming.services.container_profiles import configured_game_start
+from streamarr.modules.gaming.services.container_profiles import catalog_game_starts
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
 from streamarr.modules.gaming.services.game_releases import game_release_targets
 from streamarr.modules.libraries.types.categories import category_for
@@ -188,24 +188,23 @@ async def browse_sources(
     if include_parents and category != "MOVIES":
         local_ids, linked_ids = await _parent_sources(db, files, offers, kinds, max_age)
     editions = GameEditions()
+    on_disk = MediaItem.files.any(MediaFile.file_path != "")
     if MediaType.GAMES in kinds:
-        games = select(MediaItem.guid, MediaItem.extra_data).where(
-            MediaItem.media_type == MediaType.GAMES,
-            MediaItem.extra_data.is_not(None),
-            ~MediaItem.files.any(MediaFile.file_path != ""),
-        )
-        local_ids.update(
-            row.guid for row in await db.execute(games) if configured_game_start(row)
-        )
+        starts, omitted = await catalog_game_starts(db)
+        local_ids.update(starts)
+        if omitted:
+            on_disk = on_disk & ~media_ids(db, omitted)
         if "GAMES" in instant:
-            linked_ids.update(await game_release_targets(db, link_types))
+            linked_ids.update(
+                await game_release_targets(db, link_types, installed=on_disk)
+            )
         if include_parents:
-            editions = await game_editions(db, max_age, offers=linked_ids)
+            editions = await game_editions(
+                db, max_age, offers=linked_ids, omitted=omitted
+            )
     return BrowseSources(
         editions=editions,
-        local=or_(
-            MediaItem.files.any(MediaFile.file_path != ""), media_ids(db, local_ids)
-        ),
+        local=or_(on_disk, media_ids(db, local_ids)),
         offers=or_(
             MediaItem.media_type.in_(downloadable)
             & MediaItem.releases.any(usable_release(link_types)),

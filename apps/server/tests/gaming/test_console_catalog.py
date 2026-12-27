@@ -43,7 +43,7 @@ def test_distinct_release_tags(tag, slug, core):
 
 def test_catalog_is_covered_by_build_targets():
     repo = Path(__file__).resolve().parents[4]
-    containerfile = (repo / "images/retroarch/Containerfile").read_text()
+    containerfile = (repo / "images/runners/Containerfile").read_text()
     cores = set(containerfile.split('ARG CORES="', 1)[1].split('"', 1)[0].split())
     labels = runpy.run_path(
         str(repo / "apps/server/migrations/versions/console001_seed_console_catalog.py")

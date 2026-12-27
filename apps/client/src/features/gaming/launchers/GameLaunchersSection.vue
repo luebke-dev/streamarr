@@ -4,7 +4,7 @@
       <h4 class="section-title">{{ heading }}</h4>
       <div class="row no-wrap items-center">
         <q-btn
-          v-if="installations.length && !managing"
+          v-if="installations.length"
           class="see-all-btn library-button"
           dense
           flat
@@ -15,17 +15,15 @@
           @click="showInstallations = true"
         />
         <q-btn
-          v-if="canAdminister && items.length"
+          v-if="canAdminister"
           class="see-all-btn"
           dense
           flat
           no-caps
           color="grey-4"
-          :icon="managing ? 'mdi-check' : 'mdi-tune'"
-          :label="t(managing ? 'launchers.done' : 'launchers.manage')"
-          :aria-pressed="managing"
-          :disable="loading || !!opening || failed"
-          @click="toggleManagement"
+          icon="mdi-tune"
+          :label="t('launchers.manage')"
+          to="/admin/libraries/games?section=offerings"
         />
       </div>
     </div>
@@ -46,40 +44,22 @@
         v-for="item in items"
         :key="item.guid"
         class="launcher-tile"
-        :class="{ 'setup-tile': !item.available }"
-        :disabled="!item.available && !canAdminister"
+        :disabled="!!opening"
         type="button"
         :data-couch-item="'launcher-' + item.launcher"
         :data-store="item.launcher"
-        :aria-label="t(actionLabel(item), { title: item.title })"
+        :aria-label="t('launchers.open', { title: item.title })"
         :aria-busy="opening === item.guid"
         @click="open(item)"
       >
         <GameLauncherIcon :launcher="item.launcher" class="brand" />
         <q-spinner v-if="opening === item.guid" class="action" size="20px" />
-        <q-icon
-          v-else
-          :name="
-            !item.available
-              ? canAdminister
-                ? 'mdi-plus-circle-outline'
-                : 'mdi-lock-outline'
-              : managing
-                ? 'mdi-pencil-outline'
-                : 'mdi-play-circle-outline'
-          "
-          class="action"
-          size="22px"
-        />
+        <q-icon v-else name="mdi-play-circle-outline" class="action" size="22px" />
         <strong>{{ item.title }}</strong>
-        <span v-if="!item.available">{{
-          t(canAdminister ? 'launchers.setup' : 'launchers.notSetUp')
-        }}</span>
-        <span v-else-if="managing">{{ t('launchers.edit') }}</span>
-        <span v-else-if="item.games?.length">{{
+        <span v-if="item.games?.length">{{
           t('launchers.installedCount', { count: item.games.length })
         }}</span>
-        <span v-else>{{ t('launchers.' + (captions[item.launcher] || 'viaLutris')) }}</span>
+        <span v-else>{{ t('launchers.' + (captions[item.launcher] || 'wine')) }}</span>
       </button>
     </div>
     <q-dialog v-model="showInstallations" @hide="filter = ''">
@@ -164,13 +144,10 @@ const { canAdminister } = useLinkAdministration(
   () => auth.isSuperuser && props.mediaType === 'GAMES',
 )
 const items = ref([])
-const managing = ref(false)
 const showInstallations = ref(false)
 const filter = ref('')
 const installations = computed(() =>
-  items.value.flatMap((launcher) =>
-    launcher.available ? (launcher.games || []).map((game) => ({ game, launcher })) : [],
-  ),
+  items.value.flatMap((launcher) => (launcher.games || []).map((game) => ({ game, launcher }))),
 )
 const matching = computed(() => {
   const term = filter.value?.trim().toLowerCase()
@@ -189,11 +166,8 @@ const visible = computed(
 const captions = {
   steam: 'steam',
   heroic: 'heroic',
-  lutris: 'lutris',
   prismlauncher: 'prism',
-  'es-de': 'emulation',
-  pegasus: 'emulation',
-  retroarch: 'retro',
+  itchio: 'linux',
 }
 let generation = 0
 let active = true
@@ -203,7 +177,7 @@ async function load(background = false) {
   if (background !== true) {
     reset()
     opening.value = ''
-    managing.value = showInstallations.value = false
+    showInstallations.value = false
     filter.value = ''
     items.value = []
     failed.value = false
@@ -215,7 +189,7 @@ async function load(background = false) {
   try {
     const rows = await gameLaunchers()
     if (token === generation) {
-      items.value = rows
+      items.value = rows.filter((item) => item.available)
       failed.value = false
       if (!installations.value.length) showInstallations.value = false
     }
@@ -236,24 +210,12 @@ function refresh() {
   }
 }
 
-function actionLabel(item) {
-  if (!item.available)
-    return canAdminister.value ? 'launchers.setupLabel' : 'launchers.notSetUpLabel'
-  return managing.value ? 'launchers.editLabel' : 'launchers.open'
-}
-
-function toggleManagement() {
-  if (canAdminister.value && !opening.value) managing.value = !managing.value
-}
-
 function playInstallation(game, launcher) {
   showInstallations.value = false
   return open(launcher, game.direct ? game : launcher)
 }
 
 async function open(item, target = item) {
-  if ((managing.value || !item.available) && canAdminister.value)
-    return router.push({ name: 'admin-game-profiles', state: { launcherPreset: item.launcher } })
   if (!item.available || opening.value) return
   opening.value = item.guid
   const token = generation
@@ -270,9 +232,6 @@ async function open(item, target = item) {
   }
 }
 
-watch(canAdminister, () => {
-  managing.value = false
-})
 watch(
   () => [props.mediaType, auth.user?.guid],
   () => load(),
@@ -320,12 +279,9 @@ onBeforeUnmount(() => {
   display: grid;
   grid-auto-rows: 1fr;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
-  @container stores (min-width: 1220px) and (max-width: 2539px) {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
-  @container stores (min-width: 2540px) {
-    grid-template-columns: repeat(14, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 188px), 1fr));
+  @container stores (min-width: 990px) and (max-width: 1987px) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   @container stores (max-width: 580px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -342,9 +298,6 @@ onBeforeUnmount(() => {
   }
   &[data-store='heroic'] {
     --accent: 71 194 176;
-  }
-  &[data-store='lutris'] {
-    --accent: 245 156 32;
   }
   &[data-store='ea-app'] {
     --accent: 255 83 63;
@@ -372,16 +325,8 @@ onBeforeUnmount(() => {
   min-height: 110px;
   padding: 14px;
   border: 1px solid rgb(var(--accent) / 22%);
-  &.setup-tile {
-    border-style: dashed;
-    border-color: rgb(var(--accent) / 38%);
-  }
   &:disabled {
-    cursor: default;
-    background: #17191d;
-    .brand {
-      opacity: 0.7;
-    }
+    cursor: wait;
   }
   border-radius: 14px;
   background:

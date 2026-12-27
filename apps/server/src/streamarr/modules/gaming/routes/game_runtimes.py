@@ -24,6 +24,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.integrations.launchers.catalog import runner_image
+from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services import container_profiles as profiles
 from streamarr.modules.gaming.services import launchers
 from streamarr.modules.gaming.services.coordinator import (
@@ -49,6 +51,9 @@ ALLOWED_STATE_SCOPES = {"game", "user"}
 class RuntimeResponse(BaseModel):
     guid: UUID
     launcher: str | None = None
+    launcher_title: str | None = None
+    launcher_enabled: bool | None = None
+    runner_guid: UUID | None = None
     name: str
     kind: str
     docker_image: str
@@ -60,8 +65,7 @@ class RuntimeResponse(BaseModel):
     updated_at: datetime | None = None
 
 
-class RuntimeCreateRequest(BaseModel):
-    launcher: str | None = None
+class RuntimeCreateRequest(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=64)
     kind: str = Field(min_length=1, max_length=32)
     docker_image: str = Field(min_length=1, max_length=255)
@@ -70,8 +74,8 @@ class RuntimeCreateRequest(BaseModel):
     env: dict[str, str] = {}
 
 
-class RuntimeUpdateRequest(BaseModel):
-    launcher: str | None = None
+class RuntimeUpdateRequest(BaseModel, extra="forbid"):
+    runner_guid: UUID | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
     kind: str | None = Field(default=None, min_length=1, max_length=32)
     docker_image: str | None = Field(default=None, min_length=1, max_length=255)
@@ -83,7 +87,12 @@ class RuntimeUpdateRequest(BaseModel):
 def _serialize(profile: Any) -> RuntimeResponse:
     return RuntimeResponse(
         guid=profile.guid,
-        launcher=getattr(profile, "launcher", None),
+        launcher=profile.launcher,
+        launcher_title=launchers.BY_KEY[profile.launcher].title
+        if profile.launcher in launchers.BY_KEY
+        else None,
+        launcher_enabled=profile.launcher_enabled if profile.launcher else None,
+        runner_guid=profile.runner_guid,
         name=profile.name,
         kind=profile.kind,
         docker_image=profiles.effective_image(profile),
@@ -257,6 +266,8 @@ async def inventory(
 
 
 def validated_env(env: dict[str, str]) -> dict[str, str]:
+    if any(key.startswith(("STREAMARR_LAUNCHER", "STREAMARR_SAVE_")) for key in env):
+        raise HTTPException(422, "Reserved runner environment variable")
     try:
         profiles.runner_limits(env)
     except ValueError as exc:
@@ -308,7 +319,7 @@ async def emulator_presets(_admin: CurrentSuperuser):
             "title": platform_label(slug),
             "emulator": spec.standalone,
             "kind": "emulator",
-            "docker_image": f"ghcr.io/luebke-dev/streamarr-{slug}:local",
+            "docker_image": runner_image(slug),
             "runtime_profile": "gow-app",
             "state_scope": "game",
         }
@@ -319,23 +330,12 @@ async def emulator_presets(_admin: CurrentSuperuser):
 
 @router.get("/launcher-presets")
 async def launcher_presets(_admin: CurrentSuperuser):
-    """Only administrators can see or choose recommended image references."""
+    """Store recipes supported by the installed version, including their required runner."""
     return [launcher.preset() for launcher in launchers.LAUNCHERS]
 
 
 @asynccontextmanager
-async def _publishing(db, launcher, kind, runtime):
-    if launcher is not None:
-        if launcher not in launchers.BY_KEY:
-            raise HTTPException(422, "Unknown launcher")
-        if (
-            kind.casefold() in {"libretro", "emulator"}
-            or runtime == "none"
-            or (runtime == "gow-steam" and launcher != "steam")
-        ):
-            raise HTTPException(
-                422, "Select a standalone game profile for this launcher"
-            )
+async def _publishing(db):
     try:
         yield
     except IntegrityError as exc:
@@ -371,7 +371,11 @@ async def create_runtime(
     runtime_profile = _validate_runtime_profile(body.runtime_profile)
     state_scope = _validate_state_scope(body.state_scope)
 
-    async with _publishing(db, body.launcher, body.kind.strip(), runtime_profile):
+    if not name or not body.kind.strip() or body.kind.strip() == "launcher":
+        raise HTTPException(
+            422, "Create a runner here. Enable launchers in the Games library."
+        )
+    async with _publishing(db):
         profile = await profiles.create(
             db,
             name=name,
@@ -380,7 +384,6 @@ async def create_runtime(
             runtime_profile=runtime_profile,
             env=validated_env(body.env),
             state_scope=state_scope,
-            launcher=body.launcher,
         )
     return _serialize(profile)
 
@@ -392,6 +395,80 @@ async def get_runtime(guid: UUID, db: DatabaseSession, _admin: CurrentSuperuser)
     if profile is None:
         raise HTTPException(status_code=404, detail="Runtime not found")
     return _serialize(profile)
+
+
+async def _require_unused_runner(db, guid):
+    used = await db.scalar(
+        select(ContainerProfile.guid)
+        .where(ContainerProfile.runner_guid == guid)
+        .limit(1)
+    )
+    if used:
+        raise HTTPException(409, "Reassign the launchers using this runner first.")
+
+
+async def _edit_binding(db, profile: ContainerProfile, body: RuntimeUpdateRequest):
+    if body.model_fields_set - {"runner_guid", "env"}:
+        raise HTTPException(
+            422, "A launcher inherits its image and runtime from its runner."
+        )
+    fields: dict[str, Any] = {}
+    if "runner_guid" in body.model_fields_set:
+        runner = (
+            await profiles.get_by_guid(db, body.runner_guid)
+            if body.runner_guid
+            else None
+        )
+        store = launchers.BY_KEY.get(profile.launcher or "")
+        if (
+            not store
+            or not runner
+            or runner.launcher
+            or runner.kind != store.runner
+            or runner.runtime_profile != "gow-app"
+        ):
+            raise HTTPException(422, "Select a compatible runner for the launcher.")
+        fields["runner"] = runner
+    if body.env is not None:
+        fields["env"] = validated_env(body.env)
+    return _serialize(await profiles.update(db, profile, **fields))
+
+
+async def _runner_changes(db, profile, body: RuntimeUpdateRequest) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(422, "Choose a runner name")
+        if name != profile.name:
+            # Builtin names are also used for default runner resolution.
+            if profile.is_builtin:
+                raise HTTPException(
+                    status_code=400, detail="Builtin runtimes cannot be renamed"
+                )
+            existing = await profiles.get_by_name(db, name)
+            if existing and existing.guid != profile.guid:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A runtime named '{name}' already exists",
+                )
+            fields["name"] = name
+    if body.kind is not None:
+        if not body.kind.strip() or body.kind.strip() == "launcher":
+            raise HTTPException(422, "Choose a runner type.")
+        fields["kind"] = body.kind.strip()
+    if body.docker_image is not None:
+        image = _validate_docker_image(body.docker_image)
+        # Saving unrelated settings must not freeze the builtin on today's digest.
+        if image != profiles.effective_image(profile):
+            fields["docker_image"] = image
+    if body.runtime_profile is not None:
+        fields["runtime_profile"] = _validate_runtime_profile(body.runtime_profile)
+    if body.state_scope is not None:
+        fields["state_scope"] = _validate_state_scope(body.state_scope)
+    if body.env is not None:
+        fields["env"] = validated_env(body.env)
+    return fields
 
 
 @router.put("/{guid}", response_model=RuntimeResponse)
@@ -406,38 +483,20 @@ async def update_runtime(
     if profile is None:
         raise HTTPException(status_code=404, detail="Runtime not found")
 
-    fields: dict[str, Any] = {}
-    if body.name is not None:
-        name = body.name.strip()
-        if name != profile.name:
-            # Renaming a builtin would break the default-runtime fallback
-            # (resolve_launch_config looks the "steam" builtin up by name).
-            if profile.is_builtin:
-                raise HTTPException(
-                    status_code=400, detail="Builtin runtimes cannot be renamed"
-                )
-            existing = await profiles.get_by_name(db, name)
-            if existing and existing.guid != profile.guid:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"A runtime named '{name}' already exists",
-                )
-            fields["name"] = name
-    if body.kind is not None:
-        fields["kind"] = body.kind.strip()
-    if body.docker_image is not None:
-        image = _validate_docker_image(body.docker_image)
-        # Saving unrelated settings must not freeze the builtin on today's digest.
-        if image != profiles.effective_image(profile):
-            fields["docker_image"] = image
-    if body.runtime_profile is not None:
-        fields["runtime_profile"] = _validate_runtime_profile(body.runtime_profile)
-    if body.state_scope is not None:
-        fields["state_scope"] = _validate_state_scope(body.state_scope)
-    if body.env is not None:
-        fields["env"] = validated_env(body.env)
-    if "launcher" in body.model_fields_set:
-        fields["launcher"] = body.launcher
+    if profile.runner_guid:
+        return await _edit_binding(db, profile, body)
+    if "runner_guid" in body.model_fields_set:
+        raise HTTPException(422, "Only a launcher can select a runner.")
+    fields = await _runner_changes(db, profile, body)
+    if any(
+        field in fields and fields[field] != getattr(profile, field)
+        for field in ("kind", "runtime_profile")
+    ):
+        if profile.is_builtin:
+            raise HTTPException(
+                409, "The type and protocol of a built-in runner are fixed."
+            )
+        await _require_unused_runner(db, profile.guid)
 
     if (
         "name" in fields
@@ -446,12 +505,7 @@ async def update_runtime(
         raise HTTPException(
             409, "Runner in use. Clone it before changing its name or storage scope."
         )
-    async with _publishing(
-        db,
-        fields.get("launcher", getattr(profile, "launcher", None)),
-        fields.get("kind", profile.kind),
-        fields.get("runtime_profile", profile.runtime_profile),
-    ):
+    async with _publishing(db):
         updated = await profiles.update(db, profile, **fields)
     return _serialize(updated)
 
@@ -462,6 +516,9 @@ async def delete_runtime(guid: UUID, db: DatabaseSession, _admin: CurrentSuperus
     profile = await profiles.get_by_guid(db, guid)
     if profile is None:
         raise HTTPException(status_code=404, detail="Runtime not found")
+    if profile.launcher:
+        raise HTTPException(409, "Disable this launcher in the Games library.")
+    await _require_unused_runner(db, profile.guid)
     if await profiles.referenced_games(db, profile):
         raise HTTPException(409, "Runner in use. Reassign its games first.")
     try:

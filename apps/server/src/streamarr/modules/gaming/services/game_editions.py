@@ -109,6 +109,7 @@ async def game_editions(
     max_age: int | None,
     *,
     offers: set[UUID] | None = None,
+    omitted: set[UUID] | None = None,
 ) -> GameEditions:
     """One bounded projection of related games, independent of the ROM hierarchy.
 
@@ -156,7 +157,8 @@ async def game_editions(
                 guid=row.guid,
                 igdb_id=row.igdb_id,
                 title=row.title,
-                installed=row.on_disk or configured_game_start(row),
+                installed=(not omitted or row.guid not in omitted)
+                and (row.on_disk or configured_game_start(row)),
                 aliases="\n".join(s.casefold() for s in names if isinstance(s, str)),
             )
         )

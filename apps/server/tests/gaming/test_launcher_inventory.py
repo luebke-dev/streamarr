@@ -2,7 +2,6 @@
 
 import json
 import os
-import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -58,35 +57,11 @@ def test_steam_ignores_partial_downloads_runtimes_accounts_and_links(tmp_path):
         ]
 
 
-def _lutris(root):
-    db = root / ".local/share/lutris/pga.db"
-    db.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(db)
-    with con:
-        con.execute(
-            "CREATE TABLE games (id integer primary key, name, slug, installed)"
-        )
-        con.executemany(
-            "INSERT INTO games VALUES (?, ?, ?, ?)",
-            [
-                (1, "Battle.net", "battlenet", 1),
-                (2, "Uninstalled", "a", 0),
-                (3, "Local title", "b", 1),
-                (4, "Epic Games Launcher", "epic-games-store", 1),
-            ],
-        )
-    con.close()
-    return db
-
-
-def test_lutris_reads_only_installed_games_without_changing_database(tmp_path):
-    db = _lutris(tmp_path)
-    before = db.read_bytes()
-    for key in ("lutris", "battlenet"):
-        assert scan(BY_KEY[key], tmp_path) == [
-            Installation("lutris", "3", "Local title")
-        ]
-    assert db.read_bytes() == before
+def test_only_the_selected_store_is_scanned(tmp_path):
+    _write(tmp_path / ".local/share/lutris/pga.db", "unrelated data")
+    _write(tmp_path / ".config/itch/apps/Native Game/.itch/receipt.json.gz")
+    assert scan(BY_KEY["battlenet"], tmp_path) == []
+    assert [g.title for g in scan(BY_KEY["itchio"], tmp_path)] == ["Native Game"]
 
 
 def test_heroic_uses_local_install_records_not_the_account_library(tmp_path):
@@ -193,19 +168,8 @@ def test_store_records_open_the_store_without_exporting_paths(
     assert os.fsencode(tmp_path) not in encode(launcher, [game])
 
 
-def test_existing_rom_files_and_playlists_only(tmp_path):
-    rom = _write(tmp_path / "ROMs/nes/Game.nes")
-    playlist = {
-        "items": [
-            {"path": str(rom), "label": "Game"},
-            {"path": str(tmp_path / "missing.nes")},
-        ]
-    }
-    _write(tmp_path / ".config/retroarch/playlists/Test.lpl", json.dumps(playlist))
-    for key in ("es-de", "pegasus", "retroarch"):
-        [game] = scan(BY_KEY[key], tmp_path)
-        assert game.title == "Game"
-        assert game.direct_env() is None
+def test_offline_emulators_are_not_account_launchers():
+    assert not {"lutris", "es-de", "pegasus", "retroarch"} & BY_KEY.keys()
 
 
 def test_untrusted_game_ids_and_titles_are_not_commands():
@@ -222,7 +186,7 @@ def test_untrusted_game_ids_and_titles_are_not_commands():
     ]
     data = encode(launcher, games)
     assert decode(launcher, data) == games[:1]
-    assert decode(BY_KEY["lutris"], data) is None
+    assert decode(BY_KEY["heroic"], data) is None
     assert decode(launcher, b"{") is None
     assert decode(launcher, b"\xff") is None
     assert decode(launcher, data + b" " * MAX_BYTES) is None

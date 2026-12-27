@@ -28,7 +28,12 @@ from streamarr.modules.artwork.models.overlay import OverlayMediaScope
 from streamarr.modules.artwork.overlays.badges import enabled_badges
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
-from streamarr.modules.gaming.services import couch, launchers, roms, session_control
+from streamarr.modules.gaming.services import (
+    couch,
+    launchers,
+    roms,
+    session_control,
+)
 from streamarr.modules.gaming.services.container_profiles import (
     EmulatorSetupError,
     available_platforms,
@@ -51,6 +56,7 @@ from streamarr.modules.gaming.services.coordinator import (
     session_websocket_url,
     update_session_context,
 )
+from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_push import (
     INACTIVITY_KEY as _INACTIVITY_KEY,
 )
@@ -389,7 +395,10 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
         return None
     for option in await roms.choices(db, user, permissions, media_id):
         if str(option.guid) == preferred:
-            # An explicit platform choice still wins over a saved preference.
+            # Keep the preference if its system is temporarily unavailable, but
+            # let the resolver choose another enabled file for this launch.
+            if option.platform not in await offered_platforms(db):
+                return None
             return option if not platform or platform == option.platform else None
     raise HTTPException(422, "The selected ROM is unavailable. Choose a version on the game page.")
 
@@ -397,6 +406,8 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
 async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, permissions):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
     limit = require_game_stream_access(permissions)
+    if body.platform is not None and body.platform not in await offered_platforms(db):
+        raise HTTPException(403, "This platform is disabled in the Games library.")
     if body.platform is not None and (launcher or configured_game_start(game)):
         raise HTTPException(400, "A configured game has no platform selection")
     if launcher and (body.party_id or body.couch):
@@ -419,12 +430,50 @@ async def _launch_target(db, media_id: UUID, body: LaunchRequest, current_user, 
             config["save_game_guid"] = rom.owner
     except EmulatorSetupError as exc:
         raise HTTPException(422, str(exc)) from exc
+    await _check_game_offering(db, config, game, body, current_user, permissions)
     return game, launcher, config, limit
+
+
+def _game_home(current_user, media_item, launcher_profile, launch_config):
+    # Derive the persistent-state key (mounted as /home/retro). A "user"-scoped
+    # profile (e.g. steam) shares ONE state per user across all of that user's
+    # games — a single Steam login + one shared library — while a "game"-scoped
+    # profile keeps the legacy per-user-per-game isolation.
+    return compute_app_id(
+        user_guid=str(current_user.guid),
+        game_guid=str(
+            launchers.BY_KEY[launcher_profile.launcher].guid
+            if launcher_profile else launch_config.get("save_game_guid", media_item.guid)
+        ),
+        state_scope=launch_config.get("state_scope") or "game",
+        profile_name=launch_config.get("profile_name"),
+    )
+
+
+async def _check_game_offering(db, config, game, body, user, permissions):
+    """The resolved file and store decide the policy, including implicit starts."""
+    allowed = await offered_platforms(db)
+    platform = config.get("platform") or body.platform
+    profile = config.get("launcher_binding")
+    if profile is not None:
+        if not profile.launcher_enabled or not await launchers.permitted(db, user, permissions):
+            raise HTTPException(403, "Launcher unavailable")
+        if body.couch == "guest":
+            raise HTTPException(403, "A temporary player cannot use a personal launcher.")
+    if not platform:
+        if not configured_game_start(game) and config.get("profile_name") == "retro":
+            # A missing ROM can still initiate a download, which is independently scoped.
+            return
+        platform = "pc"
+    if platform not in allowed:
+        raise HTTPException(403, "This platform is disabled in the Games library.")
 
 
 async def _launch_environment(db, media_item, launcher_profile, launch_config, current_user, platform):
     """Check the selected payload before merging per-user controller overrides."""
-    app_env = launchers.launch_environment(launch_config.get("app_env"), launcher_profile)
+    app_env = launchers.launch_environment(
+        launch_config.get("app_env"), launch_config.get("launcher_binding") or launcher_profile
+    )
 
     if launcher_profile is None and not configured_game_start(media_item):
         env = app_env or {}
@@ -473,19 +522,7 @@ async def _start_game(media_id, body: LaunchRequest, request, db, current_user, 
     # resolve_launch_config; Coordinator enforces the host-path allowlist.
     app_mounts = launch_config.get("app_mounts") or None
 
-    # Derive the persistent-state key (mounted as /home/retro). A "user"-scoped
-    # profile (e.g. steam) shares ONE state per user across all of that user's
-    # games — a single Steam login + one shared library — while a "game"-scoped
-    # profile keeps the legacy per-user-per-game isolation.
-    app_id = compute_app_id(
-        user_guid=str(current_user.guid),
-        game_guid=str(
-            launchers.BY_KEY[launcher_profile.launcher].guid
-            if launcher_profile else launch_config.get("save_game_guid", media_item.guid)
-        ),
-        state_scope=launch_config.get("state_scope") or "game",
-        profile_name=launch_config.get("profile_name"),
-    )
+    app_id = _game_home(current_user, media_item, launcher_profile, launch_config)
 
     if body.couch == "guest":
         app_id = f"guest:{uuid4().hex}"

@@ -6,14 +6,12 @@ import hashlib
 import itertools
 import json
 import os
-import sqlite3
 import stat
 from collections.abc import Iterator
-from contextlib import closing
 from pathlib import Path
 
 from ..steam.library import read_steam_library
-from .catalog import LAUNCHERS, STORE_KEYS, Launcher
+from .catalog import LAUNCHERS, Launcher
 from .inventory import MAX_GAMES, Installation, installation
 
 Candidate = tuple[str, str, str]
@@ -41,30 +39,6 @@ def _json(path: Path):
         return json.loads(_text(path, 8 * 1024 * 1024))
     except FileNotFoundError:
         return None
-
-
-def _lutris(home: Path) -> Iterator[Candidate]:
-    db = home / ".local/share/lutris/pga.db"
-    if not db.is_file() or db.is_symlink():
-        return
-    with closing(
-        sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=0.25)
-    ) as con:
-        con.execute("PRAGMA query_only=ON")
-        con.execute("PRAGMA trusted_schema=OFF")
-        con.set_progress_handler(lambda: 1, 2000000)
-        if hasattr(con, "setlimit"):
-            con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
-        for row_id, name, slug in con.execute(
-            "SELECT id, name, slug FROM games WHERE installed=1 AND name IS NOT NULL "
-            "ORDER BY id LIMIT ?",
-            (MAX_GAMES + 50,),
-        ):
-            if (
-                str(slug).casefold() not in STORE_KEYS
-                and str(name).strip().casefold() not in _IGNORE
-            ):
-                yield "lutris", str(row_id), name
 
 
 def _heroic(home: Path) -> Iterator[Candidate]:
@@ -121,7 +95,6 @@ def _prefixes(home: Path) -> Iterator[Path]:
     for base in (
         home / ".wine",
         home / "Games",
-        home / ".local/share/lutris/runners/wine",
     ):
         if (base / "drive_c").is_dir():
             yield base / "drive_c"
@@ -159,7 +132,7 @@ def _store_manifests(key: str, drives: list[Path]) -> Iterator[Candidate]:
                         yield key, str(data["gameId"]), data.get("name", "")
 
 
-def _windows_store(key: str, home: Path) -> Iterator[Candidate]:
+def _store_games(key: str, home: Path) -> Iterator[Candidate]:
     drives = list(_prefixes(home))
     yield from _store_manifests(key, drives)
     # Restrict directory checks to the stores' game folders. Never recurse
@@ -203,64 +176,16 @@ def _windows_store(key: str, home: Path) -> Iterator[Candidate]:
             yield key, _install_id(directory), directory.name
 
 
-def _emulated(key: str, home: Path) -> Iterator[Candidate]:
-    # Only existing files listed by the emulator. Never return a ROM path.
-    if key == "retroarch":
-        playlists = home / ".config/retroarch/playlists"
-        for path in itertools.islice(playlists.glob("*.lpl"), 128):
-            data = _json(path)
-            if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-                continue
-            for row in data["items"]:
-                if not isinstance(row, dict) or not isinstance(row.get("path"), str):
-                    continue
-                rom = Path(row["path"].partition("#")[0])
-                if rom.is_absolute() and rom.is_file():
-                    yield key, _install_id(rom), row.get("label") or rom.stem
-    else:
-        root = home / "ROMs"
-        for folder in (root, home / "roms"):
-            for rom in itertools.islice(folder.glob("*/*"), MAX_GAMES * 2):
-                if (
-                    rom.suffix.lower()
-                    in {
-                        ".nes",
-                        ".sfc",
-                        ".smc",
-                        ".gb",
-                        ".gbc",
-                        ".gba",
-                        ".n64",
-                        ".z64",
-                        ".nds",
-                        ".chd",
-                        ".cue",
-                        ".gen",
-                        ".mdx",
-                        ".gcm",
-                        ".rvz",
-                        ".wbfs",
-                        ".wua",
-                    }
-                    and rom.is_file()
-                ):
-                    yield key, _install_id(rom), rom.stem
-
-
 def _candidates(launcher: Launcher, home: Path) -> Iterator[Candidate]:
     if launcher.key == "steam":
         for game in read_steam_library(home, installed_only=True):
             yield "steam", game["app_id"], game["name"] or f"Steam {game['app_id']}"
-    elif launcher.image == "lutris":
-        yield from _lutris(home)
-        if launcher.store:
-            yield from _windows_store(launcher.key, home)
+    elif launcher.runner == "wine" or launcher.key == "itchio":
+        yield from _store_games(launcher.key, home)
     elif launcher.key == "heroic":
         yield from _heroic(home)
     elif launcher.key == "prismlauncher":
         yield from _prism(home)
-    else:
-        yield from _emulated(launcher.key, home)
 
 
 def scan(launcher: Launcher, home: Path) -> list[Installation]:

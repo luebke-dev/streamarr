@@ -1,137 +1,143 @@
-"""Exercise the real image entrypoints with synthetic libraries, offline."""
+"""Check the real runner agent inside local images. No account, GPU or network."""
 
 import argparse
+import hashlib
 import json
-import sqlite3
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-BUILDER = Path(__file__).resolve().parents[2] / "images/launchers/build.py"
+BUILDER = Path(__file__).resolve().parents[2] / "images/runners/build.py"
 
-# Replace the store entrypoint so no launcher, login or GPU is needed. The
-# original Streamarr wrapper must forward the argument and start the reader.
-PROBE = """#!/usr/bin/python3 -I
-import hashlib, json, os, sys, time
+# Only test data lives inside the container. Load the same archive that the
+# runner entrypoint launches. No shell substitution and no writable host mount.
+PROBE = r"""
+import hashlib, json, os, shutil, sys, time
 from pathlib import Path
-assert sys.argv[1:] == ["probe"]
-path = Path("/run/streamarr-launcher/games.json")
-for _ in range(80):
-    if path.exists():
-        break
-    time.sleep(0.1)
-if path.exists():
-    assert path.stat().st_uid == 1000 and path.stat().st_mode & 0o777 == 0o640
-agent = Path("/opt/streamarr/agent.pyz")
-print(json.dumps([hashlib.sha256(agent.read_bytes()).hexdigest(),
-                  json.loads(path.read_bytes()) if path.exists() else None]))
+
+archive = Path("/opt/streamarr/agent.pyz")
+sys.path.insert(0, str(archive))
+from inventory.launchers import agent, bootstrap
+from inventory.launchers.catalog import BY_KEY
+from inventory.launchers.recipes import INSTALLERS
+
+assert os.geteuid() == 1000
+assert set(BY_KEY) == set(INSTALLERS)
+assert shutil.which("gamescope")
+assert os.access("/opt/streamarr/start.sh", os.X_OK)
+runner, *keys = sys.argv[1:]
+requirements = {
+    "wine": ["wine", "wineserver", "setup_dxvk", "zenity"],
+    "linux": ["bsdtar", "java", "zenity"],
+    "retro": ["retroarch"],
+    "ps5": ["/opt/kyty/kyty_emulator"],
+    "switch": ["/opt/ryujinx/Ryujinx"],
+    "switch2": ["/opt/NeXo2"],
+    "xboxone": ["wine"],
+    "xboxseries": ["wine"],
+}
+for binary in requirements.get(runner, []):
+    assert shutil.which(binary), binary
+
+def write(path, data=""):
+    file = agent.HOME / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(data)
+
+write(".local/share/Steam/steamapps/appmanifest_123.acf",
+      '"AppState" { "appid" "123" "name" "Fixture" "StateFlags" "4" }')
+write(".config/legendary/installed.json",
+      '{"fixture":{"title":"Fixture","install_path":"/home/retro"}}')
+write(".local/share/PrismLauncher/instances/test/instance.cfg", "name=Fixture")
+write(".local/share/PrismLauncher/instances/test/mmc-pack.json", "{}")
+write(".config/itch/apps/Fixture/.itch/receipt.json.gz")
+drive = ".wine/drive_c/"
+write(drive + "ProgramData/Epic/EpicGamesLauncher/Data/Manifests/test.item",
+      '{"LaunchExecutable":"game.exe","AppName":"Test","DisplayName":"Fixture"}')
+write(drive + "GOG Games/Fixture/goggame-1.info",
+      '{"playTasks":[{}],"gameId":1,"name":"Fixture"}')
+write(drive + "Games/Fixture/.build.info")
+write(drive + "Games/Fixture/Data/fixture")
+for root in ("Program Files/EA Games", "Program Files/Rockstar Games",
+             "Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games"):
+    write(drive + root + "/Fixture/test.exe")
+
+sys.argv[0] = str(archive)
+os.environ["STREAMARR_LAUNCHER_BINDING"] = "test"
+report = agent.OUTBOX / "games.json"
+for key in keys:
+    assert BY_KEY[key].runner == runner
+    with bootstrap._watch_inventory(runner, key):
+        for i in range(80):
+            if report.exists():
+                break
+            time.sleep(0.1)
+        assert report.is_file(), key
+        assert report.stat().st_uid == 1000 and report.stat().st_mode & 0o777 == 0o640
+        row = json.loads(report.read_bytes())
+        assert row["launcher"] == key, row
+        assert [game["title"] for game in row["games"]] == ["Fixture"], row
+    report.unlink()
+for invalid in ("", "unknown", "steam" if runner != "linux" else "battlenet"):
+    os.environ["STREAMARR_LAUNCHER"] = invalid
+    agent.main(runner)
+    assert not report.exists()
+print(hashlib.sha256(archive.read_bytes()).hexdigest())
 """
-
-
-def fixtures(home: Path) -> None:
-    def write(name: str, data: str = "") -> None:
-        path = home / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(data)
-
-    write(
-        ".local/share/Steam/steamapps/appmanifest_123.acf",
-        '"AppState" { "appid" "123" "name" "Fixture" "StateFlags" "4" }',
-    )
-    write(".local/share/lutris/pga.db")
-    db = sqlite3.connect(home / ".local/share/lutris/pga.db")
-    try:
-        with db:
-            db.execute(
-                "CREATE TABLE games (id integer primary key, name, slug, installed)"
-            )
-            db.execute("INSERT INTO games VALUES (123, 'Fixture', 'fixture', 1)")
-    finally:
-        db.close()
-    write(
-        ".config/legendary/installed.json",
-        '{"fixture":{"title":"Fixture","install_path":"/home/retro/ROMs"}}',
-    )
-    write(".local/share/PrismLauncher/instances/test/instance.cfg", "name=Fixture")
-    write(".local/share/PrismLauncher/instances/test/mmc-pack.json", "{}")
-    write("ROMs/nes/Fixture.nes")
-    write(
-        ".config/retroarch/playlists/Test.lpl",
-        '{"items":[{"path":"/home/retro/ROMs/nes/Fixture.nes"}]}',
-    )
-    # The unprivileged probe must be able to enter the fixture even with umask 077.
-    home.chmod(0o755)
-    for path in home.rglob("*"):
-        path.chmod(0o755 if path.is_dir() else 0o644)
-
-
-def probe(engine: str, folder: Path, image: str, key: str) -> tuple[str, dict | None]:
-    result = subprocess.check_output(
-        [
-            engine,
-            "run",
-            "--rm",
-            "--pull=never",
-            "--network=none",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--user=1000:1000",
-            "--pids-limit=32",
-            "--memory=192m",
-            "--tmpfs=/run/streamarr-launcher:rw,nosuid,nodev,noexec,size=2m,mode=0777",
-            "-v",
-            f"{folder}/home:/home/retro:ro,Z",
-            "-v",
-            f"{folder}/entrypoint.sh:/entrypoint.sh:ro,Z",
-            "-e",
-            f"STREAMARR_LAUNCHER={key}",
-            image,
-            "probe",
-        ],
-        timeout=30,
-    )
-    digest, report = json.loads(result)
-    return digest, report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=("docker", "podman"), default="docker")
-    parser.add_argument("launchers", nargs="*")
+    parser.add_argument(
+        "--image-prefix", help="prefix to which the runner key is appended"
+    )
+    parser.add_argument("runners", nargs="*", default=["all"])
     args = parser.parse_args()
     targets = json.loads(
         subprocess.check_output(
-            [sys.executable, "-B", BUILDER, "--matrix", *args.launchers]
+            [sys.executable, "-B", BUILDER, "--matrix", *args.runners]
         )
     )["include"]
-    with tempfile.TemporaryDirectory() as temp:
-        folder = Path(temp)
-        fixtures(folder / "home")
-        entry = folder / "entrypoint.sh"
-        entry.write_text(PROBE)
-        entry.chmod(0o755)
-        digests = set()
-        for target in targets:
-            for key in target["profiles"]:
-                digest, row = probe(args.engine, folder, target["image"], key)
-                digests.add(digest)
-                assert row and row["launcher"] == key, (key, row)
-                assert [game["title"] for game in row["games"]] == ["Fixture"], (
-                    key,
-                    row,
-                )
-                print(key, "OK", flush=True)
-        assert len(digests) == 1, "Expected the same agent in every runtime"
-        first = targets[0]
-        wrong_runtime = "lutris" if first["runtime"] == "steam" else "steam"
-        for key in ("", "unknown", wrong_runtime):
-            _, report = probe(args.engine, folder, first["image"], key)
-            assert report is None, (key, report)
-        print(
-            "Shared agent verified. Direct games and invalid profiles wrote no reports."
+    with tempfile.TemporaryDirectory() as context:
+        subprocess.run(
+            [sys.executable, "-B", BUILDER, "--context", context], check=True
         )
+        digest = hashlib.sha256((Path(context) / "agent.pyz").read_bytes()).hexdigest()
+    for target in targets:
+        key = target["runner"]
+        ref = args.image_prefix + key if args.image_prefix else target["image"]
+        reported = subprocess.check_output(
+            [
+                args.engine,
+                "run",
+                "--rm",
+                "-i",
+                "--pull=never",
+                "--network=none",
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--pids-limit=32",
+                "--memory=192m",
+                "--tmpfs=/run/streamarr-launcher:rw,nosuid,nodev,noexec,size=2m,mode=0777",
+                "--tmpfs=/home/retro:rw,nosuid,nodev,noexec,size=4m,mode=1777",
+                "--entrypoint=/usr/bin/python3",
+                ref,
+                "-I",
+                "-B",
+                "-S",
+                "-",
+                key,
+                *target["launchers"],
+            ],
+            input=PROBE,
+            text=True,
+            timeout=90,
+        )
+        assert reported.strip() == digest, f"Unexpected agent on {key}"
+        print(key, *target["launchers"], "OK", flush=True)
 
 
 if __name__ == "__main__":

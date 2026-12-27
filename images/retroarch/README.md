@@ -2,7 +2,7 @@
 
 The [RetroArch runtime](../../docs/docs/administration/game-streaming.md#retroarch) starts one game per container. Streamarr resolves a core and a ROM and launches them directly in kiosk mode. RetroArch quits when you close the game. Like [the Wine image](../wine), it runs through gamescope on a nested Wayland display.
 
-Compose and Helm pin the bundled RetroArch image with the other Streamarr services. For a local build, select your own image in the game profile. The example tag below is local and can differ from the tags published during the beta.
+Compose and Helm pin the bundled RetroArch image with the other Streamarr services. For a local build, select your own image in the game profile. The builder tags local development builds with `:dev`. The original seed reference `ghcr.io/luebke-dev/streamarr-retro:latest` follows the image provided by the installation while the built-in profile is unchanged.
 
 ## Launch contract
 
@@ -39,7 +39,7 @@ Streamarr checks for a user-supplied `roms/bios/<system>/` folder for PlayStatio
 
 ## Bundled cores
 
-The [supported systems table](../../docs/docs/administration/game-streaming.md#supported-systems) maps game folders to the default core. The `CORES` argument in the [Containerfile](Containerfile) controls the libraries fetched at build time. Keep that list and the backend registry in sync. The image includes `mednafen_psx_hw` as an alternative to the default `pcsx_rearmed`.
+The [supported systems table](../../docs/docs/administration/game-streaming.md#supported-systems) maps game folders to the default core. The `CORES` argument in the [Containerfile](../runners/Containerfile) controls the libraries fetched at build time. Keep that list and the backend registry in sync. The image includes `mednafen_psx_hw` as an alternative to the default `pcsx_rearmed`.
 
 ## Saves and BIOS
 
@@ -47,10 +47,10 @@ Save files and save states live under `/home/retro/saves` and `/home/retro/state
 
 ## Local standalone targets
 
-The same Containerfile provides separate targets for `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries`. See [experimental standalone emulators](../../docs/docs/administration/game-streaming.md#experimental-standalone-emulators) for prerequisites and formats. These are local builds. They require a matching admin-created console profile. The default build omits these targets and their dependencies.
+The [shared runner build](../runners) provides separate targets for `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries`. See [experimental standalone emulators](../../docs/docs/administration/game-streaming.md#experimental-standalone-emulators) for prerequisites and formats. These are local builds. They require a matching admin-created console profile. The default build omits these targets and their dependencies.
 
 ```sh
-docker build --target switch2 -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-switch2:local images/retroarch
+python3 images/runners/build.py switch2
 ```
 
 ## Build
@@ -58,5 +58,5 @@ docker build --target switch2 -f images/retroarch/Containerfile -t ghcr.io/luebk
 From the repository root, run the following command.
 
 ```sh
-docker build -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-retro:latest images/retroarch
+python3 images/runners/build.py retro
 ```

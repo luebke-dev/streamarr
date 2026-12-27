@@ -22,32 +22,47 @@ vi.mock('src/shared/utils/logger', () => ({ logger: { debug: vi.fn(), error: vi.
 const steam = { title: 'Steam', guid: 'game-steam', launcher: 'steam', available: true }
 const battle = { title: 'Battle.net', guid: 'game-battle', launcher: 'battlenet', available: true }
 
-const steamProfile = {
-  ...steam,
-  name: 'steam',
-  kind: 'steam',
-  state_scope: 'user',
+const wine = {
+  guid: 'runner-wine',
+  name: 'wine',
+  kind: 'wine',
   runtime_profile: 'gow-app',
-  docker_image: 'ghcr.io/luebke-dev/streamarr-game-steam:v1',
-  inventory_repositories: ['streamarr-game-steam', 'streamarr-launcher-steam'],
-  base_image: 'ghcr.io/games-on-whales/steam:edge',
-  env: { STEAM_STARTUP_FLAGS: '-bigpicture steam://rungameid/{app_ref}' },
+  state_scope: 'game',
+  docker_image: 'ghcr.io/luebke-dev/streamarr-runner-wine:dev',
+  is_builtin: true,
+  env: { WINEESYNC: '1' },
 }
-const battleProfile = {
+const linux = { ...wine, guid: 'runner-linux', name: 'linux', kind: 'linux', env: {} }
+const binding = {
   ...battle,
+  kind: 'launcher',
   name: 'battlenet',
-  kind: 'lutris',
   state_scope: 'user',
   runtime_profile: 'gow-app',
-  docker_image: 'ghcr.io/luebke-dev/streamarr-game-lutris:v1',
-  inventory_repositories: ['streamarr-game-lutris', 'streamarr-launcher-battlenet'],
-  base_image: 'ghcr.io/games-on-whales/lutris:edge',
-  env: { LUTRIS_ARGS: 'lutris:battlenet', WOLF_LUTRIS_GAMEPAD_UI_ENABLE: '0' },
+  runner_guid: wine.guid,
+  env: { GAME_ARGS: '--profile' },
+  launcher_enabled: true,
 }
 
 async function profileEditor(existing = []) {
   api.get.mockImplementation(async (uri) => ({
-    data: uri.endsWith('/launcher-presets') ? [steamProfile, battleProfile] : existing,
+    data: uri.endsWith('/launcher-presets')
+      ? [
+          { ...steam, runner: 'linux' },
+          { ...battle, runner: 'wine' },
+        ]
+      : uri.endsWith('/emulator-presets')
+        ? [
+            {
+              name: 'switch',
+              kind: 'emulator',
+              title: 'Switch',
+              docker_image: 'streamarr-switch:local',
+              runtime_profile: 'gow-app',
+              state_scope: 'game',
+            },
+          ]
+        : existing,
   }))
   const view = mount(GameRuntimesPage, {
     global: {
@@ -66,110 +81,54 @@ async function profileEditor(existing = []) {
   return view
 }
 
-it('fills a blank profile from a store preset and never overwrites customized launch settings', async () => {
-  const page = await profileEditor()
-  const form = page.vm
-  form.selectLauncher('steam')
-  expect(form.collectEnv()).toEqual(steamProfile.env)
-  form.selectLauncher('battlenet')
-  expect(form.collectEnv()).toEqual(battleProfile.env)
-  expect(form.form.docker_image).toBe(battleProfile.docker_image)
-  form.form.state_scope = 'game'
-  form.selectLauncher(null)
-  expect(form.form.state_scope).toBe('game')
-  expect(form.form.launcher).toBeNull()
-  expect(form.collectEnv()).toEqual(battleProfile.env)
-  form.selectLauncher('battlenet')
-  api.post.mockResolvedValueOnce({ data: {} })
+it('only offers compatible runners and keeps launcher updates free of images and commands', async () => {
+  const view = await profileEditor([linux, wine, binding])
+  const form = view.vm
+  form.openEdit(binding)
+  expect(form.compatible).toEqual([{ value: wine.guid, label: wine.name }])
+  expect(form.runners).toHaveLength(2)
+  expect(form.bindings).toEqual([binding])
+  expect(form.inUse(wine)).toBe(true)
+  expect(form.inUse(linux)).toBe(false)
+  form.settings = { GAME_ARGS: '--new' }
+  api.put.mockResolvedValue({ data: {} })
+  await form.save()
+  expect(api.put).toHaveBeenCalledWith('/api/game-runtimes/game-battle', {
+    runner_guid: wine.guid,
+    env: { GAME_ARGS: '--new' },
+  })
+  view.unmount()
+})
+
+it('clones only a runner and preserves custom variables', async () => {
+  const view = await profileEditor([wine])
+  const form = view.vm
+  form.clone(wine)
+  expect(form.form.name).toBe('')
+  expect(form.binding).toBe(false)
+  form.form.name = 'win-copy'
+  api.post.mockResolvedValue({ data: {} })
   await form.save()
   expect(api.post).toHaveBeenCalledWith('/api/game-runtimes', {
-    name: 'battlenet',
-    kind: 'lutris',
-    env: battleProfile.env,
-    launcher: 'battlenet',
+    name: 'win-copy',
+    kind: 'wine',
+    runtime_profile: 'gow-app',
     state_scope: 'game',
-    docker_image: battleProfile.docker_image,
-    runtime_profile: 'gow-app',
+    docker_image: wine.docker_image,
+    env: wine.env,
   })
-  page.unmount()
+  view.unmount()
 })
 
-it('reuses existing profiles explicitly and cloning cannot publish a duplicate card', async () => {
-  const local = {
-    ...steamProfile,
-    guid: 'existing',
-    is_builtin: true,
-    launcher: null,
-    docker_image: 'registry.example.org/custom:latest',
-    env: { STEAM_STARTUP_FLAGS: '-bigpicture' },
-  }
-  const page = await profileEditor([local, battleProfile])
-  const form = page.vm
-  expect(form.launcherOptions.find((entry) => entry.value === 'battlenet').disable).toBe(true)
-  form.selectLauncher('steam')
-  expect(form.existingProfile.guid).toBe('existing')
-  await form.save()
-  expect(api.post).not.toHaveBeenCalled()
-  form.reuseExisting()
-  expect(api.put).not.toHaveBeenCalled()
-  api.put.mockResolvedValueOnce({ data: {} })
-  await form.save()
-  expect(api.put).toHaveBeenCalledWith('/api/game-runtimes/existing', {
-    kind: 'steam',
-    env: local.env,
-    launcher: 'steam',
-    state_scope: 'user',
-    docker_image: local.docker_image,
-    runtime_profile: 'gow-app',
-  })
-  form.clone(battleProfile)
-  expect(form.form.launcher).toBeNull()
-  expect(form.form.name).toBe('')
-  page.unmount()
-})
-
-it('can opt into the inventory image without touching the profile name, storage or custom environment', async () => {
-  const page = await profileEditor()
-  const form = page.vm
-  form.selectLauncher('steam')
-  const env = form.collectEnv()
-  form.form.state_scope = 'game'
-  form.form.name = 'my-profile'
-  form.useLauncherImage(false)
-  expect(form.form.docker_image).toBe(steamProfile.base_image)
-  expect(form.hasScannerImage).toBe(false)
-  form.useLauncherImage(true)
-  expect(form.form.docker_image).toBe(steamProfile.docker_image)
-  expect(form.hasScannerImage).toBe(true)
-  expect(form.collectEnv()).toEqual(env)
-  expect(form.form.name).toBe('my-profile')
-  expect(form.form.state_scope).toBe('game')
-  expect(api.put).not.toHaveBeenCalled()
-  page.unmount()
-})
-
-it('explains the local build only for the matching preset and recognizes mirrored helpers', async () => {
-  const page = await profileEditor()
-  const form = page.vm
-  form.selectLauncher('battlenet')
-  expect(form.launcherBuildCommand).toBe('python3 images/launchers/build.py battlenet')
-  form.form.docker_image = 'mirror/streamarr-game-lutris:pilot'
-  expect(form.hasScannerImage).toBe(true)
-  expect(form.launcherBuildCommand).toBe('')
-  form.form.docker_image = 'mirror/streamarr-launcher-ubisoft-connect:v1'
-  expect(form.hasScannerImage).toBe(false)
-  form.form.docker_image = 'registry.example.org:5000/games/streamarr-launcher-battlenet:pilot'
-  expect(form.hasScannerImage).toBe(true)
-  expect(form.launcherBuildCommand).toBe('')
-  form.form.docker_image = `mirror/streamarr-launcher-battlenet@sha256:${'a'.repeat(64)}`
-  expect(form.hasScannerImage).toBe(true)
-  form.form.runtime_profile = 'gow-steam'
-  expect(form.hasScannerImage).toBe(false)
-  form.form.runtime_profile = battleProfile.runtime_profile
-  form.form.docker_image = steamProfile.docker_image
-  expect(form.hasScannerImage).toBe(false)
-  expect(form.launcherBuildCommand).toBe('')
-  page.unmount()
+it('keeps emulator targets independent of account launchers', async () => {
+  const view = await profileEditor()
+  const form = view.vm
+  form.selectEmulator(form.emulators[0])
+  expect(form.binding).toBe(false)
+  expect(form.emulatorCommand).toBe('python3 images/runners/build.py switch')
+  form.selectEmulator(null)
+  expect(form.emulatorCommand).toBe('')
+  view.unmount()
 })
 
 function view(mediaType = 'GAMES') {
@@ -259,45 +218,23 @@ it('offers a single launcher row in both Games editors including when the row is
   expect(includesLaunchers({ ...games, section })).toBe(true)
 })
 
-it('shows every launcher immediately and reuses the same cards to manage profiles', async () => {
+it('links admins to the single Games library selector, including on an empty library', async () => {
   auth.isSuperuser = true
-  api.get.mockResolvedValueOnce({ data: [steam, { ...battle, available: false }] })
+  api.get.mockResolvedValueOnce({ data: [] })
   const row = view()
   await flushPromises()
+  expect(row.get('q-btn-stub').attributes('to')).toBe('/admin/libraries/games?section=offerings')
+  expect(row.findAll('[data-store]')).toHaveLength(0)
   expect(api.get).toHaveBeenCalledTimes(1)
-  expect(row.findAll('[data-store]')).toHaveLength(2)
-  await row.get('[data-store="battlenet"]').trigger('click')
-  expect(push).toHaveBeenCalledWith({
-    name: 'admin-game-profiles',
-    state: { launcherPreset: 'battlenet' },
-  })
-  await row.vm.toggleManagement()
-  expect(api.get).toHaveBeenCalledTimes(1)
-  expect(row.findAll('[data-store]')).toHaveLength(2)
-  expect(row.get('[data-store="battlenet"]').classes()).toContain('setup-tile')
-  await row.get('[data-store="battlenet"]').trigger('click')
-  expect(push).toHaveBeenLastCalledWith({
-    name: 'admin-game-profiles',
-    state: { launcherPreset: 'battlenet' },
-  })
-  await row.get('[data-store="steam"]').trigger('click')
-  expect(push).toHaveBeenLastCalledWith({
-    name: 'admin-game-profiles',
-    state: { launcherPreset: 'steam' },
-  })
-  expect(row.emitted('play-item')).toBeUndefined()
-  expect(api.post).not.toHaveBeenCalled()
-  await row.vm.toggleManagement()
-  expect(row.findAll('[data-store]')).toHaveLength(2)
   row.unmount()
 })
 
-it('shows unavailable launchers without granting start or setup, even on a direct handler call', async () => {
+it('ignores unavailable launchers even on a direct handler call', async () => {
   const unavailable = { ...battle, available: false }
   api.get.mockResolvedValueOnce({ data: [steam, unavailable] })
   const row = view()
   await flushPromises()
-  expect(row.get('[data-store="battlenet"]').element.disabled).toBe(true)
+  expect(row.find('[data-store="battlenet"]').exists()).toBe(false)
   await row.vm.open(unavailable)
   expect(row.emitted('play-item')).toBeUndefined()
   expect(push).not.toHaveBeenCalled()
@@ -346,7 +283,6 @@ it('keeps stores out of Home, other libraries and unauthorized accounts', async 
   const row = view()
   await flushPromises()
   expect(row.find('section').exists()).toBe(false)
-  await row.vm.toggleManagement()
   expect(api.get).toHaveBeenCalledTimes(1)
 })
 
@@ -456,8 +392,8 @@ it('does not resume a launcher after leaving the games page', async () => {
   }
 })
 
-it('renders all launchers in one grid without requiring a second request or a management toggle', async () => {
-  const games = Array.from({ length: 14 }, (_, i) => ({
+it('renders only the launchers offered by the server, in a single request', async () => {
+  const games = Array.from({ length: 10 }, (_, i) => ({
     ...steam,
     guid: String(i),
     launcher: 'launcher-' + i,
@@ -466,8 +402,8 @@ it('renders all launchers in one grid without requiring a second request or a ma
   api.get.mockResolvedValueOnce({ data: games })
   const row = view()
   await flushPromises()
-  expect(row.get('.launcher-grid').findAll('[data-store]')).toHaveLength(14)
-  expect(row.findAll('[data-store]:disabled')).toHaveLength(11)
+  expect(row.get('.launcher-grid').findAll('[data-store]')).toHaveLength(3)
+  expect(row.findAll('[data-store]:disabled')).toHaveLength(0)
   expect(api.get).toHaveBeenCalledTimes(1)
   row.unmount()
 })

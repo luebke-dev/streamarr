@@ -22,13 +22,13 @@ If a title has several ROMs, choose **ROM version** on its detail page. Compare 
 
 ## Opening a launcher
 
-If you have launcher access, **Games → Launchers** shows every supported launcher. Select a configured card to open it. A card marked **Not set up** needs an [administrator to configure it](../administration/game-streaming.md#show-launchers-on-games).
+**Games → Launchers** shows the stores your [administrator has enabled](../administration/game-streaming.md#show-launchers-on-games) for your account. Choose a store and a resolution. The first launch may take longer while Streamarr downloads and verifies the installer. Complete any installation prompts and sign in directly in the store window. Keep the default installation folder so the next start can find the client.
 
-Sign in directly in the store window. Steam opens in Big Picture. Battle.net and several other stores use Lutris, which may ask you to install the store on first launch. Heroic lets you choose between Epic Games, GOG and Amazon Games.
+Steam opens in Big Picture. Heroic supports Epic Games, GOG and Amazon Games. Windows store clients such as Battle.net run through Wine. Games, subscriptions and store accounts are separate from Streamarr.
 
-Choose a resolution as you would for a game. Selecting a launcher with an active session lets you resume it. A launcher login does not start a broadcast automatically. If you are already broadcasting, stop sharing before entering account details.
+Selecting a launcher with an active session lets you resume it. A launcher login does not start a broadcast automatically. If you are already broadcasting, stop sharing before entering account details.
 
-When detection is enabled, let the launcher finish installing the game and give it a few seconds to update the list. Return to **Games** and select the installed count next to **Launchers**. **My installed games** shows your personal collection. Select a play icon to start a title directly. **Open in** takes you to the launcher so you can select the game there.
+Let the launcher finish installing the game and give it a few seconds to update the list. Return to **Games** and select the installed count next to **Launchers**. **My installed games** shows your personal collection. Select a play icon to start a title directly. **Open in** takes you to the launcher so you can select the game there.
 
 You can still start a configured game directly from its poster. Your personal installations stay separate from the shared library.
 

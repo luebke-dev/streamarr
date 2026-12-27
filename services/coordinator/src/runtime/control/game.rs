@@ -97,7 +97,18 @@ fn approved_image(image: &str, default: &str, extra: &[String]) -> bool {
             .strip_prefix("ghcr.io/luebke-dev/streamarr-")
             .is_some_and(|s| {
                 !s.contains('/')
-                    && (s == "retro" || s.starts_with("game-") || s.starts_with("launcher-"))
+                    && (matches!(
+                        s,
+                        "runner-linux"
+                            | "runner-wine"
+                            | "retro"
+                            | "ps5"
+                            | "switch"
+                            | "switch2"
+                            | "xboxone"
+                            | "xboxseries"
+                    ) || s.starts_with("game-")
+                        || s.starts_with("launcher-"))
             })
         || extra.iter().any(|r| r == name)
 }
@@ -290,11 +301,25 @@ mod tests {
     fn operator_can_allow_an_exact_repository_without_opening_the_registry() {
         let image = "registry.example:5000/games/client:stable";
         let extra = ["registry.example:5000/games/custom".into()];
-        let allowed = |s| approved_image(s, image, &extra);
+        let allowed = |s: &str| approved_image(s, image, &extra);
         assert!(allowed("registry.example:5000/games/client:next"));
         assert!(allowed("registry.example:5000/games/custom:latest"));
         assert!(allowed(
             "ghcr.io/luebke-dev/streamarr-launcher-steam:stable"
+        ));
+        for key in [
+            "runner-wine",
+            "runner-linux",
+            "retro",
+            "switch",
+            "ps5",
+            "xboxseries",
+        ] {
+            assert!(allowed(&format!("ghcr.io/luebke-dev/streamarr-{key}:dev")));
+        }
+        assert!(!allowed("ghcr.io/luebke-dev/streamarr-runner-base:dev"));
+        assert!(!allowed(
+            "ghcr.io/luebke-dev/streamarr-runner-wine-extra:dev"
         ));
         assert!(!allowed("ghcr.io/unrelated/game:stable"));
         assert!(!allowed("ghcr.io/games-on-whales-other/steam:edge"));

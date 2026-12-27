@@ -287,6 +287,8 @@ class SimpleLibraryConfig(LibraryStorageConfig):
     enable_on_demand_downloads: bool
     naming: NamingConfig
     allowed_platforms: list[str] = Field(default_factory=list)
+    allowed_launchers: list[str] = Field(default_factory=list)
+    game_platforms: list[dict[str, str]] = Field(default_factory=list)
 
 
 # Update Models
@@ -333,7 +335,8 @@ class SimpleLibraryUpdate(LibraryStorageUpdate):
 
     enable_on_demand_downloads: bool | None = None
     naming: dict[str, str | bool] | None = None
-    allowed_platforms: list[str] | None = None  # For games: filter by platform
+    allowed_platforms: list[str] | None = Field(default=None, max_length=128)
+    allowed_launchers: list[str] | None = Field(default=None, max_length=64)
 
 
 # Preview Models

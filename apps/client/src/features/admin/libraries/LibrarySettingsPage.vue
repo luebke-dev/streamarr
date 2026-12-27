@@ -20,7 +20,7 @@
     v-slot="{ active, opened, current }"
   >
     <section :aria-label="current.label" :data-section="active">
-      <template v-for="area in ['general', 'naming', 'cleanup']" :key="area">
+      <template v-for="area in ['general', 'offerings', 'naming', 'cleanup']" :key="area">
         <SettingsForm
           v-if="opened.has(area)"
           v-show="active === area"
@@ -36,6 +36,12 @@
             v-if="area === 'general'"
             :library="data.type"
             :model-value="values"
+            :busy="busy"
+          />
+          <GameOfferings
+            v-else-if="area === 'offerings'"
+            :model-value="values"
+            :platforms="data.config.game_platforms"
             :busy="busy"
           />
           <LibraryNaming
@@ -84,6 +90,7 @@ import SettingsForm from '../configuration/SettingsForm.vue'
 import LibraryOverlays from '../overlays/LibraryOverlays.vue'
 import { getLibrary, getLibraryConfig, saveLibraryConfig } from './libraryAdminService'
 import LibraryGeneral from './LibraryGeneral.vue'
+import GameOfferings from './GameOfferings.vue'
 import LibraryNaming from './LibraryNaming.vue'
 import FavoriteCleanupSettings from './FavoriteCleanupSettings.vue'
 import GameLibraryAudit from './GameLibraryAudit.vue'
@@ -123,6 +130,7 @@ const sections = computed(() => {
   const { type, config } = data.value
   return [
     ['general', 'mdi-tune'],
+    ['offerings', 'mdi-gamepad-variant-outline', type === 'games'],
     ['overlays', 'mdi-image-multiple-outline'],
     ['quality', 'mdi-sort-variant'],
     ['scoring', 'mdi-scale-balance', ['movies', 'shows'].includes(type)],
@@ -141,7 +149,16 @@ const sections = computed(() => {
 
 // The API returns the entire library. A new baseline belongs only to the saved
 // section. In particular a path or naming edit must never send a cleanup policy.
-function project(area, { naming, favorite_cleanup, ...general }) {
+function project(
+  area,
+  { naming, favorite_cleanup, allowed_platforms, allowed_launchers, ...general },
+) {
+  delete general.game_platforms
+  if (area === 'offerings')
+    return {
+      allowed_platforms: [...(allowed_platforms || [])],
+      allowed_launchers: [...(allowed_launchers || [])],
+    }
   if (area === 'naming') return { naming: { ...naming.current } }
   if (area === 'cleanup') return { favorite_cleanup: { ...favorite_cleanup } }
   return general

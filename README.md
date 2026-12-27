@@ -92,7 +92,7 @@ Organize books into reading lists, open an EPUB from its cover and resume on ano
 
 ### Games
 
-Pick a title and press **Play** to stream it from your server. Streamarr uses Coordinator for game streaming and supports Steam, Wine and RetroArch.
+Pick a title and press **Play** to stream it from your server. Coordinator runs native Linux games, Wine, RetroArch and standalone emulators. Choose which [platforms and stores](https://streamarr.luebke.dev/administration/game-streaming/#show-launchers-on-games) to offer. Players can [back up and restore supported game saves](https://streamarr.luebke.dev/user-guide/games/#back-up-and-restore-a-game) on Docker hosts.
 
 Missing a game? Streamarr can search your [Newznab and Torznab indexers](https://streamarr.luebke.dev/administration/indexers/) for matching releases. Choose a version for your platform. PC games and some emulators need additional setup after download.
 

@@ -14,6 +14,7 @@ export default {
     cleanupKeep:
       'Only media files are removed. Artwork, analysis data, markers, preview images and playback history are preserved.',
     sections: {
+      offerings: 'Platforms & launchers',
       general: 'General',
       overlays: 'Cards & overlays',
       quality: 'Quality',
@@ -38,9 +39,16 @@ export default {
     allowedLanguages: 'Allowed languages',
     allowedLanguagesHint: 'Leave empty to allow all languages.',
     multiLanguage: 'Multilingual',
-    allowedPlatforms: 'Visible platforms',
-    allowedPlatformsHint: 'Leave empty to show all platforms in the library row.',
-    platformsFailed: 'Could not load platforms.',
+    allowedPlatforms: 'Platforms',
+    choosePlatforms: 'Choose platforms',
+    allPlatforms: 'All supported platforms',
+    allowedPlatformsHint:
+      'Leave empty to offer all platforms. Applies to game launches and downloads.',
+    allowedLaunchers: 'Launchers',
+    launcherHelp:
+      'The runner downloads the launcher on first use. Each player signs in separately and needs launcher permission.',
+    launchersPc: 'Include PC to offer launchers. Your selection stays saved.',
+    launchersFailed: 'Could not load launchers.',
     settingsLoadError: 'Could not load library settings.',
     discardChanges: 'Discard changes in {sections} and leave this library?',
     namingSettings: 'Folders and files',

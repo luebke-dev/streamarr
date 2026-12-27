@@ -1286,11 +1286,11 @@ async def get_media_availability(
     )
 
     if game_platform is not None:
-        from streamarr.modules.gaming.services.game_platforms import SUPPORTED_PLATFORMS
+        from streamarr.modules.gaming.services.game_offerings import offered_platforms
 
         if (
             media_item.media_type != MediaType.GAMES
-            or game_platform not in SUPPORTED_PLATFORMS
+            or game_platform not in await offered_platforms(db)
         ):
             raise HTTPException(422, "Unknown game platform")
     avail = await availability_service.check_availability(

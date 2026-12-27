@@ -482,13 +482,13 @@ class ReleaseSearchService:
         options: dict[str, Any] = {}
         title = media_item.title
         if media_item.media_type == MediaType.GAMES:
-            from streamarr.modules.gaming.services.game_platforms import (
-                SUPPORTED_PLATFORMS,
+            from streamarr.modules.gaming.services.game_offerings import (
+                offered_platforms,
             )
 
             # This cache belongs to the title. Never narrow another user's results
             # to a selected ROM or to the platform a scan happened to encounter.
-            options.update(is_game=True, game_platforms=SUPPORTED_PLATFORMS)
+            options.update(is_game=True, game_platforms=await offered_platforms(self.db))
         elif media_item.media_type == MediaType.BOOKS:
             options.update(is_book=True, author=media_item.parent.title if media_item.parent else None)
         elif media_item.media_type == MediaType.MOVIES and media_item.original_title:

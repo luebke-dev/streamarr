@@ -9,8 +9,6 @@ import { computed } from 'vue'
 const props = defineProps({ launcher: { type: String, required: true } })
 const symbols = {
   prismlauncher: 'mdi-cube-outline',
-  'es-de': 'mdi-view-carousel-outline',
-  pegasus: 'mdi-feather',
 }
 const icon = computed(() => {
   const key = props.launcher

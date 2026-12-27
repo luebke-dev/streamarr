@@ -204,6 +204,10 @@ Pulls passwords from the Secret produced by secrets.yaml.
   value: "http://{{ include "streamarr.coordinatorHost" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:{{ .Values.coordinator.service.apiPort }}"
 - name: STREAMARR_RETRO_IMAGE
   value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.retroImage) | quote }}
+- name: STREAMARR_LINUX_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.linuxImage) | quote }}
+- name: STREAMARR_WINE_IMAGE
+  value: {{ include "streamarr.image" (dict "ctx" . "img" .Values.coordinator.wineImage) | quote }}
 - name: COORDINATOR_PUBLIC_URL
   value: {{ .Values.coordinator.publicUrl | quote }}
 - name: COORDINATOR_DEFAULT_RUNTIME_PROFILE

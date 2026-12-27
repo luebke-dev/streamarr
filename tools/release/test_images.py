@@ -96,7 +96,10 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(call.args[0][:2], ["cosign", "verify"])
 
     def test_release_bundles_pin_all_app_images_and_allow_an_explicit_override(self):
-        for name, count in (("docker-compose.yml", 6), ("runner.yaml", 1)):
+        for name, count in (
+            ("docker-compose.yml", len(images.IMAGES) - 1),
+            ("runner.yaml", 1),
+        ):
             with self.subTest(file=name):
                 template = (images.DEPLOY / name).read_text()
                 pins = {key: "2026.1.0@" + DIGEST for key in images.IMAGES}

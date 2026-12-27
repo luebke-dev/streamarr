@@ -201,7 +201,7 @@ def _runtime(row, path, runtimes, report):
     )
     if not profile:
         report("profile", row)
-    elif not profile.docker_image.strip():
+    elif not profiles.effective_image(profile).strip():
         report("image", row)
     elif (
         not retro

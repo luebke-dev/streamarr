@@ -9,305 +9,222 @@
       <q-spinner color="primary" size="3em" />
     </div>
 
-    <!-- Runtimes List -->
-    <q-table
-      v-else
-      class="admin-card profiles"
-      :rows="runtimes"
-      :columns="columns"
-      row-key="guid"
-      :pagination="{ rowsPerPage: 0 }"
-      hide-pagination
-      flat
-      bordered
-      dark
-    >
-      <template v-slot:body-cell-name="props">
-        <q-td :props="props">
-          <div class="row items-center q-gutter-xs">
-            <span class="text-weight-medium">{{ props.row.name }}</span>
-            <q-chip
-              v-if="props.row.launcher"
-              dense
-              size="sm"
-              color="primary"
-              text-color="white"
-              icon="mdi-rocket-launch-outline"
-              :label="launcherName(props.row.launcher)"
-            />
-            <q-chip
-              v-if="props.row.is_builtin"
-              dense
-              size="sm"
-              color="blue-grey-7"
-              text-color="white"
-              :label="$t('adminRuntimes.builtin')"
-            />
-          </div>
-        </q-td>
-      </template>
-
-      <template v-slot:body-cell-docker_image="props">
-        <q-td :props="props" class="profile-image">
-          <code class="runtime-image">{{ props.row.docker_image }}</code>
-        </q-td>
-      </template>
-
-      <template v-slot:body-cell-runtime_profile="props">
-        <q-td :props="props">
-          <q-chip
-            dense
-            size="sm"
-            color="deep-purple-6"
-            text-color="white"
-            :label="props.row.runtime_profile"
+    <div v-else class="profiles">
+      <section>
+        <h2>{{ t('adminRuntimes.runners') }}</h2>
+        <p>{{ t('adminRuntimes.runnerHelp') }}</p>
+        <q-list class="profile-list">
+          <q-item v-for="row in runners" :key="row.guid" class="admin-card profile">
+            <q-item-section avatar>
+              <q-icon :name="runnerIcon(row.kind)" size="25px" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label class="text-weight-medium">{{ row.name }}</q-item-label>
+              <q-item-label caption class="text-grey-5">
+                {{ row.kind }} · {{ t('adminRuntimes.scope.' + row.state_scope) }}
+              </q-item-label>
+              <code class="runtime-image" :title="row.docker_image">{{
+                compactImage(row.docker_image)
+              }}</code>
+            </q-item-section>
+            <q-item-section side>
+              <div class="row no-wrap">
+                <q-btn
+                  flat
+                  dense
+                  round
+                  icon="mdi-pencil"
+                  :aria-label="t('common.edit')"
+                  @click="openEdit(row)"
+                />
+                <q-btn
+                  flat
+                  dense
+                  round
+                  icon="mdi-dots-vertical"
+                  :aria-label="t('adminRuntimes.actions')"
+                >
+                  <q-menu auto-close>
+                    <q-list>
+                      <q-item clickable @click="clone(row)">
+                        <q-item-section avatar><q-icon name="mdi-content-copy" /></q-item-section>
+                        <q-item-section>{{ t('runner.clone') }}</q-item-section>
+                      </q-item>
+                      <q-item
+                        v-if="!row.is_builtin"
+                        clickable
+                        :disable="inUse(row)"
+                        @click="confirmDelete(row)"
+                      >
+                        <q-item-section avatar><q-icon name="mdi-delete-outline" /></q-item-section>
+                        <q-item-section>{{ t('common.delete') }}</q-item-section>
+                      </q-item>
+                    </q-list>
+                  </q-menu>
+                </q-btn>
+              </div>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </section>
+      <section>
+        <div class="row items-center justify-between q-gutter-sm">
+          <h2>{{ t('adminLibrary.allowedLaunchers') }}</h2>
+          <q-btn
+            flat
+            no-caps
+            icon-right="mdi-chevron-right"
+            to="/admin/libraries/games?section=offerings"
+            :label="t('adminRuntimes.manageStores')"
           />
-        </q-td>
-      </template>
-
-      <template v-slot:body-cell-state_scope="props">
-        <q-td :props="props">
-          <q-chip
-            dense
-            size="sm"
-            :color="props.row.state_scope === 'user' ? 'teal-7' : 'grey-8'"
-            text-color="white"
-            :label="$t(`adminRuntimes.scope.${props.row.state_scope}`)"
-          />
-        </q-td>
-      </template>
-
-      <template v-slot:body-cell-env="props">
-        <q-td :props="props">
-          <span class="compact-label text-grey-5">{{ props.col.label }}</span>
-          <span class="text-grey-5">{{ envCount(props.row.env) }}</span>
-        </q-td>
-      </template>
-
-      <template v-slot:body-cell-actions="props">
-        <q-td :props="props" class="profile-actions">
-          <q-btn
-            flat
-            dense
-            round
-            icon="mdi-content-copy"
-            :aria-label="t('runner.clone')"
-            @click="clone(props.row)"
+        </div>
+        <p>{{ t('adminRuntimes.bindingHelp') }}</p>
+        <q-list class="profile-list">
+          <q-item
+            v-for="row in bindings"
+            :key="row.guid"
+            class="admin-card profile"
+            clickable
+            @click="openEdit(row)"
           >
-            <q-tooltip>{{ t('runner.clone') }}</q-tooltip>
-          </q-btn>
-          <q-btn
-            flat
-            dense
-            round
-            icon="mdi-pencil"
-            color="primary"
-            :aria-label="t('common.edit')"
-            @click="openEdit(props.row)"
-          >
-            <q-tooltip>{{ $t('common.edit') }}</q-tooltip>
-          </q-btn>
-          <q-btn
-            flat
-            dense
-            round
-            icon="mdi-delete"
-            color="negative"
-            :aria-label="t('common.delete')"
-            :disable="props.row.is_builtin"
-            @click="confirmDelete(props.row)"
-          >
-            <q-tooltip>
-              {{ props.row.is_builtin ? $t('adminRuntimes.builtinLocked') : $t('common.delete') }}
-            </q-tooltip>
-          </q-btn>
-        </q-td>
-      </template>
-    </q-table>
+            <q-item-section avatar>
+              <GameLauncherIcon :launcher="row.launcher" class="text-h5" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label class="text-weight-medium">{{
+                launcherName(row.launcher)
+              }}</q-item-label>
+              <q-item-label caption class="text-grey-5">
+                {{ runnerFor(row)?.name || row.name }}
+                <span v-if="!row.launcher_enabled"> · {{ t('adminRuntimes.inactive') }}</span>
+              </q-item-label>
+            </q-item-section>
+            <q-item-section side><q-icon name="mdi-chevron-right" /></q-item-section>
+          </q-item>
+        </q-list>
+      </section>
+    </div>
 
     <!-- Create / Edit Dialog -->
     <q-dialog v-model="showFormDialog" persistent>
       <q-card dark style="width: 760px; max-width: 96vw">
         <q-card-section>
           <div class="text-h6">
-            {{ editing ? $t('adminRuntimes.editRuntime') : $t('adminRuntimes.createRuntime') }}
+            {{
+              binding
+                ? launcherName(form.launcher)
+                : t(editing ? 'adminRuntimes.editRuntime' : 'adminRuntimes.createRuntime')
+            }}
           </div>
         </q-card-section>
 
         <q-form @submit.prevent="save">
           <q-card-section class="profile-fields">
-            <q-select
-              v-if="presets.length && !emulator"
-              :model-value="form.launcher"
-              :options="launcherOptions"
-              emit-value
-              map-options
-              outlined
-              dense
-              dark
-              clearable
-              :label="t('launchers.profile')"
-              :hint="t(editing ? 'launchers.editHint' : 'launchers.presetHint')"
-              @update:model-value="selectLauncher"
-            >
-              <template v-if="form.launcher" #prepend>
-                <GameLauncherIcon :launcher="form.launcher" />
-              </template>
-              <template #option="{ itemProps, opt }">
-                <q-item v-bind="itemProps">
-                  <q-item-section avatar>
-                    <GameLauncherIcon :launcher="opt.value" class="text-h6" />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label>{{ opt.label }}</q-item-label>
-                    <q-item-label v-if="opt.bound" caption>
-                      {{ t('launchers.assigned', { name: opt.bound }) }}
-                    </q-item-label>
-                    <q-item-label v-else-if="opt.viaLutris" caption>{{
-                      t('launchers.viaLutris')
-                    }}</q-item-label>
-                  </q-item-section>
-                </q-item>
-              </template>
-            </q-select>
-            <q-select
-              v-if="!editing && !form.launcher && emulators.length"
-              :model-value="emulator"
-              :options="emulators"
-              :option-label="emulatorLabel"
-              option-value="name"
-              outlined
-              dense
-              dark
-              clearable
-              :label="t('adminRuntimes.emulator')"
-              :disable="
-                !emulator && !!(form.name || form.kind || form.docker_image || envRows.length)
-              "
-              @update:model-value="selectEmulator"
-            />
-            <q-banner v-if="emulator" dense rounded class="bg-grey-10 text-grey-4">
-              <template #avatar><q-icon name="mdi-controller-classic-outline" /></template>
-              <strong>{{ emulatorLabel(emulator) }} · {{ t('adminRuntimes.experimental') }}</strong>
-              <div v-if="emulator.name === 'switch2'">{{ t('adminRuntimes.homebrewOnly') }}</div>
-              <div>{{ t('adminRuntimes.emulatorHint') }}</div>
-              <code v-if="emulatorCommand" class="launcher-build">{{ emulatorCommand }}</code>
-            </q-banner>
-            <q-banner v-if="existingProfile" rounded dense class="bg-grey-10 text-grey-4">
-              {{ t('launchers.existing', { name: existingProfile.name }) }}
-              <template #action>
-                <q-btn
-                  flat
-                  no-caps
-                  color="primary"
-                  :label="t('launchers.reuse')"
-                  @click="reuseExisting"
+            <template v-if="binding">
+              <q-select
+                v-model="form.runner_guid"
+                emit-value
+                map-options
+                dense
+                outlined
+                :options="compatible"
+                :label="t('adminRuntimes.executor')"
+              />
+              <div class="text-caption text-grey-5">{{ t('adminRuntimes.inherit') }}</div>
+            </template>
+            <template v-else>
+              <q-select
+                v-if="!editing && !form.launcher && emulators.length"
+                :model-value="emulator"
+                :options="emulators"
+                :option-label="emulatorLabel"
+                option-value="name"
+                outlined
+                dense
+                dark
+                clearable
+                :label="t('adminRuntimes.emulator')"
+                :disable="
+                  !emulator && !!(form.name || form.kind || form.docker_image || envRows.length)
+                "
+                @update:model-value="selectEmulator"
+              />
+              <q-banner v-if="emulator" dense rounded class="bg-grey-10 text-grey-4">
+                <template #avatar><q-icon name="mdi-controller-classic-outline" /></template>
+                <strong
+                  >{{ emulatorLabel(emulator) }} · {{ t('adminRuntimes.experimental') }}</strong
+                >
+                <div v-if="emulator.name === 'switch2'">{{ t('adminRuntimes.homebrewOnly') }}</div>
+                <div>{{ t('adminRuntimes.emulatorHint') }}</div>
+                <code v-if="emulatorCommand" class="launcher-build">{{ emulatorCommand }}</code>
+              </q-banner>
+              <q-input
+                v-model.trim="form.name"
+                :readonly="!!emulator"
+                maxlength="64"
+                dense
+                outlined
+                dark
+                :label="$t('adminRuntimes.name')"
+                :hint="$t('adminRuntimes.nameHint')"
+                :disable="editing && form.is_builtin"
+                :rules="[(v) => !!v || $t('adminRuntimes.required')]"
+              />
+              <q-input
+                v-model.trim="form.kind"
+                :readonly="!!emulator || form.is_builtin"
+                maxlength="32"
+                dense
+                outlined
+                dark
+                :label="$t('adminRuntimes.kind')"
+                :hint="$t('adminRuntimes.kindHint')"
+                :rules="[(v) => !!v || $t('adminRuntimes.required')]"
+              />
+              <q-input
+                v-model.trim="form.docker_image"
+                dense
+                outlined
+                dark
+                :label="$t('adminRuntimes.dockerImage')"
+                :hint="$t('adminRuntimes.dockerImageHint')"
+                :error="Boolean(imageError)"
+                :error-message="imageError"
+                :rules="[(v) => !!v || $t('adminRuntimes.required')]"
+              />
+              <div class="profile-pair">
+                <q-select
+                  v-model="form.runtime_profile"
+                  :readonly="form.is_builtin"
+                  :options="runtimeProfileOptions"
+                  dense
+                  outlined
+                  dark
+                  emit-value
+                  map-options
+                  :label="$t('adminRuntimes.runtimeProfile')"
+                  :hint="$t('adminRuntimes.runtimeProfileHint')"
                 />
-              </template>
-            </q-banner>
-            <q-banner v-if="form.launcher" dense rounded class="bg-grey-10 text-grey-4">
-              <template #avatar><q-icon name="mdi-shield-account-outline" /></template>
-              {{ t('launchers.visibility') }}
-              <span v-if="usesStoreInstaller">
-                {{ t('launchers.lutrisHint') }}
-                <span v-if="form.launcher === 'itchio'">{{ t('launchers.itchHint') }}</span>
-                <span v-if="form.launcher === 'epic-games-store'">{{
-                  t('launchers.epicHint')
-                }}</span>
-              </span>
-            </q-banner>
-            <q-input
-              v-model.trim="form.name"
-              :readonly="!!emulator"
-              maxlength="64"
-              dense
-              outlined
-              dark
-              :label="$t('adminRuntimes.name')"
-              :hint="$t('adminRuntimes.nameHint')"
-              :disable="editing && form.is_builtin"
-              :rules="[(v) => !!v || $t('adminRuntimes.required')]"
-            />
-            <q-input
-              v-model.trim="form.kind"
-              :readonly="!!emulator"
-              maxlength="32"
-              dense
-              outlined
-              dark
-              :label="$t('adminRuntimes.kind')"
-              :hint="$t('adminRuntimes.kindHint')"
-              :rules="[(v) => !!v || $t('adminRuntimes.required')]"
-            />
-            <q-input
-              v-model.trim="form.docker_image"
-              dense
-              outlined
-              dark
-              :label="$t('adminRuntimes.dockerImage')"
-              :hint="$t('adminRuntimes.dockerImageHint')"
-              :error="Boolean(imageError)"
-              :error-message="imageError"
-              :rules="[(v) => !!v || $t('adminRuntimes.required')]"
-            />
-            <q-banner
-              v-if="selectedPreset?.base_image"
-              dense
-              rounded
-              class="bg-grey-10 text-grey-4"
-            >
-              <template #avatar><q-icon name="mdi-gamepad-variant-outline" /></template>
-              <div class="text-weight-medium">{{ t('launchers.inventory') }}</div>
-              {{ t(hasScannerImage ? 'launchers.managedHint' : 'launchers.stockHint') }}
-              <div v-if="launcherBuildCommand" class="q-mt-sm">
-                {{ t('launchers.buildOnHost') }}
-                <code class="launcher-build">{{ launcherBuildCommand }}</code>
+                <q-select
+                  v-model="form.state_scope"
+                  :options="stateScopeOptions"
+                  dense
+                  outlined
+                  dark
+                  emit-value
+                  map-options
+                  :label="$t('adminRuntimes.stateScope')"
+                  :hint="$t('adminRuntimes.stateScopeHint')"
+                />
               </div>
-              <template #action>
-                <q-btn
-                  v-if="!hasScannerImage"
-                  flat
-                  no-caps
-                  color="primary"
-                  :label="t('launchers.enableScanner')"
-                  @click="useLauncherImage(true)"
-                />
-                <q-btn
-                  v-else
-                  flat
-                  no-caps
-                  :label="t('launchers.useBase')"
-                  @click="useLauncherImage(false)"
-                />
-              </template>
-            </q-banner>
-            <div class="profile-pair">
-              <q-select
-                v-model="form.runtime_profile"
-                :options="runtimeProfileOptions"
-                dense
-                outlined
-                dark
-                emit-value
-                map-options
-                :label="$t('adminRuntimes.runtimeProfile')"
-                :hint="$t('adminRuntimes.runtimeProfileHint')"
-              />
-              <q-select
-                v-model="form.state_scope"
-                :options="stateScopeOptions"
-                dense
-                outlined
-                dark
-                emit-value
-                map-options
-                :label="$t('adminRuntimes.stateScope')"
-                :hint="$t('adminRuntimes.stateScopeHint')"
-              />
-            </div>
-
+            </template>
             <q-separator dark />
-            <RunnerSettings v-model="settings" :kind="form.kind" :profile="form.runtime_profile" />
+            <RunnerSettings
+              v-model="settings"
+              :kind="fieldKind"
+              :profile="form.runtime_profile"
+              :inherited="runnerFor(form)?.env"
+            />
             <q-separator dark />
             <!-- Env key-value editor -->
             <div>
@@ -371,7 +288,7 @@
               :label="$t('common.save')"
               color="primary"
               :loading="saving"
-              :disable="Boolean(imageError || existingProfile)"
+              :disable="Boolean(!binding && imageError)"
             />
           </q-card-actions>
         </q-form>
@@ -410,9 +327,10 @@ import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue
 import RunnerSettings from 'src/features/admin/game-runtimes/RunnerSettings.vue'
 import {
   imageDefaults,
-  imageRepository,
+  bindingFields,
   runnerFields,
   validLimits,
+  validImage,
 } from 'src/features/admin/game-runtimes/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -429,8 +347,6 @@ import {
 
 const { t } = useI18n()
 const $q = useQuasar()
-
-const DOCKER_IMAGE_PATTERN = /^[A-Za-z0-9._/:@-]+$/
 
 const router = useRouter()
 const loading = ref(true)
@@ -460,36 +376,40 @@ const stateScopeOptions = computed(() => [
   { label: t('adminRuntimes.scope.user'), value: 'user' },
 ])
 
-const columns = computed(() => [
-  { name: 'name', label: t('adminRuntimes.name'), field: 'name', align: 'left', sortable: true },
-  { name: 'kind', label: t('adminRuntimes.kind'), field: 'kind', align: 'left', sortable: true },
-  {
-    name: 'docker_image',
-    label: t('adminRuntimes.dockerImage'),
-    field: 'docker_image',
-    align: 'left',
-  },
-  {
-    name: 'runtime_profile',
-    label: t('adminRuntimes.runtimeProfile'),
-    field: 'runtime_profile',
-    align: 'left',
-  },
-  {
-    name: 'state_scope',
-    label: t('adminRuntimes.stateScope'),
-    field: 'state_scope',
-    align: 'left',
-  },
-  { name: 'env', label: t('adminRuntimes.env'), field: 'env', align: 'center' },
-  { name: 'actions', label: t('common.actions'), align: 'center' },
-])
-
+const runners = computed(() => runtimes.value.filter((row) => !row.launcher))
+const bindings = computed(() => runtimes.value.filter((row) => row.launcher))
+const binding = computed(() => !!form.value.runner_guid)
+const runnerFor = (row) => runners.value.find((r) => r.guid === row.runner_guid)
+const inUse = (row) => bindings.value.some((b) => b.runner_guid === row.guid)
+const compatible = computed(() => {
+  const store = presets.value.find((p) => p.launcher === form.value.launcher)
+  return runners.value
+    .filter((r) => r.kind === store?.runner && r.runtime_profile === 'gow-app')
+    .map((r) => ({ value: r.guid, label: r.name }))
+})
+const fieldKind = computed(() =>
+  binding.value ? bindingFields(form.value.launcher, runnerFor(form.value)?.kind) : form.value.kind,
+)
+function compactImage(image) {
+  // Keep the full immutable reference in the editor and hover title.
+  return image.replace(/@sha256:([a-f0-9]{12})[a-f0-9]{52}$/i, ' · $1')
+}
+function runnerIcon(kind) {
+  return (
+    {
+      linux: 'mdi-linux',
+      wine: 'mdi-microsoft-windows',
+      libretro: 'mdi-controller-classic-outline',
+      emulator: 'mdi-gamepad-variant-outline',
+    }[kind] || 'mdi-cube-outline'
+  )
+}
 const imageError = computed(() => validateDockerImage(form.value.docker_image))
 
 function emptyForm() {
   return {
     launcher: null,
+    runner_guid: null,
     name: '',
     kind: '',
     docker_image: '',
@@ -510,7 +430,7 @@ function emulatorLabel(preset) {
 const emulatorCommand = computed(() => {
   const name = emulator.value?.name
   if (!name || !/^[a-z0-9]+$/.test(name)) return ''
-  return `docker build --target ${name} -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-${name}:local images/retroarch`
+  return `python3 images/runners/build.py ${name}`
 })
 function selectEmulator(preset) {
   if (!preset) {
@@ -520,107 +440,14 @@ function selectEmulator(preset) {
   for (const field of presetFields) form.value[field] = preset[field]
 }
 
-const selectedPreset = computed(() =>
-  presets.value.find((row) => row.launcher === form.value.launcher),
-)
-const hasScannerImage = computed(() => {
-  const preset = selectedPreset.value
-  if (!preset || form.value.runtime_profile !== 'gow-app') return false
-  const image = imageRepository(form.value.docker_image).split('/').pop()
-  return (
-    preset.inventory_repositories?.includes(image) ??
-    image === imageRepository(preset.docker_image).split('/').pop()
-  )
-})
-const launcherBuildCommand = computed(() => {
-  const preset = selectedPreset.value
-  if (
-    !hasScannerImage.value ||
-    !preset?.base_image ||
-    form.value.docker_image !== preset.docker_image
-  )
-    return ''
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(preset.launcher)) return ''
-  return `python3 images/launchers/build.py ${preset.launcher}`
-})
-
-function useLauncherImage(withScanner) {
-  const preset = selectedPreset.value
-  if (!preset?.base_image) return
-  form.value.docker_image = withScanner ? preset.docker_image : preset.base_image
-  if (withScanner) form.value.runtime_profile = preset.runtime_profile
-}
-const launcherOptions = computed(() =>
-  presets.value.map(({ launcher, title, env }) => {
-    const assigned = runtimes.value.find((row) => row.launcher === launcher)
-    return {
-      label: title,
-      value: launcher,
-      bound: assigned?.name,
-      viaLutris: !!env?.LUTRIS_ARGS,
-      disable: !!assigned && assigned.guid !== editGuid.value,
-    }
-  }),
-)
-const existingProfile = computed(() => {
-  if (editing.value || !selectedPreset.value || !matchesPreset(selectedPreset.value)) return
-  return runtimes.value.find((row) => row.name === form.value.name && !row.launcher)
-})
-
-function reuseExisting() {
-  const key = form.value.launcher
-  openEdit(existingProfile.value)
-  form.value.launcher = key
-}
-
 function launcherName(key) {
   return presets.value.find((row) => row.launcher === key)?.title || key
 }
 
 const presetFields = ['name', 'kind', 'docker_image', 'runtime_profile', 'state_scope']
 
-function matchesPreset(preset) {
-  const env = collectEnv()
-  return (
-    presetFields.every((field) => form.value[field] === preset[field]) &&
-    Object.keys(env).length === Object.keys(preset.env).length &&
-    Object.entries(preset.env).every(([key, value]) => env[key] === value)
-  )
-}
-
-function selectLauncher(key) {
-  const untouched = selectedPreset.value
-    ? matchesPreset(selectedPreset.value)
-    : matchesPreset({ ...emptyForm(), env: {} }) && !envRows.value.length
-  form.value.launcher = key
-  // Changing publication must never overwrite a configured container or login.
-  if (editing.value || !untouched) return
-  const preset = selectedPreset.value
-  form.value = emptyForm()
-  envRows.value = []
-  if (!preset) return
-  for (const field of ['launcher', ...presetFields]) {
-    form.value[field] = preset[field]
-  }
-  envRows.value = loadEnvRows(preset.env)
-}
-
-function envCount(env) {
-  const n = env && typeof env === 'object' ? Object.keys(env).length : 0
-  return n === 1 ? t('adminRuntimes.oneVar') : t('adminRuntimes.nVars', { n })
-}
-
 function validateDockerImage(value) {
-  const image = String(value || '').trim()
-  if (!image) return ''
-  const invalid =
-    image.length > 255 ||
-    /^[-/:]/.test(image) ||
-    image.endsWith('/') ||
-    image.includes('//') ||
-    image.includes('..') ||
-    !DOCKER_IMAGE_PATTERN.test(image)
-  return invalid ? t('adminRuntimes.invalidDockerImage') : ''
+  return validImage(value) ? '' : t('adminRuntimes.invalidDockerImage')
 }
 
 function addEnvRow() {
@@ -645,7 +472,7 @@ function collectEnv() {
 }
 
 const managed = computed(() =>
-  runnerFields(form.value.kind, form.value.runtime_profile, collectEnv()),
+  runnerFields(fieldKind.value, form.value.runtime_profile, collectEnv()),
 )
 const settings = computed({
   get: collectEnv,
@@ -656,11 +483,6 @@ const settings = computed({
       if (!envRows.value.some((row) => row.key === key)) envRows.value.push({ key, value })
     }
   },
-})
-
-const usesStoreInstaller = computed(() => {
-  const uri = selectedPreset.value?.env?.LUTRIS_ARGS
-  return Boolean(uri && uri === settings.value.LUTRIS_ARGS)
 })
 
 function clone(row) {
@@ -686,18 +508,6 @@ const load = async () => {
     presets.value = options
     // Consume this once, even when reloading or revisiting the history entry.
     const { history } = router.options
-    const key = history.state?.launcherPreset
-    if (typeof key === 'string') {
-      history.replace(history.location, { launcherPreset: null })
-      if (!presets.value.some((preset) => preset.launcher === key)) return
-      const current = rows.find((row) => row.launcher === key)
-      if (current) openEdit(current)
-      else {
-        openCreate()
-        selectLauncher(key)
-      }
-      return
-    }
     const image = history.state?.profileImage
     if (typeof image === 'string') {
       history.replace(history.location, { profileImage: null })
@@ -729,6 +539,7 @@ function openEdit(row) {
   editGuid.value = row.guid
   form.value = {
     launcher: row.launcher ?? null,
+    runner_guid: row.runner_guid ?? null,
     name: row.name,
     kind: row.kind,
     docker_image: row.docker_image,
@@ -741,22 +552,23 @@ function openEdit(row) {
 }
 
 async function save() {
-  if (existingProfile.value || validateDockerImage(form.value.docker_image)) return
+  if (!binding.value && validateDockerImage(form.value.docker_image)) return
   if (!validLimits(settings.value))
     return $q.notify({ type: 'negative', message: t('runner.invalid') })
   saving.value = true
   try {
-    const payload = {
-      launcher: form.value.launcher,
-      kind: form.value.kind,
-      docker_image: form.value.docker_image,
-      runtime_profile: form.value.runtime_profile,
-      state_scope: form.value.state_scope,
-      env: collectEnv(),
-    }
+    const payload = binding.value
+      ? { runner_guid: form.value.runner_guid, env: collectEnv() }
+      : {
+          kind: form.value.kind,
+          docker_image: form.value.docker_image,
+          runtime_profile: form.value.runtime_profile,
+          state_scope: form.value.state_scope,
+          env: collectEnv(),
+        }
     if (editing.value) {
       // Don't send `name` for builtins (backend rejects renaming them).
-      if (!form.value.is_builtin) payload.name = form.value.name
+      if (!form.value.is_builtin && !binding.value) payload.name = form.value.name
       await updateRuntime(editGuid.value, payload)
     } else {
       payload.name = form.value.name
@@ -836,7 +648,13 @@ usePageRefresh(load, 15000, {
 .runtime-image {
   font-size: 0.8rem;
   color: #b0bec5;
-  word-break: break-all;
+  margin-top: 6px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .launcher-build {
   display: block;
@@ -850,57 +668,40 @@ usePageRefresh(load, 15000, {
   overflow-wrap: anywhere;
   user-select: all;
 }
-/* Keep one set of sortable rows and actions at every drawer width. */
 .profiles {
-  container-type: inline-size;
-  overflow: hidden;
+  display: grid;
+  gap: 30px;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding-bottom: 90px;
 }
-.profiles :deep(tbody td:not(.profile-actions)) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.profiles h2 {
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 0;
 }
-.profiles :deep(.profile-actions) {
-  white-space: nowrap;
+.profiles p {
+  color: #b0b3bc;
+  margin: 8px 0 16px;
 }
-.compact-label {
-  display: none;
+.profile-list {
+  display: grid;
+  gap: 10px;
 }
-@container (max-width: 1030px) {
-  .profiles :deep(.q-table),
-  .profiles :deep(thead),
-  .profiles :deep(tbody) {
-    display: block;
+.profile {
+  padding: 16px;
+  border-radius: 14px;
+}
+.profile .q-item__section--avatar {
+  min-width: 42px;
+}
+@media (max-width: 520px) {
+  .profile {
+    padding: 14px 10px;
   }
-  .profiles :deep(thead tr) {
-    display: flex;
-  }
-  .profiles :deep(th.sortable) {
-    flex: 1;
-  }
-  .profiles :deep(th:not(.sortable)) {
-    display: none;
-  }
-  .profiles :deep(tbody tr) {
-    height: auto;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(104px, 0.6fr);
-    gap: 8px;
-    align-items: center;
-    padding: 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  }
-  .profiles :deep(tbody td) {
-    height: auto;
-    padding: 0;
-    border: 0;
-    text-align: left;
-  }
-  .profiles :deep(.profile-image) {
-    grid-column: 1 / -1;
-  }
-  .compact-label {
-    display: block;
-    font-size: 0.75rem;
+  .profile .q-item__section--side {
+    padding-left: 4px;
   }
 }
 </style>

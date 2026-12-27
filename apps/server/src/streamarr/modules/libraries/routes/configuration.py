@@ -8,6 +8,7 @@ from streamarr.api.dependencies import get_db_session
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
 )
+from streamarr.modules.gaming.services import game_offerings
 from streamarr.modules.libraries.schemas.library import (
     MovieLibraryConfig,
     MovieLibraryUpdate,
@@ -82,7 +83,12 @@ async def _library_config(
         fields = update.model_dump(exclude_none=True)
         if update.naming:
             fields["naming"] = plugin.naming_values(update.naming)
-        await config.write_type_settings(prefix, fields)
+        if model is SimpleLibraryConfig:
+            await game_offerings.configure(session, library_type, fields)
+        if fields:
+            await config.write_type_settings(prefix, fields)
+        else:
+            await session.commit()
 
     defaults: dict[str, object] = {
         "enable_on_demand_downloads": False,
@@ -98,6 +104,10 @@ async def _library_config(
     for key in ("allowed_languages", "allowed_platforms"):
         if key in values and not isinstance(values[key], list):
             values[key] = []
+    if library_type == "games":
+        values.update(
+            await game_offerings.selection(session, values["allowed_platforms"])
+        )
     if not values["library_path"]:
         path = f"/library/{library_type}"
         if model is SimpleLibraryConfig and hasattr(plugin, "get_default_path"):

@@ -17,12 +17,12 @@ from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem
 
 API = "/api/coordinator"
+LIB = "/api/libraries/games/config"
 ADMIN = "/api/game-runtimes"
 ROUTE = "streamarr.modules.gaming.routes.coordinator"
 
 
 @pytest.mark.usefixtures("games")
-@pytest.mark.parametrize("scope", ["user", "game"])
 async def test_game_ids_are_bound_to_installed_owner_and_same_home(
     client,
     admin_headers,
@@ -32,7 +32,6 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
     db_session,
     tmp_path,
     monkeypatch,
-    scope,
 ):
     monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
     template = launchers.BY_KEY["steam"]
@@ -41,7 +40,6 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
         client,
         admin_headers,
         "steam",
-        state_scope=scope,
         env={"STEAM_STARTUP_FLAGS": flags},
     )
     profile = await db_session.scalar(
@@ -103,10 +101,7 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
         result = await client.post(url, headers=user_headers, json={})
         assert result.status_code == 200, result.text
         sent = start.await_args.kwargs
-        assert (
-            sent["app_id"]
-            == f"{test_user.guid}-{template.guid if scope == 'game' else 'steam'}"
-        )
+        assert sent["app_id"] == f"{test_user.guid}-steam"
         assert sent["media_id"] == targets[0]
         assert (
             sent["app_env"]["STEAM_STARTUP_FLAGS"]
@@ -118,6 +113,7 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
                 select(MediaItem).where(MediaItem.title == game.title)
             )
         ) is None
+
         write_report(dirs[test_user.guid], encode(template, []))
         assert (
             await client.post(url, headers=user_headers, json={})
@@ -140,29 +136,14 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
 
 
 @pytest.mark.usefixtures("games")
-async def test_stock_launcher_still_opens_without_a_report_mount(client, admin_headers):
-    template = launchers.BY_KEY["steam"]
-    profile = await publish(
-        client,
-        admin_headers,
-        "steam",
-        docker_image=template.preset()["base_image"],
-        env={
-            "STREAMARR_LAUNCHER_BINDING": str(uuid4()),
-            "STEAM_STARTUP_FLAGS": "-bigpicture",
-        },
+async def test_only_server_can_select_store_and_report_mount(client, admin_headers):
+    profile = await publish(client, admin_headers, "steam")
+    response = await client.put(
+        f"{ADMIN}/{profile['guid']}",
+        headers=admin_headers,
+        json={"env": {"STREAMARR_LAUNCHER_BINDING": str(uuid4())}},
     )
-    with patch(
-        f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "test"})
-    ) as start:
-        response = await client.post(
-            f"{API}/launch/{template.guid}", headers=admin_headers, json={}
-        )
-        assert response.status_code == 200
-        assert start.await_args.kwargs["app_env"] == {
-            "STEAM_STARTUP_FLAGS": "-bigpicture"
-        }
-        assert start.await_args.kwargs["docker_image"] == profile["docker_image"]
+    assert response.status_code == 422
     status = await client.get(f"{API}/steam/status", headers=admin_headers)
     assert not status.json()["linked"]
 
@@ -178,37 +159,39 @@ def test_regular_games_do_not_receive_inventory_mounts():
     ) == {"NORMAL": "value"}
 
 
-def test_shared_lutris_image_keeps_distinct_profiles_and_reports():
+def test_shared_wine_runner_keeps_distinct_profiles_and_reports():
     battle = launchers.BY_KEY["battlenet"]
     ea = launchers.BY_KEY["ea-app"]
-    assert (
-        battle.agent_image == ea.agent_image == launchers.BY_KEY["lutris"].agent_image
+    assert battle.runner == ea.runner == "wine"
+    runner = ContainerProfile(
+        guid=uuid4(),
+        kind="wine",
+        runtime_profile="gow-app",
+        docker_image="mirror/streamarr-runner-wine:dev",
     )
-    assert battle.preset()["env"]["LUTRIS_ARGS"] == "lutris:battlenet"
-    assert ea.preset()["env"]["LUTRIS_ARGS"] == "lutris:ea-app"
     profile = ContainerProfile(
         guid=uuid4(),
         launcher=battle.key,
+        launcher_enabled=True,
         name="store",
         state_scope="user",
         runtime_profile="gow-app",
-        docker_image=battle.agent_image,
+        runner_guid=runner.guid,
+        runner=runner,
+        kind="launcher",
     )
-    battle_env = launchers.launch_environment({}, profile)
+    first = launchers.launch_environment({}, profile)
+    runner.docker_image = "mirror/streamarr-runner-wine@sha256:" + "1" * 64
+    assert launchers.launch_environment({}, profile) == first
     profile.launcher = ea.key
-    ea_env = launchers.launch_environment({}, profile)
-    assert battle_env["STREAMARR_LAUNCHER"] == battle.key
-    assert ea_env["STREAMARR_LAUNCHER"] == ea.key
-    assert (
-        battle_env["STREAMARR_LAUNCHER_BINDING"] != ea_env["STREAMARR_LAUNCHER_BINDING"]
-    )
-
-    profile.docker_image = "mirror/streamarr-launcher-battlenet:v1"
-    assert launchers.has_inventory(profile, battle)
-    assert not launchers.has_inventory(profile, ea)
-    profile.docker_image = "mirror/streamarr-game-lutris@sha256:" + "1" * 64
+    second = launchers.launch_environment({}, profile)
+    assert first["STREAMARR_LAUNCHER"] == battle.key
+    assert second["STREAMARR_LAUNCHER"] == ea.key
+    assert first["STREAMARR_LAUNCHER_BINDING"] != second["STREAMARR_LAUNCHER_BINDING"]
+    assert not launchers.has_inventory(profile, battle)
     assert launchers.has_inventory(profile, ea)
-    assert not launchers.has_inventory(profile, launchers.BY_KEY["steam"])
+    runner.kind = "linux"
+    assert not launchers.has_inventory(profile, ea)
 
 
 @pytest.mark.usefixtures("games")
@@ -240,8 +223,8 @@ async def test_game_with_no_direct_start_cannot_override_the_launcher(
         ),
     )
     rows = (await client.get(f"{API}/launchers", headers=admin_headers)).json()
-    store, lutris = next(row["games"] for row in rows if row["launcher"] == "battlenet")
-    assert not store["direct"] and lutris["direct"]
+    (store,) = next(row["games"] for row in rows if row["launcher"] == "battlenet")
+    assert not store["direct"]
     with patch(
         f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "test"})
     ) as start:
@@ -251,15 +234,6 @@ async def test_game_with_no_direct_start_cannot_override_the_launcher(
             )
         ).status_code == 404
         start.assert_not_awaited()
-        assert (
-            await client.post(
-                f"{API}/launch/{lutris['guid']}", headers=admin_headers, json={}
-            )
-        ).status_code == 200
-        assert (
-            start.await_args.kwargs["app_env"]["LUTRIS_ARGS"] == "lutris:rungameid/123"
-        )
-        assert profile.env["LUTRIS_ARGS"] == "lutris:battlenet"
 
 
 @pytest.fixture
@@ -281,19 +255,38 @@ async def games(db_session):
 
 async def publish(client, headers, key, **overrides):
     presets = await client.get(f"{ADMIN}/launcher-presets", headers=headers)
-    assert presets.status_code == 200
-    preset = next(row for row in presets.json() if row["launcher"] == key)
-    created = await client.post(ADMIN, headers=headers, json={**preset, **overrides})
-    assert created.status_code == 201, created.text
-    return created.json()
+    assert presets.status_code == 200 and key in {r["launcher"] for r in presets.json()}
+    assert all("docker_image" not in p for p in presets.json())
+    current = (await client.get(LIB, headers=headers)).json()["allowed_launchers"]
+    response = await client.put(
+        LIB, headers=headers, json={"allowed_launchers": [*current, key]}
+    )
+    assert response.status_code == 200, response.text
+    rows = (await client.get(ADMIN, headers=headers)).json()
+    binding = next(row for row in rows if row["launcher"] == key)
+    if overrides:
+        saved = await client.put(
+            f"{ADMIN}/{binding['guid']}", headers=headers, json=overrides
+        )
+        assert saved.status_code == 200, saved.text
+        return saved.json()
+    return binding
 
 
 @pytest.mark.usefixtures("games")
 async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
-    await publish(client, admin_headers, "lutris", name="custom-game", launcher=None)
+    direct = await client.post(
+        ADMIN,
+        headers=admin_headers,
+        json={
+            "name": "custom-game",
+            "kind": "wine",
+            "docker_image": "localhost/runner:dev",
+        },
+    )
+    assert direct.status_code == 201
     initial = (await client.get(f"{API}/launchers", headers=admin_headers)).json()
-    assert [row["launcher"] for row in initial] == list(launchers.BY_KEY)
-    assert all(not row["available"] and row["games"] == [] for row in initial)
+    assert initial == []
     await publish(client, admin_headers, "battlenet")
     steam = await publish(client, admin_headers, "steam")
     rows = await client.get(f"{API}/launchers", headers=admin_headers)
@@ -319,10 +312,15 @@ async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
         await client.get(f"{API}/platforms/{target}", headers=admin_headers)
     ).json() == []
     url = f"{ADMIN}/{steam['guid']}"
-    saved = await client.put(url, headers=admin_headers, json={"kind": "steam"})
+    saved = await client.put(
+        url, headers=admin_headers, json={"env": {"GAME_ARGS": ""}}
+    )
     assert saved.json()["launcher"] == "steam"
-    removed = await client.put(url, headers=admin_headers, json={"launcher": None})
-    assert removed.json()["launcher"] is None
+    removed = await client.put(
+        LIB, headers=admin_headers, json={"allowed_launchers": ["battlenet"]}
+    )
+    assert removed.json()["allowed_launchers"] == ["battlenet"]
+    assert not (await client.get(url, headers=admin_headers)).json()["launcher_enabled"]
     assert (
         await client.get(f"/api/media/{target}", headers=admin_headers)
     ).status_code == 404
@@ -376,7 +374,7 @@ async def test_individual_grant_does_not_override_playback_restrictions(
         perms = await client.get("/api/users/me/permissions", headers=user_headers)
         assert perms.json()["game_launchers_enabled"] is expected
         rows = await client.get(f"{API}/launchers", headers=user_headers)
-        assert len(rows.json()) == (len(launchers.LAUNCHERS) if expected else 0)
+        assert len(rows.json()) == (1 if expected else 0)
         assert [row["guid"] for row in rows.json() if row["available"]] == (
             [target] if expected else []
         )
@@ -448,18 +446,9 @@ async def test_launcher_reuses_game_session(client, admin_headers, test_superuse
     assert sent["docker_image"] == profile["docker_image"]
     assert sent["width"] == 2560
     assert "{app_ref}" not in str(sent["app_env"])
-    if key in {
-        "battlenet",
-        "ea-app",
-        "ubisoft-connect",
-        "rockstar-games-launcher",
-        "epic-games-store",
-        "gog-galaxy",
-        "itchio",
-    }:
-        assert sent["app_env"]["LUTRIS_ARGS"] == f"lutris:{key}"
-        assert sent["app_env"]["WOLF_LUTRIS_GAMEPAD_UI_ENABLE"] == "0"
-        assert sent["app_env"]["WOLF_LUTRIS_SKIP_CREATE_DIRS"] == "1"
+    assert "LUTRIS_ARGS" not in sent["app_env"]
+    assert profile["runner_guid"]
+    assert "streamarr-runner-" + launchers.BY_KEY[key].runner in sent["docker_image"]
     if key == "steam":
         assert "STEAM_STARTUP_FLAGS" not in (sent["app_env"] or {})
 
@@ -510,7 +499,7 @@ async def test_launcher_mapping_validation(client, admin_headers):
     ).status_code == 422
     assert (
         await client.post(ADMIN, headers=admin_headers, json=new)
-    ).status_code == 409
+    ).status_code == 422
     for update in (
         {"launcher": "shell"},
         {"kind": "libretro"},
@@ -554,8 +543,10 @@ async def test_unpublished_launcher_loses_session_cards_and_reconnect(
             len(await session_updates.session_cards(owner, db_session, previews=True))
             == 2
         )
-        url = f"{ADMIN}/{profile['guid']}"
-        saved = await client.put(url, headers=admin_headers, json={"launcher": None})
+        assert profile["launcher_enabled"]
+        saved = await client.put(
+            LIB, headers=admin_headers, json={"allowed_launchers": []}
+        )
         assert saved.status_code == 200
         assert (await client.get(f"{API}/sessions", headers=admin_headers)).json() == [
             game
@@ -600,3 +591,143 @@ async def test_store_session_cannot_create_catalog_history(db_session, test_supe
         )
         assert result["status"] == "stopped"
         history.assert_not_called()
+
+
+@pytest.mark.usefixtures("games")
+async def test_game_library_offerings_are_admin_only_and_persist(
+    client, admin_headers, user_headers
+):
+    picks = {
+        "allowed_platforms": ["pc", "n64"],
+        "allowed_launchers": ["battlenet", "ea-app", "heroic", "steam"],
+    }
+    assert (await client.put(LIB, headers=user_headers, json=picks)).status_code == 403
+    response = await client.put(LIB, headers=admin_headers, json=picks)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["allowed_launchers"] == picks["allowed_launchers"]
+    assert data["allowed_platforms"] == picks["allowed_platforms"]
+    supported = {row["slug"] for row in data["game_platforms"]}
+    assert {"pc", "switch", "nes", "n64", "ps5"} <= supported
+    assert len(supported) == len(data["game_platforms"])
+    for invalid in (
+        {"allowed_platforms": ["unlisted"], "allowed_launchers": []},
+        {"allowed_platforms": ["pc"], "allowed_launchers": ["new-launcher"]},
+        {"allowed_launchers": ["retroarch"]},
+    ):
+        result = await client.put(LIB, headers=admin_headers, json=invalid)
+        assert result.status_code == 422
+    assert (await client.get(LIB, headers=admin_headers)).json() == data
+    other = await client.put(
+        "/api/libraries/books/config", headers=admin_headers, json=picks
+    )
+    assert other.status_code == 422
+    rows = (await client.get(ADMIN, headers=admin_headers)).json()
+    stores = {row["launcher"]: row for row in rows if row["launcher"]}
+    assert set(stores) == set(picks["allowed_launchers"])
+    assert stores["battlenet"]["runner_guid"] == stores["ea-app"]["runner_guid"]
+    assert stores["heroic"]["runner_guid"] == stores["steam"]["runner_guid"]
+    assert stores["heroic"]["runner_guid"] != stores["battlenet"]["runner_guid"]
+    assert {row["state_scope"] for row in stores.values()} == {"user"}
+
+    target = str(launchers.BY_KEY["steam"].guid)
+    list_url = f"{API}/launchers"
+    assert len((await client.get(list_url, headers=admin_headers)).json()) == 4
+    disabled = await client.put(
+        LIB, headers=admin_headers, json={"allowed_platforms": ["n64"]}
+    )
+    assert disabled.json()["allowed_launchers"] == picks["allowed_launchers"]
+    assert (await client.get(list_url, headers=admin_headers)).json() == []
+    with patch(f"{ROUTE}.launch_session") as launch:
+        assert (
+            await client.post(f"{API}/launch/{target}", headers=admin_headers, json={})
+        ).status_code == 404
+        launch.assert_not_called()
+    await client.put(LIB, headers=admin_headers, json={"allowed_platforms": []})
+    assert len((await client.get(list_url, headers=admin_headers)).json()) == 4
+
+    await client.put(LIB, headers=admin_headers, json={"allowed_launchers": []})
+    assert (await client.get(list_url, headers=admin_headers)).json() == []
+    again = await publish(client, admin_headers, "battlenet")
+    assert again["guid"] == stores["battlenet"]["guid"]
+    assert again["runner_guid"] == stores["battlenet"]["runner_guid"]
+
+
+@pytest.mark.usefixtures("games")
+async def test_store_rejects_incompatible_runner_and_inherits_tuning(
+    client, admin_headers, db_session, monkeypatch
+):
+    from streamarr.modules.gaming.services import container_profiles as cp
+
+    linux = await publish(client, admin_headers, "steam")
+    wine = await publish(client, admin_headers, "battlenet")
+    store = f"{ADMIN}/{wine['guid']}"
+    wrong = await client.put(
+        store, headers=admin_headers, json={"runner_guid": linux["runner_guid"]}
+    )
+    assert wrong.status_code == 422
+    for changes in (
+        {"docker_image": "localhost/runner:dev"},
+        {"runner_guid": wine["guid"]},
+    ):
+        assert (
+            await client.put(store, headers=admin_headers, json=changes)
+        ).status_code == 422
+    pinned = f"example.org/games/streamarr-runner-wine:dev@sha256:{'a' * 64}"
+    monkeypatch.setenv("STREAMARR_WINE_IMAGE", pinned)
+    assert (await client.get(store, headers=admin_headers)).json()[
+        "docker_image"
+    ] == pinned
+    custom = await client.post(
+        ADMIN,
+        headers=admin_headers,
+        json={
+            "name": "wine-alt",
+            "kind": "wine",
+            "docker_image": "localhost/wine:alt",
+            "env": {"FROM_RUNNER": "yes", "LEVEL": "0", "VERSION": "1"},
+        },
+    )
+    runner = custom.json()
+    response = await client.put(
+        store,
+        headers=admin_headers,
+        json={
+            "runner_guid": runner["guid"],
+            "env": {"FROM_STORE": "yes", "LEVEL": "2", "VERSION": "2"},
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["docker_image"] == runner["docker_image"]
+    title = MediaItem(
+        guid=uuid4(),
+        title="Demo",
+        media_type="GAMES",
+        extra_data={"coordinator": {"profile": wine["guid"], "env": {"LEVEL": "3"}}},
+    )
+    resolved = await cp.resolve_launch_config(db_session, title)
+    assert resolved["app_env"] == {
+        "FROM_RUNNER": "yes",
+        "FROM_STORE": "yes",
+        "VERSION": "2",
+        "LEVEL": "3",
+    }
+    assert resolved["state_scope"] == "user"
+    assert resolved["profile_name"] == wine["name"]
+    assert resolved["launcher_binding"].launcher == "battlenet"
+    assert resolved["docker_image"] == runner["docker_image"]
+    runner_url = f"{ADMIN}/{runner['guid']}"
+    assert (await client.delete(runner_url, headers=admin_headers)).status_code == 409
+    assert (
+        await client.put(runner_url, headers=admin_headers, json={"kind": "linux"})
+    ).status_code == 409
+    title.extra_data["coordinator"]["docker_image"] = "localhost/other:dev"
+    with pytest.raises(cp.EmulatorSetupError, match="configured runner"):
+        await cp.resolve_launch_config(db_session, title)
+    del title.extra_data["coordinator"]["docker_image"]
+    await client.put(LIB, headers=admin_headers, json={"allowed_launchers": []})
+    with pytest.raises(cp.EmulatorSetupError, match="disabled"):
+        await cp.resolve_launch_config(db_session, title)
+    again = await publish(client, admin_headers, "battlenet")
+    assert again["runner_guid"] == runner["guid"]
+    assert again["env"]["VERSION"] == "2"

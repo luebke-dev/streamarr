@@ -45,11 +45,6 @@ class Installation:
         """Only for ids that passed installation(). Never interpolate a title."""
         if self.kind == "steam":
             return {"STEAM_STARTUP_FLAGS": STEAM_LAUNCH_TEMPLATE}
-        if self.kind == "lutris":
-            return {
-                "LUTRIS_ARGS": f"lutris:rungameid/{self.ref}",
-                "WOLF_LUTRIS_GAMEPAD_UI_ENABLE": "0",
-            }
         if self.kind in _HEROIC:
             return {"HEROIC_STARTUP_FLAGS": f"heroic://launch/{self.kind}/{self.ref}"}
         if self.kind == "prismlauncher":
@@ -68,17 +63,11 @@ def installation(
         return None
     if kind == "steam":
         valid = launcher.key == "steam" and _NUMERIC.fullmatch(ref)
-    elif kind == "lutris":
-        valid = launcher.image == "lutris" and _NUMERIC.fullmatch(ref)
     elif kind in _HEROIC:
         valid = launcher.key == "heroic" and _SLUG.fullmatch(ref)
     elif kind == "prismlauncher":
         valid = launcher.key == kind and _INSTANCE.fullmatch(ref)
-    elif kind in STORE_KEYS or kind in {
-        "es-de",
-        "retroarch",
-        "pegasus",
-    }:
+    elif kind in STORE_KEYS or kind == "itchio":
         valid = launcher.key == kind and _SLUG.fullmatch(ref)
     else:
         return None

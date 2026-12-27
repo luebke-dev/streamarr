@@ -1,0 +1,230 @@
+"""First-run and repeat launches with synthetic packages and no network."""
+
+import hashlib
+import io
+import os
+import subprocess
+import tarfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+
+from streamarr.integrations.launchers import bootstrap, install
+from streamarr.integrations.launchers.catalog import BY_KEY
+from streamarr.integrations.launchers.install import SetupError
+from streamarr.integrations.launchers.recipes import INSTALLERS, Installer
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.delenv("GAME_ARGS", raising=False)
+    monkeypatch.setattr(
+        install.urllib.request, "build_opener", Mock(side_effect=AssertionError)
+    )
+
+
+def fake_store(data: bytes, kind="archive") -> Installer:
+    return Installer(
+        "https://example.org/installer",
+        hashlib.sha256(data).hexdigest(),
+        kind,
+        ("test-store",),
+        ("cdn.example.org",),
+    )
+
+
+def archive(name="test-store", payload=b"not a real program"):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as package:
+        member = tarfile.TarInfo(name)
+        member.size, member.mode = len(payload), 0o755
+        package.addfile(member, io.BytesIO(payload))
+    return output.getvalue()
+
+
+def test_catalog_is_fixed_to_validated_installers():
+    assert set(BY_KEY) == set(INSTALLERS)
+    for key, spec in INSTALLERS.items():
+        install._check_url(spec, spec.url)
+        assert len(bytes.fromhex(spec.sha256)) == 32
+        assert all(
+            not Path(name).is_absolute() and ".." not in Path(name).parts
+            for name in spec.executables
+        )
+        assert (spec.package in {"exe", "msi"}) == (BY_KEY[key].runner == "wine")
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://example.org/file",
+        "file:///tmp/file",
+        "https://example.org:8080/file",
+        "https://example.org.invalid/file",
+        "https://name@example.org/file",
+        "https://127.0.0.1/file",
+    ],
+)
+def test_redirect_confined_to_vendor(target):
+    spec = fake_store(b"x")
+    install._check_url(spec, "https://cdn.example.org/file")
+    with pytest.raises(SetupError):
+        install._VendorRedirect(spec).redirect_request(None, None, 302, "", {}, target)
+
+
+def test_wrong_or_interrupted_download_cannot_be_executed_or_reused(
+    tmp_path, monkeypatch
+):
+    data = b"wrong content"
+    stream = io.BytesIO(data)
+    stream.geturl = lambda: "https://cdn.example.org/file"
+    stream.headers = {}
+    stream.status = 200
+    mock = Mock()
+    mock.open.return_value = stream
+    monkeypatch.setattr(install.urllib.request, "build_opener", lambda *_: mock)
+    spec = fake_store(b"expected data", "exe")
+    folder, cache = tmp_path / "drive_c", tmp_path / "cache"
+    with (
+        pytest.raises(SetupError, match="changed"),
+        patch.object(subprocess, "run") as run,
+    ):
+        install.ensure_installed(spec, folder, cache)
+    run.assert_not_called()
+    assert not list(cache.iterdir())
+    mock.open.side_effect = TimeoutError
+    with pytest.raises(SetupError, match="failed"):
+        install.ensure_installed(spec, folder, cache)
+    assert not list(cache.iterdir())
+
+
+def test_native_installs_once_per_home_and_ignores_modified_cache(
+    tmp_path, monkeypatch
+):
+    data = archive()
+    spec = fake_store(data)
+    monkeypatch.setitem(INSTALLERS, "itchio", spec)
+    download = Mock(side_effect=lambda _, pending: pending.write_bytes(data))
+    monkeypatch.setattr(install, "_download", download)
+    for number, name in enumerate(("first", "second"), 1):
+        home = tmp_path / name
+        cache = home / ".cache/streamarr/installers/itchio"
+        cache.mkdir(parents=True)
+        (cache / f"{spec.sha256}.archive").write_bytes(b"partial")
+        (executable,) = bootstrap.prepare("linux", "itchio", home)
+        assert Path(executable).is_relative_to(home)
+        assert os.access(executable, os.X_OK)
+        assert bootstrap.prepare("linux", "itchio", home) == [executable]
+        assert download.call_count == number
+        assert not list(cache.iterdir())
+
+
+@pytest.mark.parametrize("kind", ["exe", "msi"])
+def test_wine_cancel_reuses_verified_package_and_preserves_saves(
+    tmp_path, monkeypatch, kind
+):
+    spec = fake_store(b"test installer", kind)
+    monkeypatch.setitem(INSTALLERS, "battlenet", spec)
+    old = tmp_path / "Games/battlenet/drive_c"
+    old.mkdir(parents=True)
+    save = old / "save.dat"
+    save.write_bytes(b"player")
+    download = Mock(
+        side_effect=lambda _, pending: pending.write_bytes(b"test installer")
+    )
+    monkeypatch.setattr(install, "_download", download)
+    with patch.object(subprocess, "run") as run:
+        with pytest.raises(SetupError, match="incomplete"):
+            bootstrap.prepare("wine", "battlenet", tmp_path)
+        assert os.getenv("WINEPREFIX") == str(old.parent)
+        cmd = run.call_args.args[0]
+        assert cmd[:-1] == (["wine", "msiexec", "/i"] if kind == "msi" else ["wine"])
+        assert Path(cmd[-1]).is_file()
+
+        def run_installer(command, **_):
+            if command == cmd:
+                (old / "test-store").touch()
+
+        run.side_effect = run_installer
+        expected = ["wine", str(old / "test-store")]
+        assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected
+        assert not Path(cmd[-1]).exists()
+        assert bootstrap.prepare("wine", "battlenet", tmp_path) == expected
+        assert [c.args for c in run.call_args_list].count((cmd,)) == 2
+        download.assert_called_once()
+        assert save.read_bytes() == b"player"
+
+
+def test_rejects_mismatched_store_and_external_prefix_before_wine(
+    tmp_path, monkeypatch
+):
+    home = tmp_path / "player"
+    home.mkdir()
+    with patch.object(subprocess, "run") as run:
+        for runner, key in [
+            ("wine", "steam"),
+            ("linux", "battlenet"),
+            ("wine", "arbitrary"),
+        ]:
+            with pytest.raises(SetupError):
+                bootstrap.prepare(runner, key, home)
+        monkeypatch.setenv("WINEPREFIX", str(tmp_path / "other"))
+        with pytest.raises(SetupError):
+            bootstrap.prepare("wine", "", home)
+        (home / ".wine").symlink_to(tmp_path)
+        with pytest.raises(SetupError):
+            bootstrap.prepare("wine", "battlenet", home)
+        run.assert_not_called()
+
+
+def test_native_archive_traversal_does_not_touch_sibling(tmp_path):
+    payload = archive("../wrong")
+    original = tmp_path / "wrong"
+    original.write_text("unchanged")
+    path = tmp_path / "file.tar.gz"
+    path.write_bytes(payload)
+    with pytest.raises(tarfile.OutsideDestinationError):
+        install._native(fake_store(payload), path, tmp_path / "app")
+    assert original.read_text() == "unchanged"
+
+
+def test_direct_game_uses_argument_vector_and_prevents_parallel_setup(
+    tmp_path, monkeypatch
+):
+    executable = tmp_path / "a game"
+    executable.touch(mode=0o755)
+    monkeypatch.setenv("GAME_EXE", str(executable))
+    monkeypatch.setenv("GAME_ARGS", '--save "a path"')
+    monkeypatch.delenv("STREAMARR_LAUNCHER", raising=False)
+
+    def simulate_game(cmd, *, cwd):
+        assert cmd == [str(executable), "--save", "a path"]
+        assert cwd == tmp_path
+        with pytest.raises(SetupError, match="Another game"):
+            bootstrap.session("linux", tmp_path)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch.object(subprocess, "run", side_effect=simulate_game):
+        assert bootstrap.session("linux", tmp_path) == 0
+        assert bootstrap.session("linux", tmp_path) == 0
+
+
+def test_wine_allows_the_bootstrapper_to_hand_off_to_an_installer(
+    tmp_path, monkeypatch
+):
+    spec = fake_store(b"test installer", "exe")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "test-only")
+    target = tmp_path / "test-store"
+    with (
+        patch.object(subprocess, "Popen") as run,
+        patch.object(install.time, "sleep", side_effect=lambda _: target.touch()),
+    ):
+        run.return_value.poll.return_value = None
+        assert install._finish_install(spec, tmp_path) == target
+        run.assert_called_once_with(["wineserver", "-w"])
+        run.return_value.terminate.assert_called_once()
+        run.return_value.wait.assert_called_once()

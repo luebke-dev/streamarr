@@ -24,26 +24,30 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.integrations.launchers.catalog import BY_KEY, runner_image
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
-from streamarr.modules.gaming.models.platform import Platform
+from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_platforms import (
     PC_PACKAGE,
     STANDALONE_PROFILES,
+    SUPPORTED_PLATFORMS,
     SYSTEM_FILES,
     bios_dir_for,
     is_retro_platform,
     is_xbox_manifest,
     normalize_platform,
-    normalize_platforms,
     platform_from_path,
     platform_label,
     platform_spec,
     profile_for_platform,
     retro_core_for,
 )
-from streamarr.modules.gaming.services.game_releases import game_releases
+from streamarr.modules.gaming.services.game_releases import (
+    catalog_platforms,
+    game_releases,
+)
 from streamarr.modules.gaming.services.roms import Rom
-from streamarr.modules.media.models.media import MediaFile
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,16 @@ _SEEDED_RETRO_IMAGE = "ghcr.io/luebke-dev/streamarr-retro:latest"
 
 def effective_image(profile: ContainerProfile) -> str:
     """Follow the installation's release only while the original builtin is untouched."""
+    if getattr(profile, "runner_guid", None):
+        if not profile.runner:
+            raise EmulatorSetupError("The launcher's runner no longer exists.")
+        profile = profile.runner
+    if profile.is_builtin and profile.kind in {"linux", "wine"}:
+        if profile.docker_image == runner_image(profile.kind):
+            return (
+                os.getenv(f"STREAMARR_{profile.kind.upper()}_IMAGE", "").strip()
+                or profile.docker_image
+            )
     if (
         profile.docker_image == _SEEDED_RETRO_IMAGE
         and profile.name == "retro"
@@ -61,7 +75,7 @@ def effective_image(profile: ContainerProfile) -> str:
         return (
             os.environ.get("STREAMARR_RETRO_IMAGE", "").strip() or profile.docker_image
         )
-    return profile.docker_image
+    return profile.docker_image or ""
 
 
 def valid_image_reference(image: str) -> bool:
@@ -101,7 +115,9 @@ async def get_by_guid(
         except (ValueError, AttributeError):
             return None
     result = await db.execute(
-        select(ContainerProfile).where(ContainerProfile.guid == guid)
+        select(ContainerProfile)
+        .where(ContainerProfile.guid == guid)
+        .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -109,7 +125,9 @@ async def get_by_guid(
 async def get_by_name(db: AsyncSession, name: str) -> ContainerProfile | None:
     """Return a profile by its unique name, or ``None``."""
     result = await db.execute(
-        select(ContainerProfile).where(ContainerProfile.name == name)
+        select(ContainerProfile)
+        .where(ContainerProfile.name == name)
+        .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -158,7 +176,7 @@ async def update(
         "runtime_profile",
         "env",
         "state_scope",
-        "launcher",
+        "runner",
     }
     for key, value in fields.items():
         if key in mutable:
@@ -326,6 +344,13 @@ def _translate_library_path_to_host(file_path: str) -> str | None:
     )
 
 
+def configured_platform(env: dict | None, app_ref: str | None = None) -> str | None:
+    """Classify a manually assigned ROM using the same evidence as the scanner."""
+    values = env or {}
+    path = values.get("RETRO_ROM") or values.get("STREAMARR_GAME_FILE") or app_ref
+    return platform_from_path(_clean_str(path))
+
+
 def configured_game_start(media_item: Any) -> bool:
     """A store or administrator-supplied command works without a library file."""
     config = _load_coordinator_extra(media_item)
@@ -342,6 +367,61 @@ def configured_game_start(media_item: Any) -> bool:
         or _clean_str(config.get("docker_image"))
         or _clean_str(config.get("app_ref"))
     )
+
+
+async def catalog_game_starts(
+    db: AsyncSession,
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Return configured starts and suppressed local games before row limits.
+
+    The common unrestricted case keeps file checks in SQL. With an explicit
+    platform filter a single inventory query handles even mixed-platform games.
+    No file system access or per-card query is necessary.
+    """
+    allowed = await offered_platforms(db)
+    disabled = {
+        ref
+        for name, guid in await db.execute(
+            select(ContainerProfile.name, ContainerProfile.guid).where(
+                ContainerProfile.launcher.is_not(None),
+                ~ContainerProfile.launcher_enabled,
+            )
+        )
+        for ref in (name, str(guid))
+    }
+    starts: set[uuid.UUID] = set()
+    omitted: set[uuid.UUID] = set()
+    games = select(MediaItem.guid, MediaItem.extra_data).where(
+        MediaItem.media_type == MediaType.GAMES,
+        MediaItem.extra_data["coordinator"].as_string().is_not(None),
+    )
+    if not disabled and allowed == SUPPORTED_PLATFORMS:
+        games = games.where(~MediaItem.files.any(MediaFile.file_path != ""))
+    for row in await db.execute(games):
+        if configured_game_start(row):
+            config = _load_coordinator_extra(row)
+            slug = configured_platform(
+                _clean_env(config.get("env")), _clean_str(config.get("app_ref"))
+            )
+            if (
+                _clean_str(config.get("profile")) in disabled
+                or (slug or "pc") not in allowed
+            ):
+                omitted.add(row.guid)
+            else:
+                starts.add(row.guid)
+    if allowed != SUPPORTED_PLATFORMS:
+        files = (
+            select(MediaFile.media_item_guid, MediaFile.file_path, MediaFile.format)
+            .join(MediaItem, MediaItem.guid == MediaFile.media_item_guid)
+            .where(MediaItem.media_type == MediaType.GAMES, MediaFile.file_path != "")
+        )
+        matches: dict[uuid.UUID, bool] = {}
+        for guid, path, fmt in await db.execute(files):
+            if guid not in starts and not matches.get(guid):
+                matches[guid] = platform_from_path(path, fmt) in allowed
+        omitted.update(guid for guid, match in matches.items() if not match)
+    return starts, omitted
 
 
 async def available_platforms(
@@ -361,7 +441,7 @@ async def available_platforms(
     from streamarr.modules.acquisition.services.acquisition import instant
 
     offers = await game_releases(db, guid) if await instant(db, media_item) else {}
-    candidates = installed | offers.keys()
+    candidates = (installed | offers.keys()) & await offered_platforms(db)
     if not candidates:
         return []
 
@@ -406,68 +486,27 @@ async def available_platforms(
 
 
 async def _default_profile_name(db: AsyncSession, media_item: Any) -> str:
-    """Pick the default container profile for a game with no explicit profile.
-
-    Derived from what the game actually IS, most-authoritative first:
-
-    1. **The downloaded file.** A ROM file (``.z64``/``.sfc``/…) means the game
-       runs in the ``retro`` container — regardless of what other platforms the
-       title also exists on. This is authoritative: it's the artifact we run.
-    2. **The available releases.** With no file yet, if a non-blacklisted
-       release targets an emulatable console (a real ROM), default to ``retro``
-       so a play → download → launch lands in the right runtime.
-    3. **IGDB platforms** as a last hint.
-
-    Everything else falls back to :data:`DEFAULT_PROFILE_NAME` (steam).
-    Steam-imported games carry an explicit ``profile`` and never reach here.
-    """
-    from streamarr.modules.media.models.media import MediaItem
-
+    """Prefer a playable local file, then an offered release, then IGDB metadata."""
     guid = getattr(media_item, "guid", None)
     if guid is None:
         return DEFAULT_PROFILE_NAME
-
-    # 1) The downloaded file is authoritative.
-    try:
-        mf = (
-            (
-                await db.execute(
-                    select(MediaFile).where(MediaFile.media_item_guid == guid).limit(1)
-                )
-            )
-            .scalars()
-            .first()
-        )
-        file_path = _clean_str(getattr(mf, "file_path", None)) if mf else None
-        platform = platform_from_path(file_path, getattr(mf, "format", None))
-        if platform and platform != "pc":
-            return profile_for_platform(platform) or DEFAULT_PROFILE_NAME
-    except Exception as exc:  # noqa: BLE001 — never break launch on this
-        logger.warning("Could not read file for game %s: %s", guid, exc)
-
-    # 2) Only a reachable console release should select the retro runtime.
+    allowed = await offered_platforms(db)
+    # Use the same ordering as _derive_rom_launch for multi-platform titles.
+    paths = await db.execute(
+        select(MediaFile.file_path, MediaFile.format)
+        .where(MediaFile.media_item_guid == guid)
+        .order_by(MediaFile.file_name, MediaFile.guid)
+    )
+    for path, fmt in paths:
+        slug = platform_from_path(path, fmt)
+        if slug and slug != "pc" and slug in allowed:
+            return profile_for_platform(slug) or DEFAULT_PROFILE_NAME
     if any(is_retro_platform(slug) for slug in await game_releases(db, guid)):
         return "retro"
-
-    # 3) IGDB platforms as a final hint.
-    try:
-        names = (
-            (
-                await db.execute(
-                    select(Platform.name)
-                    .select_from(MediaItem)
-                    .join(MediaItem.platforms)
-                    .where(MediaItem.guid == guid)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if any(is_retro_platform(s) for s in normalize_platforms(list(names))):
-            return "retro"
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not resolve platforms for game %s: %s", guid, exc)
-
+    if any(
+        is_retro_platform(slug) for slug in await catalog_platforms(db, guid) & allowed
+    ):
+        return "retro"
     return DEFAULT_PROFILE_NAME
 
 
@@ -491,6 +530,9 @@ async def _derive_rom_launch(
     guid = getattr(media_item, "guid", None)
     if guid is None:
         return None, None, None, None
+    allowed = await offered_platforms(db)
+    if selected_platform is not None and selected_platform not in allowed:
+        raise EmulatorSetupError("This platform is disabled in the Games library.")
     if selected_rom is not None:
         if selected_rom.platform != selected_platform or not await asyncio.to_thread(
             Path(selected_rom.path).is_file
@@ -519,7 +561,7 @@ async def _derive_rom_launch(
     def matches(path):
         slug = platform_from_path(path)
         return bool(
-            slug
+            slug in allowed
             and slug != "pc"
             and (not selected_platform or slug == selected_platform)
         )
@@ -632,6 +674,7 @@ async def _emulator_config(
 ):
     derived_mounts: list[dict[str, Any]] = []
     derived_env: dict[str, str] = {}
+    rom_platform = selected_platform
     if profile.kind in ("libretro", "emulator") and not app_ref:
         rom_mount, rom_app_ref, rom_core, rom_platform = await _derive_rom_launch(
             db, media_item, selected_platform, selected_rom
@@ -658,7 +701,23 @@ async def _emulator_config(
             if profile.kind == "emulator":
                 derived_env["STREAMARR_GAME_FILE"] = rom_app_ref
 
-    return app_ref, derived_mounts, derived_env
+    return app_ref, derived_mounts, derived_env, rom_platform
+
+
+def _runtime_for(profile, per_game_image, per_game_mounts) -> ContainerProfile:
+    """A managed store always inherits the selected runner image and protocol."""
+    managed = getattr(profile, "runner_guid", None) is not None
+    if getattr(profile, "launcher", None) and profile.launcher_enabled is False:
+        raise EmulatorSetupError("This launcher is disabled in the Games library.")
+    if managed:
+        store = BY_KEY.get(profile.launcher or "")
+        if not store or not profile.runner or profile.runner.kind != store.runner:
+            raise EmulatorSetupError("No compatible runner for this launcher.")
+        if per_game_image or per_game_mounts:
+            raise EmulatorSetupError(
+                "Store games must use their configured runner and home."
+            )
+    return profile.runner if managed else profile
 
 
 async def resolve_launch_config(
@@ -786,7 +845,8 @@ async def resolve_launch_config(
 
     if selected_rom and (profile.kind not in ("libretro", "emulator") or app_ref):
         raise EmulatorSetupError("This profile does not support selecting a ROM.")
-    profile_env = _clean_env(profile.env)
+    runner = _runtime_for(profile, per_game_image, per_game_mounts)
+    profile_env = {**_clean_env(runner.env), **_clean_env(profile.env)}
     # Profile-level mounts (optional; the ContainerProfile model may not carry
     # the field yet). Profile mounts come first, per-game mounts after.
     profile_mounts = _clean_mounts(getattr(profile, "mounts", None))
@@ -796,16 +856,19 @@ async def resolve_launch_config(
     # is a plain MediaFile in the games library. Derive the ROM bind mount + the
     # in-container ROM path (app_ref) from the file itself, unless the game
     # already supplies an explicit app_ref (manual override).
-    app_ref, derived_mounts, derived_env = await _emulator_config(
+    app_ref, derived_mounts, derived_env, rom_platform = await _emulator_config(
         db, media_item, profile, app_ref, selected_platform, selected_rom
     )
 
+    env = _apply_app_ref({**profile_env, **derived_env, **per_game_env}, app_ref)
+    if profile.kind in ("libretro", "emulator") and not rom_platform:
+        rom_platform = configured_platform(env, app_ref)
     return {
         "docker_image": per_game_image or effective_image(profile),
-        "runtime_profile": profile.runtime_profile,
-        "app_env": _apply_app_ref(
-            {**profile_env, **derived_env, **per_game_env}, app_ref
-        ),
+        "runtime_profile": runner.runtime_profile,
+        **({"launcher_binding": profile} if profile.launcher else {}),
+        **({"platform": rom_platform} if rom_platform else {}),
+        "app_env": env,
         "app_mounts": [*profile_mounts, *derived_mounts, *per_game_mounts],
         "state_scope": state_scope,
         "profile_name": profile.name,

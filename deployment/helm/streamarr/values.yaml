@@ -231,6 +231,12 @@ frontend:
 ## ---------------------------------------------------------------------------
 coordinator:
   gaming: false
+  linuxImage:
+    repository: streamarr-runner-linux
+    tag: "dev"
+  wineImage:
+    repository: streamarr-runner-wine
+    tag: "dev"
   retroImage:
     repository: streamarr-retro
     tag: "sha-b40b7cf10f68970bc85c278cb7419d9906dc4a4e@sha256:f3d4fd9cdc7eaa7ca0a10b592d37e77f5c5a94660ba470b7b842bade2bbd988b"

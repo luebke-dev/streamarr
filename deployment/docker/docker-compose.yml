@@ -21,6 +21,8 @@ x-app: &app
     STREAMARR_MEDIA_PROXY: nginx
     STREAMARR_COMPOSE: "true"
     STREAMARR_RETRO_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-retro:${IMAGE_TAG:-sha-b40b7cf10f68970bc85c278cb7419d9906dc4a4e@sha256:f3d4fd9cdc7eaa7ca0a10b592d37e77f5c5a94660ba470b7b842bade2bbd988b}
+    STREAMARR_LINUX_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-runner-linux:${IMAGE_TAG:-dev}
+    STREAMARR_WINE_IMAGE: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-runner-wine:${IMAGE_TAG:-dev}
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
     STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
     COORDINATOR_URL: http://coordinator:8009

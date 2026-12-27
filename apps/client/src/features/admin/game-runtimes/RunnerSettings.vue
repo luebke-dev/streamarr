@@ -24,7 +24,9 @@
     <p v-if="!validLimits(modelValue)" class="text-negative">{{ t('runner.invalid') }}</p>
     <template v-if="extras.length">
       <div class="text-subtitle1 text-weight-medium q-mt-md">{{ t('runner.compatibility') }}</div>
-      <p class="text-caption text-grey-5">{{ t('runner.support') }}</p>
+      <p v-if="extras.includes('WINEPREFIX')" class="text-caption text-grey-5">
+        {{ t('runner.support') }}
+      </p>
       <div class="row q-col-gutter-md">
         <div v-for="key in extras" :key="key" class="col-12 col-sm-6">
           <q-select
@@ -73,7 +75,13 @@ const props = defineProps({
   profile: String,
 })
 const emit = defineEmits(['update:modelValue'])
-const flags = ['WINEESYNC', 'WINEFSYNC', 'STREAMARR_SKIP_DXVK', 'RETRO_N64_VULKAN']
+const flags = [
+  'WINEESYNC',
+  'WINEFSYNC',
+  'STREAMARR_SKIP_DXVK',
+  'STREAMARR_SKIP_VKD3D',
+  'RETRO_N64_VULKAN',
+]
 const choices = computed(() =>
   ['1', '0'].map((v) => ({ label: t(v === '1' ? 'runner.on' : 'runner.off'), value: v })),
 )

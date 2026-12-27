@@ -7,16 +7,47 @@ export const limits = [
   ['STREAMARR_MAX_KBPS', 'bitrate', 500, 150000, 1000],
 ]
 
+export function bindingFields(launcher, runner) {
+  if (launcher === 'steam') return 'steam'
+  if (launcher === 'heroic') return 'heroic'
+  return runner === 'wine' ? 'launcher-wine' : 'launcher-linux'
+}
+
+export function validImage(value) {
+  const image = String(value || '').trim()
+  return (
+    !image ||
+    (image.length <= 255 &&
+      !/^[-/:]/.test(image) &&
+      !image.endsWith('/') &&
+      !image.includes('//') &&
+      !image.includes('..') &&
+      /^[A-Za-z0-9._/:@-]+$/.test(image))
+  )
+}
+
 export function runnerFields(kind, profile, env = {}) {
   const keys = new Set(limits.map(([key]) => key))
   if (profile !== 'gow-app') return keys
   const type = (kind || '').toLowerCase()
   if (type.includes('steam')) keys.add('STEAM_STARTUP_FLAGS')
-  if (/wine|lutris|proton/.test(type)) {
-    for (const key of ['DXVK_FRAME_RATE', 'WINEESYNC', 'WINEFSYNC']) keys.add(key)
+  if (type === 'heroic') keys.add('HEROIC_STARTUP_FLAGS')
+  if (type === 'linux') {
+    keys.add('GAME_EXE')
+    keys.add('GAME_ARGS')
+  }
+  if (type === 'launcher-wine') keys.add('GAME_ARGS')
+  if (/wine|proton/.test(type)) {
+    for (const key of [
+      'DXVK_FRAME_RATE',
+      'WINEESYNC',
+      'WINEFSYNC',
+      'STREAMARR_SKIP_DXVK',
+      'STREAMARR_SKIP_VKD3D',
+    ])
+      keys.add(key)
     if (type === 'wine') {
-      for (const key of ['GAME_EXE', 'GAME_ARGS', 'WINEPREFIX', 'STREAMARR_SKIP_DXVK'])
-        keys.add(key)
+      for (const key of ['GAME_EXE', 'GAME_ARGS', 'WINEPREFIX']) keys.add(key)
     }
   }
   if (/retro/.test(type)) {
@@ -60,6 +91,7 @@ export function imageDefaults(image, profiles) {
   const matches = profiles.filter(
     (row) =>
       row.is_builtin &&
+      !row.launcher &&
       row.docker_image &&
       imageRepository(row.docker_image) === imageRepository(image),
   )

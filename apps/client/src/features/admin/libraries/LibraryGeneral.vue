@@ -40,29 +40,6 @@
         :label="t('adminLibrary.hideSeasonZero')"
       />
     </div>
-    <template v-if="library === 'games'">
-      <q-select
-        class="q-mt-md"
-        :model-value="values.allowed_platforms || []"
-        @update:model-value="values.allowed_platforms = $event ?? []"
-        :options="platforms"
-        :disable="busy || loading || !!error"
-        :loading="loading"
-        :label="t('adminLibrary.allowedPlatforms')"
-        :hint="t('adminLibrary.allowedPlatformsHint')"
-        outlined
-        dense
-        multiple
-        use-chips
-        clearable
-      >
-        <template #prepend><q-icon name="mdi-gamepad-variant-outline" size="21px" /></template>
-      </q-select>
-      <div v-if="error" class="row items-center text-warning q-mt-sm" role="alert">
-        {{ t('adminLibrary.platformsFailed') }}
-        <q-btn flat no-caps :label="t('common.retry')" @click="refresh" />
-      </div>
-    </template>
   </div>
   <div v-if="video || library === 'music'" class="settings-panel">
     <div class="panel-header">
@@ -122,10 +99,8 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { libraryColor } from 'src/shared/utils/libraryColors'
 import { MEDIA_LANGUAGES } from 'src/shared/utils/mediaLanguages'
-import { getPlatforms } from 'src/features/gaming/gameCatalog'
 import { isLibraryPath } from 'src/features/library/libraryPath'
 
 const props = defineProps({ library: { type: String, required: true }, busy: Boolean })
@@ -137,13 +112,4 @@ const languages = computed(() => [
   { value: 'nl', label: 'Nederlands' },
   { value: 'multi', label: t('adminLibrary.multiLanguage') },
 ])
-const {
-  data: platforms,
-  loading,
-  error,
-  refresh,
-} = useAsyncResource(async () => (await getPlatforms()).map(({ name }) => name), {
-  immediate: props.library === 'games',
-  initial: [],
-})
 </script>

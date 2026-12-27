@@ -13,6 +13,7 @@ export default {
     cleanupKeep:
       'Nur die Mediendatei wird entfernt. Poster, Analysedaten, Marker, Vorschaubilder und der Wiedergabeverlauf bleiben erhalten.',
     sections: {
+      offerings: 'Plattformen & Launcher',
       general: 'Allgemein',
       overlays: 'Karten & Overlays',
       quality: 'Qualität',
@@ -37,9 +38,17 @@ export default {
     allowedLanguages: 'Erlaubte Sprachen',
     allowedLanguagesHint: 'Ohne Auswahl sind alle Sprachen erlaubt.',
     multiLanguage: 'Mehrsprachig',
-    allowedPlatforms: 'Angezeigte Plattformen',
-    allowedPlatformsHint: 'Ohne Auswahl erscheinen alle Plattformen in der Plattformreihe.',
-    platformsFailed: 'Die Plattformen konnten nicht geladen werden.',
+    allowedPlatforms: 'Plattformen',
+    choosePlatforms: 'Plattformen auswählen',
+    allPlatforms: 'Alle unterstützten Plattformen',
+    allowedPlatformsHint:
+      'Ohne Auswahl sind alle Plattformen aktiv. Die Auswahl gilt für Spielstarts und Downloads.',
+    allowedLaunchers: 'Launcher',
+    launcherHelp:
+      'Beim ersten Start lädt der Runner den Launcher herunter. Jeder Nutzer meldet sich selbst an. Die Berechtigung für Launcher bleibt erforderlich.',
+    launchersPc:
+      'Für Launcher muss der PC als Plattform aktiv sein. Deine Auswahl bleibt gespeichert.',
+    launchersFailed: 'Launcher konnten nicht geladen werden.',
     settingsLoadError: 'Die Bibliothekseinstellungen konnten nicht geladen werden.',
     discardChanges: 'Änderungen in „{sections}“ verwerfen und die Bibliothek verlassen?',
     namingSettings: 'Ordner und Dateien',

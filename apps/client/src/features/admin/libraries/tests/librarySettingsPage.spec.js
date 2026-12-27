@@ -6,6 +6,7 @@ import { QInput, QSelect, QToggle } from 'quasar'
 import de from 'src/i18n/de-DE'
 import LibrarySettingsPage from '../LibrarySettingsPage.vue'
 import LibraryGeneral from '../LibraryGeneral.vue'
+import GameOfferings from '../GameOfferings.vue'
 import FavoriteCleanupSettings from '../FavoriteCleanupSettings.vue'
 import LibraryNaming from '../LibraryNaming.vue'
 
@@ -13,7 +14,7 @@ const svc = vi.hoisted(() => ({
   getLibrary: vi.fn(),
   getLibraryConfig: vi.fn(),
   saveLibraryConfig: vi.fn(),
-  getPlatforms: vi.fn(),
+  launcherPresets: vi.fn(),
   getScoring: vi.fn(),
   getQualityLadder: vi.fn(),
   getQualityProfile: vi.fn(),
@@ -24,7 +25,7 @@ const svc = vi.hoisted(() => ({
 }))
 
 vi.mock('../libraryAdminService', () => svc)
-vi.mock('src/features/gaming/gameCatalog', () => svc)
+vi.mock('src/features/admin/game-runtimes/gameRuntimesService', () => svc)
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: svc.notify, dialog: svc.dialog }),
@@ -38,7 +39,16 @@ function config(library) {
     library_path: '/library/' + library,
     enable_on_demand_downloads: false,
     allowed_languages: ['de'],
-    ...(library === 'games' ? { allowed_platforms: ['NES'] } : {}),
+    ...(library === 'games'
+      ? {
+          allowed_platforms: ['NES'],
+          allowed_launchers: [],
+          game_platforms: [
+            { slug: 'nes', value: 'NES', label: 'NES' },
+            { slug: 'pc', value: 'pc', label: 'PC' },
+          ],
+        }
+      : {}),
     favorite_cleanup: { days: 0, include_manual: false, require_release: true },
     naming: { current: { ...defaults, ...options }, schema: { defaults, options, variables: [] } },
   }
@@ -54,6 +64,7 @@ async function render(path) {
         component: LibrarySettingsPage,
         props: (route) => ({ libraryId: route.params.id }),
       },
+      { path: '/admin/game-profiles', component: { template: '<div />' } },
       { path: '/other', component: { template: '<div />' } },
     ],
   })
@@ -92,7 +103,7 @@ beforeEach(() => {
     naming: { ...config(type).naming, current: patch.naming ?? config(type).naming.current },
   }))
   svc.previewNaming.mockResolvedValue({ full_path: '/example' })
-  svc.getPlatforms.mockResolvedValue([{ name: 'NES' }])
+  svc.launcherPresets.mockResolvedValue([{ launcher: 'steam', title: 'Steam', runner: 'linux' }])
 })
 afterEach(() => {
   page?.unmount()
@@ -101,7 +112,7 @@ afterEach(() => {
 it('keeps unsaved sections separate and never enables cleanup when saving a path or a file name', async () => {
   await render('/libraries/shows')
   expect(svc.getLibraryConfig).toHaveBeenCalledWith('shows')
-  expect(svc.getPlatforms).not.toHaveBeenCalled()
+  expect(svc.launcherPresets).not.toHaveBeenCalled()
   expect(svc.getScoring).not.toHaveBeenCalled()
   expect(svc.getQualityLadder).not.toHaveBeenCalled()
   expect(page.findComponent(LibraryNaming).exists()).toBe(false)
@@ -138,15 +149,25 @@ it('keeps unsaved sections separate and never enables cleanup when saving a path
 
 it('only loads platforms for games and sends an empty list when cleared', async () => {
   await render('/libraries/games?section=scoring')
-  expect(svc.getPlatforms).toHaveBeenCalledOnce()
+  expect(svc.launcherPresets).not.toHaveBeenCalled()
   expect(svc.getScoring).not.toHaveBeenCalled()
   expect(page.get('[data-section]').attributes('data-section')).toBe('general')
-  const input = page.getComponent(LibraryGeneral).getComponent(QSelect)
+  await go('offerings')
+  expect(svc.launcherPresets).toHaveBeenCalledOnce()
+  const section = page.getComponent(GameOfferings)
+  expect(section.getComponent(QToggle).props('disable')).toBe(true)
+  const input = section.getComponent(QSelect)
   expect(input.props('modelValue')).toEqual(['NES'])
   input.vm.$emit('update:modelValue', null)
   await flushPromises()
   await submit()
   expect(svc.saveLibraryConfig).toHaveBeenCalledWith('games', { allowed_platforms: [] })
+  const store = page.getComponent(GameOfferings).getComponent(QToggle)
+  expect(store.props('disable')).toBe(false)
+  store.vm.$emit('update:modelValue', ['steam'])
+  await flushPromises()
+  await submit()
+  expect(svc.saveLibraryConfig).toHaveBeenLastCalledWith('games', { allowed_launchers: ['steam'] })
 })
 
 it('keeps a failed save editable and asks before discarding a draft in another library', async () => {

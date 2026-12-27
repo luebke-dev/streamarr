@@ -223,19 +223,6 @@
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "games-on-whales/gst-wayland-display",
       "packageNameTemplate": "https://github.com/games-on-whales/gst-wayland-display.git"
-    },
-    {
-      "customType": "regex",
-      "description": "DXVK release baked into the wine game container. The ARG holds the bare version while the download URL prefixes it with 'v', so only the version number is captured.",
-      "managerFilePatterns": [
-        "/images/wine/[Cc]ontainerfile$/"
-      ],
-      "matchStrings": [
-        "ARG DXVK_VERSION=(?<currentValue>[\\d.]+)\\s"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "doitsujin/dxvk",
-      "extractVersionTemplate": "^v?(?<version>.*)$"
     }
   ],
   "automerge": false,

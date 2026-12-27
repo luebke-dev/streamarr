@@ -259,13 +259,13 @@ async def request_game_download(
     """Resolve one explicit game offer. Never dispatch a speculative transfer."""
     from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-    from streamarr.modules.gaming.services.game_platforms import SUPPORTED_PLATFORMS
+    from streamarr.modules.gaming.services.game_offerings import offered_platforms
     from streamarr.modules.gaming.services.game_releases import (
         download_platform,
         game_releases,
     )
 
-    if platform and platform not in SUPPORTED_PLATFORMS:
+    if platform and platform not in await offered_platforms(db):
         return PlayAction(status="unavailable", message="Unknown game platform")
     if not await instant(db, item):
         return PlayAction(status="request", message="Media request required")

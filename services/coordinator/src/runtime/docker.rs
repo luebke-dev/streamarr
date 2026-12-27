@@ -353,6 +353,7 @@ impl DockerRunner {
             binds: Some(binds),
             // No host directory or anonymous volume for an unregistered visitor.
             tmpfs: app.temporary().then(guest_tmpfs),
+            group_add: device_groups(&devices),
             devices: if devices.is_empty() {
                 None
             } else {
@@ -708,9 +709,10 @@ async fn game_home(
         std::env::var("COORDINATOR_STATE_DIR").unwrap_or_else(|_| "/state/coordinator".to_string());
     let local_app_state = format!("{}/apps_state/{}/{}", local_state_dir, owner_key, app_key);
     let mut current = std::path::PathBuf::from(&local_state_dir);
-    for part in ["apps_state", &owner_key, &app_key] {
+    for (index, part) in ["apps_state", &owner_key, &app_key].iter().enumerate() {
         current.push(part);
         match tokio::fs::create_dir(&current).await {
+            Ok(()) if index == 2 => init_new_home(&current)?,
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
             _ => {}
         }
@@ -719,6 +721,19 @@ async fn game_home(
     validate_directory(&local_app_state)?;
 
     Ok(Some((host_app_state, local_app_state)))
+}
+
+/// Only initialise a freshly created leaf. Never recursively change an
+/// existing store installation or a home mounted by the operator.
+fn init_new_home(path: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::{fchown, OpenOptionsExt, PermissionsExt};
+    let directory = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    directory.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    fchown(&directory, Some(1000), Some(1000))?;
+    Ok(())
 }
 
 fn build_volume_binds(
@@ -774,6 +789,24 @@ fn build_device_mappings(
     }
     devices.extend(paths.into_iter().map(device_mapping));
     devices
+}
+
+/// The runner starts as uid 1000. Only add the groups of device nodes the
+/// runtime already granted to this session, never the root group.
+fn device_groups(devices: &[DeviceMapping]) -> Option<Vec<String>> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let groups: std::collections::BTreeSet<_> = devices
+        .iter()
+        .filter_map(|d| d.path_on_host.as_ref())
+        .filter_map(|path| std::fs::symlink_metadata(path).ok())
+        .filter(|m| {
+            m.file_type().is_char_device()
+                && !matches!(m.gid(), 0 | 65534)
+                && m.mode() & 0o006 != 0o006
+        })
+        .map(|m| m.gid().to_string())
+        .collect();
+    (!groups.is_empty()).then(|| groups.into_iter().collect())
 }
 
 fn device_mapping(path: String) -> DeviceMapping {
@@ -863,6 +896,16 @@ mod tests {
         assert!(redacted.contains("PASSWORD=<redacted>"));
         assert!(redacted.contains("API_KEY=<redacted>"));
         assert!(!redacted.contains("secret"));
+    }
+
+    #[test]
+    fn runner_never_inherits_root_or_regular_file_groups() {
+        assert!(device_groups(&[]).is_none());
+        assert!(device_groups(&[
+            device_mapping("/dev/null".into()),
+            device_mapping("Cargo.toml".into())
+        ])
+        .is_none());
     }
 
     #[test]

@@ -3,12 +3,13 @@
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.gaming.models.platform import Platform
+from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_platforms import (
     SUPPORTED_PLATFORMS,
     normalize_platforms,
@@ -70,6 +71,7 @@ async def game_release_targets(
     game: UUID | None = None,
     platforms: set[str] | None = None,
     game_ids: set[UUID] | None = None,
+    installed: ColumnElement[bool] | None = None,
 ) -> dict[UUID, dict[str, set[UUID]]]:
     """The same platform check for a single launch and the whole browse page."""
     if not link_types:
@@ -83,22 +85,25 @@ async def game_release_targets(
     if game is None:
         if game_ids is not None:
             query = query.where(MediaRelease.media_item_guid.in_(game_ids))
+        if installed is None:
+            installed = MediaItem.files.any(MediaFile.file_path != "")
         query = query.join(
             MediaItem, MediaItem.guid == MediaRelease.media_item_guid
         ).where(
             MediaItem.media_type == MediaType.GAMES,
-            ~MediaItem.files.any(MediaFile.file_path != ""),
+            ~installed,
         )
     else:
         query = query.where(MediaRelease.media_item_guid == game)
 
+    offered = await offered_platforms(db)
     tagged: dict[UUID, dict[str, set[UUID]]] = {}
     untagged: dict[UUID, set[UUID]] = defaultdict(set)
     for owner, guid, title, metadata in await db.execute(query):
         slug = release_platform(title, metadata)
         if slug is None:
             untagged[owner].add(guid)
-        elif slug in SUPPORTED_PLATFORMS:
+        elif slug in offered:
             tagged.setdefault(owner, {}).setdefault(slug, set()).add(guid)
     if untagged:
         # Only one known system is safe for an untagged ROM. Prefer explicit tags.
@@ -109,7 +114,7 @@ async def game_release_targets(
         )
         for owner, releases in untagged.items():
             systems = known.get(owner, set())
-            if len(systems) == 1:
+            if len(systems) == 1 and systems <= offered:
                 tagged.setdefault(owner, {}).setdefault(next(iter(systems)), releases)
     return tagged
 

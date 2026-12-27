@@ -25,7 +25,9 @@ On Kubernetes the chart adds a policy for the session namespace. It allows input
 
 ## PC games and launch profiles
 
-Open **Administration → Game profiles**. Profiles are shared across hosts. Reuse an existing profile if it already supplies the launcher and storage you want. To add one, select **New game profile**. Give it a unique name, a kind, an image allowed by the server and a launch mode.
+A **runner** supplies an image and a runtime. A **launcher** opens an online store with one of those runners. A **game profile** selects a runner or launcher for a particular game and can override settings such as the launch target, frame rate or memory limit.
+
+Open **Administration → Game profiles** to inspect the shared runners. Select **New runner** for a custom image. Choose a unique name, a compatible kind, an image allowed by the server and a launch mode. A launcher inherits its runner's image and protocol. Changing the runner affects all launcher sessions that start afterwards.
 
 | Launch mode | Intended use |
 | --- | --- |
@@ -41,47 +43,36 @@ On Docker hosts using a private `COORDINATOR_LOCAL_APPS` manifest, a key such as
 
 ### Show launchers on Games
 
-The **Launchers** row opens a store or game collection without adding it to the media catalog. Only administrators have access by default. To grant someone access, go to **Administration → Users**, edit their permissions and enable **Allow access to game launchers**. A store can expose titles outside Streamarr’s library. The server checks the Games library, streaming allowance and launcher permission when opening or rejoining a session. An age limit always blocks launchers for regular accounts.
+1. Open **Administration → Libraries → Games → Platforms & launchers**. An empty platform selection allows all supported systems. Include PC to make store launchers available.
+2. Select the stores to offer and save. An empty store selection hides all launchers. Disabling a store keeps its settings and player data.
+3. Grant launcher access to the relevant accounts under **Administration → Users**. The server checks streaming access, the Games library and launcher permission on every start. Only admins have launcher access by default.
+4. To change the runner or shared launch options later, open the launcher under **Administration → Game profiles**.
 
-Everyone with launcher access sees the full grid. Each launcher needs a profile before users can open it. Unconfigured launchers show **Not set up**.
+| Runner | Launchers |
+| --- | --- |
+| Linux | Steam, Heroic, Prism Launcher, itch.io |
+| Wine | Battle.net, EA app, Ubisoft Connect, Rockstar Games Launcher, Epic Games Store, GOG Galaxy |
 
-1. Prepare the images on each eligible gaming host. Build only the launchers you need using the command below, or select **Base image without detection** in the profile.
-2. In **Games → Launchers**, select **Set up** on a card or choose **Manage → Edit profile**. You can also reuse an existing profile under **Administration → Game profiles**.
-3. Check **Launcher on the Games page**. A new preset fills in the image, startup settings and **Per user** storage. For an existing profile, choose **Use Streamarr image** to add detection. Check any host-managed image bindings before switching.
-4. Verify the home, mounts and launch options, then save. Clearing the launcher selection disables its card. The profile remains available to configured games.
-5. Test sign-in inside the launcher, end the session and open it again. Keep each user’s home private. A separate profile has its own home, so an existing login in another profile may need to be set up again.
+On the first launch, the agent downloads the store client over HTTPS into the player's own home and checks the package against the runner's pinned checksum. Some installers ask the player to confirm the installation. Sign in directly in the store. A later launch reuses the installation. If the vendor replaces an installer, update the runner before retrying.
 
-A launcher and a game can share the same writable profile. If a game is already using that profile, opening its launcher leaves the game running. Resume the existing session or end it before switching.
+RetroArch runs a selected ROM directly. Desktop frontends and game managers do not appear in the store list. Existing custom game profiles keep their assigned images.
 
-#### Build the launcher images
+#### Build runners locally
 
-Run these commands from a matching Streamarr checkout on a Linux x86-64 Docker host. The [builder](https://github.com/luebke-dev/streamarr/tree/main/images/launchers) uses pinned [Games on Whales](https://games-on-whales.github.io/wildlife/) bases. The 14 launcher profiles use seven local images. Each image includes the same installation reader.
+The standard images share one base with graphics, audio and the Streamarr agent. For local builds run the [builder](https://github.com/luebke-dev/streamarr/tree/main/images/runners) in a matching Streamarr checkout on a Linux x86-64 Docker host.
 
-```bash
-python3 images/launchers/build.py --list
-python3 images/launchers/build.py steam battlenet lutris
+```sh
+python3 images/runners/build.py --list
+python3 images/runners/build.py linux wine retro
 ```
 
-This builds two images. Steam gets its own image. Battle.net and Lutris use the same one, along with six other store profiles. Their launch options, logins and installation lists stay separate. An existing profile keeps its selected image until you change it.
-
-Use the Docker daemon that Coordinator uses. On multiple hosts, provide the same images and share the `apps_state` directory. The launcher needs network access to its store. Some stores also need a first-run installation in the user's profile.
-
-| Card | Base image | What opens |
-| --- | --- | --- |
-| Steam | `steam` | Steam Big Picture. |
-| Battle.net, EA app, Ubisoft Connect, Rockstar Games Launcher | `lutris` | The [Lutris](https://lutris.net/) install or play dialog for the selected store. |
-| Epic Games Store, GOG Galaxy | `lutris` | The original Windows clients through Wine. The [standard Epic installer](https://lutris.net/games/epic-games-store/) also installs Ubisoft Connect. |
-| itch.io | `lutris` | Choose the [Linux installer](https://lutris.net/games/itchio/) in Lutris. |
-| Lutris | `lutris` | The Lutris library. |
-| Heroic | `heroic-games-launcher` | [Epic Games, GOG and Amazon Games](https://heroicgameslauncher.com/). |
-| Prism Launcher | `prismlauncher` | [Minecraft Java Edition instances](https://prismlauncher.org/). |
-| ES-DE, Pegasus, RetroArch | `es-de`, `pegasus`, `retroarch` | A collection or emulator menu. Configure access to your own games and required firmware separately. |
+Install the same image versions on each eligible host. Share the Coordinator state directory, including `apps_state` and `player-saves`, on storage that supports file locking across the hosts. Make new session homes writable by UID 1000. Keep the backup vault outside the game mounts. See [save storage](coordinator-saves.md).
 
 #### How detection works
 
 The helper runs inside the selected launcher. It checks installation records in the user's profile and writes a small list of titles and identifiers. The API reads that list under `apps_state/.launcher_inventory`. Each launcher sees only its own report directory. Store credentials, save files and installation paths stay out of the report.
 
-Streamarr can launch games with a supported Steam, Lutris or Heroic ID, and supported Prism instances. For other detected games, **Open in** opens the corresponding store or emulator. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
+Streamarr can launch games with a supported Steam or Heroic ID, and supported Prism instances. For other detected games, **Open in** opens the corresponding store. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
 
 Store access requires your own account and licenses. Check Linux, Wine and anti-cheat compatibility for each game. A working store does not guarantee that every title can run. Each user can move or hide the row in [Settings → Home and libraries](../user-guide/dashboard.md#customise-a-page).
 
@@ -321,8 +312,8 @@ Mega-CD, PlayStation, and 3DO titles are disc images. Multi-track games should u
 
 These are local build targets for Linux x86-64. Streamarr supplies no console firmware, games or keys. Use only software and files you have permission to run. The profiles are opt-in. The catalog can list a platform even if no host has a suitable image.
 
-1. In **Administration → Game profiles**, create a profile and choose a **Console profile**. Keep the preset name and the per-game storage scope.
-2. Run the displayed build command from the matching source checkout on every gaming host that may receive this game. The targets share the graphics layer. Only the standard RetroArch image is published automatically.
+1. In **Administration → Game profiles**, select **New runner** and choose a **Console profile**. Keep the preset name and the per-game storage scope.
+2. Run the displayed build command from the matching source checkout on every gaming host that may receive this game. The targets share the graphics layer. The standalone emulator targets require a local build.
 3. Save the profile and scan your games library. Add one game per directory. The platform picker requires a local file matching the profile. A configured profile still requires an installed image, compatible graphics and working upstream support.
 
 | Platform | Target | Emulator | Example local file under `games/roms/` |

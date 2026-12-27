@@ -18,6 +18,7 @@ from streamarr.modules.downloads.tasks import (
     add_music_download,
     add_show_download,
 )
+from streamarr.modules.gaming.services.game_releases import game_releases
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import (
     MediaItem,
@@ -204,6 +205,11 @@ async def download_media_release(
 
     if not release.links:
         raise HTTPException(status_code=400, detail="Release has no download links")
+
+    if media_item.media_type == MediaType.GAMES:
+        targets = await game_releases(db, item_guid)
+        if not any(release_guid in choices for choices in targets.values()):
+            raise HTTPException(422, "No usable release for an enabled platform")
 
     # Enforce per-user indexer-downloads rate limit (manual release-pick).
     allowed = await check_and_record(

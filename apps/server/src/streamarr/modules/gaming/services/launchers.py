@@ -14,6 +14,7 @@ from streamarr.integrations.launchers.catalog import BY_KEY as BY_KEY
 from streamarr.integrations.launchers.catalog import LAUNCHERS as LAUNCHERS
 from streamarr.integrations.launchers.inventory import Installation, read_report
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
+from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaItem,
@@ -48,6 +49,7 @@ async def permitted(
         permissions
         and permissions.user_id == user.guid
         and permissions.game_launchers_enabled
+        and "pc" in await offered_platforms(db)
         and await LibraryService(db).get_library_by_type(MediaType.GAMES.value)
     )
 
@@ -56,21 +58,21 @@ def binding_id(profile: ContainerProfile, launcher: Launcher) -> UUID:
     # A renamed profile, a new binding or a scope change may mount another home.
     return uuid5(
         launcher.guid,
-        f"{profile.guid}:{profile.name}:{profile.state_scope}:{profile.docker_image}:{profile.runtime_profile}",
+        f"{profile.guid}:{profile.name}:{profile.state_scope}:{profile.runner_guid}",
     )
 
 
 def has_inventory(profile: ContainerProfile, launcher: Launcher) -> bool:
-    """Only provide the writable outbox to the selected helper image.
-
-    An existing stock or custom profile can stay in use without a new mount.
-    A mirror may change the registry or tag while keeping the image name.
-    """
-
-    if profile.runtime_profile != "gow-app":
-        return False
-    name = profile.docker_image.rsplit("/", 1)[-1].split("@", 1)[0].split(":", 1)[0]
-    return name in launcher.inventory_repositories
+    """Trust the server's runner binding. An image name is not a capability."""
+    return bool(
+        profile.launcher == launcher.key
+        and profile.launcher_enabled
+        and profile.runner_guid
+        and profile.runner
+        and profile.runner.kind == launcher.runner
+        and not profile.runner.launcher
+        and profile.runner.runtime_profile == "gow-app"
+    )
 
 
 def launch_environment(
@@ -80,7 +82,7 @@ def launch_environment(
     env = {
         key: value
         for key, value in (app_env or {}).items()
-        if key not in {"STREAMARR_LAUNCHER", "STREAMARR_LAUNCHER_BINDING"}
+        if not key.startswith(("STREAMARR_LAUNCHER", "STREAMARR_SAVE_"))
     }
     if profile is not None and profile.launcher:
         launcher = BY_KEY[profile.launcher]
@@ -103,7 +105,9 @@ async def installations(
 
 async def _profiles(db: AsyncSession) -> dict[str, ContainerProfile]:
     rows = await db.scalars(
-        select(ContainerProfile).where(ContainerProfile.launcher.is_not(None))
+        select(ContainerProfile).where(
+            ContainerProfile.launcher.is_not(None), ContainerProfile.launcher_enabled
+        )
     )
     return {row.launcher: row for row in rows if row.launcher in BY_KEY}
 
@@ -116,7 +120,9 @@ async def steam_games(
         return None
     launcher = BY_KEY["steam"]
     profile = await db.scalar(
-        select(ContainerProfile).where(ContainerProfile.launcher == launcher.key)
+        select(ContainerProfile).where(
+            ContainerProfile.launcher == launcher.key, ContainerProfile.launcher_enabled
+        )
     )
     if not profile:
         return None
@@ -138,18 +144,19 @@ async def catalog(
     cards = []
     for launcher in LAUNCHERS:
         profile = profiles.get(launcher.key)
-        card = {**launcher.card(), "available": profile is not None, "games": []}
-        if profile is not None:
-            binding = binding_id(profile, launcher)
-            games = await installations(user, profile, launcher)
-            card["games"] = [
-                {
-                    "guid": game.target(launcher, user.guid, binding),
-                    "title": game.title,
-                    "direct": game.direct_env() is not None,
-                }
-                for game in games or ()
-            ]
+        if profile is None:
+            continue
+        card = {**launcher.card(), "available": True, "games": []}
+        binding = binding_id(profile, launcher)
+        games = await installations(user, profile, launcher)
+        card["games"] = [
+            {
+                "guid": game.target(launcher, user.guid, binding),
+                "title": game.title,
+                "direct": game.direct_env() is not None,
+            }
+            for game in games or ()
+        ]
         cards.append(card)
     return cards
 
@@ -174,7 +181,10 @@ async def resolve(
     profile = None
     if await permitted(db, user, permissions):
         profile = await db.scalar(
-            select(ContainerProfile).where(ContainerProfile.launcher == launcher.key)
+            select(ContainerProfile).where(
+                ContainerProfile.launcher == launcher.key,
+                ContainerProfile.launcher_enabled,
+            )
         )
     if profile is None:
         raise HTTPException(404, "Launcher unavailable")
