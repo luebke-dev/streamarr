@@ -10,19 +10,14 @@
     @click="$emit('view-child', episode)"
   >
     <div class="row no-wrap">
-      <div class="episode-thumbnail">
-        <ArtworkImage
-          :src="getStillUrl(episode) || getPosterUrl(episode)"
-          :ratio="16 / 9"
-          class="full-height"
-        >
+      <PosterFrame :media="episode" actions-disabled flat square class="episode-thumbnail">
+        <ArtworkImage v-if="image" :src="image" :ratio="16 / 9" class="full-height">
           <template #error>
-            <div class="absolute-full flex flex-center bg-grey-8">
-              <q-icon name="mdi-television" size="48px" color="grey-6" />
-            </div>
+            <PosterFallback class="absolute-full" type="show" :media="episode" />
           </template>
         </ArtworkImage>
-      </div>
+        <PosterFallback v-else class="absolute-full" type="show" :media="episode" />
+      </PosterFrame>
 
       <div class="episode-info col">
         <q-card-section>
@@ -35,9 +30,10 @@
                     : episode.title
                 }}
               </div>
-              <div class="text-caption text-grey-5 q-mb-sm">
-                {{ formatFullDate(episode.release_date) }}
-                <span v-if="episode.runtime"> • {{ formatRuntime(episode.runtime) }} </span>
+              <div v-if="episode.release_date || episode.runtime" class="text-caption text-grey-5">
+                <span v-if="episode.release_date">{{ formatFullDate(episode.release_date) }}</span>
+                <span v-if="episode.release_date && episode.runtime"> · </span>
+                <span v-if="episode.runtime">{{ formatRuntime(episode.runtime) }}</span>
               </div>
             </div>
             <q-btn
@@ -51,8 +47,11 @@
               @click.stop="$emit('play-episode', episode)"
             />
           </div>
-          <div class="text-body2 text-grey-3 episode-description">
-            {{ episode.description || $t('common.noDescriptionAvailable') }}
+          <div
+            v-if="episode.description"
+            class="text-body2 text-grey-3 episode-description q-mt-sm"
+          >
+            {{ episode.description }}
           </div>
         </q-card-section>
       </div>
@@ -61,10 +60,13 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import PosterFallback from '../artwork/PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { useMediaHelpers } from 'src/features/library/details/useMediaHelpers'
 
-defineProps({
+const props = defineProps({
   current: Boolean,
   episode: { type: Object, required: true },
 })
@@ -72,6 +74,7 @@ defineProps({
 defineEmits(['view-child', 'play-episode'])
 
 const { getStillUrl, getPosterUrl, formatFullDate, formatRuntime } = useMediaHelpers()
+const image = computed(() => getStillUrl(props.episode) || getPosterUrl(props.episode))
 </script>
 
 <style lang="scss" scoped>
@@ -100,6 +103,7 @@ const { getStillUrl, getPosterUrl, formatFullDate, formatRuntime } = useMediaHel
   width: 280px;
   min-width: 280px;
   position: relative;
+  aspect-ratio: 16 / 9;
 }
 
 .episode-info {

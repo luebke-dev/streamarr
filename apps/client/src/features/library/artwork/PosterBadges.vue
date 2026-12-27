@@ -138,4 +138,24 @@ const ageColor = computed(() => {
   font-weight: 600;
   letter-spacing: 0.5px;
 }
+/* The same rules also fit a narrow portrait cover or an episode thumbnail. */
+@container poster (width < 135px) {
+  .age-badge {
+    top: 4px;
+    right: 4px;
+    font-size: 10px;
+    padding: 2px 4px;
+    max-width: calc(100% - 8px);
+    overflow: hidden;
+  }
+  .file-badges {
+    left: 4px;
+    bottom: 6px;
+    max-width: calc(100% - 8px);
+    gap: 2px 4px;
+    padding: 2px 4px;
+    font-size: 10px;
+    overflow-wrap: anywhere;
+  }
+}
 </style>

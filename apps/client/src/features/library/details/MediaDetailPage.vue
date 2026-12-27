@@ -3,6 +3,7 @@
     <!-- Loading Indicator -->
     <div v-if="loading && preview" class="media-detail-content" aria-busy="true">
       <MediaHeroSection
+        :media="preview"
         :game="getItemType(preview) === 'game'"
         :poster-url="getPosterUrl(preview)"
         :backdrop-url="getBackdropUrl(preview)"
@@ -30,6 +31,7 @@
     <div v-else-if="mediaItem" class="media-detail-content">
       <!-- Hero Section -->
       <MediaHeroSection
+        :media="mediaItem"
         :backdrop-url="heroBackdropUrl"
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
@@ -40,8 +42,6 @@
         :logo-path="!isSeason && !isEpisode ? mediaItem.extra_data?.logo_path : null"
         :original-title="isEpisode || isSong ? mediaItem.title : mediaItem.original_title"
         :tagline="mediaItem.tagline"
-        :placeholder-icon="placeholderIcon"
-        :placeholder-text="placeholderText"
         :poster-width="isMusicType ? 'clamp(180px,16vw,258px)' : '150px'"
         :poster-height="isMusicType ? 'clamp(180px,16vw,258px)' : '225px'"
       >
@@ -67,14 +67,14 @@
           </div>
         </template>
 
-        <template #meta-chips>
+        <template #meta-chips="{ hasPoster }">
           <MediaMetaChips
             :year="mediaYear"
             :status="isMovie && mediaStatus === 'released' ? null : mediaStatus"
             :status-label="mediaStatusLabel"
             :status-color="mediaStatusColor"
-            :content-rating="mediaItem?.content_rating"
-            :min-age="mediaItem?.min_age"
+            :content-rating="hasPoster ? null : mediaItem.content_rating"
+            :min-age="hasPoster ? null : mediaItem.min_age"
             chip-size="sm"
           >
             <template #custom-chips>
@@ -405,7 +405,6 @@ import {
   libraryForType,
 } from 'src/shared/composables/useMediaFormatters'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import { MediaTypes } from 'src/features/library/mediaApi'
 import * as mediaService from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 
@@ -668,20 +667,6 @@ export default {
     })
 
     const backLabel = computed(() => t(`${mediaType.value}.backToList`))
-
-    const PLACEHOLDER_ICONS = {
-      [MediaTypes.MOVIES]: 'mdi-movie',
-      [MediaTypes.SERIES]: 'mdi-television',
-      [MediaTypes.GAMES]: 'mdi-controller',
-      [MediaTypes.MUSIC]: 'mdi-music',
-      [MediaTypes.ALBUMS]: 'mdi-music',
-      [MediaTypes.SONGS]: 'mdi-music',
-      [MediaTypes.ARTISTS]: 'mdi-account-music',
-      [MediaTypes.BOOKS]: 'mdi-book',
-    }
-    const placeholderIcon = computed(() => PLACEHOLDER_ICONS[mediaType.value] || 'mdi-file')
-
-    const placeholderText = computed(() => t(`${mediaType.value}.noPosterAvailable`))
 
     const { session: gameSession, resume: resumeGame } = useGameResume(
       computed(() => isGame.value && !party.choosingGame && !remoteControlStore.hasRemoteTarget ? mediaItem.value?.guid : null),
@@ -986,8 +971,6 @@ export default {
       heroBackdropUrl,
       backRoute,
       backLabel,
-      placeholderIcon,
-      placeholderText,
       playButtonLabel,
       gameDownloading,
       gameProgress,

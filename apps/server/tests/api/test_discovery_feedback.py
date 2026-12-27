@@ -3,7 +3,7 @@ from sqlalchemy import select
 
 from streamarr.modules.collections.models.list import List, ListItem, ListItemType
 from streamarr.modules.collections.services.list import ListService
-from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.models.person import Person
 from streamarr.modules.media.services.person import PersonService
 from streamarr.modules.recommendations.models.recommendation import UserProfileVector
@@ -16,7 +16,9 @@ async def test_exclude_and_restore(
     client, db_session, test_user, test_user2, user_headers, monkeypatch
 ):
     item = MediaItem(title="Hidden movie", media_type=MediaType.MOVIES)
-    db_session.add(item)
+    anchor = MediaItem(title="Anchor", media_type=MediaType.MOVIES)
+    item.files.append(MediaFile(file_path="/test/film.mkv"))
+    db_session.add_all([anchor, item])
     await db_session.commit()
     url = f"/api/media/{item.guid}/recommendation"
     assert (await client.get(url, headers=user_headers)).json() == {"hidden": False}
@@ -25,7 +27,7 @@ async def test_exclude_and_restore(
     async def similar(*_args, **_kwargs):
         return [item.guid]
 
-    monkeypatch.setattr(service, "retrieve_similar_item", similar)
+    monkeypatch.setattr(service, "retrieve_by_anchor", similar)
     lists = ListService(db_session)
     recs = await lists.get_or_create_system_list(
         test_user.guid, update_source="rec:for_you:movies"
@@ -37,8 +39,8 @@ async def test_exclude_and_restore(
         assert (await client.get(url, headers=user_headers)).json() == {
             "hidden": hidden
         }
-        assert bool(await service.get_similar_items(item, test_user.guid)) != hidden
-        assert await service.get_similar_items(item, test_user2.guid)
+        assert bool(await service.get_similar_items(anchor, test_user)) != hidden
+        assert await service.get_similar_items(anchor, test_user2)
         if hidden:
             assert not await db_session.scalar(
                 select(ListItem).where(ListItem.list_guid == recs.guid)

@@ -1,18 +1,29 @@
 <template>
   <q-card
     ref="card"
+    class="poster-frame"
     v-touch-hold="actionGuid ? openActions : undefined"
     :aria-keyshortcuts="actionGuid ? 'Shift+F10' : undefined"
     @contextmenu="openActions"
     @keydown.shift.f10="openActions"
     @click.capture="guardRelease"
   >
-    <slot :badges="badges" :catalog-item="catalogItem" />
+    <slot :badges="badges" />
+    <!-- Continue positions its own badges inside the live preview, above its caption. -->
+    <PosterBadges
+      v-if="
+        !continueCard && (badges || (!catalogItem && (media || contentRating || minAge != null)))
+      "
+      :badges="badges"
+      :content-rating="contentRating || media?.content_rating"
+      :min-age="minAge ?? media?.min_age"
+    />
     <PosterActions
       v-if="actionsOpen !== null && actionGuid"
       :key="actionGuid"
       v-model="actionsOpen"
       :guid="actionGuid"
+      :badges="badges"
       :media="media"
       :title="title"
       :image-url="imageUrl"
@@ -31,11 +42,14 @@ import { TouchHold as vTouchHold } from 'quasar'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 import { localMediaGuid, isMediaGuid } from 'src/shared/utils/posterUrls'
 import { usePosterBadges } from './usePosterBadges'
+import PosterBadges from './PosterBadges.vue'
 
 const PosterActions = defineAsyncComponent(() => import('./PosterActions.vue'))
 const props = defineProps({
   media: Object,
   badgeMedia: Object,
+  contentRating: String,
+  minAge: Number,
   imageUrl: String,
   title: String,
   continueCard: Boolean,
@@ -71,3 +85,10 @@ function guardRelease(event) {
   event.stopImmediatePropagation()
 }
 </script>
+
+<style scoped>
+.poster-frame {
+  position: relative;
+  container: poster / inline-size;
+}
+</style>

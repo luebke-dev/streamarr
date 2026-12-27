@@ -846,52 +846,13 @@ async def get_media_item_similar(
     item_guid: uuid.UUID,
     limit: int = Query(20, ge=1, le=50),
 ):
-    """Return items similar to the given movie or show.
-
-    Item-anchored; computed on demand (not list-backed). Uses TMDB
-    similar + recommendations merged with an internal genre-overlap fallback.
-    """
-    item = await MediaService(db).get_media_item(item_guid)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Media item not found")
-
-    require_media_read_access(
-        current_user,
-        permissions,
-        item,
-        hide_age_denials=True,
-    )
-
+    """Similar movies or series with at least one source available to the viewer."""
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
     svc = RecommendationService(db)
     try:
-        similar_items = await svc.get_similar_items(
-            item,
-            user_uuid=current_user.guid,
-            limit=limit,
-        )
+        return await svc.get_similar_items(item, current_user, permissions, limit)
     finally:
         await svc.close()
-
-    out: list[MediaItemSummary] = []
-    for mi in similar_items:
-        if not can_read_media(current_user, permissions, mi):
-            continue
-        out.append(
-            MediaItemSummary(
-                guid=mi.guid,
-                media_type=mi.media_type,
-                title=mi.title,
-                original_title=mi.original_title,
-                description=mi.description,
-                release_date=mi.release_date,
-                poster_path=mi.poster_path,
-                backdrop_path=mi.backdrop_path,
-                availability_status=mi.availability_status,
-                parent_guid=mi.parent_guid,
-                sequence_number=mi.sequence_number,
-            )
-        )
-    return out
 
 
 @router.get("/{item_guid}/children", response_model=list[MediaItemRead])

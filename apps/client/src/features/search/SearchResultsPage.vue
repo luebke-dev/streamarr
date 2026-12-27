@@ -167,11 +167,15 @@
 
           <template v-else>
             <aside v-if="navigating && preview" class="search-preview">
-              <ArtworkImage
+              <PosterFrame
                 v-if="getPosterUrl(preview)"
-                :src="getPosterUrl(preview)"
-                class="preview-art"
-              />
+                :media="preview"
+                class="preview-art overflow-hidden"
+                actions-disabled
+                flat
+              >
+                <ArtworkImage :src="getPosterUrl(preview)" :alt="preview.title" class="full-height full-width" />
+              </PosterFrame>
               <div class="col">
                 <h2 class="ellipsis">{{ preview.title }}</h2>
                 <span class="text-grey-4">{{ getSubtitle(preview) }}</span>
@@ -261,6 +265,7 @@ import { computed, defineAsyncComponent, ref, shallowRef, onMounted, onBeforeUnm
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useSearchFilterOptions } from './useSearchFilterOptions'
+import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
 import ListResultCard from 'src/features/library/lists/ListResultCard.vue'
 import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'

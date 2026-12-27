@@ -1,6 +1,8 @@
 <template>
   <PosterFrame
     :media="media"
+    :content-rating="contentRating"
+    :min-age="minAge"
     :title="title"
     :image-url="imageUrl"
     :actions-disabled="!clickable || couchDecorative"
@@ -16,15 +18,13 @@
     @keydown.enter="handleClick"
     @keydown.space.prevent="handleClick"
   >
-    <template #default="{ badges, catalogItem }">
+    <template #default>
       <slot v-if="$slots.artwork" name="artwork" />
-      <div
+      <PosterFallback
         v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
-        class="artwork-fallback"
-        :style="{ '--cover-color': coverColor }"
-      >
-        <q-icon :name="placeholderIcon" size="2.25em" />
-      </div>
+        :media="media"
+        :type="type"
+      />
       <ArtworkImage
         v-else
         @error="failedUrl = imageUrl"
@@ -70,12 +70,6 @@
           </div>
         </div>
       </ArtworkImage>
-      <PosterBadges
-        v-if="badges || !catalogItem"
-        :badges="badges"
-        :content-rating="contentRating || media?.content_rating"
-        :min-age="minAge ?? media?.min_age"
-      />
     </template>
     <template #actions><slot name="actions" /></template>
   </PosterFrame>
@@ -83,9 +77,8 @@
 
 <script>
 import PosterFrame from './PosterFrame.vue'
-import PosterBadges from './PosterBadges.vue'
-import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
-import { libraryColor } from 'src/shared/utils/libraryColors'
+import { isSquarePoster } from 'src/shared/composables/useMediaFormatters'
+import PosterFallback from './PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -94,8 +87,8 @@ export default {
   name: 'PosterCard',
   components: {
     ArtworkImage,
-    PosterBadges,
     PosterFrame,
+    PosterFallback,
   },
   props: {
     media: Object,
@@ -182,10 +175,6 @@ export default {
   setup(props, { emit }) {
     const { t } = useI18n()
 
-    const mediaType = computed(() => {
-      const item = props.media
-      return item?.media_type || item?.type || item?.item_type
-    })
     const friendWatchersLabel = computed(() => {
       const watchers = props.friendWatchers
       if (!watchers || !watchers.length) return ''
@@ -200,16 +189,6 @@ export default {
     })
 
     const failedUrl = ref(null)
-    const coverColor = computed(() => {
-      const nested = props.media?.media_item
-      const type = nested?.media_type || nested?.type || mediaType.value
-      // Audiobooks share the books library for actions but have their own account color.
-      if (nested?.is_audiobook || props.media?.is_audiobook || /^audiobook/i.test(type))
-        return libraryColor('audiobooks')
-      const library = libraryForType(type) || libraryForType(props.type)
-      return library && libraryColor(library.toLowerCase())
-    })
-
     const cardClass = computed(() => {
       const baseClass = 'poster-card'
       const typeClass = `${props.type}-card`
@@ -225,30 +204,6 @@ export default {
       const typeClass = `${props.type}-${props.type === 'show' ? 'poster' : props.type === 'game' ? 'cover' : 'poster'}`
 
       return [baseClass, typeClass]
-    })
-
-    const placeholderIcon = computed(() => {
-      switch (props.type) {
-        case 'movie':
-          return 'mdi-movie'
-        case 'show':
-          return 'mdi-television'
-        case 'game':
-          return 'mdi-gamepad-variant'
-        case 'music':
-        case 'song':
-          return 'mdi-music'
-        case 'artist':
-          return 'mdi-account-music'
-        case 'person':
-          return 'mdi-account'
-        case 'album':
-          return 'mdi-album'
-        case 'book':
-          return 'mdi-book'
-        default:
-          return 'mdi-image'
-      }
     })
 
     // Get status color for shows
@@ -276,10 +231,8 @@ export default {
 
     return {
       failedUrl,
-      coverColor,
       cardClass,
       imageClass,
-      placeholderIcon,
       getStatusColor,
       handleClick,
       friendWatchersLabel,
@@ -407,29 +360,6 @@ export default {
 
   :deep(.q-img__container) {
     background: #1a1a1a;
-  }
-}
-
-.artwork-fallback {
-  --cover-color: #8391a5;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  text-align: center;
-  gap: 16px;
-  height: 100%;
-  padding: 14px;
-  background:
-    linear-gradient(155deg, transparent 70%, #ffffff08 70% 74%, transparent 74% 77%, #ffffff0a 77%),
-    linear-gradient(145deg, #0b0c1199, #141519 87%), var(--cover-color);
-  color: white;
-  font-size: clamp(1rem, 1.15vw, 1.35rem);
-  font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-  .q-icon {
-    color: color-mix(in srgb, var(--cover-color) 56%, white);
   }
 }
 

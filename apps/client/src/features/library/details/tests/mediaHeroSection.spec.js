@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import MediaHeroSection from 'src/features/library/details/MediaHeroSection.vue'
 
+vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('src/features/library/artwork/ArtworkImage.vue', () => ({
   default: { props: ['src'], template: '<img :src="src">' },
 }))

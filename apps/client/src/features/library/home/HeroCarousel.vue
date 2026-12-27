@@ -92,16 +92,23 @@
             :aria-label="secondaryButtonLabel + ' · ' + heroSlide.title"
             @click="$emit('secondaryAction', heroSlide.item)"
           >
-            <ArtworkImage
-              v-if="heroSlide.cover"
-              :src="heroSlide.cover"
-              fit="contain"
-              alt=""
-              no-spinner
+            <PosterFrame
+              :media="heroSlide.item"
+              flat
+              actions-disabled
+              class="full-height bg-transparent"
             >
-              <template #error><q-icon name="mdi-album" /></template>
-            </ArtworkImage>
-            <q-icon v-else name="mdi-album" />
+              <ArtworkImage
+                v-if="heroSlide.cover"
+                :src="heroSlide.cover"
+                fit="contain"
+                alt=""
+                no-spinner
+              >
+                <template #error><q-icon name="mdi-album" /></template>
+              </ArtworkImage>
+              <q-icon v-else name="mdi-album" />
+            </PosterFrame>
           </button>
         </div>
       </q-carousel-slide>
@@ -160,6 +167,7 @@
 
 <script>
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import {
@@ -171,7 +179,7 @@ import { overlayServeUrl } from 'src/shared/utils/posterUrls'
 
 export default {
   name: 'HeroCarousel',
-  components: { ArtworkImage },
+  components: { ArtworkImage, PosterFrame },
   emits: ['primaryAction', 'secondaryAction', 'active-item'],
   props: {
     items: {

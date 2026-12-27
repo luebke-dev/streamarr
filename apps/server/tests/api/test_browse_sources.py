@@ -523,3 +523,134 @@ async def test_continue_reserves_the_next_episodes_show_and_the_tracks_album(
     rows = {r["section_type"]: r for r in response.json()["sections"]}
     assert [i["guid"] for i in rows["favorites"]["rendered_items"]] == [str(movie.guid)]
     assert rows["continue_watching"]["rendered_items"] == []
+
+
+async def test_similar_filters_tmdb_and_genres_before_limit(
+    client, db_session, user_headers, test_user, monkeypatch
+):
+    from streamarr.modules.media.models.media import MediaExternalId
+    from streamarr.modules.recommendations.services.recommendation import (
+        RecommendationService,
+    )
+
+    genre = Genre(name="Road trip")
+    anchor = card("Source", genres=[genre])
+    local = card("Local", genres=[genre], local=True, content_rating="FSK 6", min_age=6)
+    first = card("Download", availability_status=AvailabilityStatus.UNKNOWN)
+    offer(first)
+    blocked = card("Blocked", genres=[genre])
+    offer(blocked, blocked=True)
+    stale = [
+        card(
+            f"Stale {i}",
+            availability_status=AvailabilityStatus.AVAILABLE,
+            genres=[genre],
+        )
+        for i in range(10)
+    ]
+    for index, item in enumerate([anchor, blocked, *stale, first]):
+        db_session.add(
+            MediaExternalId(
+                media_item=item, provider="tmdb", external_id=str(index + 1)
+            )
+        )
+    db_session.add(local)
+    await db_session.commit()
+    monkeypatch.setattr(
+        RecommendationService,
+        "tmdb_similar_cached",
+        AsyncMock(return_value=[str(index) for index in range(1, 14)]),
+    )
+
+    url = f"/api/media/{anchor.guid}/similar"
+    page = await client.get(url, headers=user_headers, params={"limit": 2})
+    assert page.status_code == 200, page.text
+    rows = page.json()
+    assert [(row["title"], row["availability_status"]) for row in rows] == [
+        ("Download", "downloadable"),
+        ("Local", "available"),
+    ]
+    assert rows[1]["content_rating"] == "FSK 6"
+    assert rows[1]["min_age"] == 6
+    # The read must not change any stale stored status or enqueue an import.
+    assert first.availability_status == AvailabilityStatus.UNKNOWN
+    await ListService(db_session).set_recommendation_hidden(test_user.guid, first, True)
+    response = await client.get(url, headers=user_headers, params={"limit": 1})
+    assert [row["title"] for row in response.json()] == ["Local"]
+
+
+async def test_similar_shows_need_a_watchable_or_downloadable_child(
+    client, db_session, user_headers, test_user, monkeypatch
+):
+    test_user.parental_max_age = 12
+    genre = Genre(name="History")
+
+    def series(name):
+        return card(name, MediaType.SHOWS, min_age=6, genres=[genre])
+
+    anchor = series("Anchor")
+    other = series("Listed")
+    restricted = series("Restricted")
+    local = series("Library")
+    season = card("Season", MediaType.SEASONS, parent=other)
+    remote = card("Episode", MediaType.EPISODES, parent=season)
+    offer(remote)
+    db_session.add_all(
+        [
+            anchor,
+            remote,
+            series("Empty"),
+            card(
+                "Too old", MediaType.EPISODES, parent=restricted, local=True, min_age=18
+            ),
+            card("Local", MediaType.EPISODES, parent=local, local=True, min_age=6),
+        ]
+    )
+    await db_session.commit()
+    url = f"/api/media/{anchor.guid}/similar"
+    response = await client.get(url, headers=user_headers)
+    assert response.status_code == 200, response.text
+    assert {row["title"]: row["availability_status"] for row in response.json()} == {
+        "Listed": "downloadable",
+        "Library": "available",
+    }
+    monkeypatch.setattr(
+        "streamarr.modules.libraries.services.catalog_availability.instant_categories",
+        AsyncMock(return_value=set()),
+    )
+    response = await client.get(url, headers=user_headers)
+    assert [row["title"] for row in response.json()] == ["Library"]
+
+
+async def test_game_rows_use_enabled_platforms_and_store_bindings(db_session):
+    from streamarr.modules.gaming.models.container_profile import ContainerProfile
+    from streamarr.modules.settings.services.store import SettingsService
+
+    store = ContainerProfile(
+        name="private-steam",
+        kind="linux",
+        launcher="steam",
+        launcher_enabled=False,
+        docker_image="test:linux",
+        env={},
+    )
+    game = card(
+        "Store", MediaType.GAMES, extra_data={"coordinator": {"profile": store.name}}
+    )
+    mixed, hidden, other = (
+        card(name, MediaType.GAMES) for name in ("Both", "Hidden", "Other")
+    )
+    for entry in (mixed, hidden, other):
+        entry.files.append(MediaFile(file_path=f"/games/snes/{entry.title}.sfc"))
+    mixed.files.append(MediaFile(file_path="/games/n64/alternate.z64"))
+    offer(other, "Example.PC.Game")
+    db_session.add_all([store, game, mixed, hidden, other])
+    await db_session.flush()
+    await SettingsService(db_session).set(
+        "plugin.games.allowed_platforms", ["pc", "n64"]
+    )
+    assert await selected(db_session, MediaType.GAMES, mode="local") == {"Both"}
+    assert await selected(db_session, MediaType.GAMES, mode="releases") == {"Other"}
+    store.launcher_enabled = True
+    await db_session.flush()
+    assert await selected(db_session, MediaType.GAMES) == {"Both", "Other", "Store"}

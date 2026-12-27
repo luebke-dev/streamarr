@@ -1,7 +1,10 @@
 <template>
   <div
     class="media-hero"
-    :class="{ 'portrait-hero': hasPoster && (seasonShow || game), 'record-hero': music }"
+    :class="{
+      'portrait-hero': hasPoster && !music && (media || seasonShow || game),
+      'record-hero': music,
+    }"
   >
     <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
       <ArtworkImage
@@ -34,24 +37,31 @@
         <div class="row items-end">
           <!-- Poster/Still Image -->
           <div v-if="hasPoster" class="col-auto hero-cover">
-            <ArtworkImage
-              :src="posterSource"
-              :alt="title"
-              :ratio="music ? 1 : 2 / 3"
-              class="media-poster-large"
+            <PosterFrame
+              :media="media"
+              class="hero-poster"
               :style="posterStyle"
-              @error="failedPoster = posterUrl"
+              actions-disabled
+              flat
             >
-              <template v-slot:error>
-                <div class="absolute-full flex flex-center media-placeholder bg-grey-8">
-                  <div class="text-center text-white">
-                    <q-icon :name="placeholderIcon" size="4em" color="grey-4" />
-                    <div class="text-subtitle2 q-mt-sm">{{ title }}</div>
-                    <div class="text-caption text-grey-5">{{ placeholderText }}</div>
-                  </div>
-                </div>
-              </template>
-            </ArtworkImage>
+              <ArtworkImage
+                v-if="hasArtwork"
+                :src="posterSource"
+                :alt="title"
+                :ratio="music ? 1 : 2 / 3"
+                class="media-poster-large full-width"
+                @error="failedPoster = posterUrl"
+              >
+                <template #error>
+                  <PosterFallback class="absolute-full" :media="media" />
+                </template>
+              </ArtworkImage>
+              <PosterFallback
+                v-else
+                :media="media"
+                :style="{ aspectRatio: music ? '1' : '2 / 3' }"
+              />
+            </PosterFrame>
           </div>
 
           <!-- Info Section -->
@@ -88,7 +98,7 @@
 
               <!-- Meta Chips Slot -->
               <div class="media-meta q-mb-md">
-                <slot name="meta-chips"></slot>
+                <slot name="meta-chips" :has-poster="hasPoster"></slot>
               </div>
 
               <!-- Action Buttons Slot -->
@@ -104,12 +114,15 @@
 </template>
 
 <script setup>
+import PosterFallback from '../artwork/PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { computed, ref } from 'vue'
 import { getTmdbImageUrl } from 'src/shared/composables/useMediaFormatters'
 
 const failedLogo = ref(null)
 const props = defineProps({
+  media: Object,
   logoPath: String,
   seasonShow: Object,
   game: Boolean,
@@ -170,23 +183,12 @@ const props = defineProps({
     type: String,
     default: '225px',
   },
-  /**
-   * Icon for placeholder when poster fails to load
-   */
-  placeholderIcon: {
-    type: String,
-    default: 'mdi-movie',
-  },
-  /**
-   * Text for placeholder when poster fails to load
-   */
-  placeholderText: {
-    type: String,
-    default: 'No Image Available',
-  },
 })
 
-const hasPoster = computed(() => !!props.posterUrl && !props.posterUrl.startsWith('/icons/favicon'))
+const hasArtwork = computed(
+  () => !!props.posterUrl && !props.posterUrl.startsWith('/icons/favicon'),
+)
+const hasPoster = computed(() => hasArtwork.value || !!props.media?.guid)
 
 // Fall back to the original series art through the image cache if an
 // authenticated overlay request or its image decode fails.
@@ -247,18 +249,17 @@ const posterStyle = computed(() => ({
     linear-gradient(90deg, #000d, transparent 90%);
 }
 
-.media-poster-large {
+.hero-poster {
   border-radius: 16px;
   overflow: hidden;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
 
+  .media-poster-large {
+    height: 100%;
+  }
   :deep(.q-img__image) {
     background: linear-gradient(135deg, #2a2a2a 0%, #1a1a1a 100%);
   }
-}
-
-.media-placeholder {
-  border-radius: 16px;
 }
 
 .media-info-hero {
@@ -397,7 +398,7 @@ const posterStyle = computed(() => ({
       width: 100%;
       margin: 0 0 22px;
     }
-    .media-poster-large {
+    .hero-poster {
       width: clamp(128px, 45vw, 230px) !important;
       height: auto !important;
       border-radius: 12px;
@@ -416,8 +417,8 @@ const posterStyle = computed(() => ({
     width: 100%;
     margin: 0 0 12px;
   }
-  .portrait-hero .media-poster-large {
-    width: clamp(72px, 21vw, 104px) !important;
+  .portrait-hero .hero-poster {
+    width: clamp(92px, 25vw, 116px) !important;
     height: auto !important;
     border-radius: 8px;
   }

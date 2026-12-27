@@ -2,7 +2,10 @@
   <q-dialog v-model="open" @hide="close">
     <q-card class="poster-preview q-pa-md" @click.stop @keydown.stop>
       <div class="row no-wrap items-start q-gutter-md">
-        <ArtworkImage v-if="imageUrl" :src="imageUrl" :alt="title" class="preview-art" />
+        <div v-if="imageUrl" class="preview-art relative-position overflow-hidden">
+          <ArtworkImage :src="imageUrl" :alt="title" class="full-width full-height" />
+          <PosterBadges v-if="badges" :badges="badges" />
+        </div>
         <div class="col">
           <div class="text-h6">{{ title }}</div>
           <div v-if="media.year" class="text-caption text-grey-5">{{ media.year }}</div>
@@ -48,6 +51,7 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useMediaUserData } from '../useMediaUserData'
 import ArtworkImage from './ArtworkImage.vue'
+import PosterBadges from './PosterBadges.vue'
 import RecommendationOptOut from 'src/features/library/details/RecommendationOptOut.vue'
 
 const open = defineModel({ type: Boolean, required: true })
@@ -55,6 +59,7 @@ const props = defineProps({
   guid: String,
   title: String,
   media: Object,
+  badges: Object,
   imageUrl: String,
   library: { type: String, required: true },
 })
@@ -98,6 +103,7 @@ function close() {
   border-radius: 16px;
 }
 .preview-art {
+  container: poster / inline-size;
   width: 26%;
   aspect-ratio: 2 / 3;
   border-radius: 8px;

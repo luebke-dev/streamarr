@@ -402,7 +402,7 @@ class RecommendationService:
         if not tmdb_ids:
             return []
         res = await self.db.execute(
-            select(MediaExternalId.media_item_guid)
+            select(MediaExternalId.external_id, MediaExternalId.media_item_guid)
             .join(MediaItem, MediaItem.guid == MediaExternalId.media_item_guid)
             .where(
                 MediaExternalId.provider == "tmdb",
@@ -410,7 +410,8 @@ class RecommendationService:
                 MediaItem.media_type == mt,
             )
         )
-        return [row[0] for row in res.all()]
+        by_id = dict(res.tuples().all())
+        return list(dict.fromkeys(by_id[key] for key in tmdb_ids if key in by_id))
 
     async def retrieve_by_anchor(
         self, anchor: MediaItem, mt: str, limit: int = 100
@@ -486,50 +487,6 @@ class RecommendationService:
                 continue
             out.append((media_guid, [str(f) for f in (friends or [])]))
         return out
-
-    async def retrieve_similar_item(
-        self, item: MediaItem, limit: int = 30
-    ) -> list[uuid.UUID]:
-        """Detail-page on-demand similar items."""
-        mt = item.media_type.value
-        if mt not in MEDIA_TYPE_MAP:
-            return []
-        # TMDB first, then content-based fallback.
-        tmdb_id = await self._tmdb_id_of(item)
-        owned: list[uuid.UUID] = []
-        if tmdb_id:
-            segment = MEDIA_TYPE_MAP[mt][0]
-            ids = await self.tmdb_similar_cached(tmdb_id, segment)
-            owned = await self._owned_guids_from_tmdb_ids(ids[:40], mt)
-        if len(owned) < limit:
-            res = await self.db.execute(
-                select(MediaItem.guid)
-                .join(
-                    media_genre_table,
-                    media_genre_table.c.media_item_guid == MediaItem.guid,
-                )
-                .where(
-                    MediaItem.media_type == mt,
-                    MediaItem.guid != item.guid,
-                    media_genre_table.c.genre_id.in_(
-                        select(media_genre_table.c.genre_id).where(
-                            media_genre_table.c.media_item_guid == item.guid
-                        )
-                    ),
-                )
-                .group_by(MediaItem.guid)
-                .order_by(func.count().desc())
-                .limit(limit * 2)
-            )
-            have = set(owned)
-            for (g,) in res.all():
-                if g in have or g == item.guid:
-                    continue
-                have.add(g)
-                owned.append(g)
-                if len(owned) >= limit:
-                    break
-        return owned[:limit]
 
     # ------------------------------------------------------------------
     # Scoring
@@ -863,14 +820,53 @@ class RecommendationService:
         return out
 
     async def get_similar_items(
-        self, item: MediaItem, user_uuid: uuid.UUID | None = None, limit: int = 20
-    ) -> list[MediaItem]:
-        guids = await self.retrieve_similar_item(item, limit=limit)
-        if not guids:
+        self, item: MediaItem, user: User, permissions=None, limit: int = 20
+    ) -> list[dict]:
+        """Rank the viewer's playable catalogue, with genre matches filling open slots."""
+        from streamarr.modules.libraries.services.catalog_availability import (
+            browse_sources,
+            catalog_condition,
+        )
+        from streamarr.modules.media.services.media_access import max_age_for_user
+
+        mt = item.media_type.value
+        if mt not in MEDIA_TYPE_MAP:
             return []
-        query = select(MediaItem).where(MediaItem.guid.in_(guids))
-        if user_uuid is not None:
-            query = query.where(MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)))
-        res = await self.db.execute(query)
-        by_guid = {it.guid: it for it in res.scalars().all()}
-        return [by_guid[g] for g in guids if g in by_guid]
+        recommended = await self.retrieve_by_anchor(item, mt, limit=40)
+        sources = await browse_sources(self.db, max_age_for_user(user), mt)
+        visible = await catalog_condition(self.db, user, permissions, sources=sources)
+        genres = media_genre_table.c
+        shared = (
+            select(genres.media_item_guid, func.count().label("overlap"))
+            .where(genres.genre_id.in_(
+                select(genres.genre_id).where(genres.media_item_guid == item.guid)
+            ))
+            .group_by(genres.media_item_guid)
+            .subquery()
+        )
+        # Apply the same inventory, age and opt-out predicates to both sources
+        # before LIMIT. No imports, metadata refresh or release search on read.
+        query = (
+            select(
+                MediaItem.guid, MediaItem.media_type, MediaItem.title,
+                MediaItem.original_title, MediaItem.poster_path, MediaItem.backdrop_path,
+                MediaItem.release_date, MediaItem.content_rating, MediaItem.min_age,
+            )
+            .outerjoin(shared, shared.c.media_item_guid == MediaItem.guid)
+            .where(
+                MediaItem.media_type == mt,
+                MediaItem.guid != item.guid,
+                MediaItem.guid.not_in(self._list_service.excluded_media(user.guid)),
+                visible,
+                or_(MediaItem.guid.in_(recommended), shared.c.overlap.is_not(None)),
+            )
+        )
+        if recommended:
+            rank = {guid: index for index, guid in enumerate(recommended)}
+            query = query.order_by(case(rank, value=MediaItem.guid, else_=len(recommended)))
+        rows = await self.db.execute(
+            query.order_by(shared.c.overlap.desc(), MediaItem.guid).limit(limit)
+        )
+        cards = [dict(row) for row in rows.mappings()]
+        await sources.label_cards(self.db, cards)
+        return cards
