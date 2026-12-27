@@ -11,7 +11,7 @@ import tarfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import agent, proton
+from . import agent, pc, proton
 from .catalog import BY_KEY, DIRECT_STORES
 from .install import SetupError, ensure_installed
 from .recipes import INSTALLERS
@@ -65,6 +65,7 @@ def prepare(runner: str, key: str, home: Path) -> list[str]:
         raise SetupError("The launcher is not compatible with this runner.")
     folder = home
     if runner == "wine":
+        pc.configure_nvapi()
         prefix = _prefix(home, key)
         os.environ["WINEPREFIX"] = str(prefix)
         os.environ.setdefault("WINEDEBUG", "-all")
@@ -128,19 +129,15 @@ def session(runner: str, home: Path) -> int:
                 from .store import open_store
 
                 status = open_store(BY_KEY[key], home, Path(command[0]))
-            elif (
-                not key
-                and runner == "linux"
-                and os.environ.get("STREAMARR_GE_PROTON") == "1"
-            ):
-                status = proton.run_game(command, home)
-            else:
+            elif key:
                 executable = Path(command[1] if runner == "wine" else command[0])
-                status = (
-                    run_launcher(command, executable.parent, BY_KEY[key])
-                    if key
-                    else subprocess.run(command, cwd=executable.parent).returncode
-                )
+                status = run_launcher(command, executable.parent, BY_KEY[key])
+            else:
+                cwd = pc.working_directory(command, runner, home)
+                if runner == "linux" and os.environ.get("STREAMARR_GE_PROTON") == "1":
+                    status = proton.run_game(command, home, cwd=cwd)
+                else:
+                    status = subprocess.run(command, cwd=cwd).returncode
             if runner == "wine":
                 # Launchers can spawn the game, then close their first process.
                 subprocess.run(["wineserver", "-w"], check=True)

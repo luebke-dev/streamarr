@@ -5,60 +5,96 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from .install import PACKAGE_DIR, SetupError, progress_dialog
 
-GE_VERSION = "GE-Proton11-20-x86_64"
-STEAM_RUNTIME = "SteamLinuxRuntime_4"
-PLATFORM = "steamrt4_platform_4.0.20261110.268882"
-PROTON = PACKAGE_DIR.parent / "proton" / GE_VERSION
-RUNTIME = PACKAGE_DIR.parent / "runtime" / STEAM_RUNTIME
+
+@dataclass(frozen=True)
+class Build:
+    """A pinned GE release and the matching container runtime required by UMU."""
+
+    version: str
+    ge: str
+    runtime: str
+    platform: str
+    umu: str
+
+    @property
+    def tool(self) -> Path:
+        return PACKAGE_DIR.parent / "proton" / self.ge
+
+    @property
+    def root(self) -> Path:
+        return PACKAGE_DIR.parent / "runtime" / self.runtime
+
+
+DEFAULT = Build(
+    "11-20",
+    "GE-Proton11-20-x86_64",
+    "SteamLinuxRuntime_4",
+    "steamrt4_platform_4.0.20261110.268882",
+    "steamrt4",
+)
+SNIPER = Build(
+    "10-28",
+    "GE-Proton10-28",
+    "SteamLinuxRuntime_sniper",
+    "sniper_platform_3.0.20261110.268881",
+    "steamrt3",
+)
+BUILDS = {item.version: item for item in (DEFAULT, SNIPER)}
+
+
+def selected(env: Mapping[str, str]) -> Build:
+    try:
+        return BUILDS[env.get("STREAMARR_PROTON_VERSION", DEFAULT.version)]
+    except KeyError as exc:
+        raise SetupError("Select an available GE-Proton version.") from exc
 
 
 def expose_to_steam(steam: Path, *, enabled: bool = True) -> None:
-    """Let Steam select compatibility tools per title, without replacing user installs."""
+    """Only maintain links owned by Streamarr, preserving other tools."""
     directory = steam / "compatibilitytools.d"
-    if not enabled:
-        # A player may have their own GE builds. Only remove our exact link.
-        target = directory / GE_VERSION
-        if (
-            not directory.is_symlink()
-            and target.is_symlink()
-            and target.readlink() == PROTON
-        ):
-            target.unlink()
-        return
     if directory.is_symlink():
+        if not enabled:
+            return
         raise SetupError("Check the Steam compatibility tools directory.")
-    directory.mkdir(exist_ok=True)
-    target = directory / GE_VERSION
-    if target.is_symlink() and target.readlink() == PROTON:
-        return
-    if target.exists() or target.is_symlink():
-        raise SetupError(
-            "This GE-Proton version is already managed by your Steam profile."
-        )
-    target.symlink_to(PROTON, target_is_directory=True)
+    chosen = selected(os.environ) if enabled else None
+    if chosen:
+        directory.mkdir(exist_ok=True)
+        target = directory / chosen.ge
+        if not target.is_symlink() and not target.exists():
+            target.symlink_to(chosen.tool, target_is_directory=True)
+        elif not target.is_symlink() or target.readlink() != chosen.tool:
+            raise SetupError(
+                "This GE-Proton version is already managed by your Steam profile."
+            )
+    for build in BUILDS.values():
+        stale = directory / build.ge
+        if build != chosen and stale.is_symlink() and stale.readlink() == build.tool:
+            stale.unlink()
 
 
-def _runtime(work: Path) -> None:
+def _runtime(work: Path, build: Build) -> None:
     """Give pressure-vessel a writable lock and private scratch files.
 
     Its runtime uses hard links into files/ and writes a per-session .ref
     lock. Use copy-on-write where available and never modify the shared files.
     """
-    folder = work / "umu" / "steamrt4"
-    source = RUNTIME / PLATFORM
-    platform = folder / PLATFORM
+    folder = work / "umu" / build.umu
+    source = build.root / build.platform
+    platform = folder / build.platform
     platform.mkdir(parents=True)
     for name in ("_v2-entry-point", "run"):
         subprocess.run(
-            ["cp", "--", str(RUNTIME / name), str(folder / name)], check=True
+            ["cp", "--", str(build.root / name), str(folder / name)], check=True
         )
     (folder / "umu").symlink_to("_v2-entry-point")
     for name in ("pressure-vessel", "toolmanifest.vdf", "VERSIONS.txt", "mtree.txt.gz"):
-        (folder / name).symlink_to(RUNTIME / name)
+        (folder / name).symlink_to(build.root / name)
     for name in ("metadata", "usr-mtree.txt.gz"):
         (platform / name).symlink_to(source / name)
     subprocess.run(
@@ -79,7 +115,7 @@ def _runtime(work: Path) -> None:
     lock.chmod(0o600)
     subprocess.run(
         [
-            str(RUNTIME / "pressure-vessel/bin/pv-verify"),
+            str(build.root / "pressure-vessel/bin/pv-verify"),
             "--quiet",
             "--minimized-runtime",
             str(platform / "files"),
@@ -89,7 +125,8 @@ def _runtime(work: Path) -> None:
     (folder / ".installed.ok").write_text("ok\n")
 
 
-def run_game(command: list[str], home: Path) -> int:
+def run_game(command: list[str], home: Path, *, cwd: Path | None = None) -> int:
+    build = selected(os.environ)
     executable = Path(command[0])
     if executable.suffix.lower() != ".exe" or (home / ".proton").is_symlink():
         raise SetupError("Select a Windows executable and a private GE-Proton profile.")
@@ -100,13 +137,13 @@ def run_game(command: list[str], home: Path) -> int:
         variable = work / "var"
         variable.mkdir()
         with progress_dialog("Preparing GE-Proton…"):
-            _runtime(work)
+            _runtime(work, build)
         env = {
             **os.environ,
             "UMU_FOLDERS_PATH": str(work),
             "UMU_RUNTIME_UPDATE": "0",
             "GAMEID": "umu-default",
-            "PROTONPATH": str(PROTON),
+            "PROTONPATH": str(build.tool),
             "WINEPREFIX": str(home / ".proton"),
             "PRESSURE_VESSEL_VARIABLE_DIR": str(variable),
             "STEAM_LINUX_RUNTIME_LOG_DIR": str(variable),
@@ -115,5 +152,5 @@ def run_game(command: list[str], home: Path) -> int:
             "PROTON_USE_XALIA": "0",
         }
         return subprocess.run(
-            ["umu-run", *command], cwd=executable.parent, env=env
+            ["umu-run", *command], cwd=cwd or executable.parent, env=env
         ).returncode

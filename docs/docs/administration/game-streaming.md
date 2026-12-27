@@ -100,12 +100,29 @@ The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-ico
 
 Private bindings belong to the game server. Under **Administration → Coordinator → Host settings → Private game environments**, select the new profile icon beside an image to open **Libraries → Games → Runners** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
 
+### PC runtime settings
+
+Choose **Native Linux**, **Wine**, **GE-Proton** or one of your enabled launchers in the game's profile. Both Native Linux and GE-Proton use the Linux runner image. Picking PC in the player keeps the configured runtime.
+
+| Where | Settings |
+| --- | --- |
+| Runner | Default resource limits, the GE-Proton version for Linux, or Wine compatibility settings. |
+| Launcher | Store startup options and shared defaults for games using that launcher. |
+| Game | Executable, arguments, working directory, private working copy, compatibility overrides and limits for the title. |
+| Coordinator host | GPU, capacity and permission to use the Steam sandbox. |
+
+Enter absolute paths **inside the container**. Leave the working directory blank to use the folder containing the executable. Arguments support quotes and are never evaluated as shell commands. Clear an override to inherit the parent value.
+
+For Wine, start with the bundled DXVK and VKD3D libraries. Try **NVIDIA NVAPI via DXVK** for titles that use NVIDIA-specific features. If the game needs an exception, use the Wine DLL override syntax, for example `d3d11=n,b`. Keep the Wine prefix under the player's home.
+
+**Private working copy** supports a Windows executable in a read-only installation. The runner copies top-level executables, DLLs and small configuration files into the player's profile. It refreshes changed binaries and keeps local configuration. Subdirectories and other assets are read-only links. The executable must be in the working directory. A directory with symbolic links, over 8,192 entries or more than 512 MiB of files to copy requires a different layout. A game that updates files in its data subdirectories needs a writable installation.
+
 ### GE-Proton
 
-Existing games keep their configured runtime. Use [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) in either of these ways.
+Set the default version under **Libraries → Games → Runners → Linux**. The server verifies each [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) release and the matching [Steam runtime](https://github.com/ValveSoftware/steam-runtime) and caches them across users. A fixed version in the game profile takes precedence. Keep a working build selected for older games. A runtime change can update a Windows prefix, so back up saves first.
 
-- **Steam**. Open the Steam settings under **Platforms & launchers**, enable **GE-Proton** and restart the launcher. In Steam, open the individual game’s **Properties → Compatibility** and select GE-Proton. Existing Steam compatibility tools are preserved.
-- **A standalone Windows game**. Select the built-in Linux runner on the game's **Game Streaming** page, use a per-game profile, set the executable to an absolute path ending in `.exe` inside the container and enable **GE-Proton**. Streamarr starts it through [umu](https://github.com/Open-Wine-Components/umu-launcher) with a private `~/.proton` prefix. A game previously running in Wine may need its saves imported into that prefix.
+- For **Steam**, enable GE-Proton in the launcher settings. Restart Steam and choose the tool in **Properties → Compatibility** for the game. Steam retains its own compatibility tools.
+- For a **standalone Windows game**, choose GE-Proton in **Game Streaming** and set the path to the `.exe`. [UMU](https://github.com/Open-Wine-Components/umu-launcher) uses a private `~/.proton` prefix per game. Games moved from Wine may need their saves imported into that prefix.
 
 ### AppArmor for Steam and GE-Proton
 

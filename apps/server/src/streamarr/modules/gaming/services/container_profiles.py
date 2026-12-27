@@ -851,7 +851,8 @@ async def resolve_launch_config(
         # Already resolved and authorized by the server. Never let a platform
         # choice replace that binding with a different emulator or store.
         profile = launcher_profile
-    elif selected_platform:
+    elif selected_platform and not (selected_platform == "pc" and ref):
+        # A PC title keeps its chosen native, Wine, Proton or store profile.
         # The player picked a platform (N64 / PC / …): it decides the runtime.
         requested = profile_for_platform(selected_platform)
         if not requested:

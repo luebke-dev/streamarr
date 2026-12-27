@@ -140,6 +140,33 @@ class TestContainerProfileCRUD:
 
 class TestResolveLaunchConfig:
     @pytest.mark.asyncio
+    async def test_pc_picker_preserves_explicit_linux_game(self, db_session):
+        await cp.create(
+            db_session,
+            name="linux",
+            kind="linux",
+            docker_image="test:linux",
+            is_builtin=True,
+        )
+        await cp.create(
+            db_session,
+            name="wine",
+            kind="wine",
+            docker_image="test:wine",
+            is_builtin=True,
+        )
+        env = {"STREAMARR_GE_PROTON": "1", "GAME_EXE": "/opt/game/play.exe"}
+        explicit = _media({"profile": "linux", "env": env})
+        game = await cp.resolve_launch_config(
+            db_session, explicit, selected_platform="pc"
+        )
+        assert game["profile_name"] == "linux" and game["app_env"] == env
+        implicit = await cp.resolve_launch_config(
+            db_session, _media(None), selected_platform="pc"
+        )
+        assert implicit["profile_name"] == "wine"
+
+    @pytest.mark.asyncio
     async def test_builtin_has_priority_for_implicit_game_only(self, db_session):
         await cp.create(
             db_session, name="linux", kind="custom", docker_image="test:private"

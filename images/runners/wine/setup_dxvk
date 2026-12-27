@@ -16,8 +16,8 @@ DXVK_DIR="${DXVK_DIR:-/opt/streamarr/dxvk}"
 sys32="$WINEPREFIX/drive_c/windows/system32"
 syswow64="$WINEPREFIX/drive_c/windows/syswow64"
 
-# DLLs shipped by DXVK. d3d9 is the one WoW 3.3.5 (D3D9) actually uses; the
-# rest cover newer titles and are harmless to install.
+# Separate Direct3D and optional NVIDIA support. These are runner defaults.
+# A game can still override the DLL choices in its own environment.
 dlls=(d3d8 d3d9 d3d10core d3d11 dxgi)
 VKD3D_DIR="${VKD3D_DIR:-/opt/streamarr/vkd3d}"
 if [[ ${STREAMARR_SKIP_VKD3D:-0} != 1 ]]; then
@@ -29,7 +29,10 @@ copy_runtime_dll() { # <name> <arch> <dest-dir>
     if [[ $1 == d3d12* ]]; then
         src="$VKD3D_DIR/${2/x32/x86}"
     fi
-    if ! cmp -s "$src/$1.dll" "$3/$1.dll"; then
+    if [[ $1 == nvapi* ]]; then
+        src="/opt/streamarr/nvapi/$2"
+    fi
+    if [[ -L "$3/$1.dll" ]] || ! cmp -s "$src/$1.dll" "$3/$1.dll"; then
         install -Dm644 "$src/$1.dll" "$3/$1.dll"
     fi
 }
@@ -67,6 +70,16 @@ case "$action" in
             for d in "${dlls[@]}"; do
                 copy_runtime_dll "$d" x32 "$sys32"
             done
+        fi
+        if [[ ${DXVK_ENABLE_NVAPI:-0} == 1 ]]; then
+            if [[ -d "$syswow64" ]]; then
+                copy_runtime_dll nvapi64 x64 "$sys32"
+                copy_runtime_dll nvapi x32 "$syswow64"
+                dlls+=(nvapi64 nvapi)
+            else
+                copy_runtime_dll nvapi x32 "$sys32"
+                dlls+=(nvapi)
+            fi
         fi
         apply_overrides native
         echo "setup_dxvk: DXVK ${DXVK_VERSION:-} installed into $WINEPREFIX"

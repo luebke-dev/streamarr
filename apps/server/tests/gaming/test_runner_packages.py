@@ -189,10 +189,16 @@ async def test_proton_only_for_managed_steam_or_a_standalone_windows_game(monkey
     config = {"docker_image": runner_image("linux")}
     monkeypatch.setattr(runner, "acquire", runner.package_key)
     steam = await runner.prepare(config, env | {"STREAMARR_LAUNCHER": "steam"})
-    assert steam["STREAMARR_PROTON_PACKAGE"] == archives.GE_PROTON.sha256
+    assert (
+        steam["STREAMARR_PROTON_PACKAGE"]
+        == archives.PROTON_PACKAGES[proton.DEFAULT][0].sha256
+    )
     assert "STREAMARR_RUNTIME_PACKAGE" not in steam
     game = await runner.prepare(config, env | {"GAME_EXE": "/game/demo.EXE"})
-    assert game["STREAMARR_RUNTIME_PACKAGE"] == archives.STEAM_RUNTIME.sha256
+    assert (
+        game["STREAMARR_RUNTIME_PACKAGE"]
+        == archives.PROTON_PACKAGES[proton.DEFAULT][1].sha256
+    )
     assert game["STREAMARR_PROTON_PACKAGE"] == steam["STREAMARR_PROTON_PACKAGE"]
     assert "STREAMARR_RUNNER_PACKAGE" not in game
     for extra in ({}, {"STREAMARR_LAUNCHER": "itchio"}, {"GAME_EXE": "/game/linux"}):
@@ -207,8 +213,8 @@ async def test_proton_only_for_managed_steam_or_a_standalone_windows_game(monkey
 def test_steam_drops_only_its_own_link_when_disabled(tmp_path):
     proton.expose_to_steam(tmp_path)
     proton.expose_to_steam(tmp_path)
-    tool = tmp_path / "compatibilitytools.d" / proton.GE_VERSION
-    assert tool.readlink() == proton.PROTON
+    tool = tmp_path / "compatibilitytools.d" / proton.DEFAULT.ge
+    assert tool.readlink() == proton.DEFAULT.tool
     proton.expose_to_steam(tmp_path, enabled=False)
     assert not tool.is_symlink()
     tool.symlink_to(tmp_path / "own-tool")
@@ -217,7 +223,7 @@ def test_steam_drops_only_its_own_link_when_disabled(tmp_path):
 
 
 def test_user_compatibility_tool_is_never_replaced(tmp_path):
-    own = tmp_path / "compatibilitytools.d" / proton.GE_VERSION
+    own = tmp_path / "compatibilitytools.d" / proton.DEFAULT.ge
     own.mkdir(parents=True)
     (own / "notice").write_text("private")
     with pytest.raises(SetupError):
@@ -238,3 +244,41 @@ def test_only_current_sanitized_steam_events_and_real_windows_can_dismiss_loadin
     assert not startup._window_ready(tree, 213)
     tree["floating_nodes"] = [{"pid": 432, "visible": True}]
     assert startup._window_ready(tree, 213)
+
+
+@pytest.mark.parametrize("build", list(proton.BUILDS.values()))
+async def test_fixed_proton_and_runtime_pair_is_versioned_per_server(
+    monkeypatch, build
+):
+    from streamarr.modules.gaming.services.runner_catalog import runner_manifest
+
+    manifest = runner_manifest("linux")
+    assert build.version in manifest["proton_versions"]
+    assert manifest["default_proton"] == proton.DEFAULT.version
+    config = {"docker_image": runner_image("linux")}
+    monkeypatch.setattr(runner, "acquire", runner.package_key)
+    env = {"STREAMARR_GE_PROTON": "1", "STREAMARR_PROTON_VERSION": build.version}
+    game = await runner.prepare(config, env | {"GAME_EXE": "/game/sample.exe"})
+    tool, runtime = archives.PROTON_PACKAGES[build]
+    assert game["STREAMARR_PROTON_PACKAGE"] == tool.sha256
+    assert game["STREAMARR_RUNTIME_PACKAGE"] == runtime.sha256
+    assert tool.executables == (build.ge + "/proton",)
+    assert runtime.executables == (build.runtime + "/_v2-entry-point",)
+    assert build.umu in runtime.url
+    with pytest.raises(HTTPException) as exc:
+        await runner.prepare(config, env | {"STREAMARR_PROTON_VERSION": "../custom"})
+    assert exc.value.status_code == 422
+
+
+def test_switching_steam_build_only_removes_streamarr_links(tmp_path, monkeypatch):
+    folder = tmp_path / "compatibilitytools.d"
+    folder.mkdir()
+    other = folder / "user-tool"
+    other.symlink_to(tmp_path / "hand-picked")
+    for build in proton.BUILDS.values():
+        monkeypatch.setenv("STREAMARR_PROTON_VERSION", build.version)
+        proton.expose_to_steam(tmp_path)
+        assert sorted(folder.iterdir()) == sorted([other, folder / build.ge])
+        assert (folder / build.ge).readlink() == build.tool
+    proton.expose_to_steam(tmp_path, enabled=False)
+    assert list(folder.iterdir()) == [other]

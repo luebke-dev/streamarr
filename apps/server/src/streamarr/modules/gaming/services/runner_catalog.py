@@ -3,6 +3,7 @@
 import re
 from typing import Final
 
+from streamarr.integrations.launchers import proton
 from streamarr.integrations.launchers.catalog import (
     LAUNCHERS,
     RUNNER_IMAGES,
@@ -79,6 +80,9 @@ def runner_manifest(key: str) -> dict:
         "home": "/home/retro",
         "save_folders": list(_FOLDERS.get(key, ())),
     }
+    if key == "linux":
+        manifest["proton_versions"] = list(proton.BUILDS)
+        manifest["default_proton"] = proton.DEFAULT.version
     if key == "retro":
         manifest["private_systems"] = _PRIVATE_SYSTEMS
         manifest["firmware"] = {

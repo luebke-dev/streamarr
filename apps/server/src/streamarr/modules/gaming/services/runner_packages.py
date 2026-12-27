@@ -8,13 +8,13 @@ from functools import partial
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from streamarr.integrations.launchers import proton
 from streamarr.integrations.launchers.catalog import XBOX_PROFILES
 from streamarr.integrations.launchers.install import SetupError
 from streamarr.integrations.launchers.recipes import INSTALLERS
 from streamarr.integrations.runner_packages.archives import (
-    GE_PROTON,
     PROGRAMS,
-    STEAM_RUNTIME,
+    PROTON_PACKAGES,
 )
 from streamarr.integrations.runner_packages.bundled import BUNDLED
 from streamarr.integrations.runner_packages.cache import Package, acquire, package_key
@@ -93,11 +93,17 @@ def required(
     if env.get("STREAMARR_GE_PROTON") == "1":
         if runner != "linux" or launcher not in (None, "steam"):
             raise HTTPException(422, "GE-Proton requires Steam or the Linux runner.")
+        try:
+            build = proton.selected(env)
+        except SetupError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        tool, runtime = PROTON_PACKAGES[build]
+        env["STREAMARR_PROTON_VERSION"] = build.version
         if not launcher:
             if not env.get("GAME_EXE", "").lower().endswith(".exe"):
                 raise HTTPException(422, "Select a Windows executable for GE-Proton.")
-            packages["STREAMARR_RUNTIME_PACKAGE"] = STEAM_RUNTIME
-        packages["STREAMARR_PROTON_PACKAGE"] = GE_PROTON
+            packages["STREAMARR_RUNTIME_PACKAGE"] = runtime
+        packages["STREAMARR_PROTON_PACKAGE"] = tool
     return packages
 
 

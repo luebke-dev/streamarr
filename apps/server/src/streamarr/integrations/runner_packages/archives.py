@@ -15,23 +15,52 @@ from ..launchers.install import SetupError
 from ..launchers.recipes import Installer
 from .download import MAX_PACKAGE, download
 
-GE_PROTON = Installer(
-    "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
-    f"{proton.GE_VERSION.removesuffix('-x86_64')}/{proton.GE_VERSION}.tar.gz",
-    "7a5212a5ef8329daebd726afa45db6281f8e9d7d7b1f9da17db3020f8c22bff1",
-    "runtime",
-    (f"{proton.GE_VERSION}/proton",),
-    ("release-assets.githubusercontent.com",),
-    tree_digest="4be0d91cf0a460d4766d5f586f49a712a9cb3d8f6477d499e9ac9dfab8976ee2",
-)
-STEAM_RUNTIME = Installer(
-    "https://repo.steampowered.com/steamrt4/images/"
-    f"{proton.PLATFORM.removeprefix('steamrt4_platform_')}/{proton.STEAM_RUNTIME}.tar.xz",
-    "44ac1a893aab6d8b602e08f36e857c1aaae268a7842731683b09db83dc627f24",
-    "runtime",
-    (f"{proton.STEAM_RUNTIME}/_v2-entry-point",),
-    tree_digest="f1eec059b50e4529187c9457c9b8209b8b2b066fb62dc4d67f9b051d3b99f051",
-)
+
+def _proton(
+    build: proton.Build,
+    digest: str,
+    tree: str,
+    runtime_digest: str,
+    runtime_tree: str,
+) -> tuple[Installer, Installer]:
+    runtime_id = build.platform.split("_platform_")[1]
+    return (
+        Installer(
+            "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
+            f"GE-Proton{build.version}/{build.ge}.tar.gz",
+            digest,
+            "runtime",
+            (f"{build.ge}/proton",),
+            ("release-assets.githubusercontent.com",),
+            tree_digest=tree,
+        ),
+        Installer(
+            "https://repo.steampowered.com/"
+            f"steamrt{runtime_id.split('.')[0]}/images/{runtime_id}/{build.runtime}.tar.xz",
+            runtime_digest,
+            "runtime",
+            (f"{build.runtime}/_v2-entry-point",),
+            tree_digest=runtime_tree,
+        ),
+    )
+
+
+PROTON_PACKAGES = {
+    proton.DEFAULT: _proton(
+        proton.DEFAULT,
+        "7a5212a5ef8329daebd726afa45db6281f8e9d7d7b1f9da17db3020f8c22bff1",
+        "4be0d91cf0a460d4766d5f586f49a712a9cb3d8f6477d499e9ac9dfab8976ee2",
+        "44ac1a893aab6d8b602e08f36e857c1aaae268a7842731683b09db83dc627f24",
+        "f1eec059b50e4529187c9457c9b8209b8b2b066fb62dc4d67f9b051d3b99f051",
+    ),
+    proton.SNIPER: _proton(
+        proton.SNIPER,
+        "4c5cc46e7f1af53f610e02c60bc9470db0d82e072b0072372ef588a82c4de316",
+        "a2ecad7b5ca0d0d5a9fc8a193b442fe25041575897529dee1b3348c4eaffc8c9",
+        "9dc42df7e39c751017b19f7e7bca13bbc500f9d54c48abe1184225dfbcec8d4b",
+        "abe5651f923e9e738687f09a610b7d9673f1416d202a37865090dbad50282b2d",
+    ),
+}
 _RUNTIME_LIMIT = 2 * 1024**3
 _RUNTIME_MEMBERS = 16000
 PROGRAMS = {

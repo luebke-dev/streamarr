@@ -8,6 +8,9 @@ ADD --checksum=sha256:18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e5
 ADD --checksum=sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b \
     https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst /vkd3d.tar.zst
 
+ADD --checksum=sha256:284033c38e463ba31d40466d650d0c411df6f64bbf8ed3d19c9ca0cadf31dfd3 \
+    https://github.com/jp7677/dxvk-nvapi/releases/download/v0.9.3/dxvk-nvapi-v0.9.3.tar.gz /nvapi.tar.gz
+
 FROM ${RUNNER_BASE}
 USER root
 COPY --chmod=755 install-pc.sh /tmp/install-pc.sh
@@ -17,6 +20,8 @@ RUN --mount=from=windows-libraries,target=/dl --network=none set -eu; \
     mkdir -p /opt/streamarr/dxvk /opt/streamarr/vkd3d; \
     tar -xf /dl/dxvk.tar.gz -C /opt/streamarr/dxvk --strip-components=1 --no-same-owner; \
     tar -xf /dl/vkd3d.tar.zst -C /opt/streamarr/vkd3d --strip-components=1 --no-same-owner; \
+    mkdir -p /opt/streamarr/nvapi; \
+    tar -xf /dl/nvapi.tar.gz -C /opt/streamarr/nvapi --no-same-owner ./x32/nvapi.dll ./x64/nvapi64.dll ./LICENSE; \
     test -f /opt/streamarr/dxvk/x64/dxgi.dll && test -f /opt/streamarr/vkd3d/x64/d3d12.dll
 COPY --chmod=755 setup_dxvk /usr/local/bin/setup_dxvk
 COPY --chmod=755 run.sh /opt/streamarr/wine.sh
