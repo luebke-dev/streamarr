@@ -146,9 +146,34 @@ JSON object keyed by the part of the application ID after the owner prefix.
 For game-scoped runtimes this is the media ID. For a user-scoped runtime it
 is the profile name with characters outside `[a-zA-Z0-9._-]` removed.
 Use a unique ASCII profile name so two collections cannot collide.
-Each entry supplies `owner`, `image`, `home`, `binds` and a profile lock
-`group`. Treat this file as privileged
-host configuration and keep private manifests out of source control.
+Each entry supplies `owner`, `image` and a profile lock `group`. Treat this
+file as privileged host configuration and keep private manifests out of source control.
+
+- Use `home` and `binds` for an externally managed profile. The image tag must
+  match exactly. External homes cannot use the managed Steam sandbox or integrated game backups.
+- For an existing read-only PC installation, use `installation` alone. Set it
+  to an absolute, operator-controlled game folder. The Linux and Wine runners
+  receive that directory at `/opt/game` and keep their regular private home
+  and backup support. Use the official runner repository to follow installed
+  versions or specify the exact tag to pin it. No extra mounts are accepted.
+  Choose a path without symlinks, never a parent that includes other users'
+  data. The game container gets access to the entire directory.
+
+For example, one standalone game can use the installed Wine runner.
+
+```json
+{
+  "<game-guid>": {
+    "owner": "<user-guid>",
+    "image": "ghcr.io/luebke-dev/streamarr-runner-wine",
+    "group": "example-install",
+    "installation": "/srv/games/example"
+  }
+}
+```
+
+Set the in-container executable in the game's profile, for example
+`/opt/game/play.exe`. Use a separate lock group per independent installation.
 
 ### Multiple games in one launcher
 

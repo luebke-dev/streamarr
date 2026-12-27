@@ -3,7 +3,10 @@
 use crate::runtime::workload::ContainerConfig;
 use anyhow::{ensure, Result};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Component, Path},
+};
 
 /// More than one game can point to the same host-managed writable home.
 #[derive(Debug)]
@@ -21,8 +24,11 @@ impl std::error::Error for ProfileBusy {}
 pub struct LocalApp {
     owner: String,
     image: String,
-    pub home: String,
+    pub home: Option<String>,
+    #[serde(default)]
     pub binds: Vec<String>,
+    /// Operator-owned data directory only. Never taken from a request.
+    installation: Option<String>,
     pub group: String,
 }
 
@@ -38,7 +44,7 @@ pub(super) fn host_managed(subject: &str, app_id: &str) -> Result<bool> {
         return Ok(false);
     };
     let apps = serde_json::from_slice(&std::fs::read(path)?)?;
-    Ok(binding(apps, subject, app_id).is_some())
+    Ok(binding(apps, subject, app_id).is_some_and(|app| app.home.is_some()))
 }
 
 fn select(
@@ -47,13 +53,43 @@ fn select(
     app_id: &str,
     image: &str,
 ) -> Result<Option<LocalApp>> {
-    let Some(profile) = binding(apps, subject, app_id) else {
+    let Some(mut profile) = binding(apps, subject, app_id) else {
         return Ok(None);
     };
-    ensure!(
-        subject == profile.owner && image == profile.image,
-        "private application"
-    );
+    ensure!(subject == profile.owner, "private application");
+    if let Some(source) = &profile.installation {
+        // An installation does not replace the per-user home or grant custom
+        // mounts. Only an official PC runner may see this fixed read-only path.
+        let repo = super::control::game::repository(image);
+        ensure!(
+            matches!(
+                repo,
+                "ghcr.io/luebke-dev/streamarr-runner-linux"
+                    | "ghcr.io/luebke-dev/streamarr-runner-wine"
+            ) && (profile.image == image || profile.image == repo)
+                && profile.home.is_none()
+                && profile.binds.is_empty(),
+            "Invalid game installation binding"
+        );
+        let path = Path::new(source);
+        ensure!(
+            path.is_absolute()
+                && path.components().count() > 2
+                && path
+                    .components()
+                    .skip(1)
+                    .all(|c| matches!(c, Component::Normal(_)))
+                && !source.contains(':')
+                && !source.chars().any(char::is_control),
+            "Invalid installation directory"
+        );
+        profile.binds.push(format!("{source}:/opt/game:ro"));
+    } else {
+        ensure!(
+            profile.home.as_ref().is_some_and(|home| !home.is_empty()) && image == profile.image,
+            "private application"
+        );
+    }
     Ok(Some(profile))
 }
 
@@ -101,7 +137,7 @@ mod tests {
         let alice = select(profiles(), "alice", "alice-steam", "steam")
             .unwrap()
             .unwrap();
-        assert_eq!(alice.home, "/private");
+        assert_eq!(alice.home.as_deref(), Some("/private"));
         assert!(select(profiles(), "alice", "alice-steam", "other").is_err());
         assert!(select(profiles(), "bob", "bob-steam", "steam")
             .unwrap()
@@ -134,8 +170,8 @@ fn summary(key: &str, app: &LocalApp) -> serde_json::Value {
         .map_or_else(|| key.to_string(), |(_, slug)| format!("user/{slug}"));
     serde_json::json!({
         "key": key, "group": app.group, "image": app.image,
-        "mount_count": app.binds.len(),
-        "read_only": app.binds.iter().filter(|bind| bind.ends_with(":ro")).count()
+        "mount_count": app.binds.len() + usize::from(app.installation.is_some()),
+        "read_only": app.binds.iter().filter(|bind| bind.ends_with(":ro")).count() + usize::from(app.installation.is_some())
     })
 }
 
@@ -145,4 +181,49 @@ fn inventory_hides_private_paths_and_owner() {
     let data = summary("steam", &app);
     assert_eq!(data["read_only"], 1);
     assert!(!data.to_string().contains("private"));
+}
+
+#[test]
+fn read_only_installations_keep_the_private_home_and_limit_the_mount() {
+    let base = "ghcr.io/luebke-dev/streamarr-runner-linux";
+    let image = format!("{base}:current");
+    let config = serde_json::json!({
+        "owner":"alice", "image":base, "group":"games", "installation":"/srv/games/example"
+    });
+    let profiles = |data: &serde_json::Value| {
+        serde_json::from_value(serde_json::json!({"game":data})).unwrap()
+    };
+    let choice = select(profiles(&config), "alice", "alice-game", &image)
+        .unwrap()
+        .unwrap();
+    assert!(choice.home.is_none());
+    assert_eq!(choice.binds, ["/srv/games/example:/opt/game:ro"]);
+    let entry = binding(profiles(&config), "alice", "alice-game").unwrap();
+    let info = summary("game", &entry);
+    assert_eq!(info["read_only"], 1);
+    assert_eq!(info["mount_count"], 1);
+    assert!(!info.to_string().contains("/srv/"));
+    assert!(select(profiles(&config), "bob", "bob-game", &image).is_err());
+    assert!(select(
+        profiles(&config),
+        "alice",
+        "alice-game",
+        &format!("{base}-fake:test")
+    )
+    .is_err());
+    for (key, value) in [
+        ("installation", serde_json::json!("/srv/games/../other")),
+        (
+            "installation",
+            serde_json::json!("/srv/games:/elsewhere:rw"),
+        ),
+        ("installation", serde_json::json!("relative/path")),
+        ("installation", serde_json::json!("/")),
+        ("home", serde_json::json!("/srv/other")),
+        ("binds", serde_json::json!(["/srv/other:/test:rw"])),
+    ] {
+        let mut bad = config.clone();
+        bad[key] = value;
+        assert!(select(profiles(&bad), "alice", "alice-game", &image).is_err());
+    }
 }

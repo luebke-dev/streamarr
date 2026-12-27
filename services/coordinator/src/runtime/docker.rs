@@ -270,12 +270,9 @@ impl DockerRunner {
         let mut home = game_home(app, host_state_dir).await?;
         let local = if let Some((source, _)) = home.as_mut() {
             let profile = crate::runtime::local_apps::resolve(app)?;
-            anyhow::ensure!(
-                !valve || profile.is_none(),
-                "Unsupported external game profile"
-            );
-            if let Some(profile) = &profile {
-                source.clone_from(&profile.home);
+            if let Some(home) = profile.as_ref().and_then(|p| p.home.as_ref()) {
+                anyhow::ensure!(!valve, "Unsupported external game profile");
+                source.clone_from(home);
             }
             profile
         } else {
