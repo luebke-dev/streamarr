@@ -38,7 +38,9 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 
 ## Configure services
 
-In **Playback & Streaming**, open [Coordinator](coordinator.md) for hosts, GPUs and [transcoding settings](transcoding.md), [Game profiles](game-streaming.md#pc-games-and-launch-profiles) for shared launch settings or [Streamarr Link](link.md) for optional hosted services.
+Manage [runners, launchers and emulator firmware](game-streaming.md#pc-games-and-launch-profiles) under **Libraries → Games**.
+
+In **Playback & Streaming**, open [Coordinator](coordinator.md) for hosts, GPUs and [transcoding settings](transcoding.md), or [Streamarr Link](link.md) for optional hosted services.
 
 In **System**, use [Settings](system-configuration.md) for the server address, sign-in, permissions, automation and backups. [Metadata](plugins.md) supplies catalog information. [Indexers](indexers.md) find releases. [Downloaders](downloaders.md) transfer files. Configure only the services you intend to use.
 

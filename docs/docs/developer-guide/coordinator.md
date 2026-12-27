@@ -124,7 +124,7 @@ The table lists standalone defaults. Compose and Helm may override them. After t
 | `COORDINATOR_K8S_NODE_NAME` | unset | Kubernetes node used for session sockets and input devices |
 | `COORDINATOR_K8S_POD_NAME` | pod hostname | Runner Pod used to discover shared mounts and assign a Job owner |
 | `COORDINATOR_STATE_DIR` | `/etc/coordinator` | Persistent state directory |
-| `COORDINATOR_GOW_IMAGE` | `ghcr.io/games-on-whales/steam:edge` | Image used by the built-in `gow-steam` runtime profile |
+| `COORDINATOR_GOW_IMAGE` | `ghcr.io/luebke-dev/streamarr-runner-linux:dev` | Image used by the built-in `gow-app` runtime profile |
 | `COORDINATOR_GOW_COMPOSITOR` | `gamescope` | Default compositor for new sessions (`gamescope` or `sway`) |
 | `COORDINATOR_JWT_SECRET` | *(empty)* | HS256 secret for JWT verification (required unless explicitly disabled) |
 | `COORDINATOR_AUTH_DISABLED` | `false` | Must be `true` to start without `COORDINATOR_JWT_SECRET` |

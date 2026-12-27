@@ -14,6 +14,22 @@ description: Configure and restore game save snapshots on a Docker game host.
 - Coordinator checks the player's Linux home, Wine prefix or Steam and Proton installation. Only save files recognized for that game qualify. The backup excludes linked files, launcher credentials and configuration. Registry-only saves and external game directories are outside this scope. A private game-scoped RetroArch profile can also back up memory saves and states.
 - Restoring requires a fresh preview and explicit confirmation. The server blocks changes during play, including parked sessions and another game using the same home. If a profile is supplied through `COORDINATOR_LOCAL_APPS`, use operator-managed directories instead.
 
+### Where Streamarr looks
+
+Ludusavi looks up a PC title or Steam ID first. If the title is unknown or has no matching save files, an isolated game profile can use its runner’s declared save folders. A failed discovery operation stops the backup. A shared launcher home never falls back to a directory scan.
+
+For emulators, the ROM title may also match a different PC game. Streamarr uses the runner’s folders inside the isolated game home and gives Ludusavi an exact list of files to back up. The same player dialog can preview changes and restore a version.
+
+| Runner | Paths inside the game home |
+| --- | --- |
+| RetroArch | `saves` and `states`, filtered to save RAM, clocks and state slots |
+| Ryujinx | `.config/Ryujinx/bis/user/save` |
+| NeXo2 | `save` |
+| KytyPS5 | `_SaveData` |
+| XValkyrie | The Player profile’s `saves` directory in the isolated Wine prefix |
+
+For a custom runner, use **Libraries → Games → Runners**. Choose **Per game** and enter up to eight relative folders ending in a save directory such as `saves`, `Saved Games` or `states`. Use a dedicated folder and keep ROMs, BIOS files and credentials outside it. A changed folder selection can prevent restoration into a different location.
+
 ## Operator-managed save directories
 
 Set `COORDINATOR_SAVE_CONFIG=/state/coordinator/saves.json` in the Coordinator service environment. For production Compose, pass the variable explicitly through a service override. Adding a name to `.env` alone does not inject it into the container. This independent operator hook is off by default. Only Docker triggers automatic backups, after confirming removal of the game container. Parking a session or connecting another device does not run the backup. Kubernetes pod deletion is asynchronous and does not trigger this hook.

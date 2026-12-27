@@ -39,7 +39,7 @@ When `COORDINATOR_JWT_SECRET` is set, management calls and session signaling req
 ### `POST /api/launch`
 
 Start a streaming session. Mount, device, capability, and container-name policy
-are resolved server-side from `runtime_profile`. `gow-steam` uses
+are resolved server-side from `runtime_profile`. `gow-app` uses
 the configured default game image and may receive a single validated
 `docker_image` override from a trusted backend.
 
@@ -50,8 +50,8 @@ the configured default game image and may receive a single validated
   "height": 1080,
   "fps": 60,
   "bitrate_kbps": 10000,
-  "runtime_profile": "gow-steam",
-  "docker_image": "ghcr.io/games-on-whales/steam:edge",
+  "runtime_profile": "gow-app",
+  "docker_image": "ghcr.io/luebke-dev/streamarr-runner-linux:dev",
   "app_id": "user-guid-game-guid",
   "keyboard_layout": "de",
   "start_virtual_compositor": true,

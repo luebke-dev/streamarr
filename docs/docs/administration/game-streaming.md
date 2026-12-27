@@ -27,12 +27,15 @@ On Kubernetes the chart adds a policy for the session namespace. It allows input
 
 A **runner** supplies an image and a runtime. A **launcher** opens an online store with one of those runners. A **game profile** selects a runner or launcher for a particular game and can override settings such as the launch target, frame rate or memory limit.
 
-Open **Administration → Game profiles** to inspect the shared runners. Select **New runner** for a custom image. Choose a unique name, a compatible kind, an image allowed by the server and a launch mode. A launcher inherits its runner's image and protocol. Changing the runner affects all launcher sessions that start afterwards.
+Open **Administration → Libraries → Games → Runners**. The built-in list shows Linux, Wine, RetroArch and the five standalone emulator targets. Expand the platform count on RetroArch to see which systems it supports. Switch a runner off to prevent new sessions and hide its launchers. Sessions already running, store selections and player data remain in place.
+
+Use **+** for a custom runner, or duplicate an existing runner from its menu. Choose a unique name, a compatible kind, an image allowed by the server and a launch mode. A launcher inherits its runner's image and protocol. Changing the runner affects all launcher sessions that start afterwards. The runtime host must allow the image repository. Select the platforms the runner can handle and use the game’s profile to assign it.
+
+For a runner using **Per game**, you can enter dedicated save folders such as `data/saves`, one per line. Each path is relative to the game’s home. Shared profiles use title-specific Ludusavi discovery. See [save storage](coordinator-saves.md).
 
 | Launch mode | Intended use |
 | --- | --- |
 | `gow-app` | A generic application launcher. The image must support the supplied environment and launch target. |
-| `gow-steam` | Steam Big Picture. Use the built-in Steam profile when appropriate. |
 | `none` | A raw container that provides its own startup behavior. |
 
 **Per game** keeps state separate between titles. **Per user** lets several games using the same profile share that user's environment. This is useful for a collection with one launcher or a shared store login. Changing the state scope can change where a game looks for saves. Preserve the existing data first.
@@ -46,7 +49,7 @@ On Docker hosts using a private `COORDINATOR_LOCAL_APPS` manifest, a key such as
 1. Open **Administration → Libraries → Games → Platforms & launchers**. An empty platform selection allows all supported systems. Include PC to make store launchers available.
 2. Select the stores to offer and save. An empty store selection hides all launchers. Disabling a store keeps its settings and player data.
 3. Grant launcher access to the relevant accounts under **Administration → Users**. The server checks streaming access, the Games library and launcher permission on every start. Only admins have launcher access by default.
-4. To change the runner or shared launch options later, open the launcher under **Administration → Game profiles**.
+4. To change the runner or shared launch options later, select the cog next to the enabled store in **Platforms & launchers**.
 
 | Runner | Launchers |
 | --- | --- |
@@ -85,7 +88,7 @@ The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-ico
 3. Leave image and resource overrides empty to inherit the profile defaults. Save and launch a new session.
 4. To expose multiple entries for one launcher, repeat this on each title with the shared profile. The launcher must understand each target to start different games directly.
 
-Private bindings belong to the game server. Under **Administration → Coordinator → Host settings → Private game environments**, select the new profile icon beside an image to open **Game profiles** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
+Private bindings belong to the game server. Under **Administration → Coordinator → Host settings → Private game environments**, select the new profile icon beside an image to open **Libraries → Games → Runners** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
 
 ## Network and server limits
 
@@ -109,9 +112,9 @@ If a game starts but you receive no video, check the [UDP port table](../getting
 
 ## RetroArch
 
-The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/retroarch). Supply your own game files and any required firmware.
+The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/runners/retro). Supply your own game files and any required firmware.
 
-Compose and Helm select the RetroArch image shipped with your Streamarr version. Check the image under **Administration → Game profiles**. Editing other settings keeps the profile on the installation's release channel. A custom image on the profile or a specific game takes precedence.
+Compose and Helm select the RetroArch image shipped with your Streamarr version. Check the image under **Administration → Libraries → Games → Runners**. Editing other settings keeps the profile on the installation's release channel. A custom image on the profile or a specific game takes precedence.
 
 ## Library layout
 
@@ -185,20 +188,25 @@ Use a recognized folder name from the table. For example, use `sms`, `pce` or `m
 
 ## BIOS files
 
-Some systems require specific firmware for particular games or regions. The server maps the folders below to the system directory inside RetroArch. Check your selected core’s firmware requirements.
+Open **Administration → Libraries → Games → Runners → RetroArch → BIOS and firmware**. An administrator can search by platform, core or filename and upload a system file to the indicated slot. Select the file you have permission to use. Streamarr supplies no firmware. Replacing an existing file requires a separate confirmation.
 
-Put them here, one folder per system, using the **exact filenames** in the tables below:
+The list distinguishes required files, alternatives, optional boot ROMs and sets that depend on the title or region. A file check cannot verify that a particular game will boot. The 3DO check also compares known ROM checksums. A runner without file definitions shows that automatic checks are unavailable.
+
+The API needs write access to the platform's BIOS directory for uploads. When managing files directly on the host, keep the same folder structure. Some systems need additional assets beyond the individual files shown in the UI.
+
+Use one directory per system and the **exact filenames** in the tables below.
 
 ```
 games/roms/bios/<system>/
 ```
 
-The backend mounts just the selected system directory read-only at `/system`. Keep the core’s expected subdirectories inside it. Streamarr checks required assets for the newer cores before starting the game. Existing profiles such as PlayStation may let the core handle missing firmware. A successful check confirms that files exist and says nothing about the compatibility of a particular title.
+The backend mounts just the selected system directory read-only at `/system`. Keep the core’s expected subdirectories inside it. Streamarr checks required files before starting the game. Optional firmware can improve compatibility. Restart an affected game after changing system files.
 
 | Folder under `games/roms/bios/` | Required files or directories relative to that folder |
 | --- | --- |
-| `ps2/` | `pcsx2/bios/` with your own BIOS |
+| `ps2/` | `pcsx2/bios/` with your own `.bin` BIOS |
 | `ps3/` | `PS3UPDAT.PUP` |
+| `channel_f/` | `sl31253.bin`, `sl31254.bin` and `sl90025.bin` |
 | `vita/` | `vita3k/firmware.pup` and `vita3k/preinst.pup` |
 | `psp/` | PPSSPP assets including `PPSSPP/ppge_atlas.zim` |
 | `xbox/` | `xemu/mcpx_1.0.bin` and `xemu/Complex_4627v1.03.bin` |
@@ -209,7 +217,7 @@ For other systems consult the [core metadata](https://github.com/libretro/libret
 
 ### PlayStation (`psx`)
 
-The core only looks for these names. If it finds none, it falls back to a built-in high-level emulation BIOS, which lowers compatibility and is not recommended:
+The core recognizes the names below. [PCSX-ReARMed](https://docs.libretro.com/library/pcsx_rearmed/) can also use its built-in high-level emulation BIOS with reduced compatibility.
 
 | Filename | Region |
 |----------|--------|
@@ -248,7 +256,7 @@ Some Japanese titles additionally need a Kanji font ROM (`panafz1-kanji.bin`). S
 
 ### ColecoVision (`colecovision`)
 
-Gearcoleco marks its OS-7 image as mandatory, so this is the one cartridge-era system that needs a BIOS:
+Gearcoleco requires an OS-7 image.
 
 | Filename | Purpose |
 |----------|---------|
@@ -312,9 +320,9 @@ Mega-CD, PlayStation, and 3DO titles are disc images. Multi-track games should u
 
 These are local build targets for Linux x86-64. Streamarr supplies no console firmware, games or keys. Use only software and files you have permission to run. The profiles are opt-in. The catalog can list a platform even if no host has a suitable image.
 
-1. In **Administration → Game profiles**, select **New runner** and choose a **Console profile**. Keep the preset name and the per-game storage scope.
+1. In **Administration → Libraries → Games → Runners**, open the pencil icon on the built-in emulator to see its build command.
 2. Run the displayed build command from the matching source checkout on every gaming host that may receive this game. The targets share the graphics layer. The standalone emulator targets require a local build.
-3. Save the profile and scan your games library. Add one game per directory. The platform picker requires a local file matching the profile. A configured profile still requires an installed image, compatible graphics and working upstream support.
+3. Check the image tag, enable the runner and scan the games library. Add one game per directory. The platform picker requires a local file matching the profile. A configured profile still requires an installed image, compatible graphics and working upstream support.
 
 | Platform | Target | Emulator | Example local file under `games/roms/` |
 | --- | --- | --- | --- |
