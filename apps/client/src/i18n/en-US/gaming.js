@@ -319,11 +319,20 @@ export default {
     grace: 'Reconnect window',
     clone: 'Duplicate game profile',
     missing: 'The selected profile is missing. Check the assignment.',
+    native: 'Native Linux',
+    STREAMARR_PROTON_VERSION: 'GE-Proton version',
+    GAME_WORKING_DIR: 'Working directory inside the container',
+    workingHint: 'Leave empty to use the executable’s directory.',
+    STREAMARR_GAME_WORKSPACE: 'Private working copy',
+    workspaceHint:
+      'For read-only installs. Keep private settings while large game files remain in place.',
+    DXVK_ENABLE_NVAPI: 'NVIDIA NVAPI via DXVK',
+    WINEDLLOVERRIDES: 'Wine DLL overrides',
     STREAMARR_GE_PROTON: 'GE-Proton',
     steamProton:
       'Make GE-Proton available in Steam. Select it for a game under Properties → Compatibility.',
     gameProton:
-      'Enable for a Windows executable with the Linux runner. Streamarr uses umu with a separate Windows profile. The server downloads GE-Proton and the Steam runtime on first use.',
+      'The Linux runner starts the Windows executable with a private profile. The server fetches the selected build and its Steam runtime once.',
     STEAM_STARTUP_FLAGS: 'Steam launch flags',
     STREAMARR_SKIP_VKD3D: 'Skip VKD3D-Proton',
     GAME_EXE: 'Executable in container',

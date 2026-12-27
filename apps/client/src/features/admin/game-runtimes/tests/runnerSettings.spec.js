@@ -2,6 +2,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import {
   imageDefaults,
+  gameKinds,
+  gameRuntimeEnv,
   limits,
   runnerFields,
   setOption,
@@ -159,7 +161,7 @@ it('only manages supported options and preserves existing custom launcher fields
   expect(runnerFields('wine', 'gow-app').has('GAME_EXE')).toBe(true)
   expect(runnerFields('retroarch', 'gow-app').has('RETRO_CORE')).toBe(true)
   expect(runnerFields('steam', 'none').has('STEAM_STARTUP_FLAGS')).toBe(false)
-  for (const kind of ['steam', 'linux-game']) {
+  for (const kind of ['steam']) {
     expect(runnerFields(kind, 'gow-app').has('STREAMARR_GE_PROTON')).toBe(true)
   }
   for (const kind of ['wine', 'linux', 'store-wine', 'retroarch']) {
@@ -220,4 +222,32 @@ it('adapts host diagnostics to the runner and explains missing Docker access', a
   expect(vm.canSave).toBe(true)
   expect(vm.body).toMatchObject({ hostname: 'Studio', dump_container_logs: true })
   wrapper.unmount()
+})
+
+it('offers a separate execution choice without creating another Linux profile', () => {
+  const linux = {
+    kind: 'linux',
+    is_builtin: true,
+    manifest: { proton_versions: ['default', 'older'] },
+  }
+  expect(gameKinds(linux)).toEqual(['linux-game', 'proton-game'])
+  expect(gameKinds({ ...linux, is_builtin: false })).toEqual(['linux'])
+  expect(gameKinds({ ...linux, launcher: 'steam' })).toEqual(['linux'])
+  expect(gameKinds({ ...linux, kind: 'wine' })).toEqual(['wine-game'])
+  const initial = { GAME_EXE: '/data/Game.exe', CUSTOM: '1' }
+  const enabled = gameRuntimeEnv(initial, 'proton-game')
+  expect(enabled).toEqual({ ...initial, STREAMARR_GE_PROTON: '1' })
+  const pin = { ...enabled, STREAMARR_PROTON_VERSION: 'older', STREAMARR_GAME_WORKSPACE: '1' }
+  expect(gameRuntimeEnv(pin, 'linux-game')).toEqual(initial)
+  expect(gameRuntimeEnv(pin, 'linux-game', enabled)).toEqual({
+    ...initial,
+    STREAMARR_GE_PROTON: '0',
+  })
+  expect(gameRuntimeEnv(pin, 'wine-game')).toEqual({ ...initial, STREAMARR_GAME_WORKSPACE: '1' })
+  expect(runnerFields('proton-game', 'gow-app')).toContain('STREAMARR_PROTON_VERSION')
+  expect(runnerFields('proton-game', 'gow-app')).not.toContain('WINEPREFIX')
+  expect(runnerFields('wine-game', 'gow-app')).toContain('WINEDLLOVERRIDES')
+  expect(runnerFields('wine-game', 'gow-app')).toContain('DXVK_ENABLE_NVAPI')
+  expect(runnerFields('store-wine', 'gow-app')).not.toContain('GAME_WORKING_DIR')
+  expect(runnerFields('steam-game', 'gow-app')).not.toContain('STREAMARR_PROTON_VERSION')
 })

@@ -31,22 +31,29 @@ export function runnerFields(kind, profile, env = {}) {
   if (profile !== 'gow-app') return keys
   const type = (kind || '').toLowerCase()
   if (type.includes('steam')) keys.add('STEAM_STARTUP_FLAGS')
-  if (type === 'steam' || type === 'linux-game') keys.add('STREAMARR_GE_PROTON')
-  if (type === 'linux' || type === 'linux-game') {
+  if (type === 'steam') keys.add('STREAMARR_GE_PROTON')
+  if (['linux', 'proton-game', 'steam'].includes(type)) keys.add('STREAMARR_PROTON_VERSION')
+  if (['linux-game', 'proton-game', 'wine-game'].includes(type)) {
+    keys.add('GAME_WORKING_DIR')
+    if (type !== 'linux-game') keys.add('STREAMARR_GAME_WORKSPACE')
+  }
+  if (['linux', 'linux-game', 'proton-game'].includes(type)) {
     keys.add('GAME_EXE')
     keys.add('GAME_ARGS')
   }
   if (type === 'launcher-wine') keys.add('GAME_ARGS')
-  if (/wine|proton/.test(type)) {
+  if (/wine/.test(type)) {
     for (const key of [
       'DXVK_FRAME_RATE',
+      'DXVK_ENABLE_NVAPI',
+      'WINEDLLOVERRIDES',
       'WINEESYNC',
       'WINEFSYNC',
       'STREAMARR_SKIP_DXVK',
       'STREAMARR_SKIP_VKD3D',
     ])
       keys.add(key)
-    if (type === 'wine') {
+    if (type === 'wine' || type === 'wine-game') {
       for (const key of ['GAME_EXE', 'GAME_ARGS', 'WINEPREFIX']) keys.add(key)
     }
   }
@@ -63,6 +70,30 @@ export function runnerFields(kind, profile, env = {}) {
     if (key in env) keys.add(key)
   }
   return keys
+}
+
+// GE-Proton is an execution choice for the official Linux runner. Only the
+// existing profile reference and the game's overrides are persisted.
+export function gameKinds(row) {
+  if (row?.kind === 'linux' && row.is_builtin && !row.launcher) {
+    return row.manifest?.proton_versions?.length ? ['linux-game', 'proton-game'] : ['linux-game']
+  }
+  if (row?.kind === 'wine' && row.is_builtin && !row.launcher) return ['wine-game']
+  return [row?.kind]
+}
+
+export function gameRuntimeEnv(env, kind, inherited = {}) {
+  const next = { ...env }
+  if (kind === 'proton-game') next.STREAMARR_GE_PROTON = '1'
+  else {
+    delete next.STREAMARR_GE_PROTON
+    delete next.STREAMARR_PROTON_VERSION
+    if (kind === 'linux-game' && inherited.STREAMARR_GE_PROTON === '1') {
+      next.STREAMARR_GE_PROTON = '0'
+    }
+  }
+  if (!['proton-game', 'wine-game'].includes(kind)) delete next.STREAMARR_GAME_WORKSPACE
+  return next
 }
 
 export function validLimits(env) {

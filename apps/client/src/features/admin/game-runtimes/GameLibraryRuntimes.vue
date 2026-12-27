@@ -177,6 +177,7 @@
             :kind="fieldKind"
             :profile="form.runtime_profile"
             :inherited="runnerFor(form)?.env"
+            :manifest="runnerFor(form)?.manifest || form.manifest"
           />
           <q-separator dark />
           <!-- Env key-value editor -->

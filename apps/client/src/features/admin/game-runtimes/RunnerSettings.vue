@@ -24,16 +24,34 @@
     <p v-if="!validLimits(modelValue)" class="text-negative">{{ t('runner.invalid') }}</p>
     <template v-if="extras.length">
       <div class="text-subtitle1 text-weight-medium q-mt-md">{{ t('runner.compatibility') }}</div>
-      <p v-if="extras.includes('STREAMARR_GE_PROTON')" class="text-caption text-grey-5">
+      <p
+        v-if="kind === 'proton-game' || extras.includes('STREAMARR_GE_PROTON')"
+        class="text-caption text-grey-5"
+      >
         {{ t(kind === 'steam' ? 'runner.steamProton' : 'runner.gameProton') }}
       </p>
       <p v-if="extras.includes('WINEPREFIX')" class="text-caption text-grey-5">
         {{ t('runner.support') }}
       </p>
+      <p v-if="modelValue.STREAMARR_GAME_WORKSPACE === '1'" class="text-caption text-grey-5">
+        {{ t('runner.workspaceHint') }}
+      </p>
       <div class="row q-col-gutter-md">
         <div v-for="key in extras" :key="key" class="col-12 col-sm-6">
           <q-select
-            v-if="flags.includes(key)"
+            v-if="key === 'STREAMARR_PROTON_VERSION'"
+            clearable
+            outlined
+            dense
+            dark
+            :model-value="modelValue[key]"
+            :options="manifest.proton_versions"
+            :label="t('runner.STREAMARR_PROTON_VERSION')"
+            :hint="t('runner.default') + ' · ' + (inherited[key] || manifest.default_proton)"
+            @update:model-value="update(key, $event)"
+          />
+          <q-select
+            v-else-if="flags.includes(key)"
             clearable
             outlined
             dense
@@ -55,7 +73,7 @@
             :label="t('runner.' + key)"
             :model-value="modelValue[key]"
             :placeholder="hint(key)"
-            :hint="key"
+            :hint="key === 'GAME_WORKING_DIR' ? t('runner.workingHint') : key"
             @update:model-value="update(key, $event)"
           />
         </div>
@@ -73,10 +91,13 @@ const props = defineProps({
   inherited: { type: Object, default: () => ({}) },
   kind: String,
   profile: String,
+  manifest: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['update:modelValue'])
 const flags = [
   'STREAMARR_GE_PROTON',
+  'STREAMARR_GAME_WORKSPACE',
+  'DXVK_ENABLE_NVAPI',
   'WINEESYNC',
   'WINEFSYNC',
   'STREAMARR_SKIP_DXVK',
@@ -88,7 +109,16 @@ const choices = computed(() =>
 )
 const extras = computed(() =>
   [...runnerFields(props.kind, props.profile, { ...props.inherited, ...props.modelValue })].filter(
-    (k) => !limits.some(([key]) => key === k),
+    (k) => {
+      if (k === 'STREAMARR_PROTON_VERSION') {
+        return (
+          props.manifest?.proton_versions?.length &&
+          (props.kind !== 'steam' ||
+            (props.modelValue.STREAMARR_GE_PROTON ?? props.inherited.STREAMARR_GE_PROTON) === '1')
+        )
+      }
+      return !limits.some(([key]) => key === k)
+    },
   ),
 )
 function value(key, scale) {

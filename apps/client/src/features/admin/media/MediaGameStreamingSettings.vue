@@ -11,14 +11,12 @@
       <!-- Runtime selector: which container profile this game launches in -->
       <div class="col-12 col-md-6">
         <q-select
-          v-model="runtime"
+          v-model="runtimeChoice"
           :options="runtimeOptions"
           dense
           outlined
           dark
           clearable
-          emit-value
-          map-options
           :label="$t('mediaDetail.runtime')"
           :hint="
             sharedRuntime ? $t('mediaDetail.sharedRuntimeHint') : $t('mediaDetail.runtimeHint')
@@ -56,13 +54,8 @@
       <div class="col-12">
         <RunnerSettings
           v-model="gameEnv"
-          :kind="
-            selected?.runner_guid
-              ? bindingFields(selected.launcher, parentRunner?.kind)
-              : selected?.kind === 'linux' && selected?.is_builtin
-                ? 'linux-game'
-                : selected?.kind
-          "
+          :kind="fieldKind"
+          :manifest="parentRunner?.manifest || selected?.manifest"
           :profile="selected?.runtime_profile"
           :inherited="{ ...parentRunner?.env, ...selected?.env }"
         />
@@ -91,6 +84,8 @@
 import RunnerSettings from 'src/features/admin/game-runtimes/RunnerSettings.vue'
 import {
   validLimits,
+  gameKinds,
+  gameRuntimeEnv,
   bindingFields,
   validImage,
 } from 'src/features/admin/game-runtimes/runnerSettings'
@@ -139,29 +134,56 @@ const parentRunner = computed(() =>
 )
 const sharedRuntime = computed(() => selected.value?.state_scope === 'user')
 
+const protonMode = computed(
+  () => (gameEnv.value.STREAMARR_GE_PROTON ?? selected.value?.env?.STREAMARR_GE_PROTON) === '1',
+)
 const runtimeOptions = computed(() =>
   runtimes.value
     .filter((r) => r.available !== false || r === selected.value)
-    .map((r) => ({
-      label: [
-        r.launcher_title || r.name,
-        r.launcher ? t('adminLibrary.allowedLaunchers') : r.kind,
-        r.available === false && t('adminRuntimes.inactive'),
-        r.is_builtin && t('adminRuntimes.builtin'),
-        r.state_scope === 'user' && t('adminRuntimes.scope.user'),
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      value: r.name,
-    })),
+    .flatMap((r) =>
+      gameKinds(r).map((kind) => ({
+        label: [
+          r.launcher_title ||
+            {
+              'proton-game': 'GE-Proton',
+              'linux-game': t('runner.native'),
+              'wine-game': 'Wine',
+            }[kind] ||
+            r.name,
+          r.launcher && t('adminLibrary.allowedLaunchers'),
+          r.available === false && t('adminRuntimes.inactive'),
+          r.state_scope === 'user' && t('adminRuntimes.scope.user'),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        value: [r.guid || r.name, kind].join('/'),
+        row: r,
+        kind,
+      })),
+    ),
 )
 
+const runtimeChoice = computed({
+  get: () =>
+    runtimeOptions.value.find(
+      ({ row, kind }) =>
+        row === selected.value &&
+        (!['linux-game', 'proton-game'].includes(kind) ||
+          (kind === 'proton-game') === protonMode.value),
+    ) || null,
+  set: (choice) => {
+    runtime.value = choice?.row.name || null
+    gameEnv.value = gameRuntimeEnv(gameEnv.value, choice?.kind, choice?.row.env)
+  },
+})
+const fieldKind = computed(() => {
+  const row = selected.value
+  if (row?.launcher === 'steam') return 'steam-game'
+  if (row?.runner_guid) return bindingFields(row.launcher, parentRunner.value?.kind)
+  return runtimeChoice.value?.kind || row?.kind
+})
 const runtimeLabel = computed(
-  () =>
-    selected.value?.launcher_title ||
-    selected.value?.name ||
-    runtime.value ||
-    t('mediaDetail.defaultRuntime'),
+  () => runtimeChoice.value?.label || runtime.value || t('mediaDetail.defaultRuntime'),
 )
 
 const hasChanges = computed(
