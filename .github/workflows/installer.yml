@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: ['2026.12.0-beta.2', '2026.12.0-beta.3']
+        baseline: ['2026.12.0-beta.2', '2026.12.0-beta.3', '2026.12.0-beta.4']
     env:
       IMAGE_TAG: ${{ inputs.image_tag || 'main' }}
       BASELINE: ${{ matrix.baseline }}
