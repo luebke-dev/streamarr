@@ -162,6 +162,12 @@
               <code v-for="path in form.manifest.save_folders" :key="path" class="launcher-build"
                 >{{ form.manifest.home }}/{{ path }}</code
               >
+              <code
+                v-for="(system, core) in form.manifest.private_systems"
+                :key="core"
+                class="launcher-build"
+                >{{ core }} · {{ form.manifest.home }}/{{ system.save_folder }}</code
+              >
             </div>
             <div v-else class="text-caption text-grey-5">{{ t('adminRuntimes.byTitle') }}</div>
           </template>

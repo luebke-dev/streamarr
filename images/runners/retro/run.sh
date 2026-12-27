@@ -110,9 +110,10 @@ R="${GAMESCOPE_REFRESH:-60}"
 # gaming preferences. Materialise them into a RetroArch --appendconfig so they
 # override the baked kiosk cfg without mutating it.
 APPEND_ARGS=""
-OVERRIDE_CFG="$HOME/streamarr-controller.cfg"
+session_cfg=$(mktemp -d)
+OVERRIDE_CFG="$session_cfg/overrides.cfg"
+python3 -I -S -B /opt/streamarr/private_system.py "$CORE_SO" > "$OVERRIDE_CFG"
 if [ -n "${RETRO_ANALOG_DEADZONE:-}" ] || [ -n "${RETRO_DPAD_MODE:-}" ]; then
-    : > "$OVERRIDE_CFG"
     if [ -n "${RETRO_ANALOG_DEADZONE:-}" ]; then
         printf 'input_analog_deadzone = "%s"\n' "$RETRO_ANALOG_DEADZONE" >> "$OVERRIDE_CFG"
     fi
@@ -121,8 +122,9 @@ if [ -n "${RETRO_ANALOG_DEADZONE:-}" ] || [ -n "${RETRO_DPAD_MODE:-}" ]; then
             printf 'input_player%s_analog_dpad_mode = "%s"\n' "$p" "$RETRO_DPAD_MODE" >> "$OVERRIDE_CFG"
         done
     fi
+fi
+if [[ -s $OVERRIDE_CFG ]]; then
     APPEND_ARGS="--appendconfig $OVERRIDE_CFG"
-    log "controller override applied: $(tr '\n' ' ' < "$OVERRIDE_CFG")"
 fi
 
 log "core=$CORE_SO"
@@ -131,7 +133,6 @@ log "rom=$RETRO_ROM"
 # intermittent black frames. Let ParaLLEl present directly to Coordinator.
 if [[ ${CORE_SO##*/} == mupen64plus_next_libretro.so && -n ${WAYLAND_DISPLAY:-} &&
       -e /etc/vulkan/icd.d/nvidia_icd.json && ${RETRO_N64_VULKAN:-1} == 1 ]]; then
-    session_cfg=$(mktemp -d)
     core=Mupen64Plus-Next
     mkdir -p "$session_cfg/$core"
     opts="$session_cfg/$core/$core.opt"

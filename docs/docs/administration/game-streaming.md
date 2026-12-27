@@ -219,6 +219,12 @@ The same image also contains the following cores. Keep shared formats such as IS
 
 Use a recognized folder name from the table. For example, use `sms`, `pce` or `megacd` for the corresponding platforms.
 
+### PlayStation 3 and 4 saves
+
+Use a separate RetroArch profile per game. RPCS3 and shadPS4 need a writable system directory, so each player gets one inside the game profile. The runner links only the declared firmware inputs from the read-only BIOS mount. A conflicting file in the profile stops startup so it can be checked without overwriting it.
+
+The usual game backup and restore actions include native saves under each numeric console profile’s `savedata` directory, alongside RetroArch saves and states. Firmware, keys and installed games need separate storage. Back up your BIOS directory independently.
+
 ## BIOS files
 
 Open **Administration → Libraries → Games → Runners → RetroArch → BIOS and firmware**. An administrator can search by platform, core or filename and upload a system file to the indicated slot. Select the file you have permission to use. Streamarr supplies no firmware. Replacing an existing file requires a separate confirmation.

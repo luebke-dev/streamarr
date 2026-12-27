@@ -25,7 +25,7 @@ COPY install-cores.py sources.json Containerfile /usr/src/streamarr-cores/
 RUN --mount=from=controllers,target=/dl --network=none mkdir -p /usr/share/libretro/autoconfig && \
     tar -xf /dl/joypads.tar.gz -C /usr/share/libretro/autoconfig --strip-components=1 --no-same-owner
 
-COPY retroarch-kiosk.cfg /opt/streamarr/retroarch-kiosk.cfg
+COPY retroarch-kiosk.cfg private_system.py /opt/streamarr/
 COPY --chmod=755 run.sh /opt/streamarr/retroarch.sh
 
 ENV CORES_DIR=/cores \

@@ -43,7 +43,7 @@ The [supported systems table](../../../docs/docs/administration/game-streaming.m
 
 ## Saves and BIOS
 
-Save files and save states live under `/home/retro/saves` and `/home/retro/states`. Preserve the corresponding per-game state mount. Back up your game data and user-supplied firmware separately from the Streamarr database.
+Save files and save states live under `/home/retro/saves` and `/home/retro/states`. RPCS3 and shadPS4 also write native saves under the private system directory. The [runner manifest](../../../apps/server/src/streamarr/modules/gaming/services/runner_catalog.py) describes their per-console-user save folders and which read-only firmware inputs to expose. Preserve the corresponding per-game state mount. Back up your game data and user-supplied firmware separately from the Streamarr database.
 
 ## Standalone targets
 

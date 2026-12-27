@@ -45,7 +45,7 @@ ASSETS = {
     "base": ("install-packages.sh", "start.sh"),
     "linux": ("shared/install-pc.sh",),
     "wine": ("shared/install-pc.sh", "run.sh", "setup_dxvk"),
-    "retro": ("run.sh", "retroarch-kiosk.cfg", "install-cores.py"),
+    "retro": ("run.sh", "retroarch-kiosk.cfg", "install-cores.py", "private_system.py"),
     "switch": ("shared/standalone.sh",),
     "switch2": ("shared/standalone.sh",),
     "ps5": ("shared/standalone.sh", "build.sh"),

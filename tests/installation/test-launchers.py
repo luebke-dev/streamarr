@@ -31,6 +31,35 @@ manifest = json.loads(archive.with_name("runner.json").read_text())
 assert manifest == json.loads(declared)
 assert manifest["home"] == str(agent.HOME)
 if runner == "retro":
+    import runpy
+    prepare = runpy.run_path(str(archive.with_name("private_system.py")))["prepare"]
+    firmware = agent.HOME / "firmware-test"
+    (firmware / "shadPS4/sys_modules").mkdir(parents=True)
+    (firmware / "PS3UPDAT.PUP").write_bytes(b"fixture")
+    assert prepare(manifest, "mupen64plus_next", firmware) is None
+    private = agent.HOME / "system"
+    assert not private.exists()
+    for core in ("rpcs3", "shadps4", "rpcs3", "shadps4"):
+        assert prepare(manifest, core, firmware) == private
+    assert (private / "rpcs3").is_dir()
+    assert (private / "PS3UPDAT.PUP").readlink() == firmware / "PS3UPDAT.PUP"
+    assert (private / "shadPS4/sys_modules").readlink() == firmware / "shadPS4/sys_modules"
+    (private / "shadPS4/fonts").mkdir()
+    (firmware / "shadPS4/fonts").mkdir()
+    try:
+        prepare(manifest, "shadps4", firmware)
+    except FileExistsError:
+        assert not (private / "shadPS4/fonts").is_symlink()
+    else:
+        raise AssertionError("Replaced a player's own directory")
+    (firmware / "shadPS4/fonts").rmdir()
+    (firmware / "shadPS4/fonts").symlink_to(agent.HOME)
+    try:
+        prepare(manifest, "shadps4", firmware)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a firmware symlink")
     bundled = set(manifest["bundled_cores"])
     assert bundled and bundled < set(manifest["cores"].values())
     assert {p.name for p in Path("/cores").iterdir()} == {f"{c}_libretro.so" for c in bundled}
@@ -41,7 +70,7 @@ if runner == "retro":
 if runner == "switch2":
     assert Path("/opt/save").resolve() == agent.HOME / "save"
 requirements = {
-    "wine": ["wine", "wineserver", "setup_dxvk", "zenity"],
+    "wine": ["wine", "wineserver", "setup_dxvk", "zenity", "qrencode"],
     "linux": ["bsdtar", "java", "zenity", "umu-run"],
     "retro": ["retroarch"],
     "ps5": ["/opt/kyty/kyty_emulator"],

@@ -109,18 +109,41 @@ def validate_storage(app, owner, target):
         raise SaveError("unsafe_path")
     for folder in folders:
         path = Path(folder)
+        if "{user_id}" in folder and (
+            target.get("emulator") != "libretro" or len(path.parts) < 5
+            or path.parts[0] != "system" or folder.count("{user_id}") != 1
+            or path.parts[-3:] != ("home", "{user_id}", "savedata")
+        ):
+            raise SaveError("unsafe_path")
         if (len(folder) > 240 or len(path.parts) > 12 or path.as_posix() != folder
                 or not checked_name(path / "slot")
                 or not re.fullmatch(r"_?(?:save(?:d? ?games?|s|data)?|states?)", path.name, re.I)):
             raise SaveError("unsafe_path")
 
 
+def _save_roots(home, folders):
+    for directory in folders:
+        path = Path(directory)
+        if "{user_id}" not in path.parts:
+            yield home / path, False
+            continue
+        # The console assigns local numeric profiles. Only enter their
+        # savedata directories, never walk installed games or system software.
+        users = home / path.parent.parent
+        plain_path(home, users)
+        if users.is_dir():
+            for count, user in enumerate(users.iterdir(), 1):
+                if count > MAX_FILES:
+                    raise SaveError("limit")
+                if re.fullmatch(r"[0-9]{1,10}", user.name):
+                    yield user / "savedata", True
+
+
 def _runner_files(home, target):
     """Use only the declared per-game folders and never follow links."""
     retro = target.get("emulator") == "libretro"
     scanned = 0
-    for directory in target["folders"]:
-        base = home / directory
+    for base, native in _save_roots(home, target["folders"]):
         plain_path(home, base)
         if not base.is_dir():
             continue
@@ -129,9 +152,9 @@ def _runner_files(home, target):
             if scanned > 4 * MAX_FILES or len(Path(folder).relative_to(base).parts) > 28:
                 raise SaveError("limit")
             for name in names:
-                if retro and not re.search(r"\.(?:srm|sav|rtc|state(?:\d+|\.auto)?)$", name, re.I):
+                if retro and not native and not re.search(r"\.(?:srm|sav|rtc|state(?:\d+|\.auto)?)$", name, re.I):
                     continue
-                if re.search(r"\.(?:rom|nro|iso|nsp|xci|elf|apk|vhd|qcow2|pup|n64|z64|chd|img|dmg|appimage)$", name, re.I):
+                if re.search(r"\.(?:rom|nro|iso|nsp|xci|elf|apk|vhd|qcow2|pup|n64|z64|chd|img|dmg|appimage|pkg|self|sprx|prx|rif)$", name, re.I):
                     continue
                 yield Path(folder, name).relative_to(home)
 

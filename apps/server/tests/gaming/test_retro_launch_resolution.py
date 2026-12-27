@@ -436,3 +436,49 @@ async def test_rom_choice_filters_unrelated_files_and_parental_controls(
             )
         assert rejected.value.status_code == 404
     assert not test_user.gaming_preferences
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("retro_profile")
+@pytest.mark.parametrize(
+    ("platform", "rom", "core", "native"),
+    [
+        ("ps3", "game.iso", "rpcs3", "system/rpcs3/dev_hdd0/home/{user_id}/savedata"),
+        ("ps4", "game.pkg", "shadps4", "system/shadPS4/home/{user_id}/savedata"),
+        ("n64", "game.z64", "mupen64plus_next", None),
+    ],
+)
+async def test_profile_saves_only_selected_console(
+    db_session, monkeypatch, tmp_path, platform, rom, core, native
+):
+    monkeypatch.setattr(cp, "GAMES_LIBRARY_CONTAINER", str(tmp_path))
+    monkeypatch.setenv("COORDINATOR_GAMES_LIBRARY_HOST", str(tmp_path))
+    game = await _game_with_rom(db_session, f"{tmp_path}/roms/{platform}/{rom}")
+    if platform == "ps3":
+        with pytest.raises(cp.EmulatorSetupError, match="PlayStation 3"):
+            await cp.resolve_launch_config(db_session, game)
+        bios = tmp_path / cp.GAMES_BIOS_SUBDIR / platform
+        bios.mkdir(parents=True)
+        (bios / "PS3UPDAT.PUP").write_bytes(b"fixture")
+    cfg = await cp.resolve_launch_config(db_session, game)
+    assert cfg["state_scope"] == "game"
+    assert cfg["app_env"]["RETRO_CORE"] == core
+    assert all(mount["ro"] for mount in cfg["app_mounts"])
+    assert cfg["save_storage"]["folders"] == [
+        "saves",
+        "states",
+        *([native] if native else []),
+    ]
+
+
+def test_private_retro_system_cannot_use_a_shared_home():
+    profile = SimpleNamespace(
+        is_builtin=True,
+        docker_image=RETRO_IMAGE,
+        name="retro",
+        kind="libretro",
+        launcher=None,
+        state_scope="user",
+    )
+    with pytest.raises(cp.EmulatorSetupError, match="per-game"):
+        cp._runner_storage(profile, profile, "ps3", None)

@@ -74,11 +74,15 @@ class PlayerSaves(unittest.TestCase):
             self.enterContext(patch.object(ludusavi, attr, bundle / name))
         for target, folder, filename in (
             ({"emulator": "libretro", "title": "Example"}, "saves", "test.srm"),
+            ({"emulator": "libretro", "title": "Example PS3"},
+             "system/rpcs3/dev_hdd0/home/{user_id}/savedata", "Example/PARAM.SFO"),
+            ({"emulator": "libretro", "title": "Example PS4"},
+             "system/shadPS4/home/{user_id}/savedata", "Example/slot.bin"),
             ({"emulator": "emulator", "title": "Example PS5"}, "_SaveData", "Game/Slot/1/save.dat"),
             ({"title": "Unknown test title 39884722"}, "game/Saved Games", "slot.sav"),
         ):
             self.target = dict(target, folders=[folder])
-            slot = self.home(self.one) / folder / filename
+            slot = self.home(self.one) / folder.replace("{user_id}", "00000001") / filename
             slot.parent.mkdir(parents=True, exist_ok=True)
             slot.write_bytes(b"progress")
             for excluded in ("login.txt", "game.rom", "other.exe"):
@@ -94,6 +98,58 @@ class PlayerSaves(unittest.TestCase):
             self.target = {"title": "Example", "emulator": "emulator", "folders": ["other/saves"]}
             with self.assertRaisesRegex(SaveError, "unrecognized"):
                 self.run_action("preview", version=version)
+
+    def test_native_console_profiles_survive_manual_and_automatic_restore(self):
+        self.fake_export()
+        old = self.run_action("backup")["saved"]
+        for directory, profile in (
+            ("system/rpcs3/dev_hdd0/home", "00000001"),
+            ("system/shadPS4/home", "1000"),
+        ):
+            with self.subTest(directory=directory):
+                self.target["folders"] = ["saves", "states", directory + "/{user_id}/savedata"]
+                self.run_action("preview", version=old)
+                self.run_action("settings", automatic=True, keep=10)
+                slot = Path(directory) / profile / "savedata" / "Example"
+                for player in self.one, self.two:
+                    dest = self.home(player) / slot
+                    dest.mkdir(parents=True)
+                    (dest / "PARAM.SFO").write_text(player)
+                    (dest / "game.bin").write_text(player)
+                    (dest / "password.txt").write_text("private")
+                    (dest / "update.pup").write_text("firmware")
+                users = self.home(self.one) / directory
+                for other in ("named/savedata/slot", profile + "/settings/slot"):
+                    (users / other).parent.mkdir(parents=True)
+                    (users / other).write_text("private")
+                snap = self.run_action("after_exit")
+                self.assertEqual(3, snap["versions"][0]["files"])
+                version = snap["saved"]
+                first = self.home(self.one) / slot
+                (first / "game.bin").unlink()
+                (first / "PARAM.SFO").write_text("new")
+                preview = self.run_action("preview", version=version)["preview"]
+                self.assertEqual(1, preview["added"])
+                self.assertEqual(1, preview["replaced"])
+                self.run_action("restore", confirmed=True, version=version, revision=preview["revision"])
+                for player in self.one, self.two:
+                    for name in ("game.bin", "PARAM.SFO"):
+                        self.assertEqual((self.home(player) / slot / name).read_text(), player)
+                self.assertEqual("firmware", (first / "update.pup").read_text())
+
+    def test_native_saves_reject_links_and_untrusted_patterns(self):
+        prefix = "system/shadPS4/home"
+        for path in ("../home/{user_id}/savedata", "system/{user_id}/saves",
+                     "system/home/{user_id}/savedata", "system/*/home/{user_id}/savedata"):
+            self.target["folders"] = [path]
+            with self.assertRaisesRegex(SaveError, "unsafe_path"):
+                self.run_action("backup")
+        self.target["folders"] = [prefix + "/{user_id}/savedata"]
+        users = self.home(self.one) / prefix
+        users.mkdir(parents=True)
+        (users / "1000").symlink_to(self.home(self.two))
+        with self.assertRaisesRegex(SaveError, "unsafe_path"):
+            self.run_action("backup")
 
     def test_two_players_share_one_game_not_their_saves(self):
         self.fake_export()

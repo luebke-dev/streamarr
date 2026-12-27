@@ -34,6 +34,18 @@ _FOLDERS = {
     "xboxone": (_XBOX_SAVES,),
     "xboxseries": (_XBOX_SAVES,),
 }
+# These Libretro cores keep native saves alongside an emulated console home.
+# The placeholder matches a numeric console profile, never a Streamarr account.
+_PRIVATE_SYSTEMS = {
+    "rpcs3": {
+        "save_folder": "system/rpcs3/dev_hdd0/home/{user_id}/savedata",
+        "read_only": ["PS3UPDAT.PUP"],
+    },
+    "shadps4": {
+        "save_folder": "system/shadPS4/home/{user_id}/savedata",
+        "read_only": ["shadPS4/sys_modules", "shadPS4/fonts", "shadPS4/pkg_keys.txt"],
+    },
+}
 _TITLES = {
     "linux": "Linux",
     "wine": "Wine",
@@ -68,6 +80,7 @@ def runner_manifest(key: str) -> dict:
         "save_folders": list(_FOLDERS.get(key, ())),
     }
     if key == "retro":
+        manifest["private_systems"] = _PRIVATE_SYSTEMS
         manifest["firmware"] = {
             p: rules for p in platforms if (rules := firmware_requirements(p))
         }

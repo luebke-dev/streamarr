@@ -753,18 +753,26 @@ def _runtime_for(profile, per_game_image, per_game_mounts) -> ContainerProfile:
     return profile.runner if managed else profile
 
 
-def _runner_storage(runner, profile, platform, per_game_image) -> dict:
+def _runner_storage(runner, profile, platform, per_game_image, core=None) -> dict:
     """Only trusted per-game profiles may turn a folder into a save source."""
     capabilities = metadata(runner)
     declared = capabilities.get("platforms")
     if declared and platform and platform not in declared:
         raise EmulatorSetupError("The selected runner does not support this platform.")
+    private = capabilities.get("private_systems", {}).get(
+        core or retro_core_for(platform)
+    )
+    if private and profile.state_scope != "game":
+        raise EmulatorSetupError("This emulator needs a private per-game profile.")
     if per_game_image or profile.launcher or profile.state_scope != "game":
         return {}
     storage = {}
     if profile.kind in ("libretro", "emulator"):
         storage["emulator"] = profile.kind
-    if folders := capabilities.get("save_folders"):
+    folders = list(capabilities.get("save_folders") or [])
+    if private:
+        folders.append(private["save_folder"])
+    if folders:
         storage["folders"] = folders
     return storage
 
@@ -915,7 +923,9 @@ async def resolve_launch_config(
     platform = rom_platform or selected_platform
     if not platform and profile.kind not in ("libretro", "emulator"):
         platform = "pc"
-    storage = _runner_storage(runner, profile, platform, per_game_image)
+    storage = _runner_storage(
+        runner, profile, platform, per_game_image, env.get("RETRO_CORE")
+    )
     return {
         "docker_image": per_game_image or effective_image(profile),
         **({"save_storage": storage} if storage else {}),

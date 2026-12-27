@@ -118,7 +118,12 @@ def _restore(vault, home, req, current, keep, folders):
         raise SaveError("not_found")
     plain_path(vault, folder / "files")
     info = _load(folder / "info.json")
-    if info.get("folders") and info["folders"] != req["target"].get("folders", []):
+    # Adding a new native save directory must not invalidate earlier versions.
+    previous = info.get("folders", [])
+    if previous != folders and (
+        req["target"].get("emulator") != "libretro"
+        or previous != [name for name in folders if "{user_id}" not in name]
+    ):
         raise SaveError("unrecognized")
     selected = info["records"]
     if info["version"] != version or not selected:
