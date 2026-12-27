@@ -613,6 +613,22 @@ impl DockerRunner {
 }
 
 impl DockerRunner {
+    pub(super) async fn mounted(&self, home: &str) -> Result<bool> {
+        let containers = self
+            .docker
+            .list_containers(None::<ListContainersOptions<String>>)
+            .await?;
+        Ok(containers
+            .into_iter()
+            .flat_map(|c| c.mounts.unwrap_or_default())
+            .any(|mount| {
+                mount
+                    .source
+                    .as_deref()
+                    .is_some_and(|source| std::path::Path::new(source).starts_with(home))
+            }))
+    }
+
     pub(super) async fn ping(&self) -> Result<()> {
         self.docker.ping().await.context("Docker ping failed")?;
         Ok(())

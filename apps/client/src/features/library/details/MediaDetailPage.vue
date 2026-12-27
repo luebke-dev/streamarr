@@ -210,6 +210,13 @@
               />
             </template>
             <template #custom-actions>
+              <GameSavesButton
+                v-if="isGame && mediaItem.guid && availability?.status === 'available'"
+                :key="mediaItem.guid"
+                :guid="mediaItem.guid"
+                :title="mediaItem.title"
+                :disabled="savingRom"
+              />
               <q-btn
                 v-if="(isArtist || isSong) && mediaItem.guid"
                 outline color="grey-7" icon="mdi-radio-tower" size="md"
@@ -383,6 +390,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { readDownloadProgress } from 'src/features/downloads/downloadPhase'
 import { useOfflineDownload } from 'src/features/downloads/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
+import GameSavesButton from 'src/features/gaming/sessions/GameSavesButton.vue'
 import GameVersionSelect from 'src/features/gaming/sessions/GameVersionSelect.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 import { Dialog, useQuasar } from 'quasar'
@@ -436,6 +444,7 @@ export default {
     MediaReview,
     MediaActionButtons,
     GameVersionSelect,
+    GameSavesButton,
     RecommendationOptOut,
     MediaMetaChips,
     AgeRuleForm,

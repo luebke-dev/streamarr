@@ -113,6 +113,46 @@ async def test_game_ids_are_bound_to_installed_owner_and_same_home(
                 select(MediaItem).where(MediaItem.title == game.title)
             )
         ) is None
+        with patch(
+            f"{ROUTE}.game_saves.request", AsyncMock(return_value={"versions": []})
+        ) as saves:
+
+            async def post_save(guid, **command):
+                return await client.post(
+                    f"{API}/saves/{guid}", headers=user_headers, json=command
+                )
+
+            assert (await post_save(targets[1], action="status")).status_code == 404
+            assert (await post_save(template.guid, action="backup")).status_code == 422
+            for invalid in (
+                {"action": "after_exit"},
+                {"action": "status", "app": "different"},
+                {"action": "backup", "owner": str(test_superuser.guid)},
+                {"action": "settings", "automatic": True, "keep": 1},
+                {"action": "settings", "automatic": 1, "keep": 10},
+                {"action": "preview", "version": "../secret"},
+                {"action": "restore", "version": "1" * 19, "revision": "0" * 64},
+            ):
+                assert (await post_save(targets[0], **invalid)).status_code == 422
+            saves.assert_not_awaited()
+            reply = await post_save(targets[0], action="status")
+            assert (
+                reply.status_code == 200
+                and "no-store" in reply.headers["cache-control"]
+            )
+            _, owner, title_id, home, metadata, command = saves.await_args.args
+            assert (owner, title_id, home) == (
+                str(test_user.guid),
+                targets[0],
+                sent["app_id"],
+            )
+            assert command.action == "status"
+            assert metadata == {
+                "title": game.title,
+                "steam_id": 321,
+                "store": "steam",
+                "retro": False,
+            }
 
         write_report(dirs[test_user.guid], encode(template, []))
         assert (

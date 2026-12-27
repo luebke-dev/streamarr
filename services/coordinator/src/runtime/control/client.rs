@@ -50,6 +50,20 @@ impl Client {
         timeout(Duration::from_secs(300), Self::next(&mut sock)).await?
     }
 
+    /// Only a standard, unmounted home is safe for player file operations.
+    pub(crate) async fn check_home(owner: uuid::Uuid, app: &str) -> Result<bool> {
+        match Self::call(Request::CheckHome {
+            owner,
+            app: app.into(),
+        })
+        .await?
+        {
+            Reply::Ok => Ok(true),
+            Reply::HostManaged => Ok(false),
+            _ => bail!("Unexpected save profile check response"),
+        }
+    }
+
     async fn game(name: &str, action: Action) -> Result<Reply> {
         Self::call(Request::Game {
             name: name.to_owned(),

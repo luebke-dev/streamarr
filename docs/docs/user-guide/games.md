@@ -32,6 +32,17 @@ Let the launcher finish installing the game and give it a few seconds to update 
 
 You can still start a configured game directly from its poster. Your personal installations stay separate from the shared library.
 
+## Back up and restore a game
+
+Open the save icon on the game's detail page or beside a directly playable game in **My installed games**. Check the selected edition and ROM first. **Game saves** lists your own dated versions, their size and the result of the last operation.
+
+- Choose **Back up now** after saving in the game and exiting it. A parked session still uses the profile.
+- Turn on **Back up automatically on game exit** and save to keep future changes. Disconnecting a device leaves the game running and does not trigger a backup.
+- Keep between 2 and 30 versions per game. The default is 10. Streamarr applies a lower limit after the next successful backup.
+- Choose a version to see which files will be added or replaced. Confirm the restore to apply it. Streamarr first takes a recovery snapshot of existing saves. Additional files stay in place. If the saves change after the preview, review them again.
+
+Backups require a supported game and a private profile on a Docker host. A game can keep progress in a store cloud, registry or unsupported location. Check the [storage guide](../administration/coordinator-saves.md) before relying on backups.
+
 ## Playing a game
 
 1. Open a game's detail page and press **Play**.

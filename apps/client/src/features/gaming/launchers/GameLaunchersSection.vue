@@ -103,6 +103,9 @@
                 game.direct ? launcher.title : t('launchers.openIn', { title: launcher.title })
               }}</q-item-label>
             </q-item-section>
+            <q-item-section v-if="game.direct" side>
+              <GameSavesButton :guid="game.guid" :title="game.title" compact />
+            </q-item-section>
             <q-item-section side>
               <q-icon
                 :name="game.direct ? 'mdi-play-circle-outline' : 'mdi-open-in-app'"
@@ -124,6 +127,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, 
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import GameSavesButton from 'src/features/gaming/sessions/GameSavesButton.vue'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
 import { useLinkAdministration } from 'src/features/admin/link/useLinkAdministration'

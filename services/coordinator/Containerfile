@@ -59,13 +59,32 @@ RUN cargo build --locked --release \
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: Runtime image
 # ─────────────────────────────────────────────────────────────────────────────
+# Offline, save-only backups. Keep the executable, manifest and their MIT
+# licenses pinned together. No runtime network access is needed for discovery.
+FROM gst-wl-deps AS ludusavi
+WORKDIR /bundle
+RUN set -eu; fetch() { \
+        curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 -o "$1" "$2"; \
+        printf '%s  %s\n' "$3" "$1" | sha256sum --check -; \
+    }; \
+    fetch /tmp/ludusavi.tar.gz \
+        https://github.com/mtkennerly/ludusavi/releases/download/v0.32.1/ludusavi-v0.32.1-linux.tar.gz \
+        a7ede76ef4d475805e59c0641b5ee6009c0d26f26226b02b146371dd02a585f3; \
+    tar -xzf /tmp/ludusavi.tar.gz -C /usr/local/bin ludusavi; \
+    fetch manifest.yaml \
+        https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/14a1bb61c7019db6fa47e106bc3bbbe3835cfaf1/data/manifest.yaml \
+        3f5ed6626d2eff7ea8fc8ab1572a873218e207bfff87011ed37a5a02a74baa43; \
+    fetch LICENSE \
+        https://raw.githubusercontent.com/mtkennerly/ludusavi/v0.32.1/LICENSE \
+        dba5a9bdc2280142b90a68fcd76134f48e6c765f14bfde7356b19b55370b27aa
+
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         # GStreamer runtime + plugins (including webrtcbin in plugins-bad)
-        python3 wl-clipboard libchromaprint-tools pci.ids \
+        python3 util-linux libgtk-3-0t64 wl-clipboard libchromaprint-tools pci.ids \
         gstreamer1.0-tools \
         gstreamer1.0-plugins-base \
         gstreamer1.0-plugins-good \
@@ -128,7 +147,11 @@ ENV COORDINATOR_HOSTNAME=Coordinator \
 EXPOSE 8080 8081 9090
 
 # ── Entrypoint ──────────────────────────────────────────────────────────────
-COPY container/coordinator_saves.py /usr/local/lib/coordinator_saves.py
+COPY --from=ludusavi --chmod=755 /usr/local/bin/ludusavi /usr/local/bin/ludusavi
+COPY --from=ludusavi /bundle/ /usr/local/share/ludusavi/
+COPY container/*.py /usr/local/lib/streamarr-saves/
+RUN ln -s streamarr-saves/coordinator_saves.py /usr/local/lib/coordinator_saves.py \
+    && ludusavi --version && setpriv --help | grep -q landlock-access
 COPY container/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

@@ -26,25 +26,28 @@ pub struct LocalApp {
     pub group: String,
 }
 
+fn binding(mut apps: HashMap<String, LocalApp>, subject: &str, app_id: &str) -> Option<LocalApp> {
+    let key = app_id.strip_prefix(subject)?.strip_prefix('-')?;
+    // Unscoped operator settings take precedence over a user-specific home.
+    apps.remove(key)
+        .or_else(|| apps.remove(&format!("user/{subject}/{key}")))
+}
+
+pub(super) fn host_managed(subject: &str, app_id: &str) -> Result<bool> {
+    let Some(path) = std::env::var_os("COORDINATOR_LOCAL_APPS") else {
+        return Ok(false);
+    };
+    let apps = serde_json::from_slice(&std::fs::read(path)?)?;
+    Ok(binding(apps, subject, app_id).is_some())
+}
+
 fn select(
-    mut apps: HashMap<String, LocalApp>,
+    apps: HashMap<String, LocalApp>,
     subject: &str,
     app_id: &str,
     image: &str,
 ) -> Result<Option<LocalApp>> {
-    let Some(key) = app_id
-        .strip_prefix(subject)
-        .and_then(|s| s.strip_prefix('-'))
-    else {
-        return Ok(None);
-    };
-    // Keep an existing private library for one owner without making the
-    // shared launcher key unusable for everyone else. An unscoped private
-    // binding still takes precedence and never falls back to another home.
-    let Some(profile) = apps
-        .remove(key)
-        .or_else(|| apps.remove(&format!("user/{subject}/{key}")))
-    else {
+    let Some(profile) = binding(apps, subject, app_id) else {
         return Ok(None);
     };
     ensure!(

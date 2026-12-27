@@ -30,6 +30,7 @@ from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
 from streamarr.modules.gaming.services import (
     couch,
+    game_saves,
     launchers,
     roms,
     session_control,
@@ -447,6 +448,29 @@ def _game_home(current_user, media_item, launcher_profile, launch_config):
         ),
         state_scope=launch_config.get("state_scope") or "game",
         profile_name=launch_config.get("profile_name"),
+    )
+
+
+@router.post(
+    "/saves/{media_id}",
+    dependencies=[Depends(rate_limit(max_calls=20, window_seconds=60, scope="game-saves"))],
+)
+async def player_saves(
+    media_id: UUID,
+    body: game_saves.Command,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Use exactly the game, store, permissions and home used by Play."""
+    response.headers["Cache-Control"] = "private, no-store"
+    game, launcher, config, _ = await _launch_target(db, media_id, LaunchRequest(), current_user, permissions)
+    if launcher and media_id == launchers.BY_KEY[launcher.launcher].guid:
+        raise HTTPException(422, "Select a game, not a launcher")
+    app = _game_home(current_user, game, launcher, config)
+    return await game_saves.request(
+        db, str(current_user.guid), str(game.guid), app, game_saves.target(game, config), body
     )
 
 

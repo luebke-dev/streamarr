@@ -124,6 +124,22 @@ impl Service {
                 self.runner.ping().await?;
                 Ok(Reply::Ok)
             }
+            Request::CheckHome { owner, app } => {
+                let profile = self.games()?;
+                let user = owner.to_string();
+                ensure!(
+                    app.len() <= 192 && app.starts_with(&format!("{user}-")),
+                    "Invalid home"
+                );
+                if crate::runtime::local_apps::host_managed(&user, &app)? {
+                    return Ok(Reply::HostManaged);
+                }
+                let folder = crate::runtime::workload::sanitize_title(&app);
+                let home = format!("{}/apps_state/{user}/{folder}", profile.state);
+                // A game container may outlive a Coordinator crash.
+                ensure!(!self.runner.mounted(&home).await?, ProfileBusy);
+                Ok(Reply::Ok)
+            }
             Request::Start(request) => {
                 let policy = self.games()?;
                 let (app, session) = policy.resolve(*request)?;

@@ -5,6 +5,10 @@
 container/**
 !container/entrypoint.sh
 !container/coordinator_saves.py
+!container/__main__.py
+!container/ludusavi.py
+!container/save_files.py
+!container/player_saves.py
 !src/
 !src/**/*.rs
 !src/media/executor/worker.sh

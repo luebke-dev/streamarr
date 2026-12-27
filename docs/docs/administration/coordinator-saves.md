@@ -4,7 +4,19 @@ description: Configure and restore game save snapshots on a Docker game host.
 
 # Versioned game saves for Docker
 
-Set `COORDINATOR_SAVE_CONFIG=/state/coordinator/saves.json` in the Coordinator service environment. For production Compose, pass the variable explicitly through a service override. Adding a name to `.env` alone does not inject it into the container. The feature is off by default. Only Docker triggers automatic backups, after confirming removal of the game container. Parking a session or connecting another device does not run the backup. Kubernetes pod deletion is asynchronous and does not trigger this hook.
+## Personal backups
+
+[Players can back up and restore saves](../user-guide/games.md#back-up-and-restore-a-game) from their own game page. For these backups, Coordinator includes a pinned [Ludusavi CLI](https://github.com/mtkennerly/ludusavi) and an offline manifest. There is no separate service or cloud account to configure. Automatic backup is off until the player enables it for a game.
+
+- Use Docker on Linux with Landlock support. The game and backup processes coordinate through an exclusive file lock. Hosts using the same library must share the same writable Coordinator state and support shared file locks.
+- Preserve `apps_state` for the live profiles and `player-saves` for the versions. Back up the latter separately for disk failure recovery. Copy the full version tree with the same user, game and profile identifiers when moving hosts. Do not mount that directory in a game container.
+- Each version stores up to 4,000 files and 1 GiB. Keep space for a staging copy and a recovery snapshot. The player chooses 2–30 versions per game. Identical consecutive backups reuse the latest version.
+- Coordinator checks the player's Linux home, Wine prefix or Steam and Proton installation. Only save files recognized for that game qualify. The backup excludes linked files, launcher credentials and configuration. Registry-only saves and external game directories are outside this scope. A private game-scoped RetroArch profile can also back up memory saves and states.
+- Restoring requires a fresh preview and explicit confirmation. The server blocks changes during play, including parked sessions and another game using the same home. If a profile is supplied through `COORDINATOR_LOCAL_APPS`, use operator-managed directories instead.
+
+## Operator-managed save directories
+
+Set `COORDINATOR_SAVE_CONFIG=/state/coordinator/saves.json` in the Coordinator service environment. For production Compose, pass the variable explicitly through a service override. Adding a name to `.env` alone does not inject it into the container. This independent operator hook is off by default. Only Docker triggers automatic backups, after confirming removal of the game container. Parking a session or connecting another device does not run the backup. Kubernetes pod deletion is asynchronous and does not trigger this hook.
 
 Place the following operator-owned JSON in the mounted state directory. Substitute the authenticated owner subject and the complete application ID produced by Streamarr's `compute_app_id`. These can be different from the library title. A shared launcher uses one app ID, so select a save folder containing the intended games. Paths refer to the filesystem inside Coordinator.
 

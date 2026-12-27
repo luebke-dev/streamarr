@@ -1,4 +1,64 @@
 export default {
+  gameSaves: {
+    title: 'Spielstände',
+    preview: 'Wiederherstellung prüfen',
+    backup: 'Jetzt sichern',
+    auto: 'Nach Spielende automatisch sichern',
+    keep: 'Sicherungen behalten (2–30)',
+    trim: 'Beim nächsten erfolgreichen Sichern entfallen ältere Versionen oberhalb dieser Grenze.',
+    stored: 'Keine Sicherungen | 1 Sicherung | {count} Sicherungen',
+    none: 'Noch keine Sicherung für dieses Spiel.',
+    files: 'Keine Dateien | 1 Datei | {count} Dateien',
+    kind: {
+      manual: 'Manuell',
+      automatic: 'Automatisch',
+      safety: 'Vor Wiederherstellung',
+    },
+    last: {
+      backup: 'Manuelle Sicherung',
+      after_exit: 'Automatische Sicherung',
+      restore: 'Wiederherstellung',
+    },
+    summary:
+      '{added} neu, {replaced} ersetzt, {identical} identisch. Zusätzlich erhalten bleiben {untouched}.',
+    add: 'Neu',
+    replace: 'Ersetzen',
+    same: 'Dieser Stand ist bereits vorhanden.',
+    more: '{count} weitere Änderungen',
+    snapshot:
+      'Streamarr sichert den aktuellen Spielstand vor dem Ersetzen. Zusätzliche Dateien bleiben erhalten.',
+    confirm: 'Jetzt wiederherstellen',
+    updated: 'Einstellungen gespeichert.',
+    saved: 'Spielstand gesichert.',
+    protected: 'Spielstand wiederhergestellt. Der bisherige Stand liegt als eigene Sicherung vor.',
+    restored: 'Spielstand wiederhergestellt.',
+    busy: 'Dieses Profil wird noch verwendet. Beende auch geparkte Spiele vor dem Sichern oder Wiederherstellen.',
+    not_played: 'Starte das Spiel zuerst mit deinem Profil und lege einen Spielstand an.',
+    unsupported: 'Ludusavi kennt für dieses Spiel keinen eindeutigen Speicherort.',
+    host_managed:
+      'Dieses Profil verwendet einen vom Server verwalteten Speicherort. Persönliche Sicherungen sind dafür nicht verfügbar.',
+    unsupported_host:
+      'Für persönliche Sicherungen ist ein Docker-Host mit gemeinsamem Profilspeicher erforderlich.',
+    empty: 'Kein Spielstand gefunden. Speichere im Spiel und beende es vollständig.',
+    limit: 'Der Spielstand ist für eine persönliche Sicherung zu groß.',
+    invalid: 'Ungültige Eingabe. Prüfe die Anzahl der Sicherungen.',
+    unsafe_path: 'Ein Speicherpfad ist unsicher. Bitte den Administrator um Prüfung.',
+    corrupt: 'Die Sicherung ist beschädigt. Wähle eine andere Version.',
+    full: 'Zu wenig Speicherplatz für die Sicherung.',
+    not_found: 'Diese Version ist nicht mehr verfügbar. Lade die Liste neu.',
+    changed: 'Der Spielstand hat sich geändert. Prüfe die Vorschau erneut.',
+    confirmation: 'Bestätige die Wiederherstellung in der Vorschau.',
+    unrecognized:
+      'Eine vorhandene Datei konnte keinem Spielstand zugeordnet werden. Sie bleibt unverändert.',
+    storage: 'Der Server kann den Speicher nicht lesen oder schreiben.',
+    discovery_failed:
+      'Ludusavi konnte den Spielstand nicht prüfen. Bitte den Administrator um Prüfung des Runners.',
+    restore_failed:
+      'Wiederherstellung fehlgeschlagen. Prüfe die Sicherung vor der Wiederherstellung.',
+    unavailable:
+      'Spielstände sind gerade nicht erreichbar. Prüfe den Status vor einem erneuten Versuch.',
+    forbidden: 'Für dieses Profil ist kein Zugriff auf Spielstände möglich.',
+  },
   desktopGame: {
     nextLaunch: 'Änderungen gelten ab dem nächsten Spielstart.',
     networkHint:

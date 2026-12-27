@@ -28,6 +28,10 @@ const HANDSHAKE: Duration = Duration::from_secs(8);
 enum Request {
     Ping,
     Start(Box<game::GameLaunch>),
+    CheckHome {
+        owner: uuid::Uuid,
+        app: String,
+    },
     Game {
         name: String,
         action: Action,
@@ -57,6 +61,7 @@ enum Action {
 enum Reply {
     Ok,
     GameStarted(String),
+    HostManaged,
     Exit(i64),
     Address(Ipv4Addr),
     Usage(ContainerStats),

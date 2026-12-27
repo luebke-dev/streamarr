@@ -205,6 +205,20 @@ pub(super) async fn handle_launch(
         state::stop_session(&state, &sid).await;
     }
 
+    let save_lease = if container_config.is_some()
+        && state.config.runtime_backend == crate::config::RuntimeBackend::Docker
+    {
+        match super::saves::Lease::for_launch(&principal.subject, launch.app_id.as_deref()).await {
+            Ok(lease) => lease,
+            Err(error) if error.is::<crate::runtime::local_apps::ProfileBusy>() => {
+                return profile_busy().into_response();
+            }
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        None
+    };
+
     // Generate session ID (16 hex chars = 64 bits of entropy)
     let session_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
 
@@ -433,6 +447,7 @@ pub(super) async fn handle_launch(
     let (errors, compositor_error) = tokio::sync::watch::channel(false);
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
+        save_lease: Mutex::new(save_lease),
         uses_sway: runner.gow_compositor == "sway",
         couch: principal.has_scope("coordinator:couch"),
         keyboard_layout: launch.keyboard_layout.clone(),

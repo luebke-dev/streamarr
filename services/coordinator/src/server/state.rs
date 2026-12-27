@@ -116,6 +116,7 @@ impl AppState {
 type CachedPreview = (Instant, u32, Option<Vec<u8>>);
 
 pub struct Session {
+    pub(super) save_lease: Mutex<Option<super::saves::Lease>>,
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
     pub couch: bool,
@@ -348,6 +349,7 @@ async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
         let stream = session.stream.clone();
         let _ = tokio::task::spawn_blocking(move || stream.stop()).await;
     }
+    let save_lease = session.save_lease.lock().await.take();
     if let Some(ref name) = session.container_name {
         if let Some(runtime) = runtime {
             // Cleanup is best-effort across multiple subsystems; if the
@@ -358,6 +360,8 @@ async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
                 .await
             {
                 log::warn!("Failed to stop workload {} during cleanup: {:#}", name, e);
+            } else if let Some(lease) = save_lease {
+                lease.after_exit(session.media_id.as_deref()).await;
             }
         }
     }

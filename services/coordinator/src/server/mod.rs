@@ -9,6 +9,7 @@ mod party;
 mod phone;
 mod preview;
 mod resources;
+mod saves;
 mod sessions;
 mod signaling;
 pub(crate) mod state;
@@ -106,6 +107,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .merge(if gaming {
             Router::new()
                 .route("/api/launch", post(launch::handle_launch))
+                .route("/api/game-saves", post(saves::handle))
                 .route(
                     "/api/input/:session_id",
                     post(gesture::control::<gesture::Command>),

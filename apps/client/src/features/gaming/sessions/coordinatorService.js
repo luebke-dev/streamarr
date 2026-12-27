@@ -136,3 +136,10 @@ export async function twitchCommand(sessionId, action, payload = null) {
   ).data
   return ['status', 'facecam', 'mic'].includes(action) ? result : result.status
 }
+
+export async function gameSaveAction(mediaGuid, data) {
+  const response = await api.post('/api/coordinator/saves/' + encodeURIComponent(mediaGuid), data, {
+    timeout: 180000,
+  })
+  return response.data
+}
