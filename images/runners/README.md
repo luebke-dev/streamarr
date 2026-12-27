@@ -7,17 +7,21 @@ From the repository root on Linux x86-64, run the builder with Docker or select 
 ```sh
 python3 images/runners/build.py --list
 python3 images/runners/build.py all
-python3 images/runners/build.py --engine podman steam heroic battlenet
+python3 images/runners/build.py --engine podman steam epic gog amazon battlenet
 ```
 
-`all` builds the common base, Linux, Wine and RetroArch targets. The last example resolves three launchers to two builds. Individual standalone emulator targets are opt-in. The [system table](../../docs/docs/administration/game-streaming.md#experimental-standalone-emulators) lists their prerequisites.
+`all` builds the common base and all seven published runners. The last example resolves five launchers to two runners. The [system table](../../docs/docs/administration/game-streaming.md#standalone-emulators) lists their prerequisites.
 
 | Target | Contents |
 | --- | --- |
 | `base` | Unprivileged session user, graphics and sound libraries, startup script and the Streamarr agent |
-| `linux` | Native PC games and Linux stores |
-| `wine` | Windows applications, Wine, DXVK and VKD3D |
-| `retro` | RetroArch, the kiosk configuration and libretro cores |
+| `linux` | Native PC games, Linux launchers and umu for opt-in GE-Proton |
+| `wine` | Windows applications, store sign-in, Wine, DXVK and VKD3D |
+| `retro` | RetroArch, the kiosk configuration and cores built from pinned sources |
+| `ps5` | KytyPS5 and corresponding source |
+| `switch2` | NeXo2 and corresponding source |
+| `switch` | Linux runtime for the verified Ryubing package |
+| `xvalkyrie` | Wine runtime for both Xbox One and Xbox Series profiles |
 
 The builder prepares an allowlisted context. Its agent is a Python zip application built from the same [launcher catalog, validators and inventory reader](../../apps/server/src/streamarr/integrations/launchers) as the API. The build does not require game directories, account credentials or a running server. To inspect the context, use `--context` with an empty directory.
 
@@ -27,11 +31,11 @@ The inventory process scans only the current store's installation records. Its r
 
 ## Image contract
 
-Each target has its own directory and Containerfile. The [base](base/Containerfile) contains the agent. CI builds it once as `ghcr.io/luebke-dev/streamarr-runner-base` and passes that build’s exact digest to [Linux](linux/Containerfile), [Wine](wine/Containerfile) and [RetroArch](retro/Containerfile). Common scripts live in `shared/`. A launcher selects a runner and installs the store client at first use.
+Each target has its own directory and Containerfile. The [base](base/Containerfile) contains the agent. CI builds it once as `ghcr.io/luebke-dev/streamarr-runner-base` and passes that build’s exact digest to every runner. Common scripts live in `shared/`. A launcher selects a runner and installs the store client at first use.
 
 The builder writes `/opt/streamarr/runner.json` from the same platform and store catalog used by the API. It describes the image ID, supported platforms, compatible stores, home directory and per-game save folders. RetroArch also lists cores and system file requirements. The base is a build dependency and cannot run a game on its own.
 
-The standalone targets `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries` can be built locally. The standard publishing workflow excludes them. Before publishing, verify a real launch on a compatible GPU, exercise save and restore, and review the exact binary licenses, source availability and third-party notices for that revision.
+The API owns the [shared software cache](../../docs/docs/administration/game-streaming.md#shared-software-cache). Coordinator accepts only package identifiers and mounts the selected version read-only. Source builds include their corresponding sources and notices. No image contains console secrets, proprietary firmware or games. Review licences, checksums and runtime tests before updating any package.
 
 ## Verification
 

@@ -39,19 +39,15 @@ Use **Libraries → Games → Runners → RetroArch → BIOS and firmware** to c
 
 ## Bundled cores
 
-The [supported systems table](../../../docs/docs/administration/game-streaming.md#supported-systems) maps game folders to the default core. The `CORES` argument in the [Containerfile](Containerfile) controls the libraries fetched at build time. Keep that list and the backend registry in sync. The image includes `mednafen_psx_hw` as an alternative to the default `pcsx_rearmed`.
+The [supported systems table](../../../docs/docs/administration/game-streaming.md#supported-systems) maps game folders to the default core. The [shared core catalog](../../../apps/server/src/streamarr/integrations/runner_packages/bundled.py) pins the sources included in the image. At first use, the API downloads and verifies other supported cores and Coordinator mounts the selected core read-only. A later launch can use the cached version offline.
 
 ## Saves and BIOS
 
 Save files and save states live under `/home/retro/saves` and `/home/retro/states`. Preserve the corresponding per-game state mount. Back up your game data and user-supplied firmware separately from the Streamarr database.
 
-## Local standalone targets
+## Standalone targets
 
-The [shared runner build](..) provides separate targets for `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries`. See [experimental standalone emulators](../../../docs/docs/administration/game-streaming.md#experimental-standalone-emulators) for prerequisites and formats. These are local builds. Enable the corresponding built-in runner in the Games library after installing the image. The default build omits these targets and their dependencies.
-
-```sh
-python3 images/runners/build.py switch2
-```
+The [shared runner build](..) publishes `switch`, `switch2`, `ps5` and `xvalkyrie`. Xbox One and Xbox Series use the same image and remain separate profiles. See [standalone emulators](../../../docs/docs/administration/game-streaming.md#standalone-emulators) for prerequisites and formats.
 
 ## Build
 

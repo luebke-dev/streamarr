@@ -24,7 +24,11 @@ If a title has several ROMs, choose **ROM version** on its detail page. Compare 
 
 **Games → Launchers** shows the stores your [administrator has enabled](../administration/game-streaming.md#show-launchers-on-games) for your account. Choose a store and a resolution. The first launch may take longer while Streamarr downloads and verifies the installer. Complete any installation prompts and sign in directly in the store window. Keep the default installation folder so the next start can find the client.
 
-Steam opens in Big Picture. Heroic supports Epic Games, GOG and Amazon Games. Windows store clients such as Battle.net run through Wine. Games, subscriptions and store accounts are separate from Streamarr.
+**Only sign in on a server you trust.** The administrator can access your saved session and may gain full access to your store account. The first time you open each launcher, Streamarr asks you to confirm that you trust this server. Sign out in the launcher to end your store login.
+
+Steam opens in Big Picture. When GE-Proton is available, choose it in a game's **Properties → Compatibility**. Windows launchers such as Battle.net run through Wine.
+
+For Epic Games, GOG and Amazon Games, choose **Sign in**, finish the login and select a title in the list. Choose **Install** and confirm the download. Installed titles offer **Play**. You can refresh the library or sign out from the same list. Games, subscriptions and store accounts are separate from Streamarr.
 
 Selecting a launcher with an active session lets you resume it. A launcher login does not start a broadcast automatically. If you are already broadcasting, stop sharing before entering account details.
 

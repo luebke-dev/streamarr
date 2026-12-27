@@ -53,10 +53,20 @@ On Docker hosts using a private `COORDINATOR_LOCAL_APPS` manifest, a key such as
 
 | Runner | Launchers |
 | --- | --- |
-| Linux | Steam, Heroic, Prism Launcher, itch.io |
-| Wine | Battle.net, EA app, Ubisoft Connect, Rockstar Games Launcher, Epic Games Store, GOG Galaxy |
+| Linux | Steam, Prism Launcher, itch.io |
+| Wine | Battle.net, EA app, Ubisoft Connect, Rockstar Games Launcher, Epic Games, GOG, Amazon Games |
 
-On the first launch, the agent downloads the store client over HTTPS into the player's own home and checks the package against the runner's pinned checksum. Some installers ask the player to confirm the installation. Sign in directly in the store. A later launch reuses the installation. If the vendor replaces an installer, update the runner before retrying.
+The three direct integrations run [Legendary](https://github.com/Heroic-Games-Launcher/legendary), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) and [Nile](https://github.com/imLinguin/nile) in the Wine image. Each player signs in separately. Streamarr shows their store library and asks before installing a title.
+
+**Only enable launchers on a trusted host.** The server operator controls the files and processes that hold store sessions and may gain full access to a signed-in account. Streamarr asks each player to acknowledge this once for each launcher. Closing the stream leaves the player signed in unless they sign out in the launcher.
+
+#### Shared software cache
+
+On first use the API fetches missing runner software over HTTPS, verifies it and publishes it under `/cache/runner-packages`. All players on the server share one copy per version. A session receives only its own packages, mounted read-only. With several Coordinators, mount the same cache at `/cache` and use storage that supports file locking. The API needs write access. Keep the runner cache separate from game libraries and user homes.
+
+First use can take several minutes. Preparation finishes before Streamarr reserves a stream. The player can leave the page and return later. Streamarr retries temporary network failures and rejects incomplete packages or mismatched checksums. If a vendor replaces an installer, update Streamarr to a version with an updated recipe.
+
+The cache covers installers, store tools, emulator packages and selected compatibility tools. Each player keeps their own client installation, account, updates and game files. Steam and other clients may download additional updates inside the private profile.
 
 RetroArch runs a selected ROM directly. Desktop frontends and game managers do not appear in the store list. Existing custom game profiles keep their assigned images.
 
@@ -75,11 +85,11 @@ Install the same image versions on each eligible host. Share the Coordinator sta
 
 The helper runs inside the selected launcher. It checks installation records in the user's profile and writes a small list of titles and identifiers. The API reads that list under `apps_state/.launcher_inventory`. Each launcher sees only its own report directory. Store credentials, save files and installation paths stay out of the report.
 
-Streamarr can launch games with a supported Steam or Heroic ID, and supported Prism instances. For other detected games, **Open in** opens the corresponding store. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
+Streamarr can start supported Steam, Epic Games, GOG and Amazon Games titles and Prism instances directly. For other detected games, **Open in** opens the corresponding store. Detection depends on the launcher’s records and supported install folders. Allow a few seconds for the list to update before leaving the launcher. After changing images, open the launcher once to populate the new list.
 
 Store access requires your own account and licenses. Check Linux, Wine and anti-cheat compatibility for each game. A working store does not guarantee that every title can run. Each user can move or hide the row in [Settings → Home and libraries](../user-guide/dashboard.md#customise-a-page).
 
-The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-icons/tree/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480) under [CC0](https://github.com/simple-icons/simple-icons/blob/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480/LICENSE.md) and Material Design Icons. Trademarks belong to their respective owners.
+The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-icons/tree/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480) under [CC0](https://github.com/simple-icons/simple-icons/blob/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480/LICENSE.md) and Material Design Icons, with the Amazon mark from [Font Awesome Brands](https://fontawesome.com/license/free). Trademarks belong to their respective owners.
 
 ### Assign a game
 
@@ -89,6 +99,29 @@ The launcher marks use [Simple Icons](https://github.com/simple-icons/simple-ico
 4. To expose multiple entries for one launcher, repeat this on each title with the shared profile. The launcher must understand each target to start different games directly.
 
 Private bindings belong to the game server. Under **Administration → Coordinator → Host settings → Private game environments**, select the new profile icon beside an image to open **Libraries → Games → Runners** with the image filled in. Mounts, account details and private assignments stay on the host. Review the new profile before saving.
+
+### GE-Proton
+
+Existing games keep their configured runtime. Use [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) in either of these ways.
+
+- **Steam**. Open the Steam settings under **Platforms & launchers**, enable **GE-Proton** and restart the launcher. In Steam, open the individual game’s **Properties → Compatibility** and select GE-Proton. Existing Steam compatibility tools are preserved.
+- **A standalone Windows game**. Select the built-in Linux runner on the game's **Game Streaming** page, use a per-game profile, set the executable to an absolute path ending in `.exe` inside the container and enable **GE-Proton**. Streamarr starts it through [umu](https://github.com/Open-Wine-Components/umu-launcher) with a private `~/.proton` prefix. A game previously running in Wine may need its saves imported into that prefix.
+
+### AppArmor for Steam and GE-Proton
+
+The [Steam Linux Runtime](https://github.com/ValveSoftware/steam-runtime/blob/master/doc/steamlinuxruntime-known-issues.md) uses a nested sandbox. On some Docker hosts the default policy blocks its user namespace or mount operations. First check whether the launcher works with the default restrictions.
+
+On an AppArmor host the guided installer can install Streamarr's named profile after confirmation. For an existing installation with the matching gaming override, run the following in the project directory on **each** affected Docker host.
+
+```sh
+sudo bash streamarr.sh install-valve-profile
+```
+
+Set `COORDINATOR_VALVE_SANDBOX=apparmor` in the Compose project's `.env`. Then run `docker compose config -q` and `docker compose up -d --no-deps coordinator-runtime` during a maintenance window. Check that `streamarr-steam` is loaded in enforce mode with `sudo aa-status`.
+
+In **Administration → Coordinator**, select that host and expand **Gaming**. Under **AppArmor and seccomp**, enable **Steam launcher**, **Standalone games using GE-Proton**, or both. The switches apply to new sessions only. If the host has not made the profile available, the administrator cannot turn it on from the browser. Turn either switch off to return those starts to Docker's standard policy.
+
+The runtime pairs the [AppArmor profile](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/steam/streamarr-steam) with a [seccomp policy](https://github.com/luebke-dev/streamarr/blob/main/services/coordinator/src/runtime/steam/seccomp.json). These grants allow extra operations inside the nested sandbox. Only managed starts on the official Linux image qualify. The outer container runs as UID 1000 with all capabilities dropped and no new privileges. Guest profiles and custom images cannot request it. Avoid disabling confinement globally. On SELinux hosts leave the standard container labels and enforcement in place.
 
 ## Network and server limits
 
@@ -112,7 +145,7 @@ If a game starts but you receive no video, check the [UDP port table](../getting
 
 ## RetroArch
 
-The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/runners/retro). Supply your own game files and any required firmware.
+The [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/runners/retro) includes cores built from pinned sources. For other supported systems, the server verifies the core's Libretro signature and caches that version at first use. Supply your own game files and any required firmware.
 
 Compose and Helm select the RetroArch image shipped with your Streamarr version. Check the image under **Administration → Libraries → Games → Runners**. Editing other settings keeps the profile on the installation's release channel. A custom image on the profile or a specific game takes precedence.
 
@@ -316,21 +349,21 @@ Mega-CD, PlayStation, and 3DO titles are disc images. Multi-track games should u
 
     Extract 3DO and arcade ROMs to `.iso`, `.cue`, or `.bin` and keep `.zip` only where the core supports it (FBNeo reads zipped arcade sets directly).
 
-## Experimental standalone emulators
+## Standalone emulators
 
-These are local build targets for Linux x86-64. Streamarr supplies no console firmware, games or keys. Use only software and files you have permission to run. The profiles are opt-in. The catalog can list a platform even if no host has a suitable image.
+Streamarr publishes four additional Linux x86-64 runner images for five platforms. These profiles start disabled. Supply your own games and any required firmware and keys. Check each emulator's compatibility list first. An available runner does not guarantee that a commercial title is playable.
 
-1. In **Administration → Libraries → Games → Runners**, open the pencil icon on the built-in emulator to see its build command.
-2. Run the displayed build command from the matching source checkout on every gaming host that may receive this game. The targets share the graphics layer. The standalone emulator targets require a local build.
-3. Check the image tag, enable the runner and scan the games library. Add one game per directory. The platform picker requires a local file matching the profile. A configured profile still requires an installed image, compatible graphics and working upstream support.
+1. In **Administration → Libraries → Games → Runners**, enable the runner for the desired platform. Also select the platform under **Platforms & launchers** if that list is restricted.
+2. Install any required system files under **BIOS and firmware**. Place each game in its own directory and scan the library.
+3. Start the game from its detail page. Switch and both Xbox profiles fetch a verified program package on first use. The Switch 2 and PS5 images include programs built from source.
 
 | Platform | Target | Emulator | Example local file under `games/roms/` |
 | --- | --- | --- | --- |
 | Switch | `switch` | [Ryubing](https://ryujinx.app/) | `switch/Example/Example.nro` |
 | Switch 2 | `switch2` | [NeXo2](https://github.com/NeXoNetwork/NeXo2-emu), early NRO homebrew only | `switch2/Example/Example.nro` |
 | PlayStation 5 | `ps5` | [KytyPS5](https://github.com/KytyPS5/KytyPS5), early ELF and ZAR support | `ps5/Example/Example.elf` |
-| Xbox One | `xboxone` | [XValkyrie](https://github.com/sammwyy/xvalkyrie) on Wine | `xboxone/Example/AppxManifest.xml` |
-| Xbox Series X and S | `xboxseries` | XValkyrie on Wine | `xboxseries/Example/AppxManifest.xml` |
+| Xbox One | `xvalkyrie` | [XValkyrie](https://github.com/sammwyy/xvalkyrie) on Wine | `xboxone/Example/AppxManifest.xml` |
+| Xbox Series X and S | `xvalkyrie` | XValkyrie on Wine | `xboxseries/Example/AppxManifest.xml` |
 
 Xbox profiles require a trusted unpacked title in its own directory. The runtime executes native code. Review the upstream licences before building or distributing any third-party components. Do not mount an account directory, store installation or a shared firmware tree as a title.
 

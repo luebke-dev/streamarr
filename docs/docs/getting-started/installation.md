@@ -141,6 +141,8 @@ The Coordinator management API starts on the internal network. To launch Docker 
 3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use your actual base filename and retain existing overrides. For hardware rendering, [grant GPU access](../administration/coordinator.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
 4. Run `docker compose config -q`, then `docker compose up -d --wait`. Open **Administration → Coordinator** to check the host. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
 
+For Steam and GE-Proton the installer offers an optional [AppArmor profile](../administration/game-streaming.md#apparmor-for-steam-and-ge-proton) on compatible Docker hosts. It stays off unless the host operator installs it and the Streamarr admin selects the allowed launches.
+
 ### Streamarr Link
 
 Open [Administration → Streamarr Link](../administration/link.md) to pair your server and choose remote access, relay or encrypted backups. The Link listener stays internal. Optional Caddy sites use a separate listener. You can also pair during initial setup.
