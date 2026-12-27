@@ -24,13 +24,15 @@ spec:
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
-          - path: {{ .Values.ingress.paths.backend | quote }}
+          {{- range $path := list .Values.ingress.paths.backend "/.well-known/oauth-protected-resource" "/.well-known/oauth-authorization-server" }}
+          - path: {{ $path | quote }}
             pathType: Prefix
             backend:
               service:
                 name: {{ $fullname }}-backend
                 port:
-                  number: {{ .Values.backend.proxy.service.port }}
+                  number: {{ $.Values.backend.proxy.service.port }}
+          {{- end }}
           - path: {{ .Values.ingress.paths.frontend | quote }}
             pathType: Prefix
             backend:

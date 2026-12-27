@@ -6,10 +6,11 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging import websocket
+from streamarr.modules.devices.services import sessions as player_sessions
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
@@ -744,6 +745,46 @@ class TestDeviceCommands:
 
 
 class TestActiveDeviceSessions:
+    async def test_session_queries_batched_and_scoped_by_owner(
+        self, db_session, test_db_engine, test_user, test_superuser, monkeypatch
+    ):
+        now = datetime.now(UTC)
+        expected = []
+        presence = []
+        for owner in (test_superuser, test_user):
+            for name in ("shared-tablet", "shared-pc", "shared-tv"):
+                device = await _create_device(db_session, owner, name)
+                expected.append((owner.guid, device.guid))
+                presence.append({
+                    "user_id": str(owner.guid),
+                    "device_id": name,
+                    "connected_at": now,
+                    "last_seen_at": now,
+                })
+        manager = _FakeRemoteControlManager(active_sessions=presence)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+        queries = []
+
+        def capture(_conn, _cursor, statement, *_args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                queries.append(statement)
+
+        engine = test_db_engine.sync_engine
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            result = await player_sessions.active_sessions_response(db_session)
+            assert [(item.user_id, item.device_guid) for item in result.items] == expected
+            assert len(queries) <= 2
+            assert all("device_info" not in query for query in queries)
+            queries.clear()
+            page = await player_sessions.get_my_devices(1, 20, test_user, db_session)
+            assert page.total == 3
+            assert len(queries) == 1
+            beyond = await player_sessions.get_my_devices(4, 2, test_user, db_session)
+            assert not beyond.items and beyond.total == page.total
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+
     async def test_list_my_active_sessions(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):

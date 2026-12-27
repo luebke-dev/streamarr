@@ -46,8 +46,8 @@ See the [getting started guide](https://streamarr.luebke.dev/getting-started/ove
 - **[Couch Play](#couch-play).** Share one game with up to four controllers or run up to four independent game streams in split screen. Guests can [use a phone as a controller](#phone-controller) in a browser or the Android app.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
-- **[Home Assistant](https://streamarr.luebke.dev/user-guide/home-assistant/).** [Install via HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=luebke-dev&repository=streamarr-home-assistant&category=integration) to browse your library, control your players and move playback between screens. Use playback and game status in your own automations.
-- **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Let an assistant find titles, control your devices or start a game. Each key starts with catalog access. Grant game snapshots, controller input and keyboard or mouse control separately.
+- **[Home Assistant](https://streamarr.luebke.dev/user-guide/home-assistant/).** [Install via HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=luebke-dev&repository=streamarr-home-assistant&category=integration) to browse your library and move playback between screens. Use the game sensor in automations, start a game on your PC or end a parked session.
+- **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Let an assistant find titles, control your devices or start a game. Sign in through your browser or use a personal MCP key. Both start with catalog access. Grant game snapshots, controller input and keyboard or mouse control separately.
 
 The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev/docs/).
 

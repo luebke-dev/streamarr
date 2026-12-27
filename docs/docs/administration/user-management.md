@@ -74,4 +74,4 @@ Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#acti
 
 ## API keys
 
-Enable [MCP access](mcp.md) under **Settings → Permissions** to let users manage their own keys. A block in any active group or on the account disables all that account’s MCP keys. Administrators can still revoke them under **Users → Edit → Access**.
+Enable [MCP access](mcp.md) under **Settings → Permissions** to let users authorize MCP clients under **Settings → Integrations**. A block in any active group or on the account disables both MCP keys and MCP browser connections. Administrators can revoke manual MCP keys under **Users → Edit → Access**. [Home Assistant](../user-guide/home-assistant.md) uses separate personal permissions.

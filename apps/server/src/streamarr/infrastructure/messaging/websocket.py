@@ -31,6 +31,7 @@ from streamarr.shared.remote_control import (
     MusicQueueOptions,
     MusicQueueSnapshot,
     RemoteControlCommand,
+    audiobook_chapter_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,21 @@ def set_device_status_callback(callback: DeviceStatusCallback | None):
 def get_device_status_callback() -> DeviceStatusCallback | None:
     """Get the current device status callback."""
     return _device_status_callback
+
+
+def _audio_handoff_state(message: dict[str, Any]) -> dict[str, Any]:
+    """Keep the live chapter or queue only when valid for this heartbeat."""
+    kind = message.get("media_type")
+    if chapter := audiobook_chapter_id(kind, message.get("media_source_id")):
+        return {"media_source_id": str(chapter)}
+    if kind == "audio" and isinstance(queue := message.get("music_queue"), dict):
+        try:
+            snapshot = MusicQueueSnapshot.model_validate(queue)
+            if state := snapshot.device_state(message.get("media_guid", "")):
+                return {"queue_state": state}
+        except ValueError:
+            pass  # An invalid optional field must not discard the playback clock.
+    return {}
 
 
 class WebSocketConnection:
@@ -702,14 +718,7 @@ class WebSocketManager:
         if type(volume) in (float, int) and 0 <= volume <= 1:
             status_data["volume"] = volume
 
-        queue = message.get("music_queue")
-        if status_data["media_type"] == "audio" and isinstance(queue, dict):
-            try:
-                snapshot = MusicQueueSnapshot.model_validate(queue)
-                if state := snapshot.device_state(status_data["media_guid"]):
-                    status_data["queue_state"] = state
-            except ValueError:
-                pass  # A malformed queue must not discard the playback heartbeat.
+        status_data.update(_audio_handoff_state(message))
 
         # Call the registered callback to update device in database
         callback = get_device_status_callback()

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { getMcpAccess, createMcpKey, revokeMcpKey } from '../mcpService'
+import { getMcpAccess, createMcpKey, revokeMcpKey } from '../integrationService'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))

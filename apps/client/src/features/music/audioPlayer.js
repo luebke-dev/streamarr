@@ -191,19 +191,20 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       await this._loadAndPlay(track, { start, initialUrl: options.initialUrl })
     },
 
-    async playBook(bookGuid, playback, saved, livePosition = null) {
+    async playBook(bookGuid, playback, saved, livePosition = null, liveChapter = null) {
       const tracks = playback.book_tracks.map(({ id, title }) => ({
         guid: id, title, bookGuid, albumTitle: playback.book_title,
       }))
       const resume = saved?.reading_cfi?.split(':')
-      const index = resume?.[0] === 'audio' && !saved.is_completed
-        ? tracks.findIndex(track => track.guid === resume[1]) : -1
+      const savedChapter = resume?.[0] === 'audio' && !saved.is_completed ? resume[1] : null
+      const index = tracks.findIndex(track => track.guid === (liveChapter || savedChapter))
+      if (liveChapter && index < 0) return
       const track = tracks[Math.max(0, index)]
       if (!track) return
       const url = playback.media_source_id === track.guid ? getAudioFileUrl(playback.token) : null
       if (url) describeAudio(track, playback)
-      // The bookmark picks the chapter. A handoff can be ahead of its last saved position.
-      const offset = index < 0 ? 0 : Number(resume[2])
+      // The source may have changed chapters since its last saved bookmark.
+      const offset = index >= 0 && track.guid === savedChapter ? Number(resume[2]) : 0
       const seconds = Number.isFinite(livePosition) && livePosition >= 0 ? livePosition : offset
       await this.play(track, tracks, seconds, Math.max(0, index), { initialUrl: url })
     },

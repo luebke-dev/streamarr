@@ -5,10 +5,16 @@ import logging
 import math
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.api.clients import (
+    ActivityCaller,
+    DeviceCommander,
+    check_command,
+    limited,
+)
 from streamarr.core.database import get_db_session
 from streamarr.infrastructure.messaging import websocket
 from streamarr.modules.admin.schemas.activity_log import (
@@ -56,6 +62,8 @@ from streamarr.modules.devices.services.sessions import (
     now_playing_for_device,
     queue_state_for_device,
 )
+from streamarr.modules.integrations.services import commands as delegated_commands
+from streamarr.modules.integrations.services import devices as players
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.services.scene_preview import video_scene_response
 from streamarr.modules.users.models.user import User
@@ -68,13 +76,16 @@ router = APIRouter()
 
 @router.get("/me", response_model=DeviceListResponse)
 async def get_my_devices(
+    caller: ActivityCaller,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Get all devices for the current user"""
-    return await player_sessions.get_my_devices(page, page_size, current_user, session)
+    """Get all devices for the current user."""
+    rows = await player_sessions.get_my_devices(page, page_size, caller.user, session)
+    if caller.client:
+        return limited(await players.player_page(caller.client, rows))
+    return rows
 
 
 @router.get("/me/{device_guid}", response_model=DeviceRead)
@@ -215,15 +226,13 @@ def _session_user_read(user: User) -> DeviceSessionUserRead:
 
 async def _active_session_for_device(
     session: AsyncSession,
-    *,
-    user_guid: UUID,
-    device_id: str,
+    device: Device,
 ) -> DeviceActiveSessionRead | None:
     manager = websocket.get_websocket_manager()
-    for raw_session in manager.get_active_device_sessions(str(user_guid)):
-        if raw_session.get("device_id") != device_id:
-            continue
-        return await active_session_read(session, raw_session)
+    for raw in manager.get_active_device_sessions(str(device.user_id)):
+        if raw.get("device_id") == device.device_id:
+            owner = await session.get(User, device.user_id)
+            return active_session_read(raw, device.user_id, owner, device)
     return None
 
 
@@ -245,11 +254,7 @@ async def _device_session_contract_response(
 
     return DeviceSessionContractResponse(
         device=service.enrich_device_read(device, connected_ids),
-        active_session=await _active_session_for_device(
-            session,
-            user_guid=device.user_id,
-            device_id=device.device_id,
-        ),
+        active_session=await _active_session_for_device(session, device),
         capabilities=device_capabilities_payload(device),
         now_playing=now_playing_for_device(device),
         queue_state=queue_state_for_device(device),
@@ -397,12 +402,20 @@ async def remove_device_session_user(
 async def send_device_command(
     device_guid: UUID,
     command_data: DeviceCommandCreate,
-    current_user: User = Depends(get_current_user),
+    caller: DeviceCommander,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
     """Send a remote-control command to a connected device."""
+    if caller.client:
+        await check_command(
+            request, caller.client, game=command_data.command == "play_game"
+        )
+        return limited(
+            await delegated_commands.dispatch(caller.client, device_guid, command_data)
+        )
     return await commands.send_device_command(
-        device_guid, command_data, current_user, session
+        device_guid, command_data, caller.user, session
     )
 
 

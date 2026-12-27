@@ -1,7 +1,8 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Query, Response
 
+from streamarr.api.clients import ActivityCaller, limited
 from streamarr.api.dependencies import CurrentUser, DatabaseSession
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.modules.collections.schemas.favorite import (
@@ -48,12 +49,41 @@ async def toggle_favorite(
 @router.get("/", response_model=FavoriteListResponse, include_in_schema=False)
 async def list_favorites(
     db: DatabaseSession,
-    current_user: CurrentUser,
+    caller: ActivityCaller,
     type_prefix: str | None = None,
     available_only: bool = False,
-) -> FavoriteListResponse:
-    """Return all favorites for the current user, optionally filtered by media type."""
-    return await FavoriteService(db, viewer=current_user).list_favorites(
-        current_user.guid, type_prefix, ui_language=current_user.ui_language,
-        catalog_filter=await catalog_condition(db, current_user) if available_only else None,
+    page: int = Query(1, ge=1),
+    per_page: int | None = Query(None, ge=1, le=100),
+) -> FavoriteListResponse | Response:
+    """Return all favorites or an optionally paged, library-filtered selection."""
+    user = caller.user
+    condition = await catalog_condition(db, user) if available_only else None
+    if caller.client:
+        condition = caller.client.catalog_filter(condition)
+        per_page = per_page or 25
+    result = await FavoriteService(db, viewer=user).list_favorites(
+        user.guid,
+        type_prefix,
+        ui_language=user.ui_language,
+        limit=per_page,
+        offset=(page - 1) * per_page if per_page else None,
+        catalog_filter=condition,
     )
+    if caller.client:
+        return limited(
+            result.model_dump(
+                mode="json",
+                include={
+                    "total": True,
+                    "items": {
+                        "__all__": {
+                            "media_item_guid",
+                            "title",
+                            "media_type",
+                            "release_date",
+                        }
+                    },
+                },
+            )
+        )
+    return result

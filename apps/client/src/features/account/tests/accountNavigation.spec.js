@@ -65,6 +65,9 @@ vi.mock('src/i18n', () => ({ loadLocale: vi.fn() }))
 vi.mock('src/features/account/devices/DevicesSection.vue', () => ({
   default: { template: '<span />', setup: () => ({ scheduleReload }) },
 }))
+vi.mock('src/features/account/integrations/IntegrationAccess.vue', () => ({
+  default: { template: '<span />' },
+}))
 vi.mock('src/features/account/playback/PlaybackSection.vue', () => ({
   default: { template: '<span />' },
 }))
@@ -168,6 +171,7 @@ describe('Account overview', () => {
       ['profile', 'Profil'],
       ['security', 'Sicherheit'],
       ['devices', 'Meine Geräte'],
+      ['integrations', 'Integrationen'],
       ['home', 'Startseite und Bibliotheken'],
       ['appearance', 'Darstellung'],
       ['language', 'Sprachen'],

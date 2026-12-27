@@ -53,12 +53,13 @@ it('ignores a failure arriving after a track change', async () => {
 })
 
 it.each([
-  [null, 27],
-  [42, 42],
-  [0, 0],
+  [null, 27, null],
+  [42, 42, null],
+  [0, 0, null],
+  [12, 12, 'two'],
 ])(
   'resumes an audiobook chapter with a live offset of %s and keeps the sleep timer',
-  async (live, position) => {
+  async (live, position, chapter) => {
     const player = useAudioPlayerStore()
     player._audio = { play: vi.fn(), pause: vi.fn(), duration: 120, currentTime: 0 }
     player.shuffle = true
@@ -76,8 +77,9 @@ it.each([
         audio_codec: 'opus',
         token: 'test',
       },
-      { reading_cfi: 'audio:two:27' },
+      { reading_cfi: chapter ? 'audio:one:89' : 'audio:two:27' },
       live,
+      chapter,
     )
     expect(player.currentTrack.guid).toBe('two')
     expect(player._audio.currentTime).toBe(position)

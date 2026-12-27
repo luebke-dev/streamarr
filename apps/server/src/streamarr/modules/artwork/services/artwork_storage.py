@@ -48,6 +48,18 @@ def asset_url(media_guid: uuid.UUID, image_type: str, asset_name: str) -> str:
     return f"/api/media/{media_guid}/images/{image_type}/content/{asset_name}"
 
 
+def owns_artwork(media_guid: uuid.UUID, image_type: str, path: str | None) -> bool:
+    """Local assets must belong to this item. Songs may inherit an album URL."""
+    if not path:
+        return False
+    if not path.startswith("/api/media/"):
+        return True
+    try:
+        return path == asset_url(media_guid, image_type, path.rsplit("/", 1)[-1])
+    except ValueError:
+        return False
+
+
 def read_asset(media_guid: uuid.UUID, image_type: str, asset_name: str) -> bytes:
     _validate_asset(asset_name, media_guid, image_type)
     with open_regular_file(artwork_storage_root() / asset_name) as stream:

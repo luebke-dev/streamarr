@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
+from streamarr.api.clients import ActivityCaller, limited
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
@@ -717,8 +718,7 @@ async def delete_viewing_history(
 @router.get("/continue-watching", response_model=list[ContinueWatchingItem])
 async def get_continue_watching(
     db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: ActivityCaller,
     content_type: str | None = Query(
         None, description="Filter by content type (movie, episode, music, game, book)"
     ),
@@ -726,14 +726,32 @@ async def get_continue_watching(
     available_only: bool = False,
 ):
     """Get continue watching list for the current user."""
-    return await history_views.get_continue_watching(
+    items = await history_views.get_continue_watching(
         db,
-        current_user,
-        permissions,
+        caller.user,
+        await caller.permissions(db),
         content_type,
         limit,
         available_only=available_only,
     )
+    if caller.client:
+        return limited(
+            [
+                row.model_dump(
+                    mode="json",
+                    include={
+                        "content_type": True,
+                        "season_number": True,
+                        "episode_number": True,
+                        "show_title": True,
+                        "media_item": {"guid", "title", "media_type", "release_date"},
+                    },
+                )
+                for row in items
+                if row.media_item
+            ]
+        )
+    return items
 
 
 @router.get("/next-up", response_model=list[NextUpItem])

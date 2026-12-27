@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 import streamarr.runtime.models  # noqa: F401  Register SQLAlchemy relationships.
 import streamarr.runtime.schemas  # noqa: F401  Resolve cross-module schema references.
+from streamarr.api import clients
 from streamarr.api.dependencies import CurrentSuperuser
 from streamarr.api.router import router as api_router
 from streamarr.core.config import (
@@ -28,6 +29,7 @@ from streamarr.infrastructure.http.client_ip import ProxyPeerMiddleware
 from streamarr.infrastructure.observability.sampler import metrics_sampler_loop
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.modules.admin.routes.health import router as health_router
+from streamarr.modules.integrations.routes import oauth
 from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.modules.mcp.routes.mcp_server import router as mcp_router
 
@@ -210,7 +212,13 @@ app.add_middleware(
         "X-Request-ID",
         "MCP-Protocol-Version",
     ],
-    expose_headers=["Content-Range", "Content-Disposition", "ETag", "X-Request-ID"],
+    expose_headers=[
+        "Content-Range",
+        "Content-Disposition",
+        "ETag",
+        "X-Request-ID",
+        "WWW-Authenticate",
+    ],
 )
 
 allowed_hosts = [
@@ -310,8 +318,11 @@ static_dir = backend_dir / "static"
 # Ensure static directory exists
 static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
-# Liveness/readiness probes at the app root, without the /api prefix and
-# without authentication so orchestrators can reach them directly.
+# Discovery and token exchange live alongside the public sign-in routes.
+app.add_exception_handler(oauth.OAuthError, oauth.error_response)
+app.add_exception_handler(clients.IntegrationError, clients.error_response)
+app.include_router(oauth.router)
+# Liveness/readiness probes at the app root, without the /api prefix.
 app.include_router(health_router)
 app.include_router(api_router, prefix="/api")
 app.include_router(mcp_router, prefix="/api")

@@ -522,6 +522,19 @@ class TestDeviceStatusHandling:
             assert args[2]["volume"] == 0.73
             assert args[2]["_source"] == conn.connection_id.split(":")[-1]
 
+            chapter = "7e345eee-09cb-42dd-901a-7f113e6f67d0"
+            for kind, source, expected in (
+                ("audiobook", chapter, chapter),
+                ("audiobook", "../other", None),
+                ("audio", chapter, None),
+            ):
+                await mgr.handle_message(conn, {
+                    "action": "device_status",
+                    "media_type": kind,
+                    "media_source_id": source,
+                })
+                assert cb.call_args.args[2].get("media_source_id") == expected
+
             # Clean up
             set_device_status_callback(None)
             await mgr.disconnect(conn)

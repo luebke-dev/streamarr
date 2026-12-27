@@ -8,6 +8,18 @@ const routes = [
     component: () => import('src/features/gaming/couch-play/CouchControllerPage.vue'),
     meta: { requiresAuth: false },
   },
+  {
+    path: '/integrations/authorize',
+    component: EmptyLayout,
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        component: () => import('src/features/account/integrations/ConsentPage.vue'),
+        meta: { requiresAuth: true, pageTitle: 'integrations.connect' },
+      },
+    ],
+  },
   // Installation route (no auth required, only available before first user)
   {
     path: '/install',

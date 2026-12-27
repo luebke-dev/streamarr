@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
+from streamarr.api.clients import ActivityCaller, limited
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
 from streamarr.modules.music.services.listening import (
     MixRequest,
@@ -20,13 +21,42 @@ router = APIRouter()
 async def resume_queue(
     song_guid: UUID,
     db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: ActivityCaller,
     response: Response,
+    device_guid: UUID | None = None,
 ):
-    """Last matching queue across this account's devices, with current file access."""
+    """Last matching accessible queue, optionally limited to one of this account's players."""
     response.headers["Cache-Control"] = "private, no-store"
-    return await saved_queue(db, current_user, permissions, song_guid)
+    queue = await saved_queue(
+        db,
+        caller.user,
+        await caller.permissions(db),
+        song_guid,
+        device_guid=device_guid,
+    )
+    if caller.client:
+        if not queue:
+            return limited(None)
+        return limited(
+            queue.model_dump(
+                mode="json",
+                include={
+                    "order": True,
+                    "index": True,
+                    "repeat": True,
+                    "tracks": {
+                        "__all__": {
+                            "guid",
+                            "title",
+                            "artist",
+                            "album_title",
+                            "media_type",
+                        }
+                    },
+                },
+            )
+        )
+    return queue
 
 
 @router.post("/mixes", response_model=MusicMix)

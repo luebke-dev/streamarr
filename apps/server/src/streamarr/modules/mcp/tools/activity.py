@@ -8,9 +8,9 @@ from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import StrictBool
 
-from streamarr.modules.collections.services.favorite import FavoriteService
+from streamarr.modules.integrations.services import activity
+from streamarr.modules.integrations.services.activity import progress_item
 from streamarr.modules.mcp.access import Limit, Page, account
-from streamarr.modules.playback.schemas.viewing_history import ViewingHistoryWithContent
 from streamarr.modules.playback.services import history_views as viewing_history
 from streamarr.modules.recommendations.services.recommendation import (
     RecommendationService,
@@ -22,40 +22,9 @@ from streamarr.modules.users.services.media_state import (
 )
 
 
-def _progress(item) -> dict[str, Any]:
-    data = item.model_dump(
-        mode="json",
-        include={
-            "content_type",
-            "progress_seconds",
-            "duration_seconds",
-            "progress_percentage",
-            "is_completed",
-            "last_watched_at",
-            "show_title",
-            "season_number",
-            "episode_number",
-        },
-    )
-    if isinstance(item, ViewingHistoryWithContent):
-        data["history_guid"] = str(item.guid)
-        if item.reading_cfi:
-            data["reading_position"] = item.reading_cfi[:1000]
-    if item.media_item:
-        data.update(guid=str(item.media_item.guid), title=item.media_item.title)
-    context = getattr(item, "music_context", None)
-    if context:
-        data.update(context_guid=str(context.guid), context_title=context.title)
-    return data
-
-
 async def continue_watching(ctx: Context, limit: Limit = 10) -> dict[str, Any]:
     """List the user's Continue items with the playback position and next episode."""
-    a = account(ctx)
-    rows = await viewing_history.get_continue_watching(
-        a.db, a.user, a.permissions, None, limit
-    )
-    return {"items": [_progress(row) for row in rows]}
+    return await activity.continue_watching(account(ctx), limit)
 
 
 async def viewing_history_page(
@@ -71,7 +40,7 @@ async def viewing_history_page(
         a.db, a.user, a.permissions, None, status, guid, page, limit
     )
     return {
-        "items": [_progress(row) for row in rows.items],
+        "items": [progress_item(row) for row in rows.items],
         "total": rows.total,
         "page": page,
     }
@@ -165,25 +134,7 @@ async def my_favorites(
     ctx: Context, page: Page = 1, limit: Limit = 20
 ) -> dict[str, Any]:
     """List my favorites within the libraries and age ratings I can access."""
-    a = account(ctx)
-    rows = await FavoriteService(a.db, viewer=a.user).list_favorites(
-        a.user.guid, ui_language=a.user.ui_language
-    )
-    visible = await a.visible_many([row.media_item_guid for row in rows.items])
-    items = [row for row in rows.items if row.media_item_guid in visible]
-    offset = (page - 1) * limit
-    return {
-        "items": [
-            {
-                "guid": str(row.media_item_guid),
-                "title": row.title,
-                "media_type": row.media_type,
-            }
-            for row in items[offset : offset + limit]
-        ],
-        "page": page,
-        "total": len(items),
-    }
+    return await activity.my_favorites(account(ctx), page, limit)
 
 
 async def remove_history_entry(

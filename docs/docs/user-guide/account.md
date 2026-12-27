@@ -12,9 +12,13 @@ In a browser, open the address your administrator gave you. In the [Android](and
 
 ## Sign in
 
-- **Email and password**. Enter your Streamarr credentials and choose **Sign In**. Use **Forgot Password** to request a reset email if your server sends mail.
+- **Local sign-in**. Enter your email address or username and your Streamarr password. If another account has the same username, use your email address. Choose **Sign In**. Use **Forgot Password** to request a reset email if your server sends mail.
 - **Sign In with OIDC**. If your server offers single sign-on, complete the sign-in at your identity provider and return to Streamarr. Manage that password at the provider.
 - **Sign in with QR code**. Use a phone that is already signed in to the same server. This works for accounts using either of the sign-in methods above.
+
+## Connect an app
+
+Open **Settings → Integrations** to see your connected apps and their last use. You can give [Home Assistant](home-assistant.md) access to your players or connect an [MCP client](../administration/mcp.md#connect-a-client) to your library. Check the server, account and requested permissions before allowing access. Only approve requests you started yourself. You can disconnect an individual app at any time.
 
 ## Sign in with a QR code
 

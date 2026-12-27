@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import re
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -61,6 +62,23 @@ ARTWORK_PROXY_HOSTS = {
     "covers.openlibrary.org",
     "i.scdn.co",
 }
+
+
+TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
+
+
+def provider_artwork_url(value: object, size: str) -> str | None:
+    """Resolve provider references without sending local paths to the CDN."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if value.startswith(("https://", "http://")):
+        return value
+    # TMDB stores only the image filename. Never treat a server path,
+    # network-path reference, or query string as a provider image.
+    if re.fullmatch(r"/[A-Za-z0-9_-]{1,256}\.(?:jpe?g|png|webp|avif)", value, re.I):
+        return f"{TMDB_IMAGE_BASE}/{size}{value}"
+    return None
 
 
 def is_provider_artwork(url: str) -> bool:

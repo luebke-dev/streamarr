@@ -98,7 +98,8 @@ export async function receivePlayback(device, router, expectedGuid = null, sameO
     return false
   const start = playing.position_seconds || 0
   const guid = playing.media_guid
-  const transfer = { device, guid, start, at: Date.now(), sameOwner }
+  const chapter = playing.media_type === 'audiobook' ? playing.media_source_id : null
+  const transfer = { device, guid, start, chapter, at: Date.now(), sameOwner }
   pending = transfer
   try {
     let ok
@@ -121,6 +122,7 @@ export async function receivePlayback(device, router, expectedGuid = null, sameO
         path: '/play/' + guid,
         query: {
           type: playing.media_type === 'audiobook' ? 'book' : playing.media_type,
+          ...(chapter ? { media_source_id: chapter } : {}),
           t: String(start),
         },
       }))
@@ -132,9 +134,10 @@ export async function receivePlayback(device, router, expectedGuid = null, sameO
     throw error
   }
 }
-export async function confirmPlayback(guid, position) {
+export async function confirmPlayback(guid, position, chapter = null) {
   const old = pending
   if (!old || old.guid !== guid || old.checking || !Number.isFinite(position)) return
+  if (old.chapter && chapter !== old.chapter) return
   const elapsed = (Date.now() - old.at) / 1000
   if (elapsed > 45 || !old.sameOwner()) {
     pending = null
@@ -155,6 +158,7 @@ export async function confirmPlayback(guid, position) {
   if (
     old.sameOwner() &&
     playing?.media_guid === guid &&
+    (!old.chapter || old.chapter === playing.media_source_id) &&
     playing.is_playing &&
     Math.abs(playing.position_seconds - old.start) <= elapsed + 5 &&
     Date.now() - old.at < 45000

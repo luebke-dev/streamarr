@@ -32,6 +32,8 @@ from streamarr.modules.auth.security.dependencies import (
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services.game_push import media_changed
+from streamarr.modules.integrations.services.tokens import ACCESS_PREFIX
+from streamarr.modules.notifications.services.client_events import stream_changes
 
 logger = logging.getLogger(__name__)
 
@@ -71,18 +73,18 @@ def _update_client_info(device: Device, status_data: dict) -> None:
         device.platform = client_info["platform"]
     if client_info.get("browser"):
         device.browser = client_info["browser"]
-    if client_info or "volume" in status_data or "queue_state" in status_data:
-        info = device.device_info or {}
-        changes = dict(client_info)
-        if "volume" in status_data:
-            changes["playback_volume"] = status_data["volume"]
-        if "queue_state" in status_data:
-            changes["queue_state"] = status_data["queue_state"]
-            # Rank queues by their own clock. A later sign-in, video or heartbeat
-            # from an old device must not take precedence over a new music queue.
-            changes["queue_saved_at"] = datetime.now(UTC).isoformat()
-        if any(info.get(k) != v for k, v in changes.items()):
-            device.device_info = {**info, **changes}
+    info = device.device_info or {}
+    changes = dict(client_info)
+    changes["media_source_id"] = status_data.get("media_source_id")
+    if "volume" in status_data:
+        changes["playback_volume"] = status_data["volume"]
+    if "queue_state" in status_data:
+        changes["queue_state"] = status_data["queue_state"]
+        # Rank queues by their own clock. A later sign-in, video or heartbeat
+        # from an old device must not take precedence over a new music queue.
+        changes["queue_saved_at"] = datetime.now(UTC).isoformat()
+    if any(info.get(k) != v for k, v in changes.items()):
+        device.device_info = {**info, **changes}
 
 
 def _playback_report(device, media, status, now):
@@ -110,7 +112,9 @@ def _playback_report(device, media, status, now):
         and not status.get("position")
         and not (
             device.current_media_guid == media
-            and (device.is_playing or clock.get("seconds") or clock.get("since") or owner)
+            and (
+                device.is_playing or clock.get("seconds") or clock.get("since") or owner
+            )
         )
     ):
         # Legacy web players also announce a loaded, autoplay-blocked video
@@ -196,10 +200,17 @@ async def update_device_status(
                 "position_seconds": status_data.get("position", 0),
                 "duration_seconds": status_data.get("duration", 0),
                 "volume": status_data.get("volume"),
+                "queue_changed": "queue_state" in status_data,
                 "updated_at": now.isoformat(),
             },
         )
-        await media_changed(user_id, device_id, media_guid_value, status_data.get("media_type"), status_data.get("is_playing"))
+        await media_changed(
+            user_id,
+            device_id,
+            media_guid_value,
+            status_data.get("media_type"),
+            status_data.get("is_playing"),
+        )
         break
 
 
@@ -219,6 +230,9 @@ async def _receive_messages(manager, connection, websocket: WebSocket) -> None:
 
 def _socket_credential(websocket: WebSocket) -> str:
     """Browsers cannot set Authorization on a WebSocket handshake."""
+    scheme, _, bearer = websocket.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and bearer.startswith(ACCESS_PREFIX):
+        return bearer
     protocols = websocket.scope.get("subprotocols", [])
     if len(protocols) == 2 and protocols[0] == SOCKET_PROTOCOL:
         prefix, separator, token = protocols[1].partition(".")
@@ -280,6 +294,11 @@ async def websocket_endpoint(
     - error: Error message
     - heartbeat: Periodic keep-alive from server
     """
+    if token.startswith(ACCESS_PREFIX):
+        # A connected app can observe changes, never act as a device or join
+        # the user's interactive (possibly administrative) channels.
+        await stream_changes(websocket, token)
+        return
     # Validate token
     payload = jwt_handler.verify_token(token)
     if not payload or payload.get("type") != "access":
@@ -292,11 +311,22 @@ async def websocket_endpoint(
         return
 
     try:
-        admin, verified_device_id = await _websocket_identity(websocket, payload, device_id)
+        admin, verified_device_id = await _websocket_identity(
+            websocket, payload, device_id
+        )
     except HTTPException as exc:
-        await websocket.close(code=4003 if exc.status_code == 403 else 1013, reason=exc.detail)
+        await websocket.close(
+            code=4003 if exc.status_code == 403 else 1013, reason=exc.detail
+        )
         return
 
+    await _run_device_socket(websocket, user_id, verified_device_id, admin)
+
+
+async def _run_device_socket(
+    websocket: WebSocket, user_id: str, verified_device_id: str | None, admin: bool
+) -> None:
+    """Track only verified app connections in the interactive device registry."""
     manager = get_websocket_manager()
     connection = None
     try:
@@ -313,5 +343,7 @@ async def websocket_endpoint(
             await manager.disconnect(connection)
             if verified_device_id:
                 await playback_changed()
-                if verified_device_id not in manager.get_connected_device_ids_for_user(user_id):
+                if verified_device_id not in manager.get_connected_device_ids_for_user(
+                    user_id
+                ):
                     await media_changed(user_id, verified_device_id)

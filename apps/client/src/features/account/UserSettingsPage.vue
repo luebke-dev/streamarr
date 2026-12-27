@@ -363,7 +363,10 @@
           </keep-alive>
           <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
-          <UserMcpAccess v-if="active === 'mcp'" />
+          <IntegrationAccess
+            v-if="active === 'integrations'"
+            :mcp-enabled="!!permissions?.mcp_enabled"
+          />
           <AppearanceSection v-if="active === 'appearance'" />
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
@@ -398,7 +401,7 @@ import { logger } from 'src/shared/utils/logger'
 import AvatarField from 'src/features/account/AvatarField.vue'
 import AppearanceSection from 'src/features/account/appearance/AppearanceSection.vue'
 import QrScanner from 'src/features/devices/QrScanner.vue'
-import UserMcpAccess from 'src/features/account/mcp/UserMcpAccess.vue'
+import IntegrationAccess from 'src/features/account/integrations/IntegrationAccess.vue'
 import { accountPermissions } from 'src/shared/session/accountPermissions'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
@@ -450,7 +453,7 @@ const groups = computed(() =>
         { key: 'issues', icon: 'mdi-flag-outline', to: '/issues', label: 'acquisition.myIssues' },
         { key: 'security', icon: 'mdi-shield-lock-outline' },
         { key: 'devices', icon: 'mdi-devices' },
-        ...(permissions.value?.mcp_enabled ? [{ key: 'mcp', icon: 'mdi-connection' }] : []),
+        { key: 'integrations', icon: 'mdi-connection' },
         ...(settingsStore.isSubscriptionsEnabled
           ? [
               {

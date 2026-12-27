@@ -32,15 +32,7 @@ export default defineConfig((ctx) => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: [
-      'i18n',
-      'frontendErrors',
-      'axios',
-      'branding',
-      'websocket',
-      'remoteControl',
-      'desktop',
-    ],
+    boot: ['i18n', 'frontendErrors', 'axios', 'branding', 'websocket', 'remoteControl', 'desktop'],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
     css: ['app.scss'],
@@ -145,9 +137,13 @@ export default defineConfig((ctx) => {
       port: 9000,
       strictPort: true,
       proxy: {
-        '^/api/(coordinator-ws|ws)(/|[?]|$)': {
+        '^/api/(coordinator-ws|ws|integrations/events)(/|[?]|$)': {
           target: devApi.origin.replace(/^http/, 'ws'),
           ws: true,
+          changeOrigin: true,
+        },
+        '/.well-known/oauth-': {
+          target: devApi.origin,
           changeOrigin: true,
         },
         '/api': {

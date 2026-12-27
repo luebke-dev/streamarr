@@ -314,20 +314,35 @@ async def get_mcp_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session: AsyncSession = Depends(get_db_session),
 ) -> User:
-    """MCP credentials and general API credentials are mutually exclusive."""
-    user = None
-    if credentials:
-        user = await _resolve_user_from_api_key(
-            credentials.credentials, session, mcp_request=request
-        )
-    if not user:
-        raise HTTPException(
-            401, "MCP key required", headers={"WWW-Authenticate": "Bearer"}
-        )
-    await enforce_user_policy(
-        user, session, request, permissions=request.state.mcp_policy
+    """Accept an MCP key or an OAuth access token bound to this MCP resource."""
+    from streamarr.core.config import get_app_url
+    from streamarr.modules.integrations.services.scopes import MCP
+    from streamarr.modules.integrations.services.tokens import (
+        ACCESS_PREFIX,
+        authenticate,
     )
-    return user
+
+    raw = credentials.credentials if credentials else ""
+    if raw.startswith(ACCESS_PREFIX):
+        access = await authenticate(session, request, raw, MCP)
+        if access:
+            request.state.mcp_policy = access.permissions
+            request.state.mcp_permissions = frozenset(access.grant.scopes)
+            return access.user
+    elif raw.startswith(MCP_KEY_PREFIX):
+        user = await _resolve_user_from_api_key(raw, session, mcp_request=request)
+        if user:
+            await enforce_user_policy(
+                user, session, request, permissions=request.state.mcp_policy
+            )
+            return user
+
+    meta = get_app_url() + "/.well-known/oauth-protected-resource" + MCP
+    raise HTTPException(
+        401,
+        "MCP key or access token required",
+        headers={"WWW-Authenticate": f'Bearer resource_metadata="{meta}"'},
+    )
 
 
 async def get_current_superuser(

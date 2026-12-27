@@ -1,5 +1,28 @@
 import { api } from 'src/shared/api/client'
 
+const root = '/api/integrations'
+
+export async function getConnections() {
+  return (await api.get(root + '/connections')).data
+}
+
+export async function createApiKey(name, scopes) {
+  return (await api.post(root + '/keys', { name, scopes })).data.token
+}
+
+export async function disconnect(guid) {
+  await api.delete(root + '/connections/' + guid)
+}
+
+export async function consentRequest(request) {
+  return (await api.post(root + '/consent', { request })).data
+}
+
+export async function decideRequest(request, approve, scopes) {
+  return (await api.post(root + '/decision', { request, approve, scopes: approve ? scopes : [] }))
+    .data
+}
+
 const personal = '/api/api-keys/mcp/me'
 
 export async function getMcpAccess(userGuid) {

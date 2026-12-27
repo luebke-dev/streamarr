@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
 from streamarr.modules.admin.services.admin_playbacks import (
     history_entry,
     playback_changed,
@@ -75,9 +76,16 @@ async def check_session_access(
             )
 
 
-async def _session_changed(owner: UUID) -> None:
+async def session_changed(owner: UUID, *, sync_push: bool = False) -> None:
     await playback_changed()
-    await queue_sync(str(owner))
+    try:
+        await get_redis_event_service().publish(
+            channel=f"user:{owner}", event="game_sessions_changed", data={}
+        )
+    except Exception:
+        logger.warning("Unable to publish game session change")
+    if sync_push:
+        await queue_sync(str(owner))
 
 
 async def record_game_start(
@@ -91,7 +99,7 @@ async def record_game_start(
             )
         except Exception as exc:
             logger.warning("Failed to write game stream history: %s", exc)
-    await _session_changed(owner)
+    await session_changed(owner, sync_push=True)
 
 
 async def checkpoint_game(
@@ -161,7 +169,7 @@ async def stop_game(
         ) from exc
 
     owner = admin_owner or current_user.guid
-    await _session_changed(owner)
+    await session_changed(owner, sync_push=True)
     if result.get("status") == "detached":
         return result
 

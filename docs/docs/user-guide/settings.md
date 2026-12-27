@@ -15,6 +15,7 @@ Under **My account**, choose [Viewing History](history.md) to return to a previo
 - **Security** includes password controls for local accounts. For single sign-on, manage the password with the identity provider.
 - Use the QR scanner next to your name to [approve a login](account.md#sign-in-with-a-qr-code) on a server registered with Streamarr Link.
 - **My Devices** lets you review active devices and remove access.
+- **Integrations** lists your [Home Assistant](home-assistant.md) and [MCP](../administration/mcp.md) connections. Review permissions and last use, disconnect an app or select **+** to create a personal key.
 
 Open **Settings → Profile → Parental control** to see the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
 

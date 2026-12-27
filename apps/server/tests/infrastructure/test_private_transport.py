@@ -4,14 +4,18 @@ import pytest
 from fastapi import WebSocket, WebSocketException
 
 from streamarr.core.logging import redact_secrets
+from streamarr.modules.integrations.services.tokens import ACCESS_PREFIX
 from streamarr.modules.notifications.routes.ws import _socket_credential
 from streamarr.modules.notifications.services import notification
 
 
-def _socket(protocols):
+def _socket(protocols, authorization: str | None = None):
     return WebSocket(
         {
             "type": "websocket",
+            "headers": [(b"authorization", authorization.encode())]
+            if authorization
+            else [],
             "subprotocols": protocols,
             "query_string": b"token=unused",
         },
@@ -20,7 +24,7 @@ def _socket(protocols):
     )
 
 
-def test_only_subprotocol_credential_is_accepted():
+def test_device_socket_requires_subprotocol_and_ignores_url_token():
     assert _socket_credential(_socket(["streamarr.v1", "auth.sample"])) == "sample"
     for protocols in (
         [],
@@ -30,6 +34,14 @@ def test_only_subprotocol_credential_is_accepted():
     ):
         with pytest.raises(WebSocketException):
             _socket_credential(_socket(protocols))
+
+
+def test_bearer_header_is_reserved_for_connected_apps():
+    access = ACCESS_PREFIX + "sample"
+    assert _socket_credential(_socket([], f"Bearer {access}")) == access
+    for header in ("Bearer sample", f"Basic {access}", "Bearer "):
+        with pytest.raises(WebSocketException):
+            _socket_credential(_socket([], header))
 
 
 @pytest.mark.parametrize(

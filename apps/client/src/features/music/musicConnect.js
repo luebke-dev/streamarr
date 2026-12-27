@@ -144,6 +144,7 @@ export function syncMusic(player, ws, route, auth) {
       ws.updatePlaybackStatus({
         mediaGuid: audioMediaId(track),
         mediaType: track.bookGuid ? 'audiobook' : 'audio',
+        ...(track.bookGuid ? { mediaSourceId: track.guid } : {}),
         mediaTitle: track.title,
         isPlaying: playing,
         position: player.currentTime,
@@ -152,7 +153,11 @@ export function syncMusic(player, ws, route, auth) {
         queue: changed && queue ? queue : undefined,
       })
       if (playing && player.currentTime > 0)
-        void confirmPlayback(audioMediaId(track), player.currentTime).catch(() => {})
+        void confirmPlayback(
+          audioMediaId(track),
+          player.currentTime,
+          track.bookGuid ? track.guid : null,
+        ).catch(() => {})
     },
   )
   return () => {

@@ -9,9 +9,10 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jose import JWTError, jwt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select
 
+from streamarr.api.clients import GameCloser, GameViewer, check_command, limited
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
@@ -21,7 +22,6 @@ from streamarr.api.dependencies import (
 from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.integrations.steam.importer import import_steam_games
 from streamarr.modules.admin.services.admin_playbacks import (
-    playback_changed,
     playback_ref,
 )
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope
@@ -63,6 +63,7 @@ from streamarr.modules.gaming.services.session_control import (
     stop_game,
 )
 from streamarr.modules.gaming.services.session_updates import personal_session_cards
+from streamarr.modules.integrations.services import games as personal_games
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
@@ -127,6 +128,10 @@ class LaunchResponse(BaseModel):
 
 class SessionRequest(BaseModel):
     session_id: str
+
+
+class EndSessionRequest(SessionRequest):
+    confirmed: StrictBool = False
 
 
 class ReconnectRequest(SessionRequest):
@@ -650,13 +655,29 @@ async def admin_game_sessions(
 @router.get("/sessions")
 async def active_sessions(
     session: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: GameViewer,
     response: Response,
     previews: bool = False,
     live_preview: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    if caller.client:
+        owned = await personal_games.owned_games(caller.client)
+        return limited(
+            [
+                {
+                    "session_id": row["session_id"],
+                    "media_id": row["media_guid"],
+                    "title": row["title"],
+                    "devices": row["connected_devices"],
+                    "context": {"resolution": row["resolution"]},
+                    "input_idle_seconds": row["idle_seconds"],
+                }
+                for row in owned.values()
+            ]
+        )
+    current_user = caller.user
+    permissions = await caller.permissions(session)
     owner = str(current_user.guid)
     if not (live_preview and previews):
         return await personal_session_cards(
@@ -771,7 +792,7 @@ async def report_context(body: SessionContext, current_user: CurrentUser, db: Da
         media["encoder_ref"] = playback_ref(encoder)
     state = await update_session_context(body.session_id, values, device)
     if body.device and body.device.action in {"join", "leave", "disconnect"}:
-        await playback_changed()
+        await session_control.session_changed(current_user.guid)
     started_at = record.get("started_at")
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
     if elapsed and record.get("media_id"):
@@ -856,10 +877,15 @@ async def coordinator_stop(
 
 @router.post("/sessions/stop")
 async def end_own_session(
-    body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
+    body: EndSessionRequest, db: DatabaseSession, caller: GameCloser, request: Request
 ):
     """Notification actions are strictly owner-only, even for administrators."""
-    return await stop_game(body.session_id, db, current_user, end=True)
+    if caller.client:
+        await check_command(request, caller.client, end=True)
+        if not body.confirmed:
+            raise HTTPException(400, "Confirm ending the selected game")
+        return limited(await personal_games.end_game(caller.client, body.session_id))
+    return await stop_game(body.session_id, db, caller.user, end=True)
 
 
 @router.get("/stats/{session_id}")

@@ -3,6 +3,7 @@ __all__ = [
     "Base",
     "ActivityLog",
     "ApiKey",
+    "IntegrationGrant",
     "Banner",
     "UserBannerDismissed",
     "ContainerProfile",
@@ -131,6 +132,7 @@ from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.models.platform import Platform
 from streamarr.modules.indexers.models.indexer import Indexer
+from streamarr.modules.integrations.models.grant import IntegrationGrant
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,

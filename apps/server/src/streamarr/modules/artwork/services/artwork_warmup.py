@@ -21,16 +21,17 @@ import logging
 import os
 import uuid
 from collections.abc import Iterable, Sequence
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.artwork.services.image_cache import (
+    TMDB_IMAGE_BASE as TMDB_IMAGE_BASE,
+)
+from streamarr.modules.artwork.services.image_cache import provider_artwork_url
 from streamarr.modules.media.models.media import MediaItem, MediaType
 
 logger = logging.getLogger(__name__)
-
-TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 
 # Poster variants the web client really renders, in the order it asks for
 # them: w780 for cards/detail pages (the overlay route resolves posters at
@@ -38,10 +39,6 @@ TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 _POSTER_SIZES: tuple[str, ...] = ("w780", "w500")
 _BACKDROP_SIZE = "w1280"
 _URLS_PER_ITEM = len(_POSTER_SIZES) + 1
-
-# Stored local artwork is served by us, not by a provider CDN; expanding it to
-# a TMDB URL would only produce 404s.
-_LOCAL_PATH_PREFIXES = ("/api/", "/icons/", "/images/", "/artwork/", "/cache/")
 
 _DEFAULT_ITEMS = 40
 
@@ -54,24 +51,8 @@ def warmup_item_limit() -> int:
     try:
         return max(0, int(raw))
     except ValueError:
-        logger.warning(
-            "Ignoring invalid STREAMARR_ARTWORK_WARMUP_ITEMS=%r", raw
-        )
+        logger.warning("Ignoring invalid STREAMARR_ARTWORK_WARMUP_ITEMS=%r", raw)
         return _DEFAULT_ITEMS
-
-
-def _provider_urls(value: Any, size: str) -> list[str]:
-    """Expand one stored image reference into the URL(s) the web client uses."""
-    if not isinstance(value, str) or not value.strip():
-        return []
-    value = value.strip()
-    if value.startswith(("http://", "https://")):
-        return [value]
-    if value.startswith("/") and not value.startswith("//"):
-        if value.startswith(_LOCAL_PATH_PREFIXES):
-            return []
-        return [f"{TMDB_IMAGE_BASE}/{size}{value}"]
-    return []
 
 
 def artwork_urls_for_item(item: MediaItem) -> list[str]:
@@ -82,15 +63,9 @@ def artwork_urls_for_item(item: MediaItem) -> list[str]:
     hits instead of a near miss.
     """
     poster = getattr(item, "poster_url", None) or item.poster_path
-    urls: list[str] = []
-    if isinstance(poster, str) and poster.startswith(("http://", "https://")):
-        urls.append(poster)
-    else:
-        for size in _POSTER_SIZES:
-            urls.extend(_provider_urls(poster, size))
-    urls.extend(_provider_urls(item.backdrop_path, _BACKDROP_SIZE))
-
-    return list(dict.fromkeys(urls))
+    urls = [provider_artwork_url(poster, size) for size in _POSTER_SIZES]
+    urls.append(provider_artwork_url(item.backdrop_path, _BACKDROP_SIZE))
+    return list(dict.fromkeys(url for url in urls if url))
 
 
 def artwork_urls_for_items(items: Iterable[MediaItem]) -> list[str]:

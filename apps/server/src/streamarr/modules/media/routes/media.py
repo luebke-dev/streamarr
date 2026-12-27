@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.exc import MultipleResultsFound
 
+from streamarr.api.clients import CatalogCaller, limited
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
@@ -177,11 +178,17 @@ def _find_identify_candidate(
 @router.get("", response_model=PaginatedMediaSummaryResponse)
 async def list_media_items(
     db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+    caller: CatalogCaller,
     filters: MediaListQuery = Depends(),
 ):
     """List media items with filtering and pagination."""
+    current_user = caller.user
+    permissions = await caller.permissions(db)
+    if caller.client:
+        if filters.is_favorite is not None or filters.is_played is not None:
+            caller.client.require("activity")
+        if filters.parent_guid:
+            await caller.client.visible(filters.parent_guid)
     if not filters.media_type and filters.library_guid:
         library = await LibraryService(db).get_library(filters.library_guid)
         if library:
@@ -192,7 +199,7 @@ async def list_media_items(
                 library.name,
             )
 
-    return await media_page(
+    result = await media_page(
         db,
         current_user,
         permissions,
@@ -202,6 +209,29 @@ async def list_media_items(
         order_by=filters.order_by,
         order_desc=filters.order_desc,
     )
+    if caller.client:
+        return limited(
+            result.model_dump(
+                mode="json",
+                include={
+                    "page": True,
+                    "per_page": True,
+                    "total": True,
+                    "total_pages": True,
+                    "items": {
+                        "__all__": {
+                            "guid",
+                            "media_type",
+                            "title",
+                            "release_date",
+                            "availability_status",
+                            "updated_at",
+                        }
+                    },
+                },
+            )
+        )
+    return result
 
 
 class LocalMetadata(MediaItemSummary):

@@ -11,6 +11,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.api.clients import CatalogCaller, limited
 from streamarr.api.rate_limit import rate_limit
 from streamarr.core.config import get_app_url, settings
 from streamarr.core.database import get_db_session
@@ -566,6 +567,10 @@ async def reset_password(
 
 
 @router.get("/me", response_model=UserInfo)
-async def get_current_user_info(current_user: User = Depends(get_current_user)):
-    """Return information about the current user."""
-    return _user_info(current_user)
+async def get_current_user_info(caller: CatalogCaller):
+    """An external client only needs the owner ID and its granted rights."""
+    if caller.client:
+        return limited(
+            {"guid": str(caller.user.guid), "scopes": sorted(caller.client.grants)}
+        )
+    return _user_info(caller.user)

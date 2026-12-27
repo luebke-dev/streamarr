@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from streamarr.api.clients import OptionalActivityCaller, limited
 from streamarr.api.dependencies import (
     CurrentSuperuser,
     DatabaseSession,
@@ -64,6 +65,7 @@ router = APIRouter()
 @router.get("", response_model=PaginatedListsResponse)
 async def get_lists(
     db: DatabaseSession,
+    caller: OptionalActivityCaller,
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
     list_type: ListType | None = Query(None, description="Filter by list type"),
@@ -81,12 +83,19 @@ async def get_lists(
     update_source_prefix: str | None = Query(
         None, description="Prefix match on List.update_source"
     ),
-    current_user=Depends(get_current_user_optional),
 ):
     """Get all lists with optional filtering"""
+    current_user = caller.user if caller else None
+    client = caller.client if caller else None
+    if client:
+        if owner != "me" or owner_guid is not None:
+            raise HTTPException(403, "Select your own lists with owner=me")
+
     skip = (page - 1) * per_page
     current_user_guid = str(current_user.guid) if current_user else None
-    current_user_is_superuser = current_user.is_superuser if current_user else False
+    current_user_is_superuser = (
+        current_user.is_superuser if current_user and not client else False
+    )
 
     if owner == "me":
         if not current_user:
@@ -108,6 +117,27 @@ async def get_lists(
 
     total_pages = math.ceil(total / per_page) if total > 0 else 1
 
+    if client:
+        return limited(
+            {
+                "items": [
+                    {
+                        "guid": str(row.guid),
+                        "name": row.name,
+                        "list_type": row.list_type.value,
+                        "tags": PLAYLIST_TAG
+                        if PLAYLIST_TAG in (row.tags or "")
+                        else None,
+                    }
+                    for row in lists
+                    if row.owner_guid == client.user.guid
+                ],
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "total_pages": total_pages,
+            }
+        )
     items = await ListService(db).get_lists_with_item_types(lists)
 
     return PaginatedListsResponse(
@@ -215,19 +245,21 @@ async def delete_list(
 @router.get("/{list_id}/items", response_model=PaginatedListItemsWithDataResponse)
 async def get_list_items(
     db: DatabaseSession,
+    caller: OptionalActivityCaller,
     list_id: UUID,
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(50, ge=1, le=100, description="Items per page"),
     library_type: str | None = Query(
         None, max_length=32, description="Restrict items to a library category"
     ),
-    current_user=Depends(get_current_user_optional),
     available_only: bool = False,
 ):
     """Get items in a list with their actual data"""
+    current_user = caller.user if caller else None
+    client = caller.client if caller else None
     # Check if list exists and is accessible
     list_obj = await ListService(db).get_by_id(str(list_id))
-    if not list_obj:
+    if not list_obj or (client and list_obj.owner_guid != client.user.guid):
         raise HTTPException(status_code=404, detail="List not found")
 
     if list_obj.visibility == ListVisibility.PRIVATE:
@@ -251,6 +283,7 @@ async def get_list_items(
         and list_obj.update_source.startswith("rec:friends_watching:")
     ):
         friend_watchers_for_user = str(current_user.guid)
+    condition = await catalog_condition(db, current_user) if available_only else None
     enriched_items, total = await ListService(
         db, viewer=current_user
     ).get_items_with_data(
@@ -258,15 +291,39 @@ async def get_list_items(
         skip,
         per_page,
         language=language,
-        friend_watchers_for_user=friend_watchers_for_user,
+        friend_watchers_for_user=friend_watchers_for_user if not client else None,
         library_type=library_type,
-        catalog_filter=await catalog_condition(db, current_user)
-        if available_only
-        else None,
+        catalog_filter=client.catalog_filter(condition) if client else condition,
     )
 
     total_pages = math.ceil(total / per_page) if total > 0 else 1
 
+    if client:
+        return limited(
+            {
+                "items": [
+                    item.model_dump(
+                        mode="json",
+                        include={
+                            "item_guid": True,
+                            "item_data": {
+                                "guid",
+                                "media_type",
+                                "title",
+                                "release_date",
+                                "availability_status",
+                            },
+                        },
+                    )
+                    for item in enriched_items
+                    if item.item_data
+                ],
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "total_pages": total_pages,
+            }
+        )
     return PaginatedListItemsWithDataResponse(
         items=enriched_items,
         total=total,

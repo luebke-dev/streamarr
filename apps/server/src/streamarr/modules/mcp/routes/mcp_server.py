@@ -17,6 +17,7 @@ from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.core.config import get_app_url
 from streamarr.modules.auth.security.dependencies import get_mcp_user
 from streamarr.modules.auth.security.mcp_permissions import McpPermission as Grant
+from streamarr.modules.integrations.services.access import IntegrationError
 from streamarr.modules.mcp.access import Account, account
 from streamarr.modules.mcp.tools import (
     activity,
@@ -155,7 +156,7 @@ class StreamarrMCP(FastMCP):
                     raise ToolError("Too many requests. Try again later.") from None
             if isinstance(cause, ValidationError):
                 raise ToolError("Invalid tool arguments.") from None
-            if isinstance(cause, ToolError) and cause is not exc:
+            if isinstance(cause, (ToolError, IntegrationError)) and cause is not exc:
                 raise ToolError(str(cause)) from None
             raise ToolError("Unable to complete this action.") from None
 

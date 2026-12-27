@@ -226,6 +226,7 @@ class FavoriteService:
         *,
         library_type: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         catalog_filter: ColumnElement[bool] | None = None,
     ) -> FavoriteListResponse:
         """Return all favorites for a user, optionally filtered by media type."""
@@ -260,6 +261,12 @@ class FavoriteService:
             library_type = category_for(media_type) or media_type
         if library_type:
             query = query.where(MediaItem.media_type.in_(media_types_for_library(library_type)))
+        total = None
+        if offset is not None:
+            total = await self.db.scalar(
+                query.order_by(None).with_only_columns(func.count(ListItem.guid))
+            )
+            query = query.offset(offset)
         if limit is not None:
             query = query.limit(limit)
 
@@ -288,4 +295,6 @@ class FavoriteService:
         await self._apply_translations(items, ui_language)
 
         logger.debug("Listed %d favorites for user %s (type=%s)", len(items), user_guid, type_prefix)
-        return FavoriteListResponse(items=items, total=len(items))
+        return FavoriteListResponse(
+            items=items, total=total if total is not None else len(items)
+        )
