@@ -87,10 +87,24 @@ jobs:
             python3 tools/release/version.py notes > /dev/null
           fi
           python3 -m unittest discover -s tools -p 'test_*.py'
-      - name: Every Compose build target resolves to an existing Containerfile
+      - name: Verify published images, runner targets and Compose build files
         run: |
           python3 - <<'PY'
-          import glob, os, sys, yaml
+          import os, sys, yaml
+
+          from images.runners.build import RUNNER_IMAGES
+          from tools.release.images import IMAGES, ROOT
+
+          jobs = yaml.safe_load((ROOT / ".github/workflows/images.yml").read_text())["jobs"]
+          matrix = jobs["build"]["strategy"]["matrix"]["include"]
+          if sorted(row["name"] for row in matrix) != sorted("streamarr-" + name for name in IMAGES):
+              sys.exit("The workflow build matrix and the signed release images differ")
+          runners = [row for row in matrix if "target" in row]
+          if {row["target"]: row["name"] for row in runners} != RUNNER_IMAGES:
+              sys.exit("The published images do not match the runner targets")
+          for row in runners:
+              if (row["context"], row["file"]) != ("runner-context", "runner-context/Containerfile"):
+                  sys.exit(f"Unexpected build context for {row['name']}")
 
           # Read the Compose files directly rather than shelling out to
           # `docker compose config`: that command needs a populated .env (it

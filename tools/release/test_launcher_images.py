@@ -8,29 +8,19 @@ import unittest
 import zipfile
 from pathlib import Path
 
-import yaml
-
 from images.runners import build
 
 from . import images
 
 
 class RunnerImageTests(unittest.TestCase):
-    def test_build_matrix_and_signing_cover_the_same_images(self):
-        workflow = images.ROOT / ".github/workflows/images.yml"
-        jobs = yaml.safe_load(workflow.read_text())["jobs"]
-        matrix = jobs["build"]["strategy"]["matrix"]["include"]
-        self.assertCountEqual(
-            [x["name"] for x in matrix], ["streamarr-" + key for key in images.IMAGES]
-        )
-        self.assertEqual(
-            {row["target"]: row["name"] for row in matrix if "target" in row},
-            build.RUNNER_IMAGES,
-        )
-        for row in matrix:
-            if "target" in row:
-                self.assertEqual(row["file"], "runner-context/Containerfile")
-                self.assertEqual(row["context"], "runner-context")
+    def test_published_runners_have_release_images(self):
+        plan = build.build_plan(["all"])
+        self.assertCountEqual([row["runner"] for row in plan], build.RUNNER_IMAGES)
+        for row in plan:
+            name = build.RUNNER_IMAGES[row["runner"]]
+            self.assertIn(name.removeprefix("streamarr-"), images.IMAGES)
+            self.assertEqual(row["image"], f"ghcr.io/luebke-dev/{name}:dev")
 
     def test_one_base_and_one_agent_for_all_runners(self):
         catalog = build.build_plan(["all"])
