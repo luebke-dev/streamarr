@@ -319,20 +319,6 @@ const routes = [
         component: () => import('src/features/admin/collections/ListsPage.vue'),
       },
       {
-        path: 'page-layouts',
-        component: () => import('src/features/admin/content/PageLayoutsPage.vue'),
-      },
-      {
-        path: 'page-layouts/create',
-        meta: { pageTitle: 'pageLayouts.create' },
-        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
-      },
-      {
-        path: 'page-layouts/:guid',
-        meta: { pageTitle: 'pageLayouts.edit' },
-        component: () => import('src/features/admin/content/EditPageLayoutPage.vue'),
-      },
-      {
         path: 'indexers',
         component: () => import('src/features/admin/acquisition/indexers/IndexersPage.vue'),
       },

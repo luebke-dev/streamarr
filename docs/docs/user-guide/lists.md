@@ -75,7 +75,7 @@ To delete a list, select **Delete List** in the same menu and confirm. Your favo
 
 - Public lists show up in [search results](search.md) in their own **Lists** section, and display a *by &lt;user&gt;* chip so people know who curated them.
 - Other users can **like** your public and unlisted lists with the heart button; you cannot like your own lists.
-- Depending on the [home page layout](dashboard.md) configured by your admin, lists can also appear as rows on the home page.
+- [Add a list as a section](dashboard.md#customise-a-page) on Home or in a library.
 
 !!! tip "Share by link"
     Set a list to **Unlisted** to share it with friends via its link without making it visible to the whole server.

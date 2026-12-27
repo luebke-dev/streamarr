@@ -4,7 +4,7 @@ description: Add a notice to the Streamarr library and administration pages, sch
 
 # Banners
 
-Use a banner for a notice that signed-in users should see in Streamarr, such as a maintenance window. To feature a film, album or game, use a hero section in [Page Layouts](page-layouts.md).
+Use a banner for a notice that signed-in users should see in Streamarr, such as a maintenance window.
 
 ## Schedule a notice
 

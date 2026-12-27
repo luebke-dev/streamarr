@@ -18,9 +18,9 @@ Under **My account**, choose [Viewing History](history.md) to return to a previo
 
 Open **Settings → Profile → Parental control** to see the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
 
-## Home
+## Home and libraries
 
-Choose which rows you want to see and use the arrows to change their order. Select **Save**. You can [reset Home](dashboard.md#change-your-home-rows) to the layout your administrator provides.
+Choose **Home** or a library to [manage its sections](dashboard.md#customise-a-page). Save each page separately. Your choices follow your account across devices.
 
 ## Appearance
 

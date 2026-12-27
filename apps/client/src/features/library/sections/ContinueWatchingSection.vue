@@ -1,6 +1,6 @@
 <template>
   <div class="section-container">
-    <ContinueWatching :content-type="contentType" />
+    <ContinueWatching :content-type="contentType" :title="section.title" />
   </div>
 </template>
 
@@ -15,6 +15,6 @@ const props = defineProps({
 })
 
 const contentType = computed(
-  () => props.section.config?.content_type || playbackTypeFor(props.mediaType, null),
+  () => playbackTypeFor(props.mediaType, null) || props.section.config?.content_type || null,
 )
 </script>

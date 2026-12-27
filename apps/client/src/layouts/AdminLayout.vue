@@ -202,11 +202,6 @@ const groups = [
         label: 'adminMenu.massOperations',
         icon: 'mdi-pencil-box-multiple',
       },
-      {
-        to: '/admin/page-layouts',
-        label: 'adminMenu.pageLayouts',
-        icon: 'mdi-view-dashboard-edit',
-      },
       { to: '/admin/banners', label: 'adminMenu.banners', icon: 'mdi-bullhorn' },
     ],
   },

@@ -103,7 +103,6 @@ nav:
       - Folders and scans: administration/libraries.md
       - Metadata providers: administration/plugins.md
       - Collections and overlays: administration/smart-collections.md
-      - Page layouts: administration/page-layouts.md
       - Banners: administration/banners.md
     - Downloads:
       - Indexers: administration/indexers.md

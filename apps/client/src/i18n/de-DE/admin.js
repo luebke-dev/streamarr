@@ -40,7 +40,6 @@ export default {
     vouchers: 'Gutscheine',
     smartCollections: 'Smart Collections',
     massOperations: 'Massen-Operationen',
-    pageLayouts: 'Seiten-Layouts',
   },
   // Admin Settings Page
   adminSettings: {

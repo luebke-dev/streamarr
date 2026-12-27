@@ -161,7 +161,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
         !to.meta.localOnly &&
         (to.meta.isHome || to.params.mediaType)
       ) {
-        void preparePageLayout(authStore.isSuperuser, to.params.mediaType)
+        void preparePageLayout(to.params.mediaType)
       }
 
       // Allow navigation

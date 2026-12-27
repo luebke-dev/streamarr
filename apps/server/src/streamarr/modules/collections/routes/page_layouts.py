@@ -1,4 +1,4 @@
-"""Page Layout API Endpoints - Admin-configurable page layouts."""
+"""Shared defaults and account-specific pages for Home and library browsing."""
 
 import hashlib
 import json
@@ -41,7 +41,6 @@ from streamarr.infrastructure.observability.metrics import (
 from streamarr.modules.collections.models.list import List, ListVisibility
 from streamarr.modules.collections.models.page_layout import (
     PageLayout,
-    PageSection,
     SectionType,
 )
 from streamarr.modules.collections.schemas.page_layout import (
@@ -61,11 +60,11 @@ from streamarr.modules.collections.services.page_layout import PageLayoutService
 from streamarr.modules.collections.services.page_selection import (
     card_ids,
     continue_ids,
-    home_preferences,
     section_cards,
     selection_order,
     trim_mixed_lists,
 )
+from streamarr.modules.collections.services.personal_page import page_for_viewer
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.catalog_availability import (
     BrowseSources,
@@ -144,33 +143,23 @@ def _clamped_limit(value: Any, default: int = 20, maximum: int = _MAX_RENDERED_I
         return default
 
 
-def _section_type_value(section: PageSection) -> str:
+def _section_type_value(section: PageSectionRead) -> str:
     section_type = section.section_type
     return section_type.value if hasattr(section_type, "value") else str(section_type)
 
 
 def _layout_cache_key(
-    layout: PageLayout,
+    layout: PageLayoutRead,
     scope: str,
     current_user,
     permissions,
 ) -> str:
-    sections = [
-        {
-            "guid": str(section.guid),
-            "updated_at": section.updated_at.isoformat() if section.updated_at else None,
-            "order_index": section.order_index,
-            "enabled": section.is_enabled,
-        }
-        for section in sorted(layout.sections or [], key=lambda item: item.order_index)
-    ]
     token = {
         "scope": scope,
-        "inventory": 2,
-        "home": home_preferences(current_user) if layout.slug == "home" else None,
+        "inventory": 3,
         "layout_guid": str(layout.guid),
         "layout_updated_at": layout.updated_at.isoformat() if layout.updated_at else None,
-        "sections": sections,
+        "sections": [row.model_dump(mode="json") for row in layout.sections],
         "user_guid": str(current_user.guid),
         "ui_language": getattr(current_user, "ui_language", None),
         "is_superuser": bool(getattr(current_user, "is_superuser", False)),
@@ -271,7 +260,7 @@ async def _render_list_items(
 
 async def _render_list_section(
     db: DatabaseSession,
-    section: PageSection,
+    section: PageSectionRead,
     current_user,
     media_type: str | None = None,
     catalog_filter: ColumnElement[bool] | None = None,
@@ -327,7 +316,7 @@ async def _render_list_section(
         )
         list_obj = lists[0] if lists else None
 
-    if not list_obj:
+    if not list_obj or not _list_accessible(list_obj, current_user):
         return {"rendered_items": [], "rendered_list_guid": None}
 
     return {
@@ -388,7 +377,7 @@ async def _render_latest_items(
 
 async def _render_trailer_items(
     db: DatabaseSession,
-    section: PageSection,
+    section: PageSectionRead,
     media_type: str | None,
     current_user,
     permissions,
@@ -414,7 +403,7 @@ async def _render_trailer_items(
 
 async def _render_favorite_items(
     db: DatabaseSession,
-    section: PageSection,
+    section: PageSectionRead,
     media_type: str | None,
     current_user,
     catalog_filter: ColumnElement[bool] | None = None,
@@ -475,7 +464,7 @@ async def _render_trending_items(
 
 async def _render_section(
     db: DatabaseSession,
-    section: PageSection,
+    section: PageSectionRead,
     media_type: str | None,
     current_user,
     permissions,
@@ -591,7 +580,7 @@ def _section_has_content(section_payload: dict[str, Any]) -> bool:
 
 async def _client_section_will_be_empty(
     db: AsyncSession,
-    section: PageSection,
+    section: PageSectionRead,
     media_type: str | None,
     current_user,
 ) -> bool:
@@ -629,7 +618,7 @@ async def _client_section_will_be_empty(
 
 async def _render_layout_payload(
     db: DatabaseSession,
-    layout: PageLayout,
+    layout: PageLayout | PageLayoutRead,
     media_type: str | None,
     current_user,
     permissions,
@@ -637,19 +626,23 @@ async def _render_layout_payload(
     drop_empty: bool = True,
     continuing: list[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
-    payload = PageLayoutRead.model_validate(layout).model_dump(mode="json")
+    if isinstance(layout, PageLayout):
+        layout = page_for_viewer(layout, media_type, current_user)
+    payload = layout.model_dump(mode="json", exclude={"sections"})
     sources = await browse_sources(db, max_age_for_user(current_user), media_type)
     visible = await visible_catalog(db, current_user, permissions)
     used: set[uuid.UUID] = set()
     grouped = sources.grouped(db)
     rendered_sections = []
     dropped = 0
-    for section, hidden in selection_order(layout, media_type, current_user):
-        section_payload = PageSectionRead.model_validate(section).model_dump(mode="json")
+    for section in selection_order(layout):
+        if drop_empty and not section.is_enabled:
+            continue
+        section_payload = section.model_dump(mode="json")
         section_payload["rendered_items"] = []
         section_payload["rendered_prefix_lists"] = []
         section_payload["rendered_list_guid"] = None
-        if section.is_enabled and not hidden:
+        if section.is_enabled:
             try:
                 if section.section_type == SectionType.CONTINUE_WATCHING:
                     used.update(continuing or ())
@@ -673,9 +666,6 @@ async def _render_layout_payload(
                     exc,
                 )
         if drop_empty and section.is_enabled:
-            if hidden:
-                dropped += 1
-                continue
             section_type = section_payload.get("section_type")
             is_prerendered = section_type in _PRERENDERED_SECTION_TYPES
             if is_prerendered and not _section_has_content(section_payload):
@@ -772,7 +762,8 @@ async def _render_layout_response(
     # ``drop_empty`` feeds the cache key so the drop=true and drop=false
     # responses don't share storage.
     scope_with_flag = f"{scope}|library={media_type or ''}|drop_empty={int(bool(drop_empty))}"
-    key = _layout_cache_key(layout, scope_with_flag, current_user, permissions)
+    page = page_for_viewer(layout, media_type, current_user)
+    key = _layout_cache_key(page, scope_with_flag, current_user, permissions)
     if_none_match = request.headers.get("if-none-match")
     # Do not let transient client selections replace the ordinary cached page
     # or create unbounded cache variants for arbitrary query strings.
@@ -790,7 +781,7 @@ async def _render_layout_response(
         with observe_layout_render(scope, "miss"):
             payload = await _render_layout_payload(
                 db,
-                layout,
+                page,
                 media_type,
                 current_user,
                 permissions,
@@ -829,7 +820,7 @@ async def _render_layout_response(
 # ---------------------------------------------------------------------------
 
 
-_LAYOUT_CACHE_CONTROL = "private, max-age=300"
+_LAYOUT_CACHE_CONTROL = "private, no-store"
 
 
 @router.get("/slug/{slug}", response_model=PageLayoutRead)
@@ -838,6 +829,7 @@ async def get_layout_by_slug(
     current_user: CurrentUser,
     response: Response,
     slug: str,
+    defaults: bool = False,
 ):
     """Get an active page layout by slug (e.g. 'home')."""
     service = PageLayoutService(db)
@@ -845,7 +837,8 @@ async def get_layout_by_slug(
     if not layout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
-    return layout
+    media_type = layout.library.type if layout.library and slug != "home" else None
+    return page_for_viewer(layout, media_type, current_user, defaults=defaults)
 
 
 @router.get("/slug/{slug}/rendered", response_model=PageLayoutRenderedRead)
@@ -887,6 +880,7 @@ async def get_layout_for_library(
     current_user: CurrentUser,
     response: Response,
     library_guid: uuid.UUID,
+    defaults: bool = False,
 ):
     """Get page layout for a library, falling back to default 'home' layout."""
     service = PageLayoutService(db)
@@ -894,7 +888,11 @@ async def get_layout_for_library(
     if not layout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
-    return layout
+    media_type = await db.scalar(select(Library.type).where(Library.guid == library_guid))
+    if not media_type:
+        # A definition can exist before a library is registered. It has no personal scope yet.
+        return PageLayoutRead.model_validate(layout)
+    return page_for_viewer(layout, media_type, current_user, defaults=defaults)
 
 
 @router.get("/library/{library_guid}/rendered", response_model=PageLayoutRenderedRead)
@@ -942,6 +940,7 @@ async def get_layout_for_media_type(
     current_user: CurrentUser,
     response: Response,
     media_type: str,
+    defaults: bool = False,
 ):
     """Get page layout for a media type (e.g. 'movies', 'shows'), falling back to 'home' layout."""
     service = PageLayoutService(db)
@@ -949,7 +948,7 @@ async def get_layout_for_media_type(
     if not layout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
-    return layout
+    return page_for_viewer(layout, media_type, current_user, defaults=defaults)
 
 
 @router.get("/media-type/{media_type}/rendered", response_model=PageLayoutRenderedRead)

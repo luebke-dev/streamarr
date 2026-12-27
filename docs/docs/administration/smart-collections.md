@@ -8,7 +8,7 @@ Use **Smart Collections** to populate lists, **Poster Overlays** to add badges t
 
 ## Smart Collections
 
-Choose **Administration → Smart Collections → Add rule**. A rule reads a source, matches titles to your catalog and updates a list. You can show the list in a [layout section](page-layouts.md#add-sections).
+Choose **Administration → Smart Collections → Add rule**. A rule reads a source, matches titles to your catalog and updates a list. Anyone with access can add the list to [their Home or library page](../user-guide/dashboard.md#customise-a-page).
 
 ### A list of local movies from the 1990s
 
@@ -55,7 +55,7 @@ Check the existing rules before creating a new one. Some streaming-service rules
 
 ## Poster Overlays
 
-Open **Administration → Libraries**, select the library and open **Posters**. Switch a badge on or off to see the effect on the example cover. Each switch saves immediately. The example uses sample data. On real posters a badge appears only when Streamarr has the information and the viewer can access it.
+Open **Administration → Libraries**, select a library and open **Cards & overlays**. Choose **Poster** or **Continue**. The two tabs have independent switches for the badges below. Switch a badge on or off to see the effect on the example cover. Each switch saves immediately. The example uses sample data. On real posters a badge appears only when Streamarr has the information and the viewer can access it.
 
 | Library | Available badges |
 | --- | --- |
@@ -64,11 +64,13 @@ Open **Administration → Libraries**, select the library and open **Posters**. 
 | Games | Availability and age rating |
 | Books and audiobooks | Availability, file format, age rating and progress, configured separately |
 
-These defaults start enabled. Built-in badges use the viewer’s current permissions, playback rules and progress. They do not modify the source image. See [Reading poster badges](../user-guide/dashboard.md#reading-poster-badges) for the video quality rules.
+The **Continue** tab also controls the release year and, for movies, shows and games, the live preview. Turning off previews keeps the active frame and playback controls available. The progress bar follows the current episode or track. Games have no progress bar.
+
+New libraries start with these switches enabled. On upgrade, the Continue cards copy the library’s existing badge settings once. Built-in badges use the viewer’s current permissions, playback rules and progress. They do not modify the source image. See [Reading poster badges](../user-guide/dashboard.md#reading-poster-badges) for the video quality rules.
 
 ### Custom artwork
 
-Choose **Add template** in a library to place images or text on posters or backdrops. Use the stacking order to position one template over another. Templates shared between movies and shows are visible in both libraries.
+Choose **Add template** on the **Poster** tab to place images or text on posters or backdrops. Use the stacking order to position one template over another. Templates shared between movies and shows are visible in both libraries.
 
 Group conditions with *all* or *any*. For example, check `resolution.height` or `codecs.video`. You can also filter by title, media type, year, availability, minimum age, genre and audio codec. Without a condition, the template applies to every item in scope.
 

@@ -168,7 +168,7 @@ describe('Account overview', () => {
       ['profile', 'Profil'],
       ['security', 'Sicherheit'],
       ['devices', 'Meine Geräte'],
-      ['home', 'Startseite'],
+      ['home', 'Startseite und Bibliotheken'],
       ['appearance', 'Darstellung'],
       ['language', 'Sprachen'],
       ['playback', 'Wiedergabe'],

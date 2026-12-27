@@ -4,15 +4,14 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 from uuid import UUID
 
-from streamarr.modules.collections.models.page_layout import (
-    PageLayout,
-    PageSection,
-    SectionType,
+from streamarr.modules.collections.models.page_layout import SectionType
+from streamarr.modules.collections.schemas.page_layout import (
+    PageLayoutRead,
+    PageSectionRead,
 )
 from streamarr.modules.libraries.services.catalog_availability import media_card
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
-from streamarr.modules.users.services.user import display_preferences
 
 _CONTENT_TYPES = {
     "MOVIES": "movie",
@@ -23,42 +22,15 @@ _CONTENT_TYPES = {
 }
 
 
-def home_preferences(viewer) -> tuple[list[str], list[str]]:
-    """Quasar shares the web display preferences across all three clients."""
-    custom = display_preferences(viewer, "home", "web").get("custom")
-
-    def ids(name: str) -> list[str]:
-        values = custom.get(name) if isinstance(custom, dict) else None
-        return (
-            [v for v in values if isinstance(v, str)]
-            if isinstance(values, list)
-            else []
-        )
-
-    return ids("order"), ids("hidden")
-
-
-def selection_order(
-    layout: PageLayout, media_type: str | None, viewer
-) -> Iterator[tuple[PageSection, bool]]:
-    """Reserve Continue first, but leave the editor's saved order untouched."""
-    order, hidden = (
-        home_preferences(viewer)
-        if not media_type and layout.slug == "home"
-        else ([], [])
+def selection_order(layout: PageLayoutRead) -> list[PageSectionRead]:
+    """Reserve Continue first, then assign titles in the viewer's visible order."""
+    return sorted(
+        layout.sections,
+        key=lambda row: (
+            row.section_type != SectionType.CONTINUE_WATCHING,
+            row.order_index,
+        ),
     )
-    ranks = {guid: index for index, guid in enumerate(order)}
-    omitted = set(hidden)
-
-    def priority(section: PageSection):
-        return (
-            section.section_type != SectionType.CONTINUE_WATCHING,
-            ranks.get(str(section.guid), len(ranks)),
-            section.order_index,
-        )
-
-    for section in sorted(layout.sections or [], key=priority):
-        yield section, str(section.guid) in omitted
 
 
 async def continue_ids(

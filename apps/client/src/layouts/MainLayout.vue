@@ -39,20 +39,6 @@
               {{ t('drawer.myLists') }}
             </button>
           </nav>
-          <q-btn
-            v-if="
-              authStore.isSuperuser && layoutEditor?.layoutExists.value && !route.meta.localOnly
-            "
-            flat
-            dense
-            round
-            :icon="layoutEditMode ? 'mdi-pencil-off' : 'mdi-pencil'"
-            :color="layoutEditMode ? 'positive' : undefined"
-            :aria-label="layoutEditLabel"
-            @click="layoutEditor.toggleEditMode()"
-          >
-            <q-tooltip>{{ layoutEditLabel }}</q-tooltip>
-          </q-btn>
           <PartyButton :games="linksList.some((item) => item.link === '/games')" />
           <RemoteControlButton />
 
@@ -282,7 +268,7 @@ import CouchSelectionBar from 'src/features/gaming/couch-play/CouchSelectionBar.
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { logger } from 'src/shared/utils/logger'
-import { provideLayoutToolbar } from 'src/features/library/home/useLayoutEditor'
+import { libraryPages } from 'src/features/library/home/libraryPages'
 import { preparePageLayout } from 'src/features/library/home/homeSections'
 import { isAndroidApp, isDesktopApp, isIosApp } from 'src/platform/runtime'
 import { activeMobileTab } from 'src/shared/navigation/mobileNav'
@@ -301,11 +287,6 @@ const $q = useQuasar()
 const { t } = useI18n()
 const pageTitle = providePageTitle(route)
 providePartyConnection()
-const layoutEditor = provideLayoutToolbar()
-const layoutEditMode = computed(() => layoutEditor.value?.editMode.value)
-const layoutEditLabel = computed(() =>
-  t(layoutEditMode.value ? 'pageLayouts.exitEditMode' : 'pageLayouts.editLayout'),
-)
 const authStore = useAuthStore()
 const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
@@ -349,27 +330,12 @@ const {
   controllerSearch,
 } = useHeaderSearch(router)
 
-const libraryIcons = {
-  MOVIES: 'mdi-movie',
-  SHOWS: 'mdi-television-classic',
-  MUSIC: 'mdi-music',
-  GAMES: 'mdi-gamepad-variant',
-  BOOKS: 'mdi-book-open-page-variant',
-}
-const linksList = computed(() => {
-  if (!settingsStore.availableLibrariesLoaded || !settingsStore.availableLibraries?.length)
-    return []
-  const allowed = authStore.user?.allowed_libraries
-  return settingsStore.availableLibraries
-    .filter(({ type, enabled }) => enabled && (!allowed?.length || allowed.includes(type)))
-    .map(({ type }) => ({
-      type,
-      title: t(type.toLowerCase()),
-      icon: libraryIcons[type] || 'mdi-folder',
-      link: `/${type.toLowerCase()}`,
-      name: listItemTypeFromSearchResult({ type }),
-    }))
-})
+const linksList = computed(() =>
+  libraryPages(settingsStore, authStore.user?.allowed_libraries, t).map((page) => ({
+    ...page,
+    name: listItemTypeFromSearchResult({ type: page.type }),
+  })),
+)
 
 function prepareLibrary(type) {
   const connection = navigator.connection
@@ -383,7 +349,7 @@ function prepareLibrary(type) {
   )
     return
   if (type ? route.params.mediaType === type.toLowerCase() : route.meta.isHome) return
-  return preparePageLayout(authStore.isSuperuser, type)
+  return preparePageLayout(type)
 }
 
 // Android keeps its bottom bar even in landscape.

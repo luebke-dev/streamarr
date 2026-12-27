@@ -11,18 +11,22 @@ export function useLayoutOptions() {
   let request
   const toOption = ({ id, name }) => ({ value: id, label: name })
 
-  // Inline editing can be opened while the toolbar is already loading choices.
+  // Share the lookups across dialogs. An unavailable source must not empty other selectors.
   function loadReferenceData() {
-    request ??= Promise.all([getGenres(), allLists(), getPlatforms()])
-      .then(([genres, lists, platforms]) => {
-        genreOptions.value = genres.map(toOption)
-        listOptions.value = lists.map(({ guid, name }) => ({ value: guid, label: name }))
-        platformOptions.value = platforms.map(toOption)
-      })
-      .catch((error) => {
-        request = null
-        logger.error('Failed to load layout options', error)
-      })
+    request ??= Promise.allSettled([getGenres(), allLists(), getPlatforms()]).then(
+      ([genres, lists, platforms]) => {
+        if (genres.status === 'fulfilled') genreOptions.value = genres.value.map(toOption)
+        if (lists.status === 'fulfilled')
+          listOptions.value = lists.value.map(({ guid, name }) => ({ value: guid, label: name }))
+        if (platforms.status === 'fulfilled') platformOptions.value = platforms.value.map(toOption)
+        for (const result of [genres, lists, platforms]) {
+          if (result.status === 'rejected') {
+            request = null
+            logger.error('Failed to load layout options', result.reason)
+          }
+        }
+      },
+    )
     return request
   }
 

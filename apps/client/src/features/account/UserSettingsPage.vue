@@ -359,7 +359,7 @@
             </q-card>
           </template>
           <keep-alive>
-            <HomeSection v-if="active === 'home'" />
+            <HomeSection v-if="active === 'home'" :key="authStore.user?.guid" />
           </keep-alive>
           <DesktopUpdatesSection v-if="isDesktop && active === 'updates'" />
           <PlaybackSection v-if="active === 'playback'" />
@@ -520,7 +520,6 @@ const selected = computed(() =>
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
 usePageTitle(() => (selected.value ? 'settings.' + active.value : null))
 const sectionHints = {
-  appearance: 'settings.colors.hint',
   home: 'settings.homeHint',
   gaming: 'settings.gamingDescription',
   playback: 'settings.playbackDescription',

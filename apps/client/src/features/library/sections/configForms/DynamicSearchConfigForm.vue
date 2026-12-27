@@ -6,7 +6,6 @@
     :genre-options="genreOptions"
     :platform-options="platformOptions"
     mode="full"
-    @update:filters="config.filters = $event"
   />
   <q-input
     v-model.number="config.max_items"

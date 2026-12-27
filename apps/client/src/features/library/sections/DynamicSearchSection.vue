@@ -11,6 +11,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { searchMedia } from 'src/features/search/searchApi'
 import { useSectionData, buildSearchPayload } from 'src/features/library/home/useSectionData'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
@@ -26,7 +27,10 @@ const filters = computed(() => {
   const values = props.section.config?.filters || {}
   return { ...values, media_type: values.media_type || props.mediaType }
 })
-const sectionTitle = computed(() => props.section.title || 'Collection')
+const { t } = useI18n()
+const sectionTitle = computed(
+  () => props.section.title || t('pageLayouts.sectionTypes.dynamicSearch'),
+)
 
 const { items, loading } = useSectionData({
   section: () => props.section,

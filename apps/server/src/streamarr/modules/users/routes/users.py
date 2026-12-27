@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
 from streamarr.api.rate_limit import rate_limit
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.collections.services.personal_page import personal_sections
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_LOAD_OPTIONS
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -457,6 +458,15 @@ def _gaming_prefs_from(user) -> UserGamingPreferences:
     )
 
 
+def _display_prefs_data(prefs: UserDisplayPreferences, preference_id: str, client: str) -> dict:
+    if client == "web":
+        try:
+            personal_sections(preference_id, prefs.custom)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid page sections") from exc
+    return prefs.model_dump() | {"preference_id": preference_id, "client": client}
+
+
 def _display_prefs_from(
     user,
     preference_id: str,
@@ -532,9 +542,7 @@ async def update_my_display_preferences(
     client: str = Query("web", min_length=1, max_length=80),
 ) -> UserDisplayPreferences:
     """Update the current user's display preferences for a client/view id."""
-    preference_data = prefs.model_dump()
-    preference_data["preference_id"] = preference_id
-    preference_data["client"] = client
+    preference_data = _display_prefs_data(prefs, preference_id, client)
     service = UserService(db)
     updated_user = await service.update_display_preferences(
         current_user,
@@ -661,9 +669,7 @@ async def update_user_display_preferences(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    preference_data = prefs.model_dump()
-    preference_data["preference_id"] = preference_id
-    preference_data["client"] = client
+    preference_data = _display_prefs_data(prefs, preference_id, client)
     updated_user = await service.update_display_preferences(
         user,
         display_preference_key(preference_id, client),

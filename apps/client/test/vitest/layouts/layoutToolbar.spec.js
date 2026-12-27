@@ -2,23 +2,11 @@ import { mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createI18n } from 'vue-i18n'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { providePageTitle, usePageTitle } from 'src/shared/navigation/usePageTitle'
 import routes from 'src/router/routes'
 import de from 'src/i18n/de-DE'
 import en from 'src/i18n/en-US'
-import {
-  provideLayoutEditor,
-  provideLayoutToolbar,
-  useLayoutEditor,
-} from 'src/features/library/home/useLayoutEditor'
-
-vi.mock('src/features/admin/content/contentAdminService', () => ({
-  getGenres: async () => [],
-  getLists: async () => [],
-  getPlatforms: async () => [],
-}))
-
 it('resolves translated titles for every main page and library without loading page data', () => {
   const router = createRouter({ history: createMemoryHistory(), routes })
   const route = reactive({ meta: {}, params: {} })
@@ -84,37 +72,7 @@ it('clears a contextual title on navigation and ignores late changes from the pr
   host.unmount()
 })
 
-it('only exposes the mounted layout editor and discards late results from an old page', async () => {
-  const page = ref('home')
-  let toolbar
-  const list = defineComponent({
-    setup() {
-      const editor = useLayoutEditor()
-      provideLayoutEditor(editor)
-      return () => null
-    },
-  })
-  const shell = mount({
-    setup() {
-      toolbar = provideLayoutToolbar()
-      return () => (page.value ? h(list, { key: page.value }) : null)
-    },
-  })
-  const home = toolbar.value
-  home.layoutExists.value = true
-  home.toggleEditMode()
-  expect(home.editMode.value).toBe(true)
-  page.value = null
-  await nextTick()
-  expect(toolbar.value).toBeNull()
-  page.value = 'movies'
-  await nextTick()
-  const movies = toolbar.value
-  expect(movies).not.toBe(home)
-  home.init('stale', [])
-  expect(movies.editMode.value).toBe(false)
-  expect(movies.layoutExists.value).toBe(false)
-  expect(movies.layoutGuid.value).toBeNull()
-  shell.unmount()
-  expect(toolbar.value).toBeNull()
+it('has no admin route for personal layouts', () => {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  expect(router.getRoutes().some(({ path }) => path.startsWith('/admin/page-layouts'))).toBe(false)
 })

@@ -11,24 +11,17 @@
       :platform-options="platformOptions"
       mode="availability"
       class="q-pa-sm"
-      @update:filters="config.filters = $event"
     />
   </q-expansion-item>
   <ListSourceFields
     v-model:list-guid="config.list_guid"
     v-model:update-source="config.list_update_source"
-    :labels="options.labels"
+    v-model:prefix="config.list_update_source_prefix"
+    multiple-rows
     :list-options="listOptions"
   />
   <q-input
-    v-model="config.list_update_source_prefix"
-    :label="options.labels.listUpdateSourcePrefix"
-    outlined
-    dense
-    clearable
-    :hint="options.labels.listUpdateSourcePrefixHint"
-  />
-  <q-input
+    v-if="config.list_update_source_prefix && config.list_update_source_prefix !== 'rec:for_you:'"
     v-model.number="config.max_rows"
     :label="options.labels.maxRows"
     type="number"

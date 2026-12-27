@@ -27,60 +27,6 @@ export async function deleteBanner(guid) {
   return response.data
 }
 
-// --- Page layouts ---
-
-export async function getPageLayouts() {
-  const response = await api.get('/api/page-layouts')
-  return response.data
-}
-
-export async function getPageLayout(guid) {
-  const response = await api.get(`/api/page-layouts/${guid}`)
-  return response.data
-}
-
-export async function createPageLayout(data) {
-  const response = await api.post('/api/page-layouts', data)
-  return response.data
-}
-
-export async function updatePageLayout(guid, data) {
-  const response = await api.put(`/api/page-layouts/${guid}`, data)
-  return response.data
-}
-
-export async function deletePageLayout(guid) {
-  const response = await api.delete(`/api/page-layouts/${guid}`)
-  return response.data
-}
-
-export async function updateSectionsOrder(layoutGuid, sectionOrder) {
-  const response = await api.put(`/api/page-layouts/${layoutGuid}/sections-order`, {
-    section_order: sectionOrder,
-  })
-  return response.data
-}
-
-// --- Page layout sections ---
-
-export async function createPageLayoutSection(layoutGuid, payload) {
-  const response = await api.post(`/api/page-layouts/${layoutGuid}/sections`, payload)
-  return response.data
-}
-
-export async function updatePageLayoutSection(layoutGuid, sectionGuid, payload) {
-  const response = await api.put(
-    `/api/page-layouts/${layoutGuid}/sections/${sectionGuid}`,
-    payload,
-  )
-  return response.data
-}
-
-export async function deletePageLayoutSection(layoutGuid, sectionGuid) {
-  const response = await api.delete(`/api/page-layouts/${layoutGuid}/sections/${sectionGuid}`)
-  return response.data
-}
-
 // --- Lists administration ---
 
 export async function getAdminLists(params) {

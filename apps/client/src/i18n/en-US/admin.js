@@ -40,7 +40,6 @@ export default {
     vouchers: 'Vouchers',
     smartCollections: 'Smart Collections',
     massOperations: 'Mass Operations',
-    pageLayouts: 'Page Layouts',
   },
   // Admin Settings Page
   adminSettings: {

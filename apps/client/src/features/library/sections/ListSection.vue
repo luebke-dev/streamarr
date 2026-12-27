@@ -1,7 +1,7 @@
 <template>
   <MediaRowSection
     v-if="forYou"
-    :title="$t('recs.for_you')"
+    :title="section.title || $t('recs.for_you')"
     :items="recommendations"
     :see-all-filters="rowFilters({ for_you: true })"
     :loading="loading"

@@ -2,11 +2,7 @@ import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import PlaybackChoices from 'src/features/library/details/PlaybackChoices.vue'
-import {
-  arrangeHome,
-  readHomePreferences,
-  saveHomePreferences,
-} from 'src/features/library/home/homeSections'
+import { pageDefinition, savePageSections } from 'src/features/library/home/homeSections'
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: 'de-DE' }) }))
@@ -15,21 +11,31 @@ vi.mock('src/shared/session/auth', () => ({
 }))
 vi.mock('src/shared/api/client', () => ({ api }))
 
-it('orders only enabled rows, preserves defaults and appends new rows', () => {
-  const rows = ['a', 'b', 'c', 'd', 'e'].map((guid) => ({ guid, is_enabled: guid !== 'b' }))
-  const custom = { order: ['b', 'c', 'missing', 'a'], hidden: ['d'] }
-  expect(arrangeHome(rows, custom).map((r) => r.guid)).toEqual(['c', 'a', 'e'])
-  expect(arrangeHome(rows, custom, true).map((r) => r.guid)).toEqual(['c', 'a', 'd', 'e'])
-  expect(arrangeHome(rows, {}).map((r) => r.guid)).toEqual(['a', 'c', 'd', 'e'])
-})
-it('uses account display preferences for the home view only', async () => {
-  const custom = { order: ['foo'], hidden: [] }
-  api.get.mockResolvedValue({ data: { custom } })
-  expect(await readHomePreferences()).toEqual(custom)
-  await saveHomePreferences(custom)
+it('edits definitions only and saves personal rows under the selected account page', async () => {
+  const row = {
+    guid: 'abc',
+    section_type: 'favorites',
+    config: {},
+    title: 'Picks',
+    is_enabled: false,
+  }
+  const section = { ...row, order_index: 41, rendered_items: [{ title: 'stale' }] }
+  api.get.mockResolvedValue({ data: { sections: [section] } })
+  expect(await pageDefinition('MOVIES')).toEqual([row])
+  expect(api.get).toHaveBeenCalledWith('/api/page-layouts/media-type/movies', {})
+  await savePageSections('MOVIES', [section])
+  expect(api.put).toHaveBeenCalledWith('/api/users/me/display-preferences/library-movies', {
+    preference_id: 'library-movies',
+    custom: { sections: [row] },
+  })
+  await pageDefinition(null, true)
+  expect(api.get).toHaveBeenCalledWith('/api/page-layouts/slug/home', {
+    params: { defaults: true },
+  })
+  await savePageSections(null, null)
   expect(api.put).toHaveBeenCalledWith('/api/users/me/display-preferences/home', {
     preference_id: 'home',
-    custom,
+    custom: {},
   })
 })
 const files = [

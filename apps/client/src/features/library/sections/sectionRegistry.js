@@ -1,16 +1,4 @@
-/**
- * Central Section Registry — single source of truth for section types.
- *
- * Every place that needs to map a `section_type` string to a runtime component,
- * config form, icon, human label, or default config derives it from here.
- * Adding a new section type = one entry here (+ its component / config form),
- * not a literal edited in 7 files.
- *
- * Components and config forms are wrapped in `defineAsyncComponent` so that
- * modules which only need icons/labels (e.g. SectionEditOverlay,
- * EditPageLayoutPage) do not eagerly pull every section chunk into their bundle,
- * and so the registry never creates a circular import.
- */
+// Keep labels and default settings available without loading the section or its form.
 import { defineAsyncComponent, h } from 'vue'
 
 // Keep the row's space while loading its module. Without this, every row below
@@ -27,7 +15,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/HeroCarouselConfigForm.vue'),
     ),
-    icon: 'mdi-image-multiple',
     label: 'Hero Carousel',
     labelKey: 'pageLayouts.sectionTypes.heroCarousel',
     defaultConfig: { source_type: 'trending', filters: {} },
@@ -37,7 +24,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
     ),
-    icon: 'mdi-tag',
     label: 'Specific Genre',
     labelKey: 'pageLayouts.sectionTypes.genre',
     defaultConfig: { filters: {}, max_items: 20 },
@@ -47,7 +33,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
     ),
-    icon: 'mdi-tag-multiple',
     label: 'All Genres',
     labelKey: 'pageLayouts.sectionTypes.allGenres',
     defaultConfig: { filters: {}, max_items_per_genre: 20 },
@@ -57,7 +42,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/ListSectionConfigForm.vue'),
     ),
-    icon: 'mdi-format-list-bulleted',
     label: 'List',
     labelKey: 'pageLayouts.sectionTypes.list',
     defaultConfig: { filters: {}, max_items: 20, max_rows: 5 },
@@ -67,7 +51,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/DynamicSearchConfigForm.vue'),
     ),
-    icon: 'mdi-magnify',
     label: 'Dynamic Search',
     labelKey: 'pageLayouts.sectionTypes.dynamicSearch',
     defaultConfig: { filters: { sort_order: 'desc' }, max_items: 20 },
@@ -77,7 +60,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/LatestItemsConfigForm.vue'),
     ),
-    icon: 'mdi-clock-outline',
     label: 'Latest Items',
     labelKey: 'pageLayouts.sectionTypes.latestItems',
     defaultConfig: { max_items: 20 },
@@ -89,7 +71,6 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/ContinueWatchingConfigForm.vue'),
     ),
-    icon: 'mdi-play-circle',
     label: 'Continue Watching',
     labelKey: 'pageLayouts.sectionTypes.continueWatching',
     defaultConfig: {},
@@ -97,7 +78,6 @@ export const sectionRegistry = {
   favorites: {
     component: asyncSection(() => import('src/features/library/sections/FavoritesSection.vue')),
     configForm: null,
-    icon: 'mdi-heart',
     label: 'Favorites',
     labelKey: 'pageLayouts.sectionTypes.favorites',
     defaultConfig: {},
@@ -107,7 +87,6 @@ export const sectionRegistry = {
     unique: true,
     component: asyncSection(() => import('src/features/gaming/launchers/GameLaunchersSection.vue')),
     configForm: null,
-    icon: 'mdi-rocket-launch-outline',
     label: 'Launchers',
     labelKey: 'launchers.title',
     defaultConfig: {},
@@ -115,7 +94,6 @@ export const sectionRegistry = {
   platforms: {
     component: asyncSection(() => import('src/features/library/sections/PlatformsSection.vue')),
     configForm: null,
-    icon: 'mdi-gamepad-variant',
     label: 'Platforms',
     labelKey: 'pageLayouts.sectionTypes.platforms',
     defaultConfig: {},
@@ -125,14 +103,11 @@ export const sectionRegistry = {
     configForm: defineAsyncComponent(
       () => import('src/features/library/sections/configForms/TrailersConfigForm.vue'),
     ),
-    icon: 'mdi-movie-open-play',
     label: 'Trailers',
     labelKey: 'pageLayouts.sectionTypes.trailers',
     defaultConfig: { max_items: 20 },
   },
 }
-
-const DEFAULT_ICON = 'mdi-view-dashboard'
 
 /** Ordered list of section types (drives dropdowns / option lists). */
 export const sectionTypes = Object.keys(sectionRegistry)
@@ -145,11 +120,6 @@ export function getSectionComponent(type) {
 /** Config form component for a type (null when the type has no config form). */
 export function getSectionConfigForm(type) {
   return sectionRegistry[type]?.configForm || null
-}
-
-/** Icon name for a type, falling back to a generic dashboard icon. */
-export function getSectionIcon(type) {
-  return sectionRegistry[type]?.icon || DEFAULT_ICON
 }
 
 /**
@@ -179,17 +149,15 @@ export function getSectionTypeOptions(t, layout) {
       if (!layout || layout.section?.section_type === type) return true
       const entry = sectionRegistry[type]
       if (entry.mediaType && layout.mediaType !== entry.mediaType) return false
+      if (type === 'platforms' && layout.mediaType && layout.mediaType !== 'GAMES') return false
+      if (
+        type === 'platforms' &&
+        layout.libraries &&
+        !layout.libraries.some(({ type }) => type === 'GAMES')
+      )
+        return false
+      if (type === 'trailers' && layout.mediaType === 'MUSIC') return false
       return !entry.unique || !layout.sections?.some((row) => row.section_type === type)
     })
     .map((type) => ({ value: type, label: getSectionLabel(type, t) }))
-}
-
-/** Map of type -> config form component, for types that have one. */
-export function getSectionConfigComponents() {
-  const map = {}
-  for (const type of sectionTypes) {
-    const form = getSectionConfigForm(type)
-    if (form) map[type] = form
-  }
-  return map
 }

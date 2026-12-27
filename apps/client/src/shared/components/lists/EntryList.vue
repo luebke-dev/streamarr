@@ -4,7 +4,7 @@
     class="service-list"
     :class="{ 'admin-config': !embedded && !personal, 'personal-list': personal }"
   >
-    <div v-if="embedded" class="row items-center q-mb-md q-gutter-sm">
+    <div v-if="embedded && !personal" class="row items-center q-mb-md q-gutter-sm">
       <h3 class="text-h6 q-my-none col">{{ title }}</h3>
       <q-btn
         v-if="addLabel"
@@ -72,7 +72,7 @@
       </div>
       <q-skeleton v-if="loading && !rows.length" dark height="86px" class="rounded-borders" />
       <p
-        v-else-if="!rows.length && !error && !filter"
+        v-else-if="emptyLabel && !rows.length && !error && !filter"
         role="status"
         class="text-grey-5 q-py-md q-ma-none"
       >
@@ -159,10 +159,12 @@ function sort(key) {
     border-radius: 9px;
   }
 }
-.personal-list {
+.personal-list:where(.q-page) {
   width: min(100%, 980px);
   margin-inline: auto;
   padding: clamp(16px, 3vw, 36px);
+}
+.personal-list {
   padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }
 // QPageSticky tracks the full footer, including the mini player and mobile tabs.

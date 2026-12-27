@@ -34,7 +34,7 @@
       clearable
     />
     <div v-if="showAvailability || showPoster" class="row q-col-gutter-sm">
-      <div v-if="showAvailability" class="col-6">
+      <div v-if="showAvailability" class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.availability"
           :label="$t('pageLayouts.availabilityLabel')"
@@ -46,7 +46,7 @@
           clearable
         />
       </div>
-      <div v-if="showPoster" class="col-6">
+      <div v-if="showPoster" class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_poster"
           :label="$t('pageLayouts.hasPoster')"
@@ -60,7 +60,7 @@
       </div>
     </div>
     <div v-if="showBackdrop || showDescription" class="row q-col-gutter-sm">
-      <div v-if="showBackdrop" class="col-6">
+      <div v-if="showBackdrop" class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_backdrop"
           :label="options.labels.hasBackdrop"
@@ -72,7 +72,7 @@
           clearable
         />
       </div>
-      <div v-if="showDescription" class="col-6">
+      <div v-if="showDescription" class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_description"
           :label="$t('pageLayouts.hasDescription')"
@@ -86,7 +86,7 @@
       </div>
     </div>
     <div v-if="showUserStates" class="row q-col-gutter-sm">
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.is_favorite"
           :label="options.labels.favoriteState"
@@ -98,7 +98,7 @@
           clearable
         />
       </div>
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.is_played"
           :label="options.labels.playedState"
@@ -112,7 +112,7 @@
       </div>
     </div>
     <div v-if="showMetadata" class="row q-col-gutter-sm">
-      <div class="col-4">
+      <div class="col-12 col-sm-4">
         <q-input
           v-model="filtersModel.studio_name"
           :label="options.labels.studio"
@@ -121,7 +121,7 @@
           clearable
         />
       </div>
-      <div class="col-4">
+      <div class="col-12 col-sm-4">
         <q-input
           v-model="filtersModel.container"
           :label="options.labels.container"
@@ -130,7 +130,7 @@
           clearable
         />
       </div>
-      <div class="col-4">
+      <div class="col-12 col-sm-4">
         <q-input
           v-model="filtersModel.content_rating"
           :label="options.labels.contentRating"
@@ -141,7 +141,7 @@
       </div>
     </div>
     <div v-if="showYear" class="row q-col-gutter-sm">
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-input
           v-model.number="filtersModel.year_from"
           :label="$t('pageLayouts.yearFrom')"
@@ -150,7 +150,7 @@
           dense
         />
       </div>
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-input
           v-model.number="filtersModel.year_to"
           :label="$t('pageLayouts.yearTo')"
@@ -161,7 +161,7 @@
       </div>
     </div>
     <div v-if="showSort" class="row q-col-gutter-sm">
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.sort_by"
           :label="$t('pageLayouts.sortBy')"
@@ -173,7 +173,7 @@
           clearable
         />
       </div>
-      <div class="col-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.sort_order"
           :label="$t('pageLayouts.sortOrder')"
@@ -197,7 +197,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 
 const props = defineProps({
   filters: {
@@ -222,24 +222,8 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['update:filters'])
-const filtersModel = ref({})
-
-watch(
-  () => props.filters,
-  (filters) => {
-    filtersModel.value = { ...(filters || {}) }
-  },
-  { immediate: true, deep: true },
-)
-
-watch(
-  filtersModel,
-  (filters) => {
-    emit('update:filters', { ...filters })
-  },
-  { deep: true },
-)
+// The dialog owns an isolated draft. Bind to that copy without two deep watchers.
+const filtersModel = computed(() => props.filters)
 
 const modeConfig = computed(() => {
   const modes = {
@@ -278,9 +262,16 @@ const modeConfig = computed(() => {
   return modes[props.mode] || modes.full
 })
 
-const showMediaType = computed(() => Boolean(modeConfig.value.showMediaType))
+const showMediaType = computed(
+  () => !props.options.library && Boolean(modeConfig.value.showMediaType),
+)
 const showGenre = computed(() => Boolean(modeConfig.value.showGenre))
-const showPlatform = computed(() => Boolean(modeConfig.value.showPlatform))
+const showPlatform = computed(
+  () =>
+    props.options.games &&
+    Boolean(modeConfig.value.showPlatform) &&
+    (!props.filters.media_type || props.filters.media_type === 'GAMES'),
+)
 const showAvailability = computed(() => Boolean(modeConfig.value.showAvailability))
 const showPoster = computed(() => Boolean(modeConfig.value.showPoster))
 const showBackdrop = computed(() => Boolean(modeConfig.value.showBackdrop))
