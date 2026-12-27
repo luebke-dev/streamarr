@@ -28,7 +28,14 @@ If a title has several ROMs, choose **ROM version** on its detail page. Compare 
 
 Steam opens in Big Picture. When GE-Proton is available, choose it in a game's **Properties → Compatibility**. Windows launchers such as Battle.net run through Wine.
 
-For Epic Games, GOG and Amazon Games, choose **Sign in**, finish the login and select a title in the list. Choose **Install** and confirm the download. Installed titles offer **Play**. You can refresh the library or sign out from the same list. Games, subscriptions and store accounts are separate from Streamarr.
+For Epic Games, GOG and Amazon Games, choose **Sign in**. Scan the QR code or copy the link into your own browser. Check the store address before signing in. Enter your password and two-factor code only on the store’s website.
+
+- For Epic, copy the `authorizationCode` value or the complete JSON response.
+- For GOG or Amazon, copy the final address from the browser’s address bar.
+
+Paste the result in the private launcher window and choose **Continue**. Treat the response as a secret. Never share it in chat or screenshots. Steam uses its own Big Picture sign-in and Battle.net uses its normal login window.
+
+Select a title in the list, choose **Install** and confirm the download. Installed titles offer **Play**. You can refresh the library or sign out from the same list. Games, subscriptions and store accounts are separate from Streamarr.
 
 Selecting a launcher with an active session lets you resume it. A launcher login does not start a broadcast automatically. If you are already broadcasting, stop sharing before entering account details.
 

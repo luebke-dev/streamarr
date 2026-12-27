@@ -184,15 +184,34 @@ def test_login_requires_an_exact_provider_return_and_discards_account_data():
     )
     callback = store_auth._AMAZON_REDIRECT + "?openid.oa2.authorization_code=abc"
     assert store_auth.response("amazon", callback + "&other=private") == callback
-    for target in (
-        "https://gog.com.other.example/",
-        "http://auth.gog.com",
-        "https://auth.gog.com@other.example/",
-        "https://auth.gog.com:8888/",
-        "file:///test",
-    ):
-        assert not store_auth._trusted_page("gog", target)
-    assert store_auth._trusted_page("gog", store_auth.LOGIN_PAGES["gog"])
+    assert store_auth._callback("amazon", callback + "&other=private") == callback
+    assert store_auth._callback("epic", ' {"authorizationCode":"once"} ') == "once"
+    assert store_auth._callback("epic", "once") == "once"
+    assert store_auth._callback("gog", store_auth._GOG_REDIRECT + "?code=abc") == "abc"
+    for broken in ("", "https://[", "https://example.org/", "x" * 17000, "a b", "a\nb"):
+        for key in ("gog", "amazon", "epic"):
+            assert not store_auth._callback(key, broken)
+
+
+@pytest.mark.parametrize("key", ["epic", "gog", "amazon"])
+def test_login_opens_only_provider_urls_and_can_be_cancelled(key):
+    url = (
+        store_auth.LOGIN_PAGES.get(key)
+        or "https://amazon.com/ap/signin?provider=fixture"
+    )
+    with patch.object(store_auth, "_open_sign_in", return_value=None) as prompt:
+        assert store_auth.authorize(key, url) is None
+        for wrong in (
+            "https://gog.com.other.example/",
+            "http://auth.gog.com",
+            "https://auth.gog.com@other.example/",
+            "https://auth.gog.com:8888/",
+            "file:///test",
+            "https://amazon.com/ap/signin/other",
+        ):
+            with pytest.raises(SetupError):
+                store_auth.authorize(key, wrong)
+        prompt.assert_called_once_with(key, url)
 
 
 def test_one_time_code_is_never_passed_on_command_line(tmp_path):

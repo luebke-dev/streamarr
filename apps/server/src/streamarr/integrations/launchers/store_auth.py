@@ -1,4 +1,4 @@
-"""Interactive, ephemeral sign-in inside the player's own runner.
+"""External browser sign-in for the three command-line stores.
 
 Only the provider's final response is passed to the store tool. Nothing in
 this module is exposed to the API, the inventory report or the game logs.
@@ -7,7 +7,9 @@ this module is exposed to the API, the inventory report or the game logs.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import sys
 import sysconfig
 from importlib import import_module
@@ -38,31 +40,6 @@ _AMAZON_REDIRECT = "https://www.amazon.com/"
 ERROR = "Sign-in failed. Close the store and try again."
 
 
-def _trusted_page(key: str, url: str) -> bool:
-    """An embedded sign-in page is not a general-purpose browser."""
-    domains = {"amazon": "amazon.com", "epic": "epicgames.com", "gog": "gog.com"}
-    try:
-        parsed = urlsplit(url)
-        host = parsed.hostname or ""
-        if (
-            parsed.scheme != "https"
-            or parsed.port not in (443, None)
-            or parsed.username is not None
-        ):
-            return False
-    except ValueError:
-        return False
-    return key in domains and any(
-        host == root or host.endswith("." + root)
-        for root in (
-            domains[key],
-            "challenges.cloudflare.com",
-            "hcaptcha.com",
-            "recaptcha.net",
-        )
-    )
-
-
 def _matches(url: str, expected: str) -> bool:
     target, origin = urlsplit(url), urlsplit(expected)
     return (
@@ -91,7 +68,7 @@ def response(key: str, url: str, body: bytes = b"") -> str | None:
         code = codes[0] if len(codes) == 1 else None
     elif key == "amazon" and _matches(url, _AMAZON_REDIRECT):
         codes = parse_qs(urlsplit(url).query).get("openid.oa2.authorization_code", [])
-        if len(codes) == 1 and codes[0].isprintable():
+        if len(codes) == 1 and codes[0].isascii() and codes[0].isprintable():
             # Nile consumes a redirect URL. Discard all unrelated account fields.
             return (
                 _AMAZON_REDIRECT
@@ -108,16 +85,22 @@ def response(key: str, url: str, body: bytes = b"") -> str | None:
     )
 
 
-def _browser():
-    # The agent starts with -I -S, including in the base and inventory images.
-    # Load only the distro's bindings when opening a store sign-in page.
-    site = sysconfig.get_path("platlib")
-    if site not in sys.path:
-        sys.path.append(site)
-    gi = import_module("gi")
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("WebKit2", "4.1")
-    return import_module("gi.repository.Gtk"), import_module("gi.repository.WebKit2")
+def _callback(key: str, text: str) -> str | None:
+    """Parse only the store's return, never arbitrary browser contents."""
+    if len(text) > 16384:
+        return None
+    text = text.strip()
+    if not text or not text.isascii():
+        return None
+    if key == "epic":
+        if not text.startswith("{"):
+            text = json.dumps({"authorizationCode": text})
+        return response(key, _EPIC_REDIRECT, text.encode())
+    try:
+        return response(key, text)
+    except ValueError:
+        # A partial paste may not be a valid URL.
+        return None
 
 
 def authorize(key: str, url: str) -> str | None:
@@ -129,83 +112,96 @@ def authorize(key: str, url: str) -> str | None:
     return _open_sign_in(key, url)
 
 
-def _open_sign_in(key: str, url: str) -> str | None:
+def _qr(url: str, maximum: int):
+    # Only encode the provider sign-in URL. No callback, account or game token.
+    pixbuf = import_module("gi.repository.GdkPixbuf")
     try:
-        gtk, webkit = _browser()
+        result = subprocess.run(
+            ["/usr/bin/qrencode", "-l", "M", "-t", "ASCII", "-o", "-"],
+            input=url.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None  # The player can still copy the link.
+    # qrencode emits two characters per module. Expand this local matrix
+    # directly, without invoking an external image decoder in the container.
+    rows = result.stdout.splitlines()
+    width = len(rows)
+    if not 1 <= width <= 185 or any(len(row) != 2 * width for row in rows):
+        return None
+    glib = import_module("gi.repository.GLib")
+    pixels = b"".join(
+        b"\x00" * 3 if ch == 35 else b"\xff" * 3 for row in rows for ch in row[::2]
+    )
+    code = pixbuf.Pixbuf.new_from_bytes(
+        glib.Bytes.new(pixels), pixbuf.Colorspace.RGB, False, 8, width, width, 3 * width
+    )
+    size = width * max(1, maximum // width)
+    return code.scale_simple(size, size, pixbuf.InterpType.NEAREST)
+
+
+def _open_sign_in(key: str, url: str) -> str | None:
+    # The runner starts with -I -S. Only import the distribution's GTK bindings.
+    site = sysconfig.get_path("platlib")
+    if site not in sys.path:
+        sys.path.append(site)
+    try:
+        gi = import_module("gi")
+        gi.require_version("Gtk", "3.0")
+        gtk = import_module("gi.repository.Gtk")
     except (ImportError, ValueError) as exc:
         raise SetupError("Update the Wine runner to enable store sign-in.") from exc
 
-    result = None
-    window = gtk.Window(title="Streamarr")
-    window.set_default_size(1100, 780)
-    window.set_decorated(False)
-    layout = gtk.Box(orientation=gtk.Orientation.VERTICAL)
-    window.add(layout)
-    header = gtk.Box(spacing=8, margin=8)
-    bar = gtk.Label(label=urlsplit(url).netloc, xalign=0)
-    cancel = gtk.Button.new_with_label("Cancel")
-    cancel.connect("clicked", lambda *_: window.destroy())
-    header.pack_start(bar, True, True, 8)
-    header.pack_end(cancel, False, False, 8)
-    layout.pack_start(header, False, False, 0)
-    context = webkit.WebContext.new_ephemeral()
-    context.set_sandbox_enabled(True)
-    view = webkit.WebView.new_with_context(context)
-    layout.pack_start(view, True, True, 0)
-
-    def complete(value):
-        nonlocal result
-        result = value
-        window.destroy()
-
-    def navigation(_view, decision, kind):
-        if kind != webkit.PolicyDecisionType.NAVIGATION_ACTION:
-            return False
-        target = decision.get_navigation_action().get_request().get_uri()
-        if not _trusted_page(key, target):
-            decision.ignore()
-            return True
-        value = response(key, target)
-        if value:
-            decision.ignore()
-            complete(value)
-            return True
-        bar.set_text(urlsplit(target).hostname or "")
-        return False
-
-    def read_response(resource, task):
-        try:
-            value = response(key, resource.get_uri(), resource.get_data_finish(task))
-        except Exception:
-            value = None
-        if not value:
-            raise_sign_in_error()
-            return
-        complete(value)
-
-    def loaded(page, state):
-        if key == "epic" and state == webkit.LoadEvent.FINISHED:
-            resource = page.get_main_resource()
-            if resource and _matches(resource.get_uri(), _EPIC_REDIRECT):
-                resource.get_data(None, read_response)
-
-    failed = False
-
-    def raise_sign_in_error(*_):
-        nonlocal failed
-        failed = True
-        window.destroy()
-
-    view.connect("decide-policy", navigation)
-    view.connect("load-changed", loaded)
-    view.connect("load-failed", lambda *args: raise_sign_in_error() or True)
-    view.connect("permission-request", lambda _view, request: request.deny() or True)
-    context.connect("download-started", lambda _context, download: download.cancel())
-    view.connect("web-process-terminated", raise_sign_in_error)
-    window.connect("destroy", lambda *_: gtk.main_quit())
-    window.show_all()
-    view.load_uri(url)
-    gtk.main()
-    if failed:
-        raise SetupError(ERROR)
-    return result
+    title = {"epic": "Epic Games", "gog": "GOG", "amazon": "Amazon Games"}[key]
+    dialog = gtk.Dialog(title=f"Sign in to {title}")
+    dialog.set_default_size(580, -1)
+    dialog.add_button("Cancel", gtk.ResponseType.CANCEL)
+    dialog.add_button("Continue", gtk.ResponseType.OK)
+    dialog.set_default_response(gtk.ResponseType.OK)
+    box = dialog.get_content_area()
+    box.set_spacing(12)
+    box.set_border_width(18)
+    box.add(gtk.Label(label=f"Sign in to {title} in your own browser."))
+    code = _qr(
+        url, max(140, min(400, int(os.getenv("GAMESCOPE_HEIGHT") or "720") - 280))
+    )
+    if code:
+        box.add(gtk.Image.new_from_pixbuf(code))
+    address = gtk.Entry()
+    address.set_editable(False)
+    address.set_text(url)
+    box.add(address)
+    prompt = (
+        "Enter the authorizationCode value or paste the returned JSON."
+        if key == "epic"
+        else "Paste the complete return URL from your browser’s address bar."
+    )
+    box.add(
+        gtk.Label(label=prompt + "\nNever enter your password or two-factor code here.")
+    )
+    entry = gtk.Entry()
+    entry.set_visibility(False)
+    entry.set_max_length(16385)
+    entry.set_activates_default(True)
+    box.add(entry)
+    error = gtk.Label()
+    box.add(error)
+    dialog.show_all()
+    entry.grab_focus()
+    try:
+        while dialog.run() == gtk.ResponseType.OK:
+            result = _callback(key, entry.get_text())
+            entry.set_text("")
+            if result:
+                return result
+            error.set_text(
+                "Invalid response. Check the store and copy the full result."
+            )
+            entry.grab_focus()
+        return None
+    finally:
+        entry.set_text("")
+        dialog.destroy()
