@@ -280,3 +280,129 @@ async def test_season_refresh_keeps_legacy_external_ids(db_session):
     await service.refresh_season(season.guid, api, "901", 1)
     assert (await db_session.scalars(select(MediaExternalId))).one().provider == "tmdb"
     assert season.media_type == MediaType.SEASONS
+
+
+@pytest.mark.parametrize("provider", ["tvdb", "imdb"])
+async def test_deferred_tmdb_import_enriches_local_show_tree_in_place(
+    db_session, provider
+):
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+
+    api = tmdb_stub()
+    api.get_show_details.return_value = {
+        "id": 21,
+        "name": "Example",
+        "first_air_date": "2017-09-10",
+        "poster_path": "/show.jpg",
+        "external_ids": {"imdb_id": "tt8123456", "tvdb_id": 41},
+        "seasons": [{"season_number": 1}],
+    }
+    api.get_show_season.return_value = {
+        "id": 66,
+        "name": "Staffel 1",
+        "season_number": 1,
+        "episodes": [
+            {
+                "id": 22 + n,
+                "name": f"Title {n}",
+                "still_path": f"/{n}.jpg",
+                "overview": "Description",
+                "episode_number": n,
+            }
+            for n in range(1, 5)
+        ],
+    }
+    scanner = LibraryScanner(db_session)
+    ext = "tt8123456" if provider == "imdb" else "41"
+    show = await scanner._resolve_show(f"Example (2017) [{provider}id-{ext}]")
+    season = await scanner._get_or_create(MediaType.SEASONS, "Season 1", show.guid, 1)
+    originals = [
+        ("Example (2017) - S01E01 - Pilot [1080p]", {}),
+        ("A local title", {"metadata_provenance": {"title": "local"}}),
+        ("Episode 3", {"locked_fields": ["title", "poster_path"]}),
+        ("Old title", {"metadata_provenance": {"title": "filename"}}),
+    ]
+    children = [
+        await scanner._get_or_create(
+            MediaType.EPISODES, title, season.guid, n, extra_data=data
+        )
+        for n, (title, data) in enumerate(originals, 1)
+    ]
+    service = MetadataService(db_session)
+    first = await service.import_media(
+        api, "21", "tmdb", MediaType.SHOWS, include_seasons=False
+    )
+    assert first.item.guid == show.guid and not first.created
+    assert (show.title, show.poster_path) == ("Example", "/show.jpg")
+    api.get_show_season.assert_not_awaited()
+    result = await service.import_media(api, "21", "tmdb", MediaType.SHOWS)
+    assert result.episodes == 4 and result.seasons == 1
+    assert season.title == "Staffel 1"
+    assert [item.title for item in children] == [
+        "Title 1",
+        "A local title",
+        "Episode 3",
+        "Title 4",
+    ]
+    assert children[0].poster_path == "/1.jpg" and children[2].poster_path is None
+    assert all(item.description == "Description" for item in children)
+    await service.import_media(api, "21", "tmdb", MediaType.SHOWS)
+    api.get_show_season.assert_awaited_once()
+    assert len((await db_session.scalars(select(MediaItem.guid))).all()) == 6
+
+
+async def test_conflicting_show_identities_cannot_merge_two_scans(db_session):
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+
+    scanner = LibraryScanner(db_session)
+    one = await scanner._resolve_show("One [tvdbid-41]")
+    two = await scanner._resolve_show("Two [imdbid-tt8123456]")
+    from streamarr.modules.media.services.title_identity import match_catalog_title
+
+    result = await match_catalog_title(
+        db_session, MediaType.SHOWS, {"imdb": "tt8123456", "tvdb": "41"}
+    )
+    assert result is None and one.guid != two.guid
+
+
+@pytest.mark.parametrize("scan_first", [True, False])
+async def test_unique_folder_year_matches_tmdb_in_either_order(db_session, scan_first):
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+
+    api = tmdb_stub()
+    api.get_show_details.return_value = {
+        "id": 31,
+        "name": "Example",
+        "first_air_date": "2022-10-12",
+        "external_ids": {"tvdb_id": 41},
+    }
+    scanner = LibraryScanner(db_session)
+    remake = await scanner._resolve_show("Example (2023)")
+    if scan_first:
+        local = await scanner._resolve_show("Example (2022)")
+    outer = await MetadataService(db_session).import_media(
+        api, "31", "tmdb", MediaType.SHOWS
+    )
+    if not scan_first:
+        local = await scanner._resolve_show("Example (2022)")
+    assert outer.item.guid == local.guid != remake.guid
+    assert (await scanner._resolve_show("Example (2022)")).guid == local.guid
+    assert (await scanner._resolve_show("Example (2023)")).guid == remake.guid
+    assert len((await db_session.scalars(select(MediaItem.guid))).all()) == 2
+
+
+async def test_title_year_cannot_override_a_conflicting_id(db_session):
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+
+    local = await LibraryScanner(db_session)._resolve_show("Example (2022) [tvdbid-41]")
+    api = tmdb_stub()
+    api.get_show_details.return_value = {
+        "id": 21,
+        "name": "Example",
+        "first_air_date": "2022-09-10",
+        "external_ids": {"tvdb_id": 42},
+    }
+    result = await MetadataService(db_session).import_media(
+        api, "21", "tmdb", MediaType.SHOWS
+    )
+    assert result.created and result.item.guid != local.guid

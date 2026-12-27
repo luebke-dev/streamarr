@@ -1049,6 +1049,8 @@ class TestGetOrImportItem:
     @pytest.mark.asyncio
     async def test_import_movie_success(self):
         db = AsyncMock()
+        db.scalars.return_value = MagicMock()
+        db.scalars.return_value.all.return_value = []
         svc = SearchService(db)
         mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details = AsyncMock(return_value={
@@ -1092,6 +1094,8 @@ class TestGetOrImportItem:
     @pytest.mark.asyncio
     async def test_import_show_success(self):
         db = AsyncMock()
+        db.scalars.return_value = MagicMock()
+        db.scalars.return_value.all.return_value = []
         svc = SearchService(db)
         mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details = AsyncMock(return_value={

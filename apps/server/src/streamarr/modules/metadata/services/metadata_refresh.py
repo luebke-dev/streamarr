@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -19,6 +19,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.media_hierarchy import episode_type, season_type
+from streamarr.modules.media.services.title_identity import match_catalog_title
 from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
 
 if TYPE_CHECKING:
@@ -50,6 +51,40 @@ def _secondary_ids(extra: dict) -> dict[str, str]:
         for provider in ("imdb", "tvdb")
         if (value := external.get(f"{provider}_id") or extra.get(f"{provider}_id"))
     }
+
+
+def _update_child_fields(
+    item: MediaItem, fields: dict[str, Any], data: dict, *, only_missing: bool
+) -> None:
+    from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+
+    extra = dict(item.extra_data or {})
+    locked = set(extra.get("locked_fields") or ())
+    provenance = dict(extra.get("metadata_provenance") or {})
+    source = provenance.get("title")
+    placeholder = source == "filename" or (
+        not source
+        and (
+            item.title
+            in (f"Season {item.sequence_number}", f"Episode {item.sequence_number}")
+            or ReleaseParser.TV_EPISODE_PATTERN.search(item.title)
+            or ReleaseParser.TV_EPISODE_ALT_PATTERN.search(item.title)
+        )
+    )
+    for field, value in fields.items():
+        if field in locked or value in (None, ""):
+            continue
+        if field == "title" and not data.get("name"):
+            continue
+        if (
+            only_missing
+            and getattr(item, field)
+            and not (field == "title" and placeholder)
+        ):
+            continue
+        setattr(item, field, value)
+        provenance[field] = "remote"
+    item.extra_data = {**extra, **data, "metadata_provenance": provenance}
 
 
 async def load_refresh_item(db: AsyncSession, guid: uuid.UUID) -> MediaItem | None:
@@ -121,35 +156,42 @@ class MetadataService:
     ) -> bool:
         if not load_tree or sync_existing_shows:
             return load_tree
-        # Interactive search can leave a show without children. A second worker
-        # should skip the fetch once the first has populated the season tree.
-        child = await self.db.scalar(
-            select(MediaItem.guid).where(MediaItem.parent_guid == item.guid).limit(1)
+        # An interactive search may link a scanned show before the worker
+        # runs. Local seasons do not mean its episode metadata was imported.
+        season = aliased(MediaItem)
+        seasons = select(season.guid).where(season.parent_guid == item.guid)
+        pending = select(MediaItem.guid).where(
+            MediaItem.parent_guid.in_(seasons),
+            ~MediaItem.external_ids.any(
+                MediaExternalId.provider.in_(("tmdb", "tmdb_episode"))
+            ),
         )
-        return child is None
+        return bool(await self.db.scalar(select(~seasons.exists() | pending.exists())))
 
-    @staticmethod
-    async def _match_local_movie(
-        media: "MediaService",
+    async def _match_local_title(
+        self,
         provider: str,
         media_type: MediaType,
-        imdb: str | None,
+        secondary: dict[str, str],
+        details: NormalizedMetadata,
     ) -> MediaItem | None:
-        """Reuse a scanned movie when a localized TMDB title has the same IMDb ID."""
-        if provider != "tmdb" or media_type != MediaType.MOVIES or not imdb:
+        if provider != "tmdb" or media_type not in (MediaType.MOVIES, MediaType.SHOWS):
             return None
-        item = await media.get_by_external_id(
-            "imdb",
-            imdb,
+        ids = {
+            key: value
+            for key, value in secondary.items()
+            if media_type == MediaType.SHOWS or key == "imdb"
+        }
+        release = self.parse_date(details.release_date)
+        item = await match_catalog_title(
+            self.db,
             media_type,
-            load_options=[
-                selectinload(MediaItem.external_ids),
-                selectinload(MediaItem.genres),
-            ],
+            ids,
+            titles=(details.title, details.original_title),
+            year=release.year if release else None,
+            with_genres=True,
         )
-        if item and (item.parent_guid or _get_external_id(item, provider)):
-            return None
-        return item
+        return item if item and not _get_external_id(item, provider) else None
 
     async def _attach_provider_title(
         self,
@@ -161,8 +203,8 @@ class MetadataService:
     ) -> tuple[MediaItem, bool]:
         """Attach a previously unseen provider ID to a scanned or new title."""
         secondary = _secondary_ids(details.extra)
-        item = await self._match_local_movie(
-            media, provider_name, media_type, secondary.get("imdb")
+        item = await self._match_local_title(
+            provider_name, media_type, secondary, details
         )
 
         created = item is None
@@ -188,6 +230,16 @@ class MetadataService:
             )
         else:
             self._apply_normalized(item, details, missing_only=True)
+            if media_type == MediaType.SHOWS and details.title and item.release_date:
+                # A folder label with a redundant year would show the year twice.
+                extra = item.extra_data or {}
+                label = f"{details.title} ({item.release_date.year})"
+                if (
+                    item.title.casefold() == label.casefold()
+                    and "title" not in extra.get("locked_fields", ())
+                    and "title" not in extra.get("metadata_provenance", {})
+                ):
+                    item.title = details.title
             for existing in item.external_ids:
                 secondary.pop(existing.provider, None)
 
@@ -616,7 +668,16 @@ class MetadataService:
             )
         media = MediaService(self.db)
         item = await media.get_child_by_sequence(parent.guid, number)
-        if item and only_missing:
+        provider = "tmdb_season" if season else "tmdb_episode"
+        assigned = item and await self.db.scalar(
+            select(MediaExternalId.guid)
+            .where(
+                MediaExternalId.media_item_guid == item.guid,
+                MediaExternalId.provider.in_(("tmdb", provider)),
+            )
+            .limit(1)
+        )
+        if item is not None and assigned and only_missing:
             return item, False
 
         fields: dict[str, Any] = {
@@ -629,12 +690,7 @@ class MetadataService:
         if item:
             if item.media_type == MediaType.SHOWS:
                 item.media_type = kind
-            extra = dict(item.extra_data or {})
-            locked = extra.get("locked_fields") or ()
-            for field, value in fields.items():
-                if field not in locked and value is not None:
-                    setattr(item, field, value)
-            item.extra_data = {**extra, **data}
+            _update_child_fields(item, fields, data, only_missing=only_missing)
             item.updated_at = datetime.now(UTC)
         else:
             item = await media.create_media_item(
@@ -648,23 +704,13 @@ class MetadataService:
             )
         # TMDB numbers can coincide across movies, seasons and episodes.
         # Older rows with an unqualified key stay valid on the same child.
-        if data.get("id"):
-            provider = "tmdb_season" if season else "tmdb_episode"
-            legacy_id = await self.db.scalar(
-                select(MediaExternalId.guid)
-                .where(
-                    MediaExternalId.media_item_guid == item.guid,
-                    MediaExternalId.provider.in_(("tmdb", provider)),
-                )
-                .limit(1)
+        if data.get("id") and not assigned:
+            await media.add_external_id(
+                media_item_guid=item.guid,
+                provider=provider,
+                external_id=str(data["id"]),
+                commit=False,
             )
-            if not legacy_id:
-                await media.add_external_id(
-                    media_item_guid=item.guid,
-                    provider=provider,
-                    external_id=str(data["id"]),
-                    commit=False,
-                )
         return item, True
 
     async def _refresh_translations(

@@ -37,6 +37,10 @@ from streamarr.modules.media.models.media import (
     media_platform_table,
 )
 from streamarr.modules.media.services.probing import MediaFileService
+from streamarr.modules.media.services.title_identity import (
+    match_catalog_title,
+    split_title_year,
+)
 from streamarr.modules.metadata.providers.local import (
     clean_provider_ids,
     provider_ids_from_name,
@@ -613,30 +617,7 @@ class LibraryScanner:
     async def _by_provider_ids(
         self, media_type: MediaType, ids: dict[str, str]
     ) -> MediaItem | None:
-        """A local filename may differ from the translated catalog title."""
-        if not ids:
-            return None
-        matches = await self.db.scalars(
-            select(MediaItem)
-            .join(MediaExternalId, MediaExternalId.media_item_guid == MediaItem.guid)
-            .where(
-                MediaItem.media_type == media_type,
-                MediaItem.parent_guid.is_(None),
-                or_(
-                    *[
-                        and_(
-                            MediaExternalId.provider == key,
-                            MediaExternalId.external_id == value,
-                        )
-                        for key, value in ids.items()
-                    ]
-                ),
-            )
-            .distinct()
-            .limit(2)
-        )
-        items = matches.all()
-        return items[0] if len(items) == 1 else None
+        return await match_catalog_title(self.db, media_type, ids)
 
     async def _attach_provider_ids(self, item: MediaItem, ids: dict[str, str]) -> bool:
         """Preserve existing assignments and skip IDs owned by other titles."""
@@ -677,11 +658,16 @@ class LibraryScanner:
 
     async def _resolve_show(self, folder_name: str) -> MediaItem:
         ids = provider_ids_from_name(folder_name)
-        show = await self._by_provider_ids(MediaType.SHOWS, ids)
+        folder = clean_provider_ids(folder_name)
+        name, year = split_title_year(folder)
+        show = await match_catalog_title(self.db, MediaType.SHOWS, ids, titles=(name,), year=year)
+        if show is None and not year:
+            show = await self._get_or_create(MediaType.SHOWS, folder)
         if show is None:
-            show = await self._get_or_create(
-                MediaType.SHOWS, clean_provider_ids(folder_name)
-            )
+            show = MediaItem(media_type=MediaType.SHOWS, title=folder,
+                             availability_status=AvailabilityStatus.UNKNOWN)
+            self.db.add(show)
+            await self.db.flush()
         await self._attach_provider_ids(show, ids)
         return show
 
@@ -709,7 +695,8 @@ class LibraryScanner:
             )
             title = str(info.get("title") or path.stem)
             item = await self._get_or_create(
-                MediaType.EPISODES, title, season.guid, episode_no
+                MediaType.EPISODES, title, season.guid, episode_no,
+                extra_data={"metadata_provenance": {"title": "filename"}},
             )
             if info.get("episode_end"):
                 extra = dict(item.extra_data or {})

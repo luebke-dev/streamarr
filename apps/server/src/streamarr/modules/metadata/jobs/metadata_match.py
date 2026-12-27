@@ -43,6 +43,7 @@ from streamarr.modules.media.models.media import (
     MediaItem,
     MediaType,
 )
+from streamarr.modules.media.services.title_identity import split_title_year
 from streamarr.modules.metadata.providers.local import provider_ids_from_name
 from streamarr.modules.settings.services.store import get_tmdb_api_key
 
@@ -53,10 +54,6 @@ Enqueue = Callable[..., Awaitable[object]]
 # Radarr tolerates a year that is one off, because a film's release year
 # differs between regions often enough to matter. Same reasoning here.
 _YEAR_SLACK = 1
-
-# A trailing "(2015)" is part of the title only because the scanner derived
-# the title from a folder name that carried the year.
-_TRAILING_YEAR_RE = re.compile(r"\s*\((?P<year>(19|20)\d{2})\)\s*$")
 
 # English only, and only at the start. German articles are left alone because
 # "Die Hard" is not a German title and stripping "Die" from it would be wrong
@@ -93,13 +90,8 @@ def _normalise(title: str) -> str:
 
 def _title_and_year(item: MediaItem) -> tuple[str, int | None]:
     """Split the stored title into a searchable title and a year."""
-    title = item.title or ""
-    year = item.release_date.year if item.release_date else None
-    match = _TRAILING_YEAR_RE.search(title)
-    if match:
-        title = title[: match.start()].strip()
-        year = year or int(match.group("year"))
-    return title, year
+    title, year = split_title_year(item.title or "")
+    return title, item.release_date.year if item.release_date else year
 
 
 def _candidate_years(entry: dict[str, Any]) -> set[int]:

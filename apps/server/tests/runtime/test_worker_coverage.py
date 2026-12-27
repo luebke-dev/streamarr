@@ -186,7 +186,9 @@ async def test_import_provider(kind, task, provider, scenario, monkeypatch):
     item = _make_media_item(media_type=kind)
     service.create_media_item.return_value = item
     service.get_by_external_id.return_value = item if scenario == "duplicate" else None
-    db.scalar.return_value = item.guid if scenario == "duplicate" else None
+    # An existing show already has its season tree and episode IDs.
+    db.scalar.return_value = False
+    db.scalars.return_value = db.execute.return_value.scalars.return_value
     plugin.get_normalized_details.return_value = NormalizedMetadata(
         title=None if scenario == "missing" else "Sample",
         release_date="bad" if scenario == "bad_date" else "2025-01-03",

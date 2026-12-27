@@ -31,6 +31,24 @@ from streamarr.modules.libraries.types.video_helpers import (
 logger = logging.getLogger(__name__)
 
 
+def _episode_label(suffix: str, number: int) -> str:
+    """Keep the text after SxxExx and before technical release tags."""
+    label = suffix.strip(" .-_")
+    for pattern in (
+        ReleaseParser.RESOLUTION_PATTERN, ReleaseParser.VIDEO_CODEC_PATTERN,
+        ReleaseParser.AUDIO_CODEC_PATTERN,
+    ):
+        tag = pattern.search(label)
+        if tag:
+            label = label[:tag.start()]
+    # A tag may start inside a bracket, e.g. [source 1080p].
+    label = re.sub(r"\[[^\]]*$", "", label).strip(" .-_")
+    label = re.sub(r"(?:^|[. _-])(?:web-?dl|webrip|bluray|hdtv)$", "", label, flags=re.I)
+    if " " not in label:
+        label = label.replace(".", " ")
+    return label.replace("_", " ").strip(" .-_") or f"Episode {number}"
+
+
 class ShowLibraryPlugin(LibraryBase):
     """Plugin for managing TV show/series libraries."""
 
@@ -89,22 +107,14 @@ class ShowLibraryPlugin(LibraryBase):
         # Remove extension
         name = Path(filename).stem
 
-        # Try standard SxxExx pattern
-        se_pattern = r"[Ss](\d{1,2})[Ee](\d{1,2})(?:[-Ee]+(\d{1,2}))?"
-        se_match = re.search(se_pattern, name)
-
-        if se_match:
-            metadata["season"] = int(se_match.group(1))
-            metadata["episode"] = int(se_match.group(2))
-            if se_match.group(3):
-                metadata["episode_end"] = int(se_match.group(3))
-        else:
-            # Try alternative 1x01 pattern
-            alt_pattern = r"(\d{1,2})x(\d{1,2})"
-            alt_match = re.search(alt_pattern, name)
-            if alt_match:
-                metadata["season"] = int(alt_match.group(1))
-                metadata["episode"] = int(alt_match.group(2))
+        match = ReleaseParser.TV_EPISODE_PATTERN.search(name) or ReleaseParser.TV_EPISODE_ALT_PATTERN.search(name)
+        if match:
+            metadata["season"] = int(match[1])
+            metadata["episode"] = int(match[2])
+            end = next((value for value in match.groups()[2:] if value), None)
+            if end:
+                metadata["episode_end"] = int(end)
+            metadata["title"] = _episode_label(name[match.end():], metadata["episode"])
 
         # Extract quality
         if "2160p" in name or "4K" in name:

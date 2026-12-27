@@ -50,3 +50,24 @@ async def test_show_parser_understands_episode_ranges():
     assert parsed["season"] == 1
     assert parsed["episode"] == 1
     assert parsed["episode_end"] == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        (
+            "Example (2017) - S01E01 - Pilot [Codec x265 German DL][WEBDL-1080p][EAC3 5.1][h265]-RDR.mkv",
+            "Pilot",
+        ),
+        (
+            "Example.S02E108.The.Last.Chapter.1080p.WEB-DL.AVC-GROUP.mkv",
+            "The Last Chapter",
+        ),
+        ("Example - 1x01 - Charlotte's Web.mkv", "Charlotte's Web"),
+        ("Example.S03E08.720p.WEB.mkv", "Episode 8"),
+    ],
+)
+async def test_episode_label_skips_series_and_release_tags(filename, expected):
+    info = await ShowLibraryPlugin().extract_metadata_from_filename(filename)
+    assert info["title"] == expected
