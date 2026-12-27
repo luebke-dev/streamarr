@@ -153,6 +153,7 @@ export function useVideoPlayerEvents({
     vjsPlayer.on('pause', () => {
       if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
       isPlaying.value = false
+      if (vjsPlayer.ended?.()) return
       const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
       const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
       if (!started && !position) return
@@ -224,7 +225,7 @@ export function useVideoPlayerEvents({
 
   function onTimeUpdate() {
     // Use playerState from mounted event
-    if (!playerState.value) return
+    if (!playerState.value || videoJsPlayer.value?.ended?.()) return
 
     try {
       const currentTime = playerState.value.currentTime || 0

@@ -43,14 +43,16 @@ export function usePlaybackStatus({
     [nativeState, nativeVolume],
     ([state, volume]) => {
       const wasActive = nativeActive
-      nativeActive = state.active
+      // A decoder can stay open and send more ticks after EOF. Never turn
+      // the finished item back into a paused session on those ticks.
+      nativeActive = state.active && !state.ended
       if (!nativeActive) {
         if (wasActive) wsStore.clearPlaybackStatus()
         return
       }
       publish({
         mediaGuid: state.itemGuid || uuid.value,
-        isPlaying: state.loaded && !state.paused && !state.ended,
+        isPlaying: state.loaded && !state.paused,
         volume,
         position: state.position,
         duration: state.duration,

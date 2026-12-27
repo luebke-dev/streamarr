@@ -122,7 +122,7 @@
       :launch-resolution="selectedResolution"
       @back="goBack"
       @retry="checkContent"
-      @disconnected="leaveGame"
+      @disconnected="leavePlayback"
     />
 
     <!--
@@ -426,7 +426,7 @@ const route = {
 const router = useRouter()
 const playbackNavigation = {
   replace: (target) => (props.mini ? emit('advance', target) : router.replace(target)),
-  back: () => (props.mini ? emit('dismiss') : router.back()),
+  back: () => (props.mini ? emit('dismiss') : leavePlayback()),
 }
 const { t } = useI18n()
 function gameSummary({ duration, fps, bytes }) {
@@ -599,7 +599,7 @@ const {
   toggleGameFullscreen,
 } = useGameLaunch({
   userId: () => authStore.user?.guid,
-  onDetached: leaveGame,
+  onDetached: leavePlayback,
   party: gameParty,
   attachment: () =>
     route.query.session
@@ -1900,10 +1900,10 @@ const { desktopSprites, desktopNext } = useNativePlaybackExtras({
 async function disconnectNativeGame() {
   await stopNativeGameStream({ release: false })
   status.value = 'idle'
-  leaveGame()
+  leavePlayback()
 }
 
-function leaveGame() {
+function leavePlayback() {
   // A direct Android link can have no previous in-app entry. A cancelled
   // system Back can also have already moved the WebView's history cursor.
   if (!window.history.state?.back || window.history.state.current !== route.fullPath) {
