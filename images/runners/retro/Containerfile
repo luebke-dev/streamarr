@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
+
+FROM ${RUNNER_BASE}
+USER root
+RUN install-packages retroarch
+COPY --chmod=644 runner.json /opt/streamarr/runner.json
+COPY install-cores.py /tmp/install-cores.py
+ARG LIBRETRO_BUILDBOT=https://buildbot.libretro.com/nightly/linux/x86_64/latest
+ARG LIBRETRO_INFO=https://raw.githubusercontent.com/libretro/libretro-super/master/dist/info
+RUN mkdir -p /cores /usr/lib/libretro && \
+    python3 /tmp/install-cores.py "$LIBRETRO_BUILDBOT" "$LIBRETRO_INFO" && \
+    rm /tmp/install-cores.py
+
+# ---------------------------------------------------------------------------
+# Gamepad autoconfig profiles (RetroPad autodetection across all cores)
+# ---------------------------------------------------------------------------
+# One physical->RetroPad mapping is reused by EVERY core, so a recognised pad
+# "just works" with no per-system input setup. Fetch the upstream profiles
+# into the configured joypad_autoconfig_dir.
+RUN mkdir -p /usr/share/libretro/autoconfig && \
+    curl -fsSL --retry 5 --retry-all-errors --proto '=https' "https://codeload.github.com/libretro/retroarch-joypad-autoconfig/tar.gz/refs/heads/master" \
+         -o /tmp/autoconf.tar.gz && \
+    tar -xzf /tmp/autoconf.tar.gz -C /tmp && \
+    cp -r /tmp/retroarch-joypad-autoconfig-master/* /usr/share/libretro/autoconfig/ && \
+    rm -rf /tmp/autoconf.tar.gz /tmp/retroarch-joypad-autoconfig-master
+
+# ---------------------------------------------------------------------------
+# streamarr entrypoint + baked kiosk config
+# ---------------------------------------------------------------------------
+COPY retroarch-kiosk.cfg /opt/streamarr/retroarch-kiosk.cfg
+COPY --chmod=755 run.sh /opt/streamarr/retroarch.sh
+
+ENV CORES_DIR=/cores \
+    STREAMARR_IMAGE=streamarr-retro
+
+USER 1000:1000
+CMD ["retro"]

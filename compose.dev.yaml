@@ -69,7 +69,7 @@ services:
       - STREAMARR_MEDIA_PROXY=nginx
       - DOWNLOADER_WEBHOOK_SECRET=${DOWNLOADER_WEBHOOK_SECRET}
       - COORDINATOR_JWT_SECRET=${COORDINATOR_JWT_SECRET}
-      - COORDINATOR_DEFAULT_RUNTIME_PROFILE=${COORDINATOR_DEFAULT_RUNTIME_PROFILE:-gow-steam}
+      - COORDINATOR_DEFAULT_RUNTIME_PROFILE=${COORDINATOR_DEFAULT_RUNTIME_PROFILE:-gow-app}
       # Lets the Steam library import read a user's persistent Steam state
       # (apps_state/<user>-steam) written by the Coordinator session container.
       - COORDINATOR_STATE_DIR=/state/coordinator

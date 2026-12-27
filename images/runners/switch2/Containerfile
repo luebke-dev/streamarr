@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
+
+# Early Switch 2 homebrew support. Build just the Linux SDL frontend.
+FROM scratch AS nexo-sources
+ADD --checksum=sha256:c11d4ae4d67236af655e777c1fc06dc491634940c8863d9dfd8e319ad7049d90 \
+    https://codeload.github.com/NeXoNetwork/NeXo2-emu/tar.gz/d329d28bfeb3bfab175c4c380aa926679446c1c9 /nexo.tar.gz
+ADD --checksum=sha256:90cb6daff85acc631cc1dda92c3f4b251ca94e84c8b420cd43763910b824b87b \
+    https://codeload.github.com/ocornut/imgui/tar.gz/8314fc3e5a10f7c6b670225065fce1dc8cfd396b /imgui.tar.gz
+ADD --checksum=sha256:539ff8eaa4abf22fddbd98225c68a0c5ddb940075a4048c8b7f5d04449070a4e \
+    https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/c46850864f4661461b0f6cb9922c058ffea4915e /Vulkan-Headers.tar.gz
+ADD --checksum=sha256:9008c56f8d3e1227916660c53a885ba628c063bfb86c64ea116772416e6444c1 \
+    https://codeload.github.com/zeux/volk/tar.gz/0dc3ce00bf98b9f0b6fe708ca0f7eb74e2830173 /volk.tar.gz
+
+FROM ${RUNNER_BASE} AS nexo-build
+USER root
+RUN install-packages gcc cmake ninja
+WORKDIR /src
+RUN --mount=from=nexo-sources,target=/dl --network=none set -eu; \
+    tar -xf /dl/nexo.tar.gz --strip-components=1 --no-same-owner; \
+    mkdir licences && cp LICENSE licences/NeXo2; \
+    for dep in imgui Vulkan-Headers volk; do \
+        mkdir -p "externals/$dep"; \
+        tar -xf "/dl/$dep.tar.gz" --strip-components=1 --no-same-owner -C "externals/$dep"; \
+        cp "externals/$dep"/LICENSE.* "licences/$dep"; \
+    done; \
+    sed -i '/^add_subdirectory(".*\/SDL" /cfind_package(SDL3 CONFIG REQUIRED)\nadd_library(SDL3-shared ALIAS SDL3::SDL3-shared)' CMakeLists.txt
+RUN --network=none cmake -B out -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DNEXO2_ENABLE_JIT=OFF -DNEXO2_ENABLE_TLS=OFF -DNEXO2_BUILD_TESTS=OFF \
+        -DNEXO2_BUILD_QT=OFF -DNEXO2_ENABLE_VULKAN=ON && cmake --build out -j 4
+
+FROM ${RUNNER_BASE}
+USER root
+RUN ln -s /home/retro/save /opt/save
+COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
+COPY --from=nexo-build /src/out/NeXo2 /opt/NeXo2
+COPY --from=nexo-build /src/licences /usr/share/licenses/NeXo2
+COPY --chmod=644 runner.json /opt/streamarr/runner.json
+USER 1000:1000
+CMD ["switch2"]

@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
+
+FROM scratch AS kyty
+ADD --checksum=sha256:7587680a2eb97ab91e5a6fb66173252ff26b38dc78bc993a9787356ab92dfd25 \
+    https://github.com/KytyPS5/KytyPS5/releases/download/KytyPS5-2026-12-04-d3e3251/KytyPS5-2026-12-04-d3e3251-Linux-x86_64.tar.gz /archive
+
+FROM ${RUNNER_BASE}
+USER root
+COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
+RUN --mount=from=kyty,target=/dl --network=none mkdir /opt/kyty && \
+    tar -xf /dl/archive --no-same-owner -C /opt/kyty && \
+    chmod -R a+rX /opt/kyty && test -x /opt/kyty/kyty_emulator
+COPY --chmod=644 runner.json /opt/streamarr/runner.json
+USER 1000:1000
+CMD ["ps5"]

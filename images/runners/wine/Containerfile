@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
+
+FROM scratch AS windows-libraries
+ADD --checksum=sha256:18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c \
+    https://github.com/doitsujin/dxvk/releases/download/v3.2.1/dxvk-3.2.1.tar.gz /dxvk.tar.gz
+ADD --checksum=sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b \
+    https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst /vkd3d.tar.zst
+
+FROM ${RUNNER_BASE}
+USER root
+COPY --chmod=755 install-pc.sh /tmp/install-pc.sh
+RUN /tmp/install-pc.sh && rm /tmp/install-pc.sh
+RUN install-packages wine wine-mono wine-gecko winetricks cabextract
+RUN --mount=from=windows-libraries,target=/dl --network=none set -eu; \
+    mkdir -p /opt/streamarr/dxvk /opt/streamarr/vkd3d; \
+    tar -xf /dl/dxvk.tar.gz -C /opt/streamarr/dxvk --strip-components=1 --no-same-owner; \
+    tar -xf /dl/vkd3d.tar.zst -C /opt/streamarr/vkd3d --strip-components=1 --no-same-owner; \
+    test -f /opt/streamarr/dxvk/x64/dxgi.dll && test -f /opt/streamarr/vkd3d/x64/d3d12.dll
+COPY --chmod=755 setup_dxvk /usr/local/bin/setup_dxvk
+COPY --chmod=755 run.sh /opt/streamarr/wine.sh
+COPY --chmod=644 runner.json /opt/streamarr/runner.json
+USER 1000:1000
+CMD ["wine"]

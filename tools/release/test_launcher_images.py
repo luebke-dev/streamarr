@@ -1,5 +1,6 @@
 """Verify the runtime build plan without contacting a registry."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -28,7 +29,7 @@ class RunnerImageTests(unittest.TestCase):
         self.assertCountEqual(
             (key for row in catalog for key in row["launchers"]), build.BY_KEY
         )
-        recipe = build.FILES["Containerfile"].read_text()
+        recipe = (build.HERE / "base/Containerfile").read_text()
         self.assertRegex(recipe, r"@sha256:[0-9a-f]{64} AS base")
         for row in catalog:
             for key in row["launchers"]:
@@ -50,13 +51,35 @@ class RunnerImageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.build_plan(["steam", "unknown"])
 
+    def test_each_runner_has_its_own_context_and_manifest(self):
+        for row in build.build_plan([]):
+            with (
+                self.subTest(runner=row["runner"]),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                folder = Path(root)
+                build.make_context(folder, row["runner"])
+                manifest = json.loads((folder / "runner.json").read_text())
+                self.assertEqual(row["runner"], manifest["id"])
+                recipe = (folder / "Containerfile").read_text()
+                self.assertIn("runner.json /opt/streamarr/runner.json", recipe)
+                if row["runner"] != "base":
+                    self.assertIn("FROM ${RUNNER_BASE}", recipe)
+                    self.assertFalse((folder / "agent.pyz").exists())
+                    self.assertTrue(manifest["platforms"])
+                    self.assertNotIn('CMD ["base"]', recipe)
+                if row["runner"] == "retro":
+                    self.assertEqual(sorted(manifest["cores"]), manifest["platforms"])
+                    self.assertEqual(["saves", "states"], manifest["save_folders"])
+
     def test_agent_packaging_is_reproducible_and_scoped(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root) / "build"
             folder.mkdir()
-            build.make_context(folder)
+            build.make_context(folder, "base")
             self.assertEqual(
-                {p.name for p in folder.iterdir()}, {*build.FILES, "agent.pyz"}
+                {p.name for p in folder.iterdir()},
+                {*build.ASSETS["base"], "Containerfile", "agent.pyz", "runner.json"},
             )
             agent = folder / "agent.pyz"
             original = agent.read_bytes()
@@ -72,8 +95,8 @@ class RunnerImageTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
             )
             with self.assertRaises(ValueError):
-                build.make_context(folder)
+                build.make_context(folder, "base")
             shutil.rmtree(folder)
             folder.mkdir()
-            build.make_context(folder)
+            build.make_context(folder, "base")
             self.assertEqual(original, agent.read_bytes())

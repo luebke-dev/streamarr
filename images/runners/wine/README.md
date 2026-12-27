@@ -1,6 +1,6 @@
 # Wine runner
 
-The Wine target extends the [shared game runner](../runners). Build it from the repository root.
+The Wine target extends the [shared game runner](..). Build it from the repository root.
 
 ```sh
 python3 images/runners/build.py wine
@@ -12,4 +12,4 @@ Choose a Windows launcher in **Administration → Libraries → Games → Platfo
 
 For an administrator-configured standalone game, set `GAME_EXE` to the absolute path of the executable **inside the container**. `GAME_ARGS` is split into arguments without shell evaluation. Use a game-scoped home for a separate prefix. The default prefix is `/home/retro/.wine`. Setting `STREAMARR_SKIP_DXVK=1` skips the translation libraries. `STREAMARR_SKIP_VKD3D=1` skips only VKD3D. Neither option removes existing DLLs.
 
-Use [game profiles](../../docs/docs/administration/game-streaming.md#assign-a-game) for per-title overrides. Check the game and anti-cheat compatibility with Wine before enabling it.
+Use [game profiles](../../../docs/docs/administration/game-streaming.md#assign-a-game) for per-title overrides. Check the game and anti-cheat compatibility with Wine before enabling it.

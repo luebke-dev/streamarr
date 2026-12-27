@@ -8,11 +8,13 @@ if [[ "$rom" != /rom/* || ! -f "$rom" || -L "$rom" || $(realpath -e -- "$rom") !
     exit 64
 fi
 mkdir -p "$XDG_CONFIG_HOME"
+cd "$HOME"
 case "$1:${rom,,}" in
     switch:*.nro|switch:*.nsp|switch:*.xci)
         command=(/opt/ryujinx/Ryujinx -f "$rom")
         ;;
     switch2:*.nro)
+        mkdir -p "$HOME/save"
         command=(/opt/NeXo2 "$rom")
         ;;
     ps5:*.elf|ps5:*.zar)

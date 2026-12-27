@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
+
+FROM scratch AS ryubing
+ADD --checksum=sha256:a1fba9f2036af5bb8550b92b8aeaf3e5aba3ff5cdab9438bc64236a19307eeb9 \
+    https://git.ryujinx.app/projects/Ryubing/releases/download/1.4.0/ryujinx-1.4.0-linux_x64.tar.gz /archive
+
+FROM ${RUNNER_BASE}
+USER root
+COPY --chmod=755 standalone.sh /opt/streamarr/standalone.sh
+RUN --mount=from=ryubing,target=/dl --network=none mkdir /opt/ryujinx && \
+    tar -xf /dl/archive --no-same-owner --strip-components=1 -C /opt/ryujinx && \
+    chmod -R a+rX /opt/ryujinx && test -x /opt/ryujinx/Ryujinx
+COPY --chmod=644 runner.json /opt/streamarr/runner.json
+USER 1000:1000
+CMD ["switch"]

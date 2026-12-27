@@ -25,6 +25,14 @@ Coordinator provides the display, controller, audio and private home. The entryp
 
 The inventory process scans only the current store's installation records. Its report contains identifiers and titles. Save backup and recovery run on Coordinator outside the game.
 
+## Image contract
+
+Each target has its own directory and Containerfile. The [base](base/Containerfile) contains the agent. CI builds it once as `ghcr.io/luebke-dev/streamarr-runner-base` and passes that build’s exact digest to [Linux](linux/Containerfile), [Wine](wine/Containerfile) and [RetroArch](retro/Containerfile). Common scripts live in `shared/`. A launcher selects a runner and installs the store client at first use.
+
+The builder writes `/opt/streamarr/runner.json` from the same platform and store catalog used by the API. It describes the image ID, supported platforms, compatible stores, home directory and per-game save folders. RetroArch also lists cores and system file requirements. The base is a build dependency and cannot run a game on its own.
+
+The standalone targets `switch`, `switch2`, `ps5`, `xboxone` and `xboxseries` can be built locally. The standard publishing workflow excludes them. Before publishing, verify a real launch on a compatible GPU, exercise save and restore, and review the exact binary licenses, source availability and third-party notices for that revision.
+
 ## Verification
 
 Run the offline smoke test after building. It uses disposable homes and synthetic manifests, without signing in to any store.

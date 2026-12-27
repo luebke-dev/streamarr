@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -14,12 +13,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SERVER = HERE.parents[1] / "apps/server/src"
 sys.path.insert(0, str(SERVER))
-from streamarr.integrations.launchers.catalog import (  # noqa: E402
+from streamarr.integrations.launchers.catalog import (
     BY_KEY,
-    LAUNCHERS,
     RUNNER_IMAGES,
     runner_image,
 )
+from streamarr.modules.gaming.services.runner_catalog import runner_manifest
 
 SOURCES = (
     "launchers/__init__.py",
@@ -33,22 +32,23 @@ SOURCES = (
     "steam/__init__.py",
     "steam/library.py",
 )
-FILES = {
-    "Containerfile": HERE / "Containerfile",
-    "start.sh": HERE / "start.sh",
-    "install-packages.sh": HERE / "install-packages.sh",
-    "wine.sh": HERE.parent / "wine/run.sh",
-    "setup_dxvk": HERE.parent / "wine/setup_dxvk",
-    "retroarch.sh": HERE.parent / "retroarch/run.sh",
-    "standalone.sh": HERE.parent / "retroarch/standalone.sh",
-    "retroarch-kiosk.cfg": HERE.parent / "retroarch/retroarch-kiosk.cfg",
+# Only these assets and the selected Containerfile enter the build context.
+# Shared files are flattened so no build can read another runner's sources.
+_XBOX = ("shared/standalone.sh", "shared/install-xbox.sh")
+ASSETS = {
+    "base": ("install-packages.sh", "start.sh"),
+    "linux": ("shared/install-pc.sh",),
+    "wine": ("shared/install-pc.sh", "run.sh", "setup_dxvk"),
+    "retro": ("run.sh", "retroarch-kiosk.cfg", "install-cores.py"),
+    "switch": ("shared/standalone.sh",),
+    "switch2": ("shared/standalone.sh",),
+    "ps5": ("shared/standalone.sh",),
+    "xboxone": _XBOX,
+    "xboxseries": _XBOX,
 }
 
 
-def make_context(folder: Path) -> None:
-    """Only these files may reach the build engine. No local settings or games."""
-    if any(folder.iterdir()):
-        raise ValueError("The runner build context must be empty")
+def package_agent(folder: Path) -> None:
     with zipfile.ZipFile(folder / "agent.pyz", "w") as archive:
         archive.writestr(
             zipfile.ZipInfo("__main__.py"),
@@ -58,24 +58,37 @@ def make_context(folder: Path) -> None:
         for name in SOURCES:
             src = SERVER / "streamarr/integrations" / name
             archive.writestr(zipfile.ZipInfo("inventory/" + name), src.read_bytes())
-    for name, source in FILES.items():
-        shutil.copyfile(source, folder / name)
-        (folder / name).chmod(
-            0o755 if name.endswith(".sh") or name == "setup_dxvk" else 0o644
-        )
     (folder / "agent.pyz").chmod(0o644)
 
 
+def make_context(folder: Path, runner: str) -> None:
+    if runner not in ASSETS:
+        raise ValueError("Unknown runner")
+    folder.mkdir(exist_ok=True, parents=True)
+    if any(folder.iterdir()):
+        raise ValueError("The runner build context must be empty")
+    for name in ("Containerfile", *ASSETS[runner]):
+        root = HERE if name.startswith("shared/") else HERE / runner
+        source = root / name
+        destination = folder / source.name
+        shutil.copyfile(source, destination)
+        destination.chmod(
+            0o755 if name.endswith(".sh") or name == "setup_dxvk" else 0o644
+        )
+    manifest = folder / "runner.json"
+    manifest.write_text(json.dumps(runner_manifest(runner), sort_keys=True) + "\n")
+    manifest.chmod(0o644)
+    if runner == "base":
+        package_agent(folder)
+
+
 def build_plan(keys: list[str]) -> list[dict]:
-    stages = re.findall(
-        r'^CMD \["([a-z0-9-]+)"\]$', FILES["Containerfile"].read_text(), re.M
-    )
     if not keys:
-        keys = stages
+        keys = list(ASSETS)
     elif keys == ["all"]:
         keys = list(RUNNER_IMAGES)
     runners = [BY_KEY[key].runner if key in BY_KEY else key for key in keys]
-    if set(runners) - set(stages):
+    if set(runners) - ASSETS.keys():
         raise ValueError(
             "Unknown runner or launcher. Use --list to see available targets."
         )
@@ -83,7 +96,7 @@ def build_plan(keys: list[str]) -> list[dict]:
         {
             "runner": key,
             "image": runner_image(key),
-            "launchers": [item.key for item in LAUNCHERS if item.runner == key],
+            **runner_manifest(key),
         }
         for key in dict.fromkeys(runners)
     ]
@@ -108,14 +121,15 @@ def main() -> None:
         "--context", type=Path, help="prepare an empty directory for BuildKit"
     )
     args = parser.parse_args()
-    if args.context:
-        args.context.mkdir(exist_ok=True, parents=True)
-        make_context(args.context)
-        return
-    if not args.keys and not args.list and not args.matrix:
+    if not (args.keys or args.list or args.matrix):
         parser.error("Choose at least one runner or use --list")
     try:
         plan = build_plan(args.keys)
+        if args.context:
+            if len(plan) != 1:
+                parser.error("--context needs one runner")
+            make_context(args.context, plan[0]["runner"])
+            return
     except ValueError as exc:
         parser.error(str(exc))
     if args.matrix:
@@ -125,26 +139,18 @@ def main() -> None:
         for target in plan:
             print(target["runner"], target["image"], ", ".join(target["launchers"]))
         return
-    with tempfile.TemporaryDirectory(prefix="streamarr-runners-") as tmp:
-        folder = Path(tmp)
-        make_context(folder)
-        for target in plan:
-            print(target["image"], flush=True)
+    # Build exactly one local base, including when a single child was requested.
+    targets = dict.fromkeys(["base", *(row["runner"] for row in plan)])
+    for key in targets:
+        with tempfile.TemporaryDirectory(prefix="streamarr-runners-") as tmp:
+            make_context(Path(tmp), key)
+            command = [args.engine, "build", "--platform=linux/amd64"]
+            if key != "base":
+                command.extend(["--build-arg", f"RUNNER_BASE={runner_image('base')}"])
+            image = runner_image(key)
+            print(image, flush=True)
             subprocess.run(
-                [
-                    args.engine,
-                    "build",
-                    "--platform=linux/amd64",
-                    "--target",
-                    target["runner"],
-                    "-f",
-                    "Containerfile",
-                    "-t",
-                    target["image"],
-                    ".",
-                ],
-                cwd=folder,
-                check=True,
+                [*command, "-f", "Containerfile", "-t", image, "."], cwd=tmp, check=True
             )
 
 
