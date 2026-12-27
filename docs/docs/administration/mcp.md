@@ -16,6 +16,8 @@ You can use MCP on your own server without a [Streamarr Link](https://streamarr.
 
 A block in **Groups** or under **Users → Edit → Access → Permission Overrides** takes priority, including when a user belongs to other groups. It applies to existing keys on their next request. Disabling access preserves the keys. Revoke a key to permanently disconnect a client.
 
+For Home Assistant, follow the [HACS installation and permissions guide](../user-guide/home-assistant.md#connect-your-account).
+
 ## Connect a client
 
 1. Sign in to your account and open **Settings → MCP access**. If the entry is missing, ask your administrator to check the server, group and account permissions. Administrators can also manage an account’s keys under **Administration → Users → Edit → Access → MCP access**.

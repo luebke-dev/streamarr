@@ -138,6 +138,7 @@ nav:
     - Playback and apps:
       - Video player: user-guide/streaming.md
       - Devices and offline files: user-guide/devices.md
+      - Home Assistant: user-guide/home-assistant.md
       - Android: user-guide/android.md
       - Desktop: user-guide/desktop.md
     - Account and sharing:

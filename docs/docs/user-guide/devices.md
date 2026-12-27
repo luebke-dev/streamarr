@@ -24,6 +24,8 @@ After a network interruption or server restart, the mini player may briefly show
 !!! tip "No targets found?"
     Open Streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.
 
+You can also [connect your players to Home Assistant](home-assistant.md) to control playback from a dashboard or use player states in automations.
+
 ## Notifications
 
 The web app has a bell in the toolbar for recent notifications. Android and the desktop app use system notifications. Check the operating system's notification settings if alerts are missing.
