@@ -172,7 +172,7 @@ class ReleaseParser:
     TECHNICAL_START_PATTERN = re.compile(
         r"[\.\s_-](480p|720p|1080p|2160p|4320p|BluRay|BD|BDRip|BRRip|WEB-?DL|WEB-?HD|WEB-?SCREENER|WEBRip|"
         r"HDTV|DVDRip|DVD|HDCAM|HDTS|CAM|TS|TC|REMUX|x264|x265|h\.?264|h\.?265|HEVC|AVC|"
-        r"AAC|AC3|DTS|FLAC|GERMAN|ENGLISH|FRENCH|MULTI|DL|HDR|Atmos)[\.\s_-]",
+        r"AAC|AC3|DTS|FLAC|GERMAN|ENGLISH|FRENCH|MULTI|DL|HDR|Atmos)(?=[.\s_-]|$)",
         re.IGNORECASE,
     )
 
@@ -238,7 +238,8 @@ class ReleaseParser:
         # Remove file extension if present
         title = cls.CONTAINER_PATTERN.sub("", title)
 
-        if not re.search(r"-(?:19|20)\d{2}$", title):
+        # A final "-2", "-III" or "-2024" is not a release group.
+        if not re.search(r"-(?:\d+|[ivx]+)$", title, re.IGNORECASE):
             title = cls.RELEASE_GROUP_PATTERN.sub("", title)
 
         year_match = cls.movie_year_match(title)

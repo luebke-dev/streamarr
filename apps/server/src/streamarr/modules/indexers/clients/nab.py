@@ -99,7 +99,14 @@ class NabIndexer(IndexerBase):
         link = _attributes(item.get("enclosure")).get("url") or item.get("link")
         if not isinstance(link, str):
             link = None
+        # XML feeds put movie identifiers in attributes, JSON feeds can
+        # supply them directly. A search by ID alone is not proof of a hit.
+        ids = {}
+        for key in ("imdbid", "tmdbid"):
+            if value := next(self._values(item, key), None):
+                ids[key] = value
         return {
+            **ids,
             **item,
             "indexer_id": self.id,
             "size": self._extract_size(item),

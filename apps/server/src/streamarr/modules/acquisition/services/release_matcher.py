@@ -33,6 +33,43 @@ _TITLE_STOPWORDS = frozenset(
     {"the", "a", "an", "of", "and", "or", "to", "in", "on", "vs", "de", "la", "le"}
 )
 
+_ROMAN_PARTS = {
+    numeral: str(number)
+    for number, numeral in enumerate("i ii iii iv v vi vii viii ix x xi xii".split(), 1)
+}
+_PART_WORDS = {
+    word: str(number)
+    for words in (
+        "one two three four five six seven eight nine ten",
+        "eins zwei drei vier funf sechs sieben acht neun zehn",
+    )
+    for number, word in enumerate(words.split(), 1)
+}
+
+
+def _movie_title_key(title: str) -> str:
+    """Keep title numbers significant, including 'Part II' and 'Teil 2'."""
+    words = ReleaseParser.normalize_title(title).split()
+    for i in range(1, len(words)):
+        words[i] = _ROMAN_PARTS.get(words[i], words[i])
+        if words[i - 1] in {"part", "teil", "pt"}:
+            words[i] = _PART_WORDS.get(words[i], words[i])
+    return re.sub(r"\b(?:part|teil|pt) ?(?=\d+\b)", "", " ".join(words))
+
+
+def _without_article(title: str) -> str:
+    return re.sub(r"^(?:the|a|an|der|die|das) ", "", title)
+
+
+def _movie_candidate(name: str, year: int | None, key: str) -> tuple[str, int | None]:
+    # A year-shaped title suffix may be the only number before quality tags.
+    # Only restore it when the catalog explicitly contains that number.
+    if year and key == f"{name} {year}":
+        return key, None
+    if name != key:
+        name = re.sub(r" (?:3d|4k|uhd)$", "", name)
+    return name, year
+
 
 def _significant_tokens(title: str) -> set[str]:
     """Lowercase alnum tokens of a title, minus stopwords and 1-char noise."""
@@ -139,6 +176,8 @@ class ReleaseMatcher:
         alternate_titles: list[str] | None = None,
         imdb_id: str | None = None,
         release_imdb_id: str | None = None,
+        tmdb_id: str | None = None,
+        release_tmdb_id: str | None = None,
     ) -> MatchResult:
         """
         Match a release title against a movie.
@@ -150,13 +189,15 @@ class ReleaseMatcher:
             alternate_titles: Alternative titles for the movie
             imdb_id: The movie's IMDB ID
             release_imdb_id: IMDB ID from the release (if provided by indexer)
+            tmdb_id: The movie's TMDB ID
+            release_tmdb_id: TMDB ID from the release (if provided by indexer)
 
         Returns:
             MatchResult with match status and score
         """
         # Parse the release title
         parsed = ReleaseParser.parse_movie_release(release_title)
-        all_titles = [movie_title] + (alternate_titles or [])
+        all_titles = dict.fromkeys([movie_title, *(alternate_titles or [])])
 
         details = {
             "parsed_title": parsed.title,
@@ -165,29 +206,34 @@ class ReleaseMatcher:
             "movie_year": movie_year,
         }
 
-        # 1. Check IMDB ID match (highest priority)
-        if imdb_id and release_imdb_id:
-            imdb_normalized = cls._normalize_imdb_id(imdb_id)
-            release_imdb_normalized = cls._normalize_imdb_id(release_imdb_id)
-            if imdb_normalized == release_imdb_normalized:
-                return MatchResult(
-                    is_match=True,
-                    score=1.0,
-                    match_type="id",
-                    details={**details, "matched_by": "imdb_id"},
-                )
+        # A conflicting ID is a veto even if another provider agrees.
+        identity = cls._movie_identity(imdb_id, release_imdb_id, tmdb_id, release_tmdb_id)
+        if identity == "conflict":
+            return MatchResult(False, 0.0, "no_match", {**details, "reason": "id_mismatch"})
 
-        # Try matching against all titles
+        # Missing dates are common for upcoming sequels. Fuzzy matching or
+        # substring containment alone cannot identify such a movie.
+        release_key = _movie_title_key(parsed.title)
         best_match = MatchResult(
             is_match=False, score=0.0, match_type="no_match", details=details
         )
 
         for title in all_titles:
+            key = _movie_title_key(title)
+            name, year = _movie_candidate(release_key, parsed.year, key)
+            if re.findall(r"\d+", name) != re.findall(r"\d+", key):
+                continue
+            if identity:
+                return MatchResult(True, 1.0, "id", {**details, "matched_by": identity})
+            actual, expected = _without_article(name), _without_article(key)
+            same_name = actual.replace(" ", "") == expected.replace(" ", "")
+            # A matching year allows typos, never an extra subtitle.
+            if not same_name and (
+                not year or year != movie_year or actual.count(" ") != expected.count(" ")
+            ):
+                continue
             match = cls._match_title(
-                parsed.title,
-                title,
-                parsed.year,
-                movie_year,
+                name, key, year, movie_year, allow_partial=same_name
             )
             if match.score > best_match.score:
                 best_match = match
@@ -198,6 +244,27 @@ class ReleaseMatcher:
                 break
 
         return best_match
+
+    @classmethod
+    def _movie_identity(
+        cls,
+        imdb_id: object,
+        release_imdb_id: object,
+        tmdb_id: object,
+        release_tmdb_id: object,
+    ) -> str | None:
+        matched = None
+        for provider, normalize, expected, actual in (
+            ("imdb_id", cls._normalize_imdb_id, imdb_id, release_imdb_id),
+            ("tmdb_id", cls._numeric_id, tmdb_id, release_tmdb_id),
+        ):
+            expected_id = normalize(expected)
+            actual_id = normalize(actual)
+            if expected_id and actual_id:
+                if expected_id != actual_id:
+                    return "conflict"
+                matched = matched or provider
+        return matched
 
     @classmethod
     def match_book_release(
@@ -511,6 +578,8 @@ class ReleaseMatcher:
         media_title: str,
         release_year: int | None,
         media_year: int | None,
+        *,
+        allow_partial: bool = True,
     ) -> MatchResult:
         """
         Match a parsed release title against a media title.
@@ -548,8 +617,8 @@ class ReleaseMatcher:
 
         year_bonus = cls.YEAR_MATCH_BONUS if release_year and release_year == media_year else 0
         details = {"normalized_release": norm_release, "normalized_media": norm_media}
-        if norm_release in norm_media or norm_media in norm_release:
-            exact = norm_release == norm_media
+        exact = norm_release == norm_media
+        if exact or (allow_partial and (norm_release in norm_media or norm_media in norm_release)):
             score = SCORE_EXACT_TITLE if exact else SCORE_TITLE_AND_YEAR
             return MatchResult(
                 is_match=True,
@@ -623,20 +692,18 @@ class ReleaseMatcher:
         # Season pack (no episode number) - matches all episodes in that season
         return True
 
+    @staticmethod
+    def _numeric_id(value: object) -> str:
+        # Both *znab protocols can send integers, padded strings and zero
+        # placeholders. Never let a placeholder establish a match.
+        digits = str(value).strip().lstrip("0")
+        return digits if digits.isascii() and digits.isdecimal() else ""
+
     @classmethod
-    def _normalize_imdb_id(cls, imdb_id: str) -> str:
+    def _normalize_imdb_id(cls, imdb_id: object) -> str:
         """Normalize IMDB ID to consistent format (tt1234567)."""
-        if not imdb_id:
-            return ""
-        # Remove any prefix and ensure tt format
-        imdb_id = imdb_id.strip().lower()
-        if imdb_id.startswith("tt"):
-            return imdb_id
-        # Try to extract number and format
-        match = re.search(r"(\d+)", imdb_id)
-        if match:
-            return f"tt{match.group(1).zfill(7)}"
-        return imdb_id
+        digits = cls._numeric_id(str(imdb_id).strip().lower().removeprefix("tt"))
+        return f"tt{digits.zfill(7)}" if digits else ""
 
     @staticmethod
     def _matching_candidate(
@@ -758,6 +825,8 @@ class ReleaseMatcher:
                     alternate_titles=alternate_titles,
                     imdb_id=external_ids.get("imdb"),
                     release_imdb_id=release_imdb,
+                    tmdb_id=external_ids.get("tmdb"),
+                    release_tmdb_id=release.get("tmdb_id") or release.get("tmdbid"),
                 )
 
             if match.is_match and match.score >= min_score:

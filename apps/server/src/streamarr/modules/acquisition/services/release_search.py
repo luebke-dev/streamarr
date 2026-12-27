@@ -491,6 +491,8 @@ class ReleaseSearchService:
             options.update(is_game=True, game_platforms=SUPPORTED_PLATFORMS)
         elif media_item.media_type == MediaType.BOOKS:
             options.update(is_book=True, author=media_item.parent.title if media_item.parent else None)
+        elif media_item.media_type == MediaType.MOVIES and media_item.original_title:
+            options["alternate_titles"] = [media_item.original_title]
         elif is_show_tree(media_item.media_type):
             title = show_context["show_title"] or title
             options.update(season=show_context["season_number"], episode=show_context["episode_number"])
@@ -500,7 +502,7 @@ class ReleaseSearchService:
             releases=releases_data,
             media_title=title,
             media_year=year,
-            external_ids={key: ids[key] for key in ("imdb", "tvdb") if ids.get(key)},
+            external_ids={key: value for key, value in ids.items() if value},
             media_release_date=date.isoformat() if date else None,
             **options,
         )
