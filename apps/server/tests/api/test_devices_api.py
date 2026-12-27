@@ -745,6 +745,32 @@ class TestDeviceCommands:
 
 
 class TestActiveDeviceSessions:
+    async def test_presence_across_batches_keeps_order_and_unknown_devices(
+        self, db_session, test_user, monkeypatch
+    ):
+        now = datetime.now(UTC)
+        first = await _create_device(db_session, test_user, "pc")
+        last = await _create_device(db_session, test_user, "phone")
+        ids = ["pc", *(f"unregistered-{i}" for i in range(300)), "phone"]
+        manager = _FakeRemoteControlManager(
+            active_sessions=[
+                {
+                    "user_id": str(test_user.guid),
+                    "device_id": key,
+                    "connected_at": now,
+                    "last_seen_at": now,
+                }
+                for key in ids
+            ]
+        )
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+        result = await player_sessions.active_sessions_response(db_session)
+        assert [row.device_id for row in result.items] == ids
+        assert result.items[0].device_guid == first.guid
+        assert result.items[-1].device_guid == last.guid
+        assert all(row.device_guid is None for row in result.items[1:-1])
+        assert all(row.user_email == test_user.email for row in result.items)
+
     async def test_session_queries_batched_and_scoped_by_owner(
         self, db_session, test_db_engine, test_user, test_superuser, monkeypatch
     ):

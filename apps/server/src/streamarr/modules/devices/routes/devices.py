@@ -220,7 +220,7 @@ def _get_session_user_ids(device) -> list[str]:
 
 
 def _session_user_read(user: User) -> DeviceSessionUserRead:
-    name = f"{user.first_name} {user.last_name}".strip() or user.email
+    name = player_sessions.session_display_name(user)
     return DeviceSessionUserRead(guid=user.guid, email=user.email, name=name)
 
 

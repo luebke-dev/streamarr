@@ -4,9 +4,8 @@ from itertools import batched
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, tuple_
+from sqlalchemy import Row, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only
 
 from streamarr.infrastructure.messaging import websocket
 from streamarr.modules.devices.models.device import Device
@@ -83,17 +82,15 @@ def device_capabilities_payload(device) -> DeviceCapabilitiesResponse:
     )
 
 
-def _user_display_name(user: User | None) -> str | None:
-    if not user:
-        return None
+def session_display_name(user: User | Row) -> str:
     return f"{user.first_name} {user.last_name}".strip() or user.email
 
 
 def active_session_read(
     item: dict,
     user_guid: UUID,
-    user: User | None,
-    device: Device | None,
+    user: User | Row | None,
+    device: Device | Row | None,
 ) -> DeviceActiveSessionRead:
     is_playing = device.is_playing if device else False
     position = device.current_playback_position if device else 0
@@ -101,7 +98,7 @@ def active_session_read(
     return DeviceActiveSessionRead(
         user_id=user_guid,
         user_email=user.email if user else None,
-        user_name=_user_display_name(user),
+        user_name=session_display_name(user) if user else None,
         device_guid=device.guid if device else None,
         device_id=item["device_id"],
         device_name=device.name if device else None,
@@ -144,31 +141,30 @@ async def active_sessions_response(
             live[owner, key] = entry
 
     items: list[DeviceActiveSessionRead] = []
-    for keys in batched(live, 400, strict=False):
-        users = await session.scalars(
-            select(User)
-            .where(User.guid.in_({owner for owner, _ in keys}))
-            .options(load_only(User.first_name, User.last_name, User.email))
+    # Keep presence snapshots out of the ORM identity map. A busy host can
+    # report hundreds of devices, but only the display fields are needed here.
+    for keys in batched(live, 256, strict=False):
+        users = await session.execute(
+            select(User.guid, User.first_name, User.last_name, User.email).where(
+                User.guid.in_({owner for owner, _ in keys})
+            )
         )
         owners = {user.guid: user for user in users}
-        rows = await session.scalars(
-            select(Device)
-            .where(tuple_(Device.user_id, Device.device_id).in_(keys))
-            .options(
-                load_only(
-                    Device.user_id,
-                    Device.device_id,
-                    Device.name,
-                    Device.platform,
-                    Device.browser,
-                    Device.current_media_type,
-                    Device.current_media_guid,
-                    Device.current_media_title,
-                    Device.current_playback_position,
-                    Device.current_playback_duration,
-                    Device.is_playing,
-                )
-            )
+        rows = await session.execute(
+            select(
+                Device.guid,
+                Device.user_id,
+                Device.device_id,
+                Device.name,
+                Device.platform,
+                Device.browser,
+                Device.current_media_type,
+                Device.current_media_guid,
+                Device.current_media_title,
+                Device.current_playback_position,
+                Device.current_playback_duration,
+                Device.is_playing,
+            ).where(tuple_(Device.user_id, Device.device_id).in_(keys))
         )
         devices = {(row.user_id, row.device_id): row for row in rows}
         items.extend(
@@ -178,7 +174,7 @@ async def active_sessions_response(
     return DeviceActiveSessionsResponse(items=items, total=len(items))
 
 
-def _playback_state_for_device(device: Device) -> str:
+def _playback_state_for_device(device: Device | Row) -> str:
     if device.is_playing:
         return "playing"
     if device.current_media_guid:
