@@ -24,16 +24,18 @@ A series shows the most common resolution among the episodes you can access. Eac
 
 ## Continue
 
-The row changes as you watch, listen, read or play. Its name can change in a single library, for example to **Continue Listening**.
+Select the **image** to continue. Select the **title** underneath to open details, even while a game is running. Press and hold the card, right-click it or use **Shift+F10** for details, favorites and recommendation controls.
 
-| Card | Where it takes you |
+| Card | What happens when you select the image |
 | --- | --- |
 | Movie or episode | Resume at the saved position. After a completed episode, the next available episode can take its place. |
-| Music | In the current app, select the cover to open the album, or the artist if the song has no album. Press play to resume the last track in that group. |
+| Music | Resume the last track in the album at its saved position. The title opens the album, or the artist if the song has no album. |
 | Book or audiobook | Return to your saved reading or listening position. |
-| Game | Rejoin a running session. The border pulses while the game runs on the server. **Parked** means no display is connected. |
+| Game | Start the game or reconnect to a **Parked** session. The border keeps pulsing while the game runs on the server. |
 
-When you play a game and watch a video alongside it, Streamarr can show the two cards together. You can still open each one separately.
+When another device is playing a title, select the image to **Take over** or **End stream**. If several devices are playing that title, choose the device first. Taking over a movie, episode or song pauses the original player once this device starts playing. Only games offer [**Join**](games.md#switch-devices-during-a-game), which keeps the other device connected.
+
+A game and its picture-in-picture video can share a frame. Select the video image to move or end just that playback while the game keeps running. Ending the game requires confirmation and affects everyone connected to it.
 
 [![A connected game and video session on Home](../assets/screenshots/previews/paired-session-800.webp)](../assets/screenshots/paired-session.jpg)
 
@@ -47,13 +49,14 @@ Each title appears once per page. **Continue** has first choice, followed by the
 
 Automatic genre rows on Home normally need at least five matching titles. You can still find smaller genres in Search and on individual library pages.
 
-## Change your Home rows
+## Customise a page
 
-1. Open **Settings → Home**.
-2. Choose the rows to show and use the arrows to move them up or down.
-3. Select **Save**. To return to the server's layout, select **Reset** and then **Save**.
+1. Open **Settings → Home and libraries** and choose the page to change.
+2. Use the checkboxes to hide or show sections and the arrows to reorder them. The sliders open a section’s settings. The bin removes a section from this page and leaves its media and lists intact.
+3. Select **Add section** to add a list, a genre, a saved set of search filters or another row. Available choices depend on the library. For example, choose **Games** to add **Launchers**.
+4. Choose **Apply** in the dialog and **Save** on the page. Save each page separately.
 
-These preferences apply to your account. Administrators can [edit the shared layout](../administration/page-layouts.md) on Home and library pages, including featured titles, collections and genre rows.
+To restore the selected page, choose **Reset**, then **Save**. Home and each library have separate settings for your account. Other users keep their own choices.
 
 ## Find your way around
 

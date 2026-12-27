@@ -454,22 +454,43 @@ async def get_companion_video_scene(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Use the game owner's latest PiP heartbeat, independently of primary playback."""
-    from streamarr.modules.gaming.services import coordinator
-
-    record = await coordinator.get_session_record(session_id)
-    if not record or record["user_id"] != str(current_user.guid):
-        raise HTTPException(status_code=404, detail="Playback not found")
-    context = await coordinator.get_session_context(session_id)
-    media = context.get("media") or {}
-    if (
-        media.get("guid") != str(media_guid)
-        or media.get("kind") not in ("movie", "episode")
-        or not coordinator.active_companion(media, context.get("media_age_seconds", -1))
-    ):
+    media = await _owned_companion(session_id, media_guid, current_user)
+    if media.get("kind") not in ("movie", "episode"):
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(
         session, current_user, media_guid, int(media["position"])
     )
+
+
+async def _owned_companion(session_id: str, media_guid: UUID, user: User) -> dict:
+    from streamarr.modules.gaming.services import coordinator
+
+    record = await coordinator.get_session_record(session_id)
+    if not record or record["user_id"] != str(user.guid):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    context = await coordinator.get_session_context(session_id)
+    media = context.get("media") or {}
+    if media.get("guid") != str(media_guid) or not coordinator.active_companion(
+        media, context.get("media_age_seconds", -1)
+    ):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    return media
+
+
+@router.delete("/game/{session_id}/companion/{playback_id}", status_code=204)
+async def stop_my_companion(
+    session_id: str,
+    playback_id: UUID,
+    media_guid: UUID,
+    current_user: User = Depends(get_current_user),
+):
+    """Stop only this playback on the listening game client, even after a device switch."""
+    from streamarr.modules.gaming.services.coordinator import request_companion_stop
+
+    media = await _owned_companion(session_id, media_guid, current_user)
+    if media.get("playback_id") != str(playback_id):
+        raise HTTPException(409, detail="Companion playback changed")
+    await request_companion_stop(session_id, str(playback_id), str(media_guid))
 
 
 async def _current_video_scene(

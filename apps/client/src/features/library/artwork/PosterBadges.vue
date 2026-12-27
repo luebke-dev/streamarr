@@ -10,6 +10,7 @@
   <div
     v-if="source || badges?.resolution || badges?.hdr || badges?.format"
     class="file-badges q--avoid-card-border"
+    :class="{ 'above-progress': inset && badges?.progress }"
     :aria-label="description || undefined"
     role="group"
   >
@@ -32,6 +33,7 @@
   <q-linear-progress
     v-if="badges?.progress"
     class="absolute-bottom"
+    :class="{ 'inset-progress': inset }"
     color="primary"
     size="4px"
     :value="badges.progress / 100"
@@ -43,7 +45,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps({ badges: Object, contentRating: String, minAge: Number })
+const props = defineProps({ badges: Object, contentRating: String, minAge: Number, inset: Boolean })
 const { t } = useI18n()
 const source = computed(() => {
   const { device, local, downloadable } = props.badges || {}
@@ -115,6 +117,19 @@ const ageColor = computed(() => {
   line-height: 1.2;
   font-size: 11px;
   font-weight: 600;
+}
+.inset-progress {
+  left: 7px;
+  right: 7px;
+  bottom: 5px;
+  width: auto;
+  border-radius: 2px;
+  background: #000a;
+  box-shadow: 0 0 0 1px #0005;
+  pointer-events: none;
+}
+.file-badges.above-progress {
+  bottom: 14px;
 }
 .age-badge {
   top: 8px;

@@ -157,7 +157,14 @@ class GameMedia(ParkGame):
         return self
 
 
+class PlaybackTarget(BaseModel):
+    # Commands issued from a specific card must never affect a later title.
+    expected_media_guid: uuid.UUID | None = None
+
+
 PLAYER_ACTIONS = {
+    "pause": PlaybackTarget,
+    "stop": PlaybackTarget,
     "playback_options": PlaybackOptions,
     "receive_playback": ReceivePlayback,
     "play_game": PlayGame,

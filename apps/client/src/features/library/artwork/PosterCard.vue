@@ -1,115 +1,101 @@
 <template>
-  <q-card
-    ref="card"
-    v-touch-hold="actionGuid ? openActions : undefined"
+  <PosterFrame
+    :media="media"
+    :title="title"
+    :image-url="imageUrl"
+    :actions-disabled="!clickable || couchDecorative"
+    @details="handleClick"
     :class="[cardClass, { 'couch-focused': couchFocused }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
     :data-couch-item="couchId || (clickable ? title : undefined)"
     :aria-label="title"
-    :aria-keyshortcuts="actionGuid ? 'Shift+F10' : undefined"
     :data-couch-decorative="couchDecorative ? 'true' : undefined"
     :aria-current="couchFocused ? 'true' : undefined"
     @click="handleClick"
-    @contextmenu="openActions"
-    @keydown.shift.f10="openActions"
     @keydown.enter="handleClick"
     @keydown.space.prevent="handleClick"
   >
-    <slot v-if="$slots.artwork" name="artwork" />
-    <div
-      v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
-      class="artwork-fallback"
-      :style="{ '--cover-color': coverColor }"
-    >
-      <q-icon :name="placeholderIcon" size="2.25em" />
-    </div>
-    <ArtworkImage
-      v-else
-      @error="failedUrl = imageUrl"
-      :src="imageUrl"
-      :alt="title"
-      :class="imageClass"
-      spinner
-      spinner-color="primary"
-    >
+    <template #default="{ badges, catalogItem }">
+      <slot v-if="$slots.artwork" name="artwork" />
       <div
-        v-if="
-          type !== 'person' &&
-          (status || rating || friendWatchers?.length || $slots['overlay-content'])
-        "
-        class="absolute-bottom poster-overlay"
+        v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
+        class="artwork-fallback"
+        :style="{ '--cover-color': coverColor }"
       >
-        <slot name="overlay-content" />
-
-        <!-- Status chip for shows -->
-        <div v-if="status" class="text-caption">
-          <q-chip
-            :label="status"
-            :color="getStatusColor(status)"
-            text-color="white"
-            size="sm"
-            class="q-mt-xs"
-          />
-        </div>
-
-        <!-- Rating for games -->
-        <div v-if="rating" class="text-caption">
-          <q-icon name="mdi-star" size="xs" color="yellow" />
-          {{ Math.round(rating) }}/100
-        </div>
-
-        <!-- Friends-watching attribution -->
-        <div
-          v-if="friendWatchers && friendWatchers.length"
-          class="text-caption q-mt-xs friend-watchers"
-        >
-          <q-icon name="mdi-account-group" size="xs" class="q-mr-xs" />
-          {{ friendWatchersLabel }}
-        </div>
+        <q-icon :name="placeholderIcon" size="2.25em" />
       </div>
-    </ArtworkImage>
-    <PosterBadges
-      v-if="badges || !isCatalogItem"
-      :badges="badges"
-      :content-rating="contentRating || media?.content_rating"
-      :min-age="minAge ?? media?.min_age"
-    />
-    <PosterActions
-      v-if="actionsOpen !== null && actionGuid"
-      :key="actionGuid"
-      v-model="actionsOpen"
-      :guid="actionGuid"
-      :media="media"
-      :title="title"
-      :image-url="imageUrl"
-      :library="actionLibrary"
-      @details="handleClick"
-      @close="actionsOpen = null"
-    >
-      <slot name="actions" />
-    </PosterActions>
-  </q-card>
+      <ArtworkImage
+        v-else
+        @error="failedUrl = imageUrl"
+        :src="imageUrl"
+        :alt="title"
+        :class="imageClass"
+        spinner
+        spinner-color="primary"
+      >
+        <div
+          v-if="
+            type !== 'person' &&
+            (status || rating || friendWatchers?.length || $slots['overlay-content'])
+          "
+          class="absolute-bottom poster-overlay"
+        >
+          <slot name="overlay-content" />
+
+          <!-- Status chip for shows -->
+          <div v-if="status" class="text-caption">
+            <q-chip
+              :label="status"
+              :color="getStatusColor(status)"
+              text-color="white"
+              size="sm"
+              class="q-mt-xs"
+            />
+          </div>
+
+          <!-- Rating for games -->
+          <div v-if="rating" class="text-caption">
+            <q-icon name="mdi-star" size="xs" color="yellow" />
+            {{ Math.round(rating) }}/100
+          </div>
+
+          <!-- Friends-watching attribution -->
+          <div
+            v-if="friendWatchers && friendWatchers.length"
+            class="text-caption q-mt-xs friend-watchers"
+          >
+            <q-icon name="mdi-account-group" size="xs" class="q-mr-xs" />
+            {{ friendWatchersLabel }}
+          </div>
+        </div>
+      </ArtworkImage>
+      <PosterBadges
+        v-if="badges || !catalogItem"
+        :badges="badges"
+        :content-rating="contentRating || media?.content_rating"
+        :min-age="minAge ?? media?.min_age"
+      />
+    </template>
+    <template #actions><slot name="actions" /></template>
+  </PosterFrame>
 </template>
 
 <script>
-import { TouchHold } from 'quasar'
+import PosterFrame from './PosterFrame.vue'
 import PosterBadges from './PosterBadges.vue'
-import { usePosterBadges } from 'src/features/library/artwork/usePosterBadges'
 import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
 import { libraryColor } from 'src/shared/utils/libraryColors'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
-import { localMediaGuid, isMediaGuid } from 'src/shared/utils/posterUrls'
-import { computed, ref, defineAsyncComponent, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PosterCard',
-  directives: { TouchHold },
   components: {
     ArtworkImage,
     PosterBadges,
-    PosterActions: defineAsyncComponent(() => import('./PosterActions.vue')),
+    PosterFrame,
   },
   props: {
     media: Object,
@@ -196,31 +182,10 @@ export default {
   setup(props, { emit }) {
     const { t } = useI18n()
 
-    const card = ref(null)
-    // Keep the dialog mounted during its closing transition (false) so another
-    // context action can reopen it. Null unloads the preview after @hide.
-    const actionsOpen = ref(null)
     const mediaType = computed(() => {
       const item = props.media
       return item?.media_type || item?.type || item?.item_type
     })
-    const actionLibrary = computed(() => libraryForType(mediaType.value))
-    const actionGuid = computed(() => {
-      if (!props.clickable || props.couchDecorative || !actionLibrary.value) return null
-      const guid = localMediaGuid(props.media)
-      return isMediaGuid(guid) ? guid : null
-    })
-    watch(actionGuid, () => {
-      actionsOpen.value = null
-    })
-    function openActions(event) {
-      if (!actionGuid.value) return
-      event.preventDefault?.()
-      actionsOpen.value = true
-    }
-    const badges = usePosterBadges(card, () => props.media)
-    const isCatalogItem = computed(() => isMediaGuid(localMediaGuid(props.media)))
-
     const friendWatchersLabel = computed(() => {
       const watchers = props.friendWatchers
       if (!watchers || !watchers.length) return ''
@@ -310,13 +275,6 @@ export default {
     }
 
     return {
-      card,
-      actionsOpen,
-      actionGuid,
-      actionLibrary,
-      openActions,
-      badges,
-      isCatalogItem,
       failedUrl,
       coverColor,
       cardClass,

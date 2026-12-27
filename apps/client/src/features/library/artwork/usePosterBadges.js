@@ -16,15 +16,24 @@ function enqueue(reader) {
 }
 function flush() {
   timer = null
-  const groups = new Map()
+  const batches = new Map()
   for (const reader of pending) {
     if (!reader.current()) continue
+    if (!batches.has(reader.continueCard)) batches.set(reader.continueCard, new Map())
+    const groups = batches.get(reader.continueCard)
     if (!groups.has(reader.id)) groups.set(reader.id, [])
     groups.get(reader.id).push(reader)
   }
   pending.clear()
+  for (const [continueCard, groups] of batches) fetchBadges(groups, continueCard)
+}
+
+function fetchBadges(groups, continueCard) {
   const ids = [...groups.keys()]
-  const path = '/api/overlays/badges' + (offlineScope() ? '?include_parts=true' : '')
+  const params = new URLSearchParams()
+  if (offlineScope()) params.set('include_parts', 'true')
+  if (continueCard) params.set('continue_card', 'true')
+  const path = '/api/overlays/badges' + (params.size ? '?' + params : '')
   for (let i = 0; i < ids.length; i += 64) {
     const batch = ids.slice(i, i + 64)
     api
@@ -40,7 +49,7 @@ function flush() {
   }
 }
 
-export function usePosterBadges(card, media) {
+export function usePosterBadges(card, media, continueCard = false) {
   const badges = ref(null)
   if (typeof IntersectionObserver === 'undefined') return badges
   const { isIntersecting: visible } = useIntersection({ target: card })
@@ -55,6 +64,7 @@ export function usePosterBadges(card, media) {
         let active = true
         const reader = {
           id: guid.toLowerCase(),
+          continueCard,
           current: () =>
             active &&
             visible.value &&

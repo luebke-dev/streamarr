@@ -29,7 +29,7 @@ Choose a tab at the top or use the section menu on a narrow screen. A dot marks 
 | **Allowed languages** | Limit release languages. Leave empty to allow all. | Movies, Shows |
 | **Visible platforms** | Choose which platforms appear in the library’s platform row. Leave empty to show all. | Games |
 
-Choose **Posters** for badges and custom artwork templates. Books and audiobooks have separate poster settings. For games, **Game checks → Inspect library** checks files, launch profiles and emulator mappings without launching a game.
+Open **Cards & overlays** to configure [posters and Continue cards](smart-collections.md#poster-overlays) separately. Books and audiobooks have separate poster settings. For games, **Game checks → Inspect library** checks files, launch profiles and emulator mappings without launching a game.
 
 !!! tip "Games libraries and retro ROMs"
     A games library can hold both PC titles and console ROMs. Console ROMs are laid out one directory per system, and some systems additionally need a BIOS image. See [Retro Game Streaming](game-streaming.md) for the expected folder structure, the supported platforms, and the required BIOS files.

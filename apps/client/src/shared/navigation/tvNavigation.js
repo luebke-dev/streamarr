@@ -47,7 +47,6 @@ const controls = [
   '.q-item--clickable',
   '.q-field:not(.q-field--disabled):not(.q-field--readonly)',
   textControls,
-  '.continue-watching-card',
   '.list-result-card',
   '.platform-card.cursor-pointer',
 ].join(',')
@@ -73,7 +72,7 @@ export function targets(root = navigationRoot(), selector = controls) {
       el.matches(
         ':disabled,.q-tab--disabled,[readonly],[data-tv-keyboard] input,[data-tv-keyboard] textarea',
       ) ||
-      el.parentElement?.closest('.poster-card,.platform-item,.continue-watching-card,.q-field')
+      el.parentElement?.closest('.poster-card,.platform-item,.q-field')
     )
       continue
     if (root === document && el.closest('.q-drawer') && !el.closest('[data-tv-drawer="inline"]'))

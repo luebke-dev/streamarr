@@ -4,7 +4,7 @@ description: Find movies in Streamarr, select a release and use Smart Play to do
 
 # Movies
 
-Open **Movies** or [search](search.md) for a title. Select a poster for the synopsis, artwork and actions. The rows on the Movies page depend on your server’s [layout](../administration/page-layouts.md).
+Open **Movies** or [search](search.md) for a title. Select a poster for the synopsis, artwork and actions. You can [choose the rows](dashboard.md#customise-a-page) on the Movies page.
 
 ## The media detail page
 

@@ -14,6 +14,19 @@
           :options="['BOOK', 'AUDIOBOOK'].map(option)"
         />
       </div>
+      <q-tabs
+        v-model="surface"
+        class="q-mt-sm"
+        align="left"
+        dense
+        no-caps
+        active-color="primary"
+        indicator-color="primary"
+      >
+        <q-tab name="poster" :label="t('adminOverlays.targets.POSTER')" />
+        <q-tab name="continue" :label="t('viewingHistory.continue')" />
+      </q-tabs>
+      <q-separator />
       <q-skeleton v-if="loading" class="q-mt-md" height="186px" />
       <div v-else-if="error" class="text-negative q-mt-md" role="alert">
         {{ t('adminOverlays.loadFailed') }}
@@ -21,11 +34,24 @@
       </div>
       <div v-else class="configuration">
         <div class="preview">
-          <div class="example" :class="scope.toLowerCase()">
+          <div
+            class="example"
+            :class="[
+              scope.toLowerCase(),
+              {
+                'continue-example': continuing,
+                'live-example': continuing && selected.has('live_preview'),
+              },
+            ]"
+          >
             <q-icon :name="example.icon" size="52px" />
-            <strong>{{ example.title }}</strong>
-            <PosterBadges :badges="preview" />
+            <strong v-if="!continuing">{{ example.title }}</strong>
+            <PosterBadges :badges="preview" :inset="continuing" />
           </div>
+          <PosterCaption
+            v-if="continuing"
+            :item="{ title: example.title, year: selected.has('year') ? 2026 : null }"
+          />
           <div class="text-caption text-grey-5">{{ t('adminOverlays.example') }}</div>
         </div>
         <q-list class="switches">
@@ -41,7 +67,11 @@
               <q-item-label>{{ fieldName(row) }}</q-item-label>
               <q-item-label v-if="row.badge === 'resolution'" caption>
                 {{
-                  t(scope === 'SHOW' ? 'adminOverlays.seriesQuality' : 'adminOverlays.videoQuality')
+                  t(
+                    scope === 'SHOW' && !continuing
+                      ? 'adminOverlays.seriesQuality'
+                      : 'adminOverlays.videoQuality',
+                  )
                 }}
               </q-item-label>
             </q-item-section>
@@ -57,7 +87,7 @@
         </q-list>
       </div>
     </q-card-section>
-    <template v-if="!loading && !error">
+    <template v-if="!loading && !error && !continuing">
       <q-separator />
       <q-card-section>
         <div class="row items-center q-gutter-sm">
@@ -141,6 +171,7 @@ import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import PosterBadges from 'src/features/library/artwork/PosterBadges.vue'
+import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import {
   deleteOverlayTemplate,
   listOverlayTemplates,
@@ -153,6 +184,8 @@ const props = defineProps({ library: { type: String, required: true } })
 const { t } = useI18n()
 const $q = useQuasar()
 const bookScope = ref('BOOK')
+const surface = ref('poster')
+const continuing = computed(() => surface.value === 'continue')
 const scopes = { movies: 'MOVIE', shows: 'SHOW', games: 'GAME', music: 'MUSIC' }
 const scope = computed(() => scopes[props.library] || bookScope.value)
 const video = computed(() => ['MOVIE', 'SHOW'].includes(scope.value))
@@ -161,6 +194,8 @@ const scopeOptions = computed(() =>
   (video.value ? ['MOVIE', 'SHOW', 'BOTH'] : [scope.value]).map(option),
 )
 const icons = {
+  live_preview: 'mdi-motion-play-outline',
+  year: 'mdi-calendar-outline',
   availability: 'mdi-cloud-check-outline',
   resolution: 'mdi-monitor-screenshot',
   hdr: 'mdi-hdr',
@@ -184,7 +219,10 @@ const busy = ref(new Set())
 const editing = ref(null)
 const fields = computed(() =>
   rows.value
-    .filter((r) => r.badge && r.media_scope === scope.value)
+    .filter(
+      (r) =>
+        r.badge && r.media_scope === scope.value && Boolean(r.continue_card) === continuing.value,
+    )
     .sort((a, b) => a.z_order - b.z_order),
 )
 const fieldName = (row) => t('adminOverlays.badges.' + row.badge)
@@ -193,15 +231,18 @@ const custom = computed(() =>
     (r) => !r.badge && (r.media_scope === scope.value || (video.value && r.media_scope === 'BOTH')),
   ),
 )
+const selected = computed(() => new Set(fields.value.filter((r) => r.enabled).map((r) => r.badge)))
 const preview = computed(() => {
-  const active = new Set(fields.value.filter((r) => r.enabled).map((r) => r.badge))
+  const active = selected.value
   const remote = ['MOVIE', 'SHOW', 'MUSIC'].includes(scope.value)
   return {
     local: active.has('availability') && !remote,
     downloadable: active.has('availability') && remote,
     resolution: active.has('resolution') ? '1080p' : null,
     resolution_counts:
-      active.has('resolution') && scope.value === 'SHOW' ? { '1080p': 9, '4K': 1 } : null,
+      active.has('resolution') && !continuing.value && scope.value === 'SHOW'
+        ? { '1080p': 9, '4K': 1 }
+        : null,
     hdr: active.has('hdr'),
     min_age: active.has('age') ? 12 : null,
     progress: active.has('progress') ? 42 : null,
@@ -342,6 +383,31 @@ onMounted(load)
 }
 .example.music {
   --accent: #297fac;
+}
+.example.continue-example {
+  width: min(100%, 225px);
+  aspect-ratio: 16 / 9;
+}
+.example.continue-example.music {
+  width: 140px;
+  aspect-ratio: 1;
+}
+.example.live-example {
+  background:
+    linear-gradient(165deg, transparent 48%, #111624 90%),
+    radial-gradient(ellipse at 70% 20%, var(--accent), transparent 68%), #323b50;
+}
+.example.live-example::after {
+  inset: 0;
+  background: none;
+  border: 2px solid #38a7ff;
+  mask-image: none;
+  border-radius: inherit;
+}
+.preview .poster-caption {
+  text-align: center;
+  margin-bottom: 4px;
+  padding-top: 0;
 }
 .switches :deep(.q-item) {
   min-height: 44px;

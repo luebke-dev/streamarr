@@ -56,7 +56,7 @@ function notificationRoute(row, mode) {
   return gameRoute(row, row.devices ? mode : 'join')
 }
 
-async function ownGame(id) {
+export async function ownGame(id) {
   return (await activeGames(false)).find((session) => session.session_id === id)
 }
 
@@ -71,6 +71,7 @@ export function mergeLiveGames(history, sessions) {
       media_item: {
         ...previous?.media_item,
         guid: session.media_id,
+        media_type: 'GAMES',
         year: session.year ?? previous?.media_item?.year,
         title: previous?.media_item?.title || session.title,
       },

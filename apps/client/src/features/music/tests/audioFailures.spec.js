@@ -52,47 +52,55 @@ it('ignores a failure arriving after a track change', async () => {
   expect(player.error).toBeNull()
 })
 
-it('resumes an audiobook chapter and uses the sleep timer without looping music', async () => {
-  const player = useAudioPlayerStore()
-  player._audio = { play: vi.fn(), pause: vi.fn(), duration: 120, currentTime: 0 }
-  player.shuffle = true
-  player.repeat = 'all'
-  await player.playBook(
-    'story',
-    {
-      book_tracks: [
-        { id: 'one', title: '1' },
-        { id: 'two', title: '2' },
-      ],
-      book_title: 'Story',
-      media_source_id: 'two',
-      audio_only: true,
-      audio_codec: 'opus',
-      token: 'test',
-    },
-    { reading_cfi: 'audio:two:27' },
-  )
-  expect(player.currentTrack.guid).toBe('two')
-  expect(player._audio.currentTime).toBe(27)
-  expect(player.hasNext).toBe(false)
-  player.setBookSpeed(1.5)
-  expect(player._audio.playbackRate).toBe(1.5)
-  player.currentTime = 30
-  await player._reportProgress(false)
-  expect(api.post).toHaveBeenCalledWith(
-    '/api/viewing-history',
-    expect.objectContaining({
-      content_type: 'book',
-      content_guid: 'story',
-      progress_percentage: 62.5,
-      progress_seconds: 30,
-      event_name: 'progress',
-      telemetry: expect.objectContaining({ method: 'audio', audio_codec: 'opus' }),
-      extra_data: '{"cfi":"audio:two:30"}',
-    }),
-  )
-  player.setSleepTimer(15)
-  await vi.advanceTimersByTimeAsync(15 * 60000)
-  expect(player._audio.pause).toHaveBeenCalledOnce()
-  expect(player.sleepMinutes).toBe(0)
-})
+it.each([
+  [null, 27],
+  [42, 42],
+  [0, 0],
+])(
+  'resumes an audiobook chapter with a live offset of %s and keeps the sleep timer',
+  async (live, position) => {
+    const player = useAudioPlayerStore()
+    player._audio = { play: vi.fn(), pause: vi.fn(), duration: 120, currentTime: 0 }
+    player.shuffle = true
+    player.repeat = 'all'
+    await player.playBook(
+      'story',
+      {
+        book_tracks: [
+          { id: 'one', title: '1' },
+          { id: 'two', title: '2' },
+        ],
+        book_title: 'Story',
+        media_source_id: 'two',
+        audio_only: true,
+        audio_codec: 'opus',
+        token: 'test',
+      },
+      { reading_cfi: 'audio:two:27' },
+      live,
+    )
+    expect(player.currentTrack.guid).toBe('two')
+    expect(player._audio.currentTime).toBe(position)
+    expect(player.hasNext).toBe(false)
+    player.setBookSpeed(1.5)
+    expect(player._audio.playbackRate).toBe(1.5)
+    player.currentTime = 30
+    await player._reportProgress(false)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/viewing-history',
+      expect.objectContaining({
+        content_type: 'book',
+        content_guid: 'story',
+        progress_percentage: 62.5,
+        progress_seconds: 30,
+        event_name: 'progress',
+        telemetry: expect.objectContaining({ method: 'audio', audio_codec: 'opus' }),
+        extra_data: '{"cfi":"audio:two:30"}',
+      }),
+    )
+    player.setSleepTimer(15)
+    await vi.advanceTimersByTimeAsync(15 * 60000)
+    expect(player._audio.pause).toHaveBeenCalledOnce()
+    expect(player.sleepMinutes).toBe(0)
+  },
+)

@@ -321,15 +321,30 @@ async def _part_counts(db, members, items, result):
         result[root]["part_count"] = count
 
 
-async def poster_badges(db, user, permissions, guids, *, include_parts: bool = False):
-    enabled = defaultdict(set)
+async def enabled_badges(db, *, continue_card: bool):
+    enabled: defaultdict[Scope, set[str]] = defaultdict(set)
     if await SettingsService(db).get("overlays.enabled", True):
         for scope, field in await db.execute(
             select(OverlayTemplate.media_scope, OverlayTemplate.badge).where(
-                OverlayTemplate.badge.is_not(None), OverlayTemplate.enabled.is_(True)
+                OverlayTemplate.badge.is_not(None),
+                OverlayTemplate.enabled.is_(True),
+                OverlayTemplate.continue_card.is_(continue_card),
             )
         ):
             enabled[scope].add(field)
+    return enabled
+
+
+async def poster_badges(
+    db,
+    user,
+    permissions,
+    guids,
+    *,
+    include_parts: bool = False,
+    continue_card: bool = False,
+):
+    enabled = await enabled_badges(db, continue_card=continue_card)
     result: dict[UUID, dict[str, object]] = {}
     items = await _poster_items(db, user, permissions, guids, enabled, result)
     if not items:
@@ -338,7 +353,8 @@ async def poster_badges(db, user, permissions, guids, *, include_parts: bool = F
     need_sources = [
         guid
         for guid, item in items.items()
-        if not item.launchable and enabled[item.scope] - {"age", "progress"}
+        if not item.launchable
+        and enabled[item.scope] & {"availability", "resolution", "hdr", "format"}
     ]
     sources: dict[UUID, list[_Source]] = defaultdict(list)
     if need_sources:
@@ -352,6 +368,17 @@ async def poster_badges(db, user, permissions, guids, *, include_parts: bool = F
     await _apply_sources(db, items, enabled, sources, result)
     if include_parts:
         await _part_counts(db, members, items, result)
+    if continue_card:
+        # Continue already has the exact episode/song position and live heartbeats.
+        # Reading the latest history of its parent here can show a different track.
+        for guid, item in items.items():
+            fields = enabled[item.scope]
+            result[guid].update(
+                show_year="year" in fields,
+                show_progress="progress" in fields,
+                live_preview="live_preview" in fields,
+            )
+        return result
     progress = [
         guid for guid, item in items.items() if "progress" in enabled[item.scope]
     ]

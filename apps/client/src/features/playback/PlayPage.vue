@@ -1592,7 +1592,7 @@ const startPlayback = async (recoveryPosition = null) => {
       ])
       if (id !== uuid.value || generation !== nativeGeneration) return
       const player = useAudioPlayerStore()
-      void player.playBook(id, playResponse, history)
+      void player.playBook(id, playResponse, history, routeStartPosition)
       goBack()
       return
     }

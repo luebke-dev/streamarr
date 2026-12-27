@@ -122,12 +122,18 @@ async def get_poster_badges(
     response: Response,
     guids: list[uuid.UUID] = Body(min_length=1, max_length=64),
     include_parts: bool = False,
+    continue_card: bool = False,
 ):
     from streamarr.modules.artwork.overlays.badges import poster_badges
 
     response.headers["Cache-Control"] = "private, no-store"
     return await poster_badges(
-        db, current_user, permissions, guids, include_parts=include_parts
+        db,
+        current_user,
+        permissions,
+        guids,
+        include_parts=include_parts,
+        continue_card=continue_card,
     )
 
 

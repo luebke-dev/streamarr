@@ -24,6 +24,8 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
+from streamarr.modules.artwork.models.overlay import OverlayMediaScope
+from streamarr.modules.artwork.overlays.badges import enabled_badges
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
 from streamarr.modules.gaming.services import couch, launchers, roms, session_control
@@ -656,27 +658,44 @@ async def active_sessions(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     owner = str(current_user.guid)
-    cards = await personal_session_cards(current_user, permissions, session, previews)
-    if live_preview and previews:
-        # Active games may have fallen out of the limited continue-watching history.
-        ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]
-        years = {}
-        if ids:
-            dates = await session.execute(
-                select(MediaItem.guid, MediaItem.release_date).where(
-                    MediaItem.guid.in_(ids), MediaItem.media_type == MediaType.GAMES
-                )
-            )
-            years = {str(guid): date.year for guid, date in dates if date}
+    if not (live_preview and previews):
+        return await personal_session_cards(
+            current_user, permissions, session, previews
+        )
+    # Suppress the upstream snapshot request as well as the live preview ticket.
+    fields = (await enabled_badges(session, continue_card=True))[OverlayMediaScope.GAME]
+    snapshots = "live_preview" in fields
+    cards = await personal_session_cards(current_user, permissions, session, snapshots)
+    await _game_card_details(session, cards, fields)
+    if snapshots:
         for card in cards:
-            if year := years.get(card.get("media_id")):
-                card["year"] = year
-            # The preview endpoint uses a separate ticket namespace. Never
-            # issue a playable session ticket to a library card.
+            # Preview tickets cannot start a playable session.
             ticket = await preview_ticket(owner, card["session_id"])
             if ticket:
                 card["preview_ticket"] = ticket
     return cards
+
+
+async def _game_card_details(session, cards, fields):
+    # Active games may have fallen out of the limited continue-watching history.
+    ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]
+    if not ids:
+        return
+    rows = await session.execute(
+        select(
+            MediaItem.guid,
+            MediaItem.release_date,
+            MediaItem.backdrop_path,
+            MediaItem.poster_path,
+        ).where(MediaItem.guid.in_(ids), MediaItem.media_type == MediaType.GAMES)
+    )
+    details = {str(row.guid): row for row in rows}
+    for card in cards:
+        if game := details.get(card.get("media_id")):
+            if "year" in fields and game.release_date:
+                card["year"] = game.release_date.year
+            if cover := game.backdrop_path or game.poster_path:
+                card["artwork"] = cover
 
 
 class CompanionMedia(BaseModel):

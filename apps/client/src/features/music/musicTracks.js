@@ -1,5 +1,10 @@
 import { getMediaImageUrl, formatTime } from 'src/shared/composables/useMediaFormatters'
 
+// A chapter ID identifies a file. Remote controls and history target the book.
+export function audioMediaId(track) {
+  return track?.bookGuid || track?.guid
+}
+
 /** Server metadata and older cached rows use the same fields, sometimes as JSON. */
 export function musicTags(track) {
   const raw = track?.extra_data

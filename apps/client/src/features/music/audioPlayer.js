@@ -16,6 +16,7 @@ import { groupAlbumTracks, localSong, playerTrack, MAX_REMOTE_TRACKS } from 'src
 
 export const useAudioPlayerStore = defineStore('audioPlayer', {
   state: () => ({
+    expanded: false,
     // Current track info
     bookSpeed: 1,
     sleepMinutes: 0,
@@ -190,7 +191,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       await this._loadAndPlay(track, { start, initialUrl: options.initialUrl })
     },
 
-    async playBook(bookGuid, playback, saved) {
+    async playBook(bookGuid, playback, saved, livePosition = null) {
       const tracks = playback.book_tracks.map(({ id, title }) => ({
         guid: id, title, bookGuid, albumTitle: playback.book_title,
       }))
@@ -201,7 +202,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       if (!track) return
       const url = playback.media_source_id === track.guid ? getAudioFileUrl(playback.token) : null
       if (url) describeAudio(track, playback)
-      await this.play(track, tracks, index < 0 ? 0 : Number(resume[2]), Math.max(0, index), { initialUrl: url })
+      // The bookmark picks the chapter. A handoff can be ahead of its last saved position.
+      const offset = index < 0 ? 0 : Number(resume[2])
+      const seconds = Number.isFinite(livePosition) && livePosition >= 0 ? livePosition : offset
+      await this.play(track, tracks, seconds, Math.max(0, index), { initialUrl: url })
     },
 
     setBookSpeed(speed) {

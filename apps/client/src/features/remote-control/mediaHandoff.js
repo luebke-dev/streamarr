@@ -2,8 +2,46 @@ import { api } from 'src/shared/api/client'
 import { MAX_REMOTE_TRACKS } from 'src/features/music/musicTracks'
 
 const endpoint = (device) => '/api/devices/by-id/' + encodeURIComponent(device.device_id)
+async function sourceSession(device) {
+  if (!device.game_session_id) return (await api.get(endpoint(device) + '/session')).data
+  // A companion has a game session and its own playback ID, not a device ID.
+  const { activeCompanion, ownGame } = await import('src/features/gaming/sessions/gameSessions')
+  const session = await ownGame(device.game_session_id)
+  const media = activeCompanion(session?.context)
+  if (!session?.devices || !media?.playback_id || media.playback_id !== device.playback_id)
+    return null
+  return {
+    now_playing: {
+      media_guid: media.guid,
+      media_type: media.kind === 'song' ? 'audio' : media.kind,
+      position_seconds: Math.floor(media.position + session.context.media_age_seconds),
+      is_playing: true,
+    },
+  }
+}
+
 async function nowPlaying(device) {
-  return (await api.get(endpoint(device) + '/session')).data?.now_playing
+  return (await sourceSession(device))?.now_playing
+}
+
+async function stopSource(device, guid, command) {
+  if (device.game_session_id) {
+    if (!device.playback_id) return false
+    const base = '/api/devices/game/' + encodeURIComponent(device.game_session_id)
+    await api.delete(base + '/companion/' + encodeURIComponent(device.playback_id), {
+      params: { media_guid: guid },
+    })
+  } else {
+    await api.post(endpoint(device) + '/commands', {
+      command,
+      payload: { expected_media_guid: guid },
+    })
+  }
+  return true
+}
+
+export function stopPlayback(device, guid) {
+  return stopSource(device, guid, 'stop')
 }
 
 // Only pause the source after the receiving player has reported the right
@@ -45,41 +83,46 @@ export async function sendPlayback(remote, device, guid, position, signal, queue
 
 let pending
 let revision = 0
-export async function receivePlayback(device, router, expectedGuid = null) {
+export async function receivePlayback(device, router, expectedGuid = null, sameOwner = () => true) {
   const request = ++revision
   pending = null
-  const { data } = await api.get(endpoint(device) + '/session')
+  const data = await sourceSession(device)
   const playing = data?.now_playing
   if (
     request !== revision ||
+    !sameOwner() ||
     !playing?.media_guid ||
     (expectedGuid && (!playing.is_playing || playing.media_guid !== expectedGuid)) ||
-    !['episode', 'movie', 'audio', 'music'].includes(playing.media_type)
+    !['episode', 'movie', 'audio', 'music', 'audiobook'].includes(playing.media_type)
   )
     return false
   const start = playing.position_seconds || 0
   const guid = playing.media_guid
-  const transfer = { device, guid, start, at: Date.now() }
+  const transfer = { device, guid, start, at: Date.now(), sameOwner }
   pending = transfer
   try {
     let ok
     if (['audio', 'music'].includes(playing.media_type)) {
       const { playMusicQueue } = await import('src/features/music/musicConnect')
       const { useAudioPlayerStore } = await import('src/features/music/audioPlayer')
-      if (transfer !== pending) return false
+      if (transfer !== pending || !sameOwner()) return false
       const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
       const index = data.queue_state?.current_index
       const { order, repeat_mode, radio_seed, local_only } = data.queue_state || {}
       const music = { order, repeat: repeat_mode, radio_seed, local_only }
-      const settings = Object.values(music).some(Boolean) ? [undefined, 'play_now', music] : []
+      const settings = Object.values(music).some(Boolean) ? ['play_now', music] : []
+      const current = () => transfer === pending && sameOwner()
       ok =
         ids[index] === guid
-          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start, ...settings)
-          : await playMusicQueue(useAudioPlayerStore(), [guid], 0, start)
+          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start, current, ...settings)
+          : await playMusicQueue(useAudioPlayerStore(), [guid], 0, start, current)
     } else {
       ok = !(await router.push({
         path: '/play/' + guid,
-        query: { type: playing.media_type, t: String(start) },
+        query: {
+          type: playing.media_type === 'audiobook' ? 'book' : playing.media_type,
+          t: String(start),
+        },
       }))
     }
     if (!ok && transfer === pending) pending = null
@@ -93,7 +136,7 @@ export async function confirmPlayback(guid, position) {
   const old = pending
   if (!old || old.guid !== guid || old.checking || !Number.isFinite(position)) return
   const elapsed = (Date.now() - old.at) / 1000
-  if (elapsed > 45) {
+  if (elapsed > 45 || !old.sameOwner()) {
     pending = null
     return
   }
@@ -110,10 +153,11 @@ export async function confirmPlayback(guid, position) {
   if (pending !== old) return
   pending = null
   if (
+    old.sameOwner() &&
     playing?.media_guid === guid &&
     playing.is_playing &&
     Math.abs(playing.position_seconds - old.start) <= elapsed + 5 &&
     Date.now() - old.at < 45000
   )
-    await api.post(endpoint(old.device) + '/commands', { command: 'pause', payload: {} })
+    await stopSource(old.device, guid, 'pause')
 }

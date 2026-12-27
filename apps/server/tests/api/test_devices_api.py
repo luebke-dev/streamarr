@@ -306,6 +306,37 @@ class TestDeviceCommands:
         assert resp.json()["target_device_id"] == "living-room"
         assert manager.calls[0]["target_device_id"] == "living-room"
 
+    @pytest.mark.parametrize("command", ["stop", "pause"])
+    async def test_continue_command_cannot_interrupt_a_changed_title(
+        self, client, db_session, test_user, user_headers, monkeypatch, command
+    ):
+        device = await _create_device(db_session, test_user, "tv")
+        media = await _create_media_item(db_session)
+        device.current_media_guid = media.guid
+        device.is_playing = True
+        await db_session.commit()
+        manager = _FakeRemoteControlManager()
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+
+        async def send(expected):
+            return await client.post(
+                "/api/devices/by-id/tv/commands",
+                json={
+                    "command": command,
+                    "payload": {"expected_media_guid": str(expected)},
+                },
+                headers=user_headers,
+            )
+
+        assert (await send(uuid.uuid4())).status_code == 409
+        assert not manager.calls
+        assert (await send(media.guid)).status_code == 200
+        assert manager.calls[0]["payload"] == {"expected_media_guid": str(media.guid)}
+        device.is_playing = False
+        await db_session.commit()
+        assert (await send(media.guid)).status_code == 409
+        assert len(manager.calls) == 1
+
     async def test_send_command_by_device_id_hides_other_users_device(
         self, client: AsyncClient, db_session, test_superuser, user_headers, monkeypatch
     ):
@@ -1599,3 +1630,42 @@ async def test_media_push_snapshot_only_connected_owned_non_game(client, db_sess
     video.media_type = MediaType.GAMES
     await db_session.commit()
     assert (await client.get(url, headers=auth)).json() == {"sessions": []}
+
+
+@pytest.mark.parametrize("kind", ["episode", "song"])
+async def test_only_owner_can_stop_exact_active_companion(
+    client, test_user, test_user2, user_headers, kind
+):
+    from streamarr.modules.gaming.services import coordinator
+
+    sid = uuid.uuid4().hex[:16]
+    guid = str(uuid.uuid4())
+    playback_id = str(uuid.uuid4())
+    player = {"id": "p1", "kind": "desktop", "action": "join"}
+    media = {"guid": guid, "kind": kind, "position": 36, "playback_id": playback_id}
+    url = f"/api/devices/game/{sid}/companion/{playback_id}?media_guid={guid}"
+
+    async def record(owner):
+        await coordinator.record_session(
+            user_id=str(owner.guid), session_id=sid, media_id=str(uuid.uuid4())
+        )
+        await coordinator.update_session_context(sid, {"media": media}, player)
+
+    await record(test_user2)
+    assert (await client.delete(url, headers=user_headers)).status_code == 404
+    await record(test_user)
+    stale = url.replace(playback_id, str(uuid.uuid4()))
+    assert (await client.delete(stale, headers=user_headers)).status_code == 409
+    await coordinator.update_session_context(
+        sid, {"media": media | {"paused": True}}, player
+    )
+    assert (await client.delete(url, headers=user_headers)).status_code == 404
+    before = await coordinator.update_session_context(sid, {"media": media}, player)
+    assert "stop_playback_id" not in before
+    assert (await client.delete(url, headers=user_headers)).status_code == 204
+    heartbeat = await coordinator.update_session_context(sid, {"media": media}, player)
+    assert heartbeat["stop_playback_id"] == playback_id
+    later = media | {"playback_id": str(uuid.uuid4())}
+    heartbeat = await coordinator.update_session_context(sid, {"media": later}, player)
+    assert "stop_playback_id" not in heartbeat
+    assert (await coordinator.get_session_record(sid))["user_id"] == str(test_user.guid)

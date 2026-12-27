@@ -142,3 +142,34 @@ it('appends or inserts music without interrupting playback and applies options i
   expect(player.setRepeat).toHaveBeenCalledWith('all')
   expect(player.setSleepTimer).toHaveBeenCalledWith(20)
 })
+
+it('publishes the whole audiobook and accepts only controls for the same book', async () => {
+  const track = { guid: 'file', title: 'Chapter', bookGuid: 'book' }
+  const player = reactive({
+    currentTrack: track,
+    queue: [track],
+    currentTime: 0,
+    duration: 120,
+    pause: vi.fn(),
+  })
+  const ws = {
+    updatePlaybackStatus: vi.fn(),
+    clearPlaybackStatus: vi.fn(),
+    isConnected: ref(true),
+    currentPlayback: ref({}),
+  }
+  const stop = syncMusic(player, ws, ref({ path: '/' }))
+  player.isPlaying = true
+  await nextTick()
+  const reported = ws.updatePlaybackStatus.mock.lastCall[0]
+  expect(reported).toMatchObject({ mediaGuid: 'book', mediaType: 'audiobook', isPlaying: true })
+  expect(reported.queue).toBeUndefined()
+  expect(controlMusic(player, 'pause', { expected_media_guid: 'file' })).toBe(false)
+  expect(controlMusic(player, 'pause', { expected_media_guid: 'book' })).toBe(true)
+  expect(player.pause).toHaveBeenCalledOnce()
+  ws.currentPlayback.value = reported
+  player.currentTrack = null
+  await nextTick()
+  expect(ws.clearPlaybackStatus).toHaveBeenCalledOnce()
+  stop()
+})

@@ -27,7 +27,13 @@ class OverlayTarget(CaseInsensitiveStrEnum):
 class OverlayTemplate(Base):
     __tablename__ = "overlay_template"
     __table_args__ = (
-        Index("uq_overlay_template_badge", "media_scope", "badge", unique=True),
+        Index(
+            "uq_overlay_template_badge",
+            "media_scope",
+            "badge",
+            "continue_card",
+            unique=True,
+        ),
     )
 
     guid: Mapped[uuid.UUID] = mapped_column(
@@ -51,6 +57,7 @@ class OverlayTemplate(Base):
     # Dynamic, viewer-specific poster fields use the same template switches.
     # A null badge means this is an image template rendered by the worker.
     badge: Mapped[str | None] = mapped_column(types.String(24))
+    continue_card: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     # Condition tree:
     # {"all": [{"field": "resolution.height", "op": "gte", "value": 2160}]}

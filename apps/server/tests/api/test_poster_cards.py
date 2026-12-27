@@ -595,3 +595,88 @@ async def test_library_switches_filter_each_field_and_protect_age(
     await SettingsService(db_session).set_many({"overlays.enabled": False})
     off = await poster_badges(db_session, test_superuser, None, list(items.values()))
     assert all(value == {"hide_age": True} for value in off.values())
+
+
+async def test_continue_card_templates_and_poster_switches_are_independent(
+    db_session, client, admin_headers, user_headers
+):
+    from sqlalchemy import select
+
+    migration = runpy.run_path(
+        str(
+            Path(__file__).parents[2]
+            / "migrations/versions/overlay004_continue_cards.py"
+        )
+    )
+    existing = await db_session.execute(
+        select(
+            OverlayTemplate.media_scope, OverlayTemplate.badge, OverlayTemplate.enabled
+        ).order_by(OverlayTemplate.media_scope, OverlayTemplate.z_order)
+    )
+    copies = [
+        OverlayTemplate(**entry, is_system=True)
+        for entry in migration["_continue_badges"](
+            (scope.value, field, enabled) for scope, field, enabled in existing
+        )
+    ]
+    db_session.add_all(copies)
+    movie = MediaItem(title="Movie", media_type=MediaType.MOVIES, min_age=6)
+    book = MediaItem(title="Book", media_type=MediaType.BOOKS)
+    db_session.add_all([movie, book])
+    await db_session.commit()
+    assert len(copies) == 33
+    templates = (await client.get("/api/overlays", headers=admin_headers)).json()
+    fields = {
+        (row["media_scope"], row["badge"]): row["guid"]
+        for row in templates
+        if row["continue_card"]
+    }
+    assert len(fields) == 33
+    assert {scope for scope, field in fields if field == "live_preview"} == {
+        "MOVIE",
+        "SHOW",
+        "GAME",
+    }
+    assert ("GAME", "progress") not in fields
+    assert ("AUDIOBOOK", "format") in fields
+
+    async def badges(continue_card=True):
+        response = await client.post(
+            "/api/overlays/badges",
+            params={"continue_card": continue_card},
+            json=[str(movie.guid), str(book.guid)],
+            headers=user_headers,
+        )
+        assert (
+            response.status_code == 200
+            and "no-store" in response.headers["cache-control"]
+        )
+        return response.json()
+
+    current = (await badges())[str(movie.guid)]
+    assert current["live_preview"] and current["show_year"] and current["show_progress"]
+    assert current["min_age"] == 6 and "local" in current
+    for field in ("live_preview", "progress", "age", "availability", "year"):
+        url = "/api/overlays/" + fields["MOVIE", field]
+        change = {"enabled": False}
+        assert (
+            await client.patch(url, headers=user_headers, json=change)
+        ).status_code == 403
+        assert (
+            await client.patch(url, headers=admin_headers, json=change)
+        ).status_code == 200
+    updated = await badges()
+    assert updated[str(movie.guid)] == {
+        "hide_age": True,
+        "show_progress": False,
+        "live_preview": False,
+        "show_year": False,
+    }
+    assert (
+        updated[str(book.guid)]["show_year"]
+        and updated[str(book.guid)]["show_progress"]
+    )
+    assert not updated[str(book.guid)]["live_preview"]
+    normal = (await badges(False))[str(movie.guid)]
+    assert "show_year" not in normal
+    assert "local" in normal and normal["min_age"] == 6

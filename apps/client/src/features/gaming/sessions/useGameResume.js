@@ -7,6 +7,11 @@ import {
 } from 'src/features/gaming/sessions/gameSessions'
 import { logger } from 'src/shared/utils/logger'
 
+export function resumableGame(rows, id) {
+  const matches = rows.filter((s) => s.media_id === id && s.session_id)
+  return matches.find(isParkedGame) ?? matches.find(canJoinGame) ?? matches[0] ?? null
+}
+
 export function useGameResume(gameId, router, warn) {
   const session = ref(null)
   let version = 0
@@ -16,8 +21,7 @@ export function useGameResume(gameId, router, warn) {
     try {
       const rows = await activeGames(false)
       if (current !== version) return
-      const matches = rows.filter((s) => s.media_id === id && s.session_id)
-      session.value = matches.find(isParkedGame) ?? matches.find(canJoinGame) ?? matches[0] ?? null
+      session.value = resumableGame(rows, id)
       return session.value
     } catch (error) {
       logger.debug('Game sessions unavailable', error)
