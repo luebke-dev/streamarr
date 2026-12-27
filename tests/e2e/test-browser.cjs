@@ -282,7 +282,7 @@ async function checkRemotePlayback(page, email, password, title) {
   try {
     await phone.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
     await phone.goto(base)
-    await phone.locator('input[type=email]').fill(email)
+    await phone.locator('input[autocomplete="username"]').fill(email)
     await phone.locator('input[type=password]').fill(password)
     await phone.locator('button[type=submit]').first().click()
     const [discovery] = await Promise.all([
