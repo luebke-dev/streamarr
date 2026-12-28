@@ -10,7 +10,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::{
-    io::copy_bidirectional,
     net::{TcpListener, TcpStream},
     sync::mpsc,
     task::JoinSet,
@@ -21,6 +20,7 @@ use uuid::Uuid;
 
 const USER: &str = "streamarr";
 const WEB: &str = "descriptor";
+pub(super) const MAX_CONNECTIONS: usize = 512;
 const HANDSHAKE: Duration = Duration::from_secs(8);
 
 // A torrent session can provide an in-process HTTP adapter for protocols
@@ -107,8 +107,12 @@ async fn serve(
     loop {
         let socket = tokio::select! {
             Some(_) = connections.join_next(), if !connections.is_empty() => continue,
-            incoming = listener.accept(), if connections.len() < 512 => {
-                let Ok((socket, _)) = incoming else {break};
+            incoming = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
+                let Ok((socket, _)) = incoming else {
+                    // Local resource pressure and aborted handshakes are recoverable.
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue
+                };
                 socket
             }
         };
@@ -121,7 +125,7 @@ async fn serve(
             else {
                 return;
             };
-            let _ = copy_bidirectional(&mut client, &mut destination).await;
+            let _ = super::relay::forward(&mut client, &mut destination).await;
         });
     }
 }

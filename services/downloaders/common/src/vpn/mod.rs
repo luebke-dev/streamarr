@@ -9,6 +9,7 @@ mod exit;
 pub(crate) use api::Status;
 mod profile;
 mod proxy;
+mod relay;
 mod store;
 mod tunnel;
 mod web;
