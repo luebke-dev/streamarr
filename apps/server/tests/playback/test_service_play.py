@@ -553,3 +553,22 @@ def test_language_order_and_subtitle_fallback():
     assert select_streams_for_user(data, None, "de") == {
         "audio_stream": 0, "subtitle_stream": 2,
     }
+
+
+@pytest.mark.asyncio
+async def test_local_book_skips_media_probe_and_download():
+    from streamarr.modules.media.models.media import MediaType
+    from streamarr.modules.playback.services import play
+
+    item = MagicMock(media_type=MediaType.BOOKS)
+    source = _make_file(file_path="/library/books/example.epub", probe_data=None)
+    with (
+        patch.object(play, "local_source", return_value=source),
+        patch.object(play, "current_download") as download,
+        patch.object(play, "parse_probe_data") as probe,
+    ):
+        action = await play.resolve_play_action(AsyncMock(), item, uuid.uuid4())
+    assert action.status == "ready"
+    assert action.file_path == source.file_path
+    probe.assert_not_called()
+    download.assert_not_called()

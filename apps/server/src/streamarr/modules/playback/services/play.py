@@ -13,7 +13,7 @@ from streamarr.modules.downloads.services.download_control import (
     prioritize_playback,
 )
 from streamarr.modules.downloads.services.download_status import note_playback_request
-from streamarr.modules.media.models.media import MediaFile
+from streamarr.modules.media.models.media import MediaFile, MediaType
 from streamarr.modules.playback.queries import (
     current_download,
     release_flags,
@@ -147,7 +147,13 @@ async def check_transcode_capacity(db: AsyncSession) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def _local_play_action(file) -> PlayAction:
+async def _local_play_action(
+    file, *, media_type: MediaType | None = None
+) -> PlayAction:
+    if media_type == MediaType.BOOKS:
+        return PlayAction(
+            status="ready", message="Ready to read", file=file, file_path=file.file_path
+        )
     probe_data = parse_probe_data(file.probe_data)
     if not probe_data or not any(
         probe_data.get(key) for key in ("video_streams", "audio_streams", "streams")
@@ -328,7 +334,6 @@ async def resolve_play_action(
     intent: Literal["play", "local_only", "download"] = "play",
 ) -> PlayAction:
     """Share local, search and download decisions for playback and explicit grabs."""
-    from streamarr.modules.acquisition.services import search_dispatch
     from streamarr.modules.acquisition.services.policy import instant
 
     if intent == "download" and not await instant(db, media_item):
@@ -337,16 +342,9 @@ async def resolve_play_action(
         db, media_id, media_source_id, retries=1 if intent == "local_only" else 3
     )
     if file:
-        from streamarr.modules.media.models.media import MediaType
-
-        if getattr(media_item, "media_type", None) == MediaType.BOOKS:
-            return PlayAction(
-                status="ready",
-                message="Ready to read",
-                file=file,
-                file_path=file.file_path,
-            )
-        return await _local_play_action(file)
+        return await _local_play_action(
+            file, media_type=getattr(media_item, "media_type", None)
+        )
     if intent == "local_only":
         return PlayAction(status="unavailable", message="No local file available")
     allowed = intent == "download" or await instant(db, media_item)
@@ -358,9 +356,17 @@ async def resolve_play_action(
     if not allowed:
         return PlayAction(status="request", message="Media request required")
 
-    if getattr(media_item, "media_type", None) == "SONGS" and await song_sources_failed(
-        db, media_id
-    ):
+    return await _start_on_demand(db, media_item, media_id, user_guid)
+
+
+async def _start_on_demand(
+    db: AsyncSession, media_item, media_id: UUID, user_guid: UUID | None
+) -> PlayAction:
+    """Choose a new download or a search once policy and existing jobs are resolved."""
+    from streamarr.modules.acquisition.services import search_dispatch
+
+    media_type = getattr(media_item, "media_type", None)
+    if media_type == MediaType.SONGS and await song_sources_failed(db, media_id):
         return PlayAction(
             status="error", message="Track unavailable", download_status="failed"
         )
@@ -385,9 +391,7 @@ async def resolve_play_action(
             download_phase="preparing",
         )
 
-    await search_dispatch.enqueue(
-        media_id, user_guid, getattr(media_item, "media_type", None)
-    )
+    await search_dispatch.enqueue(media_id, user_guid, media_type)
     return PlayAction(
         status="searching",
         message=f"Searching releases for {media_item.title}...",
@@ -402,7 +406,7 @@ async def resolve_play_action(
 
 
 async def _prefetch_target(db: AsyncSession, current_episode_id: UUID):
-    from streamarr.modules.media.models.media import MediaItem, MediaType
+    from streamarr.modules.media.models.media import MediaItem
     from streamarr.modules.media.services.media import MediaService
     from streamarr.modules.media.services.media_hierarchy import (
         is_episode_candidate,
