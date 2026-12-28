@@ -1,9 +1,10 @@
 """One scoring path for interactive explanations and automatic selection."""
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from streamarr.modules.media.models.media import is_download_link
+from streamarr.modules.media.models.media import MediaRelease, is_download_link
 from streamarr.shared.dates import release_timestamp
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,19 @@ def _profile_rank(
     return position, quality.revision, entry["score"]
 
 
+@dataclass(slots=True)
+class _BestRelease:
+    """Keep the original indexer order on a tie, including for storage matches."""
+
+    release: MediaRelease | None = None
+    rank: tuple | None = None
+    decision: dict | None = None
+
+    def consider(self, release: MediaRelease, rank: tuple, decision: dict) -> None:
+        if self.rank is None or rank > self.rank:
+            self.release, self.rank, self.decision = release, rank, decision
+
+
 async def select_release(
     releases,
     *,
@@ -151,8 +165,8 @@ async def select_release(
         preferred_release,
     )
 
-    best = best_rank = best_entry = None
-    direct = direct_rank = direct_entry = None
+    best = _BestRelease()
+    direct = _BestRelease()
     for release in releases:
         entry = {"title": release.title, "reason": "lower_rank"}
         if decisions is not None:
@@ -177,14 +191,14 @@ async def select_release(
             )
         if rank is None:
             continue
-        if best_rank is None or rank > best_rank:
-            best, best_rank, best_entry = release, rank, entry
+        best.consider(release, rank, entry)
         if storage_policy and preferred_release(release, storage_policy):
             entry["storage_match"] = True
-            if direct_rank is None or rank > direct_rank:
-                direct, direct_rank, direct_entry = release, rank, entry
-    if direct is not None and fits_storage_target(direct, best, storage_policy):
-        best, best_entry = direct, direct_entry
-    if best_entry is not None:
-        best_entry["reason"] = "selected"
-    return best
+            direct.consider(release, rank, entry)
+    if direct.release is not None and fits_storage_target(
+        direct.release, best.release, storage_policy
+    ):
+        best = direct
+    if best.decision is not None:
+        best.decision["reason"] = "selected"
+    return best.release

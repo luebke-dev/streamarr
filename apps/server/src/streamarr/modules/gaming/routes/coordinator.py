@@ -304,7 +304,7 @@ async def game_launchers(
     return await launchers.catalog(db, current_user, permissions)
 
 
-async def _game_target(db, media_id, current_user, permissions):
+async def _game_target(db, media_id, current_user, permissions, *, session_id=None):
     launcher = launchers.identify(media_id)
     if launcher:
         require_library_time(permissions, MediaType.GAMES)
@@ -316,6 +316,15 @@ async def _game_target(db, media_id, current_user, permissions):
         raise HTTPException(404, "Media not found")
     if item.media_type != MediaType.GAMES:
         raise HTTPException(400, "Coordinator streaming is only available for games")
+    if session_id and getattr(permissions, "request_access", False):
+        from streamarr.modules.acquisition.services.stream_grants import (
+            for_stream,
+            game_ref,
+        )
+
+        permissions = await for_stream(
+            db, current_user, permissions, item, game_ref(session_id)
+        )
     require_media_play_access(current_user, permissions, item)
     if not await permitted_game(db, item, permissions):
         raise HTTPException(403, "No permitted platform for this game.")
@@ -1048,16 +1057,10 @@ async def _join_servers(body: ReconnectRequest, user_id: str) -> list[dict]:
     return ice
 
 
-@router.post("/reconnect")
-async def reconnect(
-    body: ReconnectRequest,
-    request: Request,
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
+async def _reconnect_record(
+    body: ReconnectRequest, user_id: str, permissions: UserPermissionsDep
 ):
-    """Attach the owner or one eligible member of an explicitly shared game."""
-    user_id = str(current_user.guid)
+    """Check session identity and its actual platform before contacting the runner."""
     record = await get_session_record(body.session_id)
     if not record or not record.get("user_id") or not record.get("media_id"):
         raise HTTPException(status_code=404, detail="Session not found")
@@ -1072,6 +1075,22 @@ async def reconnect(
     require_game_stream_access(permissions)
     if not platform_allowed(permissions, record.get("platform")):
         raise HTTPException(403, "Game platform unavailable")
+    return record
+
+
+@router.post("/reconnect")
+async def reconnect(
+    body: ReconnectRequest,
+    request: Request,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Attach the owner or one eligible member of an explicitly shared game."""
+    user_id = str(current_user.guid)
+    record = await _reconnect_record(body, user_id, permissions)
+    owner = record["user_id"]
+    guest = owner != user_id
     ice = None
     extra: dict[str, Any] = {}
     try:
@@ -1086,18 +1105,13 @@ async def reconnect(
             if body.mode != "reconnect":
                 ice = await _join_servers(body, user_id)
                 scope += f" coordinator:{body.mode}"
-            if getattr(permissions, "request_access", False):
-                from streamarr.modules.acquisition.services.stream_grants import (
-                    for_stream,
-                    game_ref,
-                )
-
-                item = await db.get(MediaItem, UUID(record["media_id"]))
-                if item:
-                    permissions = await for_stream(
-                        db, current_user, permissions, item, game_ref(body.session_id)
-                    )
-            await _game_target(db, UUID(record["media_id"]), current_user, permissions)
+            await _game_target(
+                db,
+                UUID(record["media_id"]),
+                current_user,
+                permissions,
+                session_id=body.session_id,
+            )
             extra["ws_ticket"] = node.token(user_id, scope, session_id=body.session_id)
     except runners.Unavailable:
         raise HTTPException(503, "Game runner unavailable") from None

@@ -452,8 +452,12 @@ def _rank(
     role: Role,
     codec: str | None,
     preferred: str | None,
+    *,
+    background: bool = False,
 ) -> tuple[bool, bool, int] | None:
     if not cap or role not in cap.roles:
+        return None
+    if background and (cap.games or cap.transcodes or cap.optimizations):
         return None
     choice = h.gpu(role, cap, codec)
     if choice is None:
@@ -521,18 +525,14 @@ async def _available(
             for task in tuple(probes):
                 if task.done():
                     host = probes.pop(task)
-                    capacity = task.result()
-                    if (
-                        background
-                        and capacity
-                        and (
-                            capacity.games
-                            or capacity.transcodes
-                            or capacity.optimizations
-                        )
-                    ):
-                        continue
-                    rank = _rank(host, capacity, role, codec, preferred)
+                    rank = _rank(
+                        host,
+                        task.result(),
+                        role,
+                        codec,
+                        preferred,
+                        background=background,
+                    )
                     if rank is not None:
                         eligible.append((rank, host))
             for _, host in sorted(eligible, key=lambda item: item[0]):

@@ -538,14 +538,13 @@ async def _update_playstate_device(
     return updated_device_guid
 
 
-async def _record_playstate(
-    request: Request,
+async def _playstate_item(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     data: PlaystateReport,
-) -> PlaystateReportResponse:
-    granted = None
+) -> tuple[MediaItem, str | None]:
+    """Only accept a title exception for the stream that owns the approval."""
     if data.client_session_id and getattr(permissions, "request_access", False):
         from streamarr.modules.acquisition.services.stream_grants import (
             for_stream,
@@ -559,12 +558,21 @@ async def _record_playstate(
                 db, current_user, permissions, candidate, reference
             )
             if checked.stream_exception == data.content_guid:
-                granted = reference
-                media_item = candidate
-    if not granted:
-        media_item = await get_visible_media_item(
-            db, data.content_guid, current_user, permissions
-        )
+                return candidate, reference
+    item = await get_visible_media_item(
+        db, data.content_guid, current_user, permissions
+    )
+    return item, None
+
+
+async def _record_playstate(
+    request: Request,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    data: PlaystateReport,
+) -> PlaystateReportResponse:
+    media_item, granted = await _playstate_item(db, current_user, permissions, data)
 
     device = None
     if data.device_guid:

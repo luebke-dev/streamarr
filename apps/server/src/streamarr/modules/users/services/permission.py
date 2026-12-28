@@ -17,7 +17,7 @@ from streamarr.modules.libraries.types.categories import (
 )
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
-from streamarr.modules.users.schemas.group import EffectivePermissions
+from streamarr.modules.users.schemas.group import EffectivePermissions, UserPermissions
 from streamarr.modules.users.services.group import (
     AUDIO_QUALITY_RANKS,
     RATE_PERIODS,
@@ -80,6 +80,34 @@ def _account_hours(sources: list[list[dict] | None]) -> tuple[list[dict], bool]:
             else:
                 windows.append({"day_of_week": day, "start_hour": h, "end_hour": h + 1})
     return windows, (days[now.weekday()], now.hour) in hours
+
+
+def _rate_limits(user: User, group_perms: UserPermissions, global_perms: dict) -> dict:
+    """Keep the server cap alongside an account or inherited group rate."""
+    rates: dict = {}
+    extra = {}
+    for name, default in RATE_PERIODS.items():
+        limit, period = f"{name}_limit", f"{name}_period_minutes"
+        minutes = global_perms[period] or default
+        candidates = []
+        if global_perms[limit] is not None:
+            candidates.append((global_perms[limit], minutes))
+        if getattr(user, limit) is not None:
+            candidates.append((getattr(user, limit), getattr(user, period) or minutes))
+        elif group_perms.group_names and getattr(group_perms, limit) is not None:
+            candidates.append(
+                (getattr(group_perms, limit), getattr(group_perms, period))
+            )
+            candidates.extend(group_perms.additional_rate_limits.get(name, []))
+        windows = rate_windows(candidates)
+        if name == "offline_download":
+            # The device list also has an active-copy ceiling.
+            windows.sort()
+        rates[limit], rates[period] = windows[0] if windows else (None, minutes)
+        if len(windows) > 1:
+            extra[name] = windows[1:]
+    rates["additional_rate_limits"] = extra
+    return rates
 
 
 class PermissionService:
@@ -195,31 +223,7 @@ class PermissionService:
             AUDIO_QUALITY_RANKS,
         )
 
-        rates: dict = {}
-        extra = {}
-        for name, default in RATE_PERIODS.items():
-            limit, period = f"{name}_limit", f"{name}_period_minutes"
-            minutes = global_perms[period] or default
-            candidates = []
-            if global_perms[limit] is not None:
-                candidates.append((global_perms[limit], minutes))
-            if getattr(user, limit) is not None:
-                candidates.append(
-                    (getattr(user, limit), getattr(user, period) or minutes)
-                )
-            elif has_groups and getattr(group_perms, limit) is not None:
-                candidates.append(
-                    (getattr(group_perms, limit), getattr(group_perms, period))
-                )
-                candidates.extend(group_perms.additional_rate_limits.get(name, []))
-            windows = rate_windows(candidates)
-            if name == "offline_download":
-                # The device list also has an active-copy ceiling.
-                windows.sort()
-            rates[limit], rates[period] = windows[0] if windows else (None, minutes)
-            if len(windows) > 1:
-                extra[name] = windows[1:]
-        rates["additional_rate_limits"] = extra
+        rates = _rate_limits(user, group_perms, global_perms)
 
         # Personal preferences override groups, but cannot disable global permanence.
         permanent = user.favorites_permanent
