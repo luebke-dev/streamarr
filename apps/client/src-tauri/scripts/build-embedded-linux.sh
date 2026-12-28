@@ -8,3 +8,4 @@ cd "$(dirname "$0")/../.."
 TAURI_ENV_PLATFORM=linux yarn build
 cd src-tauri
 cargo build --release --locked --features custom-protocol,libmpv,gamestream --bin streamarr
+bash scripts/check_bundle_deps.sh "${CARGO_TARGET_DIR:-target}/release/streamarr" --player-only

@@ -9,9 +9,20 @@
 # der Fehler zeigt sich also erst beim Nutzer.
 #
 # Aufruf: apps/client/src-tauri/scripts/check_bundle_deps.sh <pfad-zu-Streamarr> <deb> <rpm>
+# Für einen lokalen Build ohne Pakete reicht <pfad-zu-Streamarr> --player-only.
 set -euo pipefail
 
 BINARY="${1:?Pfad zum Binary fehlt}"
+# A build without libmpv can start an external player but loses the
+# Streamarr overlay. Check the actual binary, including on local installs.
+needed="$(objdump -p "$BINARY" | awk '$1 == "NEEDED" {print $2}' | sort -u)"
+if ! grep -Eq '^libmpv\.so\.[0-9]+$' <<<"$needed"; then
+  echo "Der eingebettete Player fehlt. Den Linux-Build mit libmpv erstellen." >&2
+  exit 1
+fi
+if [[ $# -eq 2 && $2 == --player-only ]]; then
+  exit 0
+fi
 DEB="${2:?Pfad zum .deb fehlt}"
 RPM="${3:?Pfad zum .rpm fehlt}"
 
@@ -91,7 +102,7 @@ while read -r so; do
     echo "  FEHLT in RPM: $rpm_pkg (für $so)"
     fail=1
   fi
-done < <(objdump -p "$BINARY" | awk '/NEEDED/ {print $2}' | sort -u)
+done <<<"$needed"
 
 echo
 echo "== Doppelte Einträge =="
