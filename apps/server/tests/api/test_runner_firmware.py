@@ -102,6 +102,21 @@ def test_upload_slot_uses_manifest_directories(slug, path, expected):
     assert fw._validate_target(slug, path) == expected
 
 
+def test_revision_only_matches_entries_in_the_selected_slot(tmp_path):
+    folder = tmp_path / "bios"
+    folder.mkdir()
+    (tmp_path / "other.bin").write_bytes(b"other")
+    (folder / "Console.BIN").write_bytes(b"first")
+    with fw._directory(tmp_path, ("bios",)) as fd:
+        assert fw._revision(fd, "../other.bin") is None
+        assert fw._revision(fd, str(tmp_path / "other.bin")) is None
+        assert fw._revision(fd, "console.bin") is None
+        revision = fw._revision(fd, "Console.BIN")
+        assert revision and fw._revision(fd, "Console.BIN") == revision
+        (folder / "Console.BIN").write_bytes(b"changed")
+        assert fw._revision(fd, "Console.BIN") != revision
+
+
 async def test_stream_abort_symlinks_and_checksums_do_not_publish(bios):
     async def body(fail=False):
         yield b"test"

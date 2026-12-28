@@ -170,10 +170,18 @@ def _directory(root: Path, parts):
 
 
 def _revision(folder: int, name: str) -> str | None:
-    try:
-        item = os.stat(name, dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
+    # Wildcard slots accept an admin-supplied filename. Only inspect an exact
+    # entry in the open firmware directory, even for replacement checks.
+    with os.scandir(folder) as entries:
+        entry = next(
+            (candidate for candidate in entries if candidate.name == name), None
+        )
+        if entry is None:
+            return None
+        try:
+            item = entry.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return None
     if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1:
         raise ValueError("Only a regular system file can be replaced.")
     version = (name, item.st_dev, item.st_ino, item.st_size, item.st_ctime_ns)
