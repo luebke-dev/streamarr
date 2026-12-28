@@ -67,19 +67,12 @@ async def restricted_users(db: AsyncSession) -> set[UUID]:
         )
     ):
         return set(await db.scalars(select(User.guid).where(~User.is_superuser)))
+    # Every active membership can change library access or streaming rights.
+    # Only the permission resolver should decide what a group grants.
     groups = (
         select(UserGroupLink.user_id)
         .join(Group, Group.guid == UserGroupLink.group_id)
-        .where(
-            Group.is_active,
-            or_(
-                Group.library_rules.is_not(None),
-                Group.parental_max_age.is_not(None),
-                Group.party_join.is_(False),
-                Group.access_schedules.is_not(None),
-                Group.game_launchers_enabled.is_not(None),
-            ),
-        )
+        .where(Group.is_active)
     )
     grants = select(StreamAccessRequest.user_guid).where(
         StreamAccessRequest.status.in_(("active", "starting")),
@@ -91,10 +84,14 @@ async def restricted_users(db: AsyncSession) -> set[UUID]:
             select(User.guid).where(
                 ~User.is_superuser,
                 or_(
+                    User.is_active.is_(False),
+                    User.access_schedules.is_not(None),
+                    User.allowed_libraries.is_not(None),
+                    User.max_game_streams == 0,
                     User.library_rules.is_not(None),
                     User.parental_max_age.is_not(None),
                     User.party_join.is_(False),
-                    User.game_launchers_enabled.is_(True),
+                    User.game_launchers_enabled.is_not(None),
                     User.guid.in_(groups),
                     User.guid.in_(grants),
                 ),

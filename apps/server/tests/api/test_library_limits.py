@@ -216,3 +216,81 @@ async def test_blocked_companion_does_not_stop_its_game(db_session, test_user, p
         "sid", "pip", str(movie.guid)
     )
     limits.session_control.stop_game.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "change", ["account_hours", "account_libraries", "group_libraries"]
+)
+async def test_live_session_is_rechecked_when_only_library_or_login_access_changes(
+    change, db_session, test_user, test_user2, players
+):
+    """No title or budget rule has to be present to recheck a running stream."""
+    owner = test_user.guid
+    movie = await _create_media_item(db_session)
+    device = live.Session(owner, movie.guid, "media:one", "pc", uuid4())
+    now = datetime.now(UTC)
+    await limits.enforce_account(db_session, Cursor(), owner, [device], now)
+    players.send_remote_control_command.assert_not_awaited()
+
+    if change == "account_hours":
+        days = (
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        )
+        test_user.access_schedules = [
+            {
+                "day_of_week": days[(datetime.now().weekday() + 2) % 7],
+                "start_hour": 0,
+                "end_hour": 24,
+            }
+        ]
+    elif change == "account_libraries":
+        test_user.allowed_libraries = ["music"]
+    else:
+        group = Group(name="Music", guid=uuid4(), allowed_libraries=["music"])
+        db_session.add(group)
+        await db_session.flush()
+        db_session.add(UserGroupLink(user_id=owner, group_id=group.guid))
+    await db_session.commit()
+    assert await live.restricted_users(db_session) == {owner}
+    other = live.Session(test_user2.guid, movie.guid, "media:two", "phone", uuid4())
+    await limits.enforce_account(db_session, Cursor(), other.user, [other], now)
+    await limits.enforce_account(db_session, Cursor(), owner, [device], now)
+    players.send_remote_control_command.assert_awaited_once_with(
+        user_id=str(owner),
+        target_device_id="pc",
+        command="stop",
+        payload={"expected_media_guid": str(movie.guid)},
+    )
+
+
+async def test_live_platform_change_keeps_permitted_game_and_other_players(
+    db_session, test_user, test_user2, players
+):
+    """Check the selected ROM, even for two editions of the same game."""
+    item = await _create_media_item(db_session, media_type=MediaType.GAMES)
+    test_user.max_game_streams = 2
+    test_user2.max_game_streams = 1
+    now = datetime.now(UTC)
+    owner = test_user.guid
+    n64 = live.Session(owner, item.guid, "game:a", game="a", platform="n64")
+    pc = live.Session(owner, item.guid, "game:b", game="b", platform="pc")
+    other = live.Session(test_user2.guid, item.guid, "game:c", game="c", platform="pc")
+    await db_session.commit()
+    await limits.enforce_account(db_session, Cursor(), owner, [n64, pc], now)
+    limits.session_control.stop_game.assert_not_awaited()
+
+    test_user.library_rules = {"games": {"platforms": ["n64"]}}
+    await db_session.commit()
+    assert await live.restricted_users(db_session) == {owner}
+    await limits.enforce_account(db_session, Cursor(), owner, [n64, pc], now)
+    await limits.enforce_account(db_session, Cursor(), other.user, [other], now)
+    limits.session_control.stop_game.assert_awaited_once_with(
+        "b", db_session, test_user, end=True, expected_parked=False
+    )
+    players.send_remote_control_command.assert_not_awaited()
