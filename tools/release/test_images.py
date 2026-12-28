@@ -16,22 +16,33 @@ REPO = "example/studio"
 
 class ManifestTests(unittest.TestCase):
     def test_wait_only_for_a_newly_published_signature(self):
-        error = subprocess.CalledProcessError(
+        no_bundle = subprocess.CalledProcessError(
             1, ["cosign"], stderr="Error: no valid bundles exist in registry"
+        )
+        no_signature = subprocess.CalledProcessError(
+            1,
+            ["cosign"],
+            stderr="Error: no signatures found\nerror during command execution: no signatures found\n",
         )
         with (
             patch.object(images.time, "sleep") as pause,
-            patch.object(images.subprocess, "run", side_effect=[error, None]) as run,
+            patch.object(
+                images.subprocess, "run", side_effect=[no_signature, no_bundle, None]
+            ) as run,
         ):
             images.verify(DIGEST, REPO, SHA, just_signed=True)
-            pause.assert_called_once_with(2)
-            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+            self.assertEqual([item.args[0] for item in pause.call_args_list], [2, 4])
+            self.assertEqual(run.call_args_list, [run.call_args_list[0]] * 3)
 
     def test_fail_closed_on_unverified_manifests(self):
         missing = "no valid bundles exist in registry"
         for message, signed, attempts in (
             (missing, True, 6),
             (missing, False, 1),
+            ("no signatures found", True, 6),
+            ("no signatures found", False, 1),
+            ("Error: no signatures found\ncertificate identity mismatch", True, 1),
+            ("no signatures found for expected identity", True, 1),
             ("certificate identity mismatch", True, 1),
         ):
             failure = subprocess.CalledProcessError(1, ["cosign"], stderr=message)

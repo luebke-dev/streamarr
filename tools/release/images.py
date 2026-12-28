@@ -48,6 +48,18 @@ def digest(ref: str) -> str:
     return value
 
 
+def _missing_signature(message: str) -> bool:
+    # Depending on which registry lookup returned no result, cosign can
+    # report missing bundles or missing signatures. An actual verification
+    # failure must never enter the registry visibility retry path.
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    return bool(lines) and all(
+        line.removeprefix("Error: ").removeprefix("error during command execution: ")
+        in {"no valid bundles exist in registry", "no signatures found"}
+        for line in lines
+    )
+
+
 def verify(
     ref: str, identity: str, revision: str, *, just_signed: bool = False
 ) -> None:
@@ -78,7 +90,7 @@ def verify(
         except subprocess.CalledProcessError as error:
             message = error.stderr or ""
             delay = next(delays, None)
-            if delay is None or "no valid bundles exist in registry" not in message:
+            if delay is None or not _missing_signature(message):
                 print(message.rstrip(), file=sys.stderr)
                 raise
             print(f"Waiting {delay}s for the signature of {ref}", flush=True)
