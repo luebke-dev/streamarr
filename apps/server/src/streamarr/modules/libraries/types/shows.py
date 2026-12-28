@@ -16,14 +16,10 @@ from streamarr.modules.libraries.services.library_paths import (
     safe_library_child_path,
 )
 from streamarr.modules.libraries.services.video_import import import_video
-from streamarr.modules.libraries.types.base import (
-    LibraryBase,
-    naming_fields,
-    probe_video_file,
-)
+from streamarr.modules.libraries.types.base import naming_fields
+from streamarr.modules.libraries.types.video import VideoLibrary
 from streamarr.modules.libraries.types.video_helpers import (
     VIDEO_EXTENSIONS,
-    scan_video_files,
     valid_video_file,
 )
 
@@ -48,7 +44,7 @@ def _episode_label(suffix: str, number: int) -> str:
     return label.replace("_", " ").strip(" .-_") or f"Episode {number}"
 
 
-class ShowLibraryPlugin(LibraryBase):
+class ShowLibraryPlugin(VideoLibrary):
     """Plugin for managing TV show/series libraries."""
 
     def get_name(self) -> str:
@@ -72,13 +68,9 @@ class ShowLibraryPlugin(LibraryBase):
             library_file_stats, path, VIDEO_EXTENSIONS, directory_counts=("show_count",)
         )
 
-    async def get_supported_extensions(self) -> list[str]:
-        return sorted(VIDEO_EXTENSIONS)
-
     async def scan_library(self, path: str) -> list[dict[str, Any]]:
-        files = await asyncio.to_thread(scan_video_files, path)
+        files = await super().scan_library(path)
         for info in files:
-            info.update(await self.extract_metadata_from_filename(info["filename"]))
             # /library/shows/Show Name/Season 01/episode.mkv
             parts = Path(info["path"]).parts
             if len(parts) >= 3 and parts[-3] and parts[-3] != "shows":
@@ -168,127 +160,6 @@ class ShowLibraryPlugin(LibraryBase):
         if not re.search(r"[Ss]\d{1,2}[Ee]\d{1,2}|\d{1,2}x\d{1,2}", path.name):
             return False
         return await asyncio.to_thread(valid_video_file, path, 20)
-
-    async def get_metadata_provider(self) -> str | None:
-        """Get the preferred metadata provider for shows."""
-        return "tmdb"  # TMDB also provides TV show data
-
-    async def match_media(self, file_info: dict[str, Any]) -> dict[str, Any] | None:
-        """
-        Match an episode file to TMDB/TVDB metadata.
-
-        This is a placeholder - actual implementation would call TMDB API.
-
-        Args:
-            file_info: Information about the episode file
-
-        Returns:
-            dict | None: Matched episode metadata or None if no match found
-        """
-        # Metadata matching is not wired to a provider from this hook; a None
-        # result means "no automatic match" and callers handle it. (This path
-        # is currently unused — enrichment goes through the metadata services.)
-        return None
-
-    # ==================== Release Metadata Extraction ====================
-
-    async def extract_release_metadata(self, release_title: str) -> dict[str, Any]:
-        """
-        Extract metadata from a TV show episode release title.
-
-        Parses the release name to extract quality, codec, source, language,
-        and other metadata useful for release selection and scoring.
-
-        Args:
-            release_title: The full release title to parse
-
-        Returns:
-            dict: Extracted metadata
-        """
-        metadata: dict[str, Any] = {
-            "original_title": release_title,
-        }
-
-        # Extract resolution and quality
-        resolution = ReleaseParser.extract_resolution(release_title)
-        if resolution:
-            metadata["resolution"] = resolution
-            metadata["quality"] = resolution
-
-        # Extract source
-        source = ReleaseParser.extract_source(release_title)
-        if source:
-            metadata["source"] = source
-
-        # Extract codecs
-        video_codec = ReleaseParser.extract_video_codec(release_title)
-        if video_codec:
-            metadata["video_codec"] = video_codec
-
-        audio_codecs = ReleaseParser.extract_audio_codec(release_title)
-        if audio_codecs:
-            metadata["audio_codecs"] = audio_codecs
-            metadata["audio_codec"] = audio_codecs[0]
-
-        # Extract languages
-        languages = ReleaseParser.extract_languages(release_title)
-        if languages:
-            metadata["languages"] = languages
-
-        # Extract audio channels
-        channels = ReleaseParser.extract_audio_channels(release_title)
-        if channels:
-            metadata["audio_channels"] = channels
-
-        # Extract release group
-        release_group = ReleaseParser.extract_release_group(release_title)
-        if release_group:
-            metadata["release_group"] = release_group
-
-        # Extract container
-        container = ReleaseParser.extract_container(release_title)
-        if container:
-            metadata["container"] = container
-
-        # Special markers
-        metadata["is_hdr"] = ReleaseParser.has_hdr(release_title)
-        metadata["is_dolby_vision"] = ReleaseParser.has_dolby_vision(release_title)
-        metadata["is_remux"] = ReleaseParser.is_remux(release_title)
-
-        is_proper, is_repack = ReleaseParser.has_proper_or_repack(release_title)
-        metadata["is_proper"] = is_proper
-        metadata["is_repack"] = is_repack
-
-        # Quality flags
-        metadata["is_low_quality"] = ReleaseParser.is_low_quality(release_title)
-
-        return metadata
-
-    async def score_release(
-        self, metadata: dict[str, Any], preferences: dict[str, Any] | None = None
-    ) -> float:
-        """
-        Calculate a quality score for a TV episode release.
-
-        Score ranges from 0-100, with higher scores indicating better quality.
-        For TV shows, we typically prefer WEB-DL over BluRay due to availability.
-
-        Args:
-            metadata: Release metadata from extract_release_metadata()
-            preferences: Optional user preferences
-
-        Returns:
-            float: Quality score (0-100)
-        """
-        from streamarr.modules.libraries.types.video_scoring import video_score
-
-        score = video_score("shows", metadata, preferences)
-        if score is None:
-            return 0.0
-        return self._finalize_release_score(
-            score, metadata, preferences, metadata.get("video_codec", "").lower(),
-            metadata.get("audio_codecs", []),
-        )
 
     def get_naming_schema(self) -> dict[str, Any]:
         """Get the naming schema for TV show libraries."""
@@ -392,9 +263,6 @@ class ShowLibraryPlugin(LibraryBase):
             "episode_number": 1,
             "episode_title": "Days Gone Bye",
         }
-
-    async def probe_media_file(self, file_path: str) -> dict[str, Any]:
-        return await probe_video_file(file_path)
 
     async def suggest_folder_name(
         self,

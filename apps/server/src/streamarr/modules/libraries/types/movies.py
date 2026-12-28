@@ -16,14 +16,10 @@ from streamarr.modules.libraries.services.library_paths import (
     safe_library_child_path,
 )
 from streamarr.modules.libraries.services.video_import import import_video
-from streamarr.modules.libraries.types.base import (
-    LibraryBase,
-    naming_fields,
-    probe_video_file,
-)
+from streamarr.modules.libraries.types.base import naming_fields
+from streamarr.modules.libraries.types.video import VideoLibrary
 from streamarr.modules.libraries.types.video_helpers import (
     VIDEO_EXTENSIONS,
-    scan_video_files,
     valid_video_file,
 )
 from streamarr.modules.metadata.providers.local import (
@@ -34,7 +30,7 @@ from streamarr.modules.metadata.providers.local import (
 logger = logging.getLogger(__name__)
 
 
-class MovieLibraryPlugin(LibraryBase):
+class MovieLibraryPlugin(VideoLibrary):
     """Plugin for managing movie libraries."""
 
     def get_name(self) -> str:
@@ -50,15 +46,6 @@ class MovieLibraryPlugin(LibraryBase):
         return await asyncio.to_thread(
             library_file_stats, path, VIDEO_EXTENSIONS
         )
-
-    async def get_supported_extensions(self) -> list[str]:
-        return sorted(VIDEO_EXTENSIONS)
-
-    async def scan_library(self, path: str) -> list[dict[str, Any]]:
-        files = await asyncio.to_thread(scan_video_files, path)
-        for info in files:
-            info.update(await self.extract_metadata_from_filename(info["filename"]))
-        return files
 
     async def extract_metadata_from_filename(self, filename: str) -> dict[str, Any]:
         """
@@ -178,127 +165,10 @@ class MovieLibraryPlugin(LibraryBase):
         path = Path(file_path)
         return await asyncio.to_thread(valid_video_file, path, 50)
 
-    async def get_metadata_provider(self) -> str | None:
-        """Get the preferred metadata provider for movies."""
-        return "tmdb"
-
-    async def match_media(self, file_info: dict[str, Any]) -> dict[str, Any] | None:
-        """
-        Match a movie file to TMDB metadata.
-
-        This is a placeholder - actual implementation would call TMDB API.
-
-        Args:
-            file_info: Information about the movie file
-
-        Returns:
-            dict | None: Matched movie metadata or None if no match found
-        """
-        # Metadata matching is not wired to a provider from this hook; a None
-        # result means "no automatic match" and callers handle it. (This path
-        # is currently unused — enrichment goes through the metadata services.)
-        return None
-
-    # ==================== Release Metadata Extraction ====================
-
     async def extract_release_metadata(self, release_title: str) -> dict[str, Any]:
-        """
-        Extract metadata from a movie release title.
-
-        Parses the release name to extract quality, codec, source, language,
-        and other metadata useful for release selection and scoring.
-
-        Args:
-            release_title: The full release title to parse
-
-        Returns:
-            dict: Extracted metadata
-        """
-        metadata: dict[str, Any] = {
-            "original_title": release_title,
-        }
-
-        # Extract resolution and quality
-        resolution = ReleaseParser.extract_resolution(release_title)
-        if resolution:
-            metadata["resolution"] = resolution
-            metadata["quality"] = resolution  # e.g., "1080p", "2160p"
-
-        # Extract source
-        source = ReleaseParser.extract_source(release_title)
-        if source:
-            metadata["source"] = source
-
-        # Extract codecs
-        video_codec = ReleaseParser.extract_video_codec(release_title)
-        if video_codec:
-            metadata["video_codec"] = video_codec
-
-        audio_codecs = ReleaseParser.extract_audio_codec(release_title)
-        if audio_codecs:
-            metadata["audio_codecs"] = audio_codecs
-            metadata["audio_codec"] = audio_codecs[0]  # Primary codec
-
-        # Extract languages
-        languages = ReleaseParser.extract_languages(release_title)
-        if languages:
-            metadata["languages"] = languages
-
-        # Extract audio channels
-        channels = ReleaseParser.extract_audio_channels(release_title)
-        if channels:
-            metadata["audio_channels"] = channels
-
-        # Extract release group
-        release_group = ReleaseParser.extract_release_group(release_title)
-        if release_group:
-            metadata["release_group"] = release_group
-
-        # Extract container
-        container = ReleaseParser.extract_container(release_title)
-        if container:
-            metadata["container"] = container
-
-        # Special markers
-        metadata["is_hdr"] = ReleaseParser.has_hdr(release_title)
-        metadata["is_dolby_vision"] = ReleaseParser.has_dolby_vision(release_title)
-        metadata["is_remux"] = ReleaseParser.is_remux(release_title)
+        metadata = await super().extract_release_metadata(release_title)
         metadata["is_3d"] = ReleaseParser.is_3d(release_title)
-
-        is_proper, is_repack = ReleaseParser.has_proper_or_repack(release_title)
-        metadata["is_proper"] = is_proper
-        metadata["is_repack"] = is_repack
-
-        # Quality flags
-        metadata["is_low_quality"] = ReleaseParser.is_low_quality(release_title)
-
         return metadata
-
-    async def score_release(
-        self, metadata: dict[str, Any], preferences: dict[str, Any] | None = None
-    ) -> float:
-        """
-        Calculate a quality score for a movie release.
-
-        Score ranges from 0-100, with higher scores indicating better quality.
-        Considers resolution, source, codec, and other quality factors.
-
-        Args:
-            metadata: Release metadata from extract_release_metadata()
-            preferences: Optional user preferences
-
-        Returns:
-            float: Quality score (0-100)
-        """
-        from streamarr.modules.libraries.types.video_scoring import video_score
-
-        score = video_score("movies", metadata, preferences)
-        if score is None:
-            return 0.0
-        return self._finalize_release_score(
-            score, metadata, preferences, metadata.get("video_codec", "").lower(),
-            metadata.get("audio_codecs", []),
-        )
 
     def get_naming_schema(self) -> dict[str, Any]:
         """Get the naming schema for movie libraries."""
@@ -377,9 +247,6 @@ class MovieLibraryPlugin(LibraryBase):
 
     def get_preview_data(self) -> dict[str, Any]:
         return {"title": "The Dark Knight", "year": 2008}
-
-    async def probe_media_file(self, file_path: str) -> dict[str, Any]:
-        return await probe_video_file(file_path)
 
     async def suggest_folder_name(
         self,

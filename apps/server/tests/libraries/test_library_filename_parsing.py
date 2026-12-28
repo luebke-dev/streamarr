@@ -71,3 +71,24 @@ async def test_show_parser_understands_episode_ranges():
 async def test_episode_label_skips_series_and_release_tags(filename, expected):
     info = await ShowLibraryPlugin().extract_metadata_from_filename(filename)
     assert info["title"] == expected
+
+
+@pytest.mark.asyncio
+async def test_video_release_tags_are_shared_but_weights_and_3d_are_specific():
+    movies, shows = MovieLibraryPlugin(), ShowLibraryPlugin()
+    title = "Example.3D.1080p.WEB-DL.x264.AC3-GROUP.mkv"
+    movie = await movies.extract_release_metadata(title)
+    episode = await shows.extract_release_metadata(title)
+    assert movie == {**episode, "is_3d": True}
+    assert "is_3d" not in episode
+    assert movie["resolution"] == movie["quality"] == "1080p"
+    assert episode["audio_codec"] == episode["audio_codecs"][0]
+    assert await shows.score_release(episode) > await movies.score_release(movie)
+    for plugin in (movies, shows):
+        blocked = {"blocked_groups": ["GROUP"], "hdr_bonus": 500}
+        assert (
+            await plugin.score_release(
+                {"release_group": "group", "is_hdr": True}, blocked
+            )
+            == 0
+        )
