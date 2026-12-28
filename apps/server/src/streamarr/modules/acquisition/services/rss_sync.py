@@ -7,10 +7,10 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from itertools import batched
 
 import redis.asyncio as redis_async
-from sqlalchemy import select, update
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -51,6 +51,16 @@ class RssSyncResult:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _Leaf:
+    guid: uuid.UUID
+    parent: uuid.UUID | None
+    has_file: bool
+
+
+type _EpisodeKey = tuple[uuid.UUID, int, int]
+
+
 class RssSyncService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -71,23 +81,28 @@ class RssSyncService:
 
     async def run_once(self) -> RssSyncResult:
         res = RssSyncResult()
-        sset = SettingsService(self.db)
-
-        if not await sset.get("automation.rss_sync_enabled", False):
+        options = await SettingsService(self.db).get_many(
+            [
+                "automation.rss_sync_enabled",
+                "automation.rss_min_interval_minutes",
+                "automation.rss_seen_ttl_seconds",
+                "automation.rss_feed_limit",
+                "automation.rss_max_grabs_per_tick",
+                "automation.favorites_autodownload_enabled",
+                "automation.upgrades_enabled",
+            ]
+        )
+        if not options["automation.rss_sync_enabled"]:
             res.skipped_disabled = True
             return res
 
-        min_interval = int(
-            await sset.get("automation.rss_min_interval_minutes", 15) or 15
-        )
-        seen_ttl = int(
-            await sset.get("automation.rss_seen_ttl_seconds", 1209600) or 1209600
-        )
-        feed_limit = int(await sset.get("automation.rss_feed_limit", 100) or 100)
-        max_grabs = int(await sset.get("automation.rss_max_grabs_per_tick", 3) or 3)
-        favorites_enabled = bool(
-            await sset.get("automation.favorites_autodownload_enabled", False)
-            or await sset.get("automation.upgrades_enabled", False)
+        min_interval = int(options["automation.rss_min_interval_minutes"] or 15)
+        seen_ttl = int(options["automation.rss_seen_ttl_seconds"] or 1209600)
+        feed_limit = int(options["automation.rss_feed_limit"] or 100)
+        max_grabs = int(options["automation.rss_max_grabs_per_tick"] or 3)
+        favorites_enabled = (
+            options["automation.favorites_autodownload_enabled"]
+            or options["automation.upgrades_enabled"]
         )
 
         indexer_service = IndexerService(self.db)
@@ -135,14 +150,14 @@ class RssSyncService:
     async def _process_feed(self, feed, seen_ttl, res, favorite_limit):
         # Resolve all owners of a normalized title. Different editions of a
         # film can share a name and a wish can overlap a monitored favorite.
-        titles: dict[str, set[str]] = {}
-        favorites: set[str] = set()
+        titles: dict[str, set[uuid.UUID]] = {}
+        favorites: set[uuid.UUID] = set()
         if favorite_limit:
             async for root in MonitoringService(self.db).iter_monitored_roots():
                 norm = ReleaseParser.normalize_title(root.title or "")
                 if len(norm) >= 2:
-                    titles.setdefault(norm, set()).add(str(root.guid))
-                    favorites.add(str(root.guid))
+                    titles.setdefault(norm, set()).add(root.guid)
+                    favorites.add(root.guid)
         watches = await self._watch_targets(titles)
         if not titles:
             return
@@ -182,7 +197,7 @@ class RssSyncService:
             names = (rtitle or ptitle or title,) if series else (title, ptitle, rtitle)
             for name in names:
                 if name and len(norm := ReleaseParser.normalize_title(name)) >= 2:
-                    titles.setdefault(norm, set()).add(str(target))
+                    titles.setdefault(norm, set()).add(target)
         return watched
 
     async def _claim(self, rds, item, seen_ttl):
@@ -210,7 +225,7 @@ class RssSyncService:
 
     async def _match_feed(self, feed, roots, seen_ttl, res):
         rds = await self._redis()
-        matched: dict[str, list[str]] = {}
+        matched: dict[uuid.UUID, list[str]] = {}
         try:
             for item in feed:
                 if not await self._claim(rds, item, seen_ttl):
@@ -228,28 +243,18 @@ class RssSyncService:
         return matched
 
     async def _enqueue_matches(self, matched, favorites, watches, limit, res):
-
         jobs: dict[uuid.UUID, str | None] = {}
-        for guid, titles in matched.items():
-            favorite = guid in favorites and res.triggered < limit
-            leaves = await self._resolve_announced_leaves(
-                {guid: titles}, include_existing=favorite
-            )
-            for leaf in leaves:
-                if favorite and res.triggered < limit:
-                    if jobs.get(leaf) is None:
-                        jobs[leaf] = guid
+        leaves = await self._resolve_announced_leaves(matched)
+        for guid in matched:
+            for leaf in leaves.get(guid, ()):
+                if guid in favorites and res.triggered < limit:
+                    if jobs.get(leaf.guid) is None:
+                        jobs[leaf.guid] = str(guid)
                         res.triggered += 1
-                elif watches:
-                    if (
-                        leaf in watches
-                        or uuid.UUID(guid) in watches
-                        or await self.db.scalar(
-                            select(MediaItem.parent_guid).filter_by(guid=leaf)
-                        )
-                        in watches
-                    ):
-                        jobs.setdefault(leaf, None)
+                elif not leaf.has_file and (
+                    guid in watches or leaf.guid in watches or leaf.parent in watches
+                ):
+                    jobs.setdefault(leaf.guid, None)
         for leaf, source in jobs.items():
             try:
                 await worker_task("process_rss_release").kiq(str(leaf), source)
@@ -259,88 +264,69 @@ class RssSyncService:
                 res.errors.append(f"Could not enqueue release search for {leaf}")
 
     async def _resolve_announced_leaves(
-        self, matched: dict[str, list[str]], *, include_existing: bool = False
-    ) -> list[Any]:
-        """Map matched feed titles to the concrete item they announce.
+        self, matched: dict[uuid.UUID, list[str]]
+    ) -> dict[uuid.UUID, list[_Leaf]]:
+        """Look up only announced episodes, preserving feed order for the grab limit."""
+        has_file = (
+            select(MediaFile.guid)
+            .where(MediaFile.media_item_guid == MediaItem.guid)
+            .exists()
+        )
+        leaves: dict[uuid.UUID, list[_Leaf]] = {}
+        wanted: dict[uuid.UUID, dict[_EpisodeKey, None]] = {}
+        roots = select(
+            MediaItem.guid,
+            MediaItem.media_type,
+            MediaItem.parent_guid,
+            MediaItem.sequence_number,
+            has_file,
+        )
+        for batch in batched(matched, 500, strict=False):
+            rows = await self.db.execute(roots.where(MediaItem.guid.in_(batch)))
+            for guid, kind, parent, number, local in rows:
+                if kind not in (MediaType.SHOWS, MediaType.SEASONS):
+                    leaves[guid] = [_Leaf(guid, parent, local)]
+                    continue
+                # Several indexers and qualities can announce the same episode.
+                series = parent if kind == MediaType.SEASONS else guid
+                if series is None:
+                    continue
+                for title in matched[guid]:
+                    parsed = ReleaseParser.parse_show_release(title)
+                    if parsed.season is None or parsed.episode is None:
+                        continue
+                    if kind == MediaType.SEASONS and parsed.season != number:
+                        continue
+                    key = (series, parsed.season, parsed.episode)
+                    wanted.setdefault(guid, {})[key] = None
 
-        A series release carries SxxEyy, so the announced episode can be looked
-        up under the matched show. Movies are their own leaf. Anything that
-        cannot be resolved is skipped on purpose: fanning out to the whole show
-        because of a single feed item would queue every missing episode at once.
-        """
-        leaves: list[Any] = []
-        seen: set[str] = set()
-
-        async def _has_file(guid: Any) -> bool:
-            return bool(
-                await self.db.scalar(
-                    select(MediaFile.guid)
-                    .where(MediaFile.media_item_guid == guid)
-                    .limit(1)
-                )
+        season = aliased(MediaItem)
+        identity = (
+            season.parent_guid,
+            season.sequence_number,
+            MediaItem.sequence_number,
+        )
+        episodes = (
+            select(*identity, MediaItem.guid, MediaItem.parent_guid, has_file)
+            .join(season, season.guid == MediaItem.parent_guid)
+            .where(
+                season.media_type == MediaType.SEASONS,
+                MediaItem.media_type == MediaType.EPISODES,
             )
-
-        for root_guid, titles in matched.items():
-            try:
-                root_uuid = uuid.UUID(str(root_guid))
-            except (ValueError, TypeError):
-                logger.warning("RSS: ignoring malformed root guid %r", root_guid)
-                continue
-            root = await self.db.get(MediaItem, root_uuid)
-            if root is None:
-                continue
-
-            if root.media_type not in (MediaType.SHOWS, MediaType.SEASONS):
-                if include_existing or not await _has_file(root.guid):
-                    leaves.append(root.guid)
-                continue
-
-            root_norm = ReleaseParser.normalize_title(root.title or "")
-            for title in titles:
-                parsed = ReleaseParser.parse_show_release(title)
-                season_number, episode_number = parsed.season, parsed.episode
-                if season_number is None or episode_number is None:
-                    logger.debug(
-                        "RSS: '%s' announces no episode for %s, skipping",
-                        title,
-                        root.title,
-                    )
-                    continue
-                season = await self.db.scalar(
-                    select(MediaItem)
-                    .where(MediaItem.parent_guid == root.guid)
-                    .where(MediaItem.sequence_number == season_number)
+            .order_by(MediaItem.guid)
+        )
+        found: dict[_EpisodeKey, _Leaf] = {}
+        keys = {key for group in wanted.values() for key in group}
+        for batch_keys in batched(keys, 300, strict=False):
+            rows = await self.db.execute(
+                episodes.where(tuple_(*identity).in_(batch_keys))
+            )
+            for show, season_no, episode_no, guid, parent, local in rows:
+                found.setdefault(
+                    (show, season_no, episode_no), _Leaf(guid, parent, local)
                 )
-                if season is None:
-                    logger.debug("RSS: %s has no season %s", root.title, season_number)
-                    continue
-                episode = await self.db.scalar(
-                    select(MediaItem)
-                    .where(MediaItem.parent_guid == season.guid)
-                    .where(MediaItem.sequence_number == episode_number)
-                )
-                if episode is None:
-                    logger.debug(
-                        "RSS: %s S%s has no episode %s",
-                        root.title,
-                        season_number,
-                        episode_number,
-                    )
-                    continue
-                if not include_existing and await _has_file(episode.guid):
-                    logger.debug(
-                        "RSS: %s S%02dE%02d already has a file (%s)",
-                        root_norm,
-                        season_number,
-                        episode_number,
-                        title,
-                    )
-                    continue
-                if str(episode.guid) in seen:
-                    continue
-                seen.add(str(episode.guid))
-                leaves.append(episode.guid)
-
+        for source, group in wanted.items():
+            leaves[source] = [found[key] for key in group if key in found]
         return leaves
 
 

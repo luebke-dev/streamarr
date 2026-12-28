@@ -13,7 +13,10 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.services.release_search import ReleaseSearchService
-from streamarr.modules.acquisition.services.rss_sync import RssSyncService
+from streamarr.modules.acquisition.services.rss_sync import (
+    RssSyncResult,
+    RssSyncService,
+)
 from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -99,16 +102,27 @@ class TestEpisodeReleaseSearch:
         assert isinstance(get_plugin_for_media_type(MediaType.MOVIES), MovieLibraryPlugin)
 
 
+async def _watched_leaves(db, matched):
+    from unittest.mock import patch
+
+    from streamarr.modules.acquisition.tasks import process_rss_release
+
+    with patch.object(process_rss_release, "kiq") as jobs:
+        await RssSyncService(db)._enqueue_matches(
+            matched, set(), set(matched), 0, RssSyncResult()
+        )
+        return [uuid.UUID(call.args[0]) for call in jobs.await_args_list]
+
+
 class TestRssAnnouncedEpisode:
     async def test_a_feed_hit_resolves_to_the_announced_episode(
         self, db_session: AsyncSession
     ):
         """A feed item means "this episode is out", not "backfill the whole show"."""
         show, _, episode = await _show_tree(db_session)
-        svc = RssSyncService(db_session)
 
-        leaves = await svc._resolve_announced_leaves({
-            str(show.guid): ["Silo.S01E03.1080p.WEB.H264-GLHF"],
+        leaves = await _watched_leaves(db_session, {
+            show.guid: ["Silo.S01E03.1080p.WEB.H264-GLHF"],
         })
 
         assert leaves == [episode.guid]
@@ -117,10 +131,9 @@ class TestRssAnnouncedEpisode:
         self, db_session: AsyncSession
     ):
         show, _, _ = await _show_tree(db_session, with_file=True)
-        svc = RssSyncService(db_session)
 
-        leaves = await svc._resolve_announced_leaves({
-            str(show.guid): ["Silo.S01E03.1080p.WEB.H264-GLHF"],
+        leaves = await _watched_leaves(db_session, {
+            show.guid: ["Silo.S01E03.1080p.WEB.H264-GLHF"],
         })
 
         assert leaves == []
@@ -129,10 +142,9 @@ class TestRssAnnouncedEpisode:
         self, db_session: AsyncSession
     ):
         show, _, _ = await _show_tree(db_session)
-        svc = RssSyncService(db_session)
 
-        leaves = await svc._resolve_announced_leaves({
-            str(show.guid): ["Silo.S09E99.1080p.WEB.H264-GLHF"],
+        leaves = await _watched_leaves(db_session, {
+            show.guid: ["Silo.S09E99.1080p.WEB.H264-GLHF"],
         })
 
         assert leaves == []
@@ -141,10 +153,9 @@ class TestRssAnnouncedEpisode:
         movie = MediaItem(title="Heat", media_type=MediaType.MOVIES)
         db_session.add(movie)
         await db_session.flush()
-        svc = RssSyncService(db_session)
 
-        leaves = await svc._resolve_announced_leaves({
-            str(movie.guid): ["Heat.1995.1080p.BluRay.x264-GRP"],
+        leaves = await _watched_leaves(db_session, {
+            movie.guid: ["Heat.1995.1080p.BluRay.x264-GRP"],
         })
 
         assert leaves == [movie.guid]
