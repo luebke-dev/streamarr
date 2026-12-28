@@ -20,14 +20,10 @@
   >
     <template #default>
       <slot v-if="$slots.artwork" name="artwork" />
-      <PosterFallback
-        v-else-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
+      <PosterArtwork
+        v-else
         :media="media"
         :type="type"
-      />
-      <ArtworkImage
-        v-else
-        @error="failedUrl = imageUrl"
         :src="imageUrl"
         :alt="title"
         :class="imageClass"
@@ -69,7 +65,7 @@
             {{ friendWatchersLabel }}
           </div>
         </div>
-      </ArtworkImage>
+      </PosterArtwork>
     </template>
     <template #actions><slot name="actions" /></template>
   </PosterFrame>
@@ -78,17 +74,15 @@
 <script>
 import PosterFrame from './PosterFrame.vue'
 import { isSquarePoster } from 'src/shared/composables/useMediaFormatters'
-import PosterFallback from './PosterFallback.vue'
-import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
-import { computed, ref } from 'vue'
+import PosterArtwork from './PosterArtwork.vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PosterCard',
   components: {
-    ArtworkImage,
+    PosterArtwork,
     PosterFrame,
-    PosterFallback,
   },
   props: {
     media: Object,
@@ -188,7 +182,6 @@ export default {
       })
     })
 
-    const failedUrl = ref(null)
     const cardClass = computed(() => {
       const baseClass = 'poster-card'
       const typeClass = `${props.type}-card`
@@ -230,7 +223,6 @@ export default {
     }
 
     return {
-      failedUrl,
       cardClass,
       imageClass,
       getStatusColor,

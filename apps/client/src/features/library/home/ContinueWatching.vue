@@ -49,8 +49,8 @@ import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
 import { playbackTypeFor } from 'src/shared/composables/useMediaFormatters'
 import { getContinueWatching, getViewingHistory } from 'src/features/playback/progress/historyApi'
-import { activeGames, mergeLiveGames } from 'src/features/gaming/sessions/gameSessions'
-import { useInterval } from 'src/shared/composables/useInterval'
+import { mergeLiveGames } from 'src/features/gaming/sessions/gameSessions'
+import { useGameFeed } from 'src/features/gaming/sessions/gameFeed'
 import { logger } from 'src/shared/utils/logger'
 import { reportContinueCards } from './useContinueSelection'
 import { useActivePlayback } from './useActivePlayback'
@@ -77,9 +77,14 @@ function isMusicItem(item) {
 
 const authStore = useAuthStore()
 const history = ref([])
-const sessions = ref([])
+const historyReady = ref(false)
 const supportsGames = computed(() => !props.contentType || props.contentType === 'game')
 const supportsSessions = computed(() => props.contentType !== 'book')
+const { sessions, refreshSessions } = useGameFeed(() => {
+  if (!supportsSessions.value) return null
+  if (supportsGames.value) return 'previews'
+  return historyReady.value ? 'sessions' : null
+})
 const { playing, sources, companions, sceneFor } = useActivePlayback(
   () => (props.contentType !== 'game' ? authStore.user?.guid : null),
   sessions,
@@ -184,42 +189,6 @@ function isActive(item) {
   return mediaIds(item).some((id) => id && playing.value.has(id))
 }
 let generation = 0
-let pending = null
-async function refreshSessions() {
-  if (
-    document.hidden ||
-    authStore.gamingEnabled === false ||
-    !supportsSessions.value ||
-    !authStore.user?.guid ||
-    pending === generation
-  )
-    return
-  const version = generation
-  pending = version
-  try {
-    const games = await activeGames(supportsGames.value)
-    if (version === generation) sessions.value = games
-  } catch {
-    if (version === generation) sessions.value = []
-  } finally {
-    if (pending === version) pending = null
-  }
-}
-// Refresh session metadata, preview tickets and fallback snapshots independently of video.
-const timer = useInterval(refreshSessions, 15000)
-const previewTimer = useInterval(refreshSessions, 8500)
-watch(
-  () => sessions.value.length > 0,
-  (live) => {
-    if (live) {
-      timer.stop()
-      previewTimer.start()
-    } else {
-      previewTimer.stop()
-      if (supportsSessions.value && authStore.user?.guid) timer.start()
-    }
-  },
-)
 
 const { choice, busy, error, close, play, choose } = useContinueActions(
   () => authStore.user?.guid,
@@ -315,26 +284,17 @@ watch(
     pendingRows.clear()
     extra.value.clear()
     history.value = []
-    sessions.value = []
-    timer.stop()
+    historyReady.value = false
     if (!authStore.user?.guid) return
     const version = generation
-    const loaded = loadContinueWatching(version)
-    if (supportsSessions.value) {
-      if (supportsGames.value) void refreshSessions()
-      else
-        void loaded.then(() => {
-          if (version === generation) void refreshSessions()
-        })
-      timer.start()
-    }
+    void loadContinueWatching(version).then(() => {
+      if (version === generation) historyReady.value = true
+    })
   },
   { immediate: true },
 )
-document.addEventListener('visibilitychange', refreshSessions)
 onBeforeUnmount(() => {
   generation++
-  document.removeEventListener('visibilitychange', refreshSessions)
 })
 </script>
 

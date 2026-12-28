@@ -70,7 +70,7 @@ pub(super) async fn handle_launch(
         Ok(Ok(card)) => card,
         _ => {
             return crate::runtime::launch::bad_request("Selected GPU is unavailable")
-                .into_response()
+                .into_response();
         }
     };
     req.render_node = Some(
@@ -201,7 +201,7 @@ pub(super) async fn handle_launch(
                     StatusCode::CONFLICT,
                     Json(serde_json::json!({"error": error})),
                 )
-                    .into_response()
+                    .into_response();
             }
         };
         (to_stop, slot)
@@ -469,7 +469,7 @@ pub(super) async fn handle_launch(
         audio,
         sockets: Mutex::new(sockets),
         container_dead_rx,
-        last_activity_at: Mutex::new(Instant::now()),
+        created_at: Instant::now(),
         peers: Default::default(),
         preview: Default::default(),
         snapshot: Default::default(),

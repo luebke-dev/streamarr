@@ -142,22 +142,17 @@ export default {
     relayError: 'Check your ContentCreatorr connection.',
     relayPrompt: 'Send gameplay to ContentCreatorr?',
     relayLeave:
-      'With no device connected the game stays active for up to {game} min. Gameplay continues to the studio for up to {twitch} min.',
+      'If you keep streaming, the studio receives video and audio while your game is parked, until the server deadline or the end of the game.',
     relayStart: 'Send to studio',
     relayInfo:
       'ContentCreatorr receives game audio and video and controls publication. Stopping this input can leave the fallback program on air.',
     elapsed: 'Time live on Twitch {time}',
-    idleSettings: 'Session without connected devices',
-    gameMinutes: 'Keep game running',
-    twitchMinutes: 'Keep broadcasting on Twitch',
-    idleHint:
-      'These limits apply when the last device disconnects or you leave the session running. Ending the game also ends Twitch. Shorter server limits take priority.',
     leaveMode: 'When leaving the game running',
     keep: 'Keep streaming',
     stopOnly: 'Stop Twitch',
     leavePrompt: 'Keep streaming on Twitch?',
     leaveHint:
-      'Without a connected device, your game stays running for up to {game} min. Your video and audio stay public for up to {twitch} min.',
+      'If you keep streaming, your game video and audio remain public while parked, until the server deadline or the end of the game.',
     stopError: 'Could not stop the broadcast. Check your Twitch channel.',
     autoChat: 'Open chat automatically when a Twitch stream starts',
     startMode: 'Automatically start a Twitch stream when playing',
@@ -265,10 +260,10 @@ export default {
     clearsRelay: 'Saving will remove the TURN address and its credentials.',
     sessionLimits: 'Sessions and disconnections',
     limitHelp:
-      'Set either session limit to 0 for unlimited sessions. Grace periods start when the last device disconnects. Set one to 0 to end the game or broadcast immediately. The idle timeout covers disconnected sessions only. Set it to 0 to disable this additional limit.',
-    rejoin: 'Keep game running',
+      'After the last device leaves, parking uses the parking limit and a lost connection uses the reconnection window. Zero permits unlimited sessions or unlimited parking. For reconnection and broadcasting, zero means stop immediately.',
+    rejoin: 'Reconnection window',
     broadcast: 'Keep broadcasting',
-    timeout: 'Idle timeout',
+    timeout: 'Parking and idle timeout',
     ticket: 'Connection ticket lifetime',
     hostDefaults: 'Game launch defaults',
     vulkan: 'Prefer Vulkan Video (experimental)',

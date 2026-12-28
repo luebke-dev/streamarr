@@ -195,6 +195,8 @@ const scopeOptions = computed(() =>
 )
 const icons = {
   live_preview: 'mdi-motion-play-outline',
+  play_time: 'mdi-timer-outline',
+  parking: 'mdi-pause-circle-outline',
   year: 'mdi-calendar-outline',
   availability: 'mdi-cloud-check-outline',
   resolution: 'mdi-monitor-screenshot',
@@ -236,6 +238,12 @@ const preview = computed(() => {
   const active = selected.value
   const remote = ['MOVIE', 'SHOW', 'MUSIC'].includes(scope.value)
   return {
+    show_parking: active.has('parking'),
+    show_play_time: active.has('play_time'),
+    game:
+      scope.value === 'GAME'
+        ? { parked: true, parked_seconds: 480, park_remaining_seconds: 720, play_seconds: 2685 }
+        : null,
     local: active.has('availability') && !remote,
     downloadable: active.has('availability') && remote,
     resolution: active.has('resolution') ? '1080p' : null,
@@ -361,6 +369,7 @@ onMounted(load)
   mask-image: linear-gradient(170deg, black, transparent 90%);
 }
 .example :deep(.file-badges),
+.example :deep(.parked-game),
 .example :deep(.age-badge) {
   letter-spacing: normal;
 }

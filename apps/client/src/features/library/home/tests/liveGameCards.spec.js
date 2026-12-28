@@ -65,7 +65,13 @@ function show(props = {}) {
 beforeEach(() => {
   vi.useFakeTimers()
   ws.currentPlayback.value = {}
-  fields.value = { show_progress: true, show_year: true, live_preview: true }
+  fields.value = {
+    show_progress: true,
+    show_year: true,
+    live_preview: true,
+    show_parking: true,
+    show_play_time: true,
+  }
   mocks.post.mockReset().mockResolvedValue({})
   mocks.remove.mockReset().mockResolvedValue({})
   ws.onGlobalEvent.mockClear()
@@ -130,7 +136,8 @@ it('keeps the pulse on parked games and resumes the same session', async () => {
   }))
   await show()
   const card = wrapper.get('.live-frame')
-  expect(card.get('.parked-game').text()).toBe('common.parked')
+  expect(card.get('.parked-game').text()).toBe('')
+  expect(card.get('.parked-game').attributes('aria-label')).toBe('common.parked')
   expect(card.attributes('aria-label')).toContain('common.parked')
   await card.get('.preview').trigger('click')
   await flushPromises()
@@ -380,7 +387,7 @@ it('requests a preview ticket and keeps the snapshot under the live canvas', asy
     params: { previews: true, live_preview: true },
   })
   const picture = wrapper.get('.picture')
-  expect(picture.get('canvas').attributes('aria-hidden')).toBe('true')
+  expect(wrapper.get('.preview-artwork canvas').attributes('aria-hidden')).toBe('true')
   expect(picture.attributes('src')).toBe('data:image/jpeg;base64,YWJj')
   expect(wrapper.html()).not.toContain('card-only')
 })
@@ -1023,4 +1030,90 @@ it('discards a pending transfer if the user switches accounts during the session
   expect(mocks.push).not.toHaveBeenCalled()
   expect(mocks.post).not.toHaveBeenCalled()
   expect(wrapper.find('.stream-choice').exists()).toBe(false)
+})
+
+it('keeps a single live canvas across snapshot updates, failures and ticket rotation', async () => {
+  let snapshot = 'YWJj'
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions')
+      ? [{ ...active, preview: snapshot, preview_ticket: snapshot }]
+      : [],
+  }))
+  await show()
+  const card = wrapper.get('.preview-artwork')
+  const canvas = card.get('canvas').element
+  expect(card.get('.picture').element.contains(canvas)).toBe(false)
+  snapshot = 'bmV3'
+  await vi.advanceTimersByTimeAsync(8500)
+  expect(card.get('.picture').attributes('src')).toContain('bmV3')
+  expect(card.get('canvas').element).toBe(canvas)
+  card.getComponent({ name: 'ArtworkImage' }).vm.$emit('error')
+  await flushPromises()
+  expect(card.find('.artwork-fallback').exists()).toBe(true)
+  expect(card.get('canvas').element).toBe(canvas)
+  snapshot = 'b2s='
+  await vi.advanceTimersByTimeAsync(8500)
+  expect(card.find('.artwork-fallback').exists()).toBe(false)
+  expect(card.get('canvas').element).toBe(canvas)
+})
+
+it('uses the game library placeholder if Continue has no image', async () => {
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...active, preview: null }] : [],
+  }))
+  await show()
+  const fallback = wrapper.get('.preview-artwork .artwork-fallback')
+  expect(fallback.attributes('style')).toContain('--cover-color')
+  expect(fallback.get('q-icon-stub').attributes('name')).toBe('mdi-gamepad-variant')
+})
+
+it('shows only this stream clock and parking deadline, controlled independently', async () => {
+  const session = {
+    ...active,
+    play_seconds: 54,
+    parked: true,
+    devices: 0,
+    parked_seconds: 480,
+    park_remaining_seconds: 720,
+    input_idle_seconds: 9999,
+  }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [session] : [],
+  }))
+  await show()
+  const card = wrapper.get('.live-frame')
+  expect(card.get('.game-time').text()).toBe('0:54')
+  expect(card.get('.parked-game').text()).toBe('12:00')
+  expect(card.get('.parked-game').attributes('title')).toContain('8m')
+  expect(card.get('.parked-game').attributes('aria-label')).toContain('common.gameRemaining')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(card.get('.parked-game').text()).toBe('11:58')
+  expect(card.get('.game-time').text()).toBe('0:54')
+  fields.value = { ...fields.value, show_play_time: false }
+  await flushPromises()
+  expect(card.find('.game-time').exists()).toBe(false)
+  expect(card.find('.parked-game').exists()).toBe(true)
+  fields.value = { ...fields.value, show_play_time: true, show_parking: false }
+  await flushPromises()
+  expect(card.find('.parked-game').exists()).toBe(false)
+  expect(card.get('.game-time').text()).toBe('0:54')
+})
+
+it('never counts below zero, stops while parked and resyncs when the host resumes', async () => {
+  let game = { ...active, parked: true, devices: 0, park_remaining_seconds: 2, play_seconds: 3630 }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...game }] : [],
+  }))
+  await show()
+  const card = wrapper.get('.live-frame')
+  expect(card.get('.parked-game').text()).toBe('0:02')
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(card.get('.parked-game').text()).toBe('0:00')
+  expect(card.get('.game-time').text()).toBe('1:00:30')
+  game = { ...game, parked: false, devices: 1, play_seconds: 3632 }
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(card.find('.parked-game').exists()).toBe(false)
+  expect(card.get('.game-time').text()).toBe('1:00:32')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(card.get('.game-time').text()).toBe('1:00:33')
 })

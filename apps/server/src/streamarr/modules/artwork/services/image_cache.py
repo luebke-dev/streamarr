@@ -59,6 +59,8 @@ ARTWORK_PROXY_HOSTS = {
     "coverartarchive.org",
     "image.tmdb.org",
     "images.igdb.com",
+    "shared.fastly.steamstatic.com",
+    "blz-contentstack-images.akamaized.net",
     "covers.openlibrary.org",
     "i.scdn.co",
 }

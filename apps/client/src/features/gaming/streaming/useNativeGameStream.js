@@ -15,7 +15,7 @@ import {
 } from 'src/features/gaming/sessions/gamePreferences'
 import { ref, onScopeDispose } from 'vue'
 import { useInterval } from 'src/shared/composables/useInterval'
-import { desktopGame } from 'src/platform/desktop/game'
+import { desktopGame, desktopNetwork } from 'src/platform/desktop/game'
 import { isDesktopApp } from 'src/platform/runtime'
 import { logger } from 'src/shared/utils/logger'
 import { useCouchMode } from 'src/shared/navigation/useCouchMode'
@@ -32,11 +32,6 @@ export function usesNativeGameStream() {
   const forced = window.__STREAMARR_FORCE_NATIVE_GAME__
   if (forced !== undefined) return Boolean(forced)
   return isDesktopApp()
-}
-
-async function desktopNetwork() {
-  const network = (await desktopGame.network().catch(() => null)) || navigator.connection?.type
-  return ['wifi', 'ethernet', 'cellular'].includes(network) ? network : null
 }
 
 /**

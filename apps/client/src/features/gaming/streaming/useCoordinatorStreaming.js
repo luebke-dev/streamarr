@@ -17,7 +17,6 @@ let retryInWebView = false
 /** Shared signalling, statistics and input for Coordinator sessions. */
 export function useCoordinatorStreaming({
   android = false,
-  idleLimits,
   onDetached,
   onAutoplayBlocked,
   onInputReset,
@@ -383,15 +382,6 @@ export function useCoordinatorStreaming({
       }, 8000)
 
     ws.onopen = () => {
-      if (socket === ws && idleLimits) {
-        socket.send(
-          JSON.stringify({
-            type: 'idle_limits',
-            game_minutes: idleLimits.gameMinutes,
-            twitch_minutes: idleLimits.twitchMinutes,
-          }),
-        )
-      }
       if (socket === ws && !reconnectAttempts)
         setStatus('connected', 'Connected — waiting for stream…')
     }

@@ -189,6 +189,9 @@ export default {
     gameSaveError: 'Die Einstellungen konnten nicht gespeichert werden.',
     gameNetwork: 'Netzwerkprofil',
     gameDisplay: 'Anzeige',
+    gameHeroRate: 'Bildrate der großen Spielvorschau',
+    gameHeroRateHint:
+      'Automatisch bis zu 30 FPS über WLAN oder LAN und 12 FPS über Mobilfunk. Die kleinen Karten bleiben bei 6 FPS.',
     gameQuality: 'Bild und Verbindung',
     gameNetworkHint:
       'Wähle das Profil, das du bearbeiten möchtest. Beim Spielen wechselt Streamarr automatisch zwischen WLAN und Mobilfunk.',

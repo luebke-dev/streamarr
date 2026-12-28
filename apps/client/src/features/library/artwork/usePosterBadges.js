@@ -1,5 +1,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useIntersection } from 'quasar'
+import { followGame } from 'src/features/gaming/sessions/gameFeed'
 import { api } from 'src/shared/api/client'
 import { useAuthStore } from 'src/shared/session/auth'
 import { getConfiguredServerUrl } from 'src/platform/authStorage'
@@ -52,6 +53,7 @@ function fetchBadges(groups, continueCard) {
 export function usePosterBadges(card, media, continueCard = false) {
   const badges = ref(null)
   if (typeof IntersectionObserver === 'undefined') return badges
+  const session = ref(null)
   const { isIntersecting: visible } = useIntersection({ target: card })
   onMounted(() => {
     if (!card.value?.$el) return
@@ -73,15 +75,35 @@ export function usePosterBadges(card, media, continueCard = false) {
             getConfiguredServerUrl() === server,
           update: (data) => {
             badges.value = data
+            follow(data)
           },
         }
+        let unfollow
+        const follow = (data) => {
+          const enabled =
+            !continueCard &&
+            auth.gamingEnabled !== false &&
+            reader.current() &&
+            (data?.show_play_time || data?.show_parking)
+          if (enabled && !unfollow) {
+            unfollow = followGame(user, reader.id, (row) => {
+              session.value = row
+            })
+          } else if (!enabled && unfollow) {
+            unfollow()
+            unfollow = null
+            session.value = null
+          }
+        }
         const refresh = () => {
+          follow(badges.value)
           if (reader.current()) enqueue(reader)
         }
         const stop = watch(visible, refresh, { immediate: true })
         document.addEventListener('visibilitychange', refresh)
         cleanup(() => {
           active = false
+          follow(null)
           pending.delete(reader)
           stop()
           document.removeEventListener('visibilitychange', refresh)
@@ -91,7 +113,8 @@ export function usePosterBadges(card, media, continueCard = false) {
     )
   })
   return computed(() => {
-    const data = badges.value
+    const data =
+      session.value && badges.value ? { ...badges.value, game: session.value } : badges.value
     // The API omits "local" when the library's availability overlay is disabled.
     if (typeof data?.local !== 'boolean') return data
     const guid = localMediaGuid(media())

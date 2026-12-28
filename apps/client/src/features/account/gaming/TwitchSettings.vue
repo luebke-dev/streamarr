@@ -201,45 +201,6 @@
       </div>
     </div>
   </q-expansion-item>
-  <q-expansion-item
-    v-if="!isDesktopApp()"
-    icon="mdi-timer-outline"
-    :label="t('twitch.idleSettings')"
-  >
-    <div class="q-pa-md">
-      <p class="text-caption">
-        {{
-          t('twitch.idleHint').replaceAll('Twitch', account.relay ? 'ContentCreatorr' : 'Twitch')
-        }}
-      </p>
-      <div
-        v-for="field in account.configured ? ['gameMinutes', 'twitchMinutes'] : ['gameMinutes']"
-        :key="field"
-      >
-        <div class="row justify-between">
-          <span>{{
-            t('twitch.' + field).replaceAll('Twitch', account.relay ? 'ContentCreatorr' : 'Twitch')
-          }}</span>
-          <strong>{{ options[field] }} min</strong>
-        </div>
-        <q-slider
-          v-model="options[field]"
-          :aria-label="
-            t('twitch.' + field).replaceAll('Twitch', account.relay ? 'ContentCreatorr' : 'Twitch')
-          "
-          :min="1"
-          :max="field === 'gameMinutes' ? 60 : options.gameMinutes"
-          :step="1"
-          label
-          :disable="field === 'twitchMinutes' && options.gameMinutes === 1"
-          @update:model-value="
-            options.twitchMinutes = Math.min(options.gameMinutes, options.twitchMinutes)
-          "
-          @change="saveTwitchOptions(auth.user?.guid, options)"
-        />
-      </div>
-    </div>
-  </q-expansion-item>
 </template>
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
@@ -251,7 +212,7 @@ import {
   saveTwitchChatSeconds,
 } from 'src/features/gaming/sessions/gamePreferences'
 import { useAuthStore } from 'src/shared/session/auth'
-import { openExternalUrl, isDesktopApp } from 'src/platform/runtime'
+import { openExternalUrl } from 'src/platform/runtime'
 import {
   twitchAccount,
   twitchConnect,

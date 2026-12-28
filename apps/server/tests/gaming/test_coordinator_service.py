@@ -498,3 +498,30 @@ def test_rejoin_uses_owner_proxy_for_remote_hosts():
         == "/api/coordinator-ws/sid"
     )
     assert session_websocket_url("sid", "b" * 32) == "/api/coordinator-ws/sid"
+
+
+def test_session_clock_is_owned_by_the_coordinator_and_separate_from_input_idle():
+    from streamarr.modules.gaming.services.coordinator import _session_times
+
+    row = {
+        "devices": 0,
+        "parked": True,
+        "play_seconds": 54,
+        "parked_seconds": 480,
+        "park_remaining_seconds": 720,
+        "input_idle_seconds": 560,
+    }
+    assert _session_times(row) == {
+        "parked": True,
+        "play_seconds": 54,
+        "parked_seconds": 480,
+        "park_remaining_seconds": 720,
+    }
+    # The last viewer can be a guest, even with no owner device left.
+    assert _session_times({**row, "parked": False}) == {
+        "parked": False,
+        "play_seconds": 54,
+    }
+    assert _session_times(
+        {"devices": 0, "play_seconds": -1, "parked_seconds": True}
+    ) == {"parked": True}

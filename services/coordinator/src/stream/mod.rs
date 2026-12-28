@@ -8,6 +8,7 @@
 
 pub(crate) mod broadcast;
 pub(crate) mod gesture;
+pub(crate) mod preview;
 pub(crate) mod pulse;
 pub(crate) mod webrtc;
 
@@ -437,6 +438,11 @@ impl StreamSession {
             return self.frames.snapshot();
         }
         sink.property::<Option<gst::Sample>>("last-sample")
+    }
+
+    pub fn compositor_size(&self) -> (u32, u32) {
+        let inner = self.inner.lock();
+        (inner.compositor_width, inner.compositor_height)
     }
 
     pub fn preview(&self, width: u32) -> Option<Vec<u8>> {
@@ -1461,14 +1467,15 @@ fn frame_jpeg(sample: &gst::Sample, preview_width: Option<u32>) -> Option<Vec<u8
         sample
     };
     let (width, height, limit, timeout) = if let Some(width) = preview_width {
-        let scale = (width as f64 / info.width() as f64)
-            .min(width as f64 * 9.0 / 16.0 / info.height() as f64)
-            .min(1.0);
-        let dimension = |n: u32| ((n as f64 * scale).round() as i32).max(2) & !1;
+        let (w, h) = preview::dimensions((info.width(), info.height()), width);
         (
-            dimension(info.width()),
-            dimension(info.height()),
-            256 * 1024,
+            w as i32,
+            h as i32,
+            if width > 640 {
+                3 * 1024 * 1024
+            } else {
+                256 * 1024
+            },
             1,
         )
     } else {
@@ -1515,6 +1522,9 @@ fn check_preview_format(format: gstreamer_video::VideoFormat) {
         .build();
     for (limit, width, height) in [
         (Some(384), 384, 108),
+        (Some(1280), 1280, 360),
+        (Some(1920), 1920, 540),
+        (Some(2560), 2560, 720),
         (None, 5120, 1440),
         (Some(640), 640, 180),
     ] {

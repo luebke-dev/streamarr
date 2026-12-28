@@ -1,6 +1,8 @@
 export default {
   // Common
   common: {
+    gameRemaining: '{time} left',
+    gameStreamTime: 'Play time this session: {time}',
     parked: 'Parked',
     posterDetails: 'View details',
     retry: 'Try again',

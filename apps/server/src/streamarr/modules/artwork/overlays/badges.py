@@ -291,6 +291,10 @@ async def _poster_items(db, user, permissions, guids, enabled, result):
             if "age" in fields
             else {"hide_age": True}
         )
+        if scope == Scope.GAME:
+            for badge in ("play_time", "parking"):
+                if badge in fields:
+                    result[item.guid][f"show_{badge}"] = True
         items[item.guid] = _Poster(
             scope, scope == Scope.GAME and configured_game_start(item)
         )

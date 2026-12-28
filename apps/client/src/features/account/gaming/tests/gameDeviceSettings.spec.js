@@ -227,3 +227,24 @@ it('reports storage errors on Android and keeps showing only saved values', asyn
     view.unmount()
   }
 })
+
+it.each([true, false])('sets the hero rate separately from gameplay on desktop=%s', async (pc) => {
+  android.mockReturnValue(!pc)
+  desktop.mockReturnValue(pc)
+  writePreferences({ fps: 90, networkProfiles: { wifi: { fps: 120 } } })
+  const view = mountDevice(pc ? DesktopStreamSettings : GameDeviceSettings)
+  await flushPromises()
+  const field = view
+    .findAllComponents(QSelect)
+    .find((f) => f.props('label') === en.settings.gameHeroRate)
+  expect(field.props('modelValue')).toBe(0)
+  expect(field.props('options').map((x) => x.value)).toEqual([0, 6, 12, 15, 24, 30])
+  field.vm.$emit('update:modelValue', 24)
+  await nextTick()
+  expect(readPreferences()).toMatchObject({
+    heroFps: 24,
+    fps: 90,
+    networkProfiles: { wifi: { fps: 120 } },
+  })
+  view.unmount()
+})

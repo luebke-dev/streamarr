@@ -40,3 +40,8 @@ export async function listenDesktopGame(picture, menu) {
     throw error
   }
 }
+
+export async function desktopNetwork() {
+  const network = (await desktopGame.network().catch(() => null)) || navigator.connection?.type
+  return ['wifi', 'ethernet', 'cellular'].includes(network) ? network : null
+}

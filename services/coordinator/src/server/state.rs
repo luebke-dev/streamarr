@@ -14,7 +14,7 @@ use crate::stream::StreamSession;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 /// Account for the interval between accepting a launch and inserting the
@@ -113,8 +113,6 @@ impl AppState {
     }
 }
 
-type CachedPreview = (Instant, u32, Option<Vec<u8>>);
-
 pub struct Session {
     pub(super) save_lease: Mutex<Option<super::saves::Lease>>,
     /// A later admin change only affects newly launched games.
@@ -138,16 +136,77 @@ pub struct Session {
     pub sockets: Mutex<Option<crate::runtime::sockets::SessionSockets>>,
     /// Receives `Some(exit_code)` when the container exits.
     pub container_dead_rx: tokio::sync::watch::Receiver<Option<i64>>,
-    pub last_activity_at: Mutex<Instant>,
+    pub created_at: Instant,
     pub peers: Mutex<Peers>,
-    pub preview: Mutex<Option<CachedPreview>>,
+    pub(super) preview: super::preview::Cache,
     pub snapshot: Mutex<()>,
     pub compositor_error: tokio::sync::watch::Receiver<bool>,
     pub had_first_connect: AtomicBool,
 }
 
+/// Only the last viewer starts a parking period. Report the same monotonic
+/// deadline that the teardown task waits for, independent of input inactivity.
+#[derive(Clone, Copy)]
+pub(super) struct Parking {
+    pub since: Instant,
+    pub deadline: Option<Instant>,
+}
+
+/// The host reaps a session only when *both* the last connection and
+/// last input are idle. A zero host limit disables this safety net.
+pub(super) fn idle_remaining(idle: u64, since_input: i64, timeout: u64) -> Option<u64> {
+    (timeout != 0).then(|| timeout.saturating_sub(idle.min(since_input.max(0) as u64)))
+}
+
+impl Parking {
+    pub fn seconds(self, now: Instant, since_input: i64, timeout: u64) -> (u64, Option<u64>) {
+        let elapsed = now.saturating_duration_since(self.since).as_secs();
+        let remaining = self.deadline.map(|end| {
+            end.duration_since(self.since)
+                .as_secs()
+                .saturating_sub(elapsed)
+        });
+        let host = idle_remaining(elapsed, since_input, timeout);
+        (elapsed, remaining.into_iter().chain(host).min())
+    }
+}
+
+/// One clock per session, including parties and device hand-offs.
+#[derive(Default, Clone, Copy)]
+pub(super) struct PlayClock {
+    played: Duration,
+    connected_since: Option<Instant>,
+    pub parking: Option<Parking>,
+}
+
+impl PlayClock {
+    fn connect(&mut self, now: Instant) {
+        self.parking = None;
+        self.connected_since.get_or_insert(now);
+    }
+
+    pub fn played_at(self, now: Instant) -> Duration {
+        self.played
+            + self
+                .connected_since
+                .map_or(Duration::ZERO, |start| now.saturating_duration_since(start))
+    }
+
+    pub fn park(&mut self, now: Instant, delay: Option<u64>) -> Option<Instant> {
+        self.played = self.played_at(now);
+        self.connected_since = None;
+        let deadline = delay.map(|seconds| now + Duration::from_secs(seconds));
+        self.parking = Some(Parking {
+            since: now,
+            deadline,
+        });
+        deadline
+    }
+}
+
 #[derive(Default)]
 pub struct Peers {
+    pub(super) clock: PlayClock,
     generation: u64,
     pub shared: bool,
     pub(super) seats: super::party::Seats,
@@ -210,6 +269,7 @@ impl Peers {
         }
         let (tx, rx) = tokio::sync::watch::channel(false);
         self.generation = id;
+        self.clock.connect(Instant::now());
         self.clients.insert(id, tx);
         self.guests.insert(id);
         Some((id, rx, pad))
@@ -251,6 +311,7 @@ impl Peers {
         self.shared |= shared;
         self.generation += 1;
         let (tx, rx) = tokio::sync::watch::channel(false);
+        self.clock.connect(Instant::now());
         self.clients.insert(self.generation, tx);
         if let Some(key) = instance {
             self.instances.insert(key, self.generation);
@@ -413,6 +474,61 @@ mod tests {
         assert!(!*other.borrow() && !*current.borrow());
         assert_eq!(peers.leave(old), None);
         assert_eq!(peers.len(), 2);
+    }
+
+    #[test]
+    fn parked_countdown_includes_the_host_even_without_a_peer_limit() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(190);
+        let mut clock = PlayClock::default();
+        clock.park(start, None);
+        let parked = clock.parking.unwrap();
+        assert_eq!(parked.seconds(now, 200, 3600), (190, Some(3410)));
+        assert_eq!(parked.seconds(now, 50, 3600), (190, Some(3550)));
+        assert_eq!(parked.seconds(now, 200, 120), (190, Some(0)));
+        assert_eq!(parked.seconds(now, 50, 0), (190, None));
+        clock.park(start, Some(600));
+        let limited = clock.parking.unwrap();
+        assert_eq!(limited.seconds(now, 200, 300), (190, Some(110)));
+        assert_eq!(limited.seconds(now, 200, 3600), (190, Some(410)));
+    }
+
+    #[test]
+    fn parking_uses_the_teardown_deadline_and_resets_on_rejoin() {
+        let mut peers = Peers::default();
+        assert!(peers.clock.parking.is_none());
+        let (owner, _) = peers.enter(false).unwrap();
+        let generation = peers.leave(owner).unwrap();
+        let now = Instant::now();
+        let deadline = peers.clock.park(now, Some(1200)).unwrap();
+        let parked = peers.clock.parking.unwrap();
+        assert_eq!(
+            parked.seconds(now + Duration::from_secs(480), 481, 3600),
+            (480, Some(720))
+        );
+        assert_eq!(
+            parked.seconds(deadline + Duration::from_secs(2), 3, 0),
+            (1202, Some(0))
+        );
+        peers.enter(false).unwrap();
+        assert!(peers.clock.parking.is_none());
+        assert!(!peers.expire(generation));
+    }
+
+    #[test]
+    fn play_time_counts_concurrent_viewers_once_and_freezes_without_a_viewer() {
+        let mut clock = PlayClock::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(clock.played_at(at(30)).is_zero());
+        clock.connect(at(30));
+        clock.connect(at(50));
+        assert_eq!(clock.played_at(at(95)).as_secs(), 65);
+        assert_eq!(clock.park(at(100), None), None);
+        assert_eq!(clock.parking.unwrap().seconds(at(800), 700, 0), (700, None));
+        assert_eq!(clock.played_at(at(800)).as_secs(), 70);
+        clock.connect(at(800));
+        assert_eq!(clock.played_at(at(820)).as_secs(), 90);
     }
 
     #[test]

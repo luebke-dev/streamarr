@@ -6,16 +6,35 @@
       'record-hero': music,
     }"
   >
-    <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
-      <ArtworkImage
-        v-if="backdropUrl"
-        :src="backdropSource"
-        :ratio="16 / 9"
-        @error="failedBackdrop = backdropUrl"
-        class="absolute-full hero-art"
-        :position="seasonShow ? 'center 15%' : 'center center'"
-        no-spinner
-      />
+    <div
+      class="media-backdrop"
+      :class="{ 'has-art': backdropUrl || live }"
+      :style="{ minHeight: height }"
+    >
+      <div
+        v-if="backdropUrl || live"
+        :key="live?.session_id"
+        class="absolute-full hero-surface"
+        :class="{ 'with-game': live }"
+      >
+        <ArtworkImage
+          v-if="backdropSource"
+          :src="backdropSource"
+          :ratio="16 / 9"
+          @error="failedBackdrop = backdropSource"
+          class="absolute-full hero-art"
+          :position="seasonShow ? 'center 15%' : 'center center'"
+          no-spinner
+          :no-transition="!!live"
+        />
+        <LiveGamePreview
+          v-if="live?.preview_ticket"
+          :key="live.session_id"
+          :session-id="live.session_id"
+          :ticket="live.preview_ticket"
+          hero
+        />
+      </div>
       <div class="absolute-full bg-gradient-overlay"></div>
 
       <!-- Back button slot (top-left) -->
@@ -114,6 +133,7 @@
 </template>
 
 <script setup>
+import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterFallback from '../artwork/PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
 import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
@@ -126,6 +146,7 @@ const props = defineProps({
   logoPath: String,
   seasonShow: Object,
   game: Boolean,
+  gamePreview: Object,
   music: Boolean,
   /**
    * URL for the backdrop image
@@ -199,11 +220,17 @@ const posterSource = computed(() =>
     ? getTmdbImageUrl(props.seasonShow.poster_path, 'w780')
     : props.posterUrl,
 )
-const backdropSource = computed(() =>
-  failedBackdrop.value === props.backdropUrl && props.seasonShow?.backdrop_path
+const live = computed(() => props.game && props.gamePreview)
+const backdropSource = computed(() => {
+  const snapshot = live.value?.preview
+  if (snapshot) {
+    const url = 'data:image/jpeg;base64,' + snapshot
+    if (failedBackdrop.value !== url) return url
+  }
+  return failedBackdrop.value === props.backdropUrl && props.seasonShow?.backdrop_path
     ? getTmdbImageUrl(props.seasonShow.backdrop_path, 'w1280')
-    : props.backdropUrl,
-)
+    : props.backdropUrl
+})
 
 const posterStyle = computed(() => ({
   width: props.posterWidth,
@@ -273,6 +300,12 @@ const posterStyle = computed(() => ({
     overflow-wrap: anywhere;
     text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
   }
+}
+
+// Keep game text visible. Shade only the regions with foreground controls.
+.with-game + .bg-gradient-overlay {
+  background:
+    linear-gradient(0deg, #000e, transparent 56%), linear-gradient(90deg, #0009, transparent 64%);
 }
 
 // Back button styling
@@ -373,7 +406,7 @@ const posterStyle = computed(() => ({
     display: none;
   }
   .record-hero {
-    .hero-art,
+    .hero-surface,
     .bg-gradient-overlay {
       position: absolute;
       inset: 0;
@@ -429,10 +462,17 @@ const posterStyle = computed(() => ({
     min-height: 0 !important;
     display: block;
   }
-  .hero-art {
+  .hero-surface {
     position: relative;
-    display: block;
+    aspect-ratio: 16 / 9;
+    width: 100%;
     height: auto;
+  }
+  .with-game + .bg-gradient-overlay {
+    background: linear-gradient(180deg, #0005, transparent 20%, transparent 76%, #000b);
+  }
+  .portrait-hero .with-game ~ .hero-body {
+    margin-top: -28px;
   }
   .bg-gradient-overlay {
     background: linear-gradient(180deg, #0007, transparent 32%, transparent 58%, $dark);

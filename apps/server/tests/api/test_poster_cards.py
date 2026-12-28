@@ -680,3 +680,38 @@ async def test_continue_card_templates_and_poster_switches_are_independent(
     normal = (await badges(False))[str(movie.guid)]
     assert "show_year" not in normal
     assert "local" in normal and normal["min_age"] == 6
+
+
+async def test_game_clocks_follow_each_layout_and_global_switch(
+    db_session, test_superuser
+):
+    migration = runpy.run_path(
+        str(Path(__file__).parents[2] / "migrations/versions/overlay005_game_clocks.py")
+    )
+    clocks = [
+        OverlayTemplate(**entry, media_scope="GAME", is_system=True)
+        for entry in migration["_clocks"]()
+    ]
+    game = MediaItem(media_type=MediaType.GAMES, title="Example game", min_age=0)
+    db_session.add_all([game, *clocks])
+    await db_session.flush()
+
+    async def clock_flags(continuing):
+        data = await poster_badges(
+            db_session, test_superuser, None, [game.guid], continue_card=continuing
+        )
+        return data[game.guid].get("show_play_time", False), data[game.guid].get(
+            "show_parking", False
+        )
+
+    assert await clock_flags(False) == (False, False)
+    assert await clock_flags(True) == (True, True)
+    for clock in clocks:
+        if clock.badge == "play_time":
+            clock.enabled = not clock.enabled
+    await db_session.flush()
+    assert await clock_flags(False) == (True, False)
+    assert await clock_flags(True) == (False, True)
+    await SettingsService(db_session).set("overlays.enabled", False)
+    assert await clock_flags(True) == (False, False)
+    assert await clock_flags(False) == (False, False)

@@ -830,7 +830,8 @@ it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])(
       await import('src/features/gaming/sessions/gamePreferences')
     account.user = { guid: 'tester' }
     saveTwitchOptions('tester', { leaveMode: mode, gameMinutes: 12, twitchMinutes: 45 })
-    expect(twitchOptions('tester').twitchMinutes).toBe(12)
+    expect(twitchOptions('tester')).not.toHaveProperty('twitchMinutes')
+    expect(twitchOptions('tester')).not.toHaveProperty('gameMinutes')
     twitchAccount.mockResolvedValueOnce({ configured: true })
     twitchCommand
       .mockClear()

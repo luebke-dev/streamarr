@@ -59,3 +59,36 @@ it('recovers both season images independently and resets on a different series',
   await wrapper.setProps({ posterUrl: '/api/overlays/serve/b?target=POSTER' })
   expect(poster.attributes('src')).toContain('/serve/b')
 })
+
+it('keeps the game preview independent of the artwork and restores the backdrop when it ends', async () => {
+  const live = { session_id: 'play', preview_ticket: 'preview-1', preview: 'Zm9v' }
+  const view = mount(MediaHeroSection, {
+    props: {
+      title: 'game',
+      game: true,
+      gamePreview: live,
+      posterUrl: '/game.jpg',
+      backdropUrl: '/wide.jpg',
+    },
+    global: {
+      stubs: { LiveGamePreview: { props: ['ticket', 'sessionId'], template: '<canvas />' } },
+    },
+  })
+  const surface = () => view.get('.hero-surface')
+  const canvas = surface().get('canvas').element
+  expect(surface().get('.hero-art').attributes('src')).toBe('data:image/jpeg;base64,Zm9v')
+  expect(view.get('.hero-cover img').attributes('src')).toBe('/game.jpg')
+  await view.setProps({ gamePreview: { ...live, preview: 'YmFy', preview_ticket: 'new' } })
+  expect(surface().get('canvas').element).toBe(canvas)
+  await surface().get('.hero-art').trigger('error')
+  expect(surface().get('.hero-art').attributes('src')).toBe('/wide.jpg')
+  expect(surface().get('canvas').element).toBe(canvas)
+  await view.setProps({ gamePreview: null })
+  expect(surface().get('.hero-art').attributes('src')).toBe('/wide.jpg')
+  expect(view.find('canvas').exists()).toBe(false)
+  await view.setProps({ gamePreview: live, game: false })
+  expect(view.find('canvas').exists()).toBe(false)
+  await view.setProps({ game: true, gamePreview: { ...live, preview: null }, backdropUrl: null })
+  expect(surface().get('canvas').exists()).toBe(true)
+  view.unmount()
+})

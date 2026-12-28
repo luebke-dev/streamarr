@@ -77,3 +77,147 @@ it('falls back without reconnecting in a loop and closes on unmount', async () =
   wrapper.unmount()
   expect(sockets[1].close).toHaveBeenCalledOnce()
 })
+
+it('asks for physical hero pixels and keeps the previous frame until rotation completes', async () => {
+  wrapper.unmount()
+  vi.useFakeTimers()
+  try {
+    let resize
+    const disconnect = vi.fn()
+    vi.stubGlobal('devicePixelRatio', 2.5)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback) {
+          resize = callback
+        }
+        observe() {}
+        disconnect = disconnect
+      },
+    )
+    wrapper = mount(LiveGamePreview, {
+      props: { sessionId: 'running', ticket: 'first', hero: true },
+    })
+    let bounds = { width: 400, height: 225 }
+    vi.spyOn(wrapper.element, 'getBoundingClientRect').mockImplementation(() => bounds)
+    intersect(true)
+    expect(sockets[0].url).toBe(
+      'wss://server.example/api/coordinator-ws/running/preview?width=1000&height=563&fps=30',
+    )
+    await sockets[0].onmessage({ data: new Blob(['jpeg']) })
+    resize()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(sockets).toHaveLength(1)
+    bounds = { width: 800, height: 450 }
+    await wrapper.setProps({ ticket: 'fresh' })
+    resize()
+    resize()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(sockets).toHaveLength(2)
+    expect(sockets[1].url).toContain('/preview?width=2000&height=1125')
+    expect(sockets[1].protocols).toEqual(['coordinator', 'fresh'])
+    expect(sockets[0].close).toHaveBeenCalledOnce()
+    expect(wrapper.element.width).toBe(frame.width)
+    intersect(false)
+    resize()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(sockets).toHaveLength(2)
+    wrapper.unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('selects a fresh hero profile on cellular handoff and never requests video for small cards', async () => {
+  vi.useFakeTimers()
+  const connection = new EventTarget()
+  connection.type = 'wifi'
+  vi.stubGlobal('VideoDecoder', class {})
+  vi.stubGlobal('EncodedVideoChunk', class {})
+  vi.stubGlobal('navigator', { connection })
+  try {
+    intersect(true)
+    expect(sockets[0].url.endsWith('/preview')).toBe(true)
+    wrapper.unmount()
+    wrapper = mount(LiveGamePreview, {
+      props: { sessionId: 'parked', ticket: 'secret', hero: true },
+    })
+    intersect(true)
+    expect(sockets[1].url).toContain('fps=30&codec=h264')
+    connection.type = 'cellular'
+    connection.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(sockets[1].close).toHaveBeenCalledOnce()
+    expect(sockets[2].url).toContain('fps=12&codec=h264')
+    wrapper.unmount()
+    connection.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(sockets).toHaveLength(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('decodes shared AVC from the first keyframe and keeps the canvas when falling back to JPEG', async () => {
+  wrapper.unmount()
+  let decoder
+  vi.stubGlobal(
+    'VideoDecoder',
+    class {
+      constructor(opts) {
+        this.options = opts
+        decoder = this
+      }
+      configure = vi.fn()
+      decode = vi.fn()
+      close = vi.fn()
+    },
+  )
+  vi.stubGlobal(
+    'EncodedVideoChunk',
+    class {
+      constructor(init) {
+        Object.assign(this, init)
+      }
+    },
+  )
+  let paint
+  vi.stubGlobal('requestAnimationFrame', (fn) => {
+    paint = fn
+    return 1
+  })
+  wrapper = mount(LiveGamePreview, {
+    props: { sessionId: 'running', ticket: 'secret', hero: true },
+  })
+  intersect(true)
+  const ws = sockets[0]
+  expect(ws.binaryType).toBe('arraybuffer')
+  const delta = new Uint8Array([0, 0, 42]).buffer
+  await ws.onmessage({ data: delta })
+  expect(decoder).toBeUndefined()
+  const idr = new Uint8Array([0, 7, 1, 66, 192, 32, 255, 225, 0, 2, 4]).buffer
+  await ws.onmessage({ data: idr })
+  await ws.onmessage({ data: delta })
+  expect(decoder.configure).toHaveBeenCalledWith(
+    expect.objectContaining({ codec: 'avc1.42c020', description: new Uint8Array(idr, 2, 7) }),
+  )
+  expect(decoder.decode.mock.calls.map(([packet]) => packet.type)).toEqual(['key', 'delta'])
+  const old = { close: vi.fn() }
+  decoder.options.output(old)
+  decoder.options.output(frame)
+  expect(old.close).toHaveBeenCalledOnce()
+  paint()
+  expect(drawImage).toHaveBeenCalledWith(frame, 0, 0)
+  expect(frame.close).toHaveBeenCalledOnce()
+  decoder.options.error()
+  expect(decoder.close).toHaveBeenCalledOnce()
+  expect(ws.close).toHaveBeenCalledOnce()
+  expect(sockets[1].url).not.toContain('codec=h264')
+  expect(wrapper.element.width).toBe(frame.width)
+  await sockets[1].onmessage({ data: new Blob(['jpeg']) })
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  expect(createImageBitmap).toHaveBeenCalledOnce()
+  await ws.onmessage({ data: idr })
+  expect(decoder.decode).toHaveBeenCalledTimes(2)
+})

@@ -51,6 +51,10 @@
           />
         </div>
         <template v-if="group.key === 'quality'">
+          <HeroPreviewRate
+            :model-value="settings.heroFps"
+            @update:model-value="update('heroFps', $event)"
+          />
           <div class="q-mt-md row items-center">
             <q-toggle
               :model-value="!settings.bitrate"
@@ -154,6 +158,7 @@ import {
   assignShortcut,
 } from 'src/features/gaming/controllers/gameShortcuts'
 import { computed } from 'vue'
+import HeroPreviewRate from './HeroPreviewRate.vue'
 import { useGameDevicePreferences } from './useGameDevicePreferences'
 import { useI18n } from 'vue-i18n'
 import {
@@ -173,6 +178,7 @@ function reset() {
       .flat()
       .map(([key]) => key),
     'controllers',
+    'heroFps',
     'bitrate',
     'networkProfiles',
     'shortcuts',

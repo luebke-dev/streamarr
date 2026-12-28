@@ -1,6 +1,8 @@
 export default {
   // Common actions
   common: {
+    gameRemaining: 'noch {time}',
+    gameStreamTime: 'Spielzeit dieser Sitzung: {time}',
     parked: 'Geparkt',
     posterDetails: 'Details anzeigen',
     retry: 'Erneut versuchen',

@@ -239,6 +239,17 @@ class TestArtworkCacheUrl:
         assert "%3A%2F%2F" in url
         assert "?" not in url.split("?", 1)[1]
 
+    @pytest.mark.parametrize(
+        "host", ["shared.fastly.steamstatic.com", "blz-contentstack-images.akamaized.net"]
+    )
+    def test_game_backdrops_use_the_same_origin_proxy(self, host):
+        source = f"https://{host}/store/hero.jpg?size=1024&format=jpg"
+        target = urlsplit(artwork_cache_url(source))
+        assert not target.netloc and target.path == "/api/media/images/proxy"
+        assert parse_qs(target.query) == {"url": [source]}
+        other = f"https://{host}.example.org/hero.jpg"
+        assert artwork_cache_url(other) == other
+
     def test_non_allowlisted_and_relative_sources_are_passed_through(self):
         assert artwork_cache_url("https://example.org/a.jpg") == (
             "https://example.org/a.jpg"

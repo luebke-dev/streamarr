@@ -33,6 +33,7 @@
       <MediaHeroSection
         :media="mediaItem"
         :backdrop-url="heroBackdropUrl"
+        :game-preview="gamePreview"
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
         :title="heroTitle"
@@ -677,10 +678,11 @@ export default {
 
     const backLabel = computed(() => t(`${mediaType.value}.backToList`))
 
-    const { session: gameSession, resume: resumeGame } = useGameResume(
-      computed(() => isGame.value && !party.choosingGame && !remoteControlStore.hasRemoteTarget ? mediaItem.value?.guid : null),
+    const { session: gameSession, preview: gamePreview, resume: resumeGame } = useGameResume(
+      computed(() => isGame.value ? mediaItem.value?.guid : null),
       router,
       (key) => $q.notify({ type: 'warning', message: t(key) }),
+      () => !party.choosingGame && !remoteControlStore.hasRemoteTarget,
     )
 
     const canRateAge = computed(() =>
@@ -949,6 +951,7 @@ export default {
       feedbackSupported,
       lastPlayed,
       gameSession,
+      gamePreview,
       playingMedia,
       savingRom,
       isPlayed,

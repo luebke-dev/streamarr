@@ -150,22 +150,17 @@ export default {
     relayError: 'Verbindung zu ContentCreatorr prüfen.',
     relayPrompt: 'Spiel an ContentCreatorr senden?',
     relayLeave:
-      'Ohne verbundenes Gerät bleibt das Spiel bis zu {game} Min. aktiv. Das Spielsignal geht noch bis zu {twitch} Min. ans Studio.',
+      'Wenn du weitersendest, gehen Bild und Ton auch nach dem Parken ans Studio, bis die Serverfrist abläuft oder das Spiel endet.',
     relayStart: 'Zum Studio senden',
     relayInfo:
       'Spielbild und Ton gehen an ContentCreatorr. Das Studio steuert die Veröffentlichung. Beim Stoppen kann das Ersatzprogramm weiterlaufen.',
     elapsed: 'Twitch-Sendedauer {time}',
-    idleSettings: 'Sitzung ohne verbundenes Gerät',
-    gameMinutes: 'Spiel aktiv halten',
-    twitchMinutes: 'Auf Twitch weitersenden',
-    idleHint:
-      'Wenn das letzte Gerät die Verbindung verliert oder du die Sitzung aktiv lässt, gelten diese Zeiten. Das Spielende beendet auch Twitch. Kürzere Serverlimits haben Vorrang.',
     leaveMode: 'Beim Verlassen mit „Aktiv lassen“',
     keep: 'Weiterstreamen',
     stopOnly: 'Twitch stoppen',
     leavePrompt: 'Auf Twitch weitersenden?',
     leaveHint:
-      'Ohne verbundenes Gerät bleibt dein Spiel bis zu {game} Min. aktiv. Dein Spielbild und Ton bleiben bis zu {twitch} Min. öffentlich.',
+      'Wenn du weitersendest, bleiben Spielbild und Ton auch nach dem Parken öffentlich, bis die Serverfrist abläuft oder das Spiel endet.',
     stopError: 'Die Übertragung konnte nicht gestoppt werden. Prüfe deinen Twitch-Kanal.',
     autoChat: 'Chat beim Twitch-Streamstart automatisch öffnen',
     startMode: 'Twitch-Stream beim Spielen automatisch starten',
@@ -275,10 +270,10 @@ export default {
     clearsRelay: 'Beim Speichern werden die eigene TURN-Adresse und die Zugangsdaten gelöscht.',
     sessionLimits: 'Sitzungen und Verbindungsabbrüche',
     limitHelp:
-      'Bei den Sitzungslimits bedeutet 0 unbegrenzt. Die Wartezeiten beginnen, wenn das letzte Gerät die Verbindung verliert. 0 beendet die Sitzung oder Übertragung sofort. Die Inaktivitätsgrenze gilt nur für unverbundene Sitzungen. 0 deaktiviert diese zusätzliche Grenze.',
-    rejoin: 'Spiel weiterlaufen lassen',
+      'Beim Parken läuft die Parkfrist, bei einem Abbruch die Frist zur Wiederverbindung. Beide beginnen nach dem letzten Gerät. 0 erlaubt unbegrenzt viele Sitzungen oder unbegrenztes Parken. Bei Wiederverbindung und Übertragung bedeutet 0 sofort beenden.',
+    rejoin: 'Zeit zur Wiederverbindung',
     broadcast: 'Übertragung fortsetzen',
-    timeout: 'Inaktivitätsgrenze',
+    timeout: 'Parkfrist und Inaktivitätsgrenze',
     ticket: 'Gültigkeit des Verbindungstickets',
     hostDefaults: 'Spielstart',
     vulkan: 'Vulkan Video bevorzugen (experimentell)',

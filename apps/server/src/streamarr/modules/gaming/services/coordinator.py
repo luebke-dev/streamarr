@@ -701,6 +701,18 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
     return sorted(items, key=lambda item: (-item["devices"], item["session_id"]))
 
 
+def _session_times(row: dict) -> dict:
+    # The Coordinator owns the clock. Input inactivity includes cutscenes
+    # and the Redis reservation also includes time spent parked.
+    parked = row.get("parked", row["devices"] == 0)
+    times = {"parked": parked}
+    for key in ("play_seconds", "parked_seconds", "park_remaining_seconds"):
+        value = row.get(key)
+        if (key == "play_seconds" or parked) and type(value) is int and value >= 0:
+            times[key] = value
+    return times
+
+
 async def owned_sessions(
     user_id: str, *, previews: bool = False, require_complete: bool = False
 ) -> tuple[list[dict], list[dict]]:
@@ -736,7 +748,7 @@ async def owned_sessions(
                 "title": row["title"],
                 "devices": row["devices"],
                 # A party guest does not consume one of the owner's device slots.
-                "parked": row.get("parked", row["devices"] == 0),
+                **_session_times(row),
                 **(
                     {"local_pads": row["local_pads"]}
                     if row.get("local_pads") in (2, 3, 4)

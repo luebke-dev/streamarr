@@ -23,17 +23,21 @@
       @tv-play.stop="play"
       @click="play"
     >
-      <ArtworkImage
-        :src="
-          item.live?.preview && badges?.live_preview !== false
-            ? 'data:image/jpeg;base64,' + item.live.preview
-            : artwork
-        "
-        alt=""
-        :ratio="!paired && music ? 1 : 16 / 9"
-        class="rounded-borders"
-        no-spinner
-      >
+      <!-- A loading QImg replaces its slot. Keep the stream mounted when the snapshot changes. -->
+      <span class="preview-artwork rounded-borders" :style="{ aspectRatio: aspect }">
+        <PosterArtwork
+          :media="badgeMedia"
+          :src="
+            item.live?.preview && badges?.live_preview !== false
+              ? 'data:image/jpeg;base64,' + item.live.preview
+              : artwork
+          "
+          alt=""
+          :ratio="aspect"
+          class="fit"
+          no-spinner
+          no-transition
+        />
         <LiveGamePreview
           v-if="item.live?.preview_ticket && badges?.live_preview !== false"
           :key="item.live.session_id"
@@ -45,12 +49,8 @@
           :key="scene.key"
           :path="scene.path"
         />
-      </ArtworkImage>
-      <PosterBadges :badges="cardBadges(badges)" inset />
-      <span v-if="parked" class="parked-game" aria-hidden="true">
-        <q-icon name="mdi-pause-circle-outline" size="15px" />
-        {{ $t('common.parked') }}
       </span>
+      <PosterBadges :badges="cardBadges(badges)" inset />
       <q-icon
         :name="active && !parked ? 'mdi-monitor-cellphone' : 'mdi-play-circle'"
         size="44px"
@@ -88,7 +88,7 @@ import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterFrame from '../artwork/PosterFrame.vue'
 import PosterBadges from '../artwork/PosterBadges.vue'
 import PosterCaption from '../artwork/PosterCaption.vue'
-import ArtworkImage from '../artwork/ArtworkImage.vue'
+import PosterArtwork from '../artwork/PosterArtwork.vue'
 import LiveMediaPreview from './LiveMediaPreview.vue'
 
 const props = defineProps({
@@ -103,6 +103,7 @@ const emit = defineEmits(['play'])
 const { t } = useI18n()
 const router = useRouter()
 const { getPosterUrl, getTitle } = useViewingHistory()
+const aspect = computed(() => (!props.paired && props.music ? 1 : 16 / 9))
 const parked = computed(() => isParkedGame(props.item.live))
 const historyTitle = computed(() => getTitle(props.item))
 const title = computed(() => props.item.music_context?.title || historyTitle.value)
@@ -163,12 +164,12 @@ const artwork = computed(() => {
   if (media?.backdrop_path) return getMediaImageUrl(media)
   if (item.content_type === 'episode' && media?.poster_path)
     return getArtworkImageUrl(media.poster_path, { size: 'w500' })
-  const url = getPosterUrl(item)
-  return url?.startsWith('/icons/favicon') ? undefined : url
+  return getPosterUrl(item, { fallback: null })
 })
 
 function cardBadges(badges) {
   const progress = props.item.progress_percentage
+  if (props.item.live && badges) return { ...badges, game: props.item.live }
   return badges?.show_progress && progress > 0 && progress < 100 ? { ...badges, progress } : badges
 }
 function details() {
@@ -241,23 +242,11 @@ function play() {
   border-radius: 8px;
 }
 
-.parked-game {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  background: #000c;
-  border-radius: 12px;
-  color: white;
-  font-size: 12px;
-  font-weight: 600;
-  pointer-events: none;
-}
-
-.preview .rounded-borders {
+.preview-artwork {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
   border-radius: inherit;
   background: linear-gradient(120deg, #30363d, #171a1f);
 }

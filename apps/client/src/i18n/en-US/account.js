@@ -188,6 +188,9 @@ export default {
     gameSaveError: 'Could not save your settings.',
     gameNetwork: 'Network profile',
     gameDisplay: 'Display',
+    gameHeroRate: 'Game detail preview frame rate',
+    gameHeroRateHint:
+      'Auto allows up to 30 FPS on Wi-Fi or Ethernet and 12 FPS on cellular. Small cards stay at 6 FPS.',
     gameQuality: 'Video and connection',
     gameNetworkHint:
       'Choose a profile to edit. Streamarr switches between Wi-Fi and mobile data automatically during play.',

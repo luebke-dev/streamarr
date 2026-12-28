@@ -12,6 +12,10 @@
           :label="t('playPage.gameResolution')"
           :options="resolutionOptions"
         />
+        <HeroPreviewRate
+          :model-value="device.heroFps"
+          @update:model-value="update('heroFps', $event)"
+        />
         <q-select
           v-if="android"
           :model-value="device.framePacing"
@@ -175,6 +179,7 @@
 import GameSettingsGroup from './GameSettingsGroup.vue'
 import GamingControls from './GamingControls.vue'
 import { computed } from 'vue'
+import HeroPreviewRate from './HeroPreviewRate.vue'
 import { useGameDevicePreferences } from './useGameDevicePreferences'
 import { useI18n } from 'vue-i18n'
 import { isAndroidApp } from 'src/platform/runtime'

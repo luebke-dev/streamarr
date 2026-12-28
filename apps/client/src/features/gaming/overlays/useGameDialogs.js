@@ -17,7 +17,7 @@ export function useGameDialogs({
   exiting,
   controllerMenu,
   stream,
-  idleLimits,
+  leaveMode,
   padMenu,
   wrapper,
   deviceError,
@@ -127,13 +127,7 @@ export function useGameDialogs({
     // A guest may detach locally but never park, broadcast or end the host's session.
     if (props.partyGuest) return detached()
     const sending = ['starting', 'live'].includes(twitchButton.value?.status)
-    if (
-      choice === 'keep' &&
-      !interrupted.value &&
-      sending &&
-      !broadcast &&
-      idleLimits.leaveMode === 'ask'
-    ) {
+    if (choice === 'keep' && !interrupted.value && sending && !broadcast && leaveMode === 'ask') {
       gameDialog.value = 'leaveTwitch'
       await nextTick()
       wrapper.value?.querySelector('.cancel-exit')?.focus()
@@ -146,7 +140,7 @@ export function useGameDialogs({
       if (choice === 'keep') {
         // No live socket can acknowledge keep_active during a network outage.
         if (interrupted.value) return detached()
-        if ((broadcast || (sending && idleLimits.leaveMode)) === 'stop') {
+        if ((broadcast || (sending && leaveMode)) === 'stop') {
           try {
             if ((await twitchCommand(props.sessionId, 'stop')) !== 'off') throw new Error()
           } catch {

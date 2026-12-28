@@ -12,6 +12,13 @@ export function gameResolutionOptions(t, device) {
   })
 }
 
+export const heroRates = [6, 12, 15, 24, 30]
+export function heroRate(preference, network, effectiveType) {
+  if (heroRates.includes(preference)) return preference
+  if (effectiveType === '2g' || effectiveType === 'slow-2g') return 6
+  return network === 'cellular' || effectiveType === '3g' ? 12 : 30
+}
+
 export const pacingModes = ['fast', 'balanced', 'smooth']
 export const touchFields = [
   { key: 'lockRadius', min: 110, max: 220, step: 5 },
@@ -59,6 +66,7 @@ export const defaults = {
   cameraSpeed: 1,
   lockRadius: 150,
   fps: 60,
+  heroFps: 0,
   bitrate: 0,
   codec: 'auto',
   decoder: 'auto',
@@ -105,7 +113,10 @@ export function gameQualitySettings(settings, scope) {
 }
 export function readPreferences(scope) {
   try {
-    return gameQualitySettings({ ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') }, scope)
+    return gameQualitySettings(
+      { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') },
+      scope,
+    )
   } catch {
     return { ...defaults }
   }
@@ -273,7 +284,8 @@ export function gameLimits(settings, device = {}) {
   const batteryLimit = !device.charging && (device.powerSave || low)
   const saving = !!(
     settings.forceSaving ||
-    (settings.energySaver && (device.hot || batteryLimit || (!device.charging && device.constrained)))
+    (settings.energySaver &&
+      (device.hot || batteryLimit || (!device.charging && device.constrained)))
   )
   let fps = settings.fps
   if (saving) fps = Math.min(fps, 30)
@@ -408,12 +420,8 @@ export function saveTwitchChatSeconds(userId, seconds) {
 
 export function twitchOptions(userId) {
   const options = readPreferences().twitchOptions?.[userId]
-  const minutes = (value) => (Number.isInteger(value) ? Math.min(60, Math.max(1, value)) : 60)
-  const gameMinutes = minutes(options?.gameMinutes)
   const startMode = options?.startMode ?? (options?.askStart === true ? 'ask' : 'no')
   return {
-    gameMinutes,
-    twitchMinutes: Math.min(gameMinutes, minutes(options?.twitchMinutes)),
     leaveMode: ['keep', 'stop'].includes(options?.leaveMode) ? options.leaveMode : 'ask',
     autoChat: options?.autoChat === true,
     facecamCutout: options?.facecamCutout !== false,

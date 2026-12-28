@@ -241,6 +241,8 @@ export default {
       hdr: 'HDR',
       age: 'Age rating',
       progress: 'Progress',
+      play_time: 'Current session play time',
+      parking: 'Time parked and time remaining',
       live_preview: 'Live preview',
       year: 'Release year',
       format: 'File format',

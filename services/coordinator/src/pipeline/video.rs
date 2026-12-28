@@ -23,6 +23,40 @@ impl Plan {
         busy: bool,
     ) -> Self {
         let direct = frames.reserve(preference, (width, height));
+        Self::build(
+            frames,
+            preference,
+            (width, height),
+            fps,
+            bitrate_kbps,
+            busy,
+            direct,
+        )
+    }
+
+    /// Preview readers sample the compositor. Never take the native Vulkan
+    /// encoder slot that the next interactive player may need to resume.
+    pub fn preview(frames: &Frames, size: (u32, u32), fps: u32, bitrate_kbps: u32) -> Self {
+        Self::build(
+            frames,
+            VideoPreference::H264,
+            size,
+            fps,
+            bitrate_kbps,
+            true,
+            None,
+        )
+    }
+
+    fn build(
+        frames: &Frames,
+        preference: VideoPreference,
+        (width, height): (u32, u32),
+        fps: u32,
+        bitrate_kbps: u32,
+        busy: bool,
+        direct: Option<Direct>,
+    ) -> Self {
         let (encoder_name, codec) = if let Some(vk) = direct.as_ref() {
             (vk.name(), vk.codec())
         } else {

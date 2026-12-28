@@ -34,7 +34,6 @@ pub(super) async fn session_timeout_reaper(state: Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         let timeout_secs = state.config.runner.get().session_timeout_secs;
-        let timeout = Duration::from_secs(timeout_secs);
         let expired: Vec<String> = if timeout_secs == 0 {
             Vec::new()
         } else {
@@ -55,9 +54,14 @@ pub(super) async fn session_timeout_reaper(state: Arc<AppState>) {
                 if peers.len() > 0 {
                     continue;
                 }
-                let last_activity = *session.last_activity_at.lock().await;
+                let last_activity = peers.clock.parking.map_or(session.created_at, |p| p.since);
                 let input_idle = session.stream.seconds_since_input();
-                if last_activity.elapsed() > timeout && input_idle as u64 > timeout_secs {
+                if state::idle_remaining(
+                    last_activity.elapsed().as_secs(),
+                    input_idle,
+                    timeout_secs,
+                ) == Some(0)
+                {
                     peers.close();
                     expired.push(id);
                 }
@@ -214,20 +218,31 @@ pub(super) async fn handle_sessions(
         .map(|(id, s)| (id.clone(), s.clone()))
         .collect();
     let mut sessions = Vec::new();
+    let timeout = state.config.runner.get().session_timeout_secs;
     for (id, s) in visible {
-        let (devices, parked) = {
+        let (devices, parked, clock) = {
             let peers = s.peers.lock().await;
             let devices = if monitor {
                 peers.len()
             } else {
                 peers.owner_count()
             };
-            (devices, peers.is_parked())
+            (devices, peers.is_parked(), peers.clock)
         };
+        let input_idle = s.stream.seconds_since_input();
         let mut row = serde_json::json!({
             "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
-            "parked": parked, "input_idle_seconds": s.stream.seconds_since_input(),
+            "parked": parked, "input_idle_seconds": input_idle,
         });
+        let now = Instant::now();
+        row["play_seconds"] = clock.played_at(now).as_secs().into();
+        if let Some(period) = clock.parking {
+            let (elapsed, remaining) = period.seconds(now, input_idle, timeout);
+            row["parked_seconds"] = elapsed.into();
+            if let Some(seconds) = remaining {
+                row["park_remaining_seconds"] = seconds.into();
+            }
+        }
         if !monitor {
             // Let the owner service recover profile reservations after a Redis restart.
             row["app_id"] = s.app_id.clone().into();
@@ -240,7 +255,7 @@ pub(super) async fn handle_sessions(
             row["target_kbps"] = s.bitrate_kbps.into();
             row["capture"] = s.stream.frames.capture_name().into();
         } else if owner.has_scope("coordinator:preview") {
-            if let Some(image) = super::preview::preview_frame(&s, false).await {
+            if let Some(image) = super::preview::notification_frame(&s).await {
                 row["preview"] = serde_json::Value::String(glib::base64_encode(&image).to_string());
             }
         }
