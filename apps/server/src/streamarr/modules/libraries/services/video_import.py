@@ -1,15 +1,22 @@
 """Plan before touching the filesystem. Use the existing library plugins for probing and placement."""
 
 import asyncio
+import json
+import logging
 import re
 import uuid
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging import redis_event
 from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.acquisition.services import upgrade_interfaces
+from streamarr.modules.libraries.types.base import LibraryBase, extract_naming_metadata
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
@@ -20,7 +27,91 @@ from streamarr.modules.media.services.probing import (
     archived_metadata,
     metadata_snapshot,
 )
+from streamarr.modules.music.services.chromaprint import ChromaprintService
 from streamarr.shared.extra_data import load_extra_data
+
+logger = logging.getLogger(__name__)
+
+
+async def _probed_file(
+    plugin: LibraryBase, item: MediaItem, path: Path
+) -> MediaFile | None:
+    # A remote mount can report a completed download before the container
+    # sees all the data. Only wait when a retry will actually follow.
+    for delay in (0, 1, 2, 4):
+        if delay:
+            await asyncio.sleep(delay)
+        probe = await plugin.probe_media_file(str(path))
+        if not probe:
+            continue
+        metadata = extract_naming_metadata(probe)
+        if not metadata.get("duration"):
+            continue
+        info = await asyncio.to_thread(path.stat)
+        return MediaFile(
+            guid=uuid.uuid4(),
+            media_item_guid=item.guid,
+            file_path=str(path),
+            file_name=path.name,
+            file_size=info.st_size,
+            duration=metadata["duration"],
+            width=metadata.get("width"),
+            height=metadata.get("height"),
+            codec=metadata.get("video_codec"),
+            bitrate=metadata.get("bitrate"),
+            quality=metadata.get("resolution"),
+            format=path.suffix.lstrip("."),
+            probe_data=json.dumps(probe),
+        )
+    return None
+
+
+async def _fingerprint_episode(db: AsyncSession, file: MediaFile) -> None:
+    try:
+        if not await ChromaprintService(db).extract_and_store_fingerprint(file.guid):
+            logger.warning("No audio fingerprint for episode file %s", file.guid)
+    except Exception as exc:
+        logger.warning("Episode fingerprint failed for %s: %s", file.guid, exc)
+
+
+async def import_video(
+    db: AsyncSession, plugin: LibraryBase, context: dict[str, Any], files: list[Path]
+) -> dict[str, Any]:
+    """Register probed files, finalize placement, then publish availability once."""
+    item = context["media_item"]
+    release = context.get("release")
+    imported = 0
+    for path in files:
+        file = await _probed_file(plugin, item, path)
+        if file is None:
+            continue
+        if release is not None:
+            await upgrade_interfaces.link_media_file_to_release(
+                db, file, release, item.media_type
+            )
+        db.add(file)
+        await db.commit()
+        if not context.get("manual"):
+            await plugin.finalize_import_location(file, db)
+        if plugin.get_library_type() == "SHOWS":
+            await _fingerprint_episode(db, file)
+        imported += 1
+
+    if not imported:
+        logger.error("Could not probe any file for %s", item.guid)
+        return {"success": False, "error": "Probe failed for all files"}
+
+    item.availability_status = AvailabilityStatus.AVAILABLE
+    await db.commit()
+    try:
+        await redis_event.get_redis_event_service().publish_media_item_updated(
+            media_item_id=item.guid,
+            update_type="media_available",
+            data={"files_imported": imported},
+        )
+    except Exception as exc:
+        logger.warning("Failed to publish media_available event: %s", exc)
+    return {"success": True, "files_imported": imported}
 
 
 def numbered(name, season, episodes, options):

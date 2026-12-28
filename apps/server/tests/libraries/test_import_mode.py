@@ -8,9 +8,13 @@ move the file into the library under its final name and drop the download copy.
 
 import asyncio
 import uuid
+from unittest.mock import AsyncMock, Mock, call
 
+import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.libraries.services import video_import
 from streamarr.modules.libraries.types.base import (
     IMPORT_MODE_LIBRARY,
     IMPORT_MODE_REGISTER,
@@ -18,7 +22,12 @@ from streamarr.modules.libraries.types.base import (
 )
 from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
 from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
-from streamarr.modules.media.models.media import MediaFile
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaFile,
+    MediaItem,
+    MediaType,
+)
 from streamarr.modules.settings.services.store import SettingsService
 
 
@@ -40,9 +49,7 @@ class TestGetImportMode:
         await SettingsService(db_session).set("automation.import_mode", "library")
         assert await get_import_mode(db_session) == IMPORT_MODE_LIBRARY
 
-    async def test_unknown_value_falls_back_to_register(
-        self, db_session: AsyncSession
-    ):
+    async def test_unknown_value_falls_back_to_register(self, db_session: AsyncSession):
         """A stray value must never silently turn imports into file moves."""
         await SettingsService(db_session).set("automation.import_mode", "move-please")
         assert await get_import_mode(db_session) == IMPORT_MODE_REGISTER
@@ -79,7 +86,9 @@ class TestFinalizeImportLocation:
         source = tmp_path / "downloads" / "Show.S01E01.mkv"
         source.parent.mkdir(parents=True)
         source.write_bytes(b"payload")
-        destination = tmp_path / "library" / "Show (2020)" / "Season 01" / "Show - S01E01.mkv"
+        destination = (
+            tmp_path / "library" / "Show (2020)" / "Season 01" / "Show - S01E01.mkv"
+        )
         media_file = _media_file(source)
 
         async def _promote(mf, _db):
@@ -145,7 +154,9 @@ class TestFinalizeImportLocation:
                 raise OSError("stale NFS handle")
             return await real_to_thread(func, *args, **kwargs)
 
-        monkeypatch.setattr("streamarr.modules.libraries.types.base.asyncio.to_thread", _to_thread)
+        monkeypatch.setattr(
+            "streamarr.modules.libraries.types.base.asyncio.to_thread", _to_thread
+        )
         result = await plugin.finalize_import_location(media_file, db_session)
 
         assert result["success"] is True
@@ -172,3 +183,108 @@ class TestFinalizeImportLocation:
 
         assert result == {"success": True, "moved": False}
         assert source.exists() is True
+
+
+@pytest.mark.parametrize("episode", [False, True])
+async def test_video_import_waits_for_metadata_and_publishes_once(
+    db_session, tmp_path, monkeypatch, episode
+):
+    if episode:
+        show = MediaItem(media_type=MediaType.SHOWS, title="Example", guid=uuid.uuid4())
+        season = MediaItem(
+            guid=uuid.uuid4(),
+            media_type=MediaType.SEASONS,
+            title="One",
+            parent_guid=show.guid,
+            sequence_number=1,
+        )
+        item = MediaItem(
+            media_type=MediaType.EPISODES,
+            title="Two",
+            parent_guid=season.guid,
+            sequence_number=2,
+        )
+        db_session.add_all([show, season])
+        plugin = ShowLibraryPlugin()
+        labels = {"show_title": "Example", "season_number": 1, "episode_number": 2}
+    else:
+        item = MediaItem(media_type=MediaType.MOVIES, title="Example")
+        plugin = MovieLibraryPlugin()
+        labels = {"movie_title": "Example"}
+    db_session.add(item)
+    await db_session.commit()
+    path = tmp_path / "example.mkv"
+    path.write_bytes(b"fixture")
+    probe = {
+        "format": {"duration": "99.5", "bit_rate": "2200000"},
+        "video_streams": [{"width": 1920, "height": 800, "codec_name": "h264"}],
+    }
+    probe_call = AsyncMock(side_effect=[{}, {"format": {}}, probe])
+    place = AsyncMock()
+    link = AsyncMock()
+    publish = AsyncMock()
+    fingerprint = AsyncMock(return_value=True)
+    sleep = AsyncMock()
+    monkeypatch.setattr(plugin, "probe_media_file", probe_call)
+    monkeypatch.setattr(plugin, "finalize_import_location", place)
+    monkeypatch.setattr(
+        video_import, "asyncio", Mock(sleep=sleep, to_thread=asyncio.to_thread)
+    )
+    monkeypatch.setattr(
+        video_import.upgrade_interfaces, "link_media_file_to_release", link
+    )
+    monkeypatch.setattr(
+        video_import.ChromaprintService, "extract_and_store_fingerprint", fingerprint
+    )
+    monkeypatch.setattr(
+        video_import.redis_event,
+        "get_redis_event_service",
+        lambda: Mock(publish_media_item_updated=publish),
+    )
+    release = object()
+    result = await plugin.handle_completed_download(
+        download_context={"media_item": item, "release": release, "manual": episode},
+        files=[path],
+        db=db_session,
+    )
+    assert result == {"success": True, "files_imported": 1, **labels}
+    assert sleep.await_args_list == [call(1), call(2)]
+    assert item.availability_status == AvailabilityStatus.AVAILABLE
+    file = (await db_session.scalars(select(MediaFile))).one()
+    assert file.media_item_guid == item.guid
+    assert (file.duration, file.quality, file.bitrate) == (99.5, "1080p", 2200)
+    assert (file.file_size, file.file_name, file.format) == (7, "example.mkv", "mkv")
+    link.assert_awaited_once_with(db_session, file, release, item.media_type)
+    publish.assert_awaited_once_with(
+        media_item_id=item.guid,
+        update_type="media_available",
+        data={"files_imported": 1},
+    )
+    if episode:
+        place.assert_not_awaited()
+        fingerprint.assert_awaited_once_with(file.guid)
+    else:
+        place.assert_awaited_once_with(file, db_session)
+        fingerprint.assert_not_awaited()
+
+
+async def test_unprobed_video_stays_unavailable_after_last_retry(
+    db_session, tmp_path, monkeypatch
+):
+    item = MediaItem(media_type=MediaType.MOVIES, title="Unprobed")
+    db_session.add(item)
+    await db_session.commit()
+    plugin = MovieLibraryPlugin()
+    sleep = AsyncMock()
+    monkeypatch.setattr(plugin, "probe_media_file", AsyncMock(return_value={}))
+    monkeypatch.setattr(video_import, "asyncio", Mock(sleep=sleep))
+    result = await plugin.handle_completed_download(
+        download_context={"media_item": item},
+        files=[tmp_path / "example.mkv"],
+        db=db_session,
+    )
+    assert not result["success"]
+    assert plugin.probe_media_file.await_count == 4
+    assert sleep.await_args_list == [call(1), call(2), call(4)]
+    assert item.availability_status != AvailabilityStatus.AVAILABLE
+    assert await db_session.scalar(select(MediaFile)) is None

@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,9 +15,9 @@ from streamarr.modules.libraries.services.library_paths import (
     place,
     safe_library_child_path,
 )
+from streamarr.modules.libraries.services.video_import import import_video
 from streamarr.modules.libraries.types.base import (
     LibraryBase,
-    extract_naming_metadata,
     naming_fields,
     probe_video_file,
 )
@@ -552,106 +551,10 @@ class MovieLibraryPlugin(LibraryBase):
         db: Any,
     ) -> dict[str, Any]:
         """Import completed movie download into the library."""
-        from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile
-
-        media_item = download_context["media_item"]
-
-        # Register files in-place on the rclone mount. Favoriting triggers the
-        # library copy separately; non-favorited items stay on the remote.
-        files_imported = 0
-        files_probed = 0
-        for file in files:
-            extension = file.suffix
-            source_path = str(file)
-
-            # Probe must succeed before we register the file — otherwise the
-            # UI gets a ready media_file with no duration/codec info and
-            # playback starts on top of missing metadata.
-            import asyncio as _asyncio
-            probe_data = None
-            for attempt in range(4):
-                probe_data = await self.probe_media_file(source_path)
-                if probe_data and extract_naming_metadata(probe_data).get("duration"):
-                    break
-                await _asyncio.sleep(2 ** attempt)
-            if not probe_data or not extract_naming_metadata(probe_data).get(
-                "duration"
-            ):
-                continue
-            naming_meta = extract_naming_metadata(probe_data)
-
-            logger.info("Registered movie file from rclone: %s", source_path)
-
-            media_file = MediaFile(
-                guid=uuid.uuid4(),
-                media_item_guid=media_item.guid,
-                file_path=source_path,
-                file_name=file.name,
-                file_size=file.stat().st_size,
-                duration=naming_meta.get("duration"),
-                width=naming_meta.get("width"),
-                height=naming_meta.get("height"),
-                codec=naming_meta.get("video_codec"),
-                bitrate=naming_meta.get("bitrate"),
-                quality=naming_meta.get("resolution"),
-                format=extension.lstrip("."),
-                probe_data=json.dumps(probe_data) if probe_data else None,
-            )
-            if download_context.get("release") is not None:
-                from streamarr.modules.acquisition.services.upgrade_interfaces import (
-                    link_media_file_to_release,
-                )
-
-                await link_media_file_to_release(
-                    db,
-                    media_file,
-                    download_context["release"],
-                    download_context["media_item"].media_type,
-                )
-            db.add(media_file)
-            await db.commit()
-
-            # Sonarr/Radarr move a finished download into the library under its
-            # final name. Streamarr registers it in place by default (rclone
-            # instances keep one copy); with automation.import_mode=library we
-            # move it here, before anything else reads the path.
-            location = {} if download_context.get("manual") else await self.finalize_import_location(media_file, db)
-            if location.get("moved"):
-                logger.info("Movie moved into library: %s", media_file.file_path)
-
-            files_imported += 1
-            if probe_data:
-                files_probed += 1
-
-        if files_probed > 0:
-            media_item.availability_status = AvailabilityStatus.AVAILABLE
-            await db.commit()
-        else:
-            logger.error(
-                "Movie %s: %s file(s) imported but none were successfully probed — treating as failed import",
-                media_item.title, files_imported,
-            )
-            return {"success": False, "error": "Probe failed for all files"}
-
-        try:
-            from streamarr.infrastructure.messaging.redis_event import (
-                get_redis_event_service,
-            )
-
-            redis_service = get_redis_event_service()
-            await redis_service.publish_media_item_updated(
-                media_item_id=media_item.guid,
-                update_type="media_available",
-                data={"files_imported": files_imported},
-            )
-        except Exception as e:
-            logger.warning("Failed to publish media_available event: %s", e)
-
-        return {
-            "success": True,
-            "files_imported": files_imported,
-            "movie_title": media_item.title,
-        }
+        result = await import_video(db, self, download_context, files)
+        if result["success"]:
+            result["movie_title"] = download_context["media_item"].title
+        return result
 
     async def promote_to_library(self, media_file, db) -> dict[str, Any]:
         """Copy an already-registered rclone-backed file into /library.
