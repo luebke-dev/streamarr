@@ -46,9 +46,17 @@ async def _inspect_file(
 
 async def verified_audio(path: str, measured_ms: int, *, db=None) -> bool:
     """Require a complete, error-free decode as well as consistent container tags."""
+    return await _verified_decode(path, measured_ms, "check_audio", db)
+
+
+async def verified_trailer(path: str, measured_ms: int, *, db=None) -> bool:
+    return await _verified_decode(path, measured_ms, "check_trailer", db)
+
+
+async def _verified_decode(path: str, measured_ms: int, operation: str, db) -> bool:
     if type(measured_ms) is not int or measured_ms <= 0:
         return False
-    progress = await _inspect_file(path, "check_audio", 120, db=db, required=True)
+    progress = await _inspect_file(path, operation, 120, db=db, required=True)
     if not progress:
         return False
     fields = dict(line.split(b"=", 1) for line in progress.splitlines() if b"=" in line)

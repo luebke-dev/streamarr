@@ -18,6 +18,7 @@ __all__ = [
     "Device",
     "Downloader",
     "Download",
+    "TrailerAsset",
     "Friendship",
     "FriendshipStatus",
     "Group",
@@ -144,6 +145,7 @@ from streamarr.modules.collections.models.smart_collection import (
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.models.trailer import TrailerAsset
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.models.installations import (
     BuildPlayer,

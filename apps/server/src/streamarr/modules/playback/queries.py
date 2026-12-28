@@ -7,7 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
-from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
+from streamarr.modules.downloads.queries import (
+    SUPPORTED_DOWNLOAD,
+    youtube_service,
+    youtube_unsearched,
+)
 from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
     MediaRelease,
@@ -40,7 +44,10 @@ async def current_download(db: AsyncSession, item_id: UUID) -> Download | None:
 async def release_flags(db: AsyncSession, item_id: UUID) -> tuple[bool, bool]:
     """Check for releases and linked releases without materializing either collection."""
     releases = select(MediaRelease.guid).where(MediaRelease.media_item_guid == item_id)
-    linked = releases.where(usable_release())
+    linked = releases.where(
+        usable_release(DOWNLOAD_LINK_TYPES - {"youtube"})
+        | (youtube_service().exists() & usable_release(frozenset({"youtube"})))
+    )
     unlinked = releases.where(MediaRelease.blacklisted_reason.is_(None), ~MediaRelease.links.any())
     result = await db.execute(select(unlinked.exists(), linked.exists()))
     has_unlinked, has_links = result.one()
@@ -49,12 +56,18 @@ async def release_flags(db: AsyncSession, item_id: UUID) -> tuple[bool, bool]:
 
 async def song_sources_failed(db: AsyncSession, item_id: UUID) -> bool:
     """A rejected song link is not a pending download. Leave alternatives usable."""
-    sources = select(MediaReleaseLink.guid).join(
-        MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid
-    ).where(MediaRelease.media_item_guid == item_id, MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
+    sources = (
+        select(MediaReleaseLink.guid)
+        .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
+        .where(
+            MediaRelease.media_item_guid == item_id,
+            MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
+            (MediaReleaseLink.link_type != "youtube") | youtube_service().exists(),
+        )
+    )
     usable = sources.where(
         MediaRelease.blacklisted_reason.is_(None),
         MediaReleaseLink.blacklisted_reason.is_(None),
     )
     found, active = (await db.execute(select(sources.exists(), usable.exists()))).one()
-    return bool(found and not active)
+    return bool(found and not active and not await youtube_unsearched(db, item_id))

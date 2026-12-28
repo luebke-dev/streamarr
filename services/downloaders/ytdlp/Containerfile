@@ -1,0 +1,22 @@
+FROM docker.io/library/rust:1.100-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /build
+COPY common/ /common/
+COPY ytdlp/Cargo.toml ytdlp/Cargo.lock ./
+COPY ytdlp/src/ src/
+RUN cargo build --release --locked
+
+FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates libseccomp2 libstdc++6 && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/streamarr
+COPY ytdlp/requirements.txt ./
+RUN python -m pip install --no-cache-dir --disable-pip-version-check --no-deps \
+    --only-binary=:all: --require-hashes -r requirements.txt && \
+    python -I -c "import yt_dlp, yt_dlp_ejs, nodejs_wheel" && \
+    mkdir /data /downloads && chown 1001:1001 /data /downloads
+COPY ytdlp/extract.py ./
+COPY --from=builder /build/target/release/ytdlp-downloader /usr/local/bin/ytdlp-downloader
+USER 1001:1001
+EXPOSE 3000
+ENTRYPOINT ["ytdlp-downloader"]

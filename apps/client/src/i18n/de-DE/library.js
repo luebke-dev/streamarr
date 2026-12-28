@@ -399,6 +399,9 @@ export default {
     loadError: 'Favoriten konnten nicht geladen werden',
   },
   trailersPage: {
+    watch: 'Trailer ansehen',
+    preparing: 'Trailer wird vorbereitet …',
+    unavailable: 'Dieser Trailer ist aktuell nicht verfügbar.',
     title: 'Trailer',
     mediaType: 'Medientyp',
     search: 'Trailer suchen',

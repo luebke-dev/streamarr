@@ -56,7 +56,8 @@ test ! -f .env
 docker compose config --format json | python3 -c '
 import json,re,sys
 services=json.load(sys.stdin)["services"]
-assert set(services)=={"init","migrate","frontend","backend","worker","scheduler","db","redis",
+bundled = {"ytdlp-downloader"} & services.keys()
+assert set(services)==bundled | {"init","migrate","frontend","backend","worker","scheduler","db","redis",
                        "coordinator","coordinator-runtime","link-gateway","torrent-downloader","usenet-downloader"}
 for name,svc in services.items():
     assert not svc.get("privileged")
@@ -75,7 +76,7 @@ for name,svc in services.items():
     if name != "frontend":
         assert not svc.get("ports"),name
 revisions = set()
-for name in ("backend", "frontend", "worker", "scheduler", "migrate", "init", "coordinator", "torrent-downloader", "usenet-downloader"):
+for name in ("backend", "frontend", "worker", "scheduler", "migrate", "init", "coordinator", "torrent-downloader", "usenet-downloader", *bundled):
     match = re.fullmatch(r".+:sha-([0-9a-f]{40})@sha256:[0-9a-f]{64}", services[name]["image"])
     assert match, name
     revisions.add(match[1])
@@ -85,7 +86,7 @@ assert services["backend"]["environment"]["COORDINATOR_URL"]=="http://coordinato
 assert services["coordinator"]["environment"]["COORDINATOR_GAME_CONTAINERS"]=="0"
 assert services["coordinator"]["environment"]["COORDINATOR_MEDIA_ENABLED"]=="1"
 assert services["backend"]["environment"]["STREAMARR_MEDIA_PROXY"]=="nginx"
-for target in ["/library","/temp","/cache","/usenet-downloads","/torrent-downloads"]:
+for target in ["/library","/temp","/cache","/usenet-downloads","/torrent-downloads","/ytdlp-downloads"]:
     def mount(service):
         return next(v for v in services[service]["volumes"] if v["target"]==target)
     assert mount("backend")["source"]==mount("coordinator")["source"]==mount("coordinator-runtime")["source"]
@@ -106,7 +107,7 @@ assert services["frontend"]["depends_on"]["backend"]["condition"]=="service_heal
 IMAGE_TAG=beta docker compose --profile "*" config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-for name in ("backend","migrate","init","frontend","coordinator","worker","scheduler","torrent-downloader","usenet-downloader"):
+for name in ("backend","migrate","init","frontend","coordinator","worker","scheduler","torrent-downloader","usenet-downloader", *({"ytdlp-downloader"} & services.keys())):
     assert services[name]["image"].endswith(":beta"),name
 '
 write_env_file
@@ -122,14 +123,16 @@ fi
 if (write_env_file) >/dev/null 2>&1; then exit 1; fi
 printf "UNRELATED_TEST_SECRET=canary\nUSENET_PASSWORD=canary\nCOORDINATOR_TURN_PASSWORD=canary\n" >>.env
 docker compose config --services | sort >actual
-printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsearch coordinator coordinator-runtime link-gateway usenet-downloader torrent-downloader | sort | diff -u - actual
+expected=(init frontend backend db redis scheduler worker migrate elasticsearch coordinator coordinator-runtime link-gateway usenet-downloader torrent-downloader)
+if grep -q '^  ytdlp-downloader:' compose.yaml; then expected+=(ytdlp-downloader); fi
+printf '%s\n' "${expected[@]}" | sort | diff -u - actual
 docker compose --profile '*' config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 assert {"coturn","prometheus","grafana","sabnzbd","deluge"}.isdisjoint(services)
 for name in ("backend","worker","coordinator"):
     assert not {"/downloads","/incomplete"}.intersection(v["target"] for v in services[name]["volumes"])
-for name in ("torrent-downloader","usenet-downloader"):
+for name in ("torrent-downloader","usenet-downloader", *({"ytdlp-downloader"} & services.keys())):
     assert name in services
     state = next(v for v in services[name]["volumes"] if v["target"] == "/data")
     assert state["type"] == "bind" and state["source"].endswith("/"+name.split("-")[0]+"/data")

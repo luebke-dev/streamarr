@@ -12,7 +12,7 @@ webhook payload::
         ...                      # name/category/destination are informational
     }
 
-so the two endpoints share a single normalization + handling path
+so the endpoints share a single normalization and handling path
 (:func:`_handle_downloader_webhook`).
 
 Path translation (downloader container path -> backend mount path) is
@@ -121,6 +121,14 @@ async def _queue_import(db, download: Download, downloader_name: str, payload: d
     ):
         raise HTTPException(status_code=400, detail="Invalid download file list")
     mapped_path = map_download_path(downloader_name, raw_path)
+    if downloader_name == "ytdlp":
+        from streamarr.modules.downloads.services.source_files import exact_manifest
+
+        if (
+            not exact_manifest(download, mapped_path, expected_files)
+            or raw_path != f"/downloads/{download.guid}"
+        ):
+            raise HTTPException(400, "Invalid provider file receipt")
 
     logger.info(
         "%s webhook: job %s completed, path=%s → %s, expected files=%s",
@@ -177,6 +185,9 @@ async def _fail_download(
         downloader_name, job_id, retriable, error_msg,
     )
 
+    if downloader_name == "ytdlp" and not download.media_release_link_guid:
+        return {"processed": True, "action": "failed_no_retry", "error": error_msg}
+
     # Try alternative link for the same release before blacklisting
     alt_link = await service.try_alternative_link(download, error_msg, retriable)
     if alt_link:
@@ -216,6 +227,12 @@ async def _fail_download(
         "error": error_msg,
         "media_item_guid": str(media_item_guid) if media_item_guid else None,
     }
+
+
+@router.post("/ytdlp", status_code=200)
+async def ytdlp_webhook(payload: dict, db: DatabaseSession, request: Request):
+    await verify_webhook(request, "ytdlp")
+    return await _handle_downloader_webhook(payload, db, "ytdlp")
 
 
 @router.post("/torrent", status_code=200)

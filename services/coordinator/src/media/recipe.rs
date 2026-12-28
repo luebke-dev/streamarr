@@ -538,6 +538,7 @@ impl Hls {
 pub(super) enum Analyze {
     Probe,
     CheckAudio,
+    CheckTrailer,
     Cover {
         index: u16,
     },
@@ -578,7 +579,7 @@ impl Analyze {
                 );
                 ("ffprobe", 30)
             }
-            Self::CheckAudio => {
+            Self::CheckAudio | Self::CheckTrailer => {
                 // A truncated file can advertise its original length in the header.
                 // Decode exactly the first audio stream to the null muxer. Count
                 // samples from zero so timestamp gaps do not count as played audio.
@@ -604,11 +605,12 @@ impl Analyze {
                         "0:a:0",
                         "-af",
                         "asetpts=N/SR/TB",
-                        "-f",
-                        "null",
-                        "-",
                     ],
                 );
+                if matches!(self, Self::CheckTrailer) {
+                    push(&mut args, &["-map", "0:v:0", "-vf", "setpts=PTS-STARTPTS"]);
+                }
+                push(&mut args, &["-f", "null", "-"]);
                 ("ffmpeg", 120)
             }
             Self::Cover { index } => {
@@ -907,6 +909,11 @@ mod tests {
 
     #[test]
     fn audio_validation_decodes_one_local_stream_without_creating_media() {
+        let trailer: Analyze = serde_json::from_str(r#"{"kind":"check_trailer"}"#).unwrap();
+        let (_, trailer_args, _) = trailer.command().unwrap();
+        for stream in ["0:v:0", "0:a:0"] {
+            assert!(trailer_args.iter().any(|arg| arg == stream));
+        }
         let operation: Analyze = serde_json::from_str(r#"{"kind":"check_audio"}"#).unwrap();
         let (tool, args, seconds) = operation.command().unwrap();
         assert_eq!((tool, seconds), ("ffmpeg", 120));

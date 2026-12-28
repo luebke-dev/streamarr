@@ -109,6 +109,10 @@ class ManifestTests(unittest.TestCase):
                 )
                 self.assertEqual(images.pin_compose(result, pins), result)
                 if name == "docker-compose.yml":
+                    self.assertEqual(result.count("\n  ytdlp-downloader:"), 1)
+                    self.assertIn(
+                        "/streamarr-ytdlp:${IMAGE_TAG:-2026.1.0@" + DIGEST + "}", result
+                    )
                     self.assertIn(
                         "/streamarr-retro:${IMAGE_TAG:-2026.1.0@" + DIGEST + "}",
                         result,

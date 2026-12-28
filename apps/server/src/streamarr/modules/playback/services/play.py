@@ -201,7 +201,7 @@ async def _download_action(existing_download) -> PlayAction:
     )
 
 
-async def _limit_error(
+async def download_limit_error(
     db: AsyncSession, user_guid: UUID | None, has_links: bool
 ) -> PlayAction | None:
     if not user_guid:
@@ -241,7 +241,7 @@ async def _search_missing_game(db: AsyncSession, item, user_guid: UUID) -> PlayA
     """An empty result permits a rate-limited search, never an automatic transfer."""
     from streamarr.modules.playback.services.availability import _maybe_trigger_search
 
-    if error := await _limit_error(db, user_guid, False):
+    if error := await download_limit_error(db, user_guid, False):
         return error
     if await _maybe_trigger_search(db, item, user_guid):
         return PlayAction(
@@ -295,7 +295,7 @@ async def request_game_download(
         return PlayAction(
             status="unavailable", message="Select an available game platform"
         )
-    if error := await _limit_error(db, user_guid, True):
+    if error := await download_limit_error(db, user_guid, True):
         return error
 
     # Reserve the actual job using the existing planner. A rejected release
@@ -326,11 +326,9 @@ async def resolve_play_action(
     local_only: bool = False,
 ) -> PlayAction:
     """Resolve local playback before initiating any user-requested acquisition."""
+    from streamarr.modules.acquisition.services import search_dispatch
     from streamarr.modules.acquisition.services.acquisition import instant
-    from streamarr.modules.acquisition.tasks import (
-        auto_download_media_item,
-        search_media_item_releases,
-    )
+    from streamarr.modules.acquisition.tasks import auto_download_media_item
 
     file = await local_source(
         db, media_id, media_source_id, retries=1 if local_only else 3
@@ -364,7 +362,7 @@ async def resolve_play_action(
         )
 
     _, has_links = await release_flags(db, media_id)
-    error = await _limit_error(db, user_guid, has_links)
+    error = await download_limit_error(db, user_guid, has_links)
     if error:
         return error
     await note_playback_request(media_id)
@@ -383,8 +381,8 @@ async def resolve_play_action(
             download_phase="preparing",
         )
 
-    await search_media_item_releases.kiq(
-        str(media_id), str(user_guid) if user_guid else None
+    await search_dispatch.enqueue(
+        media_id, user_guid, getattr(media_item, "media_type", None)
     )
     return PlayAction(
         status="searching",

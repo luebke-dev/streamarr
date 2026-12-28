@@ -14,6 +14,7 @@ IMAGES = (
     "coordinator",
     "torrent",
     "usenet",
+    "ytdlp",
     "retro",
     "runner-base",
     "runner-linux",
@@ -128,6 +129,16 @@ def promote(targets: dict[str, str], tags: list[str]) -> None:
 
 
 def pin_compose(source: str, pins: dict[str, str]) -> str:
+    # The checked-in preview can predate the first signed YouTube image.
+    # Only include the service in a bundle with a verified image for this build.
+    if (
+        "ytdlp" in pins
+        and "\n  usenet-downloader:" in source
+        and "\n  ytdlp-downloader:" not in source
+    ):
+        service = (DEPLOY / "ytdlp.yaml").read_text().split("services:\n", 1)[1]
+        source = source.replace("\nservices:\n", "\nservices:\n" + service + "\n", 1)
+
     def replace(match):
         return match[1] + pins[match[2]] + "}"
 

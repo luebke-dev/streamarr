@@ -49,7 +49,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
             if not path.is_file():
                 raise SystemExit(f"Invalid settings file {name}")
             archive.add(path, name)
-    for name in ("usenet/data/usenet.db", "torrent/data/torrent-downloader.db"):
+    for name in ("usenet/data/usenet.db", "torrent/data/torrent-downloader.db", "ytdlp/data/ytdlp.db"):
         source = checked(name)
         if not source.exists():
             continue

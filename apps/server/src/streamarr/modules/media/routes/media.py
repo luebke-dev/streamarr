@@ -73,6 +73,7 @@ from streamarr.modules.media.services.media_access import (
     lock_fields,
     require_library_access_for_media_type,
     require_media_mutation_access,
+    require_media_play_access,
     require_media_read_access,
 )
 from streamarr.modules.media.services.media_serializer import (
@@ -346,6 +347,34 @@ async def get_media_item(
     )
 
 
+async def _trailer_rows(db, item, candidates, user):
+    from streamarr.modules.playback.services.trailer_play import choose
+
+    preferred = await choose(db, item, user, candidates)
+    return MediaTrailersResponse(
+        items=[MediaTrailer(**row) for row in candidates],
+        total=len(candidates),
+        playback=preferred.state if preferred else None,
+    )
+
+
+@router.post("/{item_guid}/trailers/play")
+async def play_trailer(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    response: Response,
+):
+    """Choose from this title's metadata. A client cannot pass a source URL."""
+    from streamarr.modules.playback.services.trailer_play import play
+
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    require_media_play_access(current_user, permissions, item)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await play(db, item, current_user, response)
+
+
 @router.get("/{item_guid}/trailers", response_model=MediaTrailersResponse)
 async def get_media_trailers(
     db: DatabaseSession,
@@ -366,18 +395,19 @@ async def get_media_trailers(
         hide_age_denials=True,
     )
 
-    trailers = [
-        MediaTrailer(**candidate)
-        for candidate in sorted(
+    return await _trailer_rows(
+        db,
+        media_item,
+        sorted(
             _trailer_candidates(media_item),
             key=lambda item: (
                 item.get("published_at") or datetime.min.replace(tzinfo=UTC),
                 item.get("official") is True,
             ),
             reverse=True,
-        )
-    ]
-    return MediaTrailersResponse(items=trailers, total=len(trailers))
+        ),
+        current_user,
+    )
 
 
 @router.put("/{item_guid}/trailers", response_model=MediaTrailersResponse)
@@ -416,10 +446,9 @@ async def update_media_trailers(
     await service.media.commit_metadata(media_item)
 
     await clear_rendered_layout_cache("media_changed")
-    trailers = [
-        MediaTrailer(**candidate) for candidate in _trailer_candidates(media_item)
-    ]
-    return MediaTrailersResponse(items=trailers, total=len(trailers))
+    return await _trailer_rows(
+        db, media_item, _trailer_candidates(media_item), current_user
+    )
 
 
 @router.patch("/{item_guid}", response_model=MediaItemRead)

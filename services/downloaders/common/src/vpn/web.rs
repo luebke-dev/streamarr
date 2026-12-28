@@ -68,7 +68,7 @@ impl Resolve for PublicResolver {
     }
 }
 
-fn destination(url: Url) -> io::Result<Url> {
+pub(super) fn destination(url: Url) -> io::Result<Url> {
     let host = url.host_str().ok_or_else(denied)?;
     if url.scheme() != "https"
         || !url.username().is_empty()

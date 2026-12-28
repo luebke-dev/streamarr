@@ -1,4 +1,4 @@
-"""Configuration and routing for the two Streamarr downloaders."""
+"""Configuration and routing for Streamarr downloaders."""
 
 import logging
 import uuid
@@ -9,7 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.http.http import call_with_resilience, host_key
-from streamarr.modules.downloads.clients import TorrentDownloader, UsenetDownloader
+from streamarr.modules.downloads.clients import (
+    TorrentDownloader,
+    UsenetDownloader,
+    YtdlpDownloader,
+)
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOADER
 from streamarr.modules.downloads.schemas.downloader import (
@@ -25,6 +29,7 @@ T = TypeVar("T")
 WEBHOOK_DOWNLOADERS: dict[str, DownloaderType] = {
     "torrent": "torrent_downloader",
     "usenet": "usenet_downloader",
+    "ytdlp": "ytdlp_downloader",
 }
 
 # Also used for discovery and privileged operations such as importing VPN
@@ -33,7 +38,7 @@ BUNDLED_ENDPOINTS = {
     service: f"http://{service}-downloader:3000" for service in WEBHOOK_DOWNLOADERS
 }
 
-DownloaderClient = TorrentDownloader | UsenetDownloader
+DownloaderClient = TorrentDownloader | UsenetDownloader | YtdlpDownloader
 
 
 class DownloaderService:
@@ -96,6 +101,11 @@ class DownloaderService:
             return TorrentDownloader(downloader.host, verify_ssl=downloader.verify_ssl)
         if kind == WEBHOOK_DOWNLOADERS["usenet"]:
             return UsenetDownloader(downloader.host, verify_ssl=downloader.verify_ssl)
+        if (
+            kind == WEBHOOK_DOWNLOADERS["ytdlp"]
+            and downloader.host == BUNDLED_ENDPOINTS["ytdlp"]
+        ):
+            return YtdlpDownloader()
         raise ValueError(f"Unknown downloader type: {downloader.type}")
 
     @classmethod
@@ -109,9 +119,12 @@ class DownloaderService:
     @staticmethod
     def compatible_clients(downloaders, link_type):
         """Use the same protocol and VPN policy for initial dispatch and retries."""
-        service = {"nzb": "usenet", "magnet": "torrent", "torrent": "torrent"}.get(
-            (link_type or "").lower()
-        )
+        service = {
+            "nzb": "usenet",
+            "magnet": "torrent",
+            "torrent": "torrent",
+            "youtube": "ytdlp",
+        }.get((link_type or "").lower())
         if not service:
             return []
         kind = WEBHOOK_DOWNLOADERS[service]

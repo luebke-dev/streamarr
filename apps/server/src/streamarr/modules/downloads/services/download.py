@@ -418,6 +418,9 @@ class DownloadService:
     async def _dispatch_pending(
         self, job: Download, link: MediaReleaseLink, targets: list[Downloader]
     ) -> Download | None:
+        from streamarr.modules.downloads.clients.ytdlp_downloader import YtdlpDownloader
+        from streamarr.modules.downloads.services.youtube_music import recording
+
         for target in targets:
             replay = job.dispatch_started_at is not None
             if not await lock_submission(self.db, job, target):
@@ -426,12 +429,25 @@ class DownloadService:
                 continue
             client = self.get_downloader_client(target)
             try:
-                external_id = await self._submit(client, link.link, job)
+                if isinstance(client, YtdlpDownloader):
+                    try:
+                        selection = recording(link.release, link)
+                    except ValueError:
+                        await self.mark_as_failed(job, "Invalid YouTube recording")
+                        return None
+                    result = await client.submit(
+                        job.guid, selection.inspection, job.priority
+                    )
+                    external_id = result["id"]
+                else:
+                    external_id = await self._submit(client, link.link, job)
             except Exception as exc:
                 job.error_reason = type(exc).__name__
                 logger.warning(
                     "Downloader %s submission for %s failed (%s)",
-                    target.guid, job.guid, job.error_reason,
+                    target.guid,
+                    job.guid,
+                    job.error_reason,
                 )
                 if (
                     not replay
@@ -440,9 +456,13 @@ class DownloadService:
                 ):
                     # A definitive refusal is not an ambiguous transfer. Do not
                     # blacklist a release based on a client validation response.
-                    await self.mark_as_failed(job, "Downloader rejected the download descriptor")
+                    await self.mark_as_failed(
+                        job, "Downloader rejected the download descriptor"
+                    )
                     return None
-                if replay or not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+                if replay or not isinstance(
+                    exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+                ):
                     # Ambiguous acceptance. Only replay on this very same
                     # internal service, with the original idempotency key.
                     break
@@ -1076,6 +1096,11 @@ class DownloadService:
             logger.error("Downloader with ID %s not found.", download.downloader_id)
             return {"success": False, "error": "Downloader not found"}
 
+        if downloader.type == "ytdlp_downloader":
+            from streamarr.modules.downloads.services.source_files import import_source
+
+            return await import_source(self, download, path, expected_files)
+
         result = await self._import_from_storage(download, path, expected_files)
         kind = result.get("media_type")
         if (
@@ -1094,20 +1119,27 @@ class DownloadService:
         self, download: Download
     ) -> tuple[MediaRelease, MediaItem] | str:
         """Resolve the current release and title, or explain a broken association."""
-        await self.db.refresh(download, attribute_names=["media_release_link"])
-        link = download.media_release_link
-        if not link:
+        # A deferred import may already have expired relationships in the
+        # identity map. Eagerly load missing relations without refreshing
+        # unrelated collections still in use by another delivery.
+        row = await self.db.scalar(
+            select(Download)
+            .where(Download.guid == download.guid)
+            .options(
+                selectinload(Download.media_release_link)
+                .selectinload(MediaReleaseLink.release)
+                .selectinload(MediaRelease.media_item)
+                .selectinload(MediaItem.external_ids)
+            )
+        )
+        if not row or not row.media_release_link:
             return "Media release link not found"
-        await self.db.refresh(link, attribute_names=["release"])
-        release = link.release
+        release = row.media_release_link.release
         if not release:
             return "Release not found"
-        await self.db.refresh(release, attribute_names=["media_item"])
-        media_item = release.media_item
-        if not media_item:
+        if not release.media_item:
             return "Media item not found"
-        await self.db.refresh(media_item, attribute_names=["external_ids"])
-        return release, media_item
+        return release, release.media_item
 
     async def _import_from_storage(
         self, download: Download, path: str, expected_files: list[str] | None

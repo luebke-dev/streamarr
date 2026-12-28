@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # var (JSON: ``{"<name>": ["<remote_prefix>", "<local_prefix>"], ...}``).
 _DEFAULT_MOUNT_MAP: dict[str, tuple[str, str]] = {
     "torrent": ("/downloads", "/torrent-downloads"),
+    "ytdlp": ("/downloads", "/ytdlp-downloads"),
     "usenet": ("/downloads", "/downloads"),
 }
 

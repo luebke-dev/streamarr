@@ -1,4 +1,4 @@
-//! Authentication for the two private downloader APIs and their terminal events.
+//! Authentication for the private downloader APIs and their terminal events.
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},

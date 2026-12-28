@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from streamarr.shared.schemas import BaseSchema
 
-DownloaderType = Literal["usenet_downloader", "torrent_downloader"]
+DownloaderType = Literal["usenet_downloader", "torrent_downloader", "ytdlp_downloader"]
 DOWNLOADER_TYPES = get_args(DownloaderType)
+YTDLP_ENDPOINT = "http://ytdlp-downloader:3000"
 
 
 class DownloaderConfig(BaseSchema):
@@ -25,6 +26,14 @@ class DownloaderConfig(BaseSchema):
     def normalize_type(cls, value):
         return value.lower() if isinstance(value, str) else value
 
+    @model_validator(mode="after")
+    def fixed_extractor(self):
+        if self.type == "ytdlp_downloader" and (
+            self.host != YTDLP_ENDPOINT or self.ssl or not self.verify_ssl
+        ):
+            raise ValueError("YouTube requires the bundled yt-dlp downloader")
+        return self
+
 
 class DownloaderRead(DownloaderConfig):
     guid: uuid.UUID
@@ -32,7 +41,7 @@ class DownloaderRead(DownloaderConfig):
     updated_at: datetime
 
 
-DownloaderProfile = Literal["usenet", "torrent"]
+DownloaderProfile = Literal["usenet", "torrent", "ytdlp"]
 
 
 class WireGuardStatus(BaseModel):

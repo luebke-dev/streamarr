@@ -176,7 +176,7 @@ run_action() (
                     fi
                 done
                 # Bind mounts for custom state locations exist even on an empty host.
-                for path in postgres coordinator/state lightrays/state usenet/data torrent/data; do
+                for path in postgres coordinator/state lightrays/state usenet/data torrent/data ytdlp/data; do
                     if test -L "$path" || { test -e "$path" && test -n "$(ls -A "$path")"; }; then
                         echo "Restore requires empty database, downloader and game state directories" >&2
                         exit 1
@@ -184,7 +184,7 @@ run_action() (
                 done
                 # Retain ownership of individual files in the trusted archive.
                 # Older archives contain only the secrets directory.
-                install -d -m 700 -o 1001 -g 1001 usenet/provider usenet/data
+                install -d -m 700 -o 1001 -g 1001 usenet/provider usenet/data ytdlp/data
                 install -d -m 700 -o 1000 -g 1000 torrent/data
                 tar -xkf -
                 test -s secrets/app/SECRET_KEY

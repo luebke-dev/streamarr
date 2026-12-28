@@ -373,6 +373,13 @@ async fn profile_changes_require_idle_transfers_unique_devices_and_explicit_opt_
     let device = status["device_id"].as_str().unwrap();
     assert!(!us.contains(&key(7)) && !us.contains(&key(17)));
     let enable = json!({"enabled":true,"sealed":STANDARD.encode(seal(&auth(),&text))});
+    let mut third = enable.clone();
+    third["other_device_id"] = json!("unrelated");
+    third["other_device_ids"] = json!([device]);
+    assert_eq!(
+        put(&net, third).await,
+        (StatusCode::UNPROCESSABLE_ENTITY, "duplicate_device".into())
+    );
     let mut same_device = enable.clone();
     same_device["other_device_id"] = json!(device);
     assert_eq!(

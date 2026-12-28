@@ -16,7 +16,11 @@ from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.downloads.clients.base import NORMAL
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD, has_active_download
+from streamarr.modules.downloads.queries import (
+    ACTIVE_DOWNLOAD,
+    has_active_download,
+    youtube_unsearched,
+)
 from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.media.models.media import (
@@ -235,7 +239,12 @@ class AutoDownloadService:
     ) -> tuple[MediaItem, list[MediaRelease]] | None:
         """Search once if no cached release matches the requested format and downloader."""
         releases = await self._usable_releases(item, platform, link_types, excluded_titles)
-        if releases:
+        if releases and not (
+            search_missing
+            and item.media_type == MediaType.SONGS
+            and "youtube" in link_types
+            and await youtube_unsearched(self.db, item.guid)
+        ):
             return item, releases
 
         if not search_missing:

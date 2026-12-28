@@ -127,9 +127,10 @@ async def test_song_acquisition_pause_and_direct_audio(
     assert await playback_requested(song_id)
     search = tasks.search_media_item_releases.kiq
     search.assert_awaited_once()
-    service = ReleaseSearchService(db)
-    monkeypatch.setattr(service, "_publish_releases_updated", AsyncMock())
-    await service.search_and_store_releases(*search.await_args.args)
+    monkeypatch.setattr(ReleaseSearchService, "_publish_releases_updated", AsyncMock())
+    await tasks.search_media_item_releases(
+        *search.await_args.args, **search.await_args.kwargs
+    )
     assert (await availability())["download_phase"] == "preparing"
     assert (await play())["download_phase"] == "preparing"
     acquire = tasks.auto_download_media_item.kiq

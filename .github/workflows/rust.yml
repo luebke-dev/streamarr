@@ -69,6 +69,9 @@ jobs:
           - name: usenet-downloader
             path: services/downloaders/usenet
             apt: ""
+          - name: ytdlp-downloader
+            path: services/downloaders/ytdlp
+            apt: ffmpeg libseccomp2 python3-venv
     defaults:
       run:
         working-directory: ${{ matrix.path }}
@@ -101,3 +104,18 @@ jobs:
         run: |
           cargo build --locked
           python3 tests/test_resume.py
+      - name: Verify the isolated YouTube extractor and signed queue
+        if: matrix.name == 'ytdlp-downloader'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/extractor"
+          "$RUNNER_TEMP/extractor/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements.txt
+          STREAMARR_TEST_PYTHON="$RUNNER_TEMP/extractor/bin/python" bash tests/transfer.sh
+          docker build --file Containerfile --tag streamarr-ytdlp:test ..
+          docker run -d --name yt-test --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,noexec --tmpfs /data:rw,mode=1777 \
+            --tmpfs /downloads:rw,mode=1777 --env WEBHOOK_SECRET=fixture-only \
+            --env WEBHOOK_URL=http://127.0.0.1:3333/api/webhooks/ytdlp \
+            --volume "$PWD/tests:/opt/streamarr/tests:ro" streamarr-ytdlp:test
+          trap 'docker rm --force yt-test' EXIT
+          docker exec yt-test python3 -IB tests/test_extractor.py
+          docker exec yt-test python3 -IB tests/status.py

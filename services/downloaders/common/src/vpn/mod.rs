@@ -178,6 +178,16 @@ impl<R> Access<R> {
             Route::Blocked => Dialer::Blocked,
         }
     }
+    /// Keep a lease while streaming. The caller must validate provider paths
+    /// and recheck each redirect. The shared client never follows them.
+    pub fn public_request(
+        &self,
+        method: reqwest::Method,
+        url: reqwest::Url,
+    ) -> io::Result<reqwest::RequestBuilder> {
+        Ok(self.http()?.request(method, web::destination(url)?))
+    }
+
     fn http(&self) -> io::Result<&reqwest::Client> {
         match &self.route {
             Route::Direct(client) => Ok(client),

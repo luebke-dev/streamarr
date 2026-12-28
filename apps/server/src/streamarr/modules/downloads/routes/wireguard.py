@@ -1,9 +1,9 @@
-"""Admin-only WireGuard controls for the two bundled downloader services."""
+"""Admin-only WireGuard controls for the bundled downloader services."""
 
 import asyncio
 import base64
 import secrets
-from typing import Literal
+from typing import Literal, get_args
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -62,6 +62,15 @@ async def _update_body(request: Request) -> WireGuardUpdate:
         return WireGuardUpdate.model_validate_json(raw)
     except ValueError:
         raise HTTPException(422, "invalid_profile") from None
+
+
+async def _active_device(service: Service) -> str | None:
+    try:
+        status = _status(await _request(service, "GET"))
+    except HTTPException:
+        # Discovery is optional. Every service enforces its own kill switch.
+        return None
+    return status.device_id if status.enabled else None
 
 
 def _seal(service: Service, profile: SecretStr) -> str:
@@ -132,13 +141,12 @@ async def configure_wireguard(
             text("SELECT pg_advisory_xact_lock(hashtext('streamarr.wireguard'))")
         )
     if update.enabled:
-        other: Service = "torrent" if service == "usenet" else "usenet"
-        try:
-            sibling = _status(await _request(other, "GET"))
-        except HTTPException:
-            # One service can be installed alone. Its own kill switch is
-            # independent of the optional cross-service collision check.
-            sibling = None
-        if sibling and sibling.enabled and sibling.device_id:
-            body["other_device_id"] = sibling.device_id
+        siblings = await asyncio.gather(
+            *(_active_device(other) for other in get_args(Service) if other != service)
+        )
+        devices = sorted({device for device in siblings if device})
+        if devices:
+            body["other_device_id"] = devices[0]
+            if len(devices) > 1:
+                body["other_device_ids"] = devices[1:]
     return _status(await _request(service, "PUT", body))

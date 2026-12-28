@@ -591,7 +591,7 @@ async def test_music_play_search_download_import(
 
     async def run(task):
         task.kiq.assert_awaited_once()
-        await task(*task.kiq.await_args.args)
+        await task(*task.kiq.await_args.args, **task.kiq.await_args.kwargs)
 
     first = await resolve_play_action(db, song, song.guid, test_user.guid)
     assert first.status == "searching"

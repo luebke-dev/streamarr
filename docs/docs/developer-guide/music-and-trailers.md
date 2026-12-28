@@ -79,32 +79,48 @@ Run `tests/music/test_recording_evidence.py`, `tests/music/test_musicbrainz_limi
 and `tests/api/test_trailers_api.py` in the [server test environment](overview.md).
 These tests use generated audio, mock metadata and local records.
 
-## Decide what to enable
+## Check the integrated downloader
 
-**Trailers** are the first candidate for a separate, authorized provider
-trial. Streamarr distinguishes trailer metadata by parent title, provider,
-source ID, language, type and cut. Keep a saved trailer as an attachment.
-A normal media file could become the selected movie or episode. Check
-the parent's current access and playback restrictions at delivery. Keep
-attachments out of availability, upgrades, statistics, resume and history.
+[Streamarr YouTube](../administration/downloaders.md#music-and-trailers-from-youtube)
+runs in its own container. Its Rust service owns the signed API, persistent
+queue, network policy and output directory. The pinned Python extractor
+works over pipes without sockets. The production extractor can use the
+bundled JavaScript runtime. Third-party plugins, browser credentials and
+automatic extractor updates stay disabled.
 
-**Music** needs a trial bound to a selected recording with explicit review
-of conflicts. Measure false matches and deferred cases independently on
-an authorized reference set. The fixture results cannot establish an
-external provider's success rate.
+For a recording, Streamarr compares the YouTube Music result with the
+catalog entry and independently inspects the chosen video. Conflicting
+artist credits, versions or durations disqualify the candidate. A single
+valid release enters the regular quality comparison. Provider failures
+leave the indexer results available. The downloader rechecks the selected
+metadata fingerprint on transfer. Expiring delivery URLs stay in memory.
 
-For either trial, require permission from the source and user, an approved
-provider and a bounded private staging area. Reject unsupported pages,
-untrusted redirects, protected content and credentials. Enforce egress
-rules at the network boundary for discovery, manifests and segments.
-When a tunnel is required, loss of that tunnel must stop all transfers.
-The offline fixture tests only loopback.
+For a trailer, TMDB's title response includes video metadata. Streamarr
+records the parent, video ID, type, language and cut. The detail page
+loads the metadata and playback state. Its play request takes no URL.
+A new transfer uses a unique reservation per variant. A verified
+attachment uses the regular short-lived stream token and access checks.
+The attachment cannot satisfy movie availability, replace an episode
+or advance resume history.
 
-Use the existing acquisition claims, priorities, import receipts and
-cancellation path. Bound bytes, runtime and retries, respect retry delays,
-stop child processes on cancellation and clean only the job's staging
-directory. Keep a validated previous wheel and image digest for rollback.
-The [upstream dependencies and license](https://github.com/yt-dlp/yt-dlp/tree/2026.12.12)
-vary by packaging. Review the [specific FFmpeg build](https://ffmpeg.org/legal.html)
-separately. The fixture disables third-party plugins, remote components,
-JavaScript runtimes and self-updates.
+Run the fixture suite from `services/downloaders/ytdlp` with FFmpeg,
+libseccomp and a Python environment containing the pinned wheels.
+
+```bash
+cargo test --locked
+STREAMARR_TEST_PYTHON="$(command -v python3)" bash tests/transfer.sh
+```
+
+The second command uses the cached Rust dependencies from the first.
+It generates a test tone and a test pattern. The Rust test binary replaces
+HTTP responses with local fixtures and runs the real extractor, transfer
+worker and SQLite queue. The production binary contains no fixture mode.
+In the server test environment, run `tests/api/test_youtube_downloads.py`
+for the signed API boundary, selection, authorization, duplicate requests
+and import checks. These tests establish behavior for the supplied
+fixtures. They cannot establish a live provider's hit rate.
+
+Review [yt-dlp's dependencies and license](https://github.com/yt-dlp/yt-dlp/tree/2026.12.12)
+before updating the pinned wheels. Keep a working signed image digest
+available for rollback and run both transfer tests and catalog tests
+before promotion.

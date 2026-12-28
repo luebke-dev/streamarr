@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, text, types
+from sqlalchemy import Index, func, text, types
 from sqlalchemy.orm import Mapped, mapped_column
 
 from streamarr.core.database import Base
@@ -9,6 +9,15 @@ from streamarr.core.database import Base
 
 class Downloader(Base):
     __tablename__ = "downloader"
+    __table_args__ = (
+        Index(
+            "uq_downloader_ytdlp",
+            "type",
+            unique=True,
+            postgresql_where=text("type = 'ytdlp_downloader'"),
+            sqlite_where=text("type = 'ytdlp_downloader'"),
+        ),
+    )
 
     guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid,

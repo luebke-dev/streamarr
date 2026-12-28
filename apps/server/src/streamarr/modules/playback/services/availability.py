@@ -186,6 +186,28 @@ async def check_availability(
     return await _check_leaf_availability(db, media_item, user_guid)
 
 
+async def _pending_song_status(db, item_guid, user_guid) -> AvailabilityResult | None:
+    """A recent lookup can still be in the queue when the player first polls."""
+    from streamarr.modules.acquisition.services import search_dispatch
+
+    if await search_dispatch.active(item_guid):
+        return AvailabilityResult(
+            status="searching",
+            target_guid=item_guid,
+            download_status="searching",
+            download_phase="searching",
+        )
+
+    if await song_sources_failed(db, item_guid):
+        return AvailabilityResult(
+            status="unavailable",
+            target_guid=item_guid,
+            download_status="failed",
+            is_watched=await _is_watched(db, item_guid, user_guid),
+        )
+    return None
+
+
 async def _check_leaf_availability(
     db: AsyncSession,
     media_item: MediaItem,
@@ -257,13 +279,9 @@ async def _check_leaf_availability(
             is_watched=await _is_watched(db, item_guid, user_guid),
         )
 
-    if media_item.media_type == "SONGS" and await song_sources_failed(db, item_guid):
-        return AvailabilityResult(
-            status="unavailable",
-            target_guid=item_guid,
-            download_status="failed",
-            is_watched=await _is_watched(db, item_guid, user_guid),
-        )
+    if media_item.media_type == "SONGS":
+        if pending := await _pending_song_status(db, item_guid, user_guid):
+            return pending
 
     # 3. Check for releases with download links
     if game:
@@ -476,7 +494,7 @@ async def _maybe_trigger_search(
     user_guid: uuid.UUID,
 ) -> bool:
     """Trigger release search if not searched in the last 24 hours. Returns True if search was triggered."""
-    from streamarr.modules.acquisition.tasks import search_media_item_releases
+    from streamarr.modules.acquisition.services import search_dispatch
 
     media_type = media_item.media_type.value
 
@@ -512,7 +530,7 @@ async def _maybe_trigger_search(
     )
     if recent(last):
         return False
-    await search_media_item_releases.kiq(str(media_item.guid), str(user_guid))
+    await search_dispatch.enqueue(media_item.guid, user_guid, media_type)
     media_item.last_searched_at = datetime.now(UTC)
     await db.commit()
     logger.info(

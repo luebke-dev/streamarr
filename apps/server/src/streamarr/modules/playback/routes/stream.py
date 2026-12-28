@@ -64,6 +64,7 @@ _ALLOWED_MEDIA_ROOTS = (
     Path("/downloads"),
     Path("/usenet-downloads"),
     Path("/torrent-downloads"),
+    Path("/ytdlp-downloads"),
 )
 
 
@@ -364,12 +365,14 @@ async def _resolve_token_file(
 async def _direct_file_response(
     request: Request, token: str | None, *, book: bool = False, audio: bool = False
 ) -> Response:
-    path, _, _ = await _resolve_token_file(request, token)
+    path, _, play = await _resolve_token_file(request, token)
     return await media_response(
         request,
         path,
         media_type=_media_type_for_path(path),
-        filename=None if audio else path.name,
+        filename=None
+        if audio or getattr(play, "content_type", None) == "trailer"
+        else path.name,
         inline=book and path.suffix.lower() == ".pdf",
     )
 

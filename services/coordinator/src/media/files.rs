@@ -28,6 +28,7 @@ pub(super) const INPUTS: &[&str] = &[
     "/downloads",
     "/usenet-downloads",
     "/torrent-downloads",
+    "/ytdlp-downloads",
 ];
 
 pub(super) fn input_path(path: &Path) -> bool {
@@ -265,6 +266,7 @@ mod tests {
             "/downloads/movie.mkv",
             "/usenet-downloads/show s1.mkv",
             "/torrent-downloads/demo.mkv",
+            "/ytdlp-downloads/demo.mp4",
         ] {
             assert!(input_path(Path::new(valid)));
         }

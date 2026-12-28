@@ -102,7 +102,13 @@ def _parse_datetime(value) -> datetime | None:
         return None
 
 
-TRAILER_KEYS = ("trailers", "remote_trailers", "video_provider_results", "videos")
+TRAILER_KEYS = (
+    "trailers",
+    "tmdb_trailers",
+    "remote_trailers",
+    "video_provider_results",
+    "videos",
+)
 
 
 def _normalize_trailer(raw: dict) -> dict | None:

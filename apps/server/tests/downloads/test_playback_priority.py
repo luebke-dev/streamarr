@@ -134,7 +134,7 @@ async def test_play_precedes_search_and_only_boosts_the_requested_item(
     monkeypatch.setattr(play, "local_source", AsyncMock(return_value=None))
     monkeypatch.setattr(play, "current_download", AsyncMock(return_value=None))
     monkeypatch.setattr(play, "release_flags", AsyncMock(return_value=(linked, linked)))
-    monkeypatch.setattr(play, "_limit_error", AsyncMock(return_value=None))
+    monkeypatch.setattr(play, "download_limit_error", AsyncMock(return_value=None))
     monkeypatch.setattr(acquisition, "instant", AsyncMock(return_value=True))
     enqueue = AsyncMock()
     task = (

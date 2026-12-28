@@ -38,7 +38,11 @@ class TestListDownloaderTypes:
         assert resp.status_code == 200
         data = resp.json()
         by_domain = {entry["domain"]: entry for entry in data}
-        assert list(by_domain) == ["usenet_downloader", "torrent_downloader"]
+        assert list(by_domain) == [
+            "usenet_downloader",
+            "torrent_downloader",
+            "ytdlp_downloader",
+        ]
         assert by_domain["usenet_downloader"]["name"] == "Streamarr Usenet"
         assert by_domain["torrent_downloader"]["name"] == "Streamarr Torrent"
 
@@ -51,7 +55,9 @@ class TestListDownloaderTypes:
         for entry in resp.json():
             downloader = Downloader(
                 label=entry["domain"],
-                host="http://example.invalid:3000",
+                host="http://ytdlp-downloader:3000"
+                if entry["domain"] == "ytdlp_downloader"
+                else "http://example.invalid:3000",
                 type=entry["domain"],
                 api_key=None,
             )
@@ -232,7 +238,7 @@ async def test_internal_discovery_is_read_only(client, admin_headers, monkeypatc
     async def probe(_self, request, **_kwargs):
         assert request.url.path == "/api/health"
         assert request.url.port == 3000
-        if request.url.host == "torrent-downloader":
+        if request.url.host in {"torrent-downloader", "ytdlp-downloader"}:
             return httpx.Response(200, json={"status": "ok"})
         assert request.url.host == "usenet-downloader"
         raise httpx.ConnectError("unavailable")
@@ -241,7 +247,8 @@ async def test_internal_discovery_is_read_only(client, admin_headers, monkeypatc
     response = await client.get("/api/downloaders/internal", headers=admin_headers)
     assert response.status_code == 200
     items = {d["type"]: d for d in response.json()}
-    assert len(items) == 2
+    assert len(items) == 3
+    assert items["ytdlp_downloader"]["ready"]
     assert items["torrent_downloader"]["ready"]
     assert not items["usenet_downloader"]["detected"]
     assert (await client.get("/api/downloaders", headers=admin_headers)).json() == []

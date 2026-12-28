@@ -61,7 +61,7 @@ def _verify(service, request):
     assert b"PrivateKey" not in request.content
 
 
-@pytest.mark.parametrize("service", ["torrent", "usenet"])
+@pytest.mark.parametrize("service", ["torrent", "usenet", "ytdlp"])
 async def test_private_status_and_profile_import(
     client, admin_headers, monkeypatch, service
 ):
@@ -78,6 +78,9 @@ async def test_private_status_and_profile_import(
             assert name == service
             body = json.loads(request.content)
             assert body["other_device_id"] == STATUS["device_id"]
+            assert body.get("other_device_ids", []) == (
+                [] if service == "ytdlp" else ["z" * 43]
+            )
             assert body["enabled"] is True
             assert "profile" not in body
             blob = base64.b64decode(body["sealed"], validate=True)
@@ -88,7 +91,13 @@ async def test_private_status_and_profile_import(
             )
             assert AESGCM(key).decrypt(blob[:12], blob[12:], None) == PROFILE.encode()
         return httpx.Response(
-            200, json={**STATUS, "profile": PROFILE, "sealed": "sensitive"}
+            200,
+            json={
+                **STATUS,
+                "device_id": "z" * 43 if name == "ytdlp" else STATUS["device_id"],
+                "profile": PROFILE,
+                "sealed": "sensitive",
+            },
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
@@ -99,8 +108,10 @@ async def test_private_status_and_profile_import(
     assert response.status_code == 200
     assert response.json() == {k: v for k, v in STATUS.items() if k != "device_id"}
     assert "PrivateKey" not in response.text
-    sibling = "torrent" if service == "usenet" else "usenet"
-    assert calls == [(sibling, "GET"), (service, "PUT")]
+    assert calls[-1] == (service, "PUT")
+    assert set(calls[:-1]) == {
+        (s, "GET") for s in ("usenet", "torrent", "ytdlp") if s != service
+    }
 
 
 COUNTS = {

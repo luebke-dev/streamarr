@@ -46,6 +46,17 @@ if mode == "standard":
     assert not engine.get("cap_add")
 assert env.get("COORDINATOR_RUNTIME", "docker") == "docker"
 assert (env["COORDINATOR_GAME_CONTAINERS"] == "1") == (mode in ("dev", "gaming"))
+if "ytdlp-downloader" in services:
+    youtube = services["ytdlp-downloader"]
+    assert youtube["read_only"] and not youtube.get("ports") and youtube["cap_drop"] == ["ALL"]
+    assert not youtube.get("devices") and not youtube.get("privileged")
+    assert {v["target"] for v in youtube["volumes"]}.issubset({"/keys", "/data", "/downloads"})
+    folder = next(v for v in youtube["volumes"] if v["target"] == "/downloads")["source"]
+    api = "backend-python" if mode == "dev" else "backend"
+    for service in (api, "worker", "coordinator", "coordinator-runtime"):
+        volume = next(v for v in services[service]["volumes"] if v["target"] == "/ytdlp-downloads")
+        assert volume["source"] == folder
+        assert bool(volume.get("read_only")) == service.startswith("coordinator")
 if mode != "dev":
     assert not runner.get("privileged")
     assert "/library" in {v["target"] for v in runner["volumes"] if v.get("read_only")}
@@ -65,6 +76,7 @@ if not any(v["target"] == env["COORDINATOR_STATE_DIR"] and not v.get("read_only"
 compose_check standard -f compose.yaml
 compose_check dev -f compose.dev.yaml
 dir=deployment/docker
+compose_check standard -f "$dir/docker-compose.yml" -f "$dir/ytdlp.yaml"
 for base in docker-compose.yml runner.yaml; do
   games=gaming.yaml
   if [[ "$base" == runner.yaml ]]; then games=runner-gaming.yaml; fi

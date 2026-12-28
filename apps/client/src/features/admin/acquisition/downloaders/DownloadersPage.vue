@@ -206,6 +206,7 @@ function edit(row) {
 function iconFor(row) {
   if (row.type === 'usenet_downloader') return 'mdi-server-network'
   if (row.type === 'torrent_downloader') return 'mdi-share-variant-outline'
+  if (row.type === 'ytdlp_downloader') return 'mdi-youtube'
   return 'mdi-download-network-outline'
 }
 function status(service, entry) {

@@ -14,10 +14,16 @@ impl Outbox {
 
     /// Persist a terminal webhook event that could not be delivered live so it
     /// can be redelivered later. Errors are logged, never silently dropped.
-    pub fn insert_pending_webhook(&self, url: &str, event_type: &str, payload: &str, job_id: &str) {
+    pub fn insert_pending_webhook(
+        &self,
+        url: &str,
+        event_type: &str,
+        payload: &str,
+        job_id: &str,
+    ) -> bool {
         let Ok(conn) = crate::database::lock(&self.conn) else {
             tracing::error!("Webhook outbox lock unavailable");
-            return;
+            return false;
         };
         if let Err(e) = conn.execute(
             "INSERT INTO pending_webhooks (id, url, event_type, payload, job_id, created_at, attempts)
@@ -32,7 +38,9 @@ impl Outbox {
             ],
         ) {
             tracing::error!("Failed to persist pending webhook for job {}: {}", job_id, e);
+            return false;
         }
+        true
     }
 
     pub fn get_pending_webhooks(&self) -> Vec<PendingWebhook> {

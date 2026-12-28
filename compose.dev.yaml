@@ -93,6 +93,7 @@ services:
       - ${DATA_DIR:-./data}/game-installations:/game-installations:rw,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
       - ${DATA_DIR:-./data}/temp:/temp:rw,z
@@ -152,6 +153,7 @@ services:
       - ${COORDINATOR_HOST_STATE_DIR}:/state/coordinator:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
       - ${DATA_DIR:-./data}/temp:/temp:rw,z
@@ -252,6 +254,7 @@ services:
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
       - ${DATA_DIR:-./data}/temp:/temp:rw,z
@@ -293,6 +296,7 @@ services:
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/cache:/cache:ro,z
       - ${DATA_DIR:-./data}/temp:/temp:ro,z
@@ -303,8 +307,29 @@ services:
       retries: 5
 
   # ---------------------------------------------------------------------------
-  # Torrent downloader
+  # Bundled downloaders
   # ---------------------------------------------------------------------------
+  ytdlp-downloader:
+    build:
+      context: ./services/downloaders
+      dockerfile: ytdlp/Containerfile
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    healthcheck:
+      test: ["CMD", "python3", "-IBc", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health',timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    environment:
+      WEBHOOK_URL: http://backend:8000/api/webhooks/ytdlp
+      WEBHOOK_SECRET: ${DOWNLOADER_WEBHOOK_SECRET}
+    volumes:
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/downloads:rw,z
+      - ytdlp-state:/data
+
   torrent-downloader:
     build:
       context: ./services/downloaders
@@ -454,4 +479,5 @@ networks:
 volumes:
   runtime-control:
   torrent-state:
+  ytdlp-state:
   nntp-config:

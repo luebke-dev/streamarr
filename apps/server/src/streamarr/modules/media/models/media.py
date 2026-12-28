@@ -496,7 +496,7 @@ class MediaRelease(Base):
     indexer = relationship("Indexer", foreign_keys=[indexer_guid])
 
 
-DOWNLOAD_LINK_TYPES = frozenset({"nzb", "magnet", "torrent"})
+DOWNLOAD_LINK_TYPES = frozenset({"nzb", "magnet", "torrent", "youtube"})
 
 
 def usable_release(link_types: frozenset[str] = DOWNLOAD_LINK_TYPES):
@@ -537,7 +537,9 @@ class MediaReleaseLink(Base):
 
     # Download link information
     link: Mapped[str] = mapped_column(nullable=False)
-    link_type: Mapped[str] = mapped_column(index=True)  # "nzb", "torrent", "magnet"
+    link_type: Mapped[str] = mapped_column(
+        index=True
+    )  # "nzb", "torrent", "magnet", "youtube"
 
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     blacklisted_reason: Mapped[str | None] = mapped_column(default=None)

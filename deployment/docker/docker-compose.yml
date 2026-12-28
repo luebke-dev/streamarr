@@ -156,7 +156,7 @@ services:
         if builds.stat().st_uid == 0 and not any(builds.iterdir()):
             builds.chmod(0o700)
             os.chown(builds,1001,1001)
-        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','elastic'):
+        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','ytdlp/downloads','ytdlp/data','elastic'):
             path = directory(name)
             uid = 1000 if name.startswith(('elastic','torrent')) else 1001
             if path.stat().st_uid == 0 and not any(path.iterdir()):
@@ -210,6 +210,7 @@ services:
       - &library ${DATA_DIR:-./data}/library:/library:rw,z
       - &user-data ${DATA_DIR:-./data}/users:/user-data:rw,z
       - &torrent ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
+      - &ytdlp ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:rw,z
       - &usenet ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - &cache ${DATA_DIR:-./data}/cache:/cache:rw,z
       - &temp ${DATA_DIR:-./data}/temp:/temp:rw,z
@@ -230,6 +231,7 @@ services:
       - *user-data
       - *torrent
       - *usenet
+      - *ytdlp
       - *cache
       - *temp
       - *backups
@@ -315,6 +317,7 @@ services:
       - ${DATA_DIR:-./data}/library:/library:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:ro,z
       - *cache
       - *temp
       - ${DATA_DIR:-./data}/coordinator/state:/state/coordinator:rw,z
@@ -346,6 +349,7 @@ services:
       - ${DATA_DIR:-./data}/library:/library:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/ytdlp-downloads:ro,z
       - ${DATA_DIR:-./data}/cache:/cache:ro,z
       - ${DATA_DIR:-./data}/temp:/temp:ro,z
     healthcheck:

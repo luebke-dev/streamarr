@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -24,6 +25,39 @@ def _country_of(language: str | None) -> str:
     if language and "-" in language:
         return language.rsplit("-", 1)[-1].upper()
     return _DEFAULT_LANGUAGE.rsplit("-", 1)[-1]
+
+
+def _trailer_data(videos: object) -> dict:
+    """Preserve TMDB identity, language and cut. Never trust a provider URL."""
+    if not isinstance(videos, dict) or not isinstance(videos.get("results"), list):
+        return {}
+    rows = []
+    for raw in videos["results"]:
+        if not isinstance(raw, dict):
+            continue
+        key = raw.get("key")
+        kind = str(raw.get("type") or "").lower()
+        if (
+            raw.get("site") != "YouTube"
+            or kind not in {"trailer", "teaser"}
+            or not isinstance(key, str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", key)
+        ):
+            continue
+        rows.append(
+            {
+                "provider": "tmdb",
+                "site": "YouTube",
+                "id": str(raw.get("id") or key),
+                "key": key,
+                "type": kind,
+                "name": str(raw.get("name") or kind.title())[:256],
+                "iso_639_1": raw.get("iso_639_1"),
+                "official": raw.get("official") is True,
+                "published_at": raw.get("published_at"),
+            }
+        )
+    return {"tmdb_trailers": rows}
 
 
 class TMDB(MetadataBase):
@@ -164,6 +198,10 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint="trending/movie/day")
         return result
 
+    def _video_languages(self) -> str:
+        language = (self.language or _DEFAULT_LANGUAGE).split("-")[0].lower()
+        return ",".join(dict.fromkeys([language, "en", "null"]))
+
     async def poster_metadata(
         self, external_id: str, show: bool, *, include_credits: bool = False
     ) -> dict:
@@ -172,13 +210,14 @@ class TMDB(MetadataBase):
         languages = list(dict.fromkeys([language, "en", None]))
         ratings = "content_ratings" if show else "release_dates"
         credits_key = "aggregate_credits" if show else "credits"
-        parts = [ratings, "images"]
+        parts = [ratings, "images", "videos"]
         if include_credits:
             parts.append(credits_key)
         raw = await self._request(
             f"{kind}/{external_id}",
             params={
                 "append_to_response": ",".join(parts),
+                "include_video_language": self._video_languages(),
                 "include_image_language": ",".join(
                     lang or "null" for lang in languages
                 ),
@@ -202,6 +241,7 @@ class TMDB(MetadataBase):
 
         return {
             **({"credits": raw.get(credits_key) or {}} if include_credits else {}),
+            **_trailer_data(raw.get("videos")),
             "poster_path": raw.get("poster_path") or best("posters"),
             "backdrop_path": raw.get("backdrop_path") or best("backdrops"),
             "logo_path": best("logos"),
@@ -218,8 +258,9 @@ class TMDB(MetadataBase):
             append_parts.append("external_ids")
         append_parts.append("credits")
         append_parts.append("release_dates")
-        if append_parts:
-            params["append_to_response"] = ",".join(append_parts)
+        append_parts.append("videos")
+        params["append_to_response"] = ",".join(append_parts)
+        params["include_video_language"] = self._video_languages()
         result = await self._request(
             endpoint=f"movie/{id}", params=params if params else None
         )
@@ -262,8 +303,9 @@ class TMDB(MetadataBase):
             append_parts.append("external_ids")
         append_parts.append("aggregate_credits")
         append_parts.append("content_ratings")
-        if append_parts:
-            params["append_to_response"] = ",".join(append_parts)
+        append_parts.append("videos")
+        params["append_to_response"] = ",".join(append_parts)
+        params["include_video_language"] = self._video_languages()
         result = await self._request(
             endpoint=f"tv/{id}", params=params if params else None
         )
@@ -328,6 +370,8 @@ class TMDB(MetadataBase):
         cert = self.extract_certification(
             raw, "tv" if show else "movie", _country_of(self.language)
         )
+        extra = dict(raw)
+        extra.update(_trailer_data(extra.pop("videos", None)))
         return NormalizedMetadata(
             title=raw.get("name" if show else "title"),
             original_title=raw.get("original_name" if show else "original_title"),
@@ -340,7 +384,7 @@ class TMDB(MetadataBase):
             min_age=parse_min_age(cert),
             credits=raw.get("aggregate_credits" if show else "credits") or {},
             seasons=(raw.get("seasons") or []) if show else [],
-            extra=self._localized(raw),
+            extra=self._localized(extra),
         )
 
     def _localized(self, fields: dict) -> dict:

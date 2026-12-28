@@ -554,6 +554,12 @@ class MetadataService:
             "locked_fields",
         }
         for key, value in extra.items():
+            if key == "tmdb_trailers":
+                if "trailers" in (existing.get("locked_fields") or ()):
+                    continue
+                if not value:
+                    existing.pop(key, None)
+                    continue
             if key not in skip:
                 existing[key] = value
         media_item.extra_data = existing

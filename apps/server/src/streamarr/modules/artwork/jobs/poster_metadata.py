@@ -42,6 +42,13 @@ def fill_missing(item, values):
         else:
             continue
         changed.append(field)
+    if (
+        values.get("tmdb_trailers")
+        and "trailers" not in locked
+        and not extra.get("tmdb_trailers")
+    ):
+        extra["tmdb_trailers"] = values["tmdb_trailers"]
+        changed.append("tmdb_trailers")
     if not locked.intersection({"content_rating", "min_age"}):
         cert = values.get("content_rating")
         if cert and not item.content_rating and item.min_age is None:

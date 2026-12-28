@@ -1,5 +1,6 @@
 """Release search service - orchestrates searching, matching, and persisting releases."""
 
+import asyncio
 import logging
 import re
 import uuid
@@ -12,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+from streamarr.modules.downloads.queries import youtube_unsearched
 from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.libraries.types import get_plugin_instance
 from streamarr.modules.libraries.types.quality import QualityKind, kind_for_media_type
@@ -65,7 +67,11 @@ class ReleaseSearchService:
             return
 
         # Check if item already has releases with download links
-        if not force and self._has_releases_with_links(media_item):
+        if (
+            not force
+            and self._has_releases_with_links(media_item)
+            and not await self._needs_music_search(media_item)
+        ):
             if media_item.media_type != MediaType.GAMES:
                 return
             from streamarr.modules.gaming.services.game_releases import game_releases
@@ -136,11 +142,26 @@ class ReleaseSearchService:
         # Resolve show context for episodes
         show_context = await self._resolve_show_context(media_item, external_ids_info)
 
-        # Search indexers for releases
+        # The provider task only uses loaded metadata. Keep all DB work on
+        # this task's session, even while the two searches run concurrently.
+        from streamarr.modules.downloads.services import youtube_music
+
+        search_song = (
+            media_item.media_type == MediaType.SONGS
+            and await youtube_music.enabled(self.db)
+        )
         indexer_service = IndexerService(self.db)
-        releases_data = await self._search_indexers(
+        indexers = self._search_indexers(
             media_item, indexer_service, external_ids_info, show_context
         )
+        music = None
+        if search_song:
+            artist, album, _ = self._music_context(media_item)
+            releases_data, music = await asyncio.gather(
+                indexers, youtube_music.search_song(media_item, artist, album)
+            )
+        else:
+            releases_data = await indexers
 
         if releases_data is None:
             return None
@@ -156,7 +177,10 @@ class ReleaseSearchService:
             len(releases_data) - len(matching_releases),
         )
 
-        return matching_releases, len(releases_data)
+        # Only the internal provider matcher may supply a YouTube transport.
+        if music:
+            matching_releases.append(music)
+        return matching_releases, len(releases_data) + int(bool(music))
 
     # ------------------------------------------------------------------ #
     # Internal helpers
@@ -175,6 +199,17 @@ class ReleaseSearchService:
             )
         )
         return result.scalar_one_or_none()
+
+    async def _needs_music_search(self, item: MediaItem) -> bool:
+        if item.media_type != MediaType.SONGS:
+            return False
+        from streamarr.modules.playback.queries import release_flags
+
+        # Removing the service also removes its links from the usable set.
+        return (
+            await youtube_unsearched(self.db, item.guid)
+            or not (await release_flags(self.db, item.guid))[1]
+        )
 
     def _has_releases_with_links(self, media_item: MediaItem) -> bool:
         """Check if item already has releases WITH download links."""
@@ -576,6 +611,17 @@ class ReleaseSearchService:
                 video=kind_for_media_type(media_item.media_type) == QualityKind.VIDEO,
             )
 
+            if (
+                media_item.media_type == MediaType.SONGS
+                and match_result.match_type == "recording"
+            ):
+                info = match_result.details["youtube"]
+                release_metadata.update(
+                    format="aac",
+                    bitrate=info["inspection"]["metadata"]["audio_kbps"],
+                    youtube=info,
+                )
+
             if media_item.media_type == MediaType.GAMES:
                 slug = match_result.details.get("release_platform") or release_data.get("_game_platform_hint")
                 if slug:
@@ -611,7 +657,20 @@ class ReleaseSearchService:
             await self.db.flush()
 
             # Create release links
-            self._create_release_links(release, release_data)
+            if (
+                "youtube" in release_metadata
+                and media_item.media_type == MediaType.SONGS
+            ):
+                self.db.add(
+                    MediaReleaseLink(
+                        guid=uuid.uuid4(),
+                        media_release_guid=release.guid,
+                        link=release_metadata["youtube"]["hit"]["source_id"],
+                        link_type="youtube",
+                    )
+                )
+            else:
+                self._create_release_links(release, release_data)
 
             release_count += 1
 
@@ -716,7 +775,7 @@ class ReleaseSearchService:
                 link_url = link_data
                 link_type = "nzb"
 
-            if link_url:
+            if link_url and link_type != "youtube":
                 yield link_url, link_type
 
     def _create_release_links(

@@ -283,6 +283,11 @@
               />
             </template>
             <template #custom-actions>
+              <MediaTrailers
+                v-if="(isMovie || isShow || isEpisode) && mediaItem.guid && !accessAction"
+                :key="mediaItem.guid"
+                :item-guid="mediaItem.guid"
+              />
               <GameSavesButton
                 v-if="isGame && mediaItem.guid && availability?.status === 'available'"
                 :key="mediaItem.guid"
@@ -564,6 +569,7 @@ export default {
     MusicQueueButton,
     MusicDownloadButton,
     MediaExternalLinks,
+    MediaTrailers: defineAsyncComponent(() => import('./MediaTrailers.vue')),
   },
   setup() {
     const route = useRoute()

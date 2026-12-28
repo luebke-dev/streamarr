@@ -1,0 +1,24 @@
+# Service for the signed Compose bundle. Disabled in Streamarr until an admin adds it.
+services:
+  ytdlp-downloader:
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-ytdlp:${IMAGE_TAG:-dev}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec ytdlp-downloader']
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    healthcheck:
+      test: ["CMD", "python3", "-IBc", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health',timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    environment:
+      WEBHOOK_URL: http://backend:8000/api/webhooks/ytdlp
+    volumes:
+      - ${DATA_DIR:-./data}/secrets/downloads:/keys:ro,z
+      - ${DATA_DIR:-./data}/ytdlp/downloads:/downloads:rw,z
+      - ${DATA_DIR:-./data}/ytdlp/data:/data:rw,z

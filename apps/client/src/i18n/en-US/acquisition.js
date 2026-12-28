@@ -324,6 +324,8 @@ export default {
   },
   // Admin Downloaders Page
   adminDownloaders: {
+    youtubeUsage:
+      'Streamarr searches YouTube Music alongside your indexers and compares audio quality. Use this downloader only for your own or licensed music and trailers that the platform allows you to download.',
     limit: {
       title: 'Download speed limit',
       input: 'Limit for this downloader',

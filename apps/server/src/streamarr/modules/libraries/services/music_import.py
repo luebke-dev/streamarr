@@ -242,6 +242,58 @@ async def import_tracks(db, plugin, context, files):
             "review_required": True,
         }
 
+    return await _store_tracks(
+        db, plugin, context, collection, album, artist, owners, plan
+    )
+
+
+async def register_provider_track(
+    db, item, album, path, probe, credit, download, release
+):
+    """Use a verified single-source credit when an MP4 track has no tags.
+
+    This cannot create a song. The source metadata must already agree with
+    this exact catalog item. Embedded tags can reject but never redirect it.
+    """
+    from streamarr.modules.libraries.types.music import MusicLibraryPlugin
+
+    artist = await _parent(db, album)
+    artist_name = artist.title if artist else credit["artist"]
+    info = tagged_track({**credit, "album_artist": artist_name}, probe)
+    evidence = TrackEvidence.from_probe(probe, info)
+    if (
+        not evidence
+        or not evidence.belongs_to(album, artist_name, manual=True)
+        or song_title_key(info["title"]) != song_title_key(item.title)
+        or not evidence.matches(item, artist_name, manual=True)
+    ):
+        return None
+    await db.scalar(
+        select(MediaItem.guid)
+        .where(MediaItem.guid == (album or item).guid)
+        .with_for_update()
+    )
+    owners = await registered_files(db, [path])
+    if any(row.media_item_guid != item.guid for row in owners.get(path, ())):
+        return None
+    return await _store_tracks(
+        db,
+        MusicLibraryPlugin(),
+        {
+            "provider_track": True,
+            "media_item": item,
+            "download": download,
+            "release": release,
+        },
+        MusicCollection(db),
+        album,
+        artist,
+        owners,
+        [(path, item, info, probe)],
+    )
+
+
+async def _store_tracks(db, plugin, context, collection, album, artist, owners, plan):
     plan, kept = await _new_files(db, context, plan)
     if not plan:
         return {
@@ -257,7 +309,7 @@ async def import_tracks(db, plugin, context, files):
     for path, song, info, probe in plan:
         if song is None:
             song = await collection.resolve_track(info)
-        else:
+        elif not context.get("provider_track"):
             info["disc_number"] = disc_number(song)
             collection.merge_tags(song, info)
         await collection.apply_cover(song, path, index=probe.get("cover_stream"))

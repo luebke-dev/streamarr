@@ -1,5 +1,5 @@
 ---
-description: Configure Streamarr Usenet and Torrent services, set up WireGuard, enter NNTP credentials and check download progress and imports.
+description: Configure Usenet, BitTorrent and the optional YouTube service, set up WireGuard, enter NNTP credentials and check download progress and imports.
 ---
 
 # Downloaders
@@ -8,7 +8,7 @@ An [indexer](indexers.md) finds releases. A downloader transfers the selected fi
 
 ## The built-in downloader services
 
-The [Compose installation](../getting-started/installation.md#included-services) starts both services on its private network. **Administration → Downloaders** and the **Extensions** step during setup show discovered and configured downloaders in one list. A configured client replaces the matching suggestion. Another client of the same type at a different address has its own entry.
+The [Compose installation](../getting-started/installation.md#included-services) starts the bundled services on its private network. **Administration → Downloaders** and the **Extensions** step during setup show discovered and configured downloaders in one list. A configured client replaces the matching suggestion. Another client of the same type at a different address has its own entry.
 
 Streamarr checks availability automatically. To configure another instance, use **+** at the bottom right. Select **Use service** to review and save a detected client. For a service you already use, open its actions menu to edit or remove it. Search and sorting appear for lists of four or more downloaders.
 
@@ -16,14 +16,47 @@ Streamarr checks availability automatically. To configure another instance, use 
 | --- | --- | --- |
 | Streamarr Usenet | `http://usenet-downloader:3000` | NZB releases. Requires an NNTP provider. |
 | Streamarr Torrent | `http://torrent-downloader:3000` | Torrent links and magnet URIs. |
+| Streamarr YouTube | `http://ytdlp-downloader:3000` | Matching music recordings and trailers from title metadata. |
 
 Keep the service addresses private. Your browser and apps talk to the Streamarr API over HTTPS. Only the server contacts the downloaders using signed requests.
+
+### Music and trailers from YouTube
+
+Streamarr YouTube is off until you register it. Use it only when the source
+and the rights holder allow the transfer, for example for your own or
+licensed recordings. A listing in TMDB gives Streamarr a video ID. It
+does not establish download rights.
+
+1. In **Administration → Downloaders**, choose **Use service** on **Streamarr YouTube**. This service has a fixed internal address and requires no account or cookies.
+2. If a VPN is required, set a unique [WireGuard profile](#wireguard-for-downloads) before saving. Search, inspection and transfer all follow the same network policy.
+3. Save once. You can pause the service or set a speed limit from its card. The regular queue shows individual transfers.
+
+When Streamarr looks for a recording, it searches YouTube Music alongside
+the configured indexers. The search sends the artist, title and available
+album name. An identifiable recording competes under the same quality
+rules as other releases. Ambiguous results and alternate versions drop
+out of automatic selection. A better existing copy stays in place.
+
+For a movie or series, enable on-demand downloads in the library. Open
+its details and choose **Watch trailer** (the clapperboard beside the
+playback actions). Streamarr uses trailer metadata such as the video
+IDs supplied by TMDB, considers your preferred languages and reuses a
+local copy when available. It queues a missing trailer on the first
+click and plays it after verification. Multiple viewers can wait for
+the same job. Closing the player leaves the shared transfer in the queue.
+Older titles may need a metadata refresh before the button appears.
+
+The service accepts direct AAC audio in M4A up to 20 minutes and 96 MiB,
+and H.264 video with AAC in MP4 up to 1080p, 10 minutes and 512 MiB.
+A source that needs a login, DRM, a live stream or an unsupported format
+may be unavailable. The downloader accepts neither arbitrary media URLs
+nor credentials. No per-title confirmation is required.
 
 ### Read and control one queue
 
 While this page is visible, the app requests one status snapshot per service every five seconds. The counters show active, queued, paused, completed, failed and cancelled jobs. Seeding appears separately when present. Usenet counts connections currently handling requests. Torrent counts connected peers. A job can stay active with no connection while it waits for the provider or processes files.
 
-Choose **Pause** on a configured service to suspend that queue, including active transfers. The pause survives a service restart. Choose **Resume** to continue. Individually paused jobs stay paused. If storage is unavailable or full, restore it before resuming. Use [Downloads](#monitoring-the-download-queue) for individual jobs or for both queues at once.
+Choose **Pause** on a configured service to suspend that queue, including active transfers. The pause survives a service restart. Choose **Resume** to continue. Individually paused jobs stay paused. If storage is unavailable or full, restore it before resuming. Use [Downloads](#monitoring-the-download-queue) for individual jobs or for all queues at once.
 
 ### Usenet provider
 
@@ -49,7 +82,7 @@ To switch profiles, wait for active transfers to finish, choose a new file under
 
 Use a file up to 16 KiB with one interface and one peer. Supply a numeric endpoint IP and UDP port, a DNS server IP reachable through the tunnel, and one address per IP version in use. Set `AllowedIPs` to `0.0.0.0/0` for IPv4, `::/0` for IPv6, or both for a dual-stack tunnel. Streamarr rejects split routes and scripts. Allow outbound UDP to the profile endpoint in the host or network firewall.
 
-The tunnel carries the downloader's DNS requests, NZB or torrent file retrieval and payload transfers. It also carries tracker requests and supported peer discovery. The Torrent service uses outgoing TCP peers in VPN mode. It does not open a direct peer listener. Indexer searches run on the server. Job requests and callbacks stay on the service network.
+The tunnel carries the downloader's DNS requests, NZB or torrent file retrieval, YouTube lookups and payload transfers. It also carries tracker requests and supported peer discovery. The Torrent service uses outgoing TCP peers in VPN mode. It does not open a direct peer listener. Indexer searches run on the server. Job requests and callbacks stay on the service network.
 
 **If the tunnel goes down**, the affected service blocks download traffic and retries the tunnel. A missing or unreadable saved profile also blocks downloads. Check the endpoint, UDP access and device key before reimporting a profile. To allow direct connections again, turn off **WireGuard** in **Edit**, confirm direct downloads and select **Save**. This also applies to queued jobs. Select **Remove profile** only if you want to erase the saved profile.
 
@@ -67,7 +100,7 @@ An incomplete direct unpack can be retried after download and repair. If a valid
 | --- | --- |
 | `GET /api/downloaders/internal/usenet` | Read the host, port, TLS flag, username and connection count. The password is omitted. |
 | `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Optional fields are `pipeline_requests`, `max_concurrent_jobs` and `direct_unpack`. Supply `password` on first setup and when changing host, port, TLS or username. |
-| `GET /api/downloaders/{downloader_id}/status` | Read queue state, counters, connections or peers, and WireGuard status including the cached public IP. Use the downloader UUID, or `usenet` or `torrent` for discovery. The response excludes keys and profile data. |
+| `GET /api/downloaders/{downloader_id}/status` | Read queue state, counters, connections or peers, and WireGuard status including the cached public IP. Use the downloader UUID, or `usenet`, `torrent` or `ytdlp` for discovery. The response excludes keys and profile data. |
 | `PUT /api/downloaders/internal/{service}/wireguard` | Supply `enabled` and the profile text in `profile` on first use. Disabling an active VPN requires `confirm_direct: true`. Set `remove: true` as well to forget the saved profile. |
 | `POST /api/downloads/control/{downloader_id}/{action}` | Use a registered downloader UUID and either `pause` or `resume`. The server checks storage before resuming. |
 
@@ -81,10 +114,11 @@ The default stack shares each completed-download folder with the server.
 | --- | --- | --- |
 | Usenet | `/downloads` | `/usenet-downloads` |
 | Torrent | `/downloads` | `/torrent-downloads` |
+| YouTube | `/downloads` | `/ytdlp-downloads` |
 
-**Update the API, worker and both downloaders together.** The API and worker sign job requests. The downloaders sign callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Earlier clients and services cannot authenticate these requests. Running jobs and pending events stay in the per-service SQLite database.
+**Update the API, worker and bundled downloaders together.** The API and worker sign job requests. The downloaders sign callbacks to `/api/webhooks/usenet`, `/api/webhooks/torrent` and `/api/webhooks/ytdlp`. Earlier clients and services cannot authenticate these requests. Running jobs and pending events stay in the per-service SQLite database.
 
-Compose provisions the signing key automatically. For a custom deployment, use the same strong random value for `DOWNLOADER_WEBHOOK_SECRET` on the API and worker and `WEBHOOK_SECRET` on both downloaders. Only the operator can set `WEBHOOK_URL`. Callbacks always go directly to that address, including retries. Keep clocks synchronized within five minutes. Rotate the key across these services together if it may have been exposed.
+Compose provisions the signing key automatically. For a custom deployment, use the same strong random value for `DOWNLOADER_WEBHOOK_SECRET` on the API and worker and `WEBHOOK_SECRET` on each downloader. Only the operator can set `WEBHOOK_URL`. Callbacks always go directly to that address, including retries. Keep clocks synchronized within five minutes. Rotate the key across these services together if it may have been exposed.
 
 Only `GET /api/health` is public. Keep job and callback traffic inside a trusted service network. Signatures protect integrity. Use TLS on links between hosts to keep the contents private. Check service health with `docker compose ps`.
 

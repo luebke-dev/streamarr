@@ -36,6 +36,7 @@ _FALLBACK_DOWNLOAD_ROOTS = (
     Path("/downloads"),
     Path("/usenet-downloads"),
     Path("/torrent-downloads"),
+    Path("/ytdlp-downloads"),
     Path("/cache"),
 )
 

@@ -110,7 +110,7 @@ def media_runner(monkeypatch, tmp_path):
                 "json",
                 str(path),
             ]
-        elif op["kind"] == "check_audio":
+        elif op["kind"] in {"check_audio", "check_trailer"}:
             command = [
                 "ffmpeg",
                 "-v",
@@ -132,6 +132,11 @@ def media_runner(monkeypatch, tmp_path):
                 "0:a:0",
                 "-af",
                 "asetpts=N/SR/TB",
+                *(
+                    ["-map", "0:v:0", "-vf", "setpts=PTS-STARTPTS"]
+                    if op["kind"] == "check_trailer"
+                    else []
+                ),
                 "-f",
                 "null",
                 "-",

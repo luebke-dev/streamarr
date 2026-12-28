@@ -10,6 +10,7 @@ use tokio::sync::watch;
 #[derive(Clone, Copy)]
 pub enum RatePolicy {
     Usenet(u64),
+    Http,
     Torrent,
 }
 
@@ -17,7 +18,7 @@ impl RatePolicy {
     fn default_kib(self) -> u64 {
         match self {
             Self::Usenet(value) => value,
-            Self::Torrent => 0,
+            Self::Http | Self::Torrent => 0,
         }
     }
 
@@ -27,7 +28,7 @@ impl RatePolicy {
         kbps == 0
             || match self {
                 Self::Torrent => (16..=1_000_000_000 / 1024).contains(&kbps),
-                Self::Usenet(_) => kbps <= i64::MAX as u64 / 1024,
+                Self::Http | Self::Usenet(_) => kbps <= i64::MAX as u64 / 1024,
             }
     }
 }

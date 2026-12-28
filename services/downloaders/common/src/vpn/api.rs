@@ -27,6 +27,8 @@ struct Update {
     sealed: Option<String>,
     other_device_id: Option<String>,
     #[serde(default)]
+    other_device_ids: Vec<String>,
+    #[serde(default)]
     confirm_direct: bool,
     #[serde(default)]
     remove: bool,
@@ -72,7 +74,11 @@ impl<R: Resources> Network<R> {
         };
         if policy.enabled || policy.sealed.is_some() {
             let profile = store.unseal(&policy).map_err(invalid)?;
-            if policy.enabled && update.other_device_id.as_ref() == Some(&store.device(&profile)) {
+            let id = store.device(&profile);
+            if policy.enabled
+                && (update.other_device_id.as_ref() == Some(&id)
+                    || update.other_device_ids.contains(&id))
+            {
                 return Err(invalid("duplicate_device"));
             }
         }

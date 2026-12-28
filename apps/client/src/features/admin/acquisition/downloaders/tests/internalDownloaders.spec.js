@@ -136,6 +136,40 @@ it.each([usenet, torrent])('adds the detected $label without provider credential
   panel.unmount()
 })
 
+it('enables YouTube from discovery without a source URL, credentials or a separate approval', async () => {
+  const service = {
+    profile: 'ytdlp',
+    type: 'ytdlp_downloader',
+    label: 'Streamarr YouTube',
+    host: 'http://ytdlp-downloader:3000',
+    detected: true,
+    ready: true,
+  }
+  svc.getDownloaderTypes.mockResolvedValue([
+    { domain: service.type, name: service.label, fixed_host: service.host },
+  ])
+  svc.discoverInternalDownloaders.mockResolvedValue([service])
+  svc.listDownloaders.mockResolvedValue([])
+  const page = await list(true, true)
+  expect(page.text()).toContain(service.label)
+  expect(svc.createDownloader).not.toHaveBeenCalled()
+  await page.get('.adopt').trigger('click')
+  await flushPromises()
+  expect(svc.getDownloaderStatus).toHaveBeenCalledWith(service.profile, expect.any(AbortSignal))
+  expect(page.find('input[type="url"]').exists()).toBe(false)
+  expect(svc.getUsenetProvider).not.toHaveBeenCalled()
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(svc.createDownloader).toHaveBeenCalledWith({
+    label: service.label,
+    type: service.type,
+    host: service.host,
+    ssl: false,
+    verify_ssl: true,
+  })
+  page.unmount()
+})
+
 it('edits a second Streamarr instance and preserves its HTTPS verification setting', async () => {
   const panel = dialog()
   await panel.vm.open({ ...remote, host: remote.host + '/', verify_ssl: false })

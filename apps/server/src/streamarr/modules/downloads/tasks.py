@@ -288,8 +288,15 @@ async def retry_stuck_downloads() -> dict:
             # SQLite drops offsets when loading timestamps. Stored values are UTC.
             age = now - (created if created.tzinfo else created.replace(tzinfo=UTC))
             link_guid = download.media_release_link_guid
+            from streamarr.modules.downloads.services import trailer_downloads
 
-            if age > timedelta(hours=_STUCK_DOWNLOAD_MAX_AGE_HOURS) or not link_guid:
+            expired = age > timedelta(hours=_STUCK_DOWNLOAD_MAX_AGE_HOURS)
+            if not expired and download.type == trailer_downloads.TRAILER:
+                if await trailer_downloads.dispatch(db, download):
+                    result["retried"] += 1
+                continue
+
+            if expired or not link_guid:
                 await DownloadService(db).mark_as_failed(
                     download,
                     download.error_reason

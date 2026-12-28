@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.services.download import DownloadService
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -123,16 +122,20 @@ class TestHandleCompletedDownload:
         mock_folder.is_file.return_value = False
         mock_folder.iterdir.return_value = []
 
-        async def mock_refresh(obj, attribute_names=None):
-            pass
-
-        with patch.object(svc, "get_by_external_id", return_value=download), \
-             patch.object(db_session, "get", return_value=downloader), \
-             patch.object(svc, "get_downloader_client", return_value=MagicMock()), \
-             patch.object(db_session, "refresh", side_effect=mock_refresh), \
-             patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
-             patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
-             patch("streamarr.modules.downloads.services.download.Path", return_value=mock_folder):
+        with (
+            patch.object(svc, "get_by_external_id", return_value=download),
+            patch.object(db_session, "get", return_value=downloader),
+            patch.object(svc, "get_downloader_client", return_value=MagicMock()),
+            patch.object(db_session, "scalar", return_value=download),
+            patch.object(svc, "mark_as_failed", new_callable=AsyncMock),
+            patch.object(
+                svc, "blacklist_download", new_callable=AsyncMock, return_value=True
+            ),
+            patch(
+                "streamarr.modules.downloads.services.download.Path",
+                return_value=mock_folder,
+            ),
+        ):
             result = await svc.handle_completed_download("ext-123", "/downloads/test")
 
         assert result["success"] is False
@@ -176,22 +179,27 @@ class TestHandleCompletedDownload:
         mock_client = MagicMock()
         mock_client.remove = AsyncMock()
 
-        async def mock_refresh(obj, attribute_names=None):
-            pass
-
         def mock_path(value):
             if value == "/downloads/test":
                 return mock_folder
             return Path(value)
 
-        with patch.object(svc, "get_by_external_id", return_value=download), \
-             patch.object(db_session, "get", return_value=downloader), \
-             patch.object(svc, "get_downloader_client", return_value=mock_client), \
-             patch.object(db_session, "refresh", side_effect=mock_refresh), \
-             patch.object(svc, "mark_as_imported", new_callable=AsyncMock), \
-             patch.object(svc, "is_valid_media_file", return_value=True), \
-             patch("streamarr.modules.downloads.services.download.Path", side_effect=mock_path), \
-             patch("streamarr.modules.downloads.services.download.get_plugin_instance", return_value=mock_plugin):
+        with (
+            patch.object(svc, "get_by_external_id", return_value=download),
+            patch.object(db_session, "get", return_value=downloader),
+            patch.object(svc, "get_downloader_client", return_value=mock_client),
+            patch.object(db_session, "scalar", return_value=download),
+            patch.object(svc, "mark_as_imported", new_callable=AsyncMock),
+            patch.object(svc, "is_valid_media_file", return_value=True),
+            patch(
+                "streamarr.modules.downloads.services.download.Path",
+                side_effect=mock_path,
+            ),
+            patch(
+                "streamarr.modules.downloads.services.download.get_plugin_instance",
+                return_value=mock_plugin,
+            ),
+        ):
             result = await svc.handle_completed_download("ext-123", "/downloads/test")
 
         assert result["success"] is True
@@ -225,18 +233,27 @@ class TestHandleCompletedDownload:
             "error": "Import failed: bad file",
         })
 
-        async def mock_refresh(obj, attribute_names=None):
-            pass
-
-        with patch.object(svc, "get_by_external_id", return_value=download), \
-             patch.object(db_session, "get", return_value=downloader), \
-             patch.object(svc, "get_downloader_client", return_value=MagicMock()), \
-             patch.object(db_session, "refresh", side_effect=mock_refresh), \
-             patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
-             patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
-             patch.object(svc, "get_media_item_guid_for_download", new_callable=AsyncMock, return_value=uuid.uuid4()), \
-             patch.object(svc, "is_valid_media_file", return_value=True), \
-             patch("streamarr.modules.downloads.services.download.get_plugin_instance", return_value=mock_plugin):
+        with (
+            patch.object(svc, "get_by_external_id", return_value=download),
+            patch.object(db_session, "get", return_value=downloader),
+            patch.object(svc, "get_downloader_client", return_value=MagicMock()),
+            patch.object(db_session, "scalar", return_value=download),
+            patch.object(svc, "mark_as_failed", new_callable=AsyncMock),
+            patch.object(
+                svc, "blacklist_download", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                svc,
+                "get_media_item_guid_for_download",
+                new_callable=AsyncMock,
+                return_value=uuid.uuid4(),
+            ),
+            patch.object(svc, "is_valid_media_file", return_value=True),
+            patch(
+                "streamarr.modules.downloads.services.download.get_plugin_instance",
+                return_value=mock_plugin,
+            ),
+        ):
             result = await svc.handle_completed_download("ext-123", str(tmp_path))
 
         assert result["success"] is False

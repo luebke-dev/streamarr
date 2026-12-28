@@ -106,7 +106,7 @@ class MetadataIdentifyApply(BaseModel):
     provider_id: str = Field(min_length=1, max_length=255)
 
 
-class MediaTrailer(BaseModel):
+class TrailerInput(BaseModel):
     id: str
     type: Literal["trailer", "teaser", "clip"] = "trailer"
     cut: str | None = Field(default=None, max_length=128)
@@ -120,13 +120,18 @@ class MediaTrailer(BaseModel):
     published_at: datetime | None = None
 
 
+class MediaTrailer(TrailerInput):
+    """Public trailer metadata. Transfer identifiers stay server-side."""
+
+
 class MediaTrailersResponse(BaseModel):
     items: list[MediaTrailer]
     total: int
+    playback: Literal["ready", "preparing", "on_demand"] | None = None
 
 
 class MediaTrailersUpdate(BaseModel):
-    items: list[MediaTrailer] = Field(default_factory=list, max_length=50)
+    items: list[TrailerInput] = Field(default_factory=list, max_length=50)
 
 
 class ManualMetadataUpdate(BaseModel):

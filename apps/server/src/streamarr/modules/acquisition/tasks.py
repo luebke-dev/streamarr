@@ -21,7 +21,10 @@ logger = logging.getLogger(__name__)
 
 @broker.task(task_name="streamarr.worker:search_media_item_releases")
 async def search_media_item_releases(
-    media_item_guid: str, user_guid: str | None = None, force: bool = False
+    media_item_guid: str,
+    user_guid: str | None = None,
+    force: bool = False,
+    song_ticket: str | None = None,
 ) -> None:
     """Search for releases for a specific media item and store them (without downloading).
 
@@ -50,6 +53,11 @@ async def search_media_item_releases(
             "Failed to search releases for media item %s: %s", media_item_guid, e
         )
         raise
+    finally:
+        if song_ticket:
+            from streamarr.modules.acquisition.services import search_dispatch
+
+            await search_dispatch.finished(media_item_guid, song_ticket)
 
 
 @broker.task(task_name="streamarr.worker:auto_download_media_item")

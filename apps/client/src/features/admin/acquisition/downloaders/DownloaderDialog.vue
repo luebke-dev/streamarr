@@ -33,6 +33,7 @@
           <q-select
             v-else
             v-model="type"
+            @update:model-value="selectType"
             outlined
             dark
             dense
@@ -58,8 +59,11 @@
             </template>
           </q-select>
 
+          <p v-if="type === 'ytdlp_downloader'" class="service-info q-mb-none">
+            {{ t('adminDownloaders.youtubeUsage') }}
+          </p>
           <q-input
-            v-if="!tunnel"
+            v-if="!tunnel && !selectedType?.fixed_host"
             v-model.trim="host"
             :readonly="saving"
             type="url"
@@ -144,8 +148,13 @@ const label = ref('')
 const type = ref(null)
 const host = ref('')
 const verifySsl = ref(true)
-const ssl = computed(() => /^https:/i.test(host.value))
 const selectedType = computed(() => types.value.find((entry) => entry.domain === type.value))
+const endpoint = computed(() => selectedType.value?.fixed_host || host.value)
+const ssl = computed(() => /^https:/i.test(endpoint.value))
+function selectType(value) {
+  const match = types.value.find((row) => row.domain === value)
+  if (match?.fixed_host && !label.value) label.value = match.name
+}
 const renamed = computed(() => originalLabel.value !== label.value)
 const updateRecord = computed(() => {
   if (guid.value) return !tunnel.value || renamed.value
@@ -183,7 +192,7 @@ function configuration() {
   return {
     label: label.value,
     type: type.value,
-    host: host.value.replace(/\/+$/, ''),
+    host: endpoint.value.replace(/\/+$/, ''),
     ssl: ssl.value,
     verify_ssl: !ssl.value || verifySsl.value,
   }

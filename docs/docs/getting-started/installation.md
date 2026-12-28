@@ -116,7 +116,7 @@ Manual Compose defaults are listed below. The guided tool writes your selections
 
 ### Included services
 
-Coordinator, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
+Coordinator, the Link gateway and the downloaders start with the stack. The [YouTube service](../administration/downloaders.md#music-and-trailers-from-youtube) stays inactive until you register it. They communicate on the private Compose network. The default installation publishes only the web port on loopback. Remote access, download client selection and game launches stay under your control.
 
 !!! warning "Trusted runner required"
     Compose starts `coordinator` and `coordinator-runtime` from the same image. Only `coordinator-runtime` controls the Docker daemon. Treat it as a host administrator. Keep the Coordinator API private and use reviewed images.

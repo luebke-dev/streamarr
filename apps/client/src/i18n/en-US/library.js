@@ -395,6 +395,9 @@ export default {
     loadError: 'Failed to load favorites',
   },
   trailersPage: {
+    watch: 'Watch trailer',
+    preparing: 'Preparing trailer…',
+    unavailable: 'This trailer is currently unavailable.',
     title: 'Trailers',
     mediaType: 'Media type',
     search: 'Search trailers',

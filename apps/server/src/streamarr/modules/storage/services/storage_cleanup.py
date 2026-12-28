@@ -34,6 +34,7 @@ def storage_paths() -> dict[str, Path]:
         "downloads": Path("/downloads"),
         "usenet_downloads": Path("/usenet-downloads"),
         "torrent_downloads": Path("/torrent-downloads"),
+        "ytdlp_downloads": Path("/ytdlp-downloads"),
         "temp": HLS_ROOT,
         "library_games": Path("/library/games"),
         "library_audiobooks": Path("/library/audiobooks"),

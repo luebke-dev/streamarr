@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
+from sqlalchemy.exc import IntegrityError
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.modules.downloads.models.downloader import Downloader
@@ -36,6 +37,7 @@ class DownloaderTypeInfo(BaseModel):
     domain: DownloaderType
     name: str
     description: str
+    fixed_host: str | None = None
 
 
 KNOWN_DOWNLOADER_TYPES = [
@@ -48,6 +50,12 @@ KNOWN_DOWNLOADER_TYPES = [
         domain=WEBHOOK_DOWNLOADERS["torrent"],
         name="Streamarr Torrent",
         description="BitTorrent (torrent, magnet)",
+    ),
+    DownloaderTypeInfo(
+        domain=WEBHOOK_DOWNLOADERS["ytdlp"],
+        name="Streamarr YouTube",
+        description="yt-dlp (music and trailers)",
+        fixed_host=BUNDLED_ENDPOINTS["ytdlp"],
     ),
 ]
 
@@ -267,6 +275,11 @@ async def update_downloader(
     db_downloader = await service.get_model_by_id(downloader_id)
     if db_downloader is None:
         raise HTTPException(status_code=404, detail="Downloader not found")
+    if downloader_in.type != db_downloader.type and WEBHOOK_DOWNLOADERS["ytdlp"] in (
+        downloader_in.type,
+        db_downloader.type,
+    ):
+        raise HTTPException(422, "Create a separate entry for a different downloader")
     return await service.update(db_downloader, downloader_in)
 
 
@@ -274,7 +287,13 @@ async def update_downloader(
 async def create_downloader(
     downloader_in: DownloaderConfig, db: DatabaseSession, current_user: CurrentSuperuser
 ):
-    return await DownloaderService(db).create(downloader_in)
+    try:
+        return await DownloaderService(db).create(downloader_in)
+    except IntegrityError:
+        await db.rollback()
+        if downloader_in.type != WEBHOOK_DOWNLOADERS["ytdlp"]:
+            raise
+        raise HTTPException(409, "YouTube downloader already configured") from None
 
 
 @router.delete("/{downloader_id}", status_code=204)

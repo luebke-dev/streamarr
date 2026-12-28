@@ -76,7 +76,7 @@ impl WebhookClient {
         path: Option<String>,
         files: Vec<String>,
         error: Option<String>,
-    ) {
+    ) -> bool {
         self.send(&WebhookPayload {
             id: job_id,
             status: event.status_str(),
@@ -89,7 +89,7 @@ impl WebhookClient {
             timestamp: Utc::now(),
             files,
         })
-        .await;
+        .await
     }
 
     pub fn new(
@@ -144,11 +144,12 @@ impl WebhookClient {
     /// Send a terminal webhook notification. Retries with exponential backoff;
     /// if all live attempts fail the event is persisted to the outbox so it can
     /// be redelivered after backend downtime rather than being lost.
-    pub async fn send(&self, payload: &WebhookPayload) {
+    /// Reports whether the receiver or the durable retry queue accepted it.
+    pub async fn send(&self, payload: &WebhookPayload) -> bool {
         // Standalone downloaders and tests may intentionally have no receiver.
         // Never block a download slot or fill the retry outbox with empty URLs.
         if self.config.url.is_empty() {
-            return;
+            return false;
         }
         let body = match serde_json::to_string(payload) {
             Ok(b) => b,
@@ -157,7 +158,7 @@ impl WebhookClient {
                     "Failed to serialize webhook payload for job {}: {}",
                     payload.id, e
                 );
-                return;
+                return false;
             }
         };
         let job_id = payload.id.to_string();
@@ -165,7 +166,7 @@ impl WebhookClient {
         for attempt in 0..=self.config.max_retries {
             if self.post_once(&body, &job_id).await {
                 info!("Webhook sent successfully for job {}", job_id);
-                return;
+                return true;
             }
             if attempt < self.config.max_retries {
                 let delay = Duration::from_secs(1 << attempt.min(6)); // 1s, 2s, 4s
@@ -178,7 +179,7 @@ impl WebhookClient {
             job_id
         );
         self.db
-            .insert_pending_webhook(&self.config.url, payload.status, &body, &job_id);
+            .insert_pending_webhook(&self.config.url, payload.status, &body, &job_id)
     }
 
     /// Attempt to redeliver every persisted webhook event. On success the entry

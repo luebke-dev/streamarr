@@ -23,6 +23,19 @@ export async function resolveMediaSelection(item) {
   return data.guid
 }
 
+export async function getTrailerPlayback(guid, signal) {
+  const { data } = await api.get(`/api/media/${guid}/trailers`, { signal })
+  return data.playback
+}
+
+export async function playTrailer(guid, signal) {
+  const { data } = await api.post(`/api/media/${guid}/trailers/play`, null, {
+    signal,
+    timeout: 60000,
+  })
+  return data
+}
+
 export async function searchMediaReleases(guid) {
   const response = await api.post(`/api/media/${guid}/releases/search`)
   return response.data
