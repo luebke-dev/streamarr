@@ -27,12 +27,17 @@ struct Permit(Arc<std::sync::atomic::AtomicU8>);
 
 impl Budget {
     fn acquire(&self, count: u8) -> Option<Permit> {
-        self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                (used < count).then(|| used + 1)
-            })
-            .ok()
-            .map(|_| Permit(self.0.clone()))
+        let mut used = self.0.load(Ordering::Acquire);
+        while used < count {
+            match self
+                .0
+                .compare_exchange_weak(used, used + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Some(Permit(self.0.clone())),
+                Err(current) => used = current,
+            }
+        }
+        None
     }
 }
 
