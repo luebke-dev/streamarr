@@ -30,9 +30,12 @@ async function checkRuntimeConfiguration(page) {
     await page.goto(base + '/admin/downloaders')
     const list = page.locator('.downloaders .clients')
     const services = list.locator('.service-entry')
-    await services.nth(1).waitFor()
+    const labels = ['Streamarr Usenet', 'Streamarr Torrent', 'Streamarr YouTube']
+    for (const label of labels) {
+      await services.filter({hasText: label}).waitFor()
+    }
     assert.equal(await list.count(), 1)
-    assert.equal(await services.count(), 2)
+    assert.equal(await services.count(), labels.length)
     assert.equal(await list.locator('input[type=password]').count(), 0)
     const usenet = services.filter({hasText:'Streamarr Usenet'})
     await usenet.locator('.vpn-status').waitFor()
