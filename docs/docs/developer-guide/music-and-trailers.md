@@ -1,3 +1,7 @@
+---
+description: Test music and trailer imports with generated files, check track identity and handle incomplete transfers.
+---
+
 # Music and trailer import checks
 
 A successful transfer says very little about which song arrived, which

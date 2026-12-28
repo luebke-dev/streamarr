@@ -1,3 +1,7 @@
+---
+description: Configure a model endpoint for media translations and optional game installation assistance.
+---
+
 # AI assistant
 
 **Administration → Settings → AI assistant** connects Streamarr to one
