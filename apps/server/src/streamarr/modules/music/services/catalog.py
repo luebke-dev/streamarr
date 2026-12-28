@@ -168,7 +168,10 @@ class MusicCatalog:
             for group in groups:
                 if cover := previous.get(group["musicbrainz_id"]):
                     group["poster_path"] = cover
+        from streamarr.modules.automation.jobs.descriptions import queue_descriptions
+
         await self._artist_description(item, data, refresh=existing is not None)
+        await queue_descriptions(self.db, [item])
         if data.get("discography_deferred"):
             # Publish the artist's identity before the worker starts. Preserve
             # any previously complete discography until every page is available.

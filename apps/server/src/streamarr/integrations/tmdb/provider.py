@@ -4,7 +4,11 @@ from typing import Any
 import httpx
 
 from streamarr.infrastructure.http.http import make_async_client
-from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
+from streamarr.modules.metadata.providers.base import (
+    MetadataBase,
+    NormalizedMetadata,
+    translation_fields,
+)
 from streamarr.shared.retry import http_with_retries
 
 logger = logging.getLogger(__name__)
@@ -336,8 +340,13 @@ class TMDB(MetadataBase):
             min_age=parse_min_age(cert),
             credits=raw.get("aggregate_credits" if show else "credits") or {},
             seasons=(raw.get("seasons") or []) if show else [],
-            extra=raw,
+            extra=self._localized(raw),
         )
+
+    def _localized(self, fields: dict) -> dict:
+        if self.language and fields.get("overview"):
+            return {**fields, "description_language": self.language}
+        return fields
 
     async def get_show_external_ids(self, id: str):
         result = await self._request(endpoint=f"tv/{id}/external_ids")
@@ -345,6 +354,17 @@ class TMDB(MetadataBase):
 
     async def get_show_season(self, id: str | int, season_number: str):
         result = await self._request(endpoint=f"tv/{id}/season/{season_number}")
+        if isinstance(result, dict):
+            result = self._localized(result)
+            if isinstance(result.get("episodes"), list):
+                result = {
+                    **result,
+                    "episodes": [
+                        self._localized(ep)
+                        for ep in result["episodes"]
+                        if isinstance(ep, dict)
+                    ],
+                }
         return result
 
     async def get_popular_shows(self):
@@ -439,23 +459,19 @@ class TMDB(MetadataBase):
         endpoint = f"{media_type}/{tmdb_id}/translations"
         data = await self._request(endpoint)
 
-        result = {}
-        for entry in data.get("translations", []):
-            iso = entry.get("iso_639_1", "")
-            info = entry.get("data", {})
-            title = info.get("title") or info.get("name")
-            overview = info.get("overview")
-            tagline = info.get("tagline")
-
-            # Only store if there's actual translated content
-            if title or overview:
-                result[iso] = {
-                    "title": title,
-                    "description": overview,
-                    "tagline": tagline,
-                }
-
-        return result
+        translations = []
+        for entry in data.get("translations") or []:
+            if not isinstance(entry, dict):
+                continue
+            fields = entry.get("data")
+            if isinstance(fields, dict):
+                translations.append(
+                    (
+                        entry.get("iso_639_1", ""),
+                        {**fields, "title": fields.get("title") or fields.get("name")},
+                    )
+                )
+        return translation_fields(translations)
 
     async def close(self) -> None:
         """Clean up plugin resources."""

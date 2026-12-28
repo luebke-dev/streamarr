@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from streamarr.modules.automation.jobs.descriptions import protected, queue_descriptions
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -21,6 +22,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.services.media_hierarchy import episode_type, season_type
 from streamarr.modules.media.services.title_identity import match_catalog_title
 from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
+from streamarr.shared.media_languages import metadata_language
 
 if TYPE_CHECKING:
     from streamarr.modules.media.services.media import MediaService
@@ -72,7 +74,11 @@ def _update_child_fields(
         )
     )
     for field, value in fields.items():
-        if field in locked or value in (None, ""):
+        if (
+            field in locked
+            or (field == "description" and protected(extra))
+            or value in (None, "")
+        ):
             continue
         if field == "title" and not data.get("name"):
             continue
@@ -312,6 +318,8 @@ class MetadataService:
             )
         if translations and media_type in (MediaType.MOVIES, MediaType.SHOWS):
             await self._refresh_translations(item, plugin, external_id, kind)
+        if translations:
+            await queue_descriptions(self.db, [item])
         return MediaImport(item, created, seasons, episodes)
 
     async def refresh(
@@ -340,6 +348,7 @@ class MetadataService:
 
         if media_item.media_type == MediaType.GAMES:
             await self.fill_game_metadata([(media_item, normalized)])
+            await queue_descriptions(self.db, [media_item])
             await self.db.commit()
             await self.db.refresh(media_item)
             return media_item
@@ -383,6 +392,7 @@ class MetadataService:
             await self._import_genres(media_item, ms, normalized.extra)
             await self._import_platforms(media_item, ms, normalized.extra)
 
+        await queue_descriptions(self.db, [media_item])
         await self.db.commit()
         await self.db.refresh(media_item)
         logger.info("Refreshed metadata for %s", media_item.title)
@@ -505,7 +515,11 @@ class MetadataService:
             "min_age": n.min_age,
         }
         for attribute, value in values.items():
-            if value is None or attribute in locked:
+            if (
+                value is None
+                or attribute in locked
+                or (attribute == "description" and protected(extra))
+            ):
                 continue
             if missing_only and getattr(media_item, attribute) is not None:
                 continue
@@ -536,6 +550,7 @@ class MetadataService:
             "credits",
             "aggregate_credits",
             "metadata_provenance",
+            "manual_metadata",
             "locked_fields",
         }
         for key, value in extra.items():
@@ -639,15 +654,19 @@ class MetadataService:
         season, changed = await self._write_child(
             show, number, details, season=True, only_missing=only_missing
         )
+        targets = [season]
         episodes = 0
         for data in details.get("episodes") or []:
             episode_number = data.get("episode_number")
             if episode_number is None:
                 continue
-            _, updated = await self._write_child(
+            episode, updated = await self._write_child(
                 season, episode_number, data, season=False, only_missing=only_missing
             )
+            if updated:
+                targets.append(episode)
             episodes += updated
+        await queue_descriptions(self.db, targets)
         return season, int(changed), episodes
 
     async def _write_child(
@@ -686,6 +705,11 @@ class MetadataService:
             "description": data.get("overview"),
             "poster_path": data.get("poster_path" if season else "still_path"),
             "release_date": self.parse_date(data.get("air_date")),
+        }
+        data = {
+            k: v
+            for k, v in data.items()
+            if k not in {"metadata_provenance", "locked_fields", "manual_metadata"}
         }
         if item:
             if item.media_type == MediaType.SHOWS:
@@ -734,7 +758,19 @@ class MetadataService:
             configured_langs = await self._get_configured_languages(
                 media_item.media_type
             )
-            filtered = {k: v for k, v in translations.items() if k in configured_langs}
+            from streamarr.modules.automation.services.assistant import (
+                connection,
+                get_settings,
+            )
+
+            options = connection(await get_settings(self.db)).config.translation
+            if options.enabled:
+                configured_langs = [*configured_langs, *options.languages]
+            filtered = {
+                k: v
+                for k, v in translations.items()
+                if metadata_language(k) in configured_langs
+            }
             if filtered:
                 ts = TranslationService(self.db)
                 async with self.db.begin_nested():

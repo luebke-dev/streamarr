@@ -1,8 +1,6 @@
 """Metadata service for managing metadata provider configurations."""
 
-import base64
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
@@ -10,7 +8,7 @@ from typing import Any
 from cryptography.exceptions import InvalidTag
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.core.credentials import credential_cipher
+from streamarr.core.credentials import open_credential, seal_credential
 from streamarr.modules.metadata.providers.recordings import RecordingProvider
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -19,17 +17,9 @@ logger = logging.getLogger(__name__)
 _SAVED = "••••••••"
 
 
-def _seal_field(key: str, token: str) -> str:
-    nonce = os.urandom(12)
-    encrypted = credential_cipher(b"streamarr/metadata/v1").encrypt(nonce, token.encode(), key.encode())
-    return base64.urlsafe_b64encode(nonce + encrypted).decode("ascii")
-
-
 def _open_field(key: str, value: str) -> str | None:
     try:
-        data = base64.urlsafe_b64decode(value)
-        cipher = credential_cipher(b"streamarr/metadata/v1")
-        return cipher.decrypt(data[:12], data[12:], key.encode()).decode()
+        return open_credential(b"streamarr/metadata/v1", key, value)
     except (TypeError, ValueError, InvalidTag):
         logger.warning("Could not read the configured metadata credential for %s", key)
         return None
@@ -306,7 +296,9 @@ class MetadataService:
                 if not value:
                     await self.settings.delete(setting)
                     continue
-                value = _seal_field(setting, value.strip())
+                value = seal_credential(
+                    b"streamarr/metadata/v1", setting, value.strip()
+                )
             await self.settings.set(setting, value)
 
     async def validate_provider_config(

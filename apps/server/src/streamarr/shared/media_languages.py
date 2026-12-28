@@ -61,3 +61,17 @@ _CODES = {key: key for key in _ISO_MAP} | {
 def language_code(tag: str | None) -> str | None:
     """Only unambiguous ISO tags can authorize removing an audio stream."""
     return _CODES.get((tag or "").strip().lower().replace("_", "-").split("-")[0])
+
+
+def metadata_language(tag: object) -> str:
+    """Canonical provider language, including locales outside the audio preference list."""
+    if not isinstance(tag, str):
+        return ""
+    code = tag.strip().replace("_", "-").split("-", 1)[0].lower()
+    if not (code.isascii() and code.isalpha() and len(code) in {2, 3}) or code in {
+        "und",
+        "zxx",
+        "mul",
+    }:
+        return ""
+    return language_code(code) or code

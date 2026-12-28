@@ -4,11 +4,16 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.automation.jobs.descriptions import protected, source_key
+from streamarr.modules.automation.models.assistant import DescriptionJob
+from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
+from streamarr.modules.metadata.providers.base import translation_fields
+from streamarr.shared.media_languages import metadata_language
 
 logger = logging.getLogger(__name__)
 
@@ -17,62 +22,61 @@ class TranslationService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def get_translation(
-        self, media_item_guid: uuid.UUID, language: str
-    ) -> MediaItemTranslation | None:
-        """Get translation for a specific language."""
-        result = await self.db.execute(
-            select(MediaItemTranslation).where(
-                MediaItemTranslation.media_item_guid == media_item_guid,
-                MediaItemTranslation.language == language,
-            )
-        )
-        return result.scalar_one_or_none()
-
     async def get_translated_fields(
         self, media_item, user_language: str | None
     ) -> dict:
-        """
-        Get title/description/tagline in the user's preferred language.
-
-        Fallback chain:
-        1. Exact language match (e.g. "de")
-        2. First available translation
-        3. MediaItem original fields
-        """
-        # Normalize language (e.g. "de-DE" → "de")
-        lang = user_language.split("-")[0].lower() if user_language else "en"
-
-        # Try exact match
-        translation = await self.get_translation(media_item.guid, lang)
-        if translation:
-            return {
-                "title": translation.title or media_item.title,
-                "description": translation.description or media_item.description,
-                "tagline": translation.tagline or media_item.tagline,
-            }
-
-        # Try first available
-        result = await self.db.execute(
-            select(MediaItemTranslation)
-            .where(MediaItemTranslation.media_item_guid == media_item.guid)
-            .limit(1)
+        fields = (await self.localized_fields([media_item.guid], user_language)).get(
+            media_item.guid, {}
         )
-        fallback = result.scalar_one_or_none()
-        if fallback:
-            return {
-                "title": fallback.title or media_item.title,
-                "description": fallback.description or media_item.description,
-                "tagline": fallback.tagline or media_item.tagline,
-            }
-
-        # Original fields
         return {
-            "title": media_item.title,
-            "description": media_item.description,
-            "tagline": media_item.tagline,
+            key: fields.get(key) or getattr(media_item, key)
+            for key in ("title", "description", "tagline")
         }
 
+    async def localized_fields(self, guids, user_language: str | None) -> dict:
+        """One lookup for provider and generated fields. Never mutate the catalog originals."""
+        if not guids:
+            return {}
+        lang = metadata_language(user_language) or "en"
+        t = MediaItemTranslation
+        g = DescriptionJob
+        m = MediaItem
+        result = await self.db.execute(
+            select(
+                m.guid,
+                m.description,
+                m.extra_data,
+                t.title,
+                t.tagline,
+                t.description.label("provider"),
+                g.source_revision,
+                g.description.label("generated"),
+            )
+            .outerjoin(t, and_(t.media_item_guid == m.guid, t.language == lang))
+            .outerjoin(
+                g,
+                and_(g.item_guid == m.guid, g.language == lang, g.state == "complete"),
+            )
+            .where(m.guid.in_(guids), t.guid.is_not(None) | g.guid.is_not(None))
+        )
+        mapped = {}
+        for row in result:
+            description = row.provider if (row.provider or "").strip() else None
+            if protected(row.extra_data):
+                description = None
+            elif (
+                not description
+                and row.generated
+                and row.source_revision
+                == source_key(row.description, row.extra_data, lang)
+            ):
+                description = row.generated
+            mapped[row.guid] = {
+                "title": row.title,
+                "description": description,
+                "tagline": row.tagline,
+            }
+        return mapped
 
     async def set_translations_from_provider(
         self,
@@ -87,20 +91,17 @@ class TranslationService:
 
         now = datetime.now(UTC)
         rows = []
-        seen: set[str] = set()
-        for language, fields in translations.items():
-            lang = language.split("-")[0].lower()
-            if lang in seen:
-                continue
-            seen.add(lang)
-            rows.append({
-                "media_item_guid": media_item_guid,
-                "language": lang,
-                "title": fields.get("title"),
-                "description": fields.get("description") or fields.get("overview"),
-                "tagline": fields.get("tagline"),
-                "updated_at": now,
-            })
+        for lang, fields in translation_fields(translations.items()).items():
+            rows.append(
+                {
+                    "media_item_guid": media_item_guid,
+                    "language": lang,
+                    "title": fields.get("title"),
+                    "description": fields.get("description"),
+                    "tagline": fields.get("tagline"),
+                    "updated_at": now,
+                }
+            )
 
         if not rows:
             return 0
@@ -118,13 +119,13 @@ class TranslationService:
         await self.db.execute(stmt)
 
         logger.debug(
-            "Stored %d translations from provider for media=%s", len(rows), media_item_guid,
+            "Stored %d translations from provider for media=%s",
+            len(rows),
+            media_item_guid,
         )
         return len(rows)
 
-    async def apply_translations(
-        self, items: list, user_language: str | None
-    ) -> list:
+    async def apply_translations(self, items: list, user_language: str | None) -> list:
         """
         Apply translations to a list of Pydantic models (MediaItemSummary etc).
         Modifies title/description/tagline in place based on user language.
@@ -132,25 +133,11 @@ class TranslationService:
         if not items:
             return items
 
-        lang = user_language.split("-")[0].lower() if user_language else "en"
-
-        guids = [item.guid for item in items]
-        result = await self.db.execute(
-            select(MediaItemTranslation).where(
-                MediaItemTranslation.media_item_guid.in_(guids),
-                MediaItemTranslation.language == lang,
-            )
+        mapped = await self.localized_fields(
+            [item.guid for item in items], user_language
         )
-        translations_map = {t.media_item_guid: t for t in result.scalars().all()}
-
         for item in items:
-            t = translations_map.get(item.guid)
-            if t:
-                if t.title:
-                    item.title = t.title
-                if hasattr(item, "description") and t.description:
-                    item.description = t.description
-                if hasattr(item, "tagline") and t.tagline:
-                    item.tagline = t.tagline
-
+            for field, value in mapped.get(item.guid, {}).items():
+                if value and hasattr(item, field):
+                    setattr(item, field, value)
         return items

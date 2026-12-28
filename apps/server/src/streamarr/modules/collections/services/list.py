@@ -590,18 +590,13 @@ class ListService:
         # Apply translations to media items
         translation_map = {}
         if item_guids and language:
-            from streamarr.modules.metadata.models.media_translation import (
-                MediaItemTranslation,
+            from streamarr.modules.metadata.services.translation import (
+                TranslationService,
             )
 
-            lang = language.split("-")[0].lower()
-            tr_result = await self.db.execute(
-                select(MediaItemTranslation).where(
-                    MediaItemTranslation.media_item_guid.in_(item_guids),
-                    MediaItemTranslation.language == lang,
-                )
+            translation_map = await TranslationService(self.db).localized_fields(
+                item_guids, language
             )
-            translation_map = {t.media_item_guid: t for t in tr_result.scalars().all()}
 
         friend_watchers_map: dict[uuid.UUID, list[dict]] = {}
         if friend_watchers_for_user and item_guids:
@@ -614,7 +609,7 @@ class ListService:
             item_with_data = ListItemWithData.model_validate(item)
             media_data = media_map.get(item.item_guid)
             if media_data:
-                t = translation_map.get(media_data.guid)
+                t = translation_map.get(media_data.guid, {})
                 item_with_data.item_data = {
                     "guid": str(media_data.guid),
                     "media_type": media_data.media_type.value,
@@ -622,7 +617,7 @@ class ListService:
                     "updated_at": media_data.updated_at.isoformat()
                     if media_data.updated_at
                     else None,
-                    "title": t.title if t and t.title else media_data.title,
+                    "title": t.get("title") or media_data.title,
                     "poster_path": media_data.poster_path,
                     "content_rating": media_data.content_rating,
                     "min_age": media_data.min_age,
@@ -630,9 +625,7 @@ class ListService:
                     "release_date": media_data.release_date.isoformat()
                     if media_data.release_date
                     else None,
-                    "description": t.description
-                    if t and t.description
-                    else media_data.description,
+                    "description": t.get("description") or media_data.description,
                     "vote_average": getattr(media_data, "vote_average", None),
                 }
                 if friend_watchers_map:

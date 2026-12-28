@@ -26,7 +26,7 @@ import httpx
 
 from streamarr.infrastructure.http.http import make_async_client
 
-__all__ = ["UnsafeUrlError", "assert_safe_url", "safe_get"]
+__all__ = ["UnsafeUrlError", "assert_safe_url", "pinned_json", "safe_get"]
 
 
 class UnsafeUrlError(ValueError):
@@ -53,7 +53,7 @@ def _ip_is_disallowed(
     return block_private and ip.is_private
 
 
-def _resolve_host(host: str) -> list[ipaddress._BaseAddress]:
+def _resolve_host(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     # A bare IP literal resolves to itself; getaddrinfo covers hostnames.
     try:
         return [ipaddress.ip_address(host)]
@@ -63,7 +63,7 @@ def _resolve_host(host: str) -> list[ipaddress._BaseAddress]:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as exc:
         raise UnsafeUrlError(f"Cannot resolve host: {host}") from exc
-    addrs: list[ipaddress._BaseAddress] = []
+    addrs: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     for info in infos:
         sockaddr = info[4]
         try:
@@ -80,7 +80,7 @@ def _validate_and_resolve(
     *,
     allowed_schemes: tuple[str, ...],
     block_private: bool,
-) -> tuple[httpx.URL, ipaddress._BaseAddress]:
+) -> tuple[httpx.URL, ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Validate ``url`` and return its parsed form plus a pinned safe IP.
 
     Resolves the host exactly once and rejects the request if *any* resolved
@@ -132,10 +132,68 @@ def _host_header(url: httpx.URL) -> str:
     return bracketed
 
 
+def _pin(
+    url: httpx.URL, ip: ipaddress.IPv4Address | ipaddress.IPv6Address, kwargs: dict
+) -> tuple:
+    host = url.host
+    pinned_url = url.copy_with(host=str(ip))
+    headers = dict(kwargs.pop("headers", None) or {})
+    headers.setdefault("Host", _host_header(url))
+    extensions = dict(kwargs.pop("extensions", None) or {})
+    extensions.setdefault("sni_hostname", host)
+    return pinned_url, headers, extensions
+
+
+async def pinned_json(
+    method: str,
+    url: str,
+    *,
+    payload: dict | None = None,
+    headers: dict | None = None,
+    limit: int = 1024 * 1024,
+    request_seconds: float = 30,
+) -> tuple[int, dict]:
+    """One bounded request to an admin-configured HTTPS service. Never forward credentials."""
+    import json
+
+    target, address = await asyncio.to_thread(
+        _validate_and_resolve, url, allowed_schemes=("https",), block_private=False
+    )
+    if target.userinfo or target.fragment or target.query:
+        raise UnsafeUrlError("Invalid service URL")
+    pinned, h, extensions = _pin(target, address, {"headers": headers})
+    h["Accept-Encoding"] = "identity"
+    async with make_async_client(timeout=request_seconds, trust_env=False) as http:
+        async with http.stream(
+            method,
+            pinned,
+            json=payload,
+            headers=h,
+            extensions=extensions,
+            follow_redirects=False,
+        ) as response:
+            if response.status_code != 200:
+                return response.status_code, {}
+            if (
+                response.headers.get("content-encoding", "identity").lower()
+                != "identity"
+            ):
+                raise ValueError("Unexpected content encoding")
+            body = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=16384):
+                if len(body) + len(chunk) > limit:
+                    raise ValueError("Service response too large")
+                body.extend(chunk)
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        raise ValueError("Expected service object")
+    return 200, data
+
+
 async def _pinned_get(
     http: httpx.AsyncClient,
     url: httpx.URL,
-    ip: ipaddress._BaseAddress,
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
     **kwargs,
 ) -> httpx.Response:
     """GET ``url`` connecting to the pre-validated ``ip``.
@@ -146,12 +204,7 @@ async def _pinned_get(
     virtual-host routing and certificate verification still target the real
     hostname.
     """
-    host = url.host
-    pinned_url = url.copy_with(host=str(ip))
-    headers = dict(kwargs.pop("headers", None) or {})
-    headers.setdefault("Host", _host_header(url))
-    extensions = dict(kwargs.pop("extensions", None) or {})
-    extensions.setdefault("sni_hostname", host)
+    pinned_url, headers, extensions = _pin(url, ip, kwargs)
     return await http.get(
         pinned_url,
         follow_redirects=False,

@@ -4,31 +4,19 @@ import asyncio
 import uuid
 
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import select, text
 from sqlmodel import col
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.api.private_input import PrivateInputRoute
 from streamarr.modules.computing.services import runners
 from streamarr.modules.settings.models.setting import Setting
 from streamarr.modules.settings.services.store import SettingsService
 
 
-class _PrivateRunnerRoute(APIRoute):
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def route(request):
-            try:
-                return await handler(request)
-            except RequestValidationError:
-                # Validation errors for a missing field normally echo the whole
-                # registration body, including a sibling signing credential.
-                raise HTTPException(422, "Invalid runner settings") from None
-
-        return route
+class _PrivateRunnerRoute(PrivateInputRoute):
+    validation_message = "Invalid runner settings"
 
 
 router = APIRouter(route_class=_PrivateRunnerRoute)

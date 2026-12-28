@@ -15,6 +15,7 @@ from streamarr.modules.artwork.routes.overlays import router as overlays_router
 from streamarr.modules.auth.routes.api_keys import router as api_keys_router
 from streamarr.modules.auth.routes.auth import router as auth_router
 from streamarr.modules.auth.routes.sessions import router as sessions_router
+from streamarr.modules.automation.routes.assistant import router as assistant_router
 from streamarr.modules.automation.routes.mass_operations import (
     router as mass_operations_router,
 )
@@ -180,6 +181,7 @@ router.include_router(invites_router, prefix="/invites", tags=["invites"])
 router.include_router(friends_router, prefix="/friends", tags=["friends"])
 router.include_router(computing_router, prefix="/computing", tags=["computing"])
 router.include_router(metadata_router, prefix="/metadata", tags=["metadata"])
+router.include_router(assistant_router, prefix="/assistant", tags=["assistant"])
 
 router.include_router(search_router, prefix="/search", tags=["search"])
 router.include_router(admin_playbacks_router, prefix="/sessions", tags=["sessions"])

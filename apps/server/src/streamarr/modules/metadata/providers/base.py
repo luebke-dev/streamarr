@@ -2,8 +2,27 @@
 
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
+
+from streamarr.shared.media_languages import metadata_language
+
+
+def translation_fields(entries: Iterable[tuple[str, dict]]) -> dict[str, dict]:
+    """Merge regional provider variants field by field, preserving the first nonblank text."""
+    result: dict[str, dict] = {}
+    for locale, values in entries:
+        language = metadata_language(locale)
+        if not language or not isinstance(values, dict):
+            continue
+        for key in ("title", "description", "tagline"):
+            value = values.get(key)
+            if key == "description" and not value:
+                value = values.get("overview")
+            if isinstance(value, str) and value.strip():
+                result.setdefault(language, {}).setdefault(key, value.strip())
+    return result
 
 
 @dataclass

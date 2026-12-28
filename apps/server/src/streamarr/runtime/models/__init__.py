@@ -1,4 +1,6 @@
 __all__ = [
+    "AssistantSettings",
+    "DescriptionJob",
     "Platform",
     "Base",
     "ActivityLog",
@@ -94,6 +96,10 @@ from streamarr.modules.artwork.models.overlay import (
     OverlayTemplate,
 )
 from streamarr.modules.auth.models.api_key import ApiKey
+from streamarr.modules.automation.models.assistant import (
+    AssistantSettings,
+    DescriptionJob,
+)
 from streamarr.modules.automation.models.mass_operation import (
     MassOperationRule,
     MassOperationRun,
