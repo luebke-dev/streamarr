@@ -11,7 +11,7 @@ import tarfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from . import agent, pc, proton, wine
+from . import agent, managed, pc, proton, wine
 from .catalog import BY_KEY, DIRECT_STORES
 from .install import SetupError, ensure_installed
 from .recipes import INSTALLERS
@@ -137,21 +137,15 @@ def session(runner: str, home: Path) -> int:
                 and os.environ.get("STREAMARR_BUILD_PHASE")
                 and os.environ.get("STREAMARR_GE_PROTON") == "1"
             ):
-                from .managed import proton_session
-
-                return proton_session(command, home)
+                return managed.proton_session(command, home)
             elif os.environ.get("STREAMARR_BUILD_PHASE") == "setup":
-                from .managed import setup
-
-                return setup(command, runner)
+                return managed.setup(command, runner)
             else:
-                cwd = pc.working_directory(command, runner, home)
+                cwd = managed.working_directory(command, runner, home)
                 if runner == "linux" and os.environ.get("STREAMARR_GE_PROTON") == "1":
                     status = proton.run_game(command, home, cwd=cwd)
                 elif os.environ.get("STREAMARR_BUILD_PHASE") == "test":
-                    from .managed import test_launch
-
-                    status = test_launch(command, cwd)
+                    status = managed.test_launch(command, cwd)
                 else:
                     status = subprocess.run(command, cwd=cwd).returncode
             if runner == "wine":

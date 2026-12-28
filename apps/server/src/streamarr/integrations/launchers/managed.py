@@ -211,6 +211,24 @@ def execute(root: Path, operation: dict, runner: str) -> None:
     )
 
 
+def working_directory(command: list[str], runner: str, home: Path) -> Path:
+    index = 1 if runner in {"wine", "proton"} else 0
+    exe = Path(command[index])
+    folder = Path(os.environ.get("GAME_WORKING_DIR") or exe.parent)
+    if not folder.is_absolute() or not folder.is_dir():
+        raise SetupError("Select an existing, absolute game working directory.")
+    if os.environ.get("STREAMARR_BUILD_PHASE") in {"test", "play"}:
+        return prepare_player(command, runner, home, folder)
+    if os.environ.get("STREAMARR_GAME_WORKSPACE") == "1":
+        if exe.parent != folder or exe.suffix.lower() != ".exe":
+            raise SetupError(
+                "Select a Windows executable in the read-only game directory."
+            )
+        folder = pc.prepare_workspace(folder.resolve(), home)
+        command[index] = str(folder / exe.name)
+    return folder
+
+
 def prepare_player(command: list[str], runner: str, home: Path, cwd: Path) -> Path:
     index = 1 if runner in {"wine", "proton"} else 0
     source = _target()
@@ -248,7 +266,7 @@ def prepare_player(command: list[str], runner: str, home: Path, cwd: Path) -> Pa
             if relative.is_absolute() or ".." in relative.parts or not relative.parts:
                 raise SetupError("Invalid private directory.")
             private[source / relative] = prefix / relative
-    folder = pc._workspace(
+    folder = pc.prepare_workspace(
         source,
         home,
         private=private,
@@ -398,7 +416,7 @@ def proton_session(command: list[str], home: Path) -> int:
             cmd = ["umu-run", *command]
             if phase == "setup":
                 return setup(cmd, "proton")
-            cwd = pc.working_directory(cmd, "proton", home)
+            cwd = working_directory(cmd, "proton", home)
             if phase == "test":
                 return test_launch(cmd, cwd)
             return subprocess.run(cmd, cwd=cwd).returncode

@@ -82,7 +82,7 @@ def _play(player, policy, monkeypatch):
     monkeypatch.setenv("GAME_WORKING_DIR", str(target))
     (runner.CONTROL / "policy.json").write_text(json.dumps(policy))
     command = ["wine", str(target / "bin/play.exe")]
-    cwd = pc.working_directory(command, "wine", player)
+    cwd = runner.working_directory(command, "wine", player)
     assert Path(command[1]) == cwd / "bin/play.exe"
     assert (cwd / "asset.bin").samefile(target / "asset.bin")
     assert (cwd / "game-data/game.ini").stat().st_mode & 0o777 == 0o600
@@ -318,7 +318,7 @@ def test_proton_rechecks_approved_packages_and_limits_the_runtime_mounts(
     (runner.CONTROL / "policy.json").write_text(json.dumps(config))
     env = Mock(return_value=nullcontext({}))
     monkeypatch.setattr(runner.proton, "environment", env)
-    monkeypatch.setattr(pc, "working_directory", Mock(return_value=target))
+    monkeypatch.setattr(runner, "working_directory", Mock(return_value=target))
     args = [str((runner.PACKAGE if phase == "setup" else target) / "play.exe")]
 
     def check(cmd, *args_for_phase, **kwargs):

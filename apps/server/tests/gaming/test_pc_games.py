@@ -7,7 +7,13 @@ from unittest.mock import patch
 
 import pytest
 
-from streamarr.integrations.launchers import bootstrap, pc, private_data, proton
+from streamarr.integrations.launchers import (
+    bootstrap,
+    managed,
+    pc,
+    private_data,
+    proton,
+)
 from streamarr.integrations.launchers.install import SetupError
 
 
@@ -18,13 +24,13 @@ def test_working_directory_allows_nested_executables(tmp_path, runner, monkeypat
     exe.parent.mkdir(parents=True)
     exe.touch()
     command = (["wine"] if runner == "wine" else []) + [str(exe), "one argument"]
-    assert pc.working_directory(command, runner, tmp_path) == exe.parent
+    assert managed.working_directory(command, runner, tmp_path) == exe.parent
     monkeypatch.setenv("GAME_WORKING_DIR", str(folder))
-    assert pc.working_directory(command, runner, tmp_path) == folder
+    assert managed.working_directory(command, runner, tmp_path) == folder
     for invalid in ("bin", str(folder / "missing")):
         monkeypatch.setenv("GAME_WORKING_DIR", invalid)
         with pytest.raises(SetupError):
-            pc.working_directory(command, runner, tmp_path)
+            managed.working_directory(command, runner, tmp_path)
 
 
 def test_working_copy_private_bounded_without_copying_assets(tmp_path, monkeypatch):
@@ -39,11 +45,11 @@ def test_working_copy_private_bounded_without_copying_assets(tmp_path, monkeypat
     monkeypatch.setenv("STREAMARR_GAME_WORKSPACE", "1")
     exe = install / "play.EXE"
     with pytest.raises(SetupError, match="read-only"):
-        pc.working_directory([str(exe)], "linux", first)
+        managed.working_directory([str(exe)], "linux", first)
     monkeypatch.setattr(os, "statvfs", lambda _: SimpleNamespace(f_flag=os.ST_RDONLY))
     for player in first, second:
         command = ["wine", str(exe), "-option"]
-        folder = pc.working_directory(command, "wine", player)
+        folder = managed.working_directory(command, "wine", player)
         assert folder.parent == player
         assert command == ["wine", str(folder / exe.name), "-option"]
         assert (folder / "assets.bin").readlink() == install / "assets.bin"
@@ -51,17 +57,17 @@ def test_working_copy_private_bounded_without_copying_assets(tmp_path, monkeypat
         assert not (folder / "test.dll").is_symlink()
         assert (folder / "profile.ini").read_bytes() == b"fixture"
         (folder / "profile.ini").write_bytes(b"private")
-        assert pc.working_directory([str(exe)], "linux", player) == folder
+        assert managed.working_directory([str(exe)], "linux", player) == folder
         assert (folder / "profile.ini").read_bytes() == b"private"
         assert (install / "profile.ini").read_bytes() == b"fixture"
     (folder / exe.name).unlink()
     (folder / exe.name).symlink_to(tmp_path / "other")
     with pytest.raises(SetupError, match="conflicting"):
-        pc.working_directory([str(exe)], "linux", second)
+        managed.working_directory([str(exe)], "linux", second)
     assert not (tmp_path / "other").exists()
     monkeypatch.setattr(private_data, "MAX_BYTES", 1)
     with pytest.raises(SetupError, match="limit"):
-        pc.working_directory([str(exe)], "linux", first)
+        managed.working_directory([str(exe)], "linux", first)
 
 
 def test_refuse_source_symlink_and_nested_working_copy(tmp_path, monkeypatch):
@@ -73,9 +79,9 @@ def test_refuse_source_symlink_and_nested_working_copy(tmp_path, monkeypatch):
     link.symlink_to(home)
     monkeypatch.setattr(os, "statvfs", lambda _: SimpleNamespace(f_flag=os.ST_RDONLY))
     with pytest.raises(SetupError, match="Unsupported"):
-        pc._workspace(source, home)
+        pc.prepare_workspace(source, home)
     with pytest.raises(SetupError):
-        pc._workspace(tmp_path, home)
+        pc.prepare_workspace(tmp_path, home)
 
 
 def test_native_driver_detection_is_opt_in(monkeypatch):

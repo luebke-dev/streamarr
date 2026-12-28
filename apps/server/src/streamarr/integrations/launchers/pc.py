@@ -35,7 +35,7 @@ def _copy_file(src: Path, dst: Path) -> None:
         staged.replace(dst)
 
 
-def _workspace(
+def prepare_workspace(
     source: Path,
     home: Path,
     *,
@@ -176,26 +176,6 @@ class _Workspace:
             dst.unlink()
         if not dst.is_symlink():
             dst.symlink_to(replacement, target_is_directory=True)
-
-
-def working_directory(command: list[str], runner: str, home: Path) -> Path:
-    index = 1 if runner in {"wine", "proton"} else 0
-    exe = Path(command[index])
-    folder = Path(os.environ.get("GAME_WORKING_DIR") or exe.parent)
-    if not folder.is_absolute() or not folder.is_dir():
-        raise SetupError("Select an existing, absolute game working directory.")
-    if os.environ.get("STREAMARR_BUILD_PHASE") in {"test", "play"}:
-        from .managed import prepare_player
-
-        return prepare_player(command, runner, home, folder)
-    if os.environ.get("STREAMARR_GAME_WORKSPACE") == "1":
-        if exe.parent != folder or exe.suffix.lower() != ".exe":
-            raise SetupError(
-                "Select a Windows executable in the read-only game directory."
-            )
-        folder = _workspace(folder.resolve(), home)
-        command[index] = str(folder / exe.name)
-    return folder
 
 
 def configure_nvapi() -> None:
