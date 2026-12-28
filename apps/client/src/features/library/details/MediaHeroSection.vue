@@ -8,11 +8,11 @@
   >
     <div
       class="media-backdrop"
-      :class="{ 'has-art': backdropUrl || live }"
+      :class="{ 'has-art': backdropUrl || live || video }"
       :style="{ minHeight: height }"
     >
       <div
-        v-if="backdropUrl || live"
+        v-if="backdropUrl || live || video"
         :key="live?.session_id"
         class="absolute-full hero-surface"
         :class="{ 'with-game': live }"
@@ -32,7 +32,13 @@
           :key="live.session_id"
           :session-id="live.session_id"
           :ticket="live.preview_ticket"
+          :still="live.preview_views?.hero === 'still'"
           hero
+        />
+        <LiveMediaPreview
+          v-else-if="video && media?.guid"
+          :key="media.guid"
+          :hero-guid="media.guid"
         />
       </div>
       <div class="absolute-full bg-gradient-overlay"></div>
@@ -136,6 +142,7 @@
 import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterFallback from '../artwork/PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import LiveMediaPreview from '../home/LiveMediaPreview.vue'
 import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { computed, ref } from 'vue'
 import { getTmdbImageUrl } from 'src/shared/composables/useMediaFormatters'
@@ -147,6 +154,7 @@ const props = defineProps({
   seasonShow: Object,
   game: Boolean,
   gamePreview: Object,
+  video: Boolean,
   music: Boolean,
   /**
    * URL for the backdrop image

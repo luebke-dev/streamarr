@@ -216,7 +216,10 @@
             />
             <q-select
               class="filter-control"
-              :model-value="modelValue.is_favorite"
+              :disable="modelValue.availability === 'missing_favorites'"
+              :model-value="
+                modelValue.availability === 'missing_favorites' ? 'true' : modelValue.is_favorite
+              "
               :options="favoriteOptions"
               :label="$t('searchResultsPage.filterFavorite')"
               emit-value
@@ -471,7 +474,9 @@ const activeFilterChips = computed(() => {
 })
 
 function emitField(key, value) {
-  emit('update:modelValue', { ...props.modelValue, [key]: value })
+  const next = { ...props.modelValue, [key]: value }
+  if (key === 'availability' && value === 'missing_favorites') next.is_favorite = null
+  emit('update:modelValue', next)
 }
 
 function listValue(key, fallbackKey) {

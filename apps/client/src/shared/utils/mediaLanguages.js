@@ -29,6 +29,8 @@ export const MEDIA_LANGUAGES = [
 ]
 
 export const SUBTITLE_LANGUAGES_OFF = { value: null, label: 'Off', flag: '🚫' }
+export const LIBRARY_LANGUAGES = [...MEDIA_LANGUAGES, { value: 'nl', label: 'Nederlands' }]
+
 export const SUBTITLE_LANGUAGES = MEDIA_LANGUAGES
 
 export function getMediaLanguageLabel(code) {

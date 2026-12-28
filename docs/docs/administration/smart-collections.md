@@ -61,12 +61,17 @@ Open **Administration → Libraries**, select a library and open **Cards & overl
 | --- | --- |
 | Movies and shows | Availability, resolution, HDR, age rating and progress |
 | Music | Availability, file format, age rating and progress |
-| Games | Availability and age rating |
+| Games | Availability, age rating, active play time and parking countdown |
 | Books and audiobooks | Availability, file format, age rating and progress, configured separately |
 
-The **Continue** tab also controls the release year and, for movies, shows and games, the live preview. Turning off previews keeps the active frame and playback controls available. The progress bar follows the current episode or track. Games have no progress bar.
+The **Continue** tab also controls the release year. Availability is off by default on Continue cards. The progress bar follows the current episode or track. For games, active play time and the parking countdown have separate switches. They start enabled on Continue cards and disabled on posters. Built-in badges respect the viewer’s permissions, playback rules and progress. They leave the source artwork unchanged.
 
-New libraries start with these switches enabled. On upgrade, the Continue cards copy the library’s existing badge settings once. Built-in badges use the viewer’s current permissions, playback rules and progress. They do not modify the source image. See [Reading poster badges](../user-guide/dashboard.md#reading-poster-badges) for the video quality rules.
+### Live previews
+
+In **Cards & overlays → Live preview**, choose the behavior of **Continue** and **Detail page backdrop** independently. Choose **Cover only** to avoid requesting preview images. Use **Still image** for a single frame. Restrictions under **Over Streamarr Link** can reduce or disable previews when away from home.
+
+- **Games** can show silent live images, including while a game is parked. Small cards use up to 6 JPEG frames per second. Detail pages support up to 30 FPS and a maximum width of 2,560 pixels. The lowest applicable server, network and device limit wins. Watching a preview never takes a controller or extends a session. Set the [encoder limit](game-streaming.md#preview-capacity) on each Coordinator.
+- **Movies and shows** can follow the active scene using existing seek thumbnails. Choose an interval from 10 to 60 seconds. This reads playback position without starting another player or changing progress. If a preview is unavailable, the artwork stays visible.
 
 ### Custom artwork
 

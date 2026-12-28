@@ -188,7 +188,9 @@ Treat game video as SDR. Choosing 120 FPS, HEVC or AV1 does not enable HDR. The 
 
 On desktop, closing the game window opens the same choice as going back. Choose **Keep active** to return later, or end the session to free server resources. Save your progress before ending a game.
 
-If the connection drops, the session can stay parked after the last display disconnects. Its card in **Continue** keeps pulsing and shows **Parked**. Rejoin it before the timeout expires. Where **Session without connected devices** is available, set how long the game and any broadcast may continue. The broadcast timeout cannot exceed the game timeout. A shorter server limit still applies.
+When the last display disconnects, the server can keep the session parked. The **Continue** card can show the remaining time. An unlimited session has no countdown. The play timer measures time with a connected player and excludes parking. Rejoin before the server deadline to continue your session.
+
+Open the game's detail page on another device to see the live picture when your administrator allows previews. A preview has no audio or controls. In your gaming settings, **Game detail preview frame rate** defaults to automatic, up to 30 FPS on Wi-Fi or Ethernet and 12 FPS on cellular. The library or host can set a lower limit.
 
 !!! warning "Leaving a game running can keep it public"
     Check **When leaving the game running** before disconnecting. Use the broadcast stop action first if you want to stop publishing while the game stays open. Use **End session** to stop the game for all connected devices. Save in the game before ending it.

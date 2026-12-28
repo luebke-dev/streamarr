@@ -28,7 +28,9 @@
         <PosterArtwork
           :media="badgeMedia"
           :src="
-            item.live?.preview && badges?.live_preview !== false
+            item.live?.preview &&
+            item.live?.preview_views?.card !== 'off' &&
+            badges?.live_preview !== false
               ? 'data:image/jpeg;base64,' + item.live.preview
               : artwork
           "
@@ -39,15 +41,20 @@
           no-transition
         />
         <LiveGamePreview
-          v-if="item.live?.preview_ticket && badges?.live_preview !== false"
+          v-if="
+            item.live?.preview_ticket &&
+            item.live?.preview_views?.card !== 'off' &&
+            badges?.live_preview !== false
+          "
           :key="item.live.session_id"
+          :still="item.live.preview_views?.card === 'still'"
           :session-id="item.live.session_id"
           :ticket="item.live.preview_ticket"
         />
         <LiveMediaPreview
           v-else-if="scene && badges?.live_preview"
           :key="scene.key"
-          :path="scene.path"
+          :path="scenePreviewPath(scene, badges.scene_preview)"
         />
       </span>
       <PosterBadges :badges="cardBadges(badges)" inset />
@@ -90,6 +97,7 @@ import PosterBadges from '../artwork/PosterBadges.vue'
 import PosterCaption from '../artwork/PosterCaption.vue'
 import PosterArtwork from '../artwork/PosterArtwork.vue'
 import LiveMediaPreview from './LiveMediaPreview.vue'
+import { scenePreviewPath } from 'src/features/remote-control/playbackScene'
 
 const props = defineProps({
   item: { type: Object, required: true },

@@ -60,7 +60,11 @@ Administrators receive notifications when someone needs to review a request or i
 
 ## Inspect and recover files
 
-**Administration → Missing** lists monitored titles that still need a file and excludes downloads already in progress. Follow upgrades under **Downloads**. Open a title to inspect ranking, matching formats and history.
+In [Search](../user-guide/search.md#the-filter-bar), choose **Availability → Favorites with missing files** to find gaps in your own collection. Follow running upgrades under **Downloads**. On a title’s detail page, use **Acquisition** to review release ranking, searches and requests.
+
+Administrators can open **More → File history** on a title’s detail page. **Events** shows recorded downloads, imports, conversions, replacements, restores and removals, newest first. Opening a series or album also includes episodes or tracks. A scan can report a missing file without knowing why it disappeared. Earlier jobs may have only a file name or a queue record.
+
+Select **Restorable** to see available copies. Check the episode, file name and recovery deadline, then choose **Restore** and confirm. Streamarr checks that the copy belongs to the selected title. Both the history and restore actions require administrator access.
 
 For manual import, open the exact movie or episode, select **Acquisition**, and enter a server file path under a configured storage root. The video must pass the media probe. The file stays at its current location.
 
@@ -72,4 +76,6 @@ Choose the import mode under **Settings → Automation → Requests and imports*
 | `library` | Copy to the library under the configured name, then remove the source after a successful transfer. |
 | `hardlink` | Preserve the source for seeding. Use a hardlink where possible and copy across filesystems. |
 
-On upgrade, Streamarr keeps a recoverable old file beside its original path. Restore refuses to overwrite a file. Shared multi-episode files are protected from removal while another episode references them. Open **Administration → Replaced files** to restore a previous version when the original path is free. These copies still occupy storage on the original filesystem.
+When an upgrade replaces a file, Streamarr keeps the previous copy beside its original path. Restoring it requires that path to be free. A file shared by multiple episodes stays in place while another episode references it.
+
+When [favorite optimization](libraries.md#optimize-favorites) replaces a file, restoring the original swaps it back in place of the verified optimized copy. Streamarr skips that file during future optimization. All recovery copies occupy space on the original filesystem.

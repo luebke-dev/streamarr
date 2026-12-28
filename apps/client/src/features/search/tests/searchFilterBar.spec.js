@@ -59,3 +59,21 @@ it('uses legacy IDs when multi-selects are empty and only summarizes collapsed g
   expect(view.find('.active-filter-strip').exists()).toBe(false)
   view.unmount()
 })
+
+it('offers incomplete favorites in the primary filters and clears a conflicting exclusion', async () => {
+  const view = render({ is_favorite: 'false' })
+  await view.setProps({ expanded: true })
+  const field = view
+    .findAllComponents(QSelect)
+    .find((c) => c.props('label') === 'searchResultsPage.filterAvailability')
+  expect(field.props('options')).toContainEqual({
+    label: 'searchResultsPage.missingFavorites',
+    value: 'missing_favorites',
+  })
+  field.vm.$emit('update:modelValue', 'missing_favorites')
+  expect(view.emitted('update:modelValue').at(-1)[0]).toMatchObject({
+    availability: 'missing_favorites',
+    is_favorite: null,
+  })
+  view.unmount()
+})

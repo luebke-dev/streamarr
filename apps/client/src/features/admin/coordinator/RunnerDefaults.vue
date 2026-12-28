@@ -99,6 +99,27 @@
                 :suffix="key.endsWith('_secs') ? 's' : ''"
               />
             </div>
+            <q-separator class="q-my-lg" />
+            <div class="text-subtitle1 q-mb-sm">{{ t('adminOverlays.badges.live_preview') }}</div>
+            <p>{{ t('runner.previewHelp') }}</p>
+            <div class="fields">
+              <q-select
+                v-model="form.preview_encoders"
+                :options="[0, 1, 2, 3, 4]"
+                :disable="busy"
+                :label="t('runner.previewSlots')"
+                dark
+                dense
+                outlined
+              />
+              <q-toggle
+                v-model="form.preview_hardware_only"
+                :disable="busy || !form.preview_encoders"
+                :label="t('runner.previewHardware')"
+                dark
+                dense
+              />
+            </div>
           </section>
           <section v-if="section === 'hostDefaults'">
             <p>{{ t('runner.hostHelp') }}</p>

@@ -14,6 +14,10 @@ Open **Administration → Settings**. This page affects the whole server. Person
 - **Friends** is off by default. Signed-in users can find all open [parties](../user-guide/watch-parties.md) for games and videos they can access. Enable it to limit discovery to accepted friends of the host. Existing memberships remain valid. A code lets other users join while library permissions and age limits still apply. Turning Friends off preserves friendships.
 - **Keep favorites** protects favorites during automatic cleanup. Automatic downloads have separate switches under **Automation**.
 
+## Banners
+
+Open **Banners** to [schedule a notice](banners.md) for all signed-in users. The **+** button opens the editor. Each banner has its own schedule and active switch.
+
 ## Sign-in
 
 Local sign-in and OpenID Connect (OIDC) can coexist. Keep a working local administrator account while testing a new provider.

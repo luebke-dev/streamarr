@@ -16,6 +16,7 @@ export function buildAvailabilityOptions(t) {
     { label: t('searchResultsPage.availLocal'), value: 'local' },
     { label: t('searchResultsPage.availReleases'), value: 'releases' },
     { label: t('searchResultsPage.availNone'), value: 'none' },
+    { label: t('searchResultsPage.missingFavorites'), value: 'missing_favorites' },
   ]
 }
 

@@ -22,7 +22,10 @@ export function useGameResume(gameId, router, warn, canResume = () => true) {
   const preview = computed(() => {
     const matches = games.value.filter(
       (row) =>
-        row.media_id === gameId?.value && row.session_id && (row.preview_ticket || row.preview),
+        row.media_id === gameId?.value &&
+        row.session_id &&
+        row.preview_views?.hero !== 'off' &&
+        (row.preview_ticket || row.preview),
     )
     return matches.find((row) => !isParkedGame(row)) ?? matches[0]
   })

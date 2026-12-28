@@ -35,7 +35,7 @@ Select **Filters** above the results to adjust your search. Remove an individual
     | Type | Movies, shows, games, music, books |
     | Genres | One or more genres |
     | Platforms | Game platforms |
-    | Availability | Local or downloadable, local only, releases only or no source |
+    | Availability | Local or downloadable, local only, releases only, no source or favorites with missing files |
     | Sort by / Order | Relevance, title, release date, added, updated — ascending or descending |
     | Year from / to | A release-year range |
 
@@ -49,6 +49,12 @@ Select **Filters** above the results to adjust your search. Remove an individual
 
 !!! tip "Bookmark your searches"
     The query and every filter are stored in the page URL. Bookmark or share the URL to return to exactly the same filtered view later.
+
+### Find incomplete favorites
+
+Choose **Availability → Favorites with missing files**. You can leave the search box empty. Only favorites from your own account appear. A downloadable release still counts as missing until a local file is available.
+
+A favorite series appears even if just one released episode is missing. Upcoming episodes and episodes without a known air date are skipped. A favorite album appears when a track is missing. Tracks on upcoming albums are excluded. Results respect your library and age restrictions.
 
 ### Browsing Without a Query
 

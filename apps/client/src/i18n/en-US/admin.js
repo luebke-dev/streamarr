@@ -31,7 +31,6 @@ export default {
     invites: 'Invites',
     lists: 'Lists',
     system: 'System',
-    banners: 'Banners',
     settings: 'Settings',
     tasks: 'Tasks',
     logs: 'Logs',
@@ -49,9 +48,14 @@ export default {
       oidc: 'Sign-in',
       permissions: 'Permissions',
       automation: 'Automation',
+      banners: 'Banners',
       backups: 'Backups',
     },
     features: 'Features for all users',
+    banners: {
+      title: 'System banners',
+      description: 'Schedule announcements for everyone and choose how long they stay visible.',
+    },
     system: {
       title: 'Server',
       description:
@@ -377,9 +381,10 @@ export default {
     reindex_shows_name: 'Reindex Shows (Elasticsearch)',
     reindex_shows_desc: 'Reindex all TV shows in Elasticsearch.',
   },
-  // Admin Banners Page
   adminBanners: {
-    title: 'System Banners',
+    empty: 'No banners yet',
+    dismissible: 'Allow users to dismiss this banner',
+    invalidDates: 'The end must be after the start.',
     createBanner: 'Create Banner',
     editBanner: 'Edit Banner',
     deleteBanner: 'Delete Banner',

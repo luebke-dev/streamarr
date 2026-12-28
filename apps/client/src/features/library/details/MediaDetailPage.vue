@@ -34,6 +34,7 @@
         :media="mediaItem"
         :backdrop-url="heroBackdropUrl"
         :game-preview="gamePreview"
+        :video="isMovie || isShow || isEpisode || isSeason"
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
         :title="heroTitle"
@@ -62,9 +63,23 @@
 
         <template v-if="isMusicType" #pre-title>
           <div class="record-credit">
-            <span>{{ $t(isArtist ? 'audioPlayer.artistType' : isAlbum ? 'audioPlayer.albumType' : 'audioPlayer.trackType') }}</span>
-            <router-link v-if="isSong && showItem && showItem.guid !== parentItem?.guid" :to="'/media/'+showItem.guid">{{ showItem.title }}</router-link>
-            <router-link v-if="parentItem" :to="'/media/'+parentItem.guid">{{ parentItem.title }}</router-link>
+            <span>{{
+              $t(
+                isArtist
+                  ? 'audioPlayer.artistType'
+                  : isAlbum
+                    ? 'audioPlayer.albumType'
+                    : 'audioPlayer.trackType',
+              )
+            }}</span>
+            <router-link
+              v-if="isSong && showItem && showItem.guid !== parentItem?.guid"
+              :to="'/media/' + showItem.guid"
+              >{{ showItem.title }}</router-link
+            >
+            <router-link v-if="parentItem" :to="'/media/' + parentItem.guid">{{
+              parentItem.title
+            }}</router-link>
           </div>
         </template>
 
@@ -103,7 +118,11 @@
               />
               <q-chip
                 v-if="isAlbum && children.length > 0"
-                :label="[$t('audioPlayer.trackCount', children.length), albumLength].filter(Boolean).join(' · ')"
+                :label="
+                  [$t('audioPlayer.trackCount', children.length), albumLength]
+                    .filter(Boolean)
+                    .join(' · ')
+                "
                 color="info"
                 text-color="white"
                 size="sm"
@@ -134,22 +153,45 @@
         </template>
 
         <template #actions>
-          <div v-if="(episode || progress) && !isUnavailable && (isMovie || isEpisode || isShow || isSeason)" class="resume-line">
+          <div
+            v-if="
+              (episode || progress) &&
+              !isUnavailable &&
+              (isMovie || isEpisode || isShow || isSeason)
+            "
+            class="resume-line"
+          >
             <strong v-if="episode">{{ episode.title }}</strong>
             <template v-if="progress?.ratio">
-              <q-linear-progress rounded size="5px" :value="progress.ratio" color="primary" track-color="grey-6" />
+              <q-linear-progress
+                rounded
+                size="5px"
+                :value="progress.ratio"
+                color="primary"
+                track-color="grey-6"
+              />
               <span>{{ $t('mediaDetail.remainingMinutes', { count: progress.minutes }) }}</span>
             </template>
           </div>
           <div v-if="gameDownloading" class="q-mb-md" role="status">
-            <div class="q-mb-xs">{{ $t('mediaDetail.downloading', { percent: gameProgress }) }}</div>
-            <q-linear-progress rounded size="5px" :value="gameProgress / 100" :indeterminate="!gameProgress" />
+            <div class="q-mb-xs">
+              {{ $t('mediaDetail.downloading', { percent: gameProgress }) }}
+            </div>
+            <q-linear-progress
+              rounded
+              size="5px"
+              :value="gameProgress / 100"
+              :indeterminate="!gameProgress"
+            />
           </div>
           <p v-if="isGame && availability?.status === 'setup_required'" class="text-body2 q-mb-sm">
             {{ $t('playPage.gameSetupRequired') }}
           </p>
           <GameVersionSelect
-            v-if="isGame && (availability?.status === 'available' || mediaItem.game_editions?.length > 1)"
+            v-if="
+              isGame &&
+              (availability?.status === 'available' || mediaItem.game_editions?.length > 1)
+            "
             :key="mediaItem.guid + ':' + (availability?.status === 'available')"
             :game-id="mediaItem.guid"
             :editions="mediaItem.game_editions"
@@ -165,6 +207,8 @@
             :show-instant-mix="!isGame && !isMusicType && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
             :show-admin="showAdminTools"
+            :show-history="authStore.isSuperuser"
+            @history="historyOpen = true"
             @admin="adminOpen = true"
             :is-favorited="isFavorited"
             :monitored="favoriteMonitored"
@@ -220,14 +264,22 @@
               />
               <q-btn
                 v-if="(isArtist || isSong) && mediaItem.guid"
-                outline color="grey-7" icon="mdi-radio-tower" size="md"
-                :aria-label="$t('audioPlayer.mix.radio')" @click="openMusicMix('radio', mediaItem.guid)"
+                outline
+                color="grey-7"
+                icon="mdi-radio-tower"
+                size="md"
+                :aria-label="$t('audioPlayer.mix.radio')"
+                @click="openMusicMix('radio', mediaItem.guid)"
               >
                 <q-tooltip>{{ $t('audioPlayer.mix.radio') }}</q-tooltip>
               </q-btn>
               <MusicDownloadButton
-                v-if="isAlbum && mediaItem.guid" :key="mediaItem.guid"
-                kind="album" :guid="mediaItem.guid" :title="mediaItem.title" :prepare="offlineAlbum"
+                v-if="isAlbum && mediaItem.guid"
+                :key="mediaItem.guid"
+                kind="album"
+                :guid="mediaItem.guid"
+                :title="mediaItem.title"
+                :prepare="offlineAlbum"
               />
               <MusicQueueButton
                 v-if="canQueue && isMusicType && !isUnavailable"
@@ -285,7 +337,14 @@
           <div v-if="showOffline && downloadError" class="text-negative text-caption" role="alert">
             {{ downloadError }}
           </div>
-          <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
+          <PlaybackChoices
+            v-if="(isMovie || isEpisode) && !isUnavailable"
+            :key="mediaItem.guid"
+            :files="files"
+            :runtime="mediaItem.runtime"
+            :user-data="playbackData"
+            @change="playQuery = $event"
+          />
         </template>
       </MediaHeroSection>
 
@@ -294,14 +353,21 @@
         <div class="detail-grid" :class="{ 'with-cast': castMembers.length }">
           <div class="detail-main">
             <!-- Description/Overview -->
-            <div v-if="mediaItem.description && !(isMusicType && [parentItem?.title, showItem?.title].includes(mediaItem.description))" class="media-description">
+            <div
+              v-if="
+                mediaItem.description &&
+                !(
+                  isMusicType &&
+                  [parentItem?.title, showItem?.title].includes(mediaItem.description)
+                )
+              "
+              class="media-description"
+            >
               <p class="text-grey-3 text-body1 line-height-lg">
                 {{ mediaItem.description }}
               </p>
               <ArtistBiographySource v-if="isArtist" :artist="mediaItem" />
             </div>
-
-
 
             <!-- Type-specific sections -->
             <MediaChildrenSection
@@ -330,13 +396,16 @@
           <MediaCastRow v-if="castMembers.length" :cast-members="castMembers" class="detail-cast" />
         </div>
 
-            <!-- Similar items row (movies + shows) -->
-            <SimilarMediaRow
-              v-if="(isMovie || isShow) && mediaItem && mediaItem.guid"
-              :item-guid="mediaItem.guid"
-              :item-title="mediaItem.title"
-            />
+        <!-- Similar items row (movies + shows) -->
+        <SimilarMediaRow
+          v-if="(isMovie || isShow) && mediaItem && mediaItem.guid"
+          :item-guid="mediaItem.guid"
+          :item-title="mediaItem.title"
+        />
 
+        <q-dialog v-if="authStore.isSuperuser" v-model="historyOpen">
+          <MediaFileHistory :key="mediaItem.guid" :item="mediaItem" @restored="loadMediaItem" />
+        </q-dialog>
         <q-dialog v-if="showAdminTools" v-model="adminOpen">
           <q-card class="admin-sheet">
             <q-bar class="bg-dark">
@@ -345,37 +414,37 @@
               <q-btn v-close-popup flat round icon="mdi-close" :aria-label="$t('common.close')" />
             </q-bar>
             <q-card-section>
-            <AgeRuleForm
-              v-if="canRateAge"
-              :key="mediaItem.guid"
-              media
-              :value="mediaItem.min_age"
-              :save="saveMediaAge"
-            />
-            <MediaAdminPanel
-              v-if="!isContainerType"
-              :media-item="mediaItem"
-              :files="files"
-              :file-duration="fileDuration"
-              :releases="releases"
-              :downloads="downloads"
-              :reprobing-files="reprobingFiles"
-              :reprobing-file-id="reprobingFileId"
-              :deleting-file-id="deletingFileId"
-              :searching-releases="searchingReleases"
-              :is-searching="isSearching"
-              :downloading-release-id="downloadingReleaseId"
-              :is-song="isSong"
-              :is-game="isGame"
-              @reprobe-all="reprobeAllFiles"
-              @reprobe="reprobeFile"
-              @delete-confirmed="deleteFile"
-              @search="searchReleases"
-              @download="downloadRelease"
-              @delete-one="deleteRelease"
-              @delete-all-confirmed="deleteAllReleases"
-              @media-updated="loadMediaItem"
-            />
+              <AgeRuleForm
+                v-if="canRateAge"
+                :key="mediaItem.guid"
+                media
+                :value="mediaItem.min_age"
+                :save="saveMediaAge"
+              />
+              <MediaAdminPanel
+                v-if="!isContainerType"
+                :media-item="mediaItem"
+                :files="files"
+                :file-duration="fileDuration"
+                :releases="releases"
+                :downloads="downloads"
+                :reprobing-files="reprobingFiles"
+                :reprobing-file-id="reprobingFileId"
+                :deleting-file-id="deletingFileId"
+                :searching-releases="searchingReleases"
+                :is-searching="isSearching"
+                :downloading-release-id="downloadingReleaseId"
+                :is-song="isSong"
+                :is-game="isGame"
+                @reprobe-all="reprobeAllFiles"
+                @reprobe="reprobeFile"
+                @delete-confirmed="deleteFile"
+                @search="searchReleases"
+                @download="downloadRelease"
+                @delete-one="deleteRelease"
+                @delete-all-confirmed="deleteAllReleases"
+                @media-updated="loadMediaItem"
+              />
             </q-card-section>
           </q-card>
         </q-dialog>
@@ -386,7 +455,7 @@
 
 <script>
 import { useDetailPlayback } from 'src/features/library/details/useDetailPlayback'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readDownloadProgress } from 'src/features/downloads/downloadPhase'
 import { useOfflineDownload } from 'src/features/downloads/useOfflineDownload'
@@ -443,6 +512,9 @@ export default {
     MediaHeroSection,
     PlaybackChoices,
     MediaReview,
+    MediaFileHistory: defineAsyncComponent(
+      () => import('src/features/acquisition/MediaFileHistory.vue'),
+    ),
     MediaActionButtons,
     GameVersionSelect,
     GameSavesButton,
@@ -487,23 +559,41 @@ export default {
     } = useMediaHelpers()
 
     const {
-      loading, preview, errorKey, mediaItem, parentItem, showItem, files, releases, externalLinks,
-      downloads, children, typeFlags, userState, admin, loadMediaItem, availability, toggleWatch,
+      loading,
+      preview,
+      errorKey,
+      mediaItem,
+      parentItem,
+      showItem,
+      files,
+      releases,
+      externalLinks,
+      downloads,
+      children,
+      typeFlags,
+      userState,
+      admin,
+      loadMediaItem,
+      availability,
+      toggleWatch,
     } = useDetailData(mediaGuidRef, {
       selectDefault: (guid) => route.query.edition !== mediaGuidRef.value && selectEdition(guid),
       isSuperuser: computed(() => authStore.isSuperuser),
-      onWatchError: (status) => $q.notify({
-        type: 'warning',
-        message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
-      }),
-      onDiscographyRefresh: (ok) => $q.notify({
-        type: ok ? 'positive' : 'warning',
-        message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
-      }),
+      onWatchError: (status) =>
+        $q.notify({
+          type: 'warning',
+          message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
+        }),
+      onDiscographyRefresh: (ok) =>
+        $q.notify({
+          type: ok ? 'positive' : 'warning',
+          message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
+        }),
     })
-    const error = computed(() => errorKey.value ? t(errorKey.value) : null)
+    const error = computed(() => (errorKey.value ? t(errorKey.value) : null))
     const playQuery = ref({})
     const adminOpen = ref(false)
+    const historyOpen = ref(false)
     const playingMedia = ref(false)
     const savingRom = ref(false)
     const loadingInstantMix = ref(false)
@@ -511,10 +601,11 @@ export default {
       if (!busy) return
       playQuery.value = {}
       adminOpen.value = false
+      historyOpen.value = false
     })
 
-    function returnToLibrary(){
-      if(router.options.history.state.back?.split('?')[0]==='/search')router.back()
+    function returnToLibrary() {
+      if (router.options.history.state.back?.split('?')[0] === '/search') router.back()
       else router.push(backRoute.value)
     }
     const fileDuration = computed(() => files.value[0]?.duration || 0)
@@ -554,7 +645,10 @@ export default {
 
     const { data: playbackData, isPlayed, lastPlayed, togglingPlayed } = userState
     const {
-      isFavorited, monitored: favoriteMonitored, toggling: togglingFavorite, toggle: toggleFavorite,
+      isFavorited,
+      monitored: favoriteMonitored,
+      toggling: togglingFavorite,
+      toggle: toggleFavorite,
     } = userState.favorite
     const feedbackSupported = computed(() => Boolean(libraryForType(mediaType.value)))
 
@@ -592,9 +686,14 @@ export default {
       return 'searchResultsPage.' + (kind === 'song' ? 'track' : kind)
     })
 
-    const showOffline = computed(() =>
-      canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value ||
-        (isSong.value && (files.value.length > 0 || availability.value?.status === 'available'))),
+    const showOffline = computed(
+      () =>
+        canDownload &&
+        allowed.value &&
+        (isMovie.value ||
+          isBook.value ||
+          isEpisode.value ||
+          (isSong.value && (files.value.length > 0 || availability.value?.status === 'available'))),
     )
 
     const heroTitle = computed(() => {
@@ -658,7 +757,15 @@ export default {
     })
 
     const {
-      groupedTracks, offlineAlbum, albumLength, isMultiDisc, activeSong, canQueue, playTrack, queueMusic, formatTrackDuration,
+      groupedTracks,
+      offlineAlbum,
+      albumLength,
+      isMultiDisc,
+      activeSong,
+      canQueue,
+      playTrack,
+      queueMusic,
+      formatTrackDuration,
     } = useDetailMusic({ mediaItem, parentItem, showItem, children, getPosterUrl })
 
     // Dynamic labels and routes based on media type
@@ -678,18 +785,22 @@ export default {
 
     const backLabel = computed(() => t(`${mediaType.value}.backToList`))
 
-    const { session: gameSession, preview: gamePreview, resume: resumeGame } = useGameResume(
-      computed(() => isGame.value ? mediaItem.value?.guid : null),
+    const {
+      session: gameSession,
+      preview: gamePreview,
+      resume: resumeGame,
+    } = useGameResume(
+      computed(() => (isGame.value ? mediaItem.value?.guid : null)),
       router,
       (key) => $q.notify({ type: 'warning', message: t(key) }),
       () => !party.choosingGame && !remoteControlStore.hasRemoteTarget,
     )
 
-    const canRateAge = computed(() =>
-      isGame.value || isMovie.value || isShow.value || isSeason.value || isEpisode.value,
+    const canRateAge = computed(
+      () => isGame.value || isMovie.value || isShow.value || isSeason.value || isEpisode.value,
     )
-    const showAdminTools = computed(() =>
-      authStore.isSuperuser && (!isContainerType.value || canRateAge.value),
+    const showAdminTools = computed(
+      () => authStore.isSuperuser && (!isContainerType.value || canRateAge.value),
     )
     async function saveMediaAge(age) {
       const guid = mediaItem.value.guid
@@ -710,7 +821,8 @@ export default {
           ? t('audioPlayer.listenOn', { device: musicDeviceName(remoteControlStore.targetDevice) })
           : t('common.listen')
       }
-      const resume = progress.value && (isMovie.value || isEpisode.value || isShow.value || isSeason.value)
+      const resume =
+        progress.value && (isMovie.value || isEpisode.value || isShow.value || isSeason.value)
       const action = resume ? t('mediaDetail.resume') : t('common.watch')
       return episodeCode.value ? episodeCode.value + ' · ' + action : action
     })
@@ -743,8 +855,8 @@ export default {
       () => STATUS_COLORS[mediaStatus.value] || (mediaStatus.value ? 'orange' : 'grey'),
     )
 
-    const gameDownloading = computed(() =>
-      isGame.value && !gameSession.value && availability.value?.status === 'downloading',
+    const gameDownloading = computed(
+      () => isGame.value && !gameSession.value && availability.value?.status === 'downloading',
     )
     const gameProgress = computed(() =>
       Math.round(readDownloadProgress(availability.value?.download_progress) ?? 0),
@@ -782,7 +894,14 @@ export default {
     })
 
     const { episode, seasonGuid, episodeCode, progress } = useDetailPlayback({
-      mediaItem, isShow, isSeason, children, availability, playbackData, files, playQuery,
+      mediaItem,
+      isShow,
+      isSeason,
+      children,
+      availability,
+      playbackData,
+      files,
+      playQuery,
     })
 
     // Play media
@@ -801,7 +920,7 @@ export default {
         if (isGame.value) {
           const target = party.selectGame(mediaItem.value)
           if (target) return await router.push(target)
-          if (!newSession && await resumeGame()) return
+          if (!newSession && (await resumeGame())) return
         }
 
         // For shows and seasons, use availability target
@@ -842,7 +961,10 @@ export default {
         if (await playSelectedRemoteTarget(mediaItem.value.guid, getPlayType())) {
           return
         }
-        router.push({path:`/play/${mediaItem.value.guid}`,query:{type:getPlayType(),...playQuery.value}})
+        router.push({
+          path: `/play/${mediaItem.value.guid}`,
+          query: { type: getPlayType(), ...playQuery.value },
+        })
       } catch (err) {
         logger.error('Error starting playback:', err)
       } finally {
@@ -894,7 +1016,6 @@ export default {
       }
     }
 
-
     // Play episode directly
     async function playEpisode(episode) {
       if (!episode) return
@@ -914,7 +1035,8 @@ export default {
     async function addToList() {
       const item = mediaItem.value
       if (!item) return
-      const { default: AddToListDialog } = await import('src/features/library/lists/AddToListDialog.vue')
+      const { default: AddToListDialog } =
+        await import('src/features/library/lists/AddToListDialog.vue')
       if (item.guid !== mediaGuidRef.value) return
       $q.dialog({
         component: AddToListDialog,
@@ -942,9 +1064,19 @@ export default {
       error,
       mediaItem,
       files,
-      episode, seasonGuid, progress, adminOpen, selectEdition,
-      canRateAge, showAdminTools, saveMediaAge,
-      fileDuration, playbackData, playQuery,returnToLibrary,
+      episode,
+      seasonGuid,
+      progress,
+      adminOpen,
+      historyOpen,
+      selectEdition,
+      canRateAge,
+      showAdminTools,
+      saveMediaAge,
+      fileDuration,
+      playbackData,
+      playQuery,
+      returnToLibrary,
       children,
       releases,
       externalLinks,
@@ -1055,20 +1187,32 @@ export default {
 
 <style lang="scss" scoped>
 .record-credit {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  column-gap:10px;
-  margin-bottom:8px;
-  color:#e4e9f4;
-  font-weight:550;
-  span { text-transform:uppercase; font-size:11px; font-weight:700; letter-spacing:.12em; color:#bcd2ef; }
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  margin-bottom: 8px;
+  color: #e4e9f4;
+  font-weight: 550;
+  span {
+    text-transform: uppercase;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: #bcd2ef;
+  }
   a {
-    text-decoration:none;
-    color:inherit;
-    overflow-wrap:anywhere;
-    &:hover,&:focus-visible { text-decoration:underline; }
-    + a::before { content:'·'; margin-right:10px; }
+    text-decoration: none;
+    color: inherit;
+    overflow-wrap: anywhere;
+    &:hover,
+    &:focus-visible {
+      text-decoration: underline;
+    }
+    + a::before {
+      content: '·';
+      margin-right: 10px;
+    }
   }
 }
 
@@ -1088,16 +1232,36 @@ export default {
   background: $dark;
 }
 
-.admin-sheet { width: 1400px; max-width: 95vw; }
-.admin-sheet .q-bar { position: sticky; top: 0; z-index: 3; min-height: 48px; }
-.resume-line {
-  display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:0 0 14px;
-  color:#d5dce7; font-size:14px;
-  strong { font-size:16px; color:white; }
-  .q-linear-progress { width:clamp(90px,12vw,180px); }
+.admin-sheet {
+  width: 1400px;
+  max-width: 95vw;
 }
-.detail-main { min-width:0; }
-@media (min-width:1100px) {
+.admin-sheet .q-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: 48px;
+}
+.resume-line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  color: #d5dce7;
+  font-size: 14px;
+  strong {
+    font-size: 16px;
+    color: white;
+  }
+  .q-linear-progress {
+    width: clamp(90px, 12vw, 180px);
+  }
+}
+.detail-main {
+  min-width: 0;
+}
+@media (min-width: 1100px) {
   .detail-grid.with-cast {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(270px, 22vw, 350px);
@@ -1130,7 +1294,6 @@ export default {
     }
   }
 }
-
 
 .meta-item {
   margin-bottom: 1rem;

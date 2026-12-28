@@ -45,6 +45,16 @@ Only files present when the last account removes a favorite enter the queue. An 
 
 Storage maintenance checks due files every six hours. Active playback, a new favorite, another protected reference or a changed file prevents deletion. Cleanup removes only the registered media file. The catalog entry, artwork, playback history, markers, audio fingerprints, trickplay previews and neighboring files are preserved. Save files and launcher installations are outside its scope.
 
+### Optimize favorites
+
+Open the movie or series library and select **Optimize favorites**. This background task is off by default. Enabling it includes new and existing favorites from all users, including files added by hand. A favorite series includes its episodes. Make sure a Coordinator can process video and the worker has enough temporary space for a second copy.
+
+1. Choose a **Target codec** and **Maximum resolution**. Keep the original values if you only want to remove tracks. Streamarr prefers a matching release during automatic selection. When upgrades are permitted, it checks for a suitable release before encoding an existing file.
+2. Set **Minimum video savings**. Streamarr estimates the savings on longer videos before encoding, then checks the result against the threshold. For example, with 15% selected, a 10 GB video must shrink to 8.5 GB or less. Video that cannot be safely converted, such as HDR, can still qualify for track removal.
+3. Choose the audio languages to keep. Leaving the selection empty or finding no match preserves all audio. Streamarr also keeps unidentified languages and audio descriptions. For embedded subtitles, keep all, keep selected languages, or remove all. Language filtering preserves forced subtitles and unidentified languages. **Remove all** includes forced subtitles. Separate subtitle files stay in place. Track removal can save space even when a video conversion would miss the threshold.
+4. Choose how many days to keep originals. Streamarr checks the output before replacing an idle file. The original still uses disk space during the recovery period. Use [File history](acquisition.md#inspect-and-recover-files) to restore it.
+5. Turn on **Allow future releases in the target codec** if a qualifying release should later replace a locally encoded video. The automatic upgrade policy and quality profile must also allow the change.
+
 ### File names
 
 Choose how Streamarr names imported folders and files. Select the braces beside a template to insert a variable at the cursor. The options depend on the library. They can include the title, release year, external IDs, episode numbers, resolution, codecs, HDR format, source and release group.

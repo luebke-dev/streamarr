@@ -269,6 +269,10 @@ export default {
       'Verwende eigene Zugangsdaten nur für TURN. Spielgeräte erhalten diese Daten für die Verbindung. Bei einer neuen Adresse oder einem anderen Benutzernamen gib das Passwort erneut ein.',
     clearsRelay: 'Beim Speichern werden die eigene TURN-Adresse und die Zugangsdaten gelöscht.',
     sessionLimits: 'Sitzungen und Verbindungsabbrüche',
+    previewHelp:
+      'Gleiche Ansichten teilen sich einen Encoder. Sind alle Plätze belegt oder ist die Grenze 0, zeigt das große Titelbild ein Standbild. Kleine Karten benötigen keinen Videoencoder.',
+    previewSlots: 'Vorschau-Encoder gleichzeitig',
+    previewHardware: 'Nur Hardware-Encoder verwenden',
     limitHelp:
       'Beim Parken läuft die Parkfrist, bei einem Abbruch die Frist zur Wiederverbindung. Beide beginnen nach dem letzten Gerät. 0 erlaubt unbegrenzt viele Sitzungen oder unbegrenztes Parken. Bei Wiederverbindung und Übertragung bedeutet 0 sofort beenden.',
     rejoin: 'Zeit zur Wiederverbindung',

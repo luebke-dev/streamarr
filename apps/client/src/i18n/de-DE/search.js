@@ -82,6 +82,7 @@ export default {
     filterPlayed: 'Gesehen',
     sortBy: 'Sortieren',
     availReady: 'Lokal oder herunterladbar',
+    missingFavorites: 'Favoriten mit fehlenden Dateien',
     availLocal: 'Lokal vorhanden',
     availReleases: 'Releases gefunden',
     availNone: 'Nichts gefunden',

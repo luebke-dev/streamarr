@@ -80,7 +80,7 @@
     <slot name="custom-actions" />
 
     <q-btn
-      v-if="showInstantMix || showRefreshMetadata || showAdmin"
+      v-if="showInstantMix || showRefreshMetadata || showAdmin || showHistory"
       outline
       color="grey-7"
       icon="mdi-dots-horizontal"
@@ -94,6 +94,9 @@
           >
           <q-item v-if="showAdmin" clickable @click="$emit('admin')">
             <q-item-section>{{ t('mediaDetail.manageMedia') }}</q-item-section>
+          </q-item>
+          <q-item v-if="showHistory" clickable @click="$emit('history')">
+            <q-item-section>{{ t('acquisition.files.title') }}</q-item-section>
           </q-item>
           <q-item v-if="showRefreshMetadata" clickable @click="$emit('refreshMetadata')"
             ><q-item-section>{{ refreshMetadataLabel }}</q-item-section></q-item
@@ -131,6 +134,7 @@ const props = defineProps({
   showSearchReleases: { type: Boolean, default: false },
   showInstantMix: { type: Boolean, default: false },
   showAdmin: Boolean,
+  showHistory: Boolean,
   showRefreshMetadata: { type: Boolean, default: false },
   showBack: { type: Boolean, default: false },
 
@@ -185,6 +189,7 @@ defineEmits([
   'searchReleases',
   'instantMix',
   'admin',
+  'history',
   'refreshMetadata',
   'back',
 ])

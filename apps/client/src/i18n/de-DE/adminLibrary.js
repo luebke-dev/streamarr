@@ -1,5 +1,36 @@
 export default {
   adminLibrary: {
+    optimization: {
+      title: 'Favoriten optimieren',
+      about:
+        'Gilt für neue und bestehende Favoriten aller Konten, auch für manuell hinzugefügte Dateien. Streamarr bevorzugt passende Releases und optimiert vorhandene Dateien im Hintergrund.',
+      codec: 'Zielcodec',
+      original: 'Wie im Original',
+      resolution: 'Maximale Auflösung',
+      savings: 'Mindestersparnis für Video',
+      days: 'Original behalten (Tage)',
+      range: 'Gib eine ganze Zahl zwischen 1 und {max} ein.',
+      thresholdHint:
+        'Streamarr prüft die Ersparnis vor und nach der Umwandlung. Tonspuren und Untertitel lassen sich unabhängig davon entfernen.',
+      upgrade: 'Spätere Releases im Zielcodec zulassen',
+      upgradeHint:
+        'Ein passendes Release darf ein selbst umgewandeltes Video ersetzen, auch bei gleicher Auflösung. Automatische Upgrades und das Qualitätsprofil müssen dies erlauben.',
+      tracks: 'Tonspuren und Untertitel',
+      audio: 'Tonsprachen behalten',
+      keepAll: 'Alle behalten',
+      byLanguage: 'Nach Sprache auswählen',
+      removeAll: 'Alle entfernen',
+      subtitles: 'Eingebettete Untertitel',
+      subtitleLanguages: 'Untertitel behalten',
+      selectLanguage: 'Wähle mindestens eine Sprache aus.',
+      tracksHint:
+        'Ohne Auswahl oder passende Tonspur bleiben alle Tonspuren erhalten. Spuren ohne erkannte Sprache und Audiodeskriptionen bleiben immer erhalten.',
+      subtitleHint: 'Erzwungene Untertitel und Spuren ohne erkannte Sprache bleiben erhalten.',
+      subtitleWarning:
+        'Entfernt auch erzwungene Untertitel. Separate Untertiteldateien bleiben erhalten.',
+      restoreHint:
+        'Das Original lässt sich während der Frist im Dateiverlauf auf der Detailseite zurückholen. Erst nach Ablauf der Frist wird der Speicher frei.',
+    },
     cleanupTitle: 'Nach dem letzten Favoriten aufräumen',
     cleanupAbout:
       'Die Frist beginnt, wenn das letzte Konto einen Favoriten entfernt. Wer den Titel wieder favorisiert, stoppt die Löschung.',
@@ -21,6 +52,7 @@ export default {
       scoring: 'Bewertung',
       naming: 'Dateinamen',
       audit: 'Spiele prüfen',
+      optimization: 'Optimierung',
       cleanup: 'Bereinigung',
     },
     libraryConfiguration: 'Bibliothekseinstellungen',
@@ -231,6 +263,29 @@ export default {
     },
   },
   adminOverlays: {
+    previewOptions: {
+      enabled: 'Vorschauen aktivieren',
+      gameHelp: 'Spiele ohne Ton und Steuerung ansehen. Die Parkfrist läuft weiter.',
+      videoHelp:
+        'Szenenbilder folgen der Wiedergabe auf deinen Geräten. Fehlen Bilder, bleibt das Cover sichtbar.',
+      card: 'Weitermachen',
+      hero: 'Titelbild auf der Detailseite',
+      parked: 'Geparkte Spiele',
+      link: 'Über Streamarr Link',
+      off: 'Nur Cover',
+      live: 'Live',
+      still: 'Standbild',
+      scene: 'Szenenwechsel',
+      card_fps: 'Karte · maximale Bildrate',
+      hero_fps: 'Titelbild · maximale Bildrate',
+      link_fps: 'Link · maximale Bildrate',
+      hero_width: 'Titelbild · maximale Breite',
+      interval_seconds: 'Abstand der Szenenbilder',
+      gameLimits:
+        'Es gilt immer die niedrigste Grenze für Ansicht, Verbindung und Gerät. Den Encoder-Bedarf begrenzt du pro Coordinator.',
+      videoLimits:
+        'Streamarr verwendet die vorhandenen Vorschaubilder der Zeitleiste. Es startet keine zweite Wiedergabe.',
+    },
     title: 'Karten & Overlays',
     example: 'Beispiel mit deinen Einstellungen',
     loadFailed: 'Die Poster-Einstellungen konnten nicht geladen werden.',

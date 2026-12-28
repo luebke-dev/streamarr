@@ -259,6 +259,10 @@ export default {
       'Use dedicated TURN credentials. Game clients receive them to connect. Enter the password again when changing the address or username.',
     clearsRelay: 'Saving will remove the TURN address and its credentials.',
     sessionLimits: 'Sessions and disconnections',
+    previewHelp:
+      'Identical views share an encoder. If all slots are busy or the limit is zero, the backdrop shows a still. Small cards do not use a video encoder.',
+    previewSlots: 'Concurrent preview encoders',
+    previewHardware: 'Use hardware encoders only',
     limitHelp:
       'After the last device leaves, parking uses the parking limit and a lost connection uses the reconnection window. Zero permits unlimited sessions or unlimited parking. For reconnection and broadcasting, zero means stop immediately.',
     rejoin: 'Reconnection window',

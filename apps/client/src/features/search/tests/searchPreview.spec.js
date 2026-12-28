@@ -113,6 +113,7 @@ it.each([{ page: 2 }, { query: '' }])(
 
 it.each([
   { availability: 'local' },
+  { availability: 'missing_favorites' },
   { genre_id: 10, page: 2 },
   { is_favorite: true, media_type: 'MUSIC' },
   { for_you: true, media_type: 'SHOWS' },

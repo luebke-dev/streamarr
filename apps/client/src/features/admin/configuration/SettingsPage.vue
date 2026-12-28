@@ -117,6 +117,7 @@
           </SettingsForm>
         </div>
       </div>
+      <BannersSettings v-if="active === 'banners'" />
       <div v-if="opened.has('backups')" v-show="active === 'backups'">
         <BackupRestoreCard :reload-settings="reloadSettings" />
       </div>
@@ -126,7 +127,7 @@
 
 <script setup>
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
-import { computed, ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted, defineAsyncComponent } from 'vue'
 import SettingsSections from './SettingsSections.vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -147,6 +148,7 @@ import AcquisitionPolicy from 'src/features/admin/configuration/AcquisitionPolic
 import FavoritesAutomationCard from 'src/features/admin/configuration/FavoritesAutomationCard.vue'
 import BackupRestoreCard from 'src/features/admin/configuration/BackupRestoreCard.vue'
 
+const BannersSettings = defineAsyncComponent(() => import('../content/BannersSettings.vue'))
 const settings = useSettingsStore()
 const { t } = useI18n()
 const $q = useQuasar()
@@ -156,6 +158,7 @@ const sections = computed(() =>
     ['oidc', 'mdi-login-variant'],
     ['permissions', 'mdi-shield-lock-outline'],
     ['automation', 'mdi-autorenew'],
+    ['banners', 'mdi-bullhorn-outline'],
     ['backups', 'mdi-backup-restore'],
   ].map(([value, icon]) => ({ value, icon, label: t('adminSettings.tabs.' + value) })),
 )

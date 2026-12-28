@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { watchPlaybackDevices } from 'src/features/remote-control/playbackDevices'
 import { activeCompanion, companionLifetime } from 'src/features/gaming/sessions/gameSessions'
-import { playbackScenePath, sceneCell } from 'src/features/remote-control/playbackScene'
+import { playbackScenePath } from 'src/features/remote-control/playbackScene'
 import { getStoredDeviceId } from 'src/shared/session/deviceIdentity'
 
 // Devices report every five seconds. Expire silent players after three missed reports.
@@ -147,8 +147,7 @@ export function useActivePlayback(owner, sessions, resume) {
     const id = source?.game_session_id || source?.device_id
     if (!id || !Number.isFinite(source.position) || source.position < 0) return null
     const path = playbackScenePath(id, guid, Boolean(source.game_session_id))
-    // Only the server determines the playback position. The cell just triggers refreshes.
-    return { key: owner() + path, path: path + '?cell=' + sceneCell(source.position) }
+    return { key: owner() + path, path, position: source.position }
   }
   return { playing: playingIds, sources, companions, sceneFor }
 }

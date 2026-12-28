@@ -7,6 +7,7 @@ import de from 'src/i18n/de-DE'
 import LibrarySettingsPage from '../LibrarySettingsPage.vue'
 import LibraryGeneral from '../LibraryGeneral.vue'
 import GameOfferings from '../GameOfferings.vue'
+import FavoriteOptimizationSettings from '../FavoriteOptimizationSettings.vue'
 import FavoriteCleanupSettings from '../FavoriteCleanupSettings.vue'
 import LibraryNaming from '../LibraryNaming.vue'
 
@@ -49,6 +50,21 @@ function config(library) {
             { slug: 'nes', value: 'NES', label: 'NES' },
             { slug: 'pc', value: 'pc', label: 'PC' },
           ],
+        }
+      : {}),
+    ...(['movies', 'shows'].includes(library)
+      ? {
+          favorite_optimization: {
+            enabled: false,
+            video_codec: 'hevc',
+            max_resolution: 'original',
+            minimum_savings: 15,
+            audio_languages: [],
+            subtitle_languages: [],
+            subtitle_mode: 'all',
+            restore_days: 14,
+            upgrade_optimized: false,
+          },
         }
       : {}),
     favorite_cleanup: { days: 0, include_manual: false, require_release: true },
@@ -251,4 +267,73 @@ it('ignores a late reply from the previous library', async () => {
   expect(page.getComponent(LibraryGeneral).getComponent(QInput).get('input').element.value).toBe(
     '/library/shows',
   )
+})
+
+it.each(['movies', 'shows'])(
+  'saves only the storage policy and keeps direct upgrades optional for %s',
+  async (type) => {
+    await render('/libraries/' + type)
+    await go('optimization')
+    const panel = page.getComponent(FavoriteOptimizationSettings)
+    expect(panel.findComponent(QInput).exists()).toBe(false)
+    await panel.getComponent(QToggle).trigger('click')
+    const [minimum, days] = panel.findAllComponents(QInput)
+    await minimum.get('input').setValue('0')
+    await submit()
+    expect(svc.saveLibraryConfig).not.toHaveBeenCalled()
+    await minimum.get('input').setValue('20')
+    await days.get('input').setValue('7')
+    await panel.findAllComponents(QToggle)[1].trigger('click')
+    const [, , audio, subtitles] = panel.findAllComponents(QSelect)
+    audio.vm.$emit('update:modelValue', ['de'])
+    await flushPromises()
+    subtitles.vm.$emit('update:modelValue', 'languages')
+    await flushPromises()
+    await submit()
+    expect(svc.saveLibraryConfig).not.toHaveBeenCalled()
+    panel.findAllComponents(QSelect)[4].vm.$emit('update:modelValue', ['en'])
+    await flushPromises()
+    await submit()
+    expect(svc.saveLibraryConfig).toHaveBeenCalledWith(type, {
+      favorite_optimization: {
+        ...config(type).favorite_optimization,
+        enabled: true,
+        minimum_savings: 20,
+        restore_days: 7,
+        upgrade_optimized: true,
+        audio_languages: ['de'],
+        subtitle_mode: 'languages',
+        subtitle_languages: ['en'],
+      },
+    })
+  },
+)
+
+it('allows track-only changes and warns before removing forced subtitles', async () => {
+  await render('/libraries/movies')
+  await go('optimization')
+  const panel = page.getComponent(FavoriteOptimizationSettings)
+  await panel.getComponent(QToggle).trigger('click')
+  panel.getComponent(QSelect).vm.$emit('update:modelValue', 'keep')
+  await flushPromises()
+  expect(panel.findAllComponents(QInput)).toHaveLength(1)
+  expect(panel.findAllComponents(QToggle)).toHaveLength(1)
+  panel.findAllComponents(QSelect)[3].vm.$emit('update:modelValue', 'none')
+  await flushPromises()
+  expect(panel.get('[role=status]').text()).toContain('erzwungene Untertitel')
+  await submit()
+  expect(svc.saveLibraryConfig).toHaveBeenCalledWith('movies', {
+    favorite_optimization: {
+      ...config('movies').favorite_optimization,
+      enabled: true,
+      video_codec: 'keep',
+      subtitle_mode: 'none',
+    },
+  })
+})
+
+it('omits video settings on games', async () => {
+  await render('/libraries/games')
+  await go('optimization')
+  expect(page.findComponent(FavoriteOptimizationSettings).exists()).toBe(false)
 })

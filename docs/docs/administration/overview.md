@@ -28,7 +28,7 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 | [Lists](../user-guide/lists.md) and [Smart Collections](smart-collections.md) | Curate titles or fill lists from rules and sources. |
 | [Library poster overlays](smart-collections.md#poster-overlays) | Select badges and artwork templates in each library. |
 | Mass Operations | Apply changes to multiple items. Review the selection and take a backup first. |
-| [Banners](banners.md) | Post notices for signed-in users. |
+| [Settings → Banners](banners.md) | Post notices for signed-in users. |
 
 ## Manage access
 

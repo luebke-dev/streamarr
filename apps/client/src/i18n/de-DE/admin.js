@@ -31,7 +31,6 @@ export default {
     invites: 'Einladungen',
     lists: 'Listen',
     system: 'System',
-    banners: 'Banner',
     settings: 'Einstellungen',
     tasks: 'Aufgaben',
     logs: 'Protokolle',
@@ -49,9 +48,14 @@ export default {
       oidc: 'Anmeldung',
       permissions: 'Berechtigungen',
       automation: 'Automatisierung',
+      banners: 'Banner',
       backups: 'Sicherungen',
     },
     features: 'Funktionen für alle Nutzer',
+    banners: {
+      title: 'Systembanner',
+      description: 'Plane Hinweise für alle Nutzer und lege fest, wie lange sie sichtbar bleiben.',
+    },
     system: {
       title: 'Server',
       description:
@@ -384,9 +388,10 @@ export default {
     reindex_shows_name: 'Serien neu indizieren (Elasticsearch)',
     reindex_shows_desc: 'Alle Serien in Elasticsearch neu indizieren.',
   },
-  // Admin Banners Page
   adminBanners: {
-    title: 'System-Banner',
+    empty: 'Noch keine Banner',
+    dismissible: 'Nutzer können das Banner ausblenden',
+    invalidDates: 'Das Ende muss nach dem Start liegen.',
     createBanner: 'Banner erstellen',
     editBanner: 'Banner bearbeiten',
     deleteBanner: 'Banner löschen',
@@ -403,8 +408,7 @@ export default {
     endDateHint: 'Banner wird bis zu diesem Zeitpunkt angezeigt (leer = unbegrenzt)',
     titleRequired: 'Titel ist erforderlich',
     messageRequired: 'Nachricht ist erforderlich',
-    deleteConfirm:
-      'Möchten Sie diesen Banner wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.',
+    deleteConfirm: 'Möchtest du dieses Banner wirklich löschen?',
     createSuccess: 'Banner erfolgreich erstellt',
     updateSuccess: 'Banner erfolgreich aktualisiert',
     deleteSuccess: 'Banner erfolgreich gelöscht',

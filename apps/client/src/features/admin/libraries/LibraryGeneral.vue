@@ -100,7 +100,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { libraryColor } from 'src/shared/utils/libraryColors'
-import { MEDIA_LANGUAGES } from 'src/shared/utils/mediaLanguages'
+import { LIBRARY_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { isLibraryPath } from 'src/features/library/libraryPath'
 
 const props = defineProps({ library: { type: String, required: true }, busy: Boolean })
@@ -108,8 +108,7 @@ const values = defineModel({ type: Object, required: true })
 const { t } = useI18n()
 const video = computed(() => ['movies', 'shows'].includes(props.library))
 const languages = computed(() => [
-  ...MEDIA_LANGUAGES,
-  { value: 'nl', label: 'Nederlands' },
+  ...LIBRARY_LANGUAGES,
   { value: 'multi', label: t('adminLibrary.multiLanguage') },
 ])
 </script>

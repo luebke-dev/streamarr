@@ -1,5 +1,35 @@
 export default {
   adminLibrary: {
+    optimization: {
+      title: 'Optimize favorites',
+      about:
+        'Applies to new and existing favorites across all accounts, including manually added files. Streamarr prefers matching releases and optimizes local files in the background.',
+      codec: 'Target codec',
+      original: 'Same as original',
+      resolution: 'Maximum resolution',
+      savings: 'Minimum video savings',
+      days: 'Keep originals (days)',
+      range: 'Enter a whole number between 1 and {max}.',
+      thresholdHint:
+        'Streamarr checks the savings before and after encoding. Audio and subtitle removal runs independently of this threshold.',
+      upgrade: 'Allow future releases in the target codec',
+      upgradeHint:
+        'A matching release can replace a locally encoded video, even at the same resolution. Automatic upgrades and the quality profile must allow it.',
+      tracks: 'Audio and subtitles',
+      audio: 'Audio languages to keep',
+      keepAll: 'Keep all',
+      byLanguage: 'Select languages',
+      removeAll: 'Remove all',
+      subtitles: 'Embedded subtitles',
+      subtitleLanguages: 'Subtitle languages to keep',
+      selectLanguage: 'Select at least one language.',
+      tracksHint:
+        'If no language is selected or matches, all audio tracks stay. Unidentified audio languages and audio descriptions are always kept.',
+      subtitleHint: 'Forced subtitles and tracks with unidentified languages are kept.',
+      subtitleWarning: 'This also removes forced subtitles. Separate subtitle files are untouched.',
+      restoreHint:
+        'Restore the original from File history on the title’s detail page during the recovery period. Space is freed only after that period expires.',
+    },
     cleanupTitle: 'Clean up after the last favorite is removed',
     cleanupAbout:
       'The grace period starts when the last account removes a favorite. Adding it back cancels removal.',
@@ -22,6 +52,7 @@ export default {
       scoring: 'Scoring',
       naming: 'File names',
       audit: 'Game checks',
+      optimization: 'Optimization',
       cleanup: 'Cleanup',
     },
     libraryConfiguration: 'Library settings',
@@ -231,6 +262,28 @@ export default {
     },
   },
   adminOverlays: {
+    previewOptions: {
+      enabled: 'Enable previews',
+      gameHelp: 'Show gameplay without sound or controls. Previews never extend the parking timer.',
+      videoHelp:
+        'Scene images follow playback on your devices. The cover stays in place if images are missing.',
+      card: 'Continue',
+      hero: 'Detail page backdrop',
+      parked: 'Parked games',
+      link: 'Over Streamarr Link',
+      off: 'Cover only',
+      live: 'Live',
+      still: 'Still image',
+      scene: 'Follow playback',
+      card_fps: 'Card · maximum frame rate',
+      hero_fps: 'Backdrop · maximum frame rate',
+      link_fps: 'Link · maximum frame rate',
+      hero_width: 'Backdrop · maximum width',
+      interval_seconds: 'Scene interval',
+      gameLimits:
+        'The lowest limit for the view, connection and device applies. Set the encoder limit on each Coordinator.',
+      videoLimits: 'Streamarr uses the existing seek previews. No second playback session starts.',
+    },
     title: 'Cards & overlays',
     example: 'Example with your settings',
     loadFailed: 'Could not load poster settings.',

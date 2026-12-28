@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { QToggle, QBtnToggle, QTabs, QTab } from 'quasar'
+import { QToggle, QBtnToggle, QTabs, QTab, QSelect } from 'quasar'
 import LibraryOverlays from '../LibraryOverlays.vue'
 import PosterBadges from 'src/features/library/artwork/PosterBadges.vue'
 
@@ -23,6 +23,9 @@ beforeEach(() => {
     { guid: 'series', badge: 'resolution', enabled: true, media_scope: 'SHOW' },
     ...['resolution', 'progress', 'year', 'live_preview'].map((badge, z_order) => ({
       guid: 'continue-' + badge,
+      ...(badge === 'live_preview'
+        ? { preview: { card: 'live', hero: 'still', interval_seconds: 10, link: 'live' } }
+        : {}),
       badge,
       enabled: true,
       media_scope: 'SHOW',
@@ -37,7 +40,7 @@ beforeEach(() => {
 async function render(library) {
   const page = mount(LibraryOverlays, {
     props: { library },
-    global: { components: { QToggle, QBtnToggle, QTabs, QTab } },
+    global: { components: { QToggle, QBtnToggle, QTabs, QTab, QSelect } },
   })
   await flushPromises()
   return page
@@ -86,21 +89,41 @@ it('keeps Continue switches separate and shows episode quality and live state', 
   expect(page.get('.continue-example').classes()).toContain('live-example')
   expect(page.get('.poster-caption').text()).toContain('2026')
   const switches = page.findAllComponents(QToggle)
-  expect(switches).toHaveLength(4)
+  expect(switches).toHaveLength(3)
   for (const toggle of switches) await toggle.trigger('click')
   await flushPromises()
   expect(preview.props('badges')).toMatchObject({ resolution: null, progress: null })
-  expect(page.get('.continue-example').classes()).not.toContain('live-example')
+  expect(page.get('.continue-example').classes()).toContain('live-example')
   expect(page.get('.poster-caption').text()).not.toContain('2026')
   expect(svc.updateOverlayTemplate.mock.calls.map(([id]) => id)).toEqual([
     'continue-resolution',
     'continue-progress',
     'continue-year',
-    'continue-live_preview',
   ])
   tabs.vm.$emit('update:modelValue', 'poster')
   await flushPromises()
   expect(page.getComponent(PosterBadges).props('badges').resolution).toBe('1080p')
   expect(page.getComponent(QToggle).props('modelValue')).toBe(true)
+  page.unmount()
+})
+
+it('keeps scene timing out of poster fields and saves one library through its preview switch', async () => {
+  const page = await render('shows')
+  page.getComponent(QTabs).vm.$emit('update:modelValue', 'preview')
+  await flushPromises()
+  const selects = page.findAllComponents(QSelect)
+  expect(selects.map((f) => f.props('modelValue'))).toEqual(['live', 'still', 10, 'live'])
+  const row = (await svc.listOverlayTemplates()).find((r) => r.badge === 'live_preview')
+  const preview = { ...row.preview, interval_seconds: 30 }
+  svc.updateOverlayTemplate.mockResolvedValueOnce({ ...row, preview })
+  selects[2].vm.$emit('update:modelValue', 30)
+  await flushPromises()
+  expect(svc.updateOverlayTemplate).toHaveBeenCalledWith(row.guid, { preview })
+  expect(selects[2].props('modelValue')).toBe(30)
+  svc.updateOverlayTemplate.mockRejectedValueOnce(new Error())
+  selects[3].vm.$emit('update:modelValue', 'off')
+  await flushPromises()
+  expect(svc.notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'negative' }))
+  expect(selects[3].props('modelValue')).toBe('live')
   page.unmount()
 })

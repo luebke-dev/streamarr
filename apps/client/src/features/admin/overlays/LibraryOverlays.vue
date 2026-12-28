@@ -25,6 +25,7 @@
       >
         <q-tab name="poster" :label="t('adminOverlays.targets.POSTER')" />
         <q-tab name="continue" :label="t('viewingHistory.continue')" />
+        <q-tab v-if="policy" name="preview" :label="t('adminOverlays.badges.live_preview')" />
       </q-tabs>
       <q-separator />
       <q-skeleton v-if="loading" class="q-mt-md" height="186px" />
@@ -32,6 +33,13 @@
         {{ t('adminOverlays.loadFailed') }}
         <q-btn flat no-caps :label="t('common.retry')" @click="load" />
       </div>
+      <LibraryPreviewSettings
+        v-else-if="surface === 'preview' && policy"
+        :key="policy.guid"
+        :row="policy"
+        :game="scope === 'GAME'"
+        @saved="onSaved"
+      />
       <div v-else class="configuration">
         <div class="preview">
           <div
@@ -40,7 +48,7 @@
               scope.toLowerCase(),
               {
                 'continue-example': continuing,
-                'live-example': continuing && selected.has('live_preview'),
+                'live-example': continuing && policy?.enabled && policy.preview.card !== 'off',
               },
             ]"
           >
@@ -87,7 +95,7 @@
         </q-list>
       </div>
     </q-card-section>
-    <template v-if="!loading && !error && !continuing">
+    <template v-if="!loading && !error && surface === 'poster'">
       <q-separator />
       <q-card-section>
         <div class="row items-center q-gutter-sm">
@@ -167,9 +175,10 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import LibraryPreviewSettings from './LibraryPreviewSettings.vue'
 import PosterBadges from 'src/features/library/artwork/PosterBadges.vue'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import {
@@ -194,7 +203,6 @@ const scopeOptions = computed(() =>
   (video.value ? ['MOVIE', 'SHOW', 'BOTH'] : [scope.value]).map(option),
 )
 const icons = {
-  live_preview: 'mdi-motion-play-outline',
   play_time: 'mdi-timer-outline',
   parking: 'mdi-pause-circle-outline',
   year: 'mdi-calendar-outline',
@@ -219,11 +227,26 @@ const loading = ref(true)
 const error = ref(false)
 const busy = ref(new Set())
 const editing = ref(null)
+const policy = computed(() =>
+  rows.value.find(
+    (row) =>
+      row.media_scope === scope.value &&
+      row.continue_card &&
+      row.badge === 'live_preview' &&
+      row.preview,
+  ),
+)
+watch(scope, () => {
+  if (surface.value === 'preview' && !policy.value) surface.value = 'poster'
+})
 const fields = computed(() =>
   rows.value
     .filter(
       (r) =>
-        r.badge && r.media_scope === scope.value && Boolean(r.continue_card) === continuing.value,
+        r.badge &&
+        r.badge !== 'live_preview' &&
+        r.media_scope === scope.value &&
+        Boolean(r.continue_card) === continuing.value,
     )
     .sort((a, b) => a.z_order - b.z_order),
 )

@@ -145,8 +145,9 @@ The runtime pairs the [AppArmor profile](https://github.com/luebke-dev/streamarr
 In **Administration → Coordinator**, select the host and open the relevant entry under **Host settings**. Save each dialog separately. If another administrator changes the host while you are editing, review your changes before discarding the draft and loading the new values.
 
 - **Network** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
-- **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.
-- **Game launch defaults** includes the display name for the server, the built-in Steam image and the compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Coordinator test the selected GPU before launch and fall back when necessary.
+- **Sessions and disconnections** sets the total and per-user session limits. Zero allows unlimited sessions. The Coordinator sets a separate deadline for explicit parking and for unexpected disconnects. Zero parking timeout allows unlimited parking. Zero reconnect or broadcast grace ends that activity immediately after the last device disconnects. Check idle timeout and ticket lifetime separately.
+
+
 
 Enable **Include recent container logs when a game exits** only while troubleshooting. The last 80 lines of a game container can include private information. Turn it off when finished.
 
@@ -159,6 +160,10 @@ If a game starts but you receive no video, check the [UDP port table](../getting
 1. Connect once from the same LAN. In a browser, open `about:webrtc` in Firefox or `chrome://webrtc-internals` in Chromium and find the selected ICE candidate pair. Check whether the received video byte counter increases.
 2. Repeat from the network where the problem occurs. If no pair is selected, check firewall rules between the client and the runner, or enable a [game relay](link.md#relay-for-games).
 3. A pair with a `relay` candidate uses TURN. If bytes arrive but decoded frames stay at zero, check the selected video codec and client decoder.
+
+### Preview capacity
+
+In the Coordinator’s session limits, **Concurrent preview encoders** caps the number of large game preview encoders on that host. The default is two. Zero disables video encoding for previews. Hardware is preferred. Turn on **Use hardware encoders only** to avoid software encoding. When a slot is unavailable, a single image can still be shown. Small cards use JPEG frames and do not reserve a video encoder. Choose where previews appear in [Cards & overlays](smart-collections.md#live-previews).
 
 ## RetroArch
 

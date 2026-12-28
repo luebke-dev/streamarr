@@ -2,13 +2,8 @@ import { api } from 'src/shared/api/client'
 
 // --- Banners ---
 
-export async function getBanners(params) {
-  const response = await api.get('/api/banners', { params })
-  return response.data
-}
-
-export async function getBanner(guid) {
-  const response = await api.get(`/api/banners/${guid}`)
+export async function getBanners(params, signal) {
+  const response = await api.get('/api/banners', { params, signal })
   return response.data
 }
 

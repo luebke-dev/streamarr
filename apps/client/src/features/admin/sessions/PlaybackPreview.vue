@@ -5,12 +5,14 @@
       v-if="row.preview_ticket"
       :session-id="row.session_id"
       :ticket="row.preview_ticket"
+      :still="row.scene_mode === 'still'"
     />
     <img v-else-if="url" alt="" :src="url" />
   </div>
 </template>
 <script setup>
 import { ref, watch, onUnmounted } from 'vue'
+import { sceneCell } from 'src/features/remote-control/playbackScene'
 import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import { playbackScene } from 'src/features/admin/system/systemAdminService'
 const props = defineProps({
@@ -25,12 +27,17 @@ function replace(next) {
 watch(
   [
     () => (props.row.kind === 'pip' ? props.row.session_id : props.row.player_id),
-    () => Math.floor((props.row.position || 0) / 10),
+    () =>
+      props.row.scene_mode === 'still'
+        ? 0
+        : sceneCell(props.row.position || 0, props.row.scene_interval),
+    () => props.row.scene_mode,
   ],
   async ([id], previous, cleanup) => {
-    if (id !== previous?.[0]) replace(null)
+    if (id !== previous?.[0] || props.row.scene_mode === 'off') replace(null)
     if (
       !id ||
+      props.row.scene_mode === 'off' ||
       document.hidden ||
       !['movie', 'movies', 'episode', 'episodes', 'video'].includes(
         props.row.content_type?.toLowerCase(),

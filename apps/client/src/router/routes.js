@@ -231,16 +231,6 @@ const routes = [
         props: { view: 'issues' },
       },
       {
-        path: 'missing',
-        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
-        props: { view: 'missing' },
-      },
-      {
-        path: 'replaced',
-        component: () => import('src/features/acquisition/AcquisitionPage.vue'),
-        props: { view: 'replaced' },
-      },
-      {
         path: 'downloads',
         component: () => import('src/features/admin/acquisition/DownloadsPage.vue'),
       },
@@ -307,20 +297,6 @@ const routes = [
         path: 'groups/:id/edit',
         meta: { pageTitle: 'adminGroups.editGroup' },
         component: () => import('src/features/admin/access/EditGroupPage.vue'),
-      },
-      {
-        path: 'banners',
-        component: () => import('src/features/admin/content/BannersPage.vue'),
-      },
-      {
-        path: 'banners/create',
-        meta: { pageTitle: 'adminBanners.createBanner' },
-        component: () => import('src/features/admin/content/BannerFormPage.vue'),
-      },
-      {
-        path: 'banners/:guid/edit',
-        meta: { pageTitle: 'adminBanners.editBanner' },
-        component: () => import('src/features/admin/content/BannerFormPage.vue'),
       },
       {
         path: 'invites',

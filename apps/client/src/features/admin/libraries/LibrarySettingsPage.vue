@@ -20,7 +20,7 @@
     v-slot="{ active, opened, current }"
   >
     <section :aria-label="current.label" :data-section="active">
-      <template v-for="area in ['general', 'naming', 'cleanup']" :key="area">
+      <template v-for="area in ['general', 'naming', 'optimization', 'cleanup']" :key="area">
         <SettingsForm
           v-if="opened.has(area)"
           v-show="active === area"
@@ -43,6 +43,11 @@
             v-model="values.naming"
             :schema="data.config.naming.schema"
             :library="data.type"
+            :busy="busy"
+          />
+          <FavoriteOptimizationSettings
+            v-else-if="area === 'optimization'"
+            v-model="values.favorite_optimization"
             :busy="busy"
           />
           <FavoriteCleanupSettings v-else v-model="values.favorite_cleanup" :busy="busy" />
@@ -97,6 +102,7 @@ import { getLibrary, getLibraryConfig, saveLibraryConfig } from './libraryAdminS
 import LibraryGeneral from './LibraryGeneral.vue'
 import GameLibraryRuntimes from '../game-runtimes/GameLibraryRuntimes.vue'
 import LibraryNaming from './LibraryNaming.vue'
+import FavoriteOptimizationSettings from './FavoriteOptimizationSettings.vue'
 import FavoriteCleanupSettings from './FavoriteCleanupSettings.vue'
 import GameLibraryAudit from './GameLibraryAudit.vue'
 import ScoringConfigPanel from './ScoringConfigPanel.vue'
@@ -142,6 +148,11 @@ const sections = computed(() => {
     ['scoring', 'mdi-scale-balance', ['movies', 'shows'].includes(type)],
     ['naming', 'mdi-rename-box-outline', !!config.naming?.schema],
     ['audit', 'mdi-folder-search-outline', type === 'games'],
+    [
+      'optimization',
+      'mdi-content-save-cog-outline',
+      ['movies', 'shows'].includes(type) && !!config.favorite_optimization,
+    ],
     ['cleanup', 'mdi-delete-clock-outline', !!config.favorite_cleanup],
   ]
     .filter(([, , available]) => available !== false)
@@ -157,7 +168,14 @@ const sections = computed(() => {
 // section. In particular a path or naming edit must never send a cleanup policy.
 function project(
   area,
-  { naming, favorite_cleanup, allowed_platforms, allowed_launchers, ...general },
+  {
+    naming,
+    favorite_cleanup,
+    favorite_optimization,
+    allowed_platforms,
+    allowed_launchers,
+    ...general
+  },
 ) {
   delete general.game_platforms
   if (area === 'offerings')
@@ -166,6 +184,7 @@ function project(
       allowed_launchers: [...(allowed_launchers || [])],
     }
   if (area === 'naming') return { naming: { ...naming.current } }
+  if (area === 'optimization') return { favorite_optimization: { ...favorite_optimization } }
   if (area === 'cleanup') return { favorite_cleanup: { ...favorite_cleanup } }
   return general
 }

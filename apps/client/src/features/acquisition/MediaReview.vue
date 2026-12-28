@@ -134,7 +134,11 @@
               {{ t('acquisition.noReleases') }}
             </div>
           </q-expansion-item>
-          <q-expansion-item icon="mdi-history" :label="t('acquisition.history')">
+          <q-expansion-item
+            v-if="data.history?.length"
+            icon="mdi-history"
+            :label="t('acquisition.files.decisions')"
+          >
             <q-item v-for="(e, i) in data.history" :key="i"
               ><q-item-section style="overflow-wrap: anywhere"
                 >{{ e.message

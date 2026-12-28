@@ -14,12 +14,14 @@ const props = defineProps({
   sessionId: { type: String, required: true },
   ticket: { type: String, required: true },
   hero: Boolean,
+  still: Boolean,
 })
 const canvas = ref(null)
 const fps = useHeroRate(props.hero)
 let allowVideo = props.hero && previewVideoAvailable()
 let decoder
 let visible = false
+let captured = false
 let socket
 let context
 let resize
@@ -35,7 +37,7 @@ function viewport() {
     height: pixels(rect.height || 720),
     fps: fps.value,
   })
-  if (allowVideo) query.set('codec', 'h264')
+  if (allowVideo && !props.still) query.set('codec', 'h264')
   return '?' + query
 }
 
@@ -50,10 +52,12 @@ function disconnect(clear = true) {
 
 function sync() {
   if (!visible) {
+    captured = false
     disconnect()
     return
   }
-  if (socket || !context || !props.ticket || (!allowVideo && !window.createImageBitmap)) return
+  if (captured || socket || !context || !props.ticket || (!allowVideo && !window.createImageBitmap))
+    return
 
   const ticket = props.ticket
   let ws
@@ -76,6 +80,10 @@ function sync() {
     if (el.width !== width) el.width = width
     if (el.height !== height) el.height = height
     context.drawImage(frame, 0, 0)
+    if (props.still) {
+      captured = true
+      disconnect(false)
+    }
   }
 
   function fallback() {
@@ -132,6 +140,14 @@ function updateViewport() {
 }
 
 watch(fps, updateViewport)
+watch(
+  () => props.still,
+  () => {
+    captured = false
+    disconnect(false)
+    sync()
+  },
+)
 watch(() => props.ticket, sync)
 onMounted(() => {
   context = canvas.value.getContext('2d')
