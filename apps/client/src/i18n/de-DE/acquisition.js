@@ -209,7 +209,10 @@ export default {
     unavailable: '{names} nicht erreichbar',
     remaining: 'noch ca. {time}',
     failureDetails: 'Fehlerdetails',
+    trackMismatch: 'Die Audiodatei ließ sich dem Titel nicht eindeutig zuordnen.',
     retry: {
+      audio_review:
+        'Bitte Aufnahmedaten und Album prüfen. Streamarr lädt diese Datei nicht automatisch erneut.',
       alternative: 'Automatisch über einen anderen Link gestartet',
       search: 'Automatische Suche nach einer Alternative beauftragt',
       unknown: 'Kein automatischer Folgeversuch in den letzten sieben Tagen bestätigt.',

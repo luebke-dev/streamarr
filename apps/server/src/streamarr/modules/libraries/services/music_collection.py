@@ -25,6 +25,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.music.services.tracks import (
     catalog_spellings,
+    compatible_credits,
     disc_number,
     name_key,
     probe_track,
@@ -316,6 +317,14 @@ class MusicCollection:
         extra = load_extra_data(song)
         if extra.get("locked_fields"):
             return
+        # A file can move the guest to TITLE. Keep the complete MusicBrainz
+        # credit so that a later scan or playlist still shows both artists.
+        if (
+            extra.get("musicbrainz_recording")
+            and (artist := extra.get("artist"))
+            and compatible_credits(artist, song.title, info)
+        ):
+            info = {**info, "artist": artist}
         if not song.description or song.description == extra.get("artist"):
             song.description = info["artist"]
         # A retagged file may have lost ReplayGain entirely.

@@ -66,6 +66,9 @@ const phases = {
 
 export function downloadDetail(row, t) {
   const state = normalize(row.status)
+  if (state === 'failed' && row.retry_action === 'audio_review') {
+    return t('adminDownloads.trackMismatch')
+  }
   if (state === 'failed' || state === 'cancelled')
     return row.error_reason || row.status_detail || ''
   // Some clients keep the last importing phase even after a successful import.

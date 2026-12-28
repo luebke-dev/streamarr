@@ -201,6 +201,52 @@ async def test_selected_recording(db_session, tmp_path, selected, scenario, chan
     )
 
 
+@pytest.mark.parametrize(
+    ("catalog_credit", "tag_artist", "tag_title", "isrc", "accepted"),
+    [
+        ("Lab feat. Guest", "Lab", "Calibration (feat. Guest)", "DEABC2400123", True),
+        ("Lab ft Guest", "Lab", "Calibration [featuring Guest]", "", True),
+        ("Lab feat. Guest", "Lab", "Calibration (feat. Other)", "DEABC2400123", False),
+        (
+            "Lab feat. Guest",
+            "Other",
+            "Calibration (feat. Guest)",
+            "DEABC2400123",
+            False,
+        ),
+        ("Lab feat. Guest", "Lab", "Calibration (feat. Guest)", "DEABC2400124", False),
+        ("Lab feat. Guest", "Lab", "Calibration (feat. Guest) (Live)", "", False),
+        ("Lab feat. Guest", "Lab feat. Guest", "Calibration (feat. Other)", "", False),
+        ("Lab feat. Guest", "Lab", "Calibration", "", False),
+    ],
+)
+async def test_feature_moved_from_artist_to_track(
+    db_session,
+    tmp_path,
+    selected,
+    catalog_credit,
+    tag_artist,
+    tag_title,
+    isrc,
+    accepted,
+):
+    """Treat a guest credit as metadata without discarding the named artist."""
+    selected.extra_data = {**selected.extra_data, "artist": catalog_credit}
+    selected.description = catalog_credit
+    await db_session.commit()
+    # Store files often have an ISRC and position but no MusicBrainz tags.
+    tags = {k: v for k, v in TAGS.items() if not k.startswith("MUSICBRAINZ")}
+    path = tone(
+        tmp_path / "credit.flac",
+        {**tags, "title": tag_title, "artist": tag_artist, "ISRC": isrc},
+    )
+    result = await import_files(db_session, selected, [path])
+    assert result["success"] is accepted
+    assert selected.description == selected.extra_data["artist"] == catalog_credit
+    assert selected.title == "Calibration"
+    assert (await db_session.scalar(select(MediaFile)) is not None) is accepted
+
+
 async def test_defer_when_check_cannot_run(db_session, tmp_path, selected, monkeypatch):
     dispatch = runners.dispatch
 

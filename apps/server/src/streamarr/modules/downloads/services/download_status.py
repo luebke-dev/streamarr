@@ -73,6 +73,9 @@ def poll_snapshot(rows: list[dict]) -> dict[str, dict]:
     return items
 
 
+AUDIO_MATCH_REVIEW = "No unambiguous audio match for the requested title"
+
+
 # Keep the acknowledgement of an actual enqueue separate from the failure.
 # A failed job alone is not evidence that the worker retried it.
 _RETRY_KEY = "admin:download:retry:"
@@ -93,6 +96,9 @@ async def retry_receipts(rows: list[dict]) -> None:
     failed = [r for r in rows if download_status_value(r.get("status")) == "failed"]
     if not failed:
         return
+    for row in failed:
+        if row.get("error_reason") == AUDIO_MATCH_REVIEW:
+            row["retry_action"] = "audio_review"
     try:
         async with asyncio.timeout(0.5):
             redis = await get_redis()

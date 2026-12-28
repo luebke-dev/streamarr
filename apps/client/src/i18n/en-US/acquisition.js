@@ -207,7 +207,10 @@ export default {
     unavailable: '{names} unavailable',
     remaining: 'about {time} left',
     failureDetails: 'Error details',
+    trackMismatch: 'The audio file could not be matched to a single recording.',
     retry: {
+      audio_review:
+        'Check the track and album metadata. Streamarr will not retry this file automatically.',
       alternative: 'Automatically restarted with an alternative link',
       search: 'Automatic search for an alternative queued',
       unknown: 'No automatic retry confirmed in the last seven days.',

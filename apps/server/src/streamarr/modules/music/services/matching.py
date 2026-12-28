@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from streamarr.modules.music.services.tracks import (
+    compatible_credits,
     disc_number,
     music_key,
     positive_number,
@@ -170,7 +171,7 @@ class TrackEvidence:
         ):
             return False
         credit = extra.get("artist") or song.description or artist
-        if credit and music_key(info["artist"]) != music_key(credit):
+        if credit and not compatible_credits(credit, song.title, info):
             return False
         if music_key(song.title) == music_key(info["title"]):
             return True

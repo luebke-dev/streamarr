@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.media.models.media import MediaItem, MediaRelease, MediaReleaseLink, MediaType
+from streamarr.modules.media.models.media import (
+    MediaItem,
+    MediaRelease,
+    MediaReleaseLink,
+    MediaType,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -327,6 +332,21 @@ class TestDeleteDownload:
 
         resp = await client.delete(f"/api/downloads/{dl.guid}", headers=user_headers)
         assert resp.status_code == 403
+
+
+async def test_audio_review_survives_without_retry_receipt(
+    client, admin_headers, db_session
+):
+    from streamarr.modules.downloads.services.download_status import AUDIO_MATCH_REVIEW
+
+    downloader = await _create_downloader(db_session)
+    failed = await _create_download(
+        db_session, downloader.guid, status="Failed", type="SONGS"
+    )
+    failed.error_reason = AUDIO_MATCH_REVIEW
+    await db_session.commit()
+    row = (await client.get("/api/downloads", headers=admin_headers)).json()[0]
+    assert row["retry_action"] == "audio_review"
 
 
 async def test_failed_download_shows_only_confirmed_retry(client, admin_headers, db_session):

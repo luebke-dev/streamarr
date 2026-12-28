@@ -21,6 +21,7 @@ from streamarr.modules.computing.services.media_probe import (
     InspectionUnavailable,
     verified_audio,
 )
+from streamarr.modules.downloads.services.download_status import AUDIO_MATCH_REVIEW
 from streamarr.modules.libraries.services.library_paths import (
     place,
     safe_library_child_path,
@@ -237,7 +238,7 @@ async def import_tracks(db, plugin, context, files):
     ):
         return {
             "success": False,
-            "error": "No unambiguous audio match for the requested title",
+            "error": AUDIO_MATCH_REVIEW,
             "review_required": True,
         }
 

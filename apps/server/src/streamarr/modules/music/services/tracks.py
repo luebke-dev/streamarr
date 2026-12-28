@@ -23,7 +23,8 @@ AUDIO_EXTENSIONS = {
     ".alac",
 }
 _DISC_FOLDER = re.compile(r"(?:cd|dis[ck])[\s._-]*(\d{1,3})", re.I)
-_GUEST_CREDIT = re.compile(r"[\[(](?:feat(?:uring)?|ft)\.?\s+[^\[\]()]+[\])]", re.I)
+_GUEST_CREDIT = re.compile(r"[\[(](?:feat(?:uring)?|ft)\.?\s+([^\[\]()]+)[\])]", re.I)
+_FEATURED_ARTIST = re.compile(r" (?:feat(?:uring)?|ft) ")
 # Includes the D-TT prefix written by the library importer. A title like 1979
 # with no separator and no following text is not a track number.
 _NUMBERED = re.compile(r"^(?:(\d{1,2})-)?(\d{1,3})(?:\s*[-._]\s*|\s+(?=\D))(.+)$")
@@ -63,6 +64,26 @@ def song_title_key(title: str) -> str:
     return music_key(_GUEST_CREDIT.sub(" ", title))
 
 
+def _credit_parts(artist: str, title: str) -> tuple[str, str] | None:
+    """Track tags often put a featured artist in the title instead of ARTIST."""
+    main, *guests = _FEATURED_ARTIST.split(music_key(artist), maxsplit=1)
+    guests.extend(music_key(value) for value in _GUEST_CREDIT.findall(title))
+    if not main or len(set(guests)) > 1:
+        return None  # The guest named by the title disagrees with ARTIST.
+    return main, guests[0] if guests else ""
+
+
+def compatible_credits(artist: str, title: str, info: dict) -> bool:
+    expected = _credit_parts(artist, title)
+    actual = _credit_parts(info["artist"], info["title"])
+    if not expected or not actual or expected[0] != actual[0]:
+        return False
+    if expected[1] and actual[1]:
+        return expected[1] == actual[1]
+    # One side may omit a bracketed title suffix, never part of ARTIST.
+    return music_key(artist) == music_key(info["artist"])
+
+
 def same_recording_without_guest(item, info: dict) -> bool:
     """Compare two titles at the same album position when one omits a guest."""
     catalog, tagged = item.title, info["title"]
@@ -71,9 +92,12 @@ def same_recording_without_guest(item, info: dict) -> bool:
     title = song_title_key(catalog)
     if not title or title != song_title_key(tagged):
         return False
-    return similar_duration(
-        load_extra_data(item).get("duration_ms"), info.get("duration_ms")
-    )
+    extra = load_extra_data(item)
+    if (artist := extra.get("artist")) and not compatible_credits(
+        artist, catalog, info
+    ):
+        return False
+    return similar_duration(extra.get("duration_ms"), info.get("duration_ms"))
 
 
 def similar_duration(catalog_ms, tagged_ms) -> bool:
