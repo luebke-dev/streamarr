@@ -10,14 +10,25 @@ from sqlalchemy import and_, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.collections.services.list import ListService
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
     can_read_media,
     get_visible_media_item,
+    require_library_time,
 )
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
+
+PLAYABLE_TYPES = frozenset(
+    {
+        MediaType.MOVIES,
+        MediaType.EPISODES,
+        MediaType.SONGS,
+        MediaType.BOOKS,
+        MediaType.AUDIOBOOK_CHAPTERS,
+    }
+)
 
 Limit = Annotated[int, Field(ge=1, le=25)]
 Page = Annotated[int, Field(ge=1, le=10000)]
@@ -40,6 +51,12 @@ class Account:
 
     async def visible(self, guid: UUID) -> MediaItem:
         return await get_visible_media_item(self.db, guid, self.user, self.permissions)
+
+    async def playable(self, guid: UUID) -> MediaItem:
+        """Connected apps must have regular read access, even during a stream exception."""
+        item = await self.visible(guid)
+        require_library_time(self.permissions, item.media_type)
+        return item
 
     async def visible_many(self, ids: Iterable[UUID]) -> dict[UUID, MediaItem]:
         items = await ListService(self.db, viewer=self.user).get_media_items_by_guids(

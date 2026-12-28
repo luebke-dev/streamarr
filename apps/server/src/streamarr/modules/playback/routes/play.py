@@ -25,9 +25,8 @@ from streamarr.api.dependencies import (
 from streamarr.api.rate_limit import rate_limit
 from streamarr.modules.acquisition.services import stream_grants
 from streamarr.modules.devices.models.device import Device
-from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
-    require_media_play_access,
+    get_playable_media_item,
 )
 from streamarr.modules.music.services.song_identification import (
     SongIdentificationService,
@@ -50,25 +49,6 @@ router = APIRouter()
 _identify_song_rate_limit = rate_limit(
     max_calls=10, window_seconds=60, scope="identify_song"
 )
-
-
-async def _require_playable_media_item(
-    db: DatabaseSession,
-    media_id: UUID,
-    current_user,
-    permissions,
-) -> MediaItem:
-    """Load a media item and enforce library/parental play access.
-
-    Mirrors the object-level authz other media read/play endpoints apply so a
-    user cannot act on items in libraries they cannot access (or that are
-    hidden by the parental gate).
-    """
-    media_item = await db.get(MediaItem, media_id)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-    require_media_play_access(current_user, permissions, media_item)
-    return media_item
 
 
 _PLAYBACK_PROFILES: dict[str, dict] = {
@@ -434,5 +414,5 @@ async def identify_song(
     Extracts a 15-second audio segment centered on the given position,
     then uses ShazamIO to identify the song.
     """
-    await _require_playable_media_item(db, media_id, current_user, permissions)
+    await get_playable_media_item(db, media_id, current_user, permissions)
     return await SongIdentificationService(db).identify_song(media_id, position)

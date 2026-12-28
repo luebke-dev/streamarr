@@ -10,9 +10,8 @@ from pydantic import Field, StrictBool
 from streamarr.modules.acquisition import queries
 from streamarr.modules.acquisition.models.media_watch import MediaIssue, MediaRequest
 from streamarr.modules.acquisition.services import requests as acquisition
-from streamarr.modules.acquisition.services.acquisition import instant
+from streamarr.modules.integrations.services.access import PLAYABLE_TYPES
 from streamarr.modules.mcp.access import Page, account
-from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.playback.services.play import resolve_play_action
 
 
@@ -105,18 +104,12 @@ async def download_on_demand(
     if not confirmed:
         raise ToolError("Ask the user to confirm this on-demand download first.")
     a = account(ctx)
-    item = await a.visible(guid)
-    if item.media_type not in {
-        MediaType.MOVIES,
-        MediaType.EPISODES,
-        MediaType.SONGS,
-        MediaType.BOOKS,
-        MediaType.AUDIOBOOK_CHAPTERS,
-    }:
+    item = await a.playable(guid)
+    if item.media_type not in PLAYABLE_TYPES:
         raise ToolError("Select one playable title.")
-    if not await instant(a.db, item):
+    result = await resolve_play_action(a.db, item, guid, a.user.guid, intent="download")
+    if result.status == "request":
         return {"status": "request_required"}
-    result = await resolve_play_action(a.db, item, guid, a.user.guid)
     return {
         "status": result.status,
         "download_status": result.download_status,

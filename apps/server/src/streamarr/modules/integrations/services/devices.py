@@ -14,6 +14,7 @@ from streamarr.modules.devices.schemas.device import (
 from streamarr.modules.devices.services import sessions as devices
 from streamarr.modules.devices.services.commands import send_device_command_by_device_id
 from streamarr.modules.integrations.services.access import (
+    PLAYABLE_TYPES,
     Account,
     IntegrationError,
     Limit,
@@ -289,30 +290,20 @@ async def _playable_ids(a: Account, guid: UUID | None, playlist_guid: UUID | Non
         return ids, True
     if guid is None:
         raise IntegrationError("Select exactly one title or playlist.")
-    from streamarr.modules.media.services.media_access import time_denial
-
-    item = await a.visible(guid)
-    if time_denial(a.permissions, item.media_type):
-        raise IntegrationError("Library access time is restricted.")
+    item = await a.playable(guid)
     if item.media_type == MediaType.SHOWS:
         episodes = await viewing_history.get_next_up(
             a.db, a.user, a.permissions, guid, 1, True
         )
         if not episodes:
             raise IntegrationError("No next episode is available.")
-        item = await a.visible(episodes[0].episode.guid)
+        item = await a.playable(episodes[0].episode.guid)
     if item.media_type in {MediaType.ARTISTS, MediaType.ALBUMS}:
         tracks = await LibraryService(a.db).get_music_tracks_bulk(
             [item], a.user, a.permissions
         )
         return [track.guid for track in tracks.get(item.guid, [])], True
-    if item.media_type not in {
-        MediaType.MOVIES,
-        MediaType.EPISODES,
-        MediaType.BOOKS,
-        MediaType.AUDIOBOOK_CHAPTERS,
-        MediaType.SONGS,
-    }:
+    if item.media_type not in PLAYABLE_TYPES:
         raise IntegrationError("Select a playable title.")
     return [item.guid], item.media_type == MediaType.SONGS
 

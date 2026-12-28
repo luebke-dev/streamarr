@@ -89,6 +89,90 @@ async def test_scope_and_explicit_confirmation(
         ).isError
 
 
+async def test_download_obeys_account_time_budget(
+    assistant, test_user, db_session, task_outbox
+):
+    from datetime import UTC, datetime, timedelta
+
+    from streamarr.modules.users.services.library_usage import record_usage
+
+    test_user.library_rules = {
+        "movies": {
+            "time": {
+                "budgets": [{"minutes": 1, "period": "rolling", "period_minutes": 120}]
+            }
+        }
+    }
+    movie = await _create_media_item(db_session, title="Accessible catalog entry")
+    now = datetime.now(UTC)
+    await record_usage(
+        db_session, test_user.guid, {"movies": (now - timedelta(seconds=70), now)}
+    )
+    await db_session.commit()
+    async with assistant(test_user, "downloads") as session:
+        task_outbox.reset_mock()
+        result = await session.call_tool(
+            "download_on_demand", {"guid": str(movie.guid), "confirmed": True}
+        )
+        assert result.isError
+        assert movie.title not in str(result.content)
+        task_outbox.assert_not_awaited()
+
+
+@pytest.mark.parametrize("with_offer", [False, True])
+async def test_confirmed_download_uses_the_playback_dispatch(
+    assistant, test_user, db_session, task_outbox, with_offer
+):
+    from streamarr.infrastructure.messaging.broker import broker
+    from streamarr.modules.acquisition import tasks
+    from streamarr.modules.downloads.clients.base import PLAY_NOW
+    from streamarr.modules.settings.services.store import SettingsService
+
+    from .test_downloads_api import _create_movie_with_release_link
+
+    if with_offer:
+        movie, _ = await _create_movie_with_release_link(db_session)
+    else:
+        movie = await _create_media_item(db_session)
+    await SettingsService(db_session).set(
+        "plugin.movies.enable_on_demand_downloads", True
+    )
+    async with assistant(test_user, "downloads") as session:
+        task_outbox.reset_mock()
+        result = await call(
+            session, "download_on_demand", guid=str(movie.guid), confirmed=True
+        )
+        task_outbox.assert_awaited_once()
+        message = broker.formatter.loads(task_outbox.await_args.args[0].message)
+        if with_offer:
+            assert result["status"] == "downloading"
+            assert message.task_name == tasks.auto_download_media_item.task_name
+            assert message.args == [str(movie.guid), None, str(test_user.guid)]
+            assert message.kwargs["priority"] == PLAY_NOW
+        else:
+            assert result["status"] == "searching"
+            assert message.task_name == tasks.search_media_item_releases.task_name
+            assert message.args == [str(movie.guid), str(test_user.guid)]
+
+
+async def test_download_honors_request_mode(
+    assistant, test_superuser, db_session, task_outbox
+):
+    from streamarr.modules.settings.services.store import SettingsService
+
+    movie = await _create_media_item(db_session)
+    await SettingsService(db_session).set(
+        "plugin.movies.enable_on_demand_downloads", False
+    )
+    async with assistant(test_superuser, "downloads") as session:
+        task_outbox.reset_mock()
+        result = await call(
+            session, "download_on_demand", guid=str(movie.guid), confirmed=True
+        )
+        assert result == {"status": "request_required"}
+        task_outbox.assert_not_awaited()
+
+
 async def test_group_lifecycle_requires_confirmation_for_host(assistant, test_user):
     async with assistant(test_user, "groups") as session:
         group = await call(session, "create_group", name="Evening")

@@ -9,8 +9,7 @@ from sqlalchemy import select
 
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile
-from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.media.services.media_access import get_playable_media_item
 from streamarr.modules.playback.services.decision import (
     PlaybackDecisionError,
     PlaybackDecisionService,
@@ -31,10 +30,7 @@ class PlaybackInfoService:
         permissions,
         params,
     ) -> dict:
-        media_item = await MediaService(self.db).get_by_id(media_id)
-        if not media_item:
-            raise HTTPException(status_code=404, detail="Media not found")
-        require_media_play_access(current_user, permissions, media_item)
+        media_item = await get_playable_media_item(self.db, media_id, current_user, permissions)
 
         capabilities, device, profile_id = await self.capability_resolver(
             self.db,

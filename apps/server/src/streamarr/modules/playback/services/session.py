@@ -21,10 +21,9 @@ from streamarr.modules.computing.services.runners import (
 )
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
-from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
+    get_playable_media_item,
     require_game_stream_access,
-    require_media_play_access,
 )
 from streamarr.modules.media.services.media_hierarchy import is_episode_candidate
 from streamarr.modules.music.services.tracks import replay_gain, track_tags
@@ -457,7 +456,9 @@ class PlaybackSessionService:
         permissions,
         request: PlayMediaRequest,
     ) -> dict:
-        media_item = await self._load_media_item(media_id, current_user, permissions)
+        media_item = await get_playable_media_item(
+            self.db, media_id, current_user, permissions
+        )
         content_type = content_type_for_media_type(media_item.media_type)
         await self._ensure_media_source_exists(media_id, request.media_source_id)
         if media_item.media_type == MediaType.GAMES:
@@ -480,7 +481,7 @@ class PlaybackSessionService:
             media_id,
             user_guid=current_user.guid,
             media_source_id=request.media_source_id,
-            local_only=request.local_only,
+            intent="local_only" if request.local_only else "play",
         )
         if action.status != "ready":
             return _play_action_payload(action)
@@ -689,13 +690,6 @@ class PlaybackSessionService:
             needs_transcode=needs_transcode,
             selection=selection,
         )
-
-    async def _load_media_item(self, media_id: UUID, current_user, permissions):
-        media_item = await MediaService(self.db).get_by_id(media_id)
-        if not media_item:
-            raise HTTPException(status_code=404, detail="Media not found")
-        require_media_play_access(current_user, permissions, media_item)
-        return media_item
 
     async def _ensure_media_source_exists(
         self,
@@ -1208,7 +1202,9 @@ class PlaybackSessionService:
         permissions,
         request: SeekMediaRequest,
     ) -> tuple[MediaItem, MediaFile]:
-        media_item = await self._load_media_item(media_id, current_user, permissions)
+        media_item = await get_playable_media_item(
+            self.db, media_id, current_user, permissions
+        )
         file_query = select(MediaFile).where(MediaFile.media_item_guid == media_id)
         if request.media_source_id is not None:
             file_query = file_query.where(MediaFile.guid == request.media_source_id)

@@ -2,7 +2,6 @@ from typing import Any, Literal
 from uuid import UUID
 
 from mcp.server.fastmcp import Context
-from mcp.server.fastmcp.exceptions import ToolError
 
 from streamarr.modules.integrations.services import catalog
 from streamarr.modules.integrations.services.catalog import Query, summary
@@ -39,27 +38,24 @@ async def local_titles(
 async def media_details(ctx: Context, guid: UUID) -> dict[str, Any]:
     """Look up one title using its GUID from search_library or local_titles."""
     access = account(ctx)
-    try:
-        row = await get_media_item(
-            access.db,
-            access.user,
-            access.permissions,
-            guid,
-            load_files=False,
-            load_releases=False,
-            load_external_ids=False,
-        )
-        return {
-            **summary(row),
-            "description": (row.description or "")[:2000],
-            "content_rating": row.content_rating,
-            "genres": [genre.name for genre in row.genres or []],
-            "show_title": row.show_title,
-            "season_number": row.season_number,
-            "episode_number": row.episode_number,
-        }
-    except Exception:
-        raise ToolError("Title unavailable.") from None
+    row = await get_media_item(
+        access.db,
+        access.user,
+        access.permissions,
+        guid,
+        load_files=False,
+        load_releases=False,
+        load_external_ids=False,
+    )
+    return {
+        **summary(row),
+        "description": (row.description or "")[:2000],
+        "content_rating": row.content_rating,
+        "genres": [genre.name for genre in row.genres or []],
+        "show_title": row.show_title,
+        "season_number": row.season_number,
+        "episode_number": row.episode_number,
+    }
 
 
 async def browse_children(

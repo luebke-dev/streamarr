@@ -368,6 +368,20 @@ def require_media_offline_access(
         raise HTTPException(status_code=403, detail="Offline downloads disabled")
 
 
+async def get_playable_media_item(
+    db: AsyncSession,
+    item_guid: uuid.UUID,
+    user: User,
+    permissions: EffectivePermissions,
+) -> MediaItem:
+    """Playback needs the item and its access policy, not genres or platforms."""
+    item = await db.get(MediaItem, item_guid)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Media not found")
+    require_media_play_access(user, permissions, item)
+    return item
+
+
 async def get_visible_media_item(
     db: AsyncSession,
     item_guid: uuid.UUID,

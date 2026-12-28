@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -324,14 +325,16 @@ async def resolve_play_action(
     user_guid: UUID | None = None,
     media_source_id: UUID | None = None,
     *,
-    local_only: bool = False,
+    intent: Literal["play", "local_only", "download"] = "play",
 ) -> PlayAction:
-    """Resolve local playback before initiating any user-requested acquisition."""
+    """Share local, search and download decisions for playback and explicit grabs."""
     from streamarr.modules.acquisition.services import search_dispatch
     from streamarr.modules.acquisition.services.policy import instant
 
+    if intent == "download" and not await instant(db, media_item):
+        return PlayAction(status="request", message="Media request required")
     file = await local_source(
-        db, media_id, media_source_id, retries=1 if local_only else 3
+        db, media_id, media_source_id, retries=1 if intent == "local_only" else 3
     )
     if file:
         from streamarr.modules.media.models.media import MediaType
@@ -344,14 +347,15 @@ async def resolve_play_action(
                 file_path=file.file_path,
             )
         return await _local_play_action(file)
-    if local_only:
+    if intent == "local_only":
         return PlayAction(status="unavailable", message="No local file available")
+    allowed = intent == "download" or await instant(db, media_item)
     download = await current_download(db, media_id)
     if download:
-        if await instant(db, media_item):
+        if allowed:
             await prioritize_playback(db, download)
         return await _download_action(download)
-    if not await instant(db, media_item):
+    if not allowed:
         return PlayAction(status="request", message="Media request required")
 
     if getattr(media_item, "media_type", None) == "SONGS" and await song_sources_failed(

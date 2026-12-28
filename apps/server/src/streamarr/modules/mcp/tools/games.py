@@ -216,7 +216,7 @@ async def game_media(
     )
     payload = body.model_dump(mode="json", exclude_none=True)
     if item_guid:
-        item = await a.visible(item_guid)
+        item = await a.playable(item_guid)
         if item.media_type not in COMPANION_TYPES.values() or not await local_source(
             a.db, item_guid
         ):
