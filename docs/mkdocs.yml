@@ -95,6 +95,7 @@ nav:
     - Dashboard and sessions: administration/dashboard.md
     - Settings and access:
       - System settings: administration/system-configuration.md
+      - AI assistant: administration/assistant.md
       - Users and groups: administration/user-management.md
       - Packages and vouchers: administration/membership.md
       - Streamarr Link: administration/link.md
@@ -112,6 +113,7 @@ nav:
       - Coordinator hosts: administration/coordinator.md
       - Transcoding: administration/transcoding.md
       - Game streaming: administration/game-streaming.md
+      - Shared PC games: administration/shared-games.md
       - Game save snapshots: administration/coordinator-saves.md
     - Server operations:
       - Deployment options: deployment/overview.md
@@ -148,12 +150,14 @@ nav:
   - Development:
     - Development environment: developer-guide/overview.md
     - Versions and releases: developer-guide/releases.md
+    - Music and trailer import checks: developer-guide/music-and-trailers.md
     - Apps:
       - Android push: developer-guide/android-push.md
       - Desktop playback: developer-guide/desktop-playback.md
       - Desktop releases: developer-guide/desktop-release.md
     - Coordinator:
       - Standalone runner: developer-guide/coordinator.md
+      - Shared installation tests: developer-guide/installation-tests.md
       - API and metrics: developer-guide/coordinator-api.md
       - Streaming clients: developer-guide/coordinator-streaming.md
       - GPU encoding: developer-guide/coordinator-encoding.md

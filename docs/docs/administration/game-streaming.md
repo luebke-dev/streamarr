@@ -25,6 +25,8 @@ On Kubernetes the chart adds a policy for the session namespace. It allows input
 
 ## PC games and launch profiles
 
+To install a compatible PC game once, test a new version or grant access to specific players, see [Shared PC games](shared-games.md). For individual store collections, see [My store libraries](../user-guide/games.md#my-store-libraries).
+
 A **runner** supplies an image and a runtime. A **launcher** opens an online store with one of those runners. A **game profile** selects a runner or launcher for a particular game and can override settings such as the launch target, frame rate or memory limit.
 
 Open **Administration → Libraries → Games → Runners**. The built-in list shows Linux, Wine, RetroArch and the five standalone emulator targets. Expand the platform count on RetroArch to see which systems it supports. Switch a runner off to prevent new sessions and hide its launchers. Sessions already running, store selections and player data remain in place.
@@ -66,7 +68,7 @@ On first use the API fetches missing runner software over HTTPS, verifies it and
 
 First use can take several minutes. Preparation finishes before Streamarr reserves a stream. The player can leave the page and return later. Streamarr retries temporary network failures and rejects incomplete packages or mismatched checksums. If a vendor replaces an installer, update Streamarr to a version with an updated recipe.
 
-The cache covers installers, store tools, emulator packages and selected compatibility tools. Each player keeps their own client installation, account, updates and game files. Steam and other clients may download additional updates inside the private profile.
+The cache covers installers, store tools, emulator packages and selected compatibility tools. Each player keeps their own client installation, account, updates and any game files installed through that client. Steam and other clients may download additional updates inside the private profile.
 
 RetroArch runs a selected ROM directly. Desktop frontends and game managers do not appear in the store list. Existing custom game profiles keep their assigned images.
 

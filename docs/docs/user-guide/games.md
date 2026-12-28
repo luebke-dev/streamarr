@@ -43,6 +43,56 @@ Let the launcher finish installing the game and give it a few seconds to update 
 
 You can still start a configured game directly from its poster. Your personal installations stay separate from the shared library.
 
+## My store libraries
+
+In **Games → Launchers**, open the cloud sync button for **My store libraries**.
+Connecting is optional. Your store library may contain games you have never
+installed on this server.
+
+- **Steam** asks for your 17-digit Steam ID and Web API key each time you
+  sync. Use a server you trust. Streamarr sends the request to Steam and
+  discards the key. If Steam returns a private or incomplete library, check
+  your game details visibility and API access. Family sharing can remain
+  unknown.
+- **Epic Games, GOG and Amazon Games** use your private launcher profile.
+  Choose **Connect in launcher** or **Refresh in launcher**. Sign in there
+  if asked. Return to this list to see the result. If the launcher was
+  already running, end it and open it again for the new sync.
+
+Read each row as three separate checks.
+
+| Check | What it means |
+| --- | --- |
+| Store access | The store reported the game in your library or explicitly confirmed shared access. Missing, failed or stale results show **Access unknown**. |
+| Installed in profile | The scan found a personal installation. You can open a supported game directly from the list. An unavailable scan leaves this status unknown. |
+| Server build | An administrator has published a matching store product. Check the edition and the required access. A copy from another store can have different requirements. |
+
+A shared store build needs a recent sync. Refresh after 24 hours. An
+administrator must also grant you access to that edition. You may still need
+a personal installation or a separate licence.
+
+The synced list starts private. Use the sharing switch in each store to
+show its titles, host when known and installation status to administrators.
+Turn sharing off to withdraw access. **Disconnect** removes the synced list
+and keeps your launcher, installed games and saves. Sign out in the store
+itself to end its login.
+
+## Shared PC games
+
+**Awaiting installation** means an administrator still needs to prepare
+or verify the files. A ready notification is separate from an indexer
+match. When the game is ready, use the usual **Play** button.
+
+Your profile, save folders and changes are personal. An update can become
+available while a session is parked. Resume to continue on that session's
+version, or exit and start again to switch. A parked session still uses
+a player slot.
+
+Use **Reset my mods** on the game's detail page after ending your sessions
+if the administrator has set up mod folders. Your next launch uses a fresh
+folder for this version. Other players' changes and your saves stay intact.
+[Back up your progress](#back-up-and-restore-a-game) before changing versions.
+
 ## Back up and restore a game
 
 Open the save icon on the game's detail page or beside a directly playable game in **My installed games**. Check the selected edition and ROM first. **Game saves** lists your own dated versions, their size and the result of the last operation.
@@ -68,7 +118,7 @@ Backups require a supported game and a private profile on a Docker host. A game 
 Opening a game without a playable source can trigger a release search across supported platforms. An IGDB listing alone does not make a game available. With a matching release, a compatible downloader and the necessary permissions, **Choose a version** shows your options.
 
 - **Download & play** waits for the selected version to be ready before starting the game.
-- **Download** saves a release for a PC or a standalone emulator. A matching launcher or emulator and a suitable local installation are required before you can play. You may need to sign in to the store.
+- **Download** saves a release for a PC or a standalone emulator. PC packages may require [installation approval](#shared-pc-games). Other titles require a matching launcher or emulator and a suitable local installation. You may need to sign in to the store.
 - If there is no suitable release, use the availability notification to hear when one appears.
 
 ## Play with friends
