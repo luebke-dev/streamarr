@@ -5,6 +5,110 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [2026.12.0-beta.5] - 2026-12-28
+
+### Upgrade notes
+
+- Finish active games and conversions. [Back up](docs/docs/administration/maintenance.md#backups)
+  the database, keys, configuration, downloader queues and game data.
+  Follow the [Beta 4 upgrade checklist](docs/docs/administration/updates.md#upgrading-from-beta-4)
+  before starting the new services. Update Compose, the management script,
+  gaming overrides, runner hosts and clients together. Keep the old files for rollback.
+- Compose applies **21 migrations** from Beta 4. `dispatch002` persists queue
+  priority. `retention001` and `optimize001` add optional cleanup and optimization
+  for favorites. Both start off. Review the recovery period and storage
+  requirements before enabling them on a library with existing files.
+- `overlay003`, `overlay004`, `overlay005` and `preview001` replace built-in
+  poster presets with per-library controls for posters, Continue cards and
+  previews. Custom templates remain. `usage001` starts measuring active time
+  from the upgrade onward.
+- `libraryaccess001`, `streamgrant001`, `permissioncaps001` and `mcpaccess001`
+  add access policies and requests. Review server limits and effective access.
+  Opening a full game launcher requires an explicit grant and starts disabled.
+- `integrations001` and `integrations002` add revocable app connections.
+  For [Home Assistant](docs/docs/user-guide/home-assistant.md) 0.2.0, update
+  Streamarr first and approve the connection in **Settings → Integrations**.
+  Custom API and MCP clients should use `recommendation_hidden` for feedback
+  in place of ratings. Favorites remain separate.
+- `runners001`, `runners002` and `runners003` separate launchers from runners.
+  Check for reserved profile names **before** migration. `installs001` adds
+  private store inventories and versioned installations. Shared games require
+  the new `game-installations` mount on the matching hosts.
+- `ytasset001` stores verified trailers separately. `assistant001` and
+  `assistant002` add optional translations and installation help. Enabling
+  installation assistance allows the configured model to receive installer
+  screenshots. An earlier text-only setting stays off until you opt in.
+
+### Added
+
+- Install a [compatible PC game](docs/docs/administration/shared-games.md)
+  once, test it with separate profiles and publish one read-only copy.
+  Each player keeps private saves and settings. Admins can roll back a build.
+- Choose Linux, Wine or a pinned GE-Proton version per game. Manage runners,
+  firmware and launchers in the Games library, connect Epic, GOG or Amazon,
+  and [back up individual saves](docs/docs/administration/coordinator-saves.md).
+  Sync a private [store library](docs/docs/user-guide/games.md#my-store-libraries)
+  to see which titles you own and which have a matching server installation.
+- **Release Radar** refreshes a personal playlist every Friday with MusicBrainz
+  releases from favorite and frequently played artists.
+- The optional [Streamarr YouTube downloader](docs/docs/administration/downloaders.md#music-and-trailers-from-youtube)
+  checks music alongside indexers and fetches trailers from the title page
+  through the regular queue. Use it only for permitted downloads.
+- Set age limits, title exceptions, allowed hours and time budgets per library.
+  Review requests for a single playback, extra time or access outside the
+  schedule. Control party participation, hosting and controller access separately.
+- Explore measured play time by library, device and connection. Customize
+  Home and library sections, poster badges, live previews and colors.
+  Badges can show the likely playback resolution before download and
+  indicate which titles you have saved on this device.
+- Sign in with an email address or a unique username. Authorized users can
+  manage their own [MCP access](docs/docs/administration/mcp.md) and connect
+  compatible clients through the browser.
+- Admins can [optimize favorite movies and series](docs/docs/administration/libraries.md#optimize-favorites),
+  trim audio or subtitle tracks and restore originals from file history.
+  A separate cleanup policy can reclaim space after the last favorite is removed.
+- Connect one [model service](docs/docs/administration/assistant.md) for missing
+  description translations and guided game setup. Each task has its own model
+  and prompt. An admin still reviews and publishes the game.
+
+### Changed
+
+- Search shows early results while other providers respond. Home and library
+  rows prioritize available titles and avoid repeats. Game editions and
+  regional ROMs share a page with a choice of versions. Find trending games
+  from IGDB and search your indexers for PC and console releases.
+- Change rows under **Settings → Home and libraries**. The last **See All**
+  card opens Search with the row’s filters. Use **Not interested** to hide
+  recommendations and the new search filter to find favorites with missing files.
+- Select a Continue image to resume or manage a session, or its title to
+  open details. Game previews show active play time and a parking countdown.
+  Controller navigation works at every interface scale. Couch mode now
+  changes the size of the interface on the current device.
+- Manage devices from the user’s details and banners from admin settings.
+  Admins can inspect [file history](docs/docs/administration/acquisition.md#inspect-and-recover-files)
+  on the title itself, including downloads, conversions and removals.
+- Pressing Play promotes an existing download above episode prefetch and
+  background work. Tracks from the same album can share one transfer.
+  Installer snapshots now include built-in downloader queues and settings.
+
+### Fixed
+
+- Direct play and resume now trigger episode prefetch. Video imports prepare
+  seek previews and markers. Credit detection handles end cards and short
+  episodes more reliably and preserves scenes after the credits.
+- Improved album matching for featured artists and label variants. Usenet
+  recovers idle connections and retains verified progress.
+- Scans reuse matching series. Movie releases with conflicting titles or
+  identifiers are rejected. Linux desktop builds check for the embedded player.
+
+### Security
+
+- Restricted download descriptor requests to public HTTPS destinations,
+  tightened OIDC redirect validation and confined media file operations.
+  Coordinator diagnostics redact sensitive session details. Steam and
+  GE-Proton can use a dedicated [sandbox profile](docs/docs/administration/game-streaming.md#apparmor-for-steam-and-ge-proton)
+  on supported Docker hosts. Review the store access warning before signing in.
+
 ## [2026.12.0-beta.4] - 2026-12-25
 
 ### Upgrade notes

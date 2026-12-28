@@ -39,13 +39,14 @@ See the [getting started guide](https://streamarr.luebke.dev/getting-started/ove
 - **On-demand downloads.** With your own indexers and downloaders, Streamarr can fetch movies, TV episodes and music when you press Play. A fast connection lets you keep a smaller library on disk and save your favourites for the long term.
 - **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
+- **[Shared installations](https://streamarr.luebke.dev/administration/shared-games/).** Install compatible PC games once. Players share the game files and keep their own saves and settings.
 - **[Game releases](https://streamarr.luebke.dev/user-guide/games/#playing-a-game).** Search your indexers for PC and console game releases across supported platforms.
 - **[Offline access](https://streamarr.luebke.dev/user-guide/devices/#offline-downloads).** With download permission, save movies, TV episodes, music and supported books on Android or desktop to watch, listen or read without a connection.
 - **Android.** [Watch a series while you play](#playing-on-android) or save upcoming episodes automatically on unmetered Wi-Fi.
 - **[Parties](https://streamarr.luebke.dev/user-guide/watch-parties/).** Watch in sync across devices, take turns controlling a single-player game or claim a free controller to join a multiplayer game.
 - **[Couch Play](#couch-play).** Share one game with up to four controllers or run up to four independent game streams in split screen. Guests can [use a phone as a controller](#phone-controller) in a browser or the Android app.
-- **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
-- **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
+- **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage Usenet and BitTorrent in one queue. The optional [YouTube downloader](https://streamarr.luebke.dev/administration/downloaders/#music-and-trailers-from-youtube) can fetch permitted music and trailers. Start watching while a download is in progress.
+- **Access controls.** Set age limits, title restrictions, schedules and time budgets by library. Approve a single playback or give someone more time.
 - **[Home Assistant](https://streamarr.luebke.dev/user-guide/home-assistant/).** [Install via HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=luebke-dev&repository=streamarr-home-assistant&category=integration) to browse your library and move playback between screens. Use the game sensor in automations, start a game on your PC or end a parked session.
 - **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Let an assistant find titles, control your devices or start a game. Sign in through your browser or use a personal MCP key. Both start with catalog access. Grant game snapshots, controller input and keyboard or mouse control separately.
 

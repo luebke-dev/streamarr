@@ -71,7 +71,7 @@ Open [the setup wizard](http://localhost:3000/install) and use the key from the 
 Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For Beta 3 and later, download its installer in a new, empty directory. The script contains the matching Compose files and image digests.
 
 ```bash
-tag=v2026.12.0-beta.3
+tag=v2026.12.0-beta.5  # Use the exact published tag you selected
 release="https://github.com/luebke-dev/streamarr/releases/download/$tag"
 curl -qfsSL --proto '=https' "$release/streamarr.sh" -o streamarr.sh
 ```

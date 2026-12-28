@@ -8,7 +8,7 @@ Pause a movie from your dashboard, continue it on another screen or dim the ligh
 
 ## Install with HACS
 
-Update your Streamarr server first. Version 0.2.0 of the integration needs **Settings → Integrations** in Streamarr. If you’re staying on Streamarr 2026.12.0-beta.4, use [version 0.1.0](https://github.com/luebke-dev/streamarr-home-assistant/tree/1787a966cff38fd13a26335b78e9970038d433e3) with a personal MCP key. To install that version manually, copy its `custom_components/streamarr` folder into Home Assistant’s `custom_components` directory and restart Home Assistant.
+Update your Streamarr server first. Version 0.2.0 of the integration uses **Settings → Integrations**, available in Streamarr 2026.12.0-beta.5 and later. If you’re staying on Streamarr 2026.12.0-beta.4, use [version 0.1.0](https://github.com/luebke-dev/streamarr-home-assistant/tree/1787a966cff38fd13a26335b78e9970038d433e3) with a personal MCP key. To install that version manually, copy its `custom_components/streamarr` folder into Home Assistant’s `custom_components` directory and restart Home Assistant.
 
 You need Home Assistant 2026.10 or later and [HACS](https://www.hacs.xyz/). Home Assistant must be able to reach your Streamarr server over HTTPS. Both can stay on your local network.
 

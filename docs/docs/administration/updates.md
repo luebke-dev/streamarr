@@ -47,6 +47,18 @@ The version numbers are examples. Check [published releases](https://github.com/
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
 
+### Upgrading from Beta 4
+
+Beta 5 adds a downloader service, new game storage and 21 database migrations. Changing `IMAGE_TAG` alone leaves the old service definitions and mounts in place.
+
+1. **Check custom game profiles.** The names `ps5`, `switch`, `switch2`, `xboxone` and `xboxseries` are reserved for emulator runners. Rename any other kind of profile using one of these names and check its game assignments before upgrading. An unresolved conflict stops the migration.
+2. **Prepare a rollback.** Let games and conversions finish. Run `sudo bash streamarr.sh backup` with the old files. Keep the original Compose files, overrides, keys and database dump together. Save game profiles, user files and downloader state separately. Pause transfers and stop the corresponding downloader before copying its entire SQLite data directory, including journal files.
+3. **Update the stack together.** [Verify the release files](../getting-started/installation.md#verify-a-release). Use the matching `compose.yaml` and `streamarr.sh`. Keep your project name, PostgreSQL 16, `.env`, keys and absolute `DATA_DIR`. Review any `IMAGE_TAG` override. Replace `gaming.yaml` if enabled and update additional hosts with the matching runner files. Check the [storage and mount requirements](shared-games.md#prepare-the-host) before using shared games.
+4. **Run the update.** Use `sudo bash streamarr.sh update`. Check `docker compose ps -a` for successful `init` and `migrate` jobs. Update clients, then verify a saved playback position, the download queue, game profiles and [effective permissions](user-management.md). Reconnect [Home Assistant](../user-guide/home-assistant.md) if moving from its MCP-based integration.
+5. **Choose optional features.** Review [launcher permissions](user-management.md), [favorite cleanup](libraries.md#cleanup) and [optimization](libraries.md#optimize-favorites) before enabling them. [YouTube](downloaders.md#music-and-trailers-from-youtube) needs registration in Administration. [Installation assistance](assistant.md#help-with-game-installation) can send images of the installer to your model service. A previous text-only configuration requires a fresh opt-in.
+
+To return to Beta 4 after migration, stop the new services and [restore the matching snapshot](#restore-a-snapshot) with the old files and keys. Starting older images against the upgraded database can leave the server unusable.
+
 ### Upgrading the Docker runner
 
 Lightrays is now **Streamarr Coordinator**. Schedule a single maintenance window for the server, all runner hosts and apps. Old clients cannot start games with the new API.

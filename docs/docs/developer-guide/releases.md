@@ -42,7 +42,7 @@ The image workflow builds a candidate for each component on GHCR. Both installat
 
 ### Image signatures
 
-The trusted publish job checks each candidate against the digest emitted by the build. After installation and upgrade tests pass, it signs the six Streamarr manifests with Cosign. It verifies the GitHub Actions identity, issuer and source commit before updating any channel. The production Compose and runner assets refer to these manifests by digest. A local Docker Compose pull enforces the digest. Checking the signing identity separately requires Cosign.
+The trusted publish job checks each candidate against the digest emitted by the build. After installation and upgrade tests pass, it signs every manifest listed in `tools/release/images.py` with Cosign. This includes the shared runner base, the individual runners and all three downloaders. It verifies the GitHub Actions identity, issuer and source commit before updating any channel. The production Compose and runner assets refer to these manifests by digest. A local Docker Compose pull enforces the digest. Checking the signing identity separately requires Cosign.
 
 For a new preview snapshot, start from a clean checkout, use the full commit ID of a successful `main` image build and run the following from the repository root with Docker Buildx and Cosign installed.
 
@@ -53,7 +53,7 @@ bash tests/installation/test-installer.sh
 bash tests/installation/test-helm.sh
 ```
 
-The helper checks all six signatures against the image workflow on `refs/heads/main` before writing any file. Review and commit the updated pins together. Changing the installer defaults does not create a release or move the beta channel.
+The helper checks every signature against the image workflow on `refs/heads/main` before writing any file. Review and commit the updated pins together. Changing the installer defaults does not create a release or move the beta channel.
 
 Run `python3 tools/release/version.py notes` to preview the changelog section for the current version. The tag workflow requires exactly one matching entry with an **Upgrade notes** section. GitHub appends the pull request summary.
 
