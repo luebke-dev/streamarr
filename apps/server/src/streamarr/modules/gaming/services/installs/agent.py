@@ -20,7 +20,6 @@ from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import select
 
 from streamarr.integrations.launchers.managed import destination
-from streamarr.modules.automation.services import assistant as service
 from streamarr.modules.gaming.models.installations import GameBuild
 from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.gaming.services.game_input import (
@@ -29,7 +28,7 @@ from streamarr.modules.gaming.services.game_input import (
     KeyboardMouseInput,
 )
 
-from . import queue, recipe, sessions, storage
+from . import policy, queue, recipe, sessions, storage
 from .contracts import Step, Strict
 from .storage import InstallError
 
@@ -108,18 +107,8 @@ def geometry(frame: bytes) -> tuple[int, int, str]:
         raise InstallError("invalid_frame") from exc
 
 
-async def connection(db, *, automatic=False) -> service.Connection:
-    client = service.connection(await service.get_settings(db))
-    settings = client.config.installation
-    if not settings.enabled:
-        raise InstallError("agent_disabled")
-    if automatic and not settings.automatic:
-        raise InstallError("automatic_disabled")
-    return client
-
-
 async def begin(db, job, *, automatic=False) -> None:
-    client = await connection(db, automatic=automatic)
+    client = await policy.connection(db, automatic=automatic)
     options = client.config.installation
     job.agent = {
         "grant": str(uuid4()),
@@ -240,12 +229,13 @@ async def approve_input(db, job, approval):
 
 
 async def checked_settings(db, job):
-    from . import policy
-
-    await policy.still_authorized(db, job)
+    client = await policy.still_authorized(db, job)
     if time.time() >= job.agent["expires"]:
         raise InstallError("grant_expired")
-    client = await connection(db, automatic=job.agent.get("automatic", False))
+    if client is None:
+        client = await policy.connection(
+            db, automatic=job.agent.get("automatic", False)
+        )
     if job.agent["signature"] != client.signature("installation"):
         raise InstallError("configuration_changed")
     return client

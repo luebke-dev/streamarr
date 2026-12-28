@@ -16,7 +16,17 @@ from streamarr.modules.gaming.models.installations import GameBuild
 from streamarr.modules.gaming.services import container_profiles as cp
 from streamarr.modules.media.models.media import MediaItem
 
-from . import agent, archives, engines, publication, queue, recipe, sessions, storage
+from . import (
+    agent,
+    archives,
+    engines,
+    policy,
+    publication,
+    queue,
+    recipe,
+    sessions,
+    storage,
+)
 from .contracts import Draft, Operation, Plan, Registration
 from .storage import InstallError
 
@@ -109,7 +119,7 @@ async def stage(db, job: GameBuild, plan: Plan, actor: UUID):
     ):
         raise InstallError("archive_requires_extraction")
     if plan.agent:
-        await agent.connection(db)
+        await policy.connection(db)
     image, profile = await engines.runtime(db, plan.runner)
     # Freeze inheritance now. A later change of runner defaults cannot change
     # the runtime between setup, the verification launch and published play.

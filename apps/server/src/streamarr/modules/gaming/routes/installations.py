@@ -23,8 +23,8 @@ from streamarr.modules.computing.services.runners import Unavailable
 from streamarr.modules.gaming.services.installs import (
     access,
     advice,
+    automatic,
     manager,
-    policy,
     sessions,
     views,
 )
@@ -191,7 +191,7 @@ async def auto_setup(
     guid: UUID, body: SetupPolicy, current_user: CurrentSuperuser, db: DatabaseSession
 ):
     job = await _same_attempt(db, guid, body)
-    await policy.set_rule(db, job, current_user.guid, body.enabled)
+    await automatic.set_rule(db, job, current_user.guid, body.enabled)
 
 
 @router.post("/{guid}/session", dependencies=[Depends(limit)])

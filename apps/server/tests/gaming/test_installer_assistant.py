@@ -13,7 +13,7 @@ from streamarr.modules.automation.schemas.assistant import AssistantConfig
 from streamarr.modules.automation.services.assistant import AssistantError, Connection
 from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.gaming.services.game_input import KeyboardMouseInput
-from streamarr.modules.gaming.services.installs import agent, sessions, storage
+from streamarr.modules.gaming.services.installs import agent, policy, sessions, storage
 
 pytestmark = pytest.mark.asyncio
 
@@ -66,7 +66,7 @@ def service(monkeypatch):
     client = SimpleNamespace(
         config=settings, propose=AsyncMock(), signature=lambda _: "key"
     )
-    monkeypatch.setattr(agent, "connection", AsyncMock(return_value=client))
+    monkeypatch.setattr(policy, "connection", AsyncMock(return_value=client))
     return client
 
 
@@ -221,8 +221,8 @@ async def test_one_switch_controls_installer_frames_but_automatic_is_separate(
         installation={"enabled": True, "model": "v1"},
     )
     client = Connection(settings)
-    monkeypatch.setattr(agent.service, "get_settings", AsyncMock(return_value=None))
-    monkeypatch.setattr(agent.service, "connection", lambda _: client)
+    monkeypatch.setattr(policy.service, "get_settings", AsyncMock(return_value=None))
+    monkeypatch.setattr(policy.service, "connection", lambda _: client)
     send = AsyncMock(return_value={"action": "wait"})
     monkeypatch.setattr(Connection, "propose", send)
 
@@ -247,8 +247,8 @@ async def test_disabling_while_capturing_drops_the_frame(monkeypatch, job, scree
         endpoint="https://example.invalid",
         installation={"enabled": True, "model": "v1"},
     )
-    monkeypatch.setattr(agent.service, "get_settings", AsyncMock(return_value=None))
-    monkeypatch.setattr(agent.service, "connection", lambda _: Connection(settings))
+    monkeypatch.setattr(policy.service, "get_settings", AsyncMock(return_value=None))
+    monkeypatch.setattr(policy.service, "connection", lambda _: Connection(settings))
     send = AsyncMock()
     monkeypatch.setattr(Connection, "propose", send)
 

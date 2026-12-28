@@ -23,6 +23,7 @@ from streamarr.modules.media.models.media import MediaItem
 from . import (
     agent,
     archives,
+    automatic,
     engines,
     manager,
     policy,
@@ -255,7 +256,7 @@ async def _next(db, job):
     if job.plan.get("automatic") and job.phase in {"unpacking", "waiting", "staging"}:
         await policy.still_authorized(db, job)
     if job.phase == "waiting":
-        if not await policy.matching(db, job):
+        if not await automatic.matching(db, job):
             job.due_at = None
             await queue.notify_review(db, job, initial=True)
     elif job.phase == "published":
@@ -276,7 +277,7 @@ async def _next(db, job):
         if job.phase == "prepared":
             await manager.start(db, job, automatic=True)
         else:
-            await manager.test(db, job, policy.approved_draft(job))
+            await manager.test(db, job, automatic.approved_draft(job))
     else:
         job.due_at = None
 
