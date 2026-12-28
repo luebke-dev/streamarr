@@ -29,6 +29,7 @@ from streamarr.modules.metadata.models.media_translation import (
     MediaItemTranslation as Provider,
 )
 from streamarr.modules.metadata.services.translation import TranslationService
+from tests.downloads.album_jobs import offers, pending
 from tests.gaming.fixtures.concurrent_installation import verify_installations
 
 
@@ -51,8 +52,36 @@ async def run():
         async with asyncio.timeout(90):
             await verify_installations(factory)
             await verify_translations(factory)
+            await verify_album_claims(factory)
     finally:
         await engine.dispose()
+
+
+async def verify_album_claims(factory):
+    from streamarr.modules.downloads.services.dispatch import reserve_download
+    from streamarr.modules.music.services.album_evidence import _claimed
+    from streamarr.modules.playback.queries import current_download
+
+    async with factory() as db:
+        target, album, songs, links = await offers(db, tracks=16)
+        songs[2].extra_data = {"isrcs": ["ZZTST2600003"]}
+        await db.commit()
+        assert await _claimed(db, {"ZZTST2600003"})
+        assert not await _claimed(db, {"ZZALT2600003"})
+
+    async def claim(ix):
+        async with factory() as session:
+            candidate = pending(target, links[ix % 16], 10 if ix == 12 else 5)
+            row = await reserve_download(session, candidate)
+            await session.commit()
+            return row.guid
+
+    keys = set(await asyncio.gather(*(claim(i) for i in range(32))))
+    assert len(keys) == 1, "Different songs must reserve exactly one album job"
+    async with factory() as session:
+        for item in [album, *songs]:
+            job = await current_download(session, item.guid)
+            assert job.guid in keys and job.priority == 10 and job.title == album.title
 
 
 async def verify_translations(factory):

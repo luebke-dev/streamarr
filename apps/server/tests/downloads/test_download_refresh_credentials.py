@@ -19,6 +19,7 @@ async def test_refresh_uses_registered_service_and_closes_client(monkeypatch):
     client = SimpleNamespace(get_downloads=AsyncMock(return_value=[]), close=AsyncMock())
     service = SimpleNamespace(
         update_downloads_from_client=AsyncMock(return_value=0),
+        recover_playback=AsyncMock(),
         get_downloader_client=lambda value: client if value is model else None,
     )
     monkeypatch.setattr(downloads, "sessionmanager", SimpleNamespace(session=session))
@@ -26,6 +27,7 @@ async def test_refresh_uses_registered_service_and_closes_client(monkeypatch):
     await worker.refresh_downloader("id")
     source.get_model_by_id.assert_awaited_once_with("id")
     service.update_downloads_from_client.assert_awaited_once_with(model, client)
+    service.recover_playback.assert_awaited_once_with(model, client)
     client.get_downloads.assert_not_awaited()
     client.close.assert_awaited_once()
 

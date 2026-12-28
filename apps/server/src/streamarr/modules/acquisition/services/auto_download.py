@@ -262,6 +262,15 @@ class AutoDownloadService:
 
     async def _usable_releases(self, item, platform, link_types, excluded_titles):
         releases = self._filter_blacklisted(item.releases or [])
+        if item.media_type == MediaType.SONGS:
+            from streamarr.modules.downloads.album_scope import (
+                is_album_offer,
+                missed_album_releases,
+            )
+
+            if any(map(is_album_offer, releases)):
+                missing = set(await self.db.scalars(missed_album_releases(item.guid)))
+                releases = [r for r in releases if r.guid not in missing]
         if excluded_titles:
             releases = [
                 release

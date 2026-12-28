@@ -136,9 +136,7 @@ class TrackEvidence:
             )
         )
 
-    def matches(self, song, artist: str, *, manual=False) -> bool:
-        extra = load_extra_data(song)
-        info = self.info
+    def recording_ids_agree(self, extra) -> bool:
         tags = self.tags
         # Picard's MUSICBRAINZ_TRACKID identifies the recording. The release
         # track identifies its appearance on this particular edition.
@@ -149,9 +147,17 @@ class TrackEvidence:
             extra.get("musicbrainz_track"), tags.get("musicbrainzreleasetrackid")
         ):
             return False
-        if not _compatible(
+        return _compatible(
             tags, "musicbrainzartistid", extra.get("musicbrainz_artist_ids")
-        ) or not _compatible(tags, "isrc", extra.get("isrcs")):
+        )
+
+    def matches(self, song, artist: str, *, manual=False) -> bool:
+        extra = load_extra_data(song)
+        info = self.info
+        tags = self.tags
+        if not self.recording_ids_agree(extra) or not _compatible(
+            tags, "isrc", extra.get("isrcs")
+        ):
             return False
         if self.disc and self.disc != disc_number(song):
             return False

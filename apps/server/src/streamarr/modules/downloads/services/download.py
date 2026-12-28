@@ -21,6 +21,7 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
+from streamarr.modules.downloads.album_scope import album_target
 from streamarr.modules.downloads.clients.base import NORMAL, PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
@@ -28,6 +29,7 @@ from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.schemas.downloader import DOWNLOADER_TYPES
 from streamarr.modules.downloads.services.dispatch import (
     lock_submission,
+    missing_playback_job,
     promote_existing,
     reserve_download,
 )
@@ -169,6 +171,7 @@ class DownloadService:
             show_title, season_number, episode_number
         """
         display_title = download.title
+        media_type = download.type
         media_item_guid = None
         media_title = None
         show_title = None
@@ -179,7 +182,10 @@ class DownloadService:
             try:
                 release_link = download.media_release_link
                 if release_link.release and release_link.release.media_item:
-                    media_item = release_link.release.media_item
+                    album = album_target(release_link)
+                    media_item = album or release_link.release.media_item
+                    if album is not None:
+                        media_type = MediaType.ALBUMS.value
                     media_item_guid = str(media_item.guid)
                     media_title = media_item.title
 
@@ -193,6 +199,8 @@ class DownloadService:
                         if show_title and show_level(media_item, parent) == EPISODE:
                             code = f"S{season_number or 0:02d}E{episode_number or 0:02d}"
                             display_title = f"{show_title} - {code} - {media_title}"
+                    elif album is not None and parent:
+                        display_title = f"{parent.title} - {media_title}"
                     elif media_item.media_type == MediaType.SONGS and parent and parent.parent:
                         display_title = f"{parent.parent.title} - {media_title}"
             except Exception as e:
@@ -200,6 +208,7 @@ class DownloadService:
 
         return {
             "display_title": display_title,
+            "type": media_type,
             "media_item_guid": media_item_guid,
             "media_title": media_title,
             "show_title": show_title,
@@ -267,7 +276,7 @@ class DownloadService:
                     "guid": str(download.guid),
                     "title": download.title,
                     "display_title": meta["display_title"],
-                    "type": download.type,
+                    "type": meta["type"],
                     "status": status,
                     "status_phase": download_phase(status),
                     "status_detail": download.error_reason,
@@ -292,9 +301,15 @@ class DownloadService:
                         else None
                     ),
                     "downloader_guid": download.downloader_id,
-                    "downloader_name": download.downloader.label if download.downloader else None,
-                    "downloader_type": download.downloader.type if download.downloader else None,
-                    "user_guid": str(download.user_guid) if download.user_guid else None,
+                    "downloader_name": download.downloader.label
+                    if download.downloader
+                    else None,
+                    "downloader_type": download.downloader.type
+                    if download.downloader
+                    else None,
+                    "user_guid": str(download.user_guid)
+                    if download.user_guid
+                    else None,
                     "started_by_name": (
                         f"{download.started_by.first_name} {download.started_by.last_name}".strip()
                         if download.started_by
@@ -534,13 +549,26 @@ class DownloadService:
                 user_guid=user_guid,
             ),
         )
-        if job is None or job.status != DownloadStatus.PENDING or (
-            job.dispatch_started_at is not None and job.external_id is None
+        # A sibling track can share a pending album. Only its original
+        # reservation may submit the URL, even if a different mirror wins here.
+        if (
+            job is None
+            or job.media_release_link_guid != release_link.guid
+            or job.status != DownloadStatus.PENDING
+            or (job.dispatch_started_at is not None and job.external_id is None)
         ):
             await self.db.commit()
             return job
         compatible.sort(key=lambda d: d.guid != job.downloader_id)
         return await self._dispatch_pending(job, release_link, compatible)
+
+    async def recover_playback(
+        self, downloader: Downloader, client: DownloaderClient
+    ) -> None:
+        """Replay the original job, never a new grab or a different provider."""
+        job = await missing_playback_job(self.db, downloader, client)
+        if job is not None:
+            await self._dispatch_pending(job, job.media_release_link, [downloader])
 
     async def update_downloads_from_client(
         self, downloader: Downloader, client: DownloaderClient

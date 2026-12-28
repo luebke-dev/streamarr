@@ -67,21 +67,29 @@ async def test_dashboard_queue_and_recent_limit(client, admin_headers, db_sessio
 
 
 def test_recent_tracks_have_artist_and_no_episode_code():
-    from types import SimpleNamespace
-
     from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
     artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
     album = MediaItem(title="Album", media_type=MediaType.ALBUMS, parent=artist)
     song = MediaItem(
         title="Song", media_type=MediaType.SONGS, parent=album, sequence_number=2
     )
-    link = SimpleNamespace(release=SimpleNamespace(media_item=song))
-    download = SimpleNamespace(title="raw", media_release_link=link)
+    release = MediaRelease(
+        media_item=song, release_metadata={"match_type": "artist_song"}
+    )
+    link = MediaReleaseLink(release=release, link_type="nzb")
+    download = Download(title="raw", type="SONGS", media_release_link=link)
     meta = DownloadService._build_display_title(download)
     assert meta["display_title"] == "Artist - Song"
     assert meta["episode_number"] is None
     assert meta["show_title"] is None
+
+    release.release_metadata = {"match_type": "artist_album"}
+    assert (
+        DownloadService._build_display_title(download)["display_title"]
+        == "Artist - Album"
+    )
 
 
 async def test_catalog_distinct_file_owners(client, admin_headers, db_session):

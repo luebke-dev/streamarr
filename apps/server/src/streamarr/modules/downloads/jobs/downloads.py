@@ -75,7 +75,10 @@ class DownloadRefreshWorker:
                 async with asyncio.timeout(6):
                     updated = await service.update_downloads_from_client(downloader, client)
                 logger.debug("Downloader %s updated %d transfers", downloader_id, updated)
+                await service.recover_playback(downloader, client)
             except (httpx.HTTPError, TimeoutError, ValueError) as exc:
-                logger.warning("Downloader %s unavailable (%s)", downloader_id, type(exc).__name__)
+                logger.warning(
+                    "Downloader %s unavailable (%s)", downloader_id, type(exc).__name__
+                )
             finally:
                 await client.close()

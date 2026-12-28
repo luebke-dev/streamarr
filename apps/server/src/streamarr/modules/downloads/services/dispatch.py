@@ -2,19 +2,24 @@
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from streamarr.modules.downloads.album_scope import album_links, lock_album
+from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.services.downloader import (
     WEBHOOK_DOWNLOADERS,
     DownloaderClient,
+    DownloaderService,
 )
-from streamarr.modules.media.models.media import MediaReleaseLink
+from streamarr.modules.media.models.media import MediaReleaseLink, MediaType
 
 
 async def promote_existing(
@@ -36,14 +41,23 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download | 
         .where(MediaReleaseLink.guid == link_id)
         .with_for_update()
     )
+    scope = Download.media_release_link_guid == link_id
+    if link_id and candidate.type in (MediaType.SONGS, MediaType.ALBUMS):
+        album = await lock_album(db, link_id)
+        if album is not None:
+            candidate.type = MediaType.ALBUMS.value
+            candidate.title = album.title
+            scope = Download.media_release_link_guid.in_(album_links(album.guid))
     result = await db.execute(
         select(Download, SUPPORTED_DOWNLOAD)
         .where(
-            Download.media_release_link_guid == link_id,
+            scope,
             Download.status.not_in(DownloadStatus.TERMINAL),
         )
         .order_by(
-            Download.status == DownloadStatus.COMPLETED, Download.created_at.desc()
+            Download.media_release_link_guid != link_id,
+            Download.status == DownloadStatus.COMPLETED,
+            Download.created_at.desc(),
         )
         .limit(1)
         .with_for_update()
@@ -61,6 +75,65 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download | 
         return existing
     db.add(candidate)
     return candidate
+
+
+async def missing_playback_job(
+    db: AsyncSession, target: Downloader, client: DownloaderClient
+) -> Download | None:
+    """Retry a lost Play submission only after the same client confirms a 404.
+
+    Keep the row lock until _dispatch_pending commits. Live progress, paused
+    jobs and terminal webhook processing all take precedence over a retry.
+    """
+    from streamarr.modules.storage.services.storage_cleanup import download_blockers
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    job = await db.scalar(
+        select(Download)
+        .where(
+            Download.downloader_id == target.guid,
+            Download.status == DownloadStatus.PENDING,
+            Download.priority == PLAY_NOW,
+            Download.media_release_link_guid.is_not(None),
+            Download.dispatch_started_at.is_not(None),
+            Download.external_id.is_not(None),
+            Download.updated_at < now - timedelta(seconds=20),
+            Download.created_at > now - timedelta(minutes=10),
+        )
+        .order_by(Download.updated_at, Download.guid)
+        .limit(1)
+        .options(
+            selectinload(Download.media_release_link).selectinload(
+                MediaReleaseLink.release
+            )
+        )
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if (
+        job is None
+        or job.external_id != str(job.guid)
+        or not job.media_release_link
+        or not DownloaderService.compatible_clients(
+            [target], job.media_release_link.link_type
+        )
+    ):
+        return None
+    async with asyncio.timeout(3):
+        if (
+            await download_blockers()
+            or (await client.get_control()).get("paused") is not False
+        ):
+            return None
+        try:
+            await client.get_job(job.external_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                # A repeated ReadTimeout may leave error_reason unchanged.
+                job.updated_at = now
+                return job
+            raise
+    return None
 
 
 async def lock_submission(db: AsyncSession, job: Download, target: Downloader) -> bool:

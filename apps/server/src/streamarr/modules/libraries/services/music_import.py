@@ -21,6 +21,7 @@ from streamarr.modules.computing.services.media_probe import (
     InspectionUnavailable,
     verified_audio,
 )
+from streamarr.modules.downloads.album_scope import is_album_offer, record_album_result
 from streamarr.modules.downloads.services.download_status import AUDIO_MATCH_REVIEW
 from streamarr.modules.libraries.services.library_paths import (
     place,
@@ -38,6 +39,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.probing import MediaFileService
+from streamarr.modules.music.services.album_evidence import complete_album
 from streamarr.modules.music.services.matching import TrackEvidence
 from streamarr.modules.music.services.tracks import (
     AUDIO_EXTENSIONS,
@@ -101,7 +103,9 @@ async def _verify_pack(files, album, album_name, artist_name, manual):
     return verified
 
 
-def _plan_import(verified, owners, candidates, artist_name, *, allow_new, manual):
+def _plan_import(
+    verified, owners, candidates, artist_name, *, allow_new, manual, corroborated=None
+):
     """Resolve only unique matches against the current edition."""
     plan = []
     for path, (stamp, evidence, probe) in verified.items():
@@ -113,6 +117,7 @@ def _plan_import(verified, owners, candidates, artist_name, *, allow_new, manual
             song
             for song in candidates.get(key, ())
             if evidence.matches(song, artist_name, manual=manual)
+            or (corroborated and corroborated.get(path) == song.guid)
         ]
         # Matching the requested album is not proof of any unlisted title.
         if len(matches) != 1 and not (allow_new and not matches):
@@ -225,6 +230,14 @@ async def import_tracks(db, plugin, context, files):
             candidates[song_title_key(song.title)].append(song)
 
     owners = await registered_files(db, verified)
+    corroborated = None
+    release = context.get("release")
+    songs = [s for group in candidates.values() for s in group]
+    pack = not manual and album and songs and is_album_offer(release)
+    if pack and len(verified) == sum(
+        p.suffix.casefold() in AUDIO_EXTENSIONS for p in files
+    ):
+        corroborated = await complete_album(db, verified, songs, artist_name)
     plan = _plan_import(
         verified,
         owners,
@@ -232,6 +245,7 @@ async def import_tracks(db, plugin, context, files):
         artist_name,
         allow_new=not single and not candidates,
         manual=manual,
+        corroborated=corroborated,
     )
     if not plan or (
         single and not any(song and song.guid == item.guid for _, song, _, _ in plan)
@@ -242,6 +256,10 @@ async def import_tracks(db, plugin, context, files):
             "review_required": True,
         }
 
+    if pack:
+        record_album_result(
+            release, songs, {song.guid for _, song, _, _ in plan if song}
+        )
     return await _store_tracks(
         db, plugin, context, collection, album, artist, owners, plan
     )

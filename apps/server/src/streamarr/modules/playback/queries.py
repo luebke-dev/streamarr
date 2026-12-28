@@ -6,6 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from streamarr.modules.downloads.album_scope import (
+    covering_links,
+    missed_album_releases,
+)
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import (
     SUPPORTED_DOWNLOAD,
@@ -25,15 +29,10 @@ async def current_download(db: AsyncSession, item_id: UUID) -> Download | None:
     result = await db.execute(
         select(Download)
         .options(joinedload(Download.downloader))
-        .join(
-            MediaReleaseLink, Download.media_release_link_guid == MediaReleaseLink.guid
-        )
-        .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
         .where(
-            MediaRelease.media_item_guid == item_id,
+            Download.media_release_link_guid.in_(covering_links(item_id)),
             SUPPORTED_DOWNLOAD,
             Download.status.notin_(DownloadStatus.TERMINAL),
-            MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
         )
         .order_by(Download.created_at.desc().nullslast(), Download.guid)
         .limit(1)
@@ -66,6 +65,7 @@ async def song_sources_failed(db: AsyncSession, item_id: UUID) -> bool:
         )
     )
     usable = sources.where(
+        MediaRelease.guid.not_in(missed_album_releases(item_id)),
         MediaRelease.blacklisted_reason.is_(None),
         MediaReleaseLink.blacklisted_reason.is_(None),
     )

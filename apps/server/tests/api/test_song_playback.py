@@ -66,7 +66,10 @@ async def test_song_acquisition_pause_and_direct_audio(
         label="Test",
         host="http://usenet.example",
     )
-    db.add_all([song, downloader, configured_indexer("newznab", 3040)])
+    sibling = MediaItem(
+        media_type=MediaType.SONGS, title="Snow", sequence_number=2, parent=album
+    )
+    db.add_all([song, sibling, downloader, configured_indexer("newznab", 3040)])
     await db.flush()
     legacy = MediaRelease(
         title="Rain", media_item_guid=song.guid, blacklisted_reason="failed"
@@ -141,6 +144,16 @@ async def test_song_acquisition_pause_and_direct_audio(
         *acquire.await_args.args, **acquire.await_args.kwargs
     )
     job = await current_download(db, song_id)
+    assert job.title == album.title and job.type == "ALBUMS"
+    other = await client.post(f"/api/play/{sibling.guid}", headers=user_headers)
+    assert other.status_code == 200 and other.json()["download_phase"] == "paused"
+    wait = await client.get(
+        f"/api/media/{sibling.guid}/availability", headers=user_headers
+    )
+    assert wait.status_code == 200 and wait.json()["download_phase"] == "paused"
+    assert (await current_download(db, sibling.guid)).guid == job.guid
+    search.assert_awaited_once()
+    acquire.assert_awaited_once()
     add_music_download.kiq.assert_awaited_once()
     assert add_music_download.kiq.await_args.args[0] == str(job.media_release_link_guid)
     assert (await availability())["download_phase"] == "paused"
