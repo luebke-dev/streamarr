@@ -47,6 +47,10 @@ export default {
     portable: 'Portabler Ordner',
     installer: 'Interaktives Setup',
     runner: 'Runner',
+    protonVersion: 'GE-Proton-Version',
+    runtimePackages: 'Geprüfte Laufzeitpakete',
+    protonHint:
+      'Der Host lädt die gewählte Laufzeit einmalig. Lokale Gäste können diese Version im geteilten Bildschirm nicht starten.',
     host: 'Coordinator-Host',
     space: 'Platz für die Installation (GiB)',
     components: 'Optionale Dateien auswählen',
@@ -66,6 +70,10 @@ export default {
       'Gib getrennte Ordner relativ zum Spielverzeichnis an. Beim Zurücksetzen von Mods bleiben Spielstände erhalten.',
     saves: 'Spielstandordner',
     mods: 'Mod-Ordner',
+    writable: 'Bearbeitbare Dateien und Ordner',
+    writableHint:
+      'Nur für vorhandene Spieldaten, die das Spiel verändert, z. B. Data/Optionen.xml. Jeder Spieler erhält pro Version eine private Kopie. Zusammen mit den Startdateien sind bis zu 512 MiB möglich.',
+    writableSize: 'Ausgewählte Daten pro Spieler',
     sharing: 'Spielzugriff',
     activeSeats: 'Belegte Plätze inkl. geparkter Sitzungen · {n}',
     storeHint:
@@ -114,7 +122,13 @@ export default {
     reviewed: 'Genehmigte Schritte',
     options: 'Laufzeitoptionen',
     free: 'Für die Vorbereitung verfügbar · {space}',
+    archive: 'Archiv oder Disc-Abbild',
+    unpackHint:
+      'Wähle eine ZIP-, 7z-, RAR- oder ISO-9660-Datei. Bei geteilten 7z-Archiven wähle den ersten Teil. Die Originaldateien bleiben erhalten.',
+    resetPackage: 'Zurück zum Originalpaket',
     phase: {
+      unpacking: 'Entpacken eingeplant',
+      extracting: 'Dateien werden entpackt und geprüft',
       waiting: 'Bereit zur Installation',
       staging: 'Dateien werden vorbereitet',
       copying: 'Dateien werden kopiert und geprüft',
@@ -151,6 +165,7 @@ export default {
       unavailable: 'Status unbekannt',
     },
     action: {
+      unpack: 'Dateien entpacken',
       stage: 'Dateien vorbereiten',
       refresh: 'Dateien erneut prüfen',
       start: 'Setup starten',
@@ -173,6 +188,8 @@ export default {
       autoOff: 'Automatische Installation deaktivieren',
     },
     confirm: {
+      unpack:
+        'Ausgewählte Datei in einen temporären Ordner entpacken? Prüfe die entpackten Dateien vor dem Start der Installation.',
       start:
         'Geprüftes Paket und Voraussetzungen in einer isolierten Sitzung starten? Beim Schließen der Ansicht läuft die Installation weiter.',
       test: 'Profil und Einrichtungsschritte in einem frischen Container starten?',
@@ -203,6 +220,15 @@ export default {
     stopSuggestion: 'Vorschlag verwerfen',
     applySuggestion: 'Ins Formular übernehmen',
     errors: {
+      invalid_archive:
+        'Das Archiv ließ sich nicht prüfen. Überprüfe das Format und alle Teile. Verschlüsselte Archive werden nicht unterstützt.',
+      unsupported_archive: 'Wähle ein unterstütztes Archiv oder den ersten 7z-Teil.',
+      package_too_large:
+        'Das Paket überschreitet das Limit für Dateianzahl, Größe oder Kompressionsverhältnis.',
+      ambiguous_package: 'Das Paket enthält widersprüchliche Datei- oder Ordnernamen.',
+      unsafe_package: 'Verwende normale Dateien ohne Verknüpfungen.',
+      unsafe_name: 'Prüfe die Dateinamen und Pfade im Paket.',
+      unsafe_storage: 'Prüfe Eigentümer und Berechtigungen des Installationsordners.',
       no_suggestion: 'Keine eindeutige Zuordnung. Wähle das Programm selbst.',
       no_build_seat: 'Alle Kopien sind belegt. Versuche es nach dem Ende einer Sitzung erneut.',
       platform_disabled: 'Diese Plattform ist gesperrt.',
@@ -213,16 +239,27 @@ export default {
       runner_outdated:
         'Aktualisiere das Runner-Image auf dem gewählten Host. Die installierte Version unterstützt keine gemeinsamen Installationen.',
       runner_unavailable: 'Aktiviere einen kompatiblen Linux- oder Wine-Runner.',
+      proton_disabled: 'Wähle einen Host, auf dem GE-Proton für einzelne Spiele freigegeben ist.',
+      proton_guest:
+        'Diese GE-Proton-Installation benötigt ein eigenes Spielerprofil. Ein lokaler Gast kann sie nicht starten.',
+      package_unavailable:
+        'Die Laufzeitpakete sind noch nicht verfügbar oder die Prüfung ist fehlgeschlagen. Versuche es erneut.',
       runner_changed: 'Der Runner hat sich geändert. Starte einen neuen Versuch.',
       host_unavailable: 'Der gewählte Spielehost ist nicht erreichbar.',
       missing_volume: 'Pflichtdateien fehlen. Prüfe Dateiliste und ausgewählte Komponenten.',
       unknown_component: 'Prüfe die ausgewählten Komponenten.',
       archive_requires_extraction:
-        'Kein passendes Programm gefunden. Entpacke Archive vor dem Hinzufügen separat.',
+        'Kein passendes Programm gefunden. Prüfe den Runner oder stelle ein unterstütztes Paket bereit.',
       space: 'Zu wenig Platz. Prüfe Speicherplatz und Größenlimit.',
       unsafe_path: 'Prüfe den Ordner und entferne Verknüpfungen aus dem Paket.',
       invalid_executable: 'Wähle ein geprüftes Programm für diesen Runner.',
       invalid_plan: 'Prüfe relative Pfade, Argumente, Ordner und Eingaben.',
+      private_path_conflict:
+        'Prüfe die Groß- und Kleinschreibung der privaten Pfade. Ein Ordner darf keine Datei ersetzen.',
+      invalid_writable:
+        'Wähle vorhandene Daten ohne Programme, Skripte oder Archive. Prüfe auch die Groß- und Kleinschreibung.',
+      writable_limit:
+        'Wähle weniger Dateien. Für private Kopien sind maximal 512 MiB und 8.192 Einträge möglich.',
       unknown_workdir: 'Wähle einen Ordner aus der Dateiliste.',
       invalid_package: 'Paketprüfung fehlgeschlagen.',
       invalid_receipt: 'Die Dateiliste des Downloads konnte nicht geprüft werden.',

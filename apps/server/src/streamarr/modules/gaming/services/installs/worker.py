@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
+from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -19,12 +20,22 @@ from streamarr.modules.automation.services.assistant import AssistantError
 from streamarr.modules.gaming.models.installations import GameBuild
 from streamarr.modules.media.models.media import MediaItem
 
-from . import agent, manager, policy, publication, queue, sessions, storage
+from . import (
+    agent,
+    archives,
+    engines,
+    manager,
+    policy,
+    publication,
+    queue,
+    sessions,
+    storage,
+)
 from .storage import InstallError
 
 logger = logging.getLogger(__name__)
 _CLEANUP = {"discarding", "cancelling", "resetting", "removing"}
-_COPY = {"staging": "copying", "checking": "freezing"}
+_COPY = {"staging": "copying", "checking": "freezing", "unpacking": "extracting"}
 
 
 def reason(exc: Exception) -> str:
@@ -45,6 +56,29 @@ def _later(job, seconds=0):
     job.due_at = queue.now() + timedelta(seconds=seconds)
 
 
+async def _expand(db, snapshot):
+    stopped = Event()
+    task = asyncio.create_task(
+        asyncio.to_thread(archives.unpack, snapshot, manager.inbox(), stopped)
+    )
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=2)
+            if done:
+                break
+            phase = await db.scalar(
+                select(GameBuild.phase).filter_by(
+                    guid=snapshot.guid, attempt=snapshot.attempt
+                )
+            )
+            await db.commit()
+            if phase != "extracting":
+                stopped.set()
+        return await task
+    finally:
+        stopped.set()
+
+
 async def _copy(db, job):
     staging = job.phase == "staging"
     job.phase = _COPY[job.phase]
@@ -59,13 +93,19 @@ async def _copy(db, job):
         components=job.components,
         source_path=job.source_path,
         manifest=job.manifest,
+        evidence=job.evidence,
         host=job.host,
     )
     await db.commit()
-    if staging:
+    if snapshot.phase == "extracting":
+        result = await _expand(db, snapshot)
+    elif staging:
+        await engines.prepare(snapshot.plan)
         result = await asyncio.to_thread(
             storage.stage, snapshot, library=manager.inbox()
         )
+        if "unpacked" in snapshot.evidence:
+            await asyncio.to_thread(storage.remove_expanded, snapshot.attempt)
     else:
         await asyncio.to_thread(storage.withdraw, snapshot.attempt, setup=True)
         await sessions.require_idle(snapshot.host, snapshot.attempt)
@@ -80,6 +120,21 @@ async def _copy(db, job):
         return
     if current.phase != snapshot.phase:
         return
+    if snapshot.phase == "extracting":
+        current.evidence = {**current.evidence, "unpacked": result}
+        current.phase = "waiting"
+        queue.history(db, current, "Unpacked", current.operator)
+        if current.plan.get("automatic"):
+            _later(current)
+        else:
+            current.plan = {}
+            current.due_at = None
+            await queue.notify_review(db, current)
+        return
+    if "unpacked" in current.evidence:
+        evidence = dict(current.evidence)
+        evidence["archive"] = evidence.pop("unpacked")["archive"]
+        current.evidence = evidence
     installer = staging and current.plan["method"] == "installer"
     key = "input" if installer else "version"
     current.evidence = {**current.evidence, key: result}
@@ -98,6 +153,7 @@ async def _copy(db, job):
 async def _cleanup(db, job):
     if job.session_id:
         raise InstallError("shutdown_unknown")
+    await asyncio.to_thread(storage.remove_expanded, job.attempt)
     existing = [
         setup
         for setup in (True, False)
@@ -196,6 +252,8 @@ async def _active(db, job):
 
 
 async def _next(db, job):
+    if job.plan.get("automatic") and job.phase in {"unpacking", "waiting", "staging"}:
+        await policy.still_authorized(db, job)
     if job.phase == "waiting":
         if not await policy.matching(db, job):
             job.due_at = None

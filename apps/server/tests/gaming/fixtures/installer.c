@@ -1,6 +1,9 @@
 /* Synthetic installer, dependency and game for the offline Wine integration test.
- * Only the test container maps S: to a fresh output directory.
+ * The test runner maps its private drive to a fresh output directory.
  */
+#ifndef INSTALL_DRIVE
+#define INSTALL_DRIVE "S:"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string.h>
@@ -76,9 +79,9 @@ static int setup(void) {
     while (GetMessage(&message, NULL, 0, 0) > 0) DispatchMessage(&message);
     if (message.wParam != 0) return 16;
     /* Static window while output grows. The optional pack never runs. */
-    HANDLE out = CreateFileA("S:\\asset.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE out = CreateFileA(INSTALL_DRIVE "\\asset.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (out == INVALID_HANDLE_VALUE) return 17;
-    if (!CreateDirectoryA("S:\\Data", NULL) || !write_byte("S:\\Data\\language.bin", 'D')) return 22;
+    if (!CreateDirectoryA(INSTALL_DRIVE "\\Data", NULL) || !write_byte(INSTALL_DRIVE "\\Data\\language.bin", 'D')) return 22;
     static char block[256 * 1024];
     block[0] = 'D';
     for (int i = 0; i < 24; ++i) {
@@ -88,10 +91,10 @@ static int setup(void) {
         Sleep(500);
     }
     CloseHandle(out);
-    if (!CopyFileA("setup.exe", "S:\\demo.exe", TRUE)) return 19;
+    if (!CopyFileA("setup.exe", INSTALL_DRIVE "\\demo.exe", TRUE)) return 19;
     SetWindowTextA(window, "Checking files");
     Sleep(800);
-    if (!read_byte("part2.bin", '2') || !read_byte("S:\\asset.bin", 'D')) return 20;
+    if (!read_byte("part2.bin", '2') || !read_byte(INSTALL_DRIVE "\\asset.bin", 'D')) return 20;
     return 0;
 }
 
@@ -103,6 +106,9 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "play") || !read_byte("C:\\profile", 'P') ||
         exists("C:\\prerequisite") || exists("setup.exe") || !read_byte("asset.bin", 'D')) return 34;
     if (write_byte("asset.bin", '!')) return 35;
+    if (GetEnvironmentVariableA("TEST_PRIVATE", NULL, 0) &&
+        (!read_byte("Data\\language.bin", 'D') || !DeleteFileA("Data\\language.bin") ||
+         !write_byte("Data\\language.bin", 'L') || !read_byte("Data\\language.bin", 'L'))) return 37;
     if (!write_byte("Save\\local.dat", 'S') || !write_byte("Mods\\skin", 'M')) return 36;
     MessageBoxA(NULL, "Private profile started", "Streamarr fixture", MB_OK);
     return 0;

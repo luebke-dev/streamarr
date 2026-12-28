@@ -1,9 +1,9 @@
 """Full installer lifecycle with local package bytes and controlled external responses."""
 
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import UUID
+from zipfile import ZipFile
 
 import pytest
 
@@ -13,7 +13,6 @@ from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.gaming.services.game_input import KeyboardMouseInput
 from streamarr.modules.gaming.services.installs import policy, queue, storage, worker
 from tests.gaming.fixtures.build_api import (
-    API,
     LIVE,
     PIN,
     SETUP,
@@ -61,7 +60,7 @@ def finish_setup(flow, different=False):
 
 
 @pytest.fixture
-async def installer(flow, monkeypatch):
+async def installer(flow, monkeypatch, request):
     pkg = flow.package
     pkg.model = AsyncMock(return_value=PROCEED)
     pkg.snapshot = AsyncMock(return_value=frame("orange"))
@@ -96,7 +95,17 @@ async def installer(flow, monkeypatch):
         )
     )
     await pkg.db.commit()
+    pkg.archive = getattr(request, "param", False)
+    if pkg.archive:
+        with ZipFile(pkg.folder / "setup.zip", "w") as archive:
+            for path in sorted(pkg.folder.iterdir()):
+                if path.suffix != ".zip":
+                    archive.write(path, path.name)
+                    path.unlink()
     await flow.begin()
+    if pkg.archive:
+        assert await flow.action("unpack", archive="setup.zip") == "unpacking"
+        assert await flow.run() == "waiting"
     assert await flow.action("stage", plan=INSTALL) == "staging"
     assert await flow.run() == "prepared"
     assert await flow.action("start") == "installing"
@@ -144,28 +153,28 @@ async def authorize(flow):
 
 async def repeat(flow):
     pkg = flow.package
-    db = pkg.db
-    release = SimpleNamespace(guid=uuid4(), title="Another identical package")
-    download = SimpleNamespace(
-        guid=uuid4(),
-        user_guid=None,
-        import_receipt={
-            "path": str(pkg.folder),
-            "files": [f.name for f in pkg.folder.iterdir()],
-        },
-    )
-    job = await queue.receive(db, pkg.game, download, release)
-    await db.commit()
-    assert (await queue.receive(db, pkg.game, download, release)).guid == job.guid
-    await db.commit()
-    flow.guid = job.guid
-    flow.url = f"{API}/{flow.guid}"
-    await flow.detail()
-    assert flow.details["phase"] == "waiting"
+    job = await flow.receive(pkg.folder)
+    if pkg.archive:
+        assert await flow.run() == "unpacking"
+        assert await flow.run() == "waiting"
     assert await flow.run() == "staging"
     return job
 
 
+@pytest.mark.parametrize("installer", [True], indirect=True)
+async def test_new_archive_bytes_never_inherit_execution_approval(installer):
+    pkg = installer.package
+    await authorize(installer)
+    with ZipFile(pkg.folder / "setup.zip", "a") as archive:
+        archive.writestr("not-reviewed.bin", b"unapproved")
+    await repeat(installer)
+    assert await worker.work_once(pkg.db, installer.guid)
+    assert (await installer.detail())["reason"] == "changed_package"
+    pkg.start.assert_not_awaited()
+    pkg.snapshot.assert_not_awaited()
+
+
+@pytest.mark.parametrize("installer", [False, True], indirect=True)
 async def test_exact_verified_repeat_auto_prepares_but_never_publishes(
     installer, user_headers
 ):
@@ -260,6 +269,27 @@ async def test_old_approval_cannot_cross_versions_or_policy_changes(installer, c
     assert await flow.action("publish", 409, sharing={}) == "phase_changed"
     assert pkg.game.extra_data["coordinator"]["managed_build"] == pkg.previous
     pkg.input.assert_not_awaited()
+
+
+async def test_agent_cannot_request_a_second_instance_of_running_setup(installer):
+    pkg = installer.package
+    pkg.model.return_value = {
+        "action": "dependency",
+        "risk": "none",
+        "step": {**STEP, "executable": "Setup.exe"},
+    }
+    assert await installer.run(now=True) == "manual"
+    assert installer.details["reason"] == "unsafe_response"
+    assert installer.details["operation"] is None
+    instructions, context, _frame = pkg.model.await_args.args
+    assert context["dependencies"] == ["runtime.exe"]
+    assert '"action":"dependency"' in instructions
+    pkg.input.assert_not_awaited()
+    assert not (
+        storage.folder(UUID(installer.version["attempt"]), setup=True)
+        / "control"
+        / "next.json"
+    ).exists()
 
 
 async def test_one_dependency_request_needs_one_exact_admin_decision(

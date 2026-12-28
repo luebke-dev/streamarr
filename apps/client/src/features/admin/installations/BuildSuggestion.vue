@@ -26,7 +26,7 @@
     <p v-if="failure" class="text-caption text-warning" role="status">{{ failure }}</p>
     <q-banner v-if="result" rounded class="bg-grey-10 q-mt-sm">
       <div class="text-subtitle2">
-        {{ result.runner === 'wine' ? 'Wine' : 'Linux' }} ·
+        {{ runnerName(result.runner) }} ·
         {{ t('installations.' + (result.role === 'game' ? 'profile' : result.role)) }}
       </div>
       <code class="suggestion" dir="ltr">{{ result.program.executable }}</code>
@@ -48,6 +48,7 @@
 <script setup>
 import { onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { runnerName } from './buildForms'
 import { message, suggestBuild } from './installationService'
 
 const props = defineProps({ job: { type: Object, required: true }, busy: Boolean })

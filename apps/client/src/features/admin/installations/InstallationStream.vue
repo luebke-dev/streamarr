@@ -6,7 +6,7 @@
         <q-toolbar-title class="text-body2">
           {{ t('installations.phase.' + job.phase) }} · {{ job.game_title }}
           <div v-if="job.phase === 'manual'" class="text-caption ellipsis">
-            {{ t('installations.target', { path: destination(job) }) }}
+            {{ t('installations.target', { path: job.destination }) }}
           </div>
         </q-toolbar-title>
         <q-btn
@@ -77,7 +77,6 @@ import { useCoordinatorStreaming } from 'src/features/gaming/streaming/useCoordi
 import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
 import TouchTrackpad from 'src/features/gaming/controllers/TouchTrackpad.vue'
 import { readBuild, sessionTicket } from './installationService'
-import { destination } from './buildForms'
 const props = defineProps({ job: { type: Object, required: true } })
 const emit = defineEmits(['close', 'retry'])
 const { t } = useI18n()

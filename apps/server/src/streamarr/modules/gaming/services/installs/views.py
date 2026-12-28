@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
+from streamarr.integrations.launchers.managed import destination
 from streamarr.modules.automation.services import assistant
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.models.installations import GameBuild
@@ -17,7 +18,7 @@ from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.users.models.user import User
 
-from . import access, agent, manager, policy, recipe, storage
+from . import access, agent, archives, engines, manager, policy, storage
 from .contracts import Plan
 from .storage import InstallError
 
@@ -82,17 +83,11 @@ async def list_jobs(db, *, game: UUID | None, active: bool, offset: int, limit: 
 
 
 async def options(db):
-    engines = []
-    for runner in ("wine", "linux"):
-        try:
-            image = await recipe.runtime(db, runner)
-        except InstallError:
-            continue
-        engines.append({"id": runner, "image": image})
+    nodes = await runners.hosts(db)
     hosts = [
         {"id": node.id, "name": node.policy.name or node.id}
-        for node in await runners.hosts(db)
-        if "gaming" in node.policy.roles and node.secret
+        for node in nodes
+        if engines.compatible(node, "linux")
     ]
     settings = assistant.connection(
         await assistant.get_settings(db)
@@ -105,7 +100,7 @@ async def options(db):
         )
     ).all()
     return {
-        "runners": engines,
+        "runners": await engines.choices(db, nodes),
         "hosts": hosts,
         "suggestions": settings.enabled,
         "agent": settings.enabled,
@@ -130,7 +125,9 @@ async def find(db, guid: UUID, *, lock=False):
 
 def files(job, section: str):
     if section == "package":
-        return job.evidence.get("input", job.manifest)["files"]
+        if job.evidence.get("archive") and job.plan.get("method") == "portable":
+            return job.evidence["version"]["files"]
+        return job.evidence.get("input", storage.receipt(job))["files"]
     return job.evidence.get("version", {}).get("files", [])
 
 
@@ -158,7 +155,7 @@ async def detail(db, job, actor: UUID) -> dict:
         k: v
         for k, v in job.plan.items()
         if k in Plan.model_fields
-        or k in {"image", "runner_pin", "sharing", "automatic"}
+        or k in {"image", "runner_pin", "sharing", "automatic", "packages"}
     }
     in_control = job.operator == actor
     report = None
@@ -193,6 +190,9 @@ async def detail(db, job, actor: UUID) -> dict:
             else None
         ),
         "plan": plan,
+        "destination": destination(plan["runner"], job.attempt)
+        if plan.get("method") == "installer"
+        else None,
         "approved_steps": [
             {
                 k: v
@@ -211,10 +211,17 @@ async def detail(db, job, actor: UUID) -> dict:
         ],
         "checks": len(evidence.get("checks", [])),
         "draft": evidence.get("draft"),
+        "writable_bytes": evidence.get("policy", {}).get("writable_bytes", 0),
         "report": report,
         "work": evidence.get("work"),
         "stamp": evidence.get("input", {}).get("stamp"),
         "result": evidence.get("version", {}).get("stamp"),
+        "archives": archives.choices(job.manifest["files"])[:300]
+        if job.phase == "waiting" and not evidence.get("unpacked")
+        else [],
+        "archive": evidence.get("unpacked", {}).get("archive")
+        or evidence.get("archive")
+        or job.plan.get("archive"),
         "package": file_info(files(job, "package")),
         "output": file_info(files(job, "output")),
         "free": await asyncio.to_thread(storage.free_bytes),

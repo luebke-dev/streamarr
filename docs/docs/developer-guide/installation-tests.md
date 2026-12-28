@@ -35,11 +35,12 @@ python tests/gaming/fixtures/offline_setup.py --negative --assistant
 | Check | Expected observation |
 | --- | --- |
 | Portable native program | Four simultaneous seats see the same asset inode. Restarting a player restores private state. A new guest starts empty. |
+| Private data | Each Linux seat can edit a nested preferences folder and a selected data file. Edits survive restarting that profile. A new guest receives the original settings. |
 | Update and rollback | Each version uses its own working directory. Resetting one player's mods preserves saves and the shared build. |
 | Offline Windows installer | The prerequisite runs in the setup prefix. Setup finds the selected language and required volumes, writes to `S:\` and verifies the result. Unselected extras stay out. |
 | Corrupt last volume | Setup creates a runnable file before failing its last check. The manager refuses to proceed. The original package remains intact. |
 | Visual assistance | A local test double locates the control in the actual dialog pixels. The server requires approval, checks the screen again and sends one click. Replaying the approval fails. |
-| Clean starts | Two fresh Wine profiles must launch without installer files or setup-only registry state. Private initialization runs separately. The shared file digests stay unchanged. |
+| Clean starts | Two fresh Wine profiles must launch without installer files or setup-only registry state. Each profile initializes separately and edits its own copy of the language file. The shared file digests stay unchanged. |
 
 The Wine test uses a headless compositor inside the container. During
 the unpacking phase the image can remain static while output grows.
@@ -47,6 +48,25 @@ The adapter supplies the test window and forwards the reviewed click
 through a fixture-only channel. The model endpoint and Coordinator HTTP
 transport are local doubles. The separate Rust tests cover authenticated
 frame access, input release and revocation without a connected player.
+
+### Check a GE-Proton installer
+
+Use a Docker host with the standard Streamarr sandbox for GE-Proton,
+the matching Linux runner, and the verified release and Steam runtime
+already in its cache. Use disposable profiles and the same source fixture
+as the Wine test. Build the fixture with `INSTALL_DRIVE` set to `"I:"`.
+Select the corresponding version in the installation plan and check
+the two pinned package digests. Leave the installer offline and the
+package mounts read-only.
+
+In a GE-Proton 10-28 run, the clean fixture produced three verified
+files. Two new profiles started from those files and left all three
+digests unchanged. With a corrupt last volume the installer had already
+written its executable before returning code 20. The managed runner
+reported failure and blocked verification. Repeat both cases when
+updating Proton. A successful wrapper launch alone can hide a Windows
+exit code. During the clean launch check, verify that the reviewed game
+executable stays mapped in a child process for five seconds.
 
 ## Check the server and client
 
@@ -56,7 +76,9 @@ the selected test database. Run these commands in `apps/server` with
 
 ```bash
 python -m pytest tests/api/test_game_installations.py tests/api/test_automatic_installation.py \
-  tests/api/test_managed_launch.py tests/api/test_game_acquisition_api.py \
+  tests/api/test_managed_launch.py tests/api/test_game_archives.py \
+  tests/api/test_installation_proton.py \
+  tests/api/test_game_acquisition_api.py \
   tests/api/test_game_launchers.py tests/api/test_assistant.py tests/gaming
 ```
 
@@ -101,13 +123,23 @@ For each new store adapter, verify the product ID, edition, components and
 allowed copies for each account before sharing. A successful inventory
 sync is an observation of that store's catalog.
 
-Keep opaque archives and disc images out of the launch path. An extraction
-adapter would need to confine every output path, reject unsafe links,
-bound file counts and expanded size, verify the complete set of parts
-and preserve seeding files. GE-Proton needs a verified disposable runtime
-before it can participate in this workflow.
+## Archive checks
 
-The checks above exercise isolated Linux and Wine programs. Separate tests
+Install libarchive and libseccomp on Linux. The service image includes
+both. Install 7-Zip and xorriso in the test environment to generate
+split 7z and ISO 9660 fixtures. Python generates the ZIP and single-volume
+RAR 4 and 5 fixtures, including a changed payload with its original checksum.
+Use `tests/api/test_game_archives.py` to exercise the download receipt and
+confirm that a failed check leaves the source in place and never opens an
+installer session. The tests use synthetic files and never mount disc images.
+Check rejection
+of incomplete volumes, changed contents, unsafe paths, links, cancellation
+and insufficient space. Test the actual service image as an unprivileged
+user with a read-only root and no network. The reader needs only the input
+descriptors and a pipe. The parent validates every name and writes files
+in a new private directory.
+
+The checks above exercise isolated Linux, Wine and GE-Proton programs. Separate tests
 are needed for real store entitlements, hardware video encoding, physical
 controllers and a specific game's compatibility. Decline untrusted
 installers or use a dedicated disposable virtual machine outside Streamarr.

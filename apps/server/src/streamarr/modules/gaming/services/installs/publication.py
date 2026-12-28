@@ -26,7 +26,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.services.media import MediaService
 from streamarr.shared.extra_data import load_extra_data
 
-from . import access, queue, recipe, storage
+from . import access, engines, queue, recipe, storage
 from .contracts import Sharing
 from .storage import InstallError
 
@@ -90,7 +90,7 @@ def sharing(job: GameBuild, rules: Sharing | None) -> None:
 
 
 async def publish(db, job, actor: UUID, rules: Sharing | None):
-    await recipe.runtime(db, job.plan["runner"], job.plan["image"])
+    await engines.check(db, job)
     await asyncio.to_thread(proof, job)
     if job.phase == "review" or rules is not None:
         sharing(job, rules)

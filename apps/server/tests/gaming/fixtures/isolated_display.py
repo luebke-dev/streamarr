@@ -115,7 +115,7 @@ def run():
         "-S",
         "/test/agent.pyz",
         "session",
-        "wine",
+        "linux" if os.environ.get("STREAMARR_GE_PROTON") == "1" else "wine",
     ]
     with subprocess.Popen(command) as process:
         try:

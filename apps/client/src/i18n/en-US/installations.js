@@ -46,6 +46,10 @@ export default {
     portable: 'Portable folder',
     installer: 'Interactive installer',
     runner: 'Runner',
+    protonVersion: 'GE-Proton version',
+    runtimePackages: 'Verified runtime packages',
+    protonHint:
+      'The host downloads the selected runtime once. Local guests cannot launch this build in split screen.',
     host: 'Coordinator host',
     space: 'Space for setup (GiB)',
     components: 'Optional files to include',
@@ -65,6 +69,10 @@ export default {
       'Enter separate folders relative to the game directory. Resetting mods preserves saves.',
     saves: 'Save folders',
     mods: 'Mod folders',
+    writable: 'Editable files and folders',
+    writableHint:
+      'Choose existing data that the game edits, such as Data/Options.xml. Each player gets a private copy for this version. The 512 MiB limit includes startup files.',
+    writableSize: 'Selected data per player',
     sharing: 'Player access',
     activeSeats: 'Occupied seats including parked sessions · {n}',
     storeHint:
@@ -114,7 +122,13 @@ export default {
     reviewed: 'Approved steps',
     options: 'Runtime options',
     free: 'Available for staging · {space}',
+    archive: 'Archive or disc image',
+    unpackHint:
+      'Select one ZIP, 7z, RAR or ISO 9660 file. For split 7z archives, select the first part. Streamarr keeps the original files.',
+    resetPackage: 'Back to original package',
     phase: {
+      unpacking: 'Queued for extraction',
+      extracting: 'Unpacking and checking files',
       waiting: 'Ready to install',
       staging: 'Preparing files',
       copying: 'Copying and verifying files',
@@ -151,6 +165,7 @@ export default {
       unavailable: 'Status unavailable',
     },
     action: {
+      unpack: 'Unpack files',
       stage: 'Stage files',
       refresh: 'Check files again',
       start: 'Start setup',
@@ -173,6 +188,8 @@ export default {
       autoOff: 'Disable automatic setup',
     },
     confirm: {
+      unpack:
+        'Unpack the selected file into a temporary directory? Review the extracted files before running setup.',
       start:
         'Run the verified package and any prerequisites in an isolated session? Closing the view keeps setup running.',
       test: 'Launch this profile and its initialization steps in a fresh container?',
@@ -202,6 +219,14 @@ export default {
     stopSuggestion: 'Discard suggestion',
     applySuggestion: 'Use in form',
     errors: {
+      invalid_archive:
+        'Could not verify the archive. Check the format and all parts. Encrypted archives are unsupported.',
+      unsupported_archive: 'Choose a supported archive or the first 7z part.',
+      package_too_large: 'The package exceeds the file count, size or expansion limit.',
+      ambiguous_package: 'The package contains conflicting file or folder names.',
+      unsafe_package: 'Use regular files without links.',
+      unsafe_name: 'Check the file names and paths in the package.',
+      unsafe_storage: 'Check ownership and permissions of the installation folder.',
       no_suggestion: 'No clear match. Choose the program manually.',
       no_build_seat: 'All copies are in use. Try again when a session ends.',
       platform_disabled: 'This platform is disabled.',
@@ -212,16 +237,25 @@ export default {
       runner_outdated:
         'Update the runner image on this host. The installed version does not support shared installations.',
       runner_unavailable: 'Enable a compatible Linux or Wine runner.',
+      proton_disabled: 'Select a host that allows GE-Proton for individual games.',
+      proton_guest: 'This GE-Proton build needs a personal profile. Local guests cannot launch it.',
+      package_unavailable: 'Runtime packages are unavailable or could not be verified. Try again.',
       runner_changed: 'The runner changed. Start a new attempt.',
       host_unavailable: 'The selected gaming host is unavailable.',
       missing_volume: 'Required files are missing. Check the file list and selected components.',
       unknown_component: 'Check the selected components.',
       archive_requires_extraction:
-        'No matching executable found. Extract archives separately before adding them.',
+        'No compatible program found. Check the runner or provide a supported package.',
       space: 'Insufficient space. Check the storage and the size limit.',
       unsafe_path: 'Check the folder and remove links from the package.',
       invalid_executable: 'Choose a verified executable for this runner.',
       invalid_plan: 'Check the relative paths, arguments, folders and values.',
+      private_path_conflict:
+        'Check the spelling and case of the private paths. A folder cannot replace a file.',
+      invalid_writable:
+        'Choose existing data without programs, scripts or archives. Check the spelling and case of each path.',
+      writable_limit:
+        'Choose fewer files. Private copies are limited to 512 MiB and 8,192 entries.',
       unknown_workdir: 'Choose a folder from the file list.',
       invalid_package: 'Package verification failed.',
       invalid_receipt: 'The download file list could not be verified.',

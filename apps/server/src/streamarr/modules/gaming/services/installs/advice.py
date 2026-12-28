@@ -12,8 +12,9 @@ from uuid import UUID
 from pydantic import Field, ValidationError
 
 from streamarr.modules.automation.services import assistant
+from streamarr.modules.computing.services import runners
 
-from . import policy, recipe, views
+from . import engines, policy, views
 from .contracts import Program, Runtime, Strict, Version
 from .storage import InstallError
 
@@ -35,28 +36,32 @@ _CONTRACT = (
 
 async def _candidates(db, job) -> list[dict]:
     package = job.phase == "waiting"
-    rules = {"windows": "wine", "linux": "linux"}
-    allowed = set()
-    for key in rules.values():
-        if not package and job.plan["runner"] != key:
-            continue
-        try:
-            await recipe.runtime(db, key, None if package else job.plan["image"])
-        except InstallError:
-            continue
-        allowed.add(key)
+    if package:
+        allowed = {r["id"] for r in await engines.choices(db, await runners.hosts(db))}
+    else:
+        await engines.check(db, job)
+        allowed = {job.plan["runner"]}
     rows = views.files(job, "package" if package else "output")
     candidates: list[dict] = []
     remaining = 8192
     for entry in views.file_info(rows)["programs"]:
         name = entry["path"]
-        runner = rules[entry["kind"]]
-        if runner not in allowed or len(name) > 512 or len(name.encode()) > remaining:
-            continue
-        candidates.append({"program": len(candidates), "runner": runner, "name": name})
-        remaining -= len(name.encode())
-        if len(candidates) >= 32:
-            break
+        compatible = ("wine", "proton") if entry["kind"] == "windows" else ("linux",)
+        for runner in compatible:
+            if (
+                runner not in allowed
+                or len(name) > 512
+                or len(name.encode()) > remaining
+            ):
+                continue
+            if runner == "proton" and not name.lower().endswith(".exe"):
+                continue
+            candidates.append(
+                {"program": len(candidates), "runner": runner, "name": name}
+            )
+            remaining -= len(name.encode())
+            if len(candidates) >= 32:
+                return candidates
     if not candidates:
         raise InstallError("invalid_executable")
     return candidates

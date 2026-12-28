@@ -27,7 +27,7 @@ from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.permission import PermissionService
 from streamarr.shared.extra_data import load_extra_data
 
-from . import queue, recipe, sessions
+from . import engines, queue, sessions
 from .contracts import Sharing
 from .storage import InstallError
 
@@ -85,6 +85,8 @@ async def store_access(db, job, user, permissions) -> bool:
 
 async def restriction(db, job, user, permissions, *, guest=False) -> str | None:
     rules = Sharing.model_validate(job.plan.get("sharing", {}))
+    if guest and job.plan.get("runner") == "proton":
+        return "proton_guest"
     if rules.requires_separate_installation:
         return "separate_installation"
     if "pc" not in await offered_platforms(db, permissions):
@@ -146,7 +148,7 @@ async def configure(db, game, config, user, permissions, *, guest=False):
         return
     await authorized(db, game, job, user, permissions, guest=guest)
     try:
-        image = await recipe.runtime(db, job.plan["runner"], job.plan["image"])
+        image = await engines.check(db, job)
     except InstallError as exc:
         raise HTTPException(409, str(exc)) from None
     if (

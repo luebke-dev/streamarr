@@ -21,11 +21,11 @@ if the licence, session limits and hardware allow it.
 | Package | Use |
 | --- | --- |
 | Portable native Linux game | Select the ELF executable and the Linux runner. |
-| Portable Windows game | Select the game executable and Wine. |
+| Portable Windows game | Select its `.exe` and Wine or a supported GE-Proton version. |
 | Interactive offline installer | Run setup in a private stream and install into the designated destination. Keep all required data files together. |
-| Unextracted disc or archive | Prepare an authorized, verified folder first. The installation manager does not mount images or unpack arbitrary archives. |
+| ZIP, 7z, split 7z, single RAR or ISO 9660 image | Choose **Unpack files** to inspect a temporary copy. Disc images stay unmounted. |
 | Game requiring a live store client, network access, a shared writable game directory or elevated privileges | Use a separate [personal installation](../user-guide/games.md#opening-a-launcher). |
-| GE-Proton or dedicated emulator | Use a [regular game profile](game-streaming.md#pc-runtime-settings). The managed installation path currently supports Linux and Wine on Docker. |
+| Dedicated emulator | Use a [regular game profile](game-streaming.md#pc-runtime-settings). |
 
 Managed setup, testing and play run without container network access.
 The Coordinator provides the interactive video, audio and input connection
@@ -53,6 +53,21 @@ for reproducible checks and the limits of the test packages.
    mounts for the selected attempt or version. Keep this directory outside
    the scanned library and downloader roots.
 
+### Use GE-Proton for a Windows game
+
+Enable the built-in Linux runner. On the chosen gaming host, enable the
+[GE-Proton sandbox](game-streaming.md#pc-runtime-settings) for individual
+games only after installing its required security profiles. Select
+**GE-Proton** and a version in the installation dialog. Streamarr lists
+eligible hosts and prepares the pinned compatibility tool and its matching
+Steam Linux Runtime once in the server cache. The setup container still
+has no network access.
+
+Streamarr checks the selected version, host policy and runner image again
+for testing and publication. Change the version by starting a new attempt.
+Each player gets a private prefix. GE-Proton builds require a regular
+player profile. Use Wine or native Linux for temporary Couch Play guests.
+
 ## Add a package
 
 Open **Administration → Downloads → PC installations**. A completed PC
@@ -71,6 +86,29 @@ and components can share one job. Different selections can require another
 build. The manager leaves the source files in place, including files used
 by a torrent client.
 
+## Open a packaged game
+
+Select the archive in the installation dialog and choose **Unpack files**.
+Keep every part of a split 7z set together and select its `.7z.001` file.
+Streamarr reads only the selected source and its numbered parts. An
+isolated reader extracts into a private directory on the installation
+volume. Check the resulting list before selecting the executable and
+the optional components. **Back to original package** discards the
+temporary copy. Staging and cancellation also remove that copy.
+
+Allow space for the original, the unpacked files and the staged copy.
+Streamarr stops if it encounters links, ambiguous paths, unsupported
+encryption or a damaged archive. Single-volume RAR files need a complete
+end marker and a checksum for each file. Streamarr checks the unpacked
+contents against those checksums. The limits are 256 parts, 100,000
+entries, 1 TiB of expanded data, an expansion factor of 200 and one
+hour per extraction. Prepare a verified directory separately for nested
+archives, split RAR files or other disc formats.
+
+An automatic setup can reuse the archive name in a previously approved
+recipe. The extracted file selection must match the reviewed contents
+before the installer can start.
+
 ## Stage and install
 
 1. Review the file list and select the gaming host, runner and setup method.
@@ -83,8 +121,9 @@ by a torrent client.
    prerequisites that you have reviewed. Enter the expected working space
    and confirm the source and selections. Choose **Stage files**.
 3. A portable build goes straight to the launch profile. For an installer,
-   choose **Start setup** and open its private stream. Choose `S:\` as
-   the Windows destination. Native installers receive the absolute path
+   choose **Start setup** and open its private stream. Use the destination
+   shown in the dialog. Wine uses `S:\` and GE-Proton uses `I:\` because
+   Proton reserves the Steam drives. Native installers receive the absolute path
    in `STREAMARR_INSTALL_TARGET`. Only the target folder survives setup.
    Keep the package read-only and skip unrelated extras and online updates.
 4. Closing the stream lets you return to the same setup session. Use
@@ -103,11 +142,27 @@ home cannot be relied on during play.
 
 Enable a private working folder for games that need writable settings.
 Declare separate save and mod folders relative to the installed game
-directory, for example `Data/Saves` and `Data/Mods`. The game sees
+directory, for example `Data/Saves` and `Data/Mods`. Match the spelling and
+case of existing directories, including every parent folder. The game sees
 private folders there. The shared assets stay read-only. Use
 [game save snapshots](coordinator-saves.md) before changing versions.
 Resetting an individual player's mods selects a fresh mod folder for that
 version.
+
+Some games also edit existing data beside the executable. Under
+**Editable files and folders**, enter up to eight paths relative to the
+build, such as `Data/Options.xml` or `Data/Preferences`. Choose only the
+data that needs changes. Keep programs, archives, mod and save folders
+outside those paths. The review shows how much data each player needs.
+
+On first launch, the runner seeds the selected files in the private
+workspace. It tries a copy-on-write clone where available. Other
+filesystems get normal private copies. The workspace allows up to 512 MiB
+of initial copies including startup modules and up to 8,192 entries. The
+runner checks for another 64 MiB free before copying. A failed copy
+leaves the shared build intact. Subsequent launches keep the player's
+edits and deletions. A new build gets fresh defaults. Use the dedicated
+save folders for data that must follow the player across versions.
 
 Choose **Start test** and open the stream. Verify that the real game
 window opens and responds, then choose **Confirm launch**. Repeat in the

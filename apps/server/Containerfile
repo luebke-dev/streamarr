@@ -4,7 +4,7 @@ FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a9
 # endpoint and the nightly scheduled task shell out to. Without them the feature
 # could only report that it is unavailable.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends postgresql-client && \
+    apt-get install -y --no-install-recommends ca-certificates postgresql-client libarchive13t64 libseccomp2 && \
     rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user

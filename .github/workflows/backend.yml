@@ -166,7 +166,7 @@ jobs:
       - name: Prepare local media integration fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg libarchive13t64 libseccomp2 7zip xorriso
           cargo build --locked --manifest-path ../../services/downloaders/usenet/Cargo.toml
       - name: Media regression suite
         env:

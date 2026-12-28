@@ -12,19 +12,20 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.models.installations import GameBuild
 from streamarr.modules.gaming.services import container_profiles as cp
 from streamarr.modules.media.models.media import MediaItem
 
-from . import agent, publication, queue, recipe, sessions, storage
-from .contracts import Operation, Plan, Registration
+from . import agent, archives, engines, publication, queue, recipe, sessions, storage
+from .contracts import Draft, Operation, Plan, Registration
 from .storage import InstallError
 
 AGENT_PHASES = {"installing", "step_review", "input_review"}
 ACTIVE_PHASES = AGENT_PHASES | {"manual", "testing"}
 CANCELLABLE = ACTIVE_PHASES | {
     "waiting",
+    "unpacking",
+    "extracting",
     "staging",
     "copying",
     "prepared",
@@ -84,24 +85,36 @@ async def refresh(job: GameBuild):
     job.reason = None
 
 
+def unpack(job: GameBuild, archive: str | None, actor: UUID) -> None:
+    require(job, "waiting")
+    if not archive or job.evidence.get("unpacked"):
+        raise InstallError("unsupported_archive")
+    archives.volumes(job.manifest, archive)
+    job.phase = "unpacking"
+    job.operator = actor
+    job.plan = {"archive": archive}
+    job.reason = None
+    job.due_at = queue.now()
+
+
 async def stage(db, job: GameBuild, plan: Plan, actor: UUID):
     require(job, "waiting")
-    rows = storage.checked_files(job.manifest, plan.components, plan.required)
+    rows = storage.checked_files(storage.receipt(job), plan.components, plan.required)
     if plan.main:
         storage.executable(rows, plan.main.executable, plan.runner)
     elif not any(
-        row["kind"] == ("windows" if plan.runner == "wine" else "linux") for row in rows
+        row["kind"] == ("linux" if plan.runner == "linux" else "windows")
+        and (plan.runner != "proton" or row["path"].lower().endswith(".exe"))
+        for row in rows
     ):
         raise InstallError("archive_requires_extraction")
     if plan.agent:
         await agent.connection(db)
-    image = await recipe.runtime(db, plan.runner)
-    profile = await cp.platform_runner(db, plan.runner)
+    image = await engines.runtime(db, plan.runner)
+    profile = await cp.platform_runner(db, engines.profile_key(plan.runner))
     if not profile:
         raise InstallError("runner_unavailable")
-    node = await runners.by_id(plan.host, db)
-    if "gaming" not in node.policy.roles or not node.secret:
-        raise InstallError("host_unavailable")
+    await engines.validate_host(db, plan.host, plan.runner)
     job.edition = plan.edition
     job.components = sorted(set(plan.components))
     job.fingerprint = queue.identity(
@@ -110,7 +123,12 @@ async def stage(db, job: GameBuild, plan: Plan, actor: UUID):
     job.host = plan.host
     job.operator = actor
     job.phase = "staging"
-    job.plan = {**plan.model_dump(mode="json"), "image": image, "profile": profile.name}
+    job.plan = {
+        **plan.model_dump(mode="json"),
+        "image": image,
+        "profile": profile.name,
+        "packages": engines.pins(plan.proton_version),
+    }
     job.reason = None
     job.due_at = queue.now()
     queue.history(db, job, "Stage", actor)
@@ -155,7 +173,7 @@ async def test(db, job, draft):
         if not draft:
             raise InstallError("draft_required")
         await asyncio.to_thread(recipe.draft_profile, job, draft)
-    elif draft and draft.model_dump() != job.evidence["draft"]:
+    elif draft and draft != Draft.model_validate(job.evidence["draft"]):
         raise InstallError("profile_changed")
     job.due_at = queue.now() + timedelta(seconds=15)
     job.reason = None
@@ -169,7 +187,7 @@ async def review(db, job, op: Operation, actor: UUID) -> None:
     elif op.action == "approve_step":
         require(job, "step_review")
         await agent.checked_settings(db, job)
-        await recipe.runtime(db, job.plan["runner"], job.plan["image"])
+        await engines.check(db, job)
         await asyncio.to_thread(recipe.approve_step, job, op.approval)
         job.phase = "installing"
         job.due_at = queue.now() + timedelta(seconds=3)
@@ -181,6 +199,7 @@ async def review(db, job, op: Operation, actor: UUID) -> None:
             and current.agent.get("pending") == op.approval
         ):
             await agent.checked_settings(db, current)
+            await engines.check(db, current)
             await asyncio.to_thread(recipe.dispatch_step, current)
     elif op.action == "reject_step":
         require(job, "step_review", "input_review")
@@ -206,7 +225,7 @@ async def cancel(job, actor):
     job.reason = None
     job.due_at = queue.now()
     # Do not race a copy thread. A retry gets a new immutable UUID.
-    if job.phase in {"copying", "freezing"}:
+    if job.phase in {"copying", "freezing", "extracting"}:
         job.phase = "cancelling"
         job.due_at = queue.now() + timedelta(hours=1)
     else:
@@ -273,6 +292,7 @@ async def change(db, guid: UUID, op: Operation, actor: UUID) -> GameBuild:
     if (
         op.action
         in {
+            "unpack",
             "start",
             "takeover",
             "test",
@@ -310,9 +330,14 @@ async def _apply(db, job, op, actor):
     if action == "stage" and op.plan:
         await stage(db, job, op.plan, actor)
         return
-    if action == "refresh":
+    if action == "unpack":
+        unpack(job, op.archive, actor)
+    elif action == "refresh":
         require(job, "waiting")
         await refresh(job)
+        if "unpacked" in job.evidence:
+            await asyncio.to_thread(storage.remove_expanded, job.attempt)
+            job.evidence = {k: v for k, v in job.evidence.items() if k != "unpacked"}
     elif action == "start":
         job.operator = actor
         await start(db, job)

@@ -30,7 +30,9 @@ from offline_setup import (
 def portable(folder, image, compiler, version):
     package = folder / f"portable{version}"
     (package / "bin").mkdir(parents=True)
-    (package / "Data").mkdir()
+    (package / "Data/Preferences/Nested").mkdir(parents=True)
+    (package / "Data/Preferences/Nested/player.xml").write_text("0")
+    (package / "Data/camera.dat").write_text("0")
     (package / "Data" / "asset.bin").write_text(str(version))
     (package / "bin" / "settings.ini").write_text("0")
     binary = package / "bin" / "program"
@@ -58,6 +60,7 @@ def portable(folder, image, compiler, version):
         arguments=["two words"],
         saves=["Data/Save"],
         mods=["Data/Mods"],
+        writable=["Data/Preferences", "Data/camera.dat"],
         initialize=[dependency("bin/program", "prepare")],
     )
     recipe.draft_profile(job, draft)
@@ -123,7 +126,7 @@ def run(folder, image, compiler):
         for row in job.evidence["version"]["files"]:
             assert storage.file_digest(root, row["path"]) == row["sha256"]
     sys.stdout.write(
-        "OK Linux: 4 concurrent seats, one inode, persistent profiles, fresh guest, update and rollback, private mod reset, immutable builds\n"
+        "OK Linux: 4 concurrent seats, one inode, persistent profiles, fresh guest, update and rollback, private files and folders, private mod reset, immutable builds\n"
     )
 
 

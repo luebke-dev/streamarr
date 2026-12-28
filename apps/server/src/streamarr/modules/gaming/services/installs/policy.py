@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from streamarr.modules.gaming.models.installations import SetupRule
 from streamarr.modules.users.models.user import User
 
-from . import agent, manager, queue
+from . import agent, archives, manager, queue
 from .contracts import Draft, Plan
 from .storage import InstallError
 
@@ -35,8 +35,10 @@ async def set_rule(db, job, actor: UUID, enable: bool) -> None:
         )
         policy = {
             "plan": plan.model_dump(mode="json"),
+            "archive": job.evidence.get("archive"),
             "image": job.plan["image"],
             "runner_pin": job.plan["runner_pin"],
+            "packages": job.plan.get("packages", {}),
             "build": str(job.guid),
             "reviewed": job.evidence.get("reviewed", []),
             "draft": job.evidence["draft"],
@@ -77,14 +79,29 @@ async def matching(db, job) -> bool:
         return False
     await agent.connection(db, automatic=True)
     plan = Plan.model_validate(saved.policy["plan"])
-    await manager.stage(db, job, plan, user.guid)
-    if job.plan["image"] != saved.policy["image"]:
-        raise InstallError("runner_changed")
+    # Only open an exact archive path from a reviewed rule. Its extracted
+    # selection is verified against trusted_stamp by storage.stage before
+    # any process can execute. A different archive needs manual selection.
+    archive = saved.policy.get("archive")
+    extracted = job.evidence.get("unpacked")
+    if archive and not extracted:
+        if archive not in archives.choices(job.manifest["files"]):
+            return False
+        manager.unpack(job, archive, user.guid)
+    else:
+        if extracted and extracted["archive"] != archive:
+            raise InstallError("configuration_changed")
+        await manager.stage(db, job, plan, user.guid)
+        if job.plan["image"] != saved.policy["image"] or job.plan[
+            "packages"
+        ] != saved.policy.get("packages", {}):
+            raise InstallError("runner_changed")
     job.plan = {
         **job.plan,
         "reviewed": saved.policy["reviewed"],
         "runner_pin": saved.policy["runner_pin"],
         "automatic": True,
+        "trusted_stamp": plan.trusted_stamp,
         "reference": saved.policy["build"],
         "expected_draft": saved.policy["draft"],
         "expected_result": saved.policy["expected_result"],

@@ -16,12 +16,16 @@
       <p class="text-caption text-grey-5">{{ t('installations.privateHint') }}</p>
       <StringList v-model="draft.saves" :label="t('installations.saves')" />
       <StringList v-model="draft.mods" :label="t('installations.mods')" />
+      <div>
+        <StringList v-model="draft.writable" :label="t('installations.writable')" />
+        <p class="text-caption text-grey-5 q-mb-none">{{ t('installations.writableHint') }}</p>
+      </div>
     </template>
     <SetupSteps v-model="draft.initialize" :programs="files" personal />
     <RunnerSettings
-      v-if="job.plan.runner === 'wine'"
+      v-if="job.plan.runner !== 'linux'"
       v-model="draft.options"
-      kind="wine-game"
+      :kind="job.plan.runner + '-game'"
       profile="gow-app"
       :allowed-options="['DXVK_ENABLE_NVAPI', 'WINEESYNC', 'WINEFSYNC', 'DXVK_FRAME_RATE']"
     />

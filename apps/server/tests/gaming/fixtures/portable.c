@@ -46,6 +46,11 @@ int main(int argc, char **argv) {
     const char *cfg = "settings.ini";
     printf("%llu %c%c%c%c\n", (unsigned long long)st.st_ino,
            load(asset), load(save), load(mod), load(cfg));
+    const char *profile = "../Data/Preferences/Nested/player.xml";
+    const char *camera = "../Data/camera.dat";
+    assert(load(profile) == load(cfg) && load(camera) == load(cfg));
+    store(profile, who);
+    store(camera, who);
     store(save, who);
     store(mod, who);
     store(cfg, who);

@@ -36,13 +36,18 @@ def dependency(program, action):
     }
 
 
-def create_job(folder, compiler, image):
+def create_job(folder, compiler, image, *, proton_version=None):
     package = folder / "fixture"
     package.mkdir()
     target = package / "setup.exe"
     cc = [compiler]
     if Path(compiler).name == "zig":
         cc.extend(["cc", "-target", "x86_64-windows-gnu"])
+    if proton_version:
+        from streamarr.integrations.launchers.managed import destination
+
+        drive = destination("proton", uuid4())[:2]
+        cc.append(f'-DINSTALL_DRIVE="{drive}"')
     subprocess.run(
         [
             *cc,
@@ -61,7 +66,8 @@ def create_job(folder, compiler, image):
         (package / name).write_bytes(b"2" if name == "part2.bin" else b"1")
     plan = Plan(
         method="installer",
-        runner="wine",
+        runner="proton" if proton_version else "wine",
+        proton_version=proton_version,
         main={"executable": "setup.exe"},
         components=["selective-de.bin"],
         required=["part1.bin", "part2.bin"],
@@ -244,9 +250,10 @@ def run(folder, compiler, image, *, negative=False, assistant=False):
         arguments=["play"],
         saves=["Save"],
         mods=["Mods"],
+        writable=["Data/language.bin"],
         initialize=[dependency("demo.exe", "init")],
     )
-    env = recipe.draft_profile(job, plan)
+    env = {**recipe.draft_profile(job, plan), "TEST_PRIVATE": "1"}
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         players = [pool.submit(isolated_run, test, job, env, "test") for _ in range(2)]
         for player in players:

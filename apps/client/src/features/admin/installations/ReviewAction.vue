@@ -20,7 +20,7 @@
         />
         <span v-if="point" aria-hidden="true" class="marker" :style="point" />
       </div>
-      <div v-if="failed" class="text-warning" role="alert">
+      <div v-if="failed || missingTarget" class="text-warning" role="alert">
         {{ t('installations.errors.screen_changed') }}
       </div>
       <div v-else>{{ inputLabel }}</div>
@@ -43,7 +43,7 @@
         unelevated
         no-caps
         color="primary"
-        :disable="expired || !code || (!command && (!size || failed))"
+        :disable="expired || !code || (!command && (!size || failed || missingTarget))"
         :loading="busy"
         :label="t('installations.action.' + action)"
         @click="emit('action', action, { approval: code })"
@@ -55,12 +55,14 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { reviewImage } from './installationService'
-import { destination } from './buildForms'
 const props = defineProps({ job: { type: Object, required: true }, busy: Boolean })
 const emit = defineEmits(['action'])
 const { t } = useI18n()
 const command = computed(() => props.job.operation?.operation)
 const input = computed(() => props.job.proposal?.action)
+const missingTarget = computed(
+  () => input.value?.action === 'destination' && !props.job.destination,
+)
 const expiry = computed(() => command.value?.expires || props.job.proposal?.expires)
 const expired = ref(true)
 watch(
@@ -115,7 +117,7 @@ const inputLabel = computed(() =>
         y: input.value.y,
         purpose: t('installations.intent.' + input.value.purpose),
       })
-    : t('installations.enter', { path: destination(props.job) }),
+    : t('installations.enter', { path: props.job.destination }),
 )
 watch(
   [code, expired],

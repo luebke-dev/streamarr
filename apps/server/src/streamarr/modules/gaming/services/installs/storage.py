@@ -226,7 +226,10 @@ def folder(attempt: UUID, *, setup: bool) -> Path:
 
 
 def _new_folder(attempt: UUID, setup: bool) -> Path:
-    target = folder(attempt, setup=setup)
+    return create_private(folder(attempt, setup=setup))
+
+
+def create_private(target: Path) -> Path:
     if ROOT.resolve(strict=True) != ROOT or ROOT.stat().st_mode & 0o022:
         raise InstallError("unsafe_storage")
     target.parent.mkdir(mode=0o700, exist_ok=True)
@@ -285,16 +288,42 @@ def _seal(target: Path, rows: list[dict], expected: str | None = None) -> str:
     return stamp
 
 
-def stage(job, *, library: Path) -> dict:
-    plan = job.plan
-    setup = plan["method"] == "installer"
+def expanded(attempt: UUID) -> Path:
+    return ROOT / "packages" / str(UUID(str(attempt))) / "files"
+
+
+def create_expanded(attempt: UUID) -> Path:
+    target = expanded(attempt)
+    private = create_private(target.parent)
+    try:
+        (private / "owner").write_text(str(attempt), encoding="ascii")
+        target.mkdir(mode=0o700)
+    except OSError:
+        _remove(private)
+        raise
+    return target
+
+
+def receipt(job) -> dict:
+    return getattr(job, "evidence", {}).get("unpacked", job.manifest)
+
+
+def origin(job, library: Path) -> Path:
     source = Path(job.source_path)
     if job.manifest.get("library"):
         if not source.is_relative_to(library):
             raise InstallError("unsafe_path")
     elif not is_within_allowed_roots(str(source)):
         raise InstallError("unsafe_path")
-    rows = checked_files(job.manifest, job.components, plan["required"])
+    return source
+
+
+def stage(job, *, library: Path) -> dict:
+    plan = job.plan
+    setup = plan["method"] == "installer"
+    manifest = receipt(job)
+    source = expanded(job.attempt) if "archive" in manifest else origin(job, library)
+    rows = checked_files(manifest, job.components, plan["required"])
     total = sum(row["size"] for row in rows)
     if total + (plan["working_bytes"] if setup else 0) > free_bytes():
         raise InstallError("space")
@@ -319,6 +348,8 @@ def stage(job, *, library: Path) -> dict:
 
 
 def executable(rows: list[dict], name: str, runner: str) -> dict:
+    if runner == "proton" and not name.lower().endswith(".exe"):
+        raise InstallError("invalid_executable")
     kind = "linux" if runner == "linux" else "windows"
     for row in rows:
         if row["path"] == relative(name) and row["kind"] == kind:
@@ -362,7 +393,20 @@ def withdraw(attempt: UUID, *, setup: bool) -> bool:
 
 def remove_tree(attempt: UUID, *, setup: bool) -> None:
     """Only unreferenced manager-created trees may be removed by job cleanup."""
-    target = folder(attempt, setup=setup)
+    _remove(folder(attempt, setup=setup))
+
+
+def remove_expanded(attempt: UUID) -> None:
+    parent = expanded(attempt).parent
+    if not parent.exists():
+        return
+    with _source(parent, "owner") as (marker, _):
+        if marker.read(37) != str(attempt).encode("ascii"):
+            raise InstallError("unsafe_storage")
+    _remove(parent)
+
+
+def _remove(target: Path) -> None:
     if target.exists():
         with _directory(target):
             if not shutil.rmtree.avoids_symlink_attacks:

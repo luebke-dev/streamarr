@@ -18,12 +18,17 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
+import { runnerName } from './buildForms'
 const props = defineProps({ job: { type: Object, required: true } })
 const { t } = useI18n()
 const fields = computed(() => {
   const { plan: p, draft: d, approved_steps: steps } = props.job
   const values = {
-    runner: [p.image, p.runner_pin].filter(Boolean).join('\n'),
+    runner: [runnerName(p.runner, p.proton_version), p.image, p.runner_pin]
+      .filter(Boolean)
+      .join('\n'),
+    runtimePackages: p.packages,
     attempt: props.job.attempt,
     components: p.components,
     required: p.required,
@@ -37,6 +42,8 @@ const fields = computed(() => {
     workspace: d ? String(d.workspace) : null,
     saves: d?.saves,
     mods: d?.mods,
+    writable: d?.writable,
+    writableSize: d?.writable?.length ? formatFileSize(props.job.writable_bytes) : null,
     options: d && Object.fromEntries(Object.entries(d.options || {}).filter(([, v]) => v != null)),
   }
   return Object.entries(values)

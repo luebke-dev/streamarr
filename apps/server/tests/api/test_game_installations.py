@@ -472,7 +472,7 @@ async def test_store_rights_are_per_player_product_and_edition(
     url = f"/api/coordinator/launch/{job['game']}"
     monkeypatch.setenv("STREAMARR_LAUNCHER_REVOKE", "")
 
-    async def synchronize(store, product):
+    async def synchronize(store, product, *, conflict=False):
         assert (
             await client.post(path + store + "/refresh", json={}, headers=user_headers)
         ).status_code == 200
@@ -490,14 +490,23 @@ async def test_store_rights_are_per_player_product_and_edition(
         monkeypatch.setattr(agent, "OUTBOX", outbox)
         monkeypatch.setenv("STREAMARR_LAUNCHER_BINDING", str(link.binding))
         monkeypatch.setenv("STREAMARR_LAUNCHER_SYNC", str(link.sync_id))
-        agent.report_library(store, [Installation(store, product, "Starter")])
+        games = [Installation(store, product, "Starter")]
+        if conflict:
+            games += [Installation(store, product, "Other edition"), games[0]]
+        agent.report_library(store, games)
         assert (
             await client.post(path + store + "/collect", headers=user_headers)
-        ).json() == {"status": "ready"}
+        ).json() == {"status": "partial" if conflict else "ready"}
 
     assert (await client.post(url, headers=user_headers, json={})).status_code == 403
     await synchronize("epic", "1234")
     await synchronize("gog", "1235")
+    assert (await client.post(url, headers=user_headers, json={})).status_code == 403
+    await synchronize("gog", "1234", conflict=True)
+    view = (await client.get(path.rstrip("/"), headers=user_headers)).json()
+    assert (
+        next(g for g in view[1]["games"] if g["ref"] == "1234")["access"] == "unknown"
+    )
     assert (await client.post(url, headers=user_headers, json={})).status_code == 403
     await synchronize("gog", "1234")
     epic, gog = (await client.get(path.rstrip("/"), headers=user_headers)).json()
@@ -809,3 +818,88 @@ async def test_uncertain_launch_pins_last_seat_until_coordinator_proves_idle(flo
     coordinator.installation_snapshots.return_value = ([], {"default"}, set())
     await access.reconcile(db)
     assert not await db.scalar(select(BuildSeat.guid))
+
+
+async def test_conflicting_private_paths_are_rejected_before_launch(flow):
+    data = flow.package.folder / "Data"
+    data.mkdir()
+    (data / "Config.ini").write_bytes(b"fixture")
+    await flow.begin()
+    await flow.action("stage", plan=PLAN)
+    assert await flow.run() == "draft"
+    for custom in [
+        {"saves": ["data/Saves"]},
+        {"mods": ["asset.dat/Mods"]},
+        {"mods": ["Data/Config.ini"]},
+        {"mods": ["New/Mods"], "saves": ["new/Saves"]},
+        {"writable": ["Data/Config.ini"], "saves": ["data/Saves"]},
+    ]:
+        assert (
+            await flow.action("test", 409, draft={**DRAFT, **custom})
+            == "private_path_conflict"
+        )
+    flow.package.start.assert_not_awaited()
+    assert (await flow.detail())["phase"] == "draft"
+    fixed = {
+        **DRAFT,
+        "saves": ["Data/Saves"],
+        "mods": ["Data/Mods"],
+        "writable": ["Data/Config.ini"],
+    }
+    assert await flow.action("test", draft=fixed) == "testing"
+
+
+async def test_editable_data_is_restricted_to_verified_content_and_runner_capabilities(
+    flow, user_headers
+):
+    folder = flow.package.folder
+    (folder / "Options").mkdir()
+    (folder / "Options/template.xml").write_bytes(b"sample")
+    (folder / "Games").mkdir()
+    (folder / "Games/plugin.dll").write_bytes(b"MZ")
+    job = await flow.begin()
+    await flow.action("stage", plan=PLAN)
+    assert await flow.run() == "draft"
+    for paths in (
+        ["game"],
+        ["asset.dat", "ASSET.DAT"],
+        ["Options", "Options/a"],
+        ["../other"],
+        ["save/sub"],
+        ["Mods"],
+    ):
+        await flow.action("test", 422, draft={**DRAFT, "writable": paths})
+    for paths in (
+        ["other"],
+        ["assets"],
+        ["Options/missing"],
+        ["Games"],
+        ["Games/plugin.dll"],
+    ):
+        assert (
+            await flow.action("test", 409, draft={**DRAFT, "writable": paths})
+            == "invalid_writable"
+        )
+    await flow.action(
+        "test",
+        422,
+        draft={"executable": "game", "writable": ["asset.dat"], "workspace": False},
+    )
+    flow.package.start.assert_not_awaited()
+    draft = {**DRAFT, "writable": ["asset.dat", "Options"]}
+    await flow.action("test", draft=draft)
+    assert flow.details["writable_bytes"] == 11
+    assert flow.details["draft"]["writable"] == draft["writable"]
+    assert flow.package.start.await_args.kwargs["build"]["private_data"] is True
+    assert await flow.action("confirm_test") == "tested"
+    assert await flow.action("test", 409, draft=DRAFT) == "profile_changed"
+    assert await flow.action("test", draft=draft) == "testing"
+    assert await flow.action("confirm_test") == "review"
+    await flow.action("publish", sharing={"seats": 2})
+    response = await flow.client.post(
+        f"/api/coordinator/launch/{job['game']}", headers=user_headers, json={}
+    )
+    assert response.status_code == 200
+    launch = flow.package.start.await_args.kwargs
+    assert launch["build"]["private_data"] is True
+    assert "writable" not in response.json()

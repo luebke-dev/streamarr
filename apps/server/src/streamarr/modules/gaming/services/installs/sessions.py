@@ -14,7 +14,7 @@ from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.link.services.cloud import game_ice
 
-from . import recipe, storage
+from . import engines, recipe, storage
 from .storage import InstallError
 
 SETUP_LIMIT = 3 * 3600
@@ -46,6 +46,8 @@ def build_request(job, phase: str) -> dict:
         "phase": phase,
         "stamp": job.evidence[key]["stamp"],
     }
+    if phase != "setup" and job.evidence.get("policy", {}).get("writable"):
+        data["private_data"] = True
     if pin := job.plan.get("runner_pin"):
         data["runner_pin"] = pin
     elif phase == "play":
@@ -77,8 +79,7 @@ async def launch(db, job, *, setup: bool) -> None:
         raise InstallError("already_started")
     if setup:
         await require_idle(job.host, job.attempt)
-    runner = job.plan["runner"]
-    await recipe.runtime(db, runner, job.plan["image"])
+    await engines.check(db, job)
     deadline = int(time.time()) + (SETUP_LIMIT if setup else TEST_LIMIT)
     env = (
         (await asyncio.to_thread(recipe.setup, job, deadline))

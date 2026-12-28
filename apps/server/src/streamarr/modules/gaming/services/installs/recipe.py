@@ -9,37 +9,12 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from streamarr.integrations.launchers import private_data
 from streamarr.integrations.launchers.managed import MAX_COMMANDS, operation_key
-from streamarr.modules.gaming.services import container_profiles as cp
-from streamarr.modules.gaming.services.game_offerings import offered_platforms
-from streamarr.modules.gaming.services.runner_catalog import image_runner
 
-from . import storage
+from . import engines, storage
 from .contracts import Draft, Plan, Program, Step
 from .storage import InstallError
-
-
-async def runtime(db, key: str, expected: str | None = None) -> str:
-    if key not in {"linux", "wine"} or "pc" not in await offered_platforms(db):
-        raise InstallError("platform_disabled")
-    profile = await cp.platform_runner(db, key)
-    if (
-        not profile
-        or not profile.is_builtin
-        or not profile.available
-        or profile.launcher
-        or profile.runtime_profile != "gow-app"
-        or profile.kind != key
-        or profile.state_scope != "game"
-        or (profile.platforms and "pc" not in profile.platforms)
-    ):
-        raise InstallError("runner_unavailable")
-    image = cp.effective_image(profile)
-    if image_runner(image) != key or not cp.valid_image_reference(image):
-        raise InstallError("runner_unavailable")
-    if expected and image != expected:
-        raise InstallError("runner_changed")
-    return image
 
 
 def _verified(command: Program, source: dict, runner: str) -> dict:
@@ -66,6 +41,11 @@ def _scope(job, stamp: str) -> dict:
     return {
         "attempt": str(job.attempt),
         "runner": job.plan["runner"],
+        **(
+            {"proton": engines.environment(job.plan)}
+            if job.plan["runner"] == "proton"
+            else {}
+        ),
         "image": job.plan["image"],
         "runner_pin": job.plan.get("runner_pin"),
         "stamp": stamp,
@@ -114,25 +94,37 @@ def setup(job, deadline: int) -> dict:
     }
     _deliver(job, "policy.json", policy, setup=True)
     job.evidence = {**job.evidence, "recipe": policy}
-    return _environment("/streamarr/package", plan.main)
+    return {
+        **_environment("/streamarr/package", plan.main),
+        **engines.environment(job.plan),
+    }
 
 
 def draft_profile(job, draft: Draft) -> dict:
     source = job.evidence["version"]
     runner = job.plan["runner"]
     main = _main(draft, source, runner)
+    try:
+        size = private_data.validate(
+            draft.writable, source["files"], folders=draft.saves + draft.mods
+        )
+    except ValueError as exc:
+        raise InstallError(str(exc)) from None
     policy = {
         **_scope(job, source["stamp"]),
         "main": main,
         "workspace": draft.workspace,
         "saves": draft.saves,
         "mods": draft.mods,
+        "writable": draft.writable,
+        "writable_bytes": size,
         "initialize": [_verified(step, source, runner) for step in draft.initialize],
     }
     _deliver(job, "policy.json", policy, setup=False)
     options = draft.options.model_dump(exclude_none=True)
     env = {
         **_environment(f"/streamarr/builds/{job.attempt}", draft),
+        **engines.environment(job.plan),
         **{key: str(value) for key, value in options.items()},
     }
     job.profile = {
@@ -162,7 +154,20 @@ def test_key(job) -> str:
     )
 
 
+def dependency_paths(job) -> list[str]:
+    """Only offer other binaries of this platform, never the active setup again."""
+    main = (job.plan.get("main") or {}).get("executable", "").casefold()
+    kind = "linux" if job.plan["runner"] == "linux" else "windows"
+    return [
+        row["path"]
+        for row in job.evidence["input"]["files"]
+        if row["kind"] == kind and row["path"].casefold() != main
+    ][:30]
+
+
 def request_step(job, step: Step) -> dict:
+    if step.executable not in dependency_paths(job):
+        raise InstallError("unsafe_response")
     source = job.evidence["input"]
     if len(job.evidence.get("steps", [])) >= MAX_COMMANDS:
         raise InstallError("step_limit")
@@ -184,6 +189,7 @@ def approve_step(job, approval: str | None) -> None:
     expected = _scope(job, job.evidence["input"]["stamp"])
     if (
         operation_key(op) != approval
+        or op["executable"] not in dependency_paths(job)
         or op["expires"] <= time.time()
         or op["session_id"] != job.session_id
         or any(op[k] != v for k, v in expected.items())

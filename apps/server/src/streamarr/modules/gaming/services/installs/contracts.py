@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from streamarr.integrations.launchers import proton
 from streamarr.integrations.launchers.inventory import valid_ref
 from streamarr.integrations.launchers.managed import validate_command
 from streamarr.modules.gaming.services.runner_catalog import validate_save_folders
@@ -32,7 +33,7 @@ Name = Annotated[
 READABLE = r"^[^\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+$"
 Text = Annotated[str, Field(min_length=1, max_length=100, pattern=READABLE)]
 Hash = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-Runtime = Literal["wine", "linux"]
+Runtime = Literal["wine", "linux", "proton"]
 Store = Literal["steam", "gog", "epic", "amazon"]
 Host = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 
@@ -82,6 +83,7 @@ class Step(Program):
 class Plan(Strict):
     method: Literal["portable", "installer"]
     runner: Runtime
+    proton_version: str | None = None
     host: Host = "default"
     edition: Text = "Standard"
     components: list[Name] = Field(default_factory=list, max_length=100)
@@ -96,6 +98,11 @@ class Plan(Strict):
 
     @model_validator(mode="after")
     def method_fields(self):
+        if self.runner == "proton":
+            if self.proton_version not in proton.BUILDS:
+                raise ValueError("Select an available GE-Proton version")
+        elif self.proton_version is not None:
+            raise ValueError("Only GE-Proton uses a Proton version")
         if self.method == "installer" and self.main is None:
             raise ValueError("Select the setup program")
         if self.method == "portable" and (self.main or self.before or self.agent):
@@ -117,22 +124,27 @@ class Draft(Program):
     workspace: StrictBool = True
     saves: list[Name] = Field(default_factory=list, max_length=8)
     mods: list[Name] = Field(default_factory=list, max_length=8)
+    writable: list[Name] = Field(default_factory=list, max_length=8)
     initialize: list[Step] = Field(default_factory=list, max_length=6)
 
     @model_validator(mode="after")
     def private_folders(self):
-        branches = self.saves + self.mods
+        branches = self.saves + self.mods + self.writable
         if branches and not self.workspace:
             raise ValueError(
                 "Enable the private workspace to configure private folders"
             )
         validate_save_folders(self.saves)
+        programs = [
+            PurePosixPath(step.executable.casefold())
+            for step in (self, *self.initialize)
+        ]
         seen: list[PurePosixPath] = []
         for name in branches:
             path = PurePosixPath(name.casefold())
             if (
                 any(p.is_relative_to(path) or path.is_relative_to(p) for p in seen)
-                or PurePosixPath(self.executable.casefold()).is_relative_to(path)
+                or any(program.is_relative_to(path) for program in programs)
                 or PurePosixPath(self.working.casefold()).is_relative_to(path)
             ):
                 raise ValueError("Private folders must be separate from the executable")
@@ -150,6 +162,7 @@ class Sharing(Strict):
 
 class Operation(Version):
     action: Literal[
+        "unpack",
         "stage",
         "start",
         "takeover",
@@ -170,6 +183,7 @@ class Operation(Version):
         "discard",
         "retry_cleanup",
     ]
+    archive: Name | None = None
     plan: Plan | None = None
     draft: Draft | None = None
     sharing: Sharing | None = None

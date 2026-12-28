@@ -132,6 +132,29 @@ class Flow:
         self.url = f"{API}/{self.guid}"
         return await self.detail()
 
+    async def receive(self, folder):
+        """Pass the same completed download twice to the real import hook."""
+        pkg = self.package
+        db = pkg.db
+        release = SimpleNamespace(guid=uuid4(), title="Test package")
+        download = SimpleNamespace(
+            guid=uuid4(),
+            user_guid=None,
+            import_receipt={
+                "path": str(folder),
+                "files": [f.name for f in folder.iterdir()],
+            },
+        )
+        job = await queue.receive(db, pkg.game, download, release)
+        await db.commit()
+        assert (await queue.receive(db, pkg.game, download, release)).guid == job.guid
+        await db.commit()
+        self.guid = job.guid
+        self.url = f"{API}/{self.guid}"
+        await self.detail()
+        assert self.details["phase"] == "waiting"
+        return job
+
     async def detail(self):
         response = await self.client.get(self.url, headers=self.headers)
         assert response.status_code == 200, response.text[:300]

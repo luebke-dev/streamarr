@@ -25,13 +25,19 @@
         }}</span>
         <span v-if="stores[job.source]"> · {{ job.product }}</span>
         <span v-if="job.host"> · {{ job.host }}</span>
-        <span v-if="job.plan.runner"> · {{ job.plan.runner }}</span>
+        <span v-if="job.plan.runner">
+          · {{ runnerName(job.plan.runner, job.plan.proton_version) }}</span
+        >
       </div>
       <div v-if="job.reason && !error" class="text-warning q-mt-sm" role="alert">
         {{ message(t, job.reason) }}
       </div>
       <div class="q-mt-sm text-caption">
         {{ t('installations.free', { space: formatFileSize(job.free) }) }}
+      </div>
+      <div v-if="job.archive" class="row items-start q-gutter-sm q-mt-sm">
+        <q-icon name="mdi-folder-zip-outline" size="sm" />
+        <span class="col text-caption text-break">{{ job.archive }}</span>
       </div>
       <BuildFiles section="package" :job="job" />
       <BuildFiles v-if="job.output.count" section="output" :job="job" />
@@ -46,7 +52,7 @@
           {{ t('installations.steps', { n: job.steps || 0 }) }}
         </div>
         <div v-if="phase === 'manual'">
-          {{ t('installations.target', { path: destination(job) }) }}
+          {{ t('installations.target', { path: job.destination }) }}
         </div>
         <p v-if="!job.owns_session" class="text-warning">{{ t('installations.otherAdmin') }}</p>
         <div class="row q-gutter-sm">
@@ -82,14 +88,14 @@
       </div>
       <StageBuild
         v-if="phase === 'waiting'"
-        :key="job.attempt"
+        :key="job.attempt + ':' + (job.archive || '')"
         :job="job"
         :busy="busy"
         :options="options"
         @action="request"
       />
       <template v-else-if="phase === 'prepared' && !job.plan.automatic">
-        <p>{{ t('installations.target', { path: destination(job) }) }}</p>
+        <p>{{ t('installations.target', { path: job.destination }) }}</p>
         <p v-if="job.plan.agent" class="text-warning">{{ t('installations.sharingConsent') }}</p>
         <q-btn
           color="primary"
@@ -214,7 +220,7 @@
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
-import { destination, phaseIcon, stores } from './buildForms'
+import { phaseIcon, runnerName, stores } from './buildForms'
 import { message } from './installationService'
 import { useInstallation } from './useInstallation'
 import BuildFiles from './BuildFiles.vue'

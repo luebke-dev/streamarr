@@ -1,8 +1,14 @@
 export const stores = { steam: 'Steam', gog: 'GOG', epic: 'Epic Games', amazon: 'Amazon Games' }
 const GiB = 1024 ** 3
+const runners = { linux: 'Linux', wine: 'Wine', proton: 'GE-Proton' }
 
-export function destination(job) {
-  return job.plan.runner === 'wine' ? 'S:\\' : '/streamarr/builds/' + job.attempt
+export function runnerName(id, version) {
+  const name = runners[id] || id
+  return id === 'proton' && version ? name + ' ' + version : name
+}
+
+export function compatibleHosts(options, runner) {
+  return options.hosts.filter((host) => runner?.hosts?.includes(host.id))
 }
 
 export function phaseIcon(phase) {
@@ -19,8 +25,10 @@ export function program() {
 }
 
 export function programs(files, runner) {
-  const kind = runner === 'wine' ? 'windows' : 'linux'
-  return files.programs.filter((row) => row.kind === kind).map((p) => p.path)
+  const kind = runner === 'linux' ? 'linux' : 'windows'
+  return files.programs
+    .filter((row) => row.kind === kind && (runner !== 'proton' || /\.exe$/i.test(row.path)))
+    .map((row) => row.path)
 }
 
 // A suggested path is always reviewed before it can run.
@@ -33,11 +41,12 @@ export function suggest(files, runner, setup = false) {
 
 export function newPlan(job, options) {
   const runner =
-    (options.runners.find((r) => programs(job.package, r.id).length) || options.runners[0])?.id ||
-    ''
+    options.runners.find((r) => programs(job.package, r.id).length) || options.runners[0]
+  const hosts = compatibleHosts(options, runner)
   return {
-    runner,
-    host: options.hosts.find((h) => h.id === job.host)?.id || options.hosts[0]?.id || '',
+    runner: runner?.id || '',
+    proton_version: runner?.default_version,
+    host: hosts.find((h) => h.id === job.host)?.id || hosts[0]?.id || '',
     edition: job.edition,
     method: 'portable',
     components: [],
@@ -52,33 +61,35 @@ export function newPlan(job, options) {
 }
 
 export function stageRequest(form) {
-  const { space, method, main, before, agent, ...rest } = form
+  const { space, method, main, before, agent, proton_version, ...rest } = form
   const working_bytes = Math.ceil(Number(space) * GiB)
   return {
     plan: {
       ...rest,
       working_bytes,
       method,
+      ...(rest.runner === 'proton' ? { proton_version } : {}),
       ...(method === 'installer' ? { main, before, agent } : {}),
     },
   }
 }
 
 export function newDraft(job) {
-  if (job.draft) return JSON.parse(JSON.stringify(job.draft))
+  if (job.draft) return { writable: [], ...JSON.parse(JSON.stringify(job.draft)) }
   return {
     ...program(),
     executable: suggest(job.output, job.plan.runner),
     workspace: true,
     mods: [],
     saves: [],
+    writable: [],
     options: {},
     initialize: [],
   }
 }
 
 export function testRequest(form) {
-  return { draft: { ...form, ...(form.workspace ? {} : { mods: [], saves: [] }) } }
+  return { draft: { ...form, ...(form.workspace ? {} : { mods: [], saves: [], writable: [] }) } }
 }
 
 export function newSharing(job) {

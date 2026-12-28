@@ -10,12 +10,13 @@ import InstallationDialog from '../InstallationDialog.vue'
 import ReviewAction from '../ReviewAction.vue'
 import {
   compatibleSharing,
+  programs,
+  runnerName,
   newSharing,
   newPlan,
   stageRequest,
   newDraft,
   testRequest,
-  destination,
 } from '../buildForms'
 import { sessionTicket } from '../installationService'
 
@@ -25,8 +26,8 @@ vi.mock('src/shared/api/client', () => ({ api }))
 const base = '/api/coordinator/installations'
 const options = {
   runners: [
-    { id: 'linux', image: 'local/linux:version' },
-    { id: 'wine', image: 'local/wine:version' },
+    { id: 'linux', image: 'local/linux:version', hosts: ['host'] },
+    { id: 'wine', image: 'local/wine:version', hosts: ['host'] },
   ],
   hosts: [{ id: 'host', name: 'Test' }],
   players: [{ id: 'one', name: 'Kim' }],
@@ -58,6 +59,7 @@ function fixture(phase = 'waiting') {
         ? {}
         : { runner: 'wine', method: 'installer', image: 'local/wine:version' },
     phase,
+    destination: phase === 'waiting' ? null : 'S:\\',
     package: volume,
     output: volume,
     free: 999999999,
@@ -105,6 +107,31 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('opens an archive only after confirmation and retains the exact attempt', async () => {
+  job.archives = ['game.7z.001']
+  job.package = { ...volume, programs: [] }
+  await open()
+  expect(page.text()).toContain('game.7z.001')
+  expect(page.findAllComponents(QCheckbox)).toHaveLength(0)
+  expect(page.find('button[type=submit]').exists()).toBe(false)
+  await click('Dateien entpacken')
+  expect(api.post).not.toHaveBeenCalled()
+  await dialog()
+  await flushPromises()
+  expect(api.post).toHaveBeenCalledWith(
+    base + '/build/actions',
+    { attempt: 'first', version: 7, action: 'unpack', archive: 'game.7z.001', confirmed: true },
+    expect.anything(),
+  )
+})
+it('requires a choice for multiple archives and never installs a file implicitly', async () => {
+  job.archives = ['A.iso', 'B.zip']
+  job.package = { ...volume, programs: [] }
+  await open()
+  const button = page.findAll('button').find((b) => b.text().includes('Dateien entpacken'))
+  expect(button.element.disabled).toBe(true)
+  expect(api.post).not.toHaveBeenCalled()
+})
 it('only reads admin jobs for the current queue or title', async () => {
   await open(InstallationQueue, {})
   expect(api.get).toHaveBeenLastCalledWith(base, {
@@ -144,10 +171,15 @@ it('suggests the single compatible game file, never silently reuses installer ar
   expect(plan).not.toHaveProperty('main')
   const draft = newDraft(fixture('draft'))
   expect(draft.executable).toBe('bin/play.exe')
+  expect(draft.writable).toEqual([])
+  draft.writable = ['Data/Players', 'camera.xml']
+  expect(testRequest(draft).draft.writable).toEqual(draft.writable)
+  const earlier = { executable: 'old.exe', workspace: true }
+  expect(newDraft({ draft: earlier }).writable).toEqual([])
   draft.workspace = false
   draft.mods = ['private']
-  expect(testRequest(draft).draft.mods).toEqual([])
-  expect(destination(fixture('manual'))).toBe('S:\\')
+  expect(testRequest(draft).draft).toMatchObject({ mods: [], saves: [], writable: [] })
+  expect(draft.writable).toHaveLength(2)
 })
 it('resets consent when the selection changes and stages only after review', async () => {
   await open()
@@ -293,6 +325,28 @@ it('disables the one-time approval while the dialog is open when the grant expir
     vi.useRealTimers()
   }
 })
+it('displays the exact server-selected install drive and disables a missing destination', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  api.get.mockResolvedValueOnce({ data: new Blob(['fixture']) })
+  job = fixture('input_review')
+  job.plan.runner = 'proton'
+  job.destination = 'I:\\'
+  job.proposal = {
+    action: { action: 'destination', risk: 'none' },
+    approval: 'review',
+    expires: Math.floor(Date.now() / 1000) + 180,
+  }
+  await open(ReviewAction, { job })
+  expect(page.text()).toContain('Installationsziel I:\\ eingeben')
+  await page.get('img').trigger('load')
+  const approve = page.findAllComponents(QBtn).find((b) => b.text().includes('Eingabe einmal'))
+  expect(approve.props('disable')).toBe(false)
+  await page.setProps({ job: { ...job, destination: null } })
+  expect(approve.props('disable')).toBe(true)
+  expect(api.post).not.toHaveBeenCalled()
+})
+
 it('cannot approve input without an unchanged review frame', async () => {
   api.get.mockRejectedValueOnce({ response: { status: 409 } })
   job = fixture('input_review')
@@ -318,4 +372,71 @@ it('keeps German and English installation labels aligned', () => {
       if (typeof left[key] === 'object') same(left[key], right[key])
   }
   same(de.installations, en.installations)
+})
+
+const protonRunner = {
+  id: 'proton',
+  image: 'local/linux:version',
+  hosts: ['proton-host'],
+  versions: ['11-20', '10-28'],
+  default_version: '11-20',
+}
+
+it('uses the pinned version and a compatible host for GE-Proton', () => {
+  const alternate = {
+    ...options,
+    hosts: [...options.hosts, { id: 'proton-host', name: 'GPU' }],
+    runners: [protonRunner],
+  }
+  const form = newPlan(job, alternate)
+  expect(form).toMatchObject({ runner: 'proton', host: 'proton-host', proton_version: '11-20' })
+  expect(runnerName(form.runner, form.proton_version)).toBe('GE-Proton 11-20')
+  expect(stageRequest(form).plan.proton_version).toBe('11-20')
+  form.runner = 'wine'
+  expect(stageRequest(form).plan).not.toHaveProperty('proton_version')
+  const files = {
+    programs: [
+      ...volume.programs,
+      { path: 'package.msi', kind: 'windows' },
+      { path: 'app', kind: 'linux' },
+    ],
+  }
+  expect(programs(files, 'proton')).toEqual(['setup.exe', 'bin/play.exe'])
+  expect(programs(files, 'wine')).toContain('package.msi')
+  expect(programs(files, 'linux')).toEqual(['app'])
+})
+
+it('limits Proton to allowed hosts and resets consent after changing the version', async () => {
+  const gpu = { id: 'proton-host', name: 'GPU' }
+  api.get.mockImplementation(async (url) => ({
+    data: url.endsWith('/options')
+      ? {
+          ...options,
+          hosts: [...options.hosts, gpu],
+          runners: [...options.runners, protonRunner],
+        }
+      : job,
+  }))
+  await open()
+  const select = (name) =>
+    page.findAllComponents(QSelect).find((c) => c.props('label') === de.installations[name])
+  const stage = () => page.findAllComponents(QBtn).find((b) => b.text().includes('vorbereiten'))
+  expect(select('protonVersion')).toBeUndefined()
+  select('runner').vm.$emit('update:modelValue', 'proton')
+  await flushPromises()
+  expect(select('host').props('options')).toEqual([gpu])
+  expect(select('host').props('modelValue')).toBe(gpu.id)
+  expect(select('protonVersion').props('modelValue')).toBe('11-20')
+  for (const box of page.findAllComponents(QCheckbox)) await box.trigger('click')
+  await flushPromises()
+  expect(stage().props('disable')).toBe(false)
+  select('protonVersion').vm.$emit('update:modelValue', '10-28')
+  await flushPromises()
+  expect(stage().props('disable')).toBe(true)
+  expect(page.findAllComponents(QCheckbox).every((c) => !c.props('modelValue'))).toBe(true)
+  select('runner').vm.$emit('update:modelValue', 'wine')
+  await flushPromises()
+  expect(select('host').props('modelValue')).toBe('host')
+  expect(select('protonVersion')).toBeUndefined()
+  expect(api.post).not.toHaveBeenCalled()
 })
