@@ -9,7 +9,12 @@ a model service.
 
 1. Use the service's API base address, for example `https://models.example.org/v1`.
    API and worker containers must both be able to reach it and trust its
-   certificate. A private network address works. Loopback and link-local
+   certificate. For a private certificate authority, mount the public CA
+   certificate read-only in both containers and set
+   `STREAMARR_ASSISTANT_CA_FILE` to its PEM path. Only the assistant uses this
+   bundle. With the variable unset it uses the system trust store. Streamarr
+   verifies the hostname and rejects redirects.
+   A private network address works. Loopback and link-local
    targets are blocked. Leave credentials and query parameters out of the URL.
 2. Enter the optional API key and choose **Test connection**. Streamarr tries
    `GET /models`. If this service does not list models, enter a model ID in
@@ -26,6 +31,29 @@ your installation's secret. Leave the key field empty to keep it. Replace
 or explicitly remove it when changing destinations. No key is passed to the
 game container. The configured service receives the requests and may retain
 them according to its own policy.
+
+### Private certificates with Compose
+
+For a gateway signed by your own CA, save **only its public root certificate**
+as `assistant-ca.pem` next to the installed `docker-compose.yml`. Add the
+following to the Compose override used for your deployment. Keep any
+existing service settings.
+
+```yaml
+x-assistant: &assistant
+  environment:
+    STREAMARR_ASSISTANT_CA_FILE: /run/streamarr-assistant-ca.pem
+  volumes:
+    - ./assistant-ca.pem:/run/streamarr-assistant-ca.pem:ro
+services:
+  backend: *assistant
+  worker: *assistant
+```
+
+With `compose.dev.yaml`, use `backend-python` in place of `backend`.
+Recreate the API and worker, then choose **Test connection**. A missing file,
+untrusted issuer or mismatched hostname stops the connection before the
+gateway receives the API key.
 
 ## Translate missing descriptions
 

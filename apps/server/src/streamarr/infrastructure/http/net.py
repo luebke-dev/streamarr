@@ -21,6 +21,7 @@ private/loopback IP to httpx's independent connection lookup.
 import asyncio
 import ipaddress
 import socket
+import ssl
 
 import httpx
 
@@ -150,6 +151,7 @@ async def pinned_json(
     *,
     payload: dict | None = None,
     headers: dict | None = None,
+    ca_file: str | None = None,
     limit: int = 1024 * 1024,
     request_seconds: float = 30,
 ) -> tuple[int, dict]:
@@ -163,7 +165,12 @@ async def pinned_json(
         raise UnsafeUrlError("Invalid service URL")
     pinned, h, extensions = _pin(target, address, {"headers": headers})
     h["Accept-Encoding"] = "identity"
-    async with make_async_client(timeout=request_seconds, trust_env=False) as http:
+    # Only the operator can supply a private root. Scope that trust to this
+    # request, keep certificate and hostname checks, and ignore proxy settings.
+    context = await asyncio.to_thread(ssl.create_default_context, cafile=ca_file)
+    async with make_async_client(
+        timeout=request_seconds, trust_env=False, verify=context
+    ) as http:
         async with http.stream(
             method,
             pinned,

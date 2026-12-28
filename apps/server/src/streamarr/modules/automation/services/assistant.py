@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import secrets
 from dataclasses import dataclass, field
 
@@ -115,6 +116,7 @@ class Connection:
                     f"{self.config.endpoint}/{path}",
                     payload=payload,
                     headers=headers,
+                    ca_file=os.environ.get("STREAMARR_ASSISTANT_CA_FILE"),
                     request_seconds=request_seconds,
                     limit=1024 * 1024,
                 )
