@@ -19,8 +19,12 @@ pub(super) fn requested(app: &ContainerConfig, allowed: bool) -> Result<bool> {
         return Ok(false);
     }
     ensure!(allowed, "The host has not enabled the Valve sandbox");
+    let setup = app
+        .build
+        .as_ref()
+        .is_some_and(|b| b.private() && b.check_owner(&app.owner_sub).is_ok());
     ensure!(
-        repository(&app.image) == LINUX_RUNNER && !app.temporary(),
+        repository(&app.image) == LINUX_RUNNER && (!app.temporary() || setup),
         "Unsupported Valve sandbox target"
     );
     let binding = inventory::keys(app)?;
@@ -31,7 +35,7 @@ pub(super) fn requested(app: &ContainerConfig, allowed: bool) -> Result<bool> {
             .find_map(|(k, v)| (k == key).then_some(v))
     };
     match value("STREAMARR_LAUNCHER") {
-        Some("steam") if binding.is_some() => Ok(true),
+        Some("steam") if binding.is_some() && app.build.is_none() && !app.temporary() => Ok(true),
         None if binding.is_none() && value("STREAMARR_GE_PROTON") == Some("1") => {
             // A standalone program must have a per-game home and both server packages.
             let game = app
@@ -41,8 +45,10 @@ pub(super) fn requested(app: &ContainerConfig, allowed: bool) -> Result<bool> {
                 .and_then(|id| id.strip_prefix('-'));
             let packages = super::packages::requested(&app.env)?;
             ensure!(
-                app.owner_sub.parse::<uuid::Uuid>().is_ok()
-                    && game.is_some_and(|id| id.parse::<uuid::Uuid>().is_ok())
+                ((setup && app.temporary() && app.mounts.is_empty())
+                    || (!app.temporary()
+                        && app.owner_sub.parse::<uuid::Uuid>().is_ok()
+                        && game.is_some_and(|id| id.parse::<uuid::Uuid>().is_ok())))
                     && value("GAME_EXE").is_some_and(
                         |v| v.starts_with('/') && v.to_ascii_lowercase().ends_with(".exe")
                     )

@@ -1,9 +1,11 @@
 """Run the same manager/runner protocol used by the packaged PC agent."""
 
+import errno
 import hashlib
 import json
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from streamarr.integrations.launchers import managed as runner
-from streamarr.integrations.launchers import pc
+from streamarr.integrations.launchers import pc, private_data
 from streamarr.integrations.launchers.install import SetupError
 
 
@@ -26,7 +28,17 @@ def isolated(tmp_path, monkeypatch):
         path = tmp_path / directory
         path.mkdir()
         monkeypatch.setattr(runner, key, path)
-    monkeypatch.setattr(os, "statvfs", lambda _: SimpleNamespace(f_flag=os.ST_RDONLY))
+    monkeypatch.setattr(
+        os,
+        "statvfs",
+        lambda _: SimpleNamespace(
+            f_flag=os.ST_RDONLY,
+            f_bavail=1024**2,
+            f_blocks=1024**2,
+            f_bfree=1024**2,
+            f_frsize=4096,
+        ),
+    )
     for player in ["host", "second", "guest1", "guest2", "guest3"]:
         (tmp_path / player).mkdir()
     monkeypatch.setenv("STREAMARR_BUILD_STAMP", "a" * 64)
@@ -234,3 +246,232 @@ def test_launch_health_does_not_pass_for_a_crash_or_remain_when_the_game_stops(
     process.wait.side_effect = alive
     assert runner.test_launch(["fixture"], isolated) == 0
     assert not marker.exists()
+
+
+def test_only_the_approved_proton_program_runs_directly_and_propagates_exit(
+    monkeypatch, isolated
+):
+    program = isolated / "package" / "setup.exe"
+    program.write_bytes(b"MZsetup")
+    command = ["umu-run", str(program), "path with spaces", "one"]
+    expected = [
+        "umu-run",
+        "Z:" + str(program).replace("/", "\\"),
+        "path with spaces",
+        "one",
+    ]
+    operation = {
+        "executable": "setup.exe",
+        "working": "",
+        "arguments": command[2:],
+        "sha256": hashlib.sha256(program.read_bytes()).hexdigest(),
+    }
+    run = Mock(side_effect=runner.subprocess.CalledProcessError(20, expected))
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    with pytest.raises(runner.subprocess.CalledProcessError) as error:
+        runner.execute(runner.PACKAGE, operation, "proton")
+    assert error.value.returncode == 20
+    assert run.call_args.args[0] == expected and run.call_args.kwargs["check"]
+    assert runner._direct("proton", command) == expected
+    assert command[1] == str(program)
+    for runtime in ("wine", "linux"):
+        assert runner._direct(runtime, command) == command
+
+
+@pytest.mark.parametrize("phase", ["setup", "test", "play"])
+def test_proton_rechecks_approved_packages_and_limits_the_runtime_mounts(
+    monkeypatch, isolated, phase
+):
+    config = _version(isolated, b"game")
+    target = Path("/streamarr/builds") / config["attempt"]
+    monkeypatch.setenv("STREAMARR_BUILD_TARGET", str(target))
+    monkeypatch.setenv("STREAMARR_BUILD_PHASE", phase)
+    monkeypatch.setenv("PRESSURE_VESSEL_FILESYSTEMS_RO", "original")
+    monkeypatch.delenv("PRESSURE_VESSEL_FILESYSTEMS_RW", raising=False)
+    pins = {
+        "STREAMARR_GE_PROTON": "1",
+        "STREAMARR_PROTON_VERSION": "10-28",
+        "STREAMARR_PROTON_PACKAGE": "1" * 64,
+        "STREAMARR_RUNTIME_PACKAGE": "2" * 64,
+    }
+    for key, value in pins.items():
+        monkeypatch.setenv(key, value)
+    config.update(runner="proton", proton=pins)
+    (runner.CONTROL / "policy.json").write_text(json.dumps(config))
+    env = Mock(return_value=nullcontext({}))
+    monkeypatch.setattr(runner.proton, "environment", env)
+    monkeypatch.setattr(pc, "working_directory", Mock(return_value=target))
+    args = [str((runner.PACKAGE if phase == "setup" else target) / "play.exe")]
+
+    def check(cmd, *args_for_phase, **kwargs):
+        if phase == "setup":
+            assert args_for_phase == ("proton",)
+        elif phase == "test":
+            assert args_for_phase == (target,)
+        else:
+            assert kwargs["cwd"] == target
+        assert cmd == ["umu-run", *args]
+        assert os.environ["PRESSURE_VESSEL_FILESYSTEMS_RO"] == str(
+            runner.PACKAGE if phase == "setup" else target
+        )
+        assert os.environ["PRESSURE_VESSEL_FILESYSTEMS_RW"] == (
+            str(target) if phase == "setup" else ""
+        )
+        return SimpleNamespace(returncode=7) if phase == "play" else 7
+
+    monkeypatch.setattr(runner, "setup", check)
+    monkeypatch.setattr(runner, "test_launch", check)
+    monkeypatch.setattr(runner.subprocess, "run", check)
+    assert runner.proton_session(args, isolated) == 7
+    assert os.environ["PRESSURE_VESSEL_FILESYSTEMS_RO"] == "original"
+    assert "PRESSURE_VESSEL_FILESYSTEMS_RW" not in os.environ
+    monkeypatch.setenv("STREAMARR_RUNTIME_PACKAGE", "a" * 64)
+    with pytest.raises(SetupError, match="changed"):
+        runner.proton_session(args, isolated)
+    env.assert_called_once()
+
+
+def test_windows_test_requires_the_reviewed_image_in_the_child_tree_for_five_seconds(
+    monkeypatch, isolated
+):
+    exe = isolated / "Demo.exe"
+    exe.write_bytes(b"MZmock")
+    info = exe.stat()
+    device = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}"
+    monkeypatch.setattr(runner, "_PROC", isolated)
+    marker = isolated / "marker"
+    monkeypatch.setattr(runner, "TEST_MARKER", marker)
+    children = isolated / "14/task/14"
+    children.mkdir(parents=True)
+    child = isolated / "15"
+    child.mkdir()
+    (child / "comm").write_text("demo.exe\n")
+
+    def image(offset=0, inode=info.st_ino):
+        (child / "maps").write_text(
+            f"00400000-00402000 r--p {offset:08x} {device} {inode} Z:\\demo.exe\n"
+        )
+
+    image()
+    (children / "children").write_text("")
+    now = [0.0]
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def poll(timeout):
+        now[0] += timeout
+        if now[0] == 7:
+            # The wrapper survived five seconds. The reviewed game is still outside its process tree.
+            assert not marker.exists()
+            image(inode=info.st_ino + 1)
+            (children / "children").write_text("15")
+        if now[0] == 13:
+            assert not marker.exists()
+            image(offset=4096)
+        if now[0] == 19:
+            assert not marker.exists()
+            image()
+        if now[0] == 24:
+            assert not marker.exists()
+        if now[0] == 24.5:
+            assert marker.is_file()
+            (child / "maps").unlink()
+        if now[0] == 25:
+            assert not marker.exists()
+            return 31
+        raise runner.subprocess.TimeoutExpired("umu-run", timeout)
+
+    assert runner._check_windows_game(SimpleNamespace(pid=14, wait=poll), exe) == 31
+    assert not marker.exists()
+
+
+def _with_private_data(tmp):
+    policy = _version(tmp, b"fixture")
+    data = tmp / policy["attempt"] / "game-data"
+    options = data / "Defaults/Graphics"
+    options.mkdir(parents=True)
+    (options / "device.xml").write_bytes(b"first")
+    (data / "player.dat").write_bytes(b"1234")
+    return {
+        **policy,
+        "writable": ["game-data/Defaults", "game-data/player.dat"],
+        "writable_bytes": 9,
+    }, data
+
+
+def test_private_data_is_seeded_once_for_each_player_even_with_no_reflink(
+    isolated, monkeypatch
+):
+    policy, data = _with_private_data(isolated)
+    no_clone = Mock(side_effect=OSError(errno.EXDEV, "Separate volumes"))
+    monkeypatch.setattr(private_data.fcntl, "ioctl", no_clone)
+    one = isolated / "host"
+    folder = _play(one, policy, monkeypatch) / "game-data"
+    assert no_clone.call_count == 2
+    option = "Defaults/Graphics/device.xml"
+    assert (folder / option).read_bytes() == b"first"
+    assert not (folder / option).samefile(data / option)
+    assert (folder / "player.dat").stat().st_mode & 0o777 == 0o600
+    (folder / option).unlink()
+    (folder / "player.dat").write_bytes(b"user config")
+    (folder / "Defaults/new.xml").write_text("extra")
+    monkeypatch.setenv("STREAMARR_MOD_GENERATION", str(uuid4()))
+    assert _play(one, policy, monkeypatch) == folder.parent
+    assert no_clone.call_count == 2
+    assert not (folder / option).exists()
+    assert (folder / "player.dat").read_bytes() == b"user config"
+    assert (folder / "Defaults/new.xml").read_text() == "extra"
+    another = _play(isolated / "second", policy, monkeypatch) / "game-data"
+    for other in (another, data):
+        assert (other / option).read_bytes() == b"first"
+        assert (other / "player.dat").read_bytes() == b"1234"
+        assert not (other / "Defaults/new.xml").exists()
+
+
+@pytest.mark.parametrize(
+    "reason", ["full", "wrong_size", "module", "link", "missing", "io", "outside"]
+)
+def test_failed_first_seed_never_exposes_partial_workspace(
+    isolated, monkeypatch, reason
+):
+    policy, data = _with_private_data(isolated)
+    player = isolated / "host"
+    if reason == "wrong_size":
+        policy["writable_bytes"] = 18
+    elif reason == "full":
+        monkeypatch.setattr(
+            pc.shutil,
+            "disk_usage",
+            lambda _: SimpleNamespace(free=private_data.RESERVE + 8),
+        )
+    elif reason == "module":
+        (data / "player.dat").write_bytes(b"MZ!!")
+    elif reason == "link":
+        (data / "Defaults/link").symlink_to(data / "player.dat")
+    elif reason == "io":
+        monkeypatch.setattr(
+            private_data.fcntl, "ioctl", Mock(side_effect=OSError(errno.ENOSPC, "full"))
+        )
+    elif reason == "outside":
+        policy["writable"] = ["../other"]
+    else:
+        policy["writable"].append("missing")
+    with pytest.raises((SetupError, OSError)):
+        _play(player, policy, monkeypatch)
+    assert not list(player.glob(".streamarr-game-*"))
+    assert not list(player.glob("tmp*"))
+    assert (data / "Defaults/Graphics/device.xml").read_bytes() == b"first"
+
+
+def test_seed_limit_covers_multiple_selections_and_config_files(isolated, monkeypatch):
+    policy, _ = _with_private_data(isolated)
+    monkeypatch.setattr(private_data, "MAX_BYTES", 10)
+    with pytest.raises(SetupError, match="working copy limit"):
+        _play(isolated / "second", policy, monkeypatch)
+    with pytest.raises(ValueError, match="writable_limit"):
+        private_data.validate(
+            ["data"],
+            [
+                {"path": "data/a", "kind": "data", "size": 6},
+                {"path": "data/b", "kind": "data", "size": 5},
+            ],
+        )

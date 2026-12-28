@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -125,9 +126,10 @@ def _runtime(work: Path, build: Build) -> None:
     (folder / ".installed.ok").write_text("ok\n")
 
 
-def run_game(command: list[str], home: Path, *, cwd: Path | None = None) -> int:
+@contextmanager
+def environment(executable: Path, home: Path) -> Iterator[dict[str, str]]:
+    """One validated, private runtime across all steps in the same attempt."""
     build = selected(os.environ)
-    executable = Path(command[0])
     if executable.suffix.lower() != ".exe" or (home / ".proton").is_symlink():
         raise SetupError("Select a Windows executable and a private GE-Proton profile.")
     # Temporary files are never shared between accounts. Both software
@@ -138,8 +140,7 @@ def run_game(command: list[str], home: Path, *, cwd: Path | None = None) -> int:
         variable.mkdir()
         with progress_dialog("Preparing GE-Proton…"):
             _runtime(work, build)
-        env = {
-            **os.environ,
+        yield {
             "UMU_FOLDERS_PATH": str(work),
             "UMU_RUNTIME_UPDATE": "0",
             "GAMEID": "umu-default",
@@ -151,6 +152,13 @@ def run_game(command: list[str], home: Path, *, cwd: Path | None = None) -> int:
             # Xalia requires a physical display. Coordinator provides input.
             "PROTON_USE_XALIA": "0",
         }
+
+
+def run_game(command: list[str], home: Path, *, cwd: Path | None = None) -> int:
+    executable = Path(command[0])
+    with environment(executable, home) as env:
         return subprocess.run(
-            ["umu-run", *command], cwd=cwd or executable.parent, env=env
+            ["umu-run", *command],
+            cwd=cwd or executable.parent,
+            env={**os.environ, **env},
         ).returncode

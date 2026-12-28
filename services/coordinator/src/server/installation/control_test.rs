@@ -91,6 +91,7 @@ async fn setup_accepts_one_scoped_input_without_a_peer_and_manual_control_revoke
         runner_pin: None,
         grant: Some(Uuid::new_v4()),
         seconds: 60,
+        private_data: false,
     };
     let gate = Gate::from_build(Some(&build), "one").unwrap();
     let grant = gate.scope.clone().unwrap();

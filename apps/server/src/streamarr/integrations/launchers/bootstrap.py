@@ -132,6 +132,14 @@ def session(runner: str, home: Path) -> int:
             elif key:
                 executable = Path(command[1] if runner == "wine" else command[0])
                 status = run_launcher(command, executable.parent, BY_KEY[key])
+            elif (
+                runner == "linux"
+                and os.environ.get("STREAMARR_BUILD_PHASE")
+                and os.environ.get("STREAMARR_GE_PROTON") == "1"
+            ):
+                from .managed import proton_session
+
+                return proton_session(command, home)
             elif os.environ.get("STREAMARR_BUILD_PHASE") == "setup":
                 from .managed import setup
 

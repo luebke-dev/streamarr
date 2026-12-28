@@ -332,7 +332,9 @@ impl DockerRunner {
         let valve = super::steam::requested(app, super::steam::permitted())?;
 
         let (image, runner_pin) = if let Some(build) = &app.build {
-            let (id, pin) = build.resolve_runner(&self.docker, &app.image).await?;
+            let (id, pin) = build
+                .resolve_runner(&self.docker, &app.image, valve)
+                .await?;
             (id, Some(pin))
         } else {
             ensure_image(&self.docker, &app.image, true).await?;

@@ -34,6 +34,7 @@ SOURCES = (
     "launchers/recipes.py",
     "launchers/proton.py",
     "launchers/pc.py",
+    "launchers/private_data.py",
     "launchers/managed.py",
     "launchers/store.py",
     "launchers/store_auth.py",

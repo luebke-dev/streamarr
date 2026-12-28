@@ -40,14 +40,22 @@ def utcnow():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def _record(entries: dict, game, access: str) -> None:
+    """One ambiguous product must not authorize its edition or discard unrelated games."""
+    item = {"ref": game.ref, "title": game.title, "access": access}
+    previous = entries.setdefault(game.ref, item)
+    if previous != item:
+        previous["access"] = "unknown"
+
+
 def _steam_entries(payload):
     body = payload.get("response") if isinstance(payload, dict) else None
     if not isinstance(body, dict) or type(body.get("game_count")) is not int:
         return "private", []
     games = body.get("games", [])
-    if not isinstance(games, list):
+    if not isinstance(games, list) or body["game_count"] < 0:
         return "unavailable", []
-    titles = {}
+    titles: dict[str, dict[str, str]] = {}
     for value in games[:LIBRARY_TITLES]:
         if not isinstance(value, dict) or type(value.get("appid")) is not int:
             continue
@@ -56,13 +64,19 @@ def _steam_entries(payload):
         )
         if game:
             # Never infer a family licence from manifests, playtime or matching titles.
-            shared = value.get("is_family_shared") is True
-            titles[game.ref] = {
-                "ref": game.ref,
-                "title": game.title,
-                "access": "shared" if shared else "owned",
-            }
-    status = "ready" if len(titles) == len(games) == body["game_count"] else "partial"
+            family = value.get("is_family_shared", False)
+            access = (
+                "shared"
+                if family is True
+                else "owned"
+                if family is False
+                else "unknown"
+            )
+            _record(titles, game, access)
+    complete = len(titles) == len(games) == body["game_count"] and all(
+        item["access"] != "unknown" for item in titles.values()
+    )
+    status = "ready" if complete else "partial"
     return status, list(titles.values())
 
 
@@ -137,16 +151,12 @@ def _receipt(row: StoreLibrary, limit: int = LIBRARY_LIMIT):
         or len(values) > LIBRARY_TITLES
     ):
         return "unavailable", []
-    result = {}
+    result: dict[str, dict[str, str]] = {}
     for pair in values:
         if isinstance(pair, list) and len(pair) == 2:
             game = installation(BY_KEY[row.store], row.store, *pair)
             if game:
-                result[game.ref] = {
-                    "ref": game.ref,
-                    "title": game.title,
-                    "access": "owned",
-                }
+                _record(result, game, "owned")
     if len(result) != len(values):
         status = "partial"
     return status, list(result.values()), data.get("new_login") is True

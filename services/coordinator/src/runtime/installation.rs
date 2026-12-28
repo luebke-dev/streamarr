@@ -21,17 +21,40 @@ impl std::fmt::Display for IncompatibleRunner {
 
 impl std::error::Error for IncompatibleRunner {}
 
-fn require_contract(image: &bollard::models::ImageInspect) -> Result<()> {
+fn require_contract(
+    image: &bollard::models::ImageInspect,
+    proton: bool,
+    private_data: bool,
+) -> Result<()> {
+    let labels = image.config.as_ref().and_then(|c| c.labels.as_ref());
+    let supports = |key: &str| {
+        labels
+            .and_then(|values| values.get(key))
+            .is_some_and(|v| v == "1")
+    };
     ensure!(
-        image
-            .config
-            .as_ref()
-            .and_then(|c| c.labels.as_ref())
-            .and_then(|values| values.get("dev.streamarr.installations.version"))
-            .is_some_and(|version| version == "1"),
+        supports("dev.streamarr.installations.version")
+            && (!proton || supports("dev.streamarr.installations.proton"))
+            && (!private_data || supports("dev.streamarr.installations.private-data")),
         IncompatibleRunner
     );
     Ok(())
+}
+
+fn checked_proton(env: &std::collections::HashMap<String, String>) -> bool {
+    let digest = |key: &str| env.get(key).is_some_and(|v| super::packages::valid_key(v));
+    let numeric = |s: &str| (1..=4).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    env.get("STREAMARR_GE_PROTON").is_some_and(|v| v == "1")
+        && env
+            .get("STREAMARR_PROTON_VERSION")
+            .and_then(|v| v.split_once('-'))
+            .is_some_and(|(a, b)| numeric(a) && numeric(b))
+        && digest("STREAMARR_PROTON_PACKAGE")
+        && digest("STREAMARR_RUNTIME_PACKAGE")
+        && env["STREAMARR_PROTON_PACKAGE"] != env["STREAMARR_RUNTIME_PACKAGE"]
+        && env
+            .get("GAME_EXE")
+            .is_some_and(|v| v.to_ascii_lowercase().ends_with(".exe"))
 }
 
 /// Recover actual bind users after losing a launch acknowledgement or restarting
@@ -71,6 +94,8 @@ pub(crate) struct Build {
     pub grant: Option<Uuid>,
     #[serde(default)]
     pub seconds: u32,
+    #[serde(default)]
+    pub private_data: bool,
 }
 
 impl Build {
@@ -88,7 +113,7 @@ impl Build {
             "Invalid version"
         );
         ensure!(
-            req.fresh && !req.valve_apparmor && req.app_mounts.as_ref().is_none_or(Vec::is_empty),
+            req.fresh && req.app_mounts.as_ref().is_none_or(Vec::is_empty),
             "A managed build cannot add binds or replace a session"
         );
         let target = req.docker_image.as_deref().context("Missing runner")?;
@@ -107,6 +132,10 @@ impl Build {
         );
         let guest = req.app_id.as_deref().is_some_and(guest_home);
         ensure!(
+            self.phase != Phase::Setup || !self.private_data,
+            "Private data is scoped to a player profile"
+        );
+        ensure!(
             self.grant.is_none() && self.seconds == 0
                 || self.phase == Phase::Setup
                     && self.grant.is_some()
@@ -120,12 +149,24 @@ impl Build {
             );
         }
         let env = req.app_env.as_ref().context("Missing game target")?;
-        // Only arguments that can be declared in a verified draft cross
-        // this boundary. In particular these sessions do not bootstrap
-        // launchers or mount their inventories and runtime packages.
+        // A temporary test profile has an owner bound to this exact build.
+        // A disposable Couch Play profile does not receive the Valve policy.
+        let proton = req.valve_apparmor;
+        ensure!(
+            !proton
+                || (repository(target) == "ghcr.io/luebke-dev/streamarr-runner-linux"
+                    && (self.private() || !guest)
+                    && checked_proton(env)),
+            "Invalid managed GE-Proton sandbox"
+        );
+        // A verified draft cannot bootstrap launchers or see their inventories.
         ensure!(
             env.iter().all(|(k, v)| match k.as_str() {
                 "GAME_EXE" | "GAME_WORKING_DIR" => true,
+                "STREAMARR_GE_PROTON"
+                | "STREAMARR_PROTON_VERSION"
+                | "STREAMARR_PROTON_PACKAGE"
+                | "STREAMARR_RUNTIME_PACKAGE" => proton,
                 "GAME_ARGS" => v.len() <= 4096,
                 "DXVK_FRAME_RATE" =>
                     self.phase != Phase::Setup && v.parse::<u16>().is_ok_and(|n| n <= 500),
@@ -189,6 +230,7 @@ impl Build {
         &self,
         docker: &bollard::Docker,
         image: &str,
+        proton: bool,
     ) -> Result<(String, String)> {
         use super::docker::{ensure_image, valid_digest};
         let reference = self.runner_reference(image)?;
@@ -198,7 +240,7 @@ impl Build {
             .is_some_and(|s| s.starts_with("local-"));
         ensure_image(docker, &reference, !local).await?;
         let info = docker.inspect_image(&reference).await?;
-        require_contract(&info)?;
+        require_contract(&info, proton, self.private_data)?;
         let id = info
             .id
             .filter(|s| valid_digest(s))
@@ -294,8 +336,26 @@ mod tests {
             let info = serde_json::from_value(serde_json::json!({
                 "Config": {"Labels": version.map(|v|serde_json::json!({"dev.streamarr.installations.version":v}))}
             })).unwrap();
-            assert_eq!(require_contract(&info).is_ok(), version == Some("1"));
+            assert_eq!(
+                require_contract(&info, false, false).is_ok(),
+                version == Some("1")
+            );
+            assert!(require_contract(&info, true, false).is_err());
+            assert!(require_contract(&info, false, true).is_err());
         }
+    }
+
+    #[test]
+    fn private_data_capability_does_not_imply_proton_support() {
+        let info = serde_json::from_value(serde_json::json!({
+            "Config": {"Labels": {
+                "dev.streamarr.installations.version": "1",
+                "dev.streamarr.installations.private-data": "1"
+            }}
+        }))
+        .unwrap();
+        require_contract(&info, false, true).unwrap();
+        assert!(require_contract(&info, true, true).is_err());
     }
 
     #[test]
@@ -307,6 +367,7 @@ mod tests {
             runner_pin: None,
             grant: None,
             seconds: 0,
+            private_data: false,
         };
         let repo = "ghcr.io/luebke-dev/streamarr-runner-linux";
         let tag = format!("{repo}:main");
@@ -342,6 +403,7 @@ mod tests {
             runner_pin: None,
             grant: None,
             seconds: 0,
+            private_data: false,
         };
         for dir in ["input", "control", "files", "reports"] {
             fs::create_dir_all(job.join(dir)).unwrap();

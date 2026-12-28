@@ -143,6 +143,7 @@ mod tests {
             runner_pin: None,
             grant: Some(Uuid::new_v4()),
             seconds: 60,
+            private_data: false,
         };
         let gate = Gate::from_build(Some(&build), "one").unwrap();
         let mut caller = Principal::anonymous();

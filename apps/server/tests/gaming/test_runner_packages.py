@@ -1,5 +1,6 @@
 """Server-scoped runner cache. Only generated files and test signing identities."""
 
+import asyncio
 import hashlib
 import threading
 import time
@@ -282,3 +283,69 @@ def test_switching_steam_build_only_removes_streamarr_links(tmp_path, monkeypatc
         assert (folder / build.ge).readlink() == build.tool
     proton.expose_to_steam(tmp_path, enabled=False)
     assert list(folder.iterdir()) == [other]
+
+
+async def test_completed_installer_task_is_consumed_and_next_launch_rechecks_files(
+    monkeypatch,
+):
+    spec = package(b"reviewed release")
+    acquire = Mock(
+        side_effect=[spec.sha256, SetupError("package changed"), spec.sha256]
+    )
+    monkeypatch.setattr(runner, "acquire", acquire)
+    for result in ("success", "changed", "success"):
+        if result == "changed":
+            with pytest.raises(SetupError, match="package changed"):
+                await runner.stage_packages({"runtime": spec})
+        else:
+            await runner.stage_packages({"runtime": spec})
+        assert spec.sha256 not in runner._pending
+    assert acquire.call_count == 3
+
+
+def test_new_loop_cannot_inherit_a_package_task_left_for_retry(monkeypatch):
+    spec = package(b"retry after loop shutdown")
+    acquire = Mock(return_value=spec.sha256)
+    monkeypatch.setattr(runner, "acquire", acquire)
+
+    async def leave_for_retry():
+        task = runner._preparing(spec)
+        assert await task == spec.sha256
+        assert runner._pending[spec.sha256] is task
+
+    # As in a timed-out API request, the package finished but its result
+    # was still waiting for the caller when that event loop was closed.
+    with asyncio.Runner() as first:
+        first.run(leave_for_retry())
+    with asyncio.Runner() as second:
+        second.run(runner.stage_packages({"tool": spec}))
+    assert spec.sha256 not in runner._pending
+    assert acquire.call_count == 2
+
+
+async def test_cancelled_installer_does_not_cancel_another_waiter(monkeypatch):
+    spec = package(b"one copy")
+    ready, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def load(_, entry):
+        calls.append(entry)
+        ready.set()
+        await finish.wait()
+        return entry.sha256
+
+    fake = Mock(wraps=asyncio)
+    fake.to_thread = load
+    monkeypatch.setattr(runner, "asyncio", fake)
+    waiters = [
+        asyncio.create_task(runner.stage_packages({"runtime": spec})) for _ in range(2)
+    ]
+    await asyncio.wait_for(ready.wait(), timeout=3)
+    waiters[0].cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiters[0]
+    assert not runner._pending[spec.sha256].cancelled()
+    finish.set()
+    await asyncio.wait_for(waiters[1], timeout=3)
+    assert calls == [spec]
+    assert spec.sha256 not in runner._pending

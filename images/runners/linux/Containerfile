@@ -3,6 +3,7 @@
 ARG RUNNER_BASE=ghcr.io/luebke-dev/streamarr-runner-base:dev
 
 FROM ${RUNNER_BASE}
+LABEL dev.streamarr.installations.proton="1"
 USER root
 COPY --chmod=755 install-pc.sh /tmp/install-pc.sh
 RUN /tmp/install-pc.sh && rm /tmp/install-pc.sh

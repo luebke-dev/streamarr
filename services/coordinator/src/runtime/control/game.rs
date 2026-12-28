@@ -379,6 +379,65 @@ mod tests {
         assert!(policy.resolve(round_trip).unwrap().0.temporary());
     }
 
+    fn proton_job() -> GameLaunch {
+        let mut job = setup();
+        job.request.docker_image = Some("ghcr.io/luebke-dev/streamarr-runner-linux:dev".into());
+        job.request.valve_apparmor = true;
+        let env = job.request.app_env.as_mut().unwrap();
+        env.insert("STREAMARR_GE_PROTON".into(), "1".into());
+        env.insert("STREAMARR_PROTON_VERSION".into(), "11-20".into());
+        env.insert("STREAMARR_PROTON_PACKAGE".into(), "a".repeat(64));
+        env.insert("STREAMARR_RUNTIME_PACKAGE".into(), "b".repeat(64));
+        job
+    }
+
+    #[test]
+    fn managed_proton_uses_only_the_signed_install_identity_and_two_pinned_packages() {
+        use crate::runtime::steam::requested;
+        let policy = test_policy();
+        let (mut app, _) = policy.resolve(proton_job()).unwrap();
+        assert!(app.temporary() && app.home().is_none());
+        assert!(requested(&app, true).unwrap());
+        assert!(requested(&app, false).is_err());
+        app.owner_sub = uuid::Uuid::new_v4().to_string();
+        assert!(requested(&app, true).is_err());
+        let mut without = proton_job();
+        without.request.valve_apparmor = false;
+        assert!(policy.resolve(without).is_err());
+        let mut wine = proton_job();
+        wine.request.docker_image = setup().request.docker_image;
+        assert!(policy.resolve(wine).is_err());
+        for (k, v) in [
+            ("GAME_EXE", "/streamarr/package/setup.bin"),
+            ("STREAMARR_PROTON_VERSION", "latest"),
+            ("STREAMARR_GE_PROTON", "0"),
+            ("STREAMARR_RUNTIME_PACKAGE", "../../cache"),
+            ("STREAMARR_PROTON_PACKAGE", ""),
+            ("STREAMARR_LAUNCHER", "steam"),
+            ("PROTONPATH", "/tmp/other"),
+        ] {
+            let mut job = proton_job();
+            job.request
+                .app_env
+                .as_mut()
+                .unwrap()
+                .insert(k.into(), v.into());
+            assert!(policy.resolve(job).is_err(), "accepted {k}");
+        }
+        let mut play = proton_job();
+        let build = play.request.build.as_mut().unwrap();
+        build.phase = crate::runtime::installation::Phase::Play;
+        build.runner_pin = Some(format!("local-sha256:{}", "d".repeat(64)));
+        let base = format!("/streamarr/builds/{}", build.attempt);
+        let env = play.request.app_env.as_mut().unwrap();
+        env.insert("GAME_EXE".into(), format!("{base}/play.exe"));
+        env.insert("GAME_WORKING_DIR".into(), base);
+        assert!(
+            policy.resolve(play).is_err(),
+            "Couch guests must keep the original sandbox"
+        );
+    }
+
     #[test]
     fn only_a_reviewed_workload_can_reach_the_broker() {
         let policy = test_policy();

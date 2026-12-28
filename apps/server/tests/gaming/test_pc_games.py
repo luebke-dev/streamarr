@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from streamarr.integrations.launchers import bootstrap, pc, proton
+from streamarr.integrations.launchers import bootstrap, pc, private_data, proton
 from streamarr.integrations.launchers.install import SetupError
 
 
@@ -59,7 +59,7 @@ def test_working_copy_private_bounded_without_copying_assets(tmp_path, monkeypat
     with pytest.raises(SetupError, match="conflicting"):
         pc.working_directory([str(exe)], "linux", second)
     assert not (tmp_path / "other").exists()
-    monkeypatch.setattr(pc, "_MAX_COPY", 1)
+    monkeypatch.setattr(private_data, "MAX_BYTES", 1)
     with pytest.raises(SetupError, match="limit"):
         pc.working_directory([str(exe)], "linux", first)
 

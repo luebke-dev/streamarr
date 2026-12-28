@@ -62,8 +62,9 @@ class StoreListing:
 
 
 def _titles(launcher: Launcher, products) -> StoreListing:
-    games = {}
+    games: dict[str, Installation] = {}
     unsupported = set()
+    conflicting = set()
     partial = False
     for product in products:
         if launcher.key == "amazon" and isinstance(product, dict):
@@ -81,13 +82,19 @@ def _titles(launcher: Launcher, products) -> StoreListing:
         if not game:
             partial = True
             continue
-        games[game.ref] = game
+        if games.setdefault(game.ref, game) != game:
+            conflicting.add(game.ref)
+            partial = True
         if launcher.key == "gog":
             # The personal launcher installs Windows packages. Keep other
             # platforms in library observations but never offer them to Wine.
             platforms = product.get("worksOn") or {}
             if not isinstance(platforms, dict) or not platforms.get("Windows", True):
                 unsupported.add(game.ref)
+    # Reject conflicting names for the same product even when a later
+    # page repeats the first entry. Resync before offering that install.
+    for ref in conflicting:
+        games.pop(ref)
     return StoreListing(
         sorted(games.values(), key=lambda row: row.title.casefold()),
         unsupported,

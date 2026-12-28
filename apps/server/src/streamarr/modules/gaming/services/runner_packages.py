@@ -46,9 +46,11 @@ def _forget(key: str, task: asyncio.Task[str]) -> None:
 
 
 def _finished(key: str, task: asyncio.Task[str]) -> None:
-    if not task.cancelled():
-        # A player may have closed the page during the download.
-        task.exception()
+    if task.cancelled():
+        _forget(key, task)
+        return
+    # A player may have closed the page during the download.
+    task.exception()
     if _pending.get(key) is task:
         task.get_loop().call_later(30, _forget, key, task)
 
@@ -56,11 +58,41 @@ def _finished(key: str, task: asyncio.Task[str]) -> None:
 def _preparing(spec: Package) -> asyncio.Task[str]:
     key = package_key(spec)
     task = _pending.get(key)
-    if task is None:
+    # Only the on-disk cache is shared across event loops. A task left
+    # by a timed-out request belongs to the loop that created it.
+    if (
+        task is None
+        or task.cancelled()
+        or task.get_loop() is not asyncio.get_running_loop()
+    ):
         task = asyncio.create_task(asyncio.to_thread(acquire, spec))
         _pending[key] = task
         task.add_done_callback(partial(_finished, key))
     return task
+
+
+def proton_packages(build: proton.Build, *, steam: bool = False) -> dict[str, Package]:
+    """The same content keys identify an installation, its test and subsequent play."""
+    tool, runtime = PROTON_PACKAGES[build]
+    result: dict[str, Package] = {"STREAMARR_PROTON_PACKAGE": tool}
+    if not steam:
+        result["STREAMARR_RUNTIME_PACKAGE"] = runtime
+    return result
+
+
+async def stage_packages(specs: dict[str, Package]) -> None:
+    """Wait for pinned software in a worker, without occupying a player or API request."""
+    tasks = {package_key(spec): _preparing(spec) for spec in specs.values()}
+    try:
+        for key, task in tasks.items():
+            if await asyncio.shield(task) != key:
+                raise SetupError("Runner package verification failed.")
+    finally:
+        # Keep work still shared by other callers alive on cancellation.
+        # A new attempt must verify completed packages again on disk.
+        for key, task in tasks.items():
+            if task.done():
+                _forget(key, task)
 
 
 def required(
@@ -97,13 +129,10 @@ def required(
             build = proton.selected(env)
         except SetupError as exc:
             raise HTTPException(422, str(exc)) from exc
-        tool, runtime = PROTON_PACKAGES[build]
         env["STREAMARR_PROTON_VERSION"] = build.version
-        if not launcher:
-            if not env.get("GAME_EXE", "").lower().endswith(".exe"):
-                raise HTTPException(422, "Select a Windows executable for GE-Proton.")
-            packages["STREAMARR_RUNTIME_PACKAGE"] = runtime
-        packages["STREAMARR_PROTON_PACKAGE"] = tool
+        if not launcher and not env.get("GAME_EXE", "").lower().endswith(".exe"):
+            raise HTTPException(422, "Select a Windows executable for GE-Proton.")
+        packages.update(proton_packages(build, steam=bool(launcher)))
     return packages
 
 

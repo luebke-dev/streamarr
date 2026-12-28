@@ -239,7 +239,11 @@ async def snapshot_frame(
 
 
 def _launch_options(
-    policy: runners.Policy, app_id: str | None, app_env: dict[str, str] | None
+    policy: runners.Policy,
+    app_id: str | None,
+    app_env: dict[str, str] | None,
+    *,
+    build: dict | None = None,
 ) -> dict:
     from streamarr.modules.gaming.services.container_profiles import RUNNER_LIMITS
 
@@ -249,17 +253,31 @@ def _launch_options(
     options: dict = {}
     if environment:
         options["app_env"] = environment
-    if _valve_apparmor(policy, environment, app_id):
+    if _valve_apparmor(policy, environment, app_id, build=build):
         options["valve_apparmor"] = True
     return options
 
 
 def _valve_apparmor(
-    policy: runners.Policy, env: dict[str, str], app_id: str | None
+    policy: runners.Policy,
+    env: dict[str, str],
+    app_id: str | None,
+    *,
+    build: dict | None = None,
 ) -> bool:
     """A host can opt into the fixed sandbox separately for each managed use."""
-    if not app_id or app_id.startswith("guest:"):
+    if not app_id:
         return False
+    if app_id.startswith("guest:"):
+        # Only the two private installation phases have a separate, signed
+        # build scope and setup owner. Ordinary guests never inherit this policy.
+        return bool(
+            build
+            and build.get("phase") in {"setup", "test"}
+            and policy.proton_apparmor
+            and env.get("STREAMARR_GE_PROTON") == "1"
+            and "STREAMARR_LAUNCHER" not in env
+        )
     if "STREAMARR_LAUNCHER" in env:
         return bool(
             env["STREAMARR_LAUNCHER"] == "steam"
@@ -430,7 +448,7 @@ async def launch_session(
         payload["docker_image"] = docker_image
     if limits:
         payload["runner_limits"] = limits
-    payload.update(_launch_options(node.policy, effective_app_id, app_env))
+    payload.update(_launch_options(node.policy, effective_app_id, app_env, build=build))
     # Sanctioned per-game/profile host→container bind mounts (e.g. a Wine game
     # folder), resolved from the container profile + extra_data.coordinator.mounts.
     # Sent as the new ``app_mounts`` field only when non-empty; the deprecated

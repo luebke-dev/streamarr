@@ -232,3 +232,12 @@ def test_one_time_code_is_never_passed_on_command_line(tmp_path):
             assert "fixturecode" not in repr(run.call_args.args)
             assert run.call_args.kwargs["stderr"] == subprocess.DEVNULL
             assert run.call_args.kwargs["stdout"] == subprocess.DEVNULL
+
+
+def test_a_conflicting_id_cannot_be_installed_even_if_first_name_repeats():
+    a = {"id": 102, "title": "North"}
+    b = {"id": 102, "title": "South"}
+    other = {"id": 101, "title": "West"}
+    items = store_client._titles(BY_KEY["gog"], [a, b, other, a])
+    assert items.games == items.installable == [Installation("gog", "101", "West")]
+    assert items.partial

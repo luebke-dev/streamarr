@@ -15,13 +15,14 @@ import time
 import uuid
 from pathlib import Path
 
-from . import pc
+from . import pc, proton
 from .install import SetupError
 
 CONTROL = Path("/streamarr/control")
 REPORTS = Path("/streamarr/reports")
 PACKAGE = Path("/streamarr/package")
 TEST_MARKER = Path("/tmp/streamarr-test-ready")
+_PROC = Path("/proc")
 MAX_COMMANDS = 12
 _DENIED = {
     "sh",
@@ -58,6 +59,8 @@ _DENIED = {
     "wget",
     "wine",
     "wineserver",
+    "umu-run",
+    "proton",
 }
 
 
@@ -103,6 +106,16 @@ def _read(name: str) -> dict:
     return data
 
 
+# Proton reserves S: for its game library and T: for the Steam directory.
+_INSTALL_DRIVES = {"wine": "s:", "proton": "i:"}
+
+
+def destination(runner: str, attempt: uuid.UUID) -> str:
+    if runner in _INSTALL_DRIVES:
+        return _INSTALL_DRIVES[runner].upper() + "\\"
+    return f"/streamarr/builds/{attempt}"
+
+
 def _target() -> Path:
     result = Path(os.environ["STREAMARR_BUILD_TARGET"])
     if str(uuid.UUID(result.name)) != result.name:
@@ -123,6 +136,22 @@ def _policy(runner: str, target: Path) -> dict:
         )
     ):
         raise SetupError("The installation plan has changed.")
+    if runner == "proton":
+        expected = {
+            key: os.environ.get(key)
+            for key in (
+                "STREAMARR_GE_PROTON",
+                "STREAMARR_PROTON_VERSION",
+                "STREAMARR_PROTON_PACKAGE",
+                "STREAMARR_RUNTIME_PACKAGE",
+            )
+        }
+        if (
+            not all(expected.values())
+            or expected["STREAMARR_GE_PROTON"] != "1"
+            or data.get("proton") != expected
+        ):
+            raise SetupError("The reviewed GE-Proton runtime has changed.")
     return data
 
 
@@ -137,22 +166,35 @@ def _program(root: Path, op: dict, runner: str) -> tuple[list[str], Path]:
     ):
         raise SetupError("Check the reviewed program and working folder.")
     with executable.open("rb") as stream:
-        if not stream.read(4).startswith(b"MZ" if runner == "wine" else b"\x7fELF"):
+        if runner == "proton" and executable.suffix.lower() != ".exe":
+            raise SetupError("Select a Windows executable.")
+        if not stream.read(4).startswith(
+            b"MZ" if runner in {"wine", "proton"} else b"\x7fELF"
+        ):
             raise SetupError("Unsupported program type.")
         stream.seek(0)
         if hashlib.file_digest(stream, "sha256").hexdigest() != op["sha256"]:
             raise SetupError("The verified dependency changed.")
     return [
-        *(["wine"] if runner == "wine" else []),
+        *({"wine": ["wine"], "proton": ["umu-run"], "linux": []}[runner]),
         str(executable),
         *op["arguments"],
     ], cwd
 
 
+def _direct(runner: str, command: list[str]) -> list[str]:
+    # GE routes absolute Unix paths through start.exe /unix. Its exit
+    # status only records process creation, so use the reviewed binary's
+    # Windows path for installers and prerequisites.
+    if runner != "proton":
+        return command
+    return [command[0], "Z:" + command[1].replace("/", "\\"), *command[2:]]
+
+
 def execute(root: Path, operation: dict, runner: str) -> None:
     command, cwd = _program(root, operation, runner)
     subprocess.run(
-        command,
+        _direct(runner, command),
         cwd=cwd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -163,7 +205,7 @@ def execute(root: Path, operation: dict, runner: str) -> None:
 
 
 def prepare_player(command: list[str], runner: str, home: Path, cwd: Path) -> Path:
-    index = 1 if runner == "wine" else 0
+    index = 1 if runner in {"wine", "proton"} else 0
     source = _target()
     policy = _policy(runner, source)
     exe = Path(command[index])
@@ -199,14 +241,92 @@ def prepare_player(command: list[str], runner: str, home: Path, cwd: Path) -> Pa
             if relative.is_absolute() or ".." in relative.parts or not relative.parts:
                 raise SetupError("Invalid private directory.")
             private[source / relative] = prefix / relative
-    folder = pc._workspace(source, home, private=private, split=(exe.parent, cwd))
+    folder = pc._workspace(
+        source,
+        home,
+        private=private,
+        split=(exe.parent, cwd),
+        writable=tuple(policy.get("writable", ())),
+        writable_bytes=policy.get("writable_bytes", 0),
+    )
     command[index] = str(folder / exe.relative_to(source))
     return folder / cwd.relative_to(source)
+
+
+def _maps_game(root: Path, identity: tuple[bytes, bytes, bytes]) -> bool:
+    # Wine may map executable sections anonymously after relocation. The PE
+    # header still comes from the reviewed file. A wrapper's argv is no proof.
+    name, device, inode = identity
+    try:
+        if (root / "comm").read_bytes().rstrip(b"\n").lower() != name:
+            return False
+        with (root / "maps").open("rb") as maps:
+            for line in maps:
+                fields = line.split(None, 5)
+                if len(fields) >= 5 and fields[2:5] == [b"00000000", device, inode]:
+                    return True
+    except OSError:
+        return False  # A bootstrap process can disappear between samples.
+    return False
+
+
+def _mapped_process(pid: int, identity: tuple[bytes, bytes, bytes]) -> int | None:
+    """Check only the launcher's process tree inside this test container."""
+    pending = [pid]
+    seen: set[int] = set()
+    while pending and len(seen) < 512:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        root = _PROC / str(current)
+        if _maps_game(root, identity):
+            return current
+        for children in (root / "task").glob("*/children"):
+            try:
+                pending.extend(int(value) for value in children.read_bytes().split())
+            except OSError:
+                continue
+    return None
+
+
+def _check_windows_game(game: subprocess.Popen, executable: Path) -> int:
+    stat = executable.stat()
+    device = f"{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}"
+    identity = (
+        os.fsencode(executable.name)[:15].lower(),
+        device.encode(),
+        str(stat.st_ino).encode(),
+    )
+    running = None
+    since = time.monotonic()
+    ready = False
+    try:
+        while True:
+            try:
+                return game.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                current = _mapped_process(game.pid, identity)
+                if running != current:
+                    if ready:
+                        TEST_MARKER.unlink(missing_ok=True)
+                        ready = False
+                    running, since = current, time.monotonic()
+                elif (
+                    running is not None and not ready and time.monotonic() - since >= 5
+                ):
+                    TEST_MARKER.touch(mode=0o600, exist_ok=False)
+                    ready = True
+    finally:
+        if ready:
+            TEST_MARKER.unlink(missing_ok=True)
 
 
 def test_launch(command: list[str], cwd: Path) -> int:
     """A compositor or the prefix initializer alone must never pass the launch check."""
     with subprocess.Popen(command, cwd=cwd) as game:
+        if command[0] in {"wine", "umu-run"}:
+            return _check_windows_game(game, Path(command[1]))
         try:
             return game.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -240,6 +360,7 @@ def run_once(policy: dict, consumed: set[str]) -> str | None:
         or op["expires"] <= time.time()
         or op.get("session_id") != os.environ["STREAMARR_BUILD_INSTANCE"]
         or op.get("runner_pin") != os.environ["STREAMARR_BUILD_PIN"]
+        or op.get("proton") != policy.get("proton")
         or any(op[k] != policy[k] for k in ("runner", "attempt", "image", "stamp"))
     ):
         raise SetupError("Expired or modified setup approval.")
@@ -247,6 +368,39 @@ def run_once(policy: dict, consumed: set[str]) -> str | None:
     _report("dependency", last=key)
     execute(PACKAGE, op, policy["runner"])
     return key
+
+
+def proton_session(command: list[str], home: Path) -> int:
+    """Use the per-game Linux runner's GE tool for a reviewed offline program."""
+    phase = os.environ["STREAMARR_BUILD_PHASE"]
+    target = _target()
+    _policy("proton", target)
+    if phase not in {"setup", "test", "play"} or target.parent != Path(
+        "/streamarr/builds"
+    ):
+        raise SetupError("Invalid managed GE-Proton profile.")
+    with proton.environment(Path(command[0]), home) as env:
+        # Only pass already mounted files into the nested Steam runtime.
+        env["PRESSURE_VESSEL_FILESYSTEMS_RO"] = str(
+            PACKAGE if phase == "setup" else target
+        )
+        env["PRESSURE_VESSEL_FILESYSTEMS_RW"] = str(target) if phase == "setup" else ""
+        previous = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            cmd = ["umu-run", *command]
+            if phase == "setup":
+                return setup(cmd, "proton")
+            cwd = pc.working_directory(cmd, "proton", home)
+            if phase == "test":
+                return test_launch(cmd, cwd)
+            return subprocess.run(cmd, cwd=cwd).returncode
+        finally:
+            for k, v in previous.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 def setup(command: list[str], runner: str) -> int:
@@ -258,8 +412,11 @@ def setup(command: list[str], runner: str) -> int:
     os.environ["STREAMARR_INSTALL_TARGET"] = str(target)
     # The destination has the manager's group as its inherited group.
     os.umask(0o002)
-    if runner == "wine":
-        mapped = Path(os.environ["WINEPREFIX"]) / "dosdevices" / "s:"
+    if runner in {"wine", "proton"}:
+        devices = Path(os.environ["WINEPREFIX"]) / "dosdevices"
+        if runner == "proton":
+            devices.mkdir(parents=True, mode=0o700, exist_ok=True)
+        mapped = devices / _INSTALL_DRIVES[runner]
         if mapped.exists() or mapped.is_symlink():
             raise SetupError("The setup drive letter is already in use.")
         mapped.symlink_to(target, target_is_directory=True)
@@ -272,7 +429,7 @@ def setup(command: list[str], runner: str) -> int:
             execute(PACKAGE, step, runner)
         _report("running")
         with subprocess.Popen(
-            command,
+            _direct(runner, command),
             cwd=cwd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

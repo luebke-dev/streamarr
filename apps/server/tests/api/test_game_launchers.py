@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -1012,15 +1012,8 @@ async def test_runner_preparation_does_not_consume_a_slot_or_start_twice(
 
     monkeypatch.setattr(runner_packages, "_WAIT_SECONDS", 0.02)
     monkeypatch.setattr(runner_packages, "_pending", {})
-    fake = type(
-        "Async",
-        (),
-        {
-            "to_thread": staticmethod(lambda _, spec: slow_prepare(spec)),
-            "wait": staticmethod(asyncio.wait),
-            "create_task": staticmethod(asyncio.create_task),
-        },
-    )
+    fake = Mock(wraps=asyncio)
+    fake.to_thread = lambda _, spec: slow_prepare(spec)
     monkeypatch.setattr(runner_packages, "asyncio", fake)
     with patch(
         f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "demo"})
@@ -1412,3 +1405,28 @@ async def test_direct_libraries_remain_separate_across_refresh_and_late_logout(
     rows = (await client.get(LIBRARIES, headers=admin_headers)).json()
     assert [g["ref"] for row in rows for g in row["games"]] == ["123", "123", "65"]
     assert (await client.get(shared, headers=admin_headers)).json() == []
+
+
+def test_ambiguous_steam_products_and_invalid_family_flags_cannot_confer_access():
+    from streamarr.modules.gaming.services import store_libraries
+
+    first = {"appid": 101, "name": "First"}
+    games = [
+        first,
+        {**first, "is_family_shared": True},
+        first,
+        {"appid": 102, "name": "Second", "is_family_shared": "false"},
+        {"appid": 103, "name": "Other", "is_family_shared": False},
+    ]
+    status, titles = store_libraries._steam_entries(
+        {"response": {"game_count": len(games), "games": games}}
+    )
+    assert status == "partial"
+    assert {row["ref"]: row["access"] for row in titles} == {
+        "101": "unknown",
+        "102": "unknown",
+        "103": "owned",
+    }
+    assert store_libraries._steam_entries(
+        {"response": {"game_count": -1, "games": games}}
+    ) == ("unavailable", [])

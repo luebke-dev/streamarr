@@ -19,6 +19,13 @@ pub(crate) fn is_package_key(key: &str) -> bool {
     KEYS.iter().any(|(name, _)| key == *name)
 }
 
+pub(super) fn valid_key(key: &str) -> bool {
+    key.len() == 64
+        && key
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
 pub(super) fn requested(env: &[String]) -> Result<Vec<Package>> {
     let mut result = Vec::new();
     for (name, slot) in KEYS {
@@ -28,11 +35,7 @@ pub(super) fn requested(env: &[String]) -> Result<Vec<Package>> {
             .filter_map(|(key, value)| (key == name).then_some(value));
         if let Some(key) = values.next() {
             ensure!(
-                values.next().is_none()
-                    && key.len() == 64
-                    && key
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+                values.next().is_none() && valid_key(key),
                 "Invalid runner package identity"
             );
             result.push(Package {
