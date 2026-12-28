@@ -107,18 +107,30 @@ def _plan_import(
     verified, owners, candidates, artist_name, *, allow_new, manual, corroborated=None
 ):
     """Resolve only unique matches against the current edition."""
+    confirmed = (
+        {song.guid: song for group in candidates.values() for song in group}
+        if corroborated
+        else {}
+    )
     plan = []
     for path, (stamp, evidence, probe) in verified.items():
         info = evidence.info
         key = song_title_key(info["title"])
         if not key or stamp != _identity(path):
             continue
-        matches = [
-            song
-            for song in candidates.get(key, ())
-            if evidence.matches(song, artist_name, manual=manual)
-            or (corroborated and corroborated.get(path) == song.guid)
-        ]
+        matched = confirmed.get(corroborated.get(path)) if corroborated else None
+        if matched is not None:
+            # Complete album evidence has already verified the unique disc and
+            # track. Keep the canonical credit when a tag abbreviates a guest.
+            matches = [matched]
+            if credit := load_extra_data(matched).get("artist"):
+                info = {**info, "artist": credit}
+        else:
+            matches = [
+                song
+                for song in candidates.get(key, ())
+                if evidence.matches(song, artist_name, manual=manual)
+            ]
         # Matching the requested album is not proof of any unlisted title.
         if len(matches) != 1 and not (allow_new and not matches):
             continue

@@ -73,6 +73,45 @@ def _credit_parts(artist: str, title: str) -> tuple[str, str] | None:
     return main, guests[0] if guests else ""
 
 
+def same_edition_credit(credit: str, title: str, tags: dict[str, str]) -> bool:
+    """Compare minor tag spelling variations *only* for a verified full edition."""
+    expected = _credit_parts(credit, title)
+    actual = _credit_parts(tags.get("artist", ""), tags.get("title", ""))
+    if not expected or not actual:
+        return False
+    main, guests = expected
+    other = actual[1]
+    # A collective may be credited as ARTIST with the complete lineup named in
+    # TITLE. Require the exact album artist and both sides of the catalog credit.
+    if (
+        guests
+        and main == music_key(tags.get("albumartist", ""))
+        and other in {f"{guests} {main}", f"{main} {guests}"}
+    ):
+        return True
+    if main != actual[0]:
+        return False
+    if guests == other:
+        return True
+    if not (guests and other):
+        return False
+    left, right = guests.split(), other.split()
+    # Permit a single abbreviated surname or extra initial within a list.
+    # A shared first name or a single initial is insufficient.
+    if len(left) > len(right):
+        left, right = right, left
+    if len(left) < 3 or sum(len(word) > 2 for word in left) < 2:
+        return False
+    if len(left) < len(right):
+        return any(
+            len(word) == 1 and right[:i] + right[i + 1 :] == left
+            for i, word in enumerate(right)
+        )
+    return left[:-1] == right[:-1] and (
+        left[-1] == right[-1][0] or right[-1] == left[-1][0]
+    )
+
+
 def compatible_credits(artist: str, title: str, info: dict) -> bool:
     expected = _credit_parts(artist, title)
     actual = _credit_parts(info["artist"], info["title"])
