@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSession
 from streamarr.api.rate_limit import rate_limit
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.auth.services.auth import AuthService
 from streamarr.modules.collections.services.personal_page import personal_sections
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_LOAD_OPTIONS
@@ -47,6 +48,9 @@ from streamarr.modules.users.schemas.user import (
     UserUpdate,
 )
 from streamarr.modules.users.services.friendship import FriendshipService
+from streamarr.modules.users.services.gaming_preferences import (
+    update_gaming_preferences,
+)
 from streamarr.modules.users.services.invite import InviteService
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
 from streamarr.modules.users.services.user import (
@@ -315,7 +319,7 @@ async def change_password(
 
     # Hash and persist the new password.
     try:
-        await service.change_password(user, password_change.new_password)
+        await AuthService(db).change_password(user, password_change.new_password)
     except ValueError as exc:
         if str(exc) != "weak_password":
             raise
@@ -519,9 +523,8 @@ async def update_my_gaming_preferences(
     injected as `XKB_DEFAULT_LAYOUT` into the container env and the mouse
     speed is forwarded to Wolf via the payload.
     """
-    service = UserService(db)
-    updated_user = await service.update_gaming_preferences(
-        current_user, prefs.model_dump(exclude_unset=True, exclude_none=True)
+    updated_user = await update_gaming_preferences(
+        db, current_user, prefs.model_dump(exclude_unset=True, exclude_none=True)
     )
     return _gaming_prefs_from(updated_user)
 

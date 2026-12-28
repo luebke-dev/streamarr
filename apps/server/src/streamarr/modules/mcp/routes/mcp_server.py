@@ -15,10 +15,9 @@ from pydantic import ValidationError
 from streamarr.api.dependencies import DatabaseSession
 from streamarr.api.rate_limit import join_rate_limit, rate_limit
 from streamarr.core.config import get_app_url
-from streamarr.modules.auth.security.dependencies import get_mcp_user
 from streamarr.modules.auth.security.mcp_permissions import McpPermission as Grant
 from streamarr.modules.integrations.services.access import IntegrationError
-from streamarr.modules.mcp.access import Account, account
+from streamarr.modules.mcp.access import Account, account, get_mcp_user
 from streamarr.modules.mcp.tools import (
     activity,
     catalog,

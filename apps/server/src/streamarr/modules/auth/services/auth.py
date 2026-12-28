@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.core.config import get_app_url, settings
 from streamarr.infrastructure.messaging.email import email_service
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.auth.security.password import validate_password_strength
+from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.avatar import PICTURE_PREFIX
 
@@ -377,9 +379,6 @@ class AuthService:
             raise ValueError("invalid_email")
 
         if password and settings.oidc.local_auth_enabled:
-            from streamarr.modules.auth.security.password import (
-                validate_password_strength,
-            )
             validate_password_strength(password)
 
         if not first_name.strip() or not last_name.strip():
@@ -612,9 +611,6 @@ class AuthService:
             except IntegrityError as exc:
                 await self.db.rollback()
                 raise ValueError("email_mismatch") from exc
-            from streamarr.modules.auth.security.token_revocation import (
-                revoke_user_refresh_tokens,
-            )
             await revoke_user_refresh_tokens(user.guid)
             return {"message": "Email verified successfully"}
 
@@ -693,6 +689,16 @@ class AuthService:
 
         return {"message": "If an account with that email exists, a reset link has been sent."}
 
+    async def change_password(self, user: User, new_password: str) -> None:
+        """Apply the same policy and account-wide revocation to changes and resets."""
+        validate_password_strength(new_password)
+        user.pending_email_change_id = None
+        user.hashed_password = await jwt_handler.hash_password_async(new_password)
+        user.token_valid_after = datetime.now(UTC)
+        await self.db.commit()
+        await revoke_user_refresh_tokens(user.guid)
+        logger.info("Changed password for user %s", user.guid)
+
     async def reset_password(self, token: str, new_password: str) -> dict[str, str]:
         """
         Reset a user's password using a valid reset token.
@@ -745,9 +751,7 @@ class AuthService:
             )
             raise ValueError("invalid_or_expired_token")
 
-        from streamarr.modules.users.services.user import UserService
-
-        await UserService(self.db).change_password(user, new_password)
+        await self.change_password(user, new_password)
         return {"message": "Password has been reset successfully"}
 
     # ── OIDC User Management ─────────────────────────────────────────────

@@ -5,7 +5,7 @@ import uuid
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.auth.security.dependencies import _resolve_user_from_api_key
+from streamarr.modules.auth.security.dependencies import resolve_user_from_api_key
 from streamarr.modules.users.models.user import User
 
 
@@ -106,7 +106,7 @@ class TestApiKeys:
         )
         raw_key = created.json()["key"]
 
-        user = await _resolve_user_from_api_key(raw_key, db_session)
+        user = await resolve_user_from_api_key(raw_key, db_session)
 
         assert user is not None
         assert user.guid == test_superuser.guid

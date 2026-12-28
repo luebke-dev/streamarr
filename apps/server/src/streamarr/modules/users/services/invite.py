@@ -16,8 +16,8 @@ from sqlalchemy.orm import defer, selectinload
 from streamarr.core.config import settings
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.users.models.invite import Invite
+from streamarr.modules.users.models.user import user_matches
 from streamarr.modules.users.schemas.invite import InviteCreate, InviteUpdate
-from streamarr.modules.users.services.user import user_matches
 
 logger = logging.getLogger(__name__)
 

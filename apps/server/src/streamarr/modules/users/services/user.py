@@ -13,13 +13,10 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
-from streamarr.modules.auth.security.password import validate_password_strength
-from streamarr.modules.auth.security.token_revocation import revoke_user_refresh_tokens
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
-from streamarr.modules.users.models.user import User
+from streamarr.modules.users.models.user import User, user_matches
 from streamarr.modules.users.schemas.user import UserCreate, UserUpdate
 from streamarr.modules.users.services.avatar import encode_avatar
 
@@ -28,15 +25,6 @@ logger = logging.getLogger(__name__)
 UserSort = Literal[
     "created_at", "first_name", "last_name", "email", "is_active", "is_superuser"
 ]
-
-
-def user_matches(term: str) -> ColumnElement[bool]:
-    """Match names and email addresses literally in account directories."""
-    return (
-        (User.first_name + " " + User.last_name).icontains(term, autoescape=True)
-        | User.email.icontains(term, autoescape=True)
-        | User.preferred_username.icontains(term, autoescape=True)
-    )
 
 
 def display_preference_key(preference_id: str, client: str) -> str:
@@ -173,16 +161,6 @@ class UserService:
         await self.db.delete(user)
         await self.db.commit()
 
-    async def change_password(self, user: User, new_password: str) -> None:
-        """Apply the same policy and account-wide revocation to changes and resets."""
-        validate_password_strength(new_password)
-        user.pending_email_change_id = None
-        user.hashed_password = await jwt_handler.hash_password_async(new_password)
-        user.token_valid_after = datetime.now(UTC)
-        await self.db.commit()
-        await revoke_user_refresh_tokens(user.guid)
-        logger.info("Changed password for user %s", user.guid)
-
     async def update_language_settings(self, user: User, update_data: dict) -> User:
         """Update language-related fields on the user."""
         for field, value in update_data.items():
@@ -208,24 +186,6 @@ class UserService:
         await self.db.commit()
         await self.db.refresh(user)
         logger.info("Updated playback preferences for user %s", user.guid)
-        return user
-
-    async def update_gaming_preferences(self, user: User, prefs_data: dict) -> User:
-        """Merge gaming_preferences on the user and persist."""
-        # Concurrent clients may acknowledge different launchers or update
-        # their controller layout. Merge with the current row, not a stale copy.
-        await self.db.refresh(user, ["gaming_preferences"], with_for_update=True)
-        existing = user.gaming_preferences or {}
-        merged = {**existing, **prefs_data}
-        if "launcher_acknowledgements" in prefs_data:
-            merged["launcher_acknowledgements"] = sorted(
-                set(existing.get("launcher_acknowledgements", ()))
-                | set(prefs_data["launcher_acknowledgements"])
-            )
-        user.gaming_preferences = merged
-        await self.db.commit()
-        await self.db.refresh(user)
-        logger.info("Updated gaming preferences for user %s", user.guid)
         return user
 
     async def update_display_preferences(

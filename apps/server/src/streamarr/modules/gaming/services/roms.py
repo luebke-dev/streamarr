@@ -16,7 +16,9 @@ from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media_access import visible_items
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
-from streamarr.modules.users.services.user import UserService
+from streamarr.modules.users.services.gaming_preferences import (
+    update_gaming_preferences,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,10 +63,6 @@ async def choices(
 
 
 async def save(db: AsyncSession, user: User, game: UUID, file_id: UUID) -> None:
-    service = UserService(db)
-    account = await service.get_by_guid(user.guid, for_update=True)
-    if not account:
-        raise ValueError("Account not found")
-    selected = dict((account.gaming_preferences or {}).get("rom_selections") or {})
-    selected[str(game)] = str(file_id)
-    await service.update_gaming_preferences(account, {"rom_selections": selected})
+    await update_gaming_preferences(
+        db, user, {"rom_selections": {str(game): str(file_id)}}
+    )

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ForeignKey, func, text, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 
 from streamarr.core.database import Base
 
@@ -214,3 +215,12 @@ class TwitchCredential(Base):
         types.Uuid, ForeignKey("user.guid", ondelete="CASCADE"), primary_key=True
     )
     sealed: Mapped[bytes] = mapped_column(types.LargeBinary, nullable=False)
+
+
+def user_matches(term: str) -> ColumnElement[bool]:
+    """Match names and email addresses literally in account directories."""
+    return (
+        (User.first_name + " " + User.last_name).icontains(term, autoescape=True)
+        | User.email.icontains(term, autoescape=True)
+        | User.preferred_username.icontains(term, autoescape=True)
+    )

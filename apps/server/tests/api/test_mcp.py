@@ -5,7 +5,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from streamarr.core.config import settings
-from streamarr.modules.auth.security.dependencies import _resolve_user_from_api_key
+from streamarr.modules.auth.security.dependencies import resolve_user_from_api_key
 from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.runtime.api import app
 
@@ -35,7 +35,7 @@ async def test_remote_session(
     assert listing.json()["endpoint"] == "https://test/api/mcp"
     assert listing.json()["keys"][0]["guid"] == token["guid"]
     assert token["key"] not in listing.text
-    assert await _resolve_user_from_api_key(token["key"], db_session) is None
+    assert await resolve_user_from_api_key(token["key"], db_session) is None
     auth = {"Authorization": "Bearer " + token["key"]}
     async with mcp_lifespan(app):
         assert (await client.post("/api/mcp")).status_code == 401

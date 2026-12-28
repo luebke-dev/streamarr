@@ -1028,7 +1028,7 @@ async def test_normal_change_applies_policy_and_revokes_prior_sign_ins(
     from unittest.mock import AsyncMock
 
     from streamarr.modules.auth.security.dependencies import resolve_verified_user
-    from streamarr.modules.users.services import user as service
+    from streamarr.modules.auth.services import auth as service
 
     revoke = AsyncMock()
     monkeypatch.setattr(service, "revoke_user_refresh_tokens", revoke)
