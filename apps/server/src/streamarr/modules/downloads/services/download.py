@@ -1090,10 +1090,28 @@ class DownloadService:
             )
         return result
 
+    async def _import_target(
+        self, download: Download
+    ) -> tuple[MediaRelease, MediaItem] | str:
+        """Resolve the current release and title, or explain a broken association."""
+        await self.db.refresh(download, attribute_names=["media_release_link"])
+        link = download.media_release_link
+        if not link:
+            return "Media release link not found"
+        await self.db.refresh(link, attribute_names=["release"])
+        release = link.release
+        if not release:
+            return "Release not found"
+        await self.db.refresh(release, attribute_names=["media_item"])
+        media_item = release.media_item
+        if not media_item:
+            return "Media item not found"
+        await self.db.refresh(media_item, attribute_names=["external_ids"])
+        return release, media_item
+
     async def _import_from_storage(
         self, download: Download, path: str, expected_files: list[str] | None
     ) -> dict:
-        external_id = download.external_id
         receipt = getattr(download, "import_receipt", None)
         if isinstance(receipt, dict):
             if receipt.get("waiting"):
@@ -1107,32 +1125,11 @@ class DownloadService:
         if not available:
             return await defer_import(self.db, download, path, expected_files)
 
-        await self.db.refresh(download, attribute_names=["media_release_link"])
-        if not download.media_release_link:
-            logger.error(
-                "Media release link not found for download %s", external_id
-            )
-            return {"success": False, "error": "Media release link not found"}
-
-        await self.db.refresh(
-            download.media_release_link, attribute_names=["release"]
-        )
-        release = download.media_release_link.release
-        if not release:
-            logger.error(
-                "Release not found for download %s", external_id
-            )
-            return {"success": False, "error": "Release not found"}
-
-        await self.db.refresh(release, attribute_names=["media_item"])
-        media_item = release.media_item
-        if not media_item:
-            logger.error(
-                "Media item not found for download %s", external_id
-            )
-            return {"success": False, "error": "Media item not found"}
-
-        await self.db.refresh(media_item, attribute_names=["external_ids"])
+        target = await self._import_target(download)
+        if isinstance(target, str):
+            logger.error("%s for download %s", target, download.external_id)
+            return {"success": False, "error": target}
+        release, media_item = target
 
         try:
             files = await self._completed_files(folder, media_item.media_type, expected_files)

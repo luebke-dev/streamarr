@@ -4,8 +4,9 @@ import asyncio
 import logging
 import re
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from streamarr.modules.gaming.services.game_platforms import (
     PC_PACKAGE,
@@ -23,6 +24,9 @@ from streamarr.modules.gaming.services.game_platforms import (
 )
 from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
+
+if TYPE_CHECKING:
+    from streamarr.modules.media.models.media import MediaFile
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +181,62 @@ _FORMAT_RE = re.compile(
     r"\b(ISO|GOG|Steam|NSP|XCI|CIA|PKG|XBLA|ROM|Repack|Portable)\b",
     re.IGNORECASE,
 )
+
+
+@dataclass
+class _GameInventory:
+    """Stage rows until the entire package and the installation receipt are valid."""
+
+    additions: list["MediaFile"] = field(default_factory=list)
+    platform: str | None = None
+    count: int = 0
+
+
+async def _game_inventory(
+    db: Any,
+    candidates: dict[Path, Path],
+    root: Path,
+    expected: str | None,
+    context: dict[str, Any],
+) -> _GameInventory:
+    from streamarr.modules.gaming.services.installs.storage import InstallError
+    from streamarr.modules.media.models.media import MediaFile
+    from streamarr.modules.playback.services.source_selection import registered_files
+
+    media_item = context["media_item"]
+    release = context.get("release")
+    inventory = _GameInventory()
+    registered = await registered_files(db, candidates)
+    for dest, source in candidates.items():
+        owners = registered.get(dest, ())
+        if any(row.media_item_guid != media_item.guid for row in owners):
+            if expected == "pc" and context.get("download"):
+                raise InstallError("conflicting_build")
+            logger.warning("ROM destination belongs to another title")
+            continue
+        size: int | None
+        if expected == "pc":
+            size = (await asyncio.to_thread(source.stat)).st_size
+        else:
+            size = await asyncio.to_thread(_store_rom, source, dest, root)
+        if size is None:
+            logger.warning("Skipping conflicting ROM filename")
+            continue
+        if not owners:
+            inventory.additions.append(
+                MediaFile(
+                    guid=uuid.uuid4(),
+                    media_item_guid=media_item.guid,
+                    file_path=str(dest),
+                    file_name=dest.name,
+                    file_size=size,
+                    format=PC_PACKAGE if expected == "pc" else dest.suffix.lstrip("."),
+                    source_release_guid=release.guid if release else None,
+                )
+            )
+        inventory.platform = inventory.platform or platform_from_path(str(dest))
+        inventory.count += 1
+    return inventory
 
 
 class GameLibraryPlugin(LibraryBase):
@@ -414,26 +474,15 @@ class GameLibraryPlugin(LibraryBase):
         files: list[Any],
         db: Any,
     ) -> dict[str, Any]:
-        """Import a completed ROM download into the games library.
-
-        Unlike the movie importer (which registers huge files in-place on an
-        rclone mount), ROMs are tiny, so we COPY each ROM into the games
-        library, grouping cartridges by platform and title, and register it at its
-        library path. That keeps every game a first-class library file and —
-        crucially — puts it under the games-library root the launch resolver
-        translates to a host bind mount, so a downloaded game is immediately
-        launchable in the retro container.
-        """
-
+        """Copy ROMs into the library and register PC packages with their companions in place."""
         from streamarr.modules.gaming.services.game_releases import (
             catalog_platforms,
             release_platform,
         )
+        from streamarr.modules.gaming.services.installs.queue import receive
+        from streamarr.modules.gaming.services.installs.storage import InstallError
         from streamarr.modules.libraries.services.library_scanner import lock_game_files
-        from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile
-        from streamarr.modules.playback.services.source_selection import (
-            registered_files,
-        )
+        from streamarr.modules.media.models.media import AvailabilityStatus
 
         media_item = download_context["media_item"]
         release = download_context.get("release")
@@ -451,68 +500,27 @@ class GameLibraryPlugin(LibraryBase):
         candidates = await asyncio.to_thread(
             _rom_targets, files, root, media_item.title, expected
         )
-        registered = await registered_files(db, candidates)
-        additions = []
-        platform = None
-        files_imported = 0
-        for dest, source in candidates.items():
-            owners = registered.get(dest, ())
-            if any(row.media_item_guid != media_item.guid for row in owners):
-                if expected == "pc" and download_context.get("download"):
-                    return {
-                        "pc_package": True,
-                        "success": False,
-                        "error": "conflicting_build",
-                    }
-                logger.warning("ROM destination belongs to another title")
-                continue
-            size: int | None
-            if expected == "pc":
-                size = (await asyncio.to_thread(source.stat)).st_size
-            else:
-                size = await asyncio.to_thread(_store_rom, source, dest, root)
-            if size is None:
-                logger.warning("Skipping conflicting ROM filename")
-                continue
-            if not owners:
-                additions.append(
-                    MediaFile(
-                        guid=uuid.uuid4(),
-                        media_item_guid=media_item.guid,
-                        file_path=str(dest),
-                        file_name=dest.name,
-                        file_size=size,
-                        format=PC_PACKAGE
-                        if expected == "pc"
-                        else dest.suffix.lstrip("."),
-                        source_release_guid=release.guid if release else None,
-                    )
-                )
-            platform = platform or platform_from_path(str(dest))
-            files_imported += 1
-
-        if files_imported == 0:
-            logger.error(
-                "Game %s: no matching files in completed download", media_item.title
-            )
-            return {
-                "success": False,
-                "error": "No matching game files in completed download",
-            }
-
         installation = None
-        if expected == "pc" and (download := download_context.get("download")):
-            from streamarr.modules.gaming.services.installs.queue import receive
-            from streamarr.modules.gaming.services.installs.storage import InstallError
-
-            try:
+        try:
+            inventory = await _game_inventory(
+                db, candidates, root, expected, download_context
+            )
+            if not inventory.count:
+                logger.error(
+                    "Game %s: no matching files in completed download", media_item.title
+                )
+                return {
+                    "success": False,
+                    "error": "No matching game files in completed download",
+                }
+            if expected == "pc" and (download := download_context.get("download")):
                 package = await receive(db, media_item, download, release)
-            except InstallError as exc:
-                return {"pc_package": True, "success": False, "error": str(exc)}
-            installation = str(package.guid)
-        elif expected != "pc":
-            self.stamp_retro_profile(media_item, platform)
-        for row in additions:
+                installation = str(package.guid)
+            elif expected != "pc":
+                self.stamp_retro_profile(media_item, inventory.platform)
+        except InstallError as exc:
+            return {"pc_package": True, "success": False, "error": str(exc)}
+        for row in inventory.additions:
             db.add(row)
         media_item.availability_status = AvailabilityStatus.AVAILABLE
         # The download service commits the verified inventory, file rows and
@@ -524,7 +532,7 @@ class GameLibraryPlugin(LibraryBase):
             "pc_package": expected == "pc",
             **({"installation": installation} if installation else {}),
             "success": True,
-            "files_imported": files_imported,
+            "files_imported": inventory.count,
             "game_title": media_item.title,
         }
 
