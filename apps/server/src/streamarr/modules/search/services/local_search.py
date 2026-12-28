@@ -30,6 +30,7 @@ from streamarr.modules.search.schemas.search import (
     SearchType,
 )
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
+from streamarr.shared.age_rating import CatalogLimit
 from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
@@ -57,9 +58,17 @@ class LocalSearchService:
         allowed = filters.get("allowed_media_types")
         if allowed is not None and MediaType.GAMES not in allowed:
             return GameEditions()
-        if not with_facets and kinds and MediaType.GAMES not in (kinds if isinstance(kinds, tuple) else (kinds,)):
+        if (
+            not with_facets
+            and kinds
+            and MediaType.GAMES not in (kinds if isinstance(kinds, tuple) else (kinds,))
+        ):
             return GameEditions()
-        editions = sources.editions if sources else await game_editions(self.db, filters.get("max_age"))
+        editions = (
+            sources.editions
+            if sources
+            else await game_editions(self.db, filters.get("max_age"))
+        )
         # Rendered layouts already have the page-wide exclusion predicate.
         if self.sources is None and (hidden := editions.folded()):
             rest = ~media_ids(self.db, hidden)
@@ -70,12 +79,21 @@ class LocalSearchService:
         return editions
 
     async def _inventory(
-        self, request: SearchRequest, media_type: MediaType | None, filters: MediaFilters
+        self,
+        request: SearchRequest,
+        media_type: MediaType | None,
+        filters: MediaFilters,
     ) -> BrowseSources | None:
         sources = self.sources
         max_age = filters.get("max_age")
         user_guid = filters.get("user_guid")
-        if sources is None and request.availability in {"ready", "local", "releases", "none", "missing_favorites"}:
+        if sources is None and request.availability in {
+            "ready",
+            "local",
+            "releases",
+            "none",
+            "missing_favorites",
+        }:
             sources = await browse_sources(
                 self.db, max_age, None if request.with_facets else media_type
             )
@@ -85,7 +103,9 @@ class LocalSearchService:
             if self.sources is not None and mode == "none":
                 mode = "ready"
             if mode == "missing_favorites":
-                condition = sources.missing_favorites(user_guid, max_age, filters.get("allowed_media_types"))
+                condition = sources.missing_favorites(
+                    user_guid, max_age, filters.get("allowed_media_types")
+                )
                 if self.sources is not None:
                     condition = condition & sources.condition()
                 filters["catalog_filter"] = condition
@@ -97,7 +117,7 @@ class LocalSearchService:
         self,
         request: SearchRequest,
         user_guid: uuid.UUID | None = None,
-        max_age: int | None = None,
+        max_age: CatalogLimit = None,
         allowed_libraries: list[str] | None = None,
     ) -> dict[str, Any]:
         """
@@ -128,7 +148,9 @@ class LocalSearchService:
         }
         counts = None
         if request.has_trailer:
-            items, counts = await self._library_service.trailer_page(**page, with_facets=request.with_facets)
+            items, counts = await self._library_service.trailer_page(
+                **page, with_facets=request.with_facets
+            )
         else:
             items = await self._library_service.list_media_items(**page)
         if request.with_facets and counts is None:
@@ -155,7 +177,9 @@ class LocalSearchService:
             "total": total,
             "page": request.page,
             "per_page": request.per_page,
-            "total_pages": math.ceil(total / request.per_page) if request.per_page else 0,
+            "total_pages": math.ceil(total / request.per_page)
+            if request.per_page
+            else 0,
             "query": request.query or "",
             "search_type": request.search_type.value,
             "took": 0,
@@ -168,7 +192,11 @@ class LocalSearchService:
                 for hit in response["hits"]:
                     hit["availability_status"] = AvailabilityStatus.UNKNOWN.value
             else:
-                await sources.label_cards(self.db, response["hits"], include_unavailable=request.availability == "missing_favorites")
+                await sources.label_cards(
+                    self.db,
+                    response["hits"],
+                    include_unavailable=request.availability == "missing_favorites",
+                )
         if sources is None and editions.by_guid:
             for item, hit in zip(items, response["hits"], strict=True):
                 editions.label(item.guid, hit)
@@ -182,7 +210,9 @@ class LocalSearchService:
         for key in SearchType:
             if key == SearchType.ALL:
                 continue
-            count = sum(counts.get(kind, 0) for kind in media_types_for_library(key.value))
+            count = sum(
+                counts.get(kind, 0) for kind in media_types_for_library(key.value)
+            )
             if count:
                 facets.append({"key": key.value, "doc_count": count})
         return facets
@@ -257,7 +287,9 @@ class LocalSearchService:
             "created_at": "created_at",
             "updated_at": "updated_at",
         }
-        return order_by_map.get(request.sort_by.value, "title"), request.sort_order.value == "desc"
+        return order_by_map.get(
+            request.sort_by.value, "title"
+        ), request.sort_order.value == "desc"
 
     @staticmethod
     def catalog_filters(
@@ -265,19 +297,31 @@ class LocalSearchService:
         request: SearchRequest,
         media_type_enum: MediaType | None,
         user_guid: uuid.UUID | None,
-        max_age: int | None,
+        max_age: CatalogLimit,
         allowed_media_types: list[MediaType] | None,
     ) -> MediaFilters:
         explicit_music = music_subtype(request.media_type) is not None
         # A collection may explicitly contain an episode, album or track.
         # Expand the selected tab without including unlisted siblings.
         missing = request.availability == "missing_favorites"
-        collection = not request.has_trailer and bool(request.list_guid or request.for_you or request.is_favorite or missing)
-        include_music = not request.has_trailer and bool((request.query or "").strip() or collection or explicit_music)
+        collection = not request.has_trailer and bool(
+            request.list_guid or request.for_you or request.is_favorite or missing
+        )
+        include_music = not request.has_trailer and bool(
+            (request.query or "").strip() or collection or explicit_music
+        )
         kinds: MediaType | tuple[MediaType, ...] | None = media_type_enum
         if collection and media_type_enum and not explicit_music:
-            kinds = tuple(media_types_for_library(category_for(media_type_enum) or media_type_enum.value))
-        elif include_music and media_type_enum == MediaType.ARTISTS and not explicit_music:
+            kinds = tuple(
+                media_types_for_library(
+                    category_for(media_type_enum) or media_type_enum.value
+                )
+            )
+        elif (
+            include_music
+            and media_type_enum == MediaType.ARTISTS
+            and not explicit_music
+        ):
             kinds = tuple(MUSIC_KINDS)
         return {
             "media_type": kinds,
@@ -325,8 +369,14 @@ class LocalSearchService:
         tmdb_id, igdb_id = extract_external_ids(item.external_ids)
         mbid = None
         if item.media_type in MUSIC_KINDS:
-            mbid = next((ext.external_id for ext in item.external_ids
-                         if ext.provider == PROVIDERS[item.media_type]), None)
+            mbid = next(
+                (
+                    ext.external_id
+                    for ext in item.external_ids
+                    if ext.provider == PROVIDERS[item.media_type]
+                ),
+                None,
+            )
             if item.media_type == MediaType.SONGS:
                 mbid = load_extra_data(item).get("musicbrainz_recording") or mbid
 
@@ -334,7 +384,9 @@ class LocalSearchService:
             "id": str(item.guid),
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
-            "igdb_group": str(load_extra_data(item).get("igdb_edition_of") or igdb_id) if igdb_id else None,
+            "igdb_group": str(load_extra_data(item).get("igdb_edition_of") or igdb_id)
+            if igdb_id
+            else None,
             "musicbrainz_id": valid_mbid(mbid) if mbid else None,
             "type": hit_type,
             "music_type": MUSIC_KINDS.get(item.media_type),
@@ -345,7 +397,9 @@ class LocalSearchService:
             "tagline": item.tagline,
             "poster_path": item.poster_path,
             "backdrop_path": item.backdrop_path,
-            "release_date": item.release_date.isoformat() if item.release_date else None,
+            "release_date": item.release_date.isoformat()
+            if item.release_date
+            else None,
             "first_air_date": (
                 item.release_date.isoformat()
                 if item.release_date and hit_type == SearchType.SHOWS

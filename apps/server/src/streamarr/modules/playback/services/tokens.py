@@ -84,13 +84,17 @@ class PlayTokenService:
 
         logger.info(
             "Created play token: %s for %s %s (user: %s)",
-            _mask_token(token.token), token.content_type, token.content_id,
+            _mask_token(token.token),
+            token.content_type,
+            token.content_id,
             token.user_guid,
         )
 
         return token
 
-    async def get_token(self, token: str) -> PlayToken | None:
+    async def get_token(
+        self, token: str, *, authorize: bool = False
+    ) -> PlayToken | None:
         """Get a play token by token string.
 
         Args:
@@ -109,7 +113,14 @@ class PlayTokenService:
 
         try:
             data = json.loads(token_data)
-            return PlayToken.from_redis_dict(data)
+            parsed = PlayToken.from_redis_dict(data)
+            if authorize:
+                from streamarr.modules.playback.services.stream_access import (
+                    check_delivery,
+                )
+
+                await check_delivery(parsed)
+            return parsed
         except (json.JSONDecodeError, KeyError) as e:
             logger.error("Error parsing token data for %s: %s", _mask_token(token), e)
             return None

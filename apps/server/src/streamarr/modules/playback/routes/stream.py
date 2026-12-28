@@ -77,7 +77,13 @@ def _resolve_media_file(raw_path: str) -> Path:
     return resolve_media_path(raw_path, _ALLOWED_MEDIA_ROOTS, require_file=False)
 
 
-async def _verify_play_token(request: Request, session_id: str | None, token: str | None = None):
+async def _verify_play_token(
+    request: Request,
+    session_id: str | None,
+    token: str | None = None,
+    *,
+    stopping: bool = False,
+):
     """Extract and verify play token from query parameter or Authorization header.
 
     Returns the validated play token or raises HTTPException.
@@ -95,7 +101,7 @@ async def _verify_play_token(request: Request, session_id: str | None, token: st
     if not token:
         raise HTTPException(status_code=401, detail="No play token provided")
 
-    play_token = await token_service.get_token(token)
+    play_token = await token_service.get_token(token, authorize=not stopping)
     if not play_token:
         raise HTTPException(status_code=401, detail="Invalid or expired play token")
 
@@ -327,7 +333,9 @@ def _media_type_for_path(path: Path) -> str:
     return media_types.get(ext, "application/octet-stream")
 
 
-async def _resolve_token_file(request: Request, token: str | None = None) -> tuple[Path, str, object]:
+async def _resolve_token_file(
+    request: Request, token: str | None = None
+) -> tuple[Path, str, object]:
     token_service = get_play_token_service()
 
     if not token:
@@ -338,13 +346,15 @@ async def _resolve_token_file(request: Request, token: str | None = None) -> tup
     if not token:
         raise HTTPException(status_code=401, detail="No play token provided")
 
-    play_token = await token_service.get_token(token)
+    play_token = await token_service.get_token(token, authorize=True)
     if not play_token:
         raise HTTPException(status_code=401, detail="Invalid or expired play token")
 
     file_path = play_token.file_path
     if not file_path:
-        raise HTTPException(status_code=404, detail="No file path associated with token")
+        raise HTTPException(
+            status_code=404, detail="No file path associated with token"
+        )
 
     resolved_path = await asyncio.to_thread(_resolve_media_file, file_path)
     await token_service.extend_ttl(token)
@@ -460,7 +470,9 @@ async def get_trickplay_manifest(
     return {
         "session_id": session_id,
         "ready": bool(sprites),
-        "complete": bool(trickplay_dir and (trickplay_dir / trickplay.COMPLETE_MARKER).is_file()),
+        "complete": bool(
+            trickplay_dir and (trickplay_dir / trickplay.COMPLETE_MARKER).is_file()
+        ),
         "interval_seconds": interval_seconds,
         "columns": columns,
         "rows": rows,
@@ -577,7 +589,9 @@ async def stop_stream(
     )
 
     _validate_session_id(session_id)
-    _, raw_token, token_service = await _verify_play_token(request, session_id)
+    play, raw_token, token_service = await _verify_play_token(
+        request, session_id, stopping=True
+    )
     result = await get_transcoding_session_service().terminate_session(session_id)
     if result.get("missing"):
         # A player can outlive the Redis record. Only this compatibility path
@@ -609,6 +623,15 @@ async def stop_stream(
         )
 
     await token_service.delete_token(raw_token)
+    from uuid import UUID
+
+    from streamarr.modules.acquisition.services.stream_grants import (
+        finish_reference,
+        media_ref,
+    )
+
+    if isinstance(play.user_guid, str):
+        await finish_reference(db, UUID(play.user_guid), media_ref(session_id))
 
     return {
         "message": "Streaming session stopped and cleaned up",

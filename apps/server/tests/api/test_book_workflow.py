@@ -10,13 +10,12 @@ from zipfile import ZipFile
 import pytest
 from sqlalchemy import select
 
-from streamarr.modules.libraries.types.books import BookLibraryPlugin
+from streamarr.infrastructure.search.elasticsearch import ElasticsearchService
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+from streamarr.modules.libraries.types.books import BookLibraryPlugin
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
-from streamarr.infrastructure.search.elasticsearch import ElasticsearchService
-from streamarr.modules.libraries.services.library_scanner import LibraryScanner
-
 
 pytestmark = pytest.mark.usefixtures("media_runner")
 
@@ -181,12 +180,13 @@ def make_edition(folder):
     (folder / "images/page.jpg").write_bytes(b"illustration")
 
 
+@pytest.mark.usefixtures("token_sessions")
 async def test_nested_book_download_to_reader(
-    tmp_path, db_session, client, user_headers, monkeypatch
+    tmp_path, db_session, client, user_headers, monkeypatch, test_user
 ):
-    from streamarr.modules.playback.routes import stream
-    from streamarr.modules.media.models.media import AvailabilityStatus
     from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.media.models.media import AvailabilityStatus
+    from streamarr.modules.playback.routes import stream
 
     make_edition(tmp_path / "edition")
     monkeypatch.setattr(stream, "_ALLOWED_MEDIA_ROOTS", (tmp_path,))
@@ -265,6 +265,12 @@ async def test_nested_book_download_to_reader(
     assert partial.content == b"PK\x03\x04"
     full = await client.get(url, params=params)
     assert full.content == file.read_bytes()
+    # Existing direct-file credentials cannot outlive an explicit block.
+    test_user.library_rules = {"books": {"block": [str(book.guid)]}}
+    await db_session.commit()
+    assert (
+        await client.get(url, params=params, headers={"Range": "bytes=0-3"})
+    ).status_code == 403
 
 
 async def test_audiobook_tracks(tmp_path, db_session, client, user_headers):

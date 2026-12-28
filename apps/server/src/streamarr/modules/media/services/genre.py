@@ -19,6 +19,7 @@ from streamarr.modules.media.models.genre import Genre
 from streamarr.modules.media.models.media import MediaItem, media_genre_table
 from streamarr.modules.media.schemas.genre import GenreCreate, GenreRead, GenreUpdate
 from streamarr.modules.media.services.media_visibility import media_types_for_library
+from streamarr.shared.age_rating import CatalogLimit
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +45,11 @@ def _genre_cache_key(
     max_items_per_genre: int,
     disabled_media_types: set[str] | None,
     allowed_media_types: list | None,
-    max_age: int | None,
+    max_age: CatalogLimit,
     available_only: bool = False,
 ) -> str:
+    from streamarr.shared.age_rating import TitleFilter
+
     allowed_values = [
         item.value if hasattr(item, "value") else str(item)
         for item in allowed_media_types or []
@@ -57,7 +60,7 @@ def _genre_cache_key(
             "max": max_items_per_genre,
             "dis": sorted(disabled_media_types) if disabled_media_types else [],
             "allow": sorted(allowed_values),
-            "age": max_age,
+            "age": max_age.key() if isinstance(max_age, TitleFilter) else max_age,
             "available_only": available_only,
         },
         sort_keys=True,
@@ -82,7 +85,11 @@ def _genre_item_columns():
 
 
 def _genre_card(row):
-    return {**{field.key: getattr(row, field.key) for field in _genre_item_columns()}, "genres": [], "platforms": []}
+    return {
+        **{field.key: getattr(row, field.key) for field in _genre_item_columns()},
+        "genres": [],
+        "platforms": [],
+    }
 
 
 class GenreService:
@@ -242,7 +249,9 @@ class GenreService:
             .order_by(Genre.name, Genre.id, MediaItem.created_at.desc(), MediaItem.guid)
         )
         if media_type:
-            query = query.where(MediaItem.media_type.in_(media_types_for_library(media_type)))
+            query = query.where(
+                MediaItem.media_type.in_(media_types_for_library(media_type))
+            )
         # Results arrive in display order. Keep only a row's worth of IDs
         # while scanning instead of materializing every genre membership.
         minimum = 1 if media_type else min(5, max_items)
@@ -279,7 +288,11 @@ class GenreService:
             )
         }
         return [
-            {"id": key, "name": names[key], "items": [cards[guid] for guid in rows[key] if guid in cards]}
+            {
+                "id": key,
+                "name": names[key],
+                "items": [cards[guid] for guid in rows[key] if guid in cards],
+            }
             for key in rows
         ]
 
@@ -290,7 +303,7 @@ class GenreService:
         library_guid=None,
         disabled_media_types: set[str] | None = None,
         allowed_media_types: list | None = None,
-        max_age: int | None = None,
+        max_age: CatalogLimit = None,
         available_only: bool = False,
     ) -> dict[int, dict]:
         """Get all genres with their top N media items in a single query.
@@ -321,6 +334,7 @@ class GenreService:
         )
         try:
             from streamarr.infrastructure.cache.redis_client import get_redis
+
             r = await get_redis()
             cached = await r.get(cache_key)
             if cached:
@@ -332,10 +346,14 @@ class GenreService:
             logger.debug("Genre cache read failed: %s", e)
 
         # Build a subquery with ROW_NUMBER() to rank items within each genre
-        row_num = func.row_number().over(
-            partition_by=media_genre_table.c.genre_id,
-            order_by=MediaItem.created_at.desc(),
-        ).label("rn")
+        row_num = (
+            func.row_number()
+            .over(
+                partition_by=media_genre_table.c.genre_id,
+                order_by=MediaItem.created_at.desc(),
+            )
+            .label("rn")
+        )
 
         subq = (
             select(
@@ -362,6 +380,7 @@ class GenreService:
 
         if max_age is not None:
             from streamarr.shared.age_rating import age_filter_clause
+
             subq = subq.where(age_filter_clause(max_age))
 
         sources = None
@@ -397,10 +416,13 @@ class GenreService:
             genres[genre_id]["items"].append(_genre_card(row))
 
         if sources is not None:
-            await sources.label_cards(self.db, (item for row in genres.values() for item in row["items"]))
+            await sources.label_cards(
+                self.db, (item for row in genres.values() for item in row["items"])
+            )
 
         try:
             from streamarr.infrastructure.cache.redis_client import get_redis
+
             r = await get_redis()
             await r.set(
                 cache_key,
@@ -419,7 +441,7 @@ class GenreService:
         max_items: int = 10,
         disabled_media_types: set[str] | None = None,
         allowed_media_types: list | None = None,
-        max_age: int | None = None,
+        max_age: CatalogLimit = None,
     ) -> dict[int, list[dict]]:
         """Get media items for a batch of genre IDs in a single query.
 
@@ -437,10 +459,14 @@ class GenreService:
         if not genre_ids:
             return {}
 
-        row_num = func.row_number().over(
-            partition_by=media_genre_table.c.genre_id,
-            order_by=MediaItem.created_at.desc(),
-        ).label("rn")
+        row_num = (
+            func.row_number()
+            .over(
+                partition_by=media_genre_table.c.genre_id,
+                order_by=MediaItem.created_at.desc(),
+            )
+            .label("rn")
+        )
 
         subq = (
             select(
@@ -468,6 +494,7 @@ class GenreService:
 
         if max_age is not None:
             from streamarr.shared.age_rating import age_filter_clause
+
             subq = subq.where(age_filter_clause(max_age))
 
         subq = subq.subquery()

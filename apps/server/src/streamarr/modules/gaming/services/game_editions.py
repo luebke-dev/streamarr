@@ -14,7 +14,7 @@ from streamarr.modules.media.models.media import (
     MediaItem,
     MediaType,
 )
-from streamarr.shared.age_rating import age_filter_clause
+from streamarr.shared.age_rating import CatalogLimit, age_filter_clause
 
 
 def edition_root(identifier: str, parents: dict[str, str]) -> str:
@@ -106,7 +106,7 @@ class GameEditions:
 
 async def game_editions(
     db: AsyncSession,
-    max_age: int | None,
+    max_age: CatalogLimit,
     *,
     offers: set[UUID] | None = None,
     omitted: set[UUID] | None = None,

@@ -63,33 +63,84 @@ OIDC_STATE_TTL_MINUTES = 10
 
 _ERROR_MAP: dict[str, tuple[int, str]] = {
     # login
-    "local_auth_disabled": (status.HTTP_501_NOT_IMPLEMENTED, "Local authentication is not enabled"),
+    "local_auth_disabled": (
+        status.HTTP_501_NOT_IMPLEMENTED,
+        "Local authentication is not enabled",
+    ),
     "invalid_credentials": (status.HTTP_401_UNAUTHORIZED, "Invalid email or password"),
-    "no_local_password": (status.HTTP_401_UNAUTHORIZED, "User has no local password set. Please use OIDC login."),
+    "no_local_password": (
+        status.HTTP_401_UNAUTHORIZED,
+        "User has no local password set. Please use OIDC login.",
+    ),
     "user_inactive": (status.HTTP_401_UNAUTHORIZED, "User account is disabled"),
-    "email_not_verified": (status.HTTP_403_FORBIDDEN, "Please verify your email address before logging in. Check your inbox for the verification link."),
-    "open_registration_disabled": (status.HTTP_403_FORBIDDEN, "Open registration is not enabled. An invite is required."),
+    "email_not_verified": (
+        status.HTTP_403_FORBIDDEN,
+        "Please verify your email address before logging in. Check your inbox for the verification link.",
+    ),
+    "open_registration_disabled": (
+        status.HTTP_403_FORBIDDEN,
+        "Open registration is not enabled. An invite is required.",
+    ),
     # registration
     "invites_disabled": (status.HTTP_403_FORBIDDEN, "Invite system is disabled"),
     "invalid_email": (status.HTTP_400_BAD_REQUEST, "Invalid email address"),
-    "weak_password": (status.HTTP_400_BAD_REQUEST, f"Password must be at least {settings.oidc.min_password_length} characters"),
-    "name_required": (status.HTTP_400_BAD_REQUEST, "First name and last name are required"),
+    "weak_password": (
+        status.HTTP_400_BAD_REQUEST,
+        f"Password must be at least {settings.oidc.min_password_length} characters",
+    ),
+    "name_required": (
+        status.HTTP_400_BAD_REQUEST,
+        "First name and last name are required",
+    ),
     "invalid_invite_token": (status.HTTP_400_BAD_REQUEST, "Invalid invite token"),
-    "invite_invalid_or_expired": (status.HTTP_400_BAD_REQUEST, "Invite token is invalid, expired, or already used"),
-    "email_exists": (status.HTTP_400_BAD_REQUEST, "User with this email already exists"),
+    "invite_invalid_or_expired": (
+        status.HTTP_400_BAD_REQUEST,
+        "Invite token is invalid, expired, or already used",
+    ),
+    "email_exists": (
+        status.HTTP_400_BAD_REQUEST,
+        "User with this email already exists",
+    ),
     "invite_use_failed": (status.HTTP_400_BAD_REQUEST, "Invite could not be used"),
     # email verification
-    "invalid_or_expired_token": (status.HTTP_400_BAD_REQUEST, "Invalid or expired verification link"),
-    "invalid_token_payload": (status.HTTP_400_BAD_REQUEST, "Invalid verification token"),
+    "invalid_or_expired_token": (
+        status.HTTP_400_BAD_REQUEST,
+        "Invalid or expired verification link",
+    ),
+    "invalid_token_payload": (
+        status.HTTP_400_BAD_REQUEST,
+        "Invalid verification token",
+    ),
     "user_not_found": (status.HTTP_404_NOT_FOUND, "User not found"),
-    "email_mismatch": (status.HTTP_400_BAD_REQUEST, "Verification link does not match current email address"),
-    "send_failed": (status.HTTP_503_SERVICE_UNAVAILABLE, "Failed to send verification email. Please try again later."),
+    "email_mismatch": (
+        status.HTTP_400_BAD_REQUEST,
+        "Verification link does not match current email address",
+    ),
+    "send_failed": (
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Failed to send verification email. Please try again later.",
+    ),
     # OIDC
-    "missing_oidc_sub": (status.HTTP_400_BAD_REQUEST, "Missing OIDC subject identifier"),
-    "registration_disabled": (status.HTTP_403_FORBIDDEN, "User registration is disabled"),
-    "email_required": (status.HTTP_400_BAD_REQUEST, "Email is required for user creation"),
-    "oidc_email_unverified": (status.HTTP_403_FORBIDDEN, "The identity provider must verify the email address first."),
-    "oidc_identity_conflict": (status.HTTP_403_FORBIDDEN, "Sign in with the method originally associated with this account."),
+    "missing_oidc_sub": (
+        status.HTTP_400_BAD_REQUEST,
+        "Missing OIDC subject identifier",
+    ),
+    "registration_disabled": (
+        status.HTTP_403_FORBIDDEN,
+        "User registration is disabled",
+    ),
+    "email_required": (
+        status.HTTP_400_BAD_REQUEST,
+        "Email is required for user creation",
+    ),
+    "oidc_email_unverified": (
+        status.HTTP_403_FORBIDDEN,
+        "The identity provider must verify the email address first.",
+    ),
+    "oidc_identity_conflict": (
+        status.HTTP_403_FORBIDDEN,
+        "Sign in with the method originally associated with this account.",
+    ),
 }
 
 
@@ -133,7 +184,9 @@ def _safe_return_to(value: str | None) -> str:
     return value
 
 
-def _create_oidc_state(return_to: str | None = None, device_id: str | None = None) -> tuple[str, str]:
+def _create_oidc_state(
+    return_to: str | None = None, device_id: str | None = None
+) -> tuple[str, str]:
     nonce = secrets.token_urlsafe(32)
     payload = {
         "type": OIDC_STATE_TYPE,
@@ -171,6 +224,7 @@ def _verify_oidc_state(state: str | None) -> dict:
 
 
 def _user_info(current_user: User) -> UserInfo:
+    permissions = getattr(current_user, "_request_permissions", None)
     return UserInfo(
         guid=str(current_user.guid),
         email=current_user.email,
@@ -187,7 +241,12 @@ def _user_info(current_user: User) -> UserInfo:
         audio_languages=current_user.audio_languages,
         subtitle_language=current_user.subtitle_language,
         parental_max_age=max_age_for_user(current_user),
-        allowed_libraries=current_user.allowed_libraries,
+        allowed_libraries=getattr(
+            permissions, "allowed_libraries", current_user.allowed_libraries
+        ),
+        party_join=getattr(permissions, "party_join", True),
+        party_create=getattr(permissions, "party_create", True),
+        party_control=getattr(permissions, "party_control", True),
     )
 
 
@@ -267,9 +326,7 @@ async def auth_callback(
 
         id_token = token_response.get("id_token")
         if id_token:
-            id_claims = await oidc_client.verify_id_token(
-                id_token, nonce=stored_nonce
-            )
+            id_claims = await oidc_client.verify_id_token(id_token, nonce=stored_nonce)
         else:
             access_token = token_response["access_token"]
             id_claims = await oidc_client.get_userinfo(access_token)
@@ -323,10 +380,12 @@ async def refresh_token(
     """Erneuert einen Access Token mit einem Refresh Token"""
     user, _ = user_and_jti
     claims = getattr(request.state, "device_claims", {})
-    access_token, new_refresh_token, expires_in = AuthService(session)._create_token_pair(
-        user, claims.get("device_id"), claims.get("device_session")
+    access_token, new_refresh_token, expires_in = AuthService(
+        session
+    )._create_token_pair(user, claims.get("device_id"), claims.get("device_session"))
+    return _token_response(
+        request, response, access_token, new_refresh_token, expires_in
     )
-    return _token_response(request, response, access_token, new_refresh_token, expires_in)
 
 
 @router.post("/logout")
@@ -387,7 +446,9 @@ async def approve_pairing(
 
 @router.post(
     "/qr/pending",
-    dependencies=[Depends(rate_limit(max_calls=120, window_seconds=60, scope="qr-poll"))],
+    dependencies=[
+        Depends(rate_limit(max_calls=120, window_seconds=60, scope="qr-poll"))
+    ],
 )
 async def pending_pairing(body: PairProof, response: Response):
     """Same-origin browsers can collect approval without contacting the public relay."""
@@ -395,14 +456,23 @@ async def pending_pairing(body: PairProof, response: Response):
     return {"grant": await qr_login.pending(body.verifier)}
 
 
-@router.post("/qr/exchange", response_model=TokenResponse, dependencies=[Depends(_auth_rate_limit)])
+@router.post(
+    "/qr/exchange",
+    response_model=TokenResponse,
+    dependencies=[Depends(_auth_rate_limit)],
+)
 async def exchange_pairing(
-    body: PairExchange, request: Request, response: Response,
+    body: PairExchange,
+    request: Request,
+    response: Response,
     session: AsyncSession = Depends(get_db_session),
 ):
     user = await qr_login.redeem(session, request, body.grant, body.verifier)
     tokens = await AuthService(session).complete_device_login(
-        user, body.device_id, body.device_info, request.client.host if request.client else None
+        user,
+        body.device_id,
+        body.device_info,
+        request.client.host if request.client else None,
     )
     response.headers["Cache-Control"] = "no-store"
     return _token_response(request, response, *tokens)

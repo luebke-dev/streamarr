@@ -9,7 +9,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.acquisition.models.media_watch import MediaIssue, ReviewThread
+from streamarr.modules.acquisition.models.media_watch import (
+    MediaIssue,
+    ReviewThread,
+    StreamAccessRequest,
+)
 from streamarr.modules.gaming.services import game_push
 from streamarr.modules.media.services.media_access import can_read_media
 from streamarr.modules.notifications.models.notification import Notification
@@ -27,6 +31,7 @@ _EVENTS = {
     "waiting": ("Prüfung erforderlich", "Needs review"),
     "matched": ("Passender Indexer-Treffer", "Matching release found"),
     "available": ("Verfügbar", "Available"),
+    "revoked": ("Freigabe zurückgezogen", "Access revoked"),
     "declined": ("Abgelehnt", "Declined"),
     "resolved": ("Erledigt", "Resolved"),
     "cancelled": ("Zurückgezogen", "Withdrawn"),
@@ -34,16 +39,37 @@ _EVENTS = {
 }
 
 
-def _subject(topic: str, language: str, event: str) -> str:
+def _subject(
+    topic: str,
+    language: str,
+    event: str,
+    *,
+    stream: bool = False,
+    reason: str | None = None,
+) -> str:
     de = language.lower().startswith("de")
+    if stream:
+        if reason in ("outside_hours", "budget_exhausted"):
+            if reason == "outside_hours":
+                kind = "Zusätzliches Zeitfenster" if de else "Extra time window"
+            else:
+                kind = "Mehr Nutzungszeit" if de else "Extra library time"
+            detail = _EVENTS["approved" if event == "active" else event]
+            return f"{kind} · {detail[0 if de else 1]}"
+        if topic == "admin_requests":
+            return "Stream freigeben?" if de else "Approve a single stream?"
+        action = _EVENTS.get(event, ("Aktualisiert", "Updated"))[0 if de else 1]
+        return f"Stream · {action}"
     if topic == "admin_requests":
         return "Anfrage prüfen" if de else "Request needs review"
     if topic == "admin_issues":
         return "Problem prüfen" if de else "Issue needs review"
-    kind = ("Anfrage", "Request") if topic == "requests" else ("Problem", "Issue")
+    topic_names = (
+        ("Anfrage", "Request") if topic == "requests" else ("Problem", "Issue")
+    )
     detail = _EVENTS.get(event, ("Aktualisiert", "Updated"))
     index = 0 if de else 1
-    return f"{kind[index]} · {detail[index]}"
+    return f"{topic_names[index]} · {detail[index]}"
 
 
 async def _wake(owner: UUID, notice_id: UUID) -> None:
@@ -73,7 +99,7 @@ async def owner_can_read(
 
 async def commit_updates(
     db: AsyncSession,
-    entries: Sequence[ReviewThread],
+    entries: Sequence[ReviewThread | StreamAccessRequest],
     title: str,
     *,
     needs_review: bool = False,
@@ -102,7 +128,13 @@ async def commit_updates(
                 guid=notice_id,
                 user_id=owner,
                 subject=_subject(
-                    topic, language or locale or "", event or entries[0].status
+                    topic,
+                    language or locale or "",
+                    event or entries[0].status,
+                    stream=isinstance(entries[0], StreamAccessRequest),
+                    reason=entries[0].reason
+                    if isinstance(entries[0], StreamAccessRequest)
+                    else None,
                 ),
                 message=title[:500],
                 extra_data=json.dumps({"review": topic}),

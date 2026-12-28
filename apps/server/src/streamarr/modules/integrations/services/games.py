@@ -105,9 +105,17 @@ async def play_game(
 ) -> dict[str, Any]:
     if not a.permissions or a.permissions.max_game_streams <= 0:
         raise IntegrationError("Game streaming is disabled for this account.")
+    from streamarr.modules.media.services.media_access import time_denial
+
+    if time_denial(a.permissions, MediaType.GAMES):
+        raise IntegrationError("Game access time is restricted.")
     target = await own_device(a, device_guid)
     game = await a.visible(game_guid)
-    if game.media_type != MediaType.GAMES:
+    from streamarr.modules.gaming.services.container_profiles import permitted_game
+
+    if game.media_type != MediaType.GAMES or not await permitted_game(
+        a.db, game, a.permissions, installed=True
+    ):
         raise IntegrationError("Select a game.")
     sessions = [
         s for s in (await owned_games(a)).values() if s["media_guid"] == str(game.guid)

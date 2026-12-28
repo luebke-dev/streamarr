@@ -28,6 +28,7 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.media.services.normalizers import TRAILER_KEYS
 from streamarr.modules.music.services.tracks import music_query_words
+from streamarr.shared.age_rating import CatalogLimit
 
 
 class MediaFilters(TypedDict, total=False):
@@ -73,7 +74,7 @@ class MediaFilters(TypedDict, total=False):
     title_only: bool
     allowed_media_types: list[MediaType] | None
     include_disabled_libraries: bool
-    max_age: int | None
+    max_age: CatalogLimit
 
 
 def trailer_metadata_clause(dialect: str) -> ColumnElement[bool]:

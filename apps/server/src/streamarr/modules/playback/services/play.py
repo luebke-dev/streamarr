@@ -62,9 +62,11 @@ logger = logging.getLogger(__name__)
 # Data classes for structured returns
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class PlayAction:
     """Result of resolving what action to take for a play request."""
+
     status: str  # "ready", "downloading", "searching", "no-release", "error"
     message: str
     # Only when status == "ready"
@@ -81,6 +83,7 @@ class PlayAction:
 # ---------------------------------------------------------------------------
 # Concurrent transcode capacity check
 # ---------------------------------------------------------------------------
+
 
 async def check_transcode_capacity(db: AsyncSession) -> bool:
     """Check if the server has capacity for another transcode session.
@@ -141,6 +144,7 @@ async def check_transcode_capacity(db: AsyncSession) -> bool:
 # Play action resolution (extracted from api/v1/play.py)
 # ---------------------------------------------------------------------------
 
+
 async def _local_play_action(file) -> PlayAction:
     probe_data = parse_probe_data(file.probe_data)
     if not probe_data or not any(
@@ -197,31 +201,25 @@ async def _download_action(existing_download) -> PlayAction:
     )
 
 
-async def _limit_error(db: AsyncSession, user_guid: UUID | None, has_links: bool) -> PlayAction | None:
+async def _limit_error(
+    db: AsyncSession, user_guid: UUID | None, has_links: bool
+) -> PlayAction | None:
     if not user_guid:
         return None
-    from streamarr.infrastructure.http.rate_limiter import check_and_record
+    from streamarr.infrastructure.http.rate_limiter import check_permission_limit
     from streamarr.modules.users.services.permission import PermissionService
 
     perms = await PermissionService(db).resolve_user_permissions(user_guid)
     if perms is None:
         return None
     if has_links:
-        allowed = await check_and_record(
-            user_guid, "on_demand_fetch",
-            perms.on_demand_fetch_limit,
-            perms.on_demand_fetch_period_minutes,
-        )
+        allowed = await check_permission_limit(user_guid, "on_demand_fetch", perms)
         if not allowed:
             return PlayAction(
                 status="error",
                 message="On-demand download rate limit reached. Please wait.",
             )
-        allowed = await check_and_record(
-            user_guid, "indexer_downloads",
-            perms.indexer_downloads_limit,
-            perms.indexer_downloads_period_minutes,
-        )
+        allowed = await check_permission_limit(user_guid, "indexer_downloads", perms)
         if not allowed:
             return PlayAction(
                 status="error",
@@ -229,11 +227,7 @@ async def _limit_error(db: AsyncSession, user_guid: UUID | None, has_links: bool
             )
 
         return None
-    allowed = await check_and_record(
-        user_guid, "indexer_api_requests",
-        perms.indexer_api_requests_limit,
-        perms.indexer_api_requests_period_minutes,
-    )
+    allowed = await check_permission_limit(user_guid, "indexer_api_requests", perms)
     if not allowed:
         return PlayAction(
             status="error",
@@ -250,12 +244,21 @@ async def _search_missing_game(db: AsyncSession, item, user_guid: UUID) -> PlayA
     if error := await _limit_error(db, user_guid, False):
         return error
     if await _maybe_trigger_search(db, item, user_guid):
-        return PlayAction(status="searching", message="Searching game releases", download_phase="searching")
+        return PlayAction(
+            status="searching",
+            message="Searching game releases",
+            download_phase="searching",
+        )
     return PlayAction(status="unavailable", message="No matching game release")
 
 
 async def request_game_download(
-    db: AsyncSession, item, user_guid: UUID, platform: str | None,
+    db: AsyncSession,
+    item,
+    user_guid: UUID,
+    platform: str | None,
+    *,
+    permissions=None,
 ) -> PlayAction:
     """Resolve one explicit game offer. Never dispatch a speculative transfer."""
     from streamarr.modules.acquisition.services.acquisition import instant
@@ -266,15 +269,22 @@ async def request_game_download(
         game_releases,
     )
 
-    if platform and platform not in await offered_platforms(db):
+    allowed = await offered_platforms(db, permissions)
+    if not allowed or (platform and platform not in allowed):
         return PlayAction(status="unavailable", message="Unknown game platform")
     if not await instant(db, item):
         return PlayAction(status="request", message="Media request required")
 
     existing = await current_download(db, item.guid)
     if existing:
-        if platform and await download_platform(db, existing) != platform:
-            return PlayAction(status="error", message="Another platform is already downloading")
+        target = await download_platform(db, existing)
+        if (platform and target != platform) or (
+            getattr(permissions, "game_platforms", None) is not None
+            and target not in allowed
+        ):
+            return PlayAction(
+                status="error", message="Another platform is already downloading"
+            )
         await prioritize_playback(db, existing)
         return await _download_action(existing)
 
@@ -282,19 +292,28 @@ async def request_game_download(
     if not targets:
         return await _search_missing_game(db, item, user_guid)
     if not platform or platform not in targets:
-        return PlayAction(status="unavailable", message="Select an available game platform")
+        return PlayAction(
+            status="unavailable", message="Select an available game platform"
+        )
     if error := await _limit_error(db, user_guid, True):
         return error
 
     # Reserve the actual job using the existing planner. A rejected release
     # or missing downloader must not look like a pending game session.
     result = await AutoDownloadService(db).auto_download(
-        str(item.guid), user_guid=str(user_guid), platform=platform, priority=PLAY_NOW,
+        str(item.guid),
+        user_guid=str(user_guid),
+        platform=platform,
+        priority=PLAY_NOW,
         search_missing=False,
     )
     if not result:
-        return PlayAction(status="unavailable", message="No usable release for this platform")
-    return PlayAction(status="downloading", message="Game download queued", download_phase="preparing")
+        return PlayAction(
+            status="unavailable", message="No usable release for this platform"
+        )
+    return PlayAction(
+        status="downloading", message="Game download queued", download_phase="preparing"
+    )
 
 
 async def resolve_play_action(
@@ -313,12 +332,19 @@ async def resolve_play_action(
         search_media_item_releases,
     )
 
-    file = await local_source(db, media_id, media_source_id, retries=1 if local_only else 3)
+    file = await local_source(
+        db, media_id, media_source_id, retries=1 if local_only else 3
+    )
     if file:
         from streamarr.modules.media.models.media import MediaType
 
         if getattr(media_item, "media_type", None) == MediaType.BOOKS:
-            return PlayAction(status="ready", message="Ready to read", file=file, file_path=file.file_path)
+            return PlayAction(
+                status="ready",
+                message="Ready to read",
+                file=file,
+                file_path=file.file_path,
+            )
         return await _local_play_action(file)
     if local_only:
         return PlayAction(status="unavailable", message="No local file available")
@@ -330,8 +356,12 @@ async def resolve_play_action(
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
 
-    if getattr(media_item, "media_type", None) == "SONGS" and await song_sources_failed(db, media_id):
-        return PlayAction(status="error", message="Track unavailable", download_status="failed")
+    if getattr(media_item, "media_type", None) == "SONGS" and await song_sources_failed(
+        db, media_id
+    ):
+        return PlayAction(
+            status="error", message="Track unavailable", download_status="failed"
+        )
 
     _, has_links = await release_flags(db, media_id)
     error = await _limit_error(db, user_guid, has_links)
@@ -340,7 +370,10 @@ async def resolve_play_action(
     await note_playback_request(media_id)
     if has_links:
         await auto_download_media_item.kiq(
-            str(media_id), None, str(user_guid) if user_guid else None, priority=PLAY_NOW
+            str(media_id),
+            None,
+            str(user_guid) if user_guid else None,
+            priority=PLAY_NOW,
         )
         return PlayAction(
             status="downloading",
@@ -350,7 +383,9 @@ async def resolve_play_action(
             download_phase="preparing",
         )
 
-    await search_media_item_releases.kiq(str(media_id), str(user_guid) if user_guid else None)
+    await search_media_item_releases.kiq(
+        str(media_id), str(user_guid) if user_guid else None
+    )
     return PlayAction(
         status="searching",
         message=f"Searching releases for {media_item.title}...",
@@ -362,6 +397,7 @@ async def resolve_play_action(
 # ---------------------------------------------------------------------------
 # Prefetch next episode (extracted from api/v1/play.py)
 # ---------------------------------------------------------------------------
+
 
 async def _prefetch_target(db: AsyncSession, current_episode_id: UUID):
     from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -419,7 +455,7 @@ async def prefetch_next_episode(
     3. Checks if the episode already has a file or download in progress
     4. Triggers search and download for the next episode
     """
-    from streamarr.infrastructure.http.rate_limiter import check_and_record
+    from streamarr.infrastructure.http.rate_limiter import check_permission_limit
     from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.tasks import auto_download_media_item
     from streamarr.modules.media.services.media_access import can_read_media
@@ -433,7 +469,9 @@ async def prefetch_next_episode(
         permissions = None
         if user_guid:
             user = await db.get(User, user_guid)
-            permissions = await PermissionService(db).resolve_user_permissions(user_guid)
+            permissions = await PermissionService(db).resolve_user_permissions(
+                user_guid
+            )
             if not user or not can_read_media(user, permissions, next_episode):
                 return
 
@@ -447,11 +485,8 @@ async def prefetch_next_episode(
         existing = await current_download(db, next_episode.guid)
         if existing and not needs_promotion(existing, PREFETCH):
             return
-        if permissions and not await check_and_record(
-            permissions.user_id,
-            "prefetch",
-            permissions.prefetch_limit,
-            permissions.prefetch_period_minutes,
+        if permissions and not await check_permission_limit(
+            permissions.user_id, "prefetch", permissions
         ):
             return
 
@@ -461,7 +496,10 @@ async def prefetch_next_episode(
 
         # AutoDownloadService searches on cache miss before choosing a release.
         await auto_download_media_item.kiq(
-            str(next_episode.guid), None, str(user_guid) if user_guid else None, priority=PREFETCH
+            str(next_episode.guid),
+            None,
+            str(user_guid) if user_guid else None,
+            priority=PREFETCH,
         )
         logger.info("Queued prefetch for next episode %s", next_episode.guid)
 
@@ -472,6 +510,7 @@ async def prefetch_next_episode(
 # ---------------------------------------------------------------------------
 # Stream selection (audio/subtitle language matching)
 # ---------------------------------------------------------------------------
+
 
 def _audio_index(streams, preferences) -> int:
     if not preferences:
@@ -517,7 +556,9 @@ def select_streams_for_user(
     # FFmpeg's -map uses indices relative to the stream type.
     data = probe_data or {}
     return {
-        "audio_stream": _audio_index(data.get("audio_streams") or [], preferred_audio_languages),
+        "audio_stream": _audio_index(
+            data.get("audio_streams") or [], preferred_audio_languages
+        ),
         "subtitle_stream": _subtitle_index(
             data.get("subtitle_streams") or [], preferred_subtitle_language
         ),

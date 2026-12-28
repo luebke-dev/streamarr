@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.redis_client import get_redis as _get_redis
-from streamarr.infrastructure.http.rate_limiter import check_and_record
+from streamarr.infrastructure.http.rate_limiter import check_permission_limit
 from streamarr.modules.computing.services.runners import (
     Unavailable as RunnerUnavailable,
 )
@@ -164,7 +164,9 @@ async def _acquire_transcode_lock(user_guid: str, media_id: str) -> bool:
     lock_key = f"streamarr:transcode_lock:{user_guid}:{media_id}"
     try:
         redis = await _get_redis()
-        acquired = await redis.set(lock_key, "1", nx=True, ex=_TRANSCODE_LOCK_TTL_SECONDS)
+        acquired = await redis.set(
+            lock_key, "1", nx=True, ex=_TRANSCODE_LOCK_TTL_SECONDS
+        )
         return bool(acquired)
     except RedisError as exc:
         logger.warning("Transcode lock acquire failed (allowing anyway): %s", exc)
@@ -236,9 +238,13 @@ def _effective_transcode_bitrates(
     audio_bitrate: str | None,
 ) -> tuple[str | None, str | None]:
     if not video_bitrate:
-        video_bitrate = transcoding_settings.get("default_video_bitrate") or video_bitrate
+        video_bitrate = (
+            transcoding_settings.get("default_video_bitrate") or video_bitrate
+        )
     if not audio_bitrate or audio_bitrate == "128k":
-        audio_bitrate = transcoding_settings.get("default_audio_bitrate") or audio_bitrate
+        audio_bitrate = (
+            transcoding_settings.get("default_audio_bitrate") or audio_bitrate
+        )
     return video_bitrate, audio_bitrate
 
 
@@ -331,12 +337,7 @@ def _enforce_hls_ts_compatibility(decision: PlaybackSourceDecision) -> None:
 async def _enforce_playback_rate_limit(current_user, permissions) -> None:
     if permissions is None:
         return
-    allowed = await check_and_record(
-        current_user.guid,
-        "playback",
-        permissions.playback_limit,
-        permissions.playback_period_minutes,
-    )
+    allowed = await check_permission_limit(current_user.guid, "playback", permissions)
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -349,7 +350,9 @@ def _is_hdr_video(probe: dict | None) -> bool:
     if not probe:
         return False
     videos = probe.get("video_streams") or [
-        stream for stream in probe.get("streams", []) if stream.get("codec_type") == "video"
+        stream
+        for stream in probe.get("streams", [])
+        if stream.get("codec_type") == "video"
     ]
     video = videos[0] if videos else probe
     return video.get("color_transfer") in ("smpte2084", "arib-std-b67")
@@ -417,7 +420,9 @@ async def _enforce_concurrent_stream_limit(current_user, permissions) -> None:
     try:
         session_service = get_transcoding_session_service()
         user_sessions = await session_service.get_user_sessions(str(current_user.guid))
-        active_user_streams = len([session for session in user_sessions if session.is_active])
+        active_user_streams = len(
+            [session for session in user_sessions if session.is_active]
+        )
         if max_streams > 0 and active_user_streams >= max_streams:
             logger.warning(
                 "User %s exceeded concurrent stream limit (%d/%d)",
@@ -459,9 +464,15 @@ class PlaybackSessionService:
             require_game_stream_access(permissions)
             if request.local_only or request.media_source_id:
                 raise HTTPException(422, "Launch installed games through Coordinator")
-            return _play_action_payload(await request_game_download(
-                self.db, media_item, current_user.guid, request.game_platform
-            ))
+            return _play_action_payload(
+                await request_game_download(
+                    self.db,
+                    media_item,
+                    current_user.guid,
+                    request.game_platform,
+                    permissions=permissions,
+                )
+            )
 
         action = await resolve_play_action(
             self.db,
@@ -484,19 +495,29 @@ class PlaybackSessionService:
             )
 
             if is_audiobook_file(file.file_path):
-                response = await self._direct_audio_response(current_user, content_type, media_id, file)
-                sources = await self.db.scalars(select(MediaFile).filter_by(media_item_guid=media_id))
+                response = await self._direct_audio_response(
+                    current_user, content_type, media_id, file
+                )
+                sources = await self.db.scalars(
+                    select(MediaFile).filter_by(media_item_guid=media_id)
+                )
                 tracks = [
                     {"id": str(source.guid), "title": Path(source.file_path).stem}
                     for source in sources
                     if is_audiobook_file(source.file_path)
                 ]
-                response["book_tracks"] = sorted(tracks, key=lambda track: book_file_order(track["title"]))
+                response["book_tracks"] = sorted(
+                    tracks, key=lambda track: book_file_order(track["title"])
+                )
                 response["book_title"] = media_item.title
                 return response
-            return await self._direct_book_response(current_user, content_type, media_id, file)
+            return await self._direct_book_response(
+                current_user, content_type, media_id, file
+            )
         if media_item.media_type == MediaType.SONGS:
-            return await self._direct_audio_response(current_user, content_type, media_id, file)
+            return await self._direct_audio_response(
+                current_user, content_type, media_id, file
+            )
 
         result = await self._stream_playback_response(
             media_item=media_item,
@@ -510,7 +531,11 @@ class PlaybackSessionService:
 
         if result.get("status") == "ready":
             self._start_playback_background_tasks(
-                media_item, file, current_user.guid, result, local_only=request.local_only
+                media_item,
+                file,
+                current_user.guid,
+                result,
+                local_only=request.local_only,
             )
         return result
 
@@ -541,9 +566,13 @@ class PlaybackSessionService:
             context=context,
         )
         _enforce_hls_ts_compatibility(decision)
-        needs_transcode = await self._effective_transcode_requirement(media_id=media_id, decision=decision)
+        needs_transcode = await self._effective_transcode_requirement(
+            media_id=media_id, decision=decision
+        )
         if not needs_transcode and direct_file_eligible(
-            context.client_context, decision.file, decision.client_bitrate_exceeded,
+            context.client_context,
+            decision.file,
+            decision.client_bitrate_exceeded,
             None if request.direct_file_seek else request.start_position,
         ):
             return await self._direct_file_play_response(
@@ -565,11 +594,14 @@ class PlaybackSessionService:
         if _require_codecs(decision).video_codec not in (None, "copy"):
             try:
                 video_bitrate = capped_video_bitrate(
-                    context.client_context.max_bitrate, video_bitrate,
+                    context.client_context.max_bitrate,
+                    video_bitrate,
                     decision.effective_audio_bitrate or context.audio_bitrate,
                 )
             except PlaybackDecisionError as exc:
-                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+                raise HTTPException(
+                    status_code=exc.status_code, detail=exc.detail
+                ) from exc
         return await self._start_stream_session_response(
             StreamSessionRequest(
                 current_user=current_user,
@@ -601,7 +633,9 @@ class PlaybackSessionService:
         permissions,
         request: SeekMediaRequest,
     ) -> PlayTokenRead:
-        media_item, file = await self._load_seek_media(media_id, current_user, permissions, request)
+        media_item, file = await self._load_seek_media(
+            media_id, current_user, permissions, request
+        )
         request = replace(
             request,
             position=_normalize_transcode_start_position(file, request.position) or 0,
@@ -760,7 +794,9 @@ class PlaybackSessionService:
         current_user,
         request: PlayMediaRequest,
     ) -> PlaybackContext:
-        transcoding_settings = await SettingsSections(self.db).get_transcoding_settings()
+        transcoding_settings = await SettingsSections(
+            self.db
+        ).get_transcoding_settings()
         capabilities, device, profile_id = await self.capability_resolver(
             self.db,
             current_user,
@@ -810,7 +846,9 @@ class PlaybackSessionService:
                 requested_audio_codec=request.audio_codec,
                 requested_audio_bitrate=context.audio_bitrate,
                 requested_resolution=request.resolution,
-                start_position=None if request.direct_file_seek else request.start_position,
+                start_position=None
+                if request.direct_file_seek
+                else request.start_position,
                 raise_on_transcoding_disallowed=True,
             )
         except PlaybackDecisionError as exc:
@@ -901,7 +939,9 @@ class PlaybackSessionService:
     ) -> bool:
         client_context = context.client_context
         direct_stream_requested = not needs_transcode
-        if direct_stream_requested and not context.transcoding_settings.get("enabled", False):
+        if direct_stream_requested and not context.transcoding_settings.get(
+            "enabled", False
+        ):
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -922,7 +962,9 @@ class PlaybackSessionService:
             codecs.audio_codec = decision.effective_audio_codec or request.audio_codec
             needs_transcode = True
         if needs_transcode and not client_context.supports_transcoding:
-            raise HTTPException(status_code=422, detail="This device does not support transcoding.")
+            raise HTTPException(
+                status_code=422, detail="This device does not support transcoding."
+            )
         return needs_transcode
 
     async def _start_stream_session_response(
@@ -965,7 +1007,9 @@ class PlaybackSessionService:
         selection: StreamSelection,
     ) -> dict:
         await _enforce_playback_rate_limit(request.current_user, request.permissions)
-        await _enforce_concurrent_stream_limit(request.current_user, request.permissions)
+        await _enforce_concurrent_stream_limit(
+            request.current_user, request.permissions
+        )
         await self._ensure_transcode_capacity()
         await get_transcoding_session_service().terminate_active_content_sessions(
             str(request.media_id),
@@ -1183,7 +1227,9 @@ class PlaybackSessionService:
         current_user,
         request: SeekMediaRequest,
     ) -> PlaybackContext:
-        transcoding_settings = await SettingsSections(self.db).get_transcoding_settings()
+        transcoding_settings = await SettingsSections(
+            self.db
+        ).get_transcoding_settings()
         capabilities, device, profile_id = await self.capability_resolver(
             self.db,
             current_user,
@@ -1233,11 +1279,17 @@ class PlaybackSessionService:
             requested_audio_bitrate=audio_bitrate,
         )
         if not audio_quality_result.audio_permitted:
-            raise HTTPException(status_code=403, detail=audio_quality_result.denial_reason)
+            raise HTTPException(
+                status_code=403, detail=audio_quality_result.denial_reason
+            )
         resolution = capped_resolution(
             request.resolution, quality_result.client_max_resolution
         )
-        return resolution, audio_quality_result.audio_codec or request.audio_codec, audio_quality_result.audio_bitrate
+        return (
+            resolution,
+            audio_quality_result.audio_codec or request.audio_codec,
+            audio_quality_result.audio_bitrate,
+        )
 
     async def _enforce_seek_policy(
         self,
@@ -1264,9 +1316,13 @@ class PlaybackSessionService:
         )
         client_context = context.client_context
         if needs_transcode and not client_context.supports_transcoding:
-            raise HTTPException(status_code=422, detail="This device does not support transcoding.")
+            raise HTTPException(
+                status_code=422, detail="This device does not support transcoding."
+            )
         if not needs_transcode and not client_context.supports_direct_stream:
-            raise HTTPException(status_code=422, detail="This device does not support direct stream.")
+            raise HTTPException(
+                status_code=422, detail="This device does not support direct stream."
+            )
         return needs_transcode
 
     @staticmethod

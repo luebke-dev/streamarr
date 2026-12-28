@@ -22,7 +22,7 @@ from streamarr.modules.media.schemas.media import MediaItemSummary
 from streamarr.modules.media.services.genre import GenreService
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
-    max_age_for_user,
+    catalog_limit,
     require_library_access_for_media_type,
 )
 
@@ -72,7 +72,7 @@ async def list_genres_with_items(
         allowed_media_types=allowed_media_types_for_permissions(
             current_user, permissions
         ),
-        max_age=max_age_for_user(current_user),
+        max_age=catalog_limit(current_user, permissions),
     )
 
     result = [
@@ -151,7 +151,7 @@ async def batch_genre_items(
         allowed_media_types=allowed_media_types_for_permissions(
             current_user, permissions
         ),
-        max_age=max_age_for_user(current_user),
+        max_age=catalog_limit(current_user, permissions),
     )
 
     # Validate items through the schema

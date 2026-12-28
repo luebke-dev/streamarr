@@ -66,3 +66,34 @@ async def test_parallel_actions_respect_the_sliding_limit():
         *(rate_limiter.check_and_record(user, "play", 3, 5) for _ in range(12))
     )
     assert sum(results) == 3
+
+
+async def test_multiple_sliding_limits_use_one_history_and_atomic_batch(monkeypatch):
+    from time import time
+    from types import SimpleNamespace
+
+    user = uuid4()
+    now = time()
+    monkeypatch.setattr(rate_limiter, "time", SimpleNamespace(time=lambda: now))
+    permissions = SimpleNamespace(
+        playback_limit=3,
+        playback_period_minutes=1440,
+        additional_rate_limits={"playback": [(2, 60)]},
+    )
+
+    async def consume(amount=1):
+        return await rate_limiter.check_permission_limit(
+            user, "playback", permissions, amount=amount
+        )
+
+    assert await consume()
+    assert not await consume(2)
+    assert sum(await asyncio.gather(*(consume() for _ in range(8)))) == 1
+    now += 3600
+    assert await consume()
+    assert not await consume()
+    now += 3600
+    assert not await consume()
+    now += 22 * 3600
+    assert await consume(2)
+    assert not await consume()

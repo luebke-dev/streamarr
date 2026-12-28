@@ -295,6 +295,9 @@ async def test_game_with_no_direct_start_cannot_override_the_launcher(
 
 @pytest.fixture
 async def games(db_session):
+    from streamarr.modules.settings.services.store import SettingsService
+
+    await SettingsService(db_session).set("permissions.game_launchers_enabled", True)
     now = datetime.now(UTC)
     row = Library(
         name="Games",
@@ -489,6 +492,14 @@ async def test_individual_grant_does_not_override_playback_restrictions(
     await allowed(False)
     assert (await update(grant))["game_launchers_enabled"] is True
     await allowed(True)
+    for enabled in (False, True):
+        reply = await client.put(
+            "/api/settings/permissions",
+            headers=admin_headers,
+            json={"game_launchers_enabled": enabled},
+        )
+        assert reply.status_code == 200
+        await allowed(enabled)
     await update({"allowed_libraries": ["movies"]})
     await allowed(False)
     await update({"allowed_libraries": ["games"], "max_game_streams": 0})

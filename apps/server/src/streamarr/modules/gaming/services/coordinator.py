@@ -275,6 +275,7 @@ async def launch_session(
     keyboard_layout: str | None = None,
     mouse_speed: float | None = None,
     media_id: str | None = None,
+    platform: str | None = None,
 ) -> dict:
     """Launch a streaming session via Coordinator API.
 
@@ -452,6 +453,7 @@ async def launch_session(
                 media_id=media_id,
                 runner_id=node.id,
                 app_id=effective_app_id,
+                platform=platform,
             )
         except Exception as exc:
             logger.error(
@@ -634,7 +636,7 @@ async def _game_snapshots(
     return rows, ice, unavailable
 
 
-async def monitored_sessions(admin_id: str) -> list[dict]:
+async def monitored_sessions(admin_id: str, *, timing: bool = False) -> list[dict]:
     """Read the live workload list without reserving, repairing or releasing slots."""
     rows, _, _ = await _game_snapshots(admin_id, "coordinator:monitor")
     if not rows:
@@ -654,13 +656,13 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
     async with redis.pipeline(transaction=False) as pipe:
         for row in rows:
             key = _session_key(row["session_id"])
-            pipe.hmget(key, "user_id", "started_at", "runner_id")
+            pipe.hmget(key, "user_id", "started_at", "runner_id", "platform")
             pipe.hmget(f"{key}:context", *fields, "media", "media_updated_at")
         records = await pipe.execute()
 
     now = time.time()
     items = []
-    for row, (owner, start, pinned), sample in zip(
+    for row, (owner, start, pinned, platform), sample in zip(
         rows, records[::2], records[1::2], strict=True
     ):
         if pinned and pinned != row["runner_id"]:
@@ -677,6 +679,11 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
                 "target_kbps",
             )
         }
+        if timing:
+            item["media_id"] = row.get("media_id")
+            if owner == row["user_id"] and platform:
+                item["platform"] = platform
+            item.update(_session_times(row))
         if row.get("capture") in ("Vulkan", "CUDA", "CPU"):
             item["capture"] = row["capture"]
         if owner == row["user_id"]:
@@ -752,6 +759,7 @@ async def owned_sessions(
             {
                 "session_id": sid,
                 "media_id": record["media_id"],
+                **({"platform": record["platform"]} if record.get("platform") else {}),
                 "title": row["title"],
                 "devices": row["devices"],
                 # A party guest does not consume one of the owner's device slots.
@@ -1006,6 +1014,7 @@ async def record_session(
     media_id: str,
     runner_id: str = runners.PRIMARY,
     app_id: str | None = None,
+    platform: str | None = None,
 ) -> float:
     """Record a freshly-launched coordinator session for ``user_id``.
 
@@ -1026,6 +1035,7 @@ async def record_session(
         mapping={
             "user_id": user_id,
             "media_id": media_id,
+            "platform": platform or "",
             "app_id": app_id or "",
             "runner_id": runner_id,
             "started_at": str(started_at),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -48,6 +49,7 @@ class ShowResumeService:
         *,
         user_guid: UUID,
         load_details: bool = True,
+        visible: Callable[[MediaItem], bool] | None = None,
     ) -> ShowResumeResult:
         seasons = dict(
             (
@@ -65,6 +67,8 @@ class ShowResumeService:
                 select(MediaItem).where(MediaItem.parent_guid.in_(seasons))
             )
         )
+        if visible:
+            episodes = [item for item in episodes if visible(item)]
         episodes.sort(
             key=lambda ep: (
                 seasons[ep.parent_guid] or 0,

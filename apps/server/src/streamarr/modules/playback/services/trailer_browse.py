@@ -6,7 +6,7 @@ from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.schemas.media import MediaItemSummary
 from streamarr.modules.media.schemas.media_edit import MediaTrailer
-from streamarr.modules.media.services.media_access import max_age_for_user
+from streamarr.modules.media.services.media_access import catalog_limit
 from streamarr.modules.media.services.media_visibility import allowed_media_types
 from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.users.models.user import User
@@ -48,7 +48,7 @@ async def browse_trailers(
 
     items, counts = await LibraryService(db).trailer_page(
         allowed_media_types=allowed,
-        max_age=max_age_for_user(current_user),
+        max_age=catalog_limit(current_user, permissions),
         top_level_only=True,
         catalog_filter=catalog_filter,
         title_only=True,

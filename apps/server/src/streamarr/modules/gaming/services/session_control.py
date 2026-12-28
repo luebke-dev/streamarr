@@ -176,6 +176,12 @@ async def stop_game(
     from streamarr.modules.watchparty.services.games import game_finished
 
     await game_finished(db, session_id)
+    from streamarr.modules.acquisition.services.stream_grants import (
+        finish_reference,
+        game_ref,
+    )
+
+    await finish_reference(db, owner, game_ref(session_id))
     # Release the Redis tracking entry and capture the start time so we
     # can record final play duration in viewing history.
     meta = None

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.libraries.services.catalog_availability import BrowseSources
 from streamarr.modules.media.services.media_access import (
-    max_age_for_user,
+    catalog_limit,
     require_library_access,
     require_library_access_for_media_type,
 )
@@ -81,6 +81,6 @@ async def browse_visible(
     return await service.browse_local(
         request,
         user.guid,
-        max_age=max_age_for_user(user),
+        max_age=catalog_limit(user, permissions),
         allowed_libraries=permissions.allowed_libraries,
     )

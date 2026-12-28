@@ -48,6 +48,7 @@ def album_feed(request):
 
 @requires_probe
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("token_sessions")
 async def test_song_acquisition_pause_and_direct_audio(
     client, db_session, user_headers, tmp_path, monkeypatch
 ):

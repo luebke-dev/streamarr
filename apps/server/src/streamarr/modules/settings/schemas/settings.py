@@ -2,10 +2,12 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from streamarr.core.version import app_version
 from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
+from streamarr.modules.users.schemas.library_rules import AccountRules
+from streamarr.modules.users.schemas.user import UserPermissionOverride
 
 
 # Subscription settings
@@ -296,6 +298,7 @@ class StorageOverviewResponse(BaseModel):
 # Libraries enabled settings
 class LibrariesEnabledUpdate(BaseModel):
     """Update which libraries are enabled."""
+
     movies: bool | None = None
     shows: bool | None = None
     music: bool | None = None
@@ -307,6 +310,7 @@ class LibrariesEnabledUpdate(BaseModel):
 # Naming settings
 class NamingSettingsUpdate(BaseModel):
     """Update naming settings for a library type."""
+
     folder_template: str | None = None
     file_template: str | None = None
     season_folder_template: str | None = None
@@ -325,18 +329,29 @@ class NamingSettingsUpdate(BaseModel):
 # Library settings (generic)
 class LibrarySettingsUpdate(BaseModel):
     """Update settings for a library type."""
+
     enabled: bool | None = None
     library_path: str | None = None
     enable_on_demand_downloads: bool | None = None
     enable_prefetch_downloads: bool | None = None
 
 
-class PermissionSettingsResponse(BaseModel):
+class PermissionSettingsResponse(AccountRules):
     """Global permission defaults (caps)."""
+
     allowed_libraries: list[str]
     max_concurrent_streams: int
     max_game_streams: int
     mcp_enabled: bool
+    favorites_permanent: bool
+    remote_access_enabled: bool
+    game_launchers_enabled: bool
+    request_access: bool
+    request_time: bool
+    request_outside_hours: bool
+    party_join: bool
+    party_create: bool
+    party_control: bool
     max_video_quality: str
     max_audio_quality: str
     max_concurrent_transcodings: int
@@ -354,24 +369,23 @@ class PermissionSettingsResponse(BaseModel):
     playback_period_minutes: int
 
 
-class PermissionSettingsUpdate(BaseModel):
-    """Update global permission defaults."""
-    allowed_libraries: list[str] | None = None
-    max_concurrent_streams: int | None = None
-    max_game_streams: int | None = None
-    mcp_enabled: bool | None = None
-    max_video_quality: str | None = None
-    max_audio_quality: str | None = None
-    max_concurrent_transcodings: int | None = None
-    offline_download_limit: int | None = None
-    offline_download_period_minutes: int | None = None
-    prefetch_limit: int | None = None
-    prefetch_period_minutes: int | None = None
-    on_demand_fetch_limit: int | None = None
-    on_demand_fetch_period_minutes: int | None = None
-    indexer_api_requests_limit: int | None = None
-    indexer_api_requests_period_minutes: int | None = None
-    indexer_downloads_limit: int | None = None
-    indexer_downloads_period_minutes: int | None = None
-    playback_limit: int | None = None
-    playback_period_minutes: int | None = None
+class PermissionSettingsUpdate(UserPermissionOverride):
+    """Update just the supplied caps. Only optional controls can be cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        games = (self.library_rules or {}).get("games")
+        if games and games.platforms is not None:
+            raise ValueError("Choose the server's platforms in the Games library")
+        for key in self.model_fields_set:
+            if key.endswith("_limit") or key in {
+                "access_schedules",
+                "parental_max_age",
+                "library_rules",
+            }:
+                continue
+            if getattr(self, key) is None:
+                raise ValueError(f"{key} cannot be cleared")
+        return self

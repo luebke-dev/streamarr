@@ -18,7 +18,7 @@ IssueReason = Literal[
 ]
 
 
-class ReviewThread(Base):
+class _ReviewEntry(Base):
     """Common conversation fields, with no table or shared identity map."""
 
     __abstract__ = True
@@ -27,21 +27,49 @@ class ReviewThread(Base):
     user_guid: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("user.guid", ondelete="CASCADE"), index=True
     )
-    media_item_guid: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
-    )
     status: Mapped[str] = mapped_column(index=True)
-    thread: Mapped[list] = mapped_column(types.JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now()
     )
 
 
+class ReviewThread(_ReviewEntry):
+    __abstract__ = True
+    media_item_guid: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
+    )
+    thread: Mapped[list] = mapped_column(types.JSON, default=list)
+
+
 class MediaRequest(ReviewThread):
     __tablename__ = "media_request"
 
     dispatch_id: Mapped[uuid.UUID | None]
+
+
+class StreamAccessRequest(_ReviewEntry):
+    """One stream or extra library time, independently of acquiring a title."""
+
+    __tablename__ = "stream_access_request"
+
+    media_item_guid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
+    )
+    library: Mapped[str | None]
+    initial_seconds: Mapped[int | None]
+    reason: Mapped[str]
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("user.guid", ondelete="SET NULL")
+    )
+    minutes: Mapped[int | None]
+    expires_at: Mapped[datetime] = mapped_column(
+        types.DateTime(timezone=True), index=True
+    )
+    started_at: Mapped[datetime | None] = mapped_column(types.DateTime(timezone=True))
+    stream_ref: Mapped[str | None] = mapped_column(unique=True)
+    session_id: Mapped[str | None] = mapped_column(index=True)
+    device_guid: Mapped[uuid.UUID | None]
 
 
 class MediaIssue(ReviewThread):

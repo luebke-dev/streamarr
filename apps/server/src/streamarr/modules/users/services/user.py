@@ -246,6 +246,13 @@ class UserService:
 
     async def update_permission_overrides(self, user: User, overrides: dict) -> User:
         """Apply permission override fields to user and persist."""
+        if user.is_superuser and (
+            overrides.get("parental_max_age") is not None
+            or overrides.get("library_rules")
+        ):
+            from fastapi import HTTPException
+
+            raise HTTPException(400, "Administrators have unrestricted access")
         for field, value in overrides.items():
             setattr(user, field, value)
         await self.db.commit()

@@ -9,10 +9,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from streamarr.core.database import Base
 
 if TYPE_CHECKING:
+    from streamarr.modules.users.schemas.group import EffectivePermissions
     from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember
 
 
 class User(Base):
+    if TYPE_CHECKING:
+        _request_permissions: EffectivePermissions
+
     __tablename__ = "user"
 
     guid: Mapped[uuid.UUID] = mapped_column(
@@ -68,6 +72,15 @@ class User(Base):
 
     # Parental control: hide / block media whose ``min_age`` exceeds this value.
     # NULL leaves the account unrestricted. Zero is a real age limit.
+    request_access: Mapped[bool | None] = mapped_column(default=None)
+    request_time: Mapped[bool | None] = mapped_column(default=None)
+    request_outside_hours: Mapped[bool | None] = mapped_column(default=None)
+    party_join: Mapped[bool | None] = mapped_column(default=None)
+    party_create: Mapped[bool | None] = mapped_column(default=None)
+    party_control: Mapped[bool | None] = mapped_column(default=None)
+    library_rules: Mapped[dict | None] = mapped_column(
+        types.JSON(none_as_null=True), default=None
+    )
     parental_max_age: Mapped[int | None] = mapped_column(default=None)
 
     # Playback preferences (skip modes: "button", "auto", "disabled")
@@ -100,7 +113,7 @@ class User(Base):
     )
     max_concurrent_streams: Mapped[int | None] = mapped_column(nullable=True)
     max_game_streams: Mapped[int | None] = mapped_column(nullable=True)
-    game_launchers_enabled: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    game_launchers_enabled: Mapped[bool | None] = mapped_column(default=None)
     max_video_quality: Mapped[str | None] = mapped_column(
         nullable=True
     )  # 'sd', 'hd', 'fhd', 'uhd'
@@ -115,7 +128,9 @@ class User(Base):
     on_demand_fetch_limit: Mapped[int | None] = mapped_column(nullable=True)
     on_demand_fetch_period_minutes: Mapped[int | None] = mapped_column(nullable=True)
     indexer_api_requests_limit: Mapped[int | None] = mapped_column(nullable=True)
-    indexer_api_requests_period_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    indexer_api_requests_period_minutes: Mapped[int | None] = mapped_column(
+        nullable=True
+    )
     indexer_downloads_limit: Mapped[int | None] = mapped_column(nullable=True)
     indexer_downloads_period_minutes: Mapped[int | None] = mapped_column(nullable=True)
     playback_limit: Mapped[int | None] = mapped_column(nullable=True)

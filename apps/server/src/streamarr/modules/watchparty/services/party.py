@@ -28,7 +28,9 @@ from streamarr.modules.watchparty.services.access import (
     connected_member,
     discoverable,
     participating,
+    party_viewer,
     playable_party,
+    require_party,
     set_party_media,
 )
 
@@ -54,7 +56,8 @@ class WatchPartyService:
         Returns:
             Created session information
         """
-        # Create session
+        _, permissions = await party_viewer(self.db, user_id)
+        require_party(permissions, create=True)
         session = WatchParty(
             owner_id=user_id,
             name=data.name,

@@ -22,9 +22,15 @@ return {count, ttl}
 
 _SLIDING = """
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
-redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
-redis.call('EXPIRE', KEYS[1], ARGV[5])
+local amount = tonumber(ARGV[5])
+for i = 6, #ARGV, 2 do
+    local used = redis.call('ZCOUNT', KEYS[1], '(' .. ARGV[i], '+inf')
+    if used + amount > tonumber(ARGV[i + 1]) then return 0 end
+end
+for i = 1, amount do
+    redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3] .. ':' .. i)
+end
+redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1
 """
 
@@ -44,6 +50,9 @@ async def check_and_record(
     action: str,
     limit: int | None,
     period_minutes: int,
+    *,
+    additional: tuple[tuple[int, int], ...] = (),
+    amount: int = 1,
 ) -> bool:
     """
     Atomically check rate limit and record the action if allowed.
@@ -56,17 +65,24 @@ async def check_and_record(
     r = await get_redis()
     key = f"streamarr:ratelimit:{user_id}:{action}"
     now = time.time()
-    window_start = now - (period_minutes * 60)
+    windows = ((limit, period_minutes), *additional)
+    if amount < 1:
+        return False
+    longest = max(minutes for _, minutes in windows) * 60
+    bounds = [
+        value for count, minutes in windows for value in (now - minutes * 60, count)
+    ]
 
     accepted = await r.eval(
         _SLIDING,
         1,
         key,
-        window_start,
-        limit,
+        now - longest,
         now,
         str(uuid.uuid4()),
-        int(period_minutes * 60) + 60,
+        longest + 60,
+        amount,
+        *bounds,
     )
     if not accepted:
         logger.warning(
@@ -77,3 +93,19 @@ async def check_and_record(
             period_minutes,
         )
     return bool(accepted)
+
+
+async def check_permission_limit(
+    user_id: uuid.UUID, action: str, permissions, *, amount: int = 1
+) -> bool:
+    """Reserve actions once, atomically checking every applicable period."""
+    return await check_and_record(
+        user_id,
+        action,
+        getattr(permissions, action + "_limit"),
+        getattr(permissions, action + "_period_minutes"),
+        additional=tuple(
+            getattr(permissions, "additional_rate_limits", {}).get(action, ())
+        ),
+        amount=amount,
+    )

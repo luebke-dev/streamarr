@@ -16,7 +16,7 @@ from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
-    max_age_for_user,
+    catalog_limit,
     require_library_access_for_media_type,
 )
 from streamarr.shared.age_rating import age_filter_clause
@@ -55,5 +55,5 @@ def visibility_conditions(
             allowed_media_types(current_user, permissions, media_type)
         )
     ]
-    conditions.append(age_filter_clause(max_age_for_user(current_user)))
+    conditions.append(age_filter_clause(catalog_limit(current_user, permissions)))
     return conditions

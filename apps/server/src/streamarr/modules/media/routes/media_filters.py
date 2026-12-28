@@ -4,8 +4,11 @@ import uuid
 from typing import Annotated
 
 from fastapi import Query
+from sqlalchemy import and_
 
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.libraries.types.categories import MEDIA_TYPE_TO_LIBRARY
+from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.users.schemas.library_rules import LibraryKey
 
 _LIBRARY_TYPE_TO_MEDIA_TYPE = {
     "MOVIES": MediaType.MOVIES,
@@ -34,6 +37,10 @@ class MediaListQuery:
         self,
         media_type: MediaType | None = Query(None, description="Filter by media type"),
         library_guid: uuid.UUID | None = Query(None, description="Filter by library"),
+        library_kind: Annotated[
+            LibraryKey | None, Query(description="Include all media types of a library")
+        ] = None,
+        guids: Annotated[list[uuid.UUID] | None, Query(max_length=100)] = None,
         parent_guid: uuid.UUID | None = Query(
             None, description="Filter by parent (for episodes, tracks, etc.)"
         ),
@@ -138,6 +145,8 @@ class MediaListQuery:
     ) -> None:
         self.media_type = media_type
         self.library_guid = library_guid
+        self.library_kind = library_kind
+        self.guids = guids
         self.parent_guid = parent_guid
         self.search_term = search_term
         self.genre_id = genre_id
@@ -179,9 +188,20 @@ class MediaListQuery:
         return (self.page - 1) * self.per_page
 
     def service_kwargs(self) -> dict:
+        clauses = []
+        if self.guids:
+            clauses.append(MediaItem.guid.in_(self.guids))
+        if self.library_kind:
+            kinds = [
+                kind
+                for kind in MediaType
+                if MEDIA_TYPE_TO_LIBRARY.get(kind.value) == self.library_kind
+            ]
+            clauses.append(MediaItem.media_type.in_(kinds))
         return {
             "library_guid": self.library_guid,
             "media_type": self.media_type,
+            **({"catalog_filter": and_(*clauses)} if clauses else {}),
             "parent_guid": self.parent_guid,
             "genre_id": self.genre_id,
             "genre_ids": self.genre_ids,

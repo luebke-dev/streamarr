@@ -273,6 +273,10 @@ async def _playable_ids(a: Account, guid: UUID | None, playlist_guid: UUID | Non
     if guid is not None and playlist_guid is not None:
         raise IntegrationError("Select exactly one title or playlist.")
     if playlist_guid:
+        from streamarr.modules.media.services.media_access import time_denial
+
+        if time_denial(a.permissions, MediaType.SONGS):
+            raise IntegrationError("Music access time is restricted.")
         await owned_list(a, playlist_guid)
         queue = await lists.get_playlist_queue(a.db, playlist_guid, None, 0, a.user)
         ids = [row.media_item_guid for row in queue.items]
@@ -285,7 +289,11 @@ async def _playable_ids(a: Account, guid: UUID | None, playlist_guid: UUID | Non
         return ids, True
     if guid is None:
         raise IntegrationError("Select exactly one title or playlist.")
+    from streamarr.modules.media.services.media_access import time_denial
+
     item = await a.visible(guid)
+    if time_denial(a.permissions, item.media_type):
+        raise IntegrationError("Library access time is restricted.")
     if item.media_type == MediaType.SHOWS:
         episodes = await viewing_history.get_next_up(
             a.db, a.user, a.permissions, guid, 1, True

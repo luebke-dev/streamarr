@@ -76,7 +76,7 @@ from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.genre import GenreService
 from streamarr.modules.media.services.media_access import (
-    max_age_for_user,
+    catalog_limit,
 )
 from streamarr.modules.media.services.media_visibility import (
     media_types_for_library,
@@ -97,7 +97,9 @@ router = APIRouter()
 # These hints only subtract items. All new cards still pass normal authorization.
 ContinueHints = Annotated[
     list[uuid.UUID] | None,
-    Query(max_length=40, description="Additional media IDs currently shown in Continue"),
+    Query(
+        max_length=40, description="Additional media IDs currently shown in Continue"
+    ),
 ]
 
 _LAYOUT_RENDER_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=600"
@@ -136,7 +138,9 @@ def _media_type_enum(value: str | MediaType | None) -> MediaType | None:
         return None
 
 
-def _clamped_limit(value: Any, default: int = 20, maximum: int = _MAX_RENDERED_ITEMS) -> int:
+def _clamped_limit(
+    value: Any, default: int = 20, maximum: int = _MAX_RENDERED_ITEMS
+) -> int:
     try:
         return max(1, min(int(value or default), maximum))
     except (TypeError, ValueError):
@@ -154,17 +158,24 @@ def _layout_cache_key(
     current_user,
     permissions,
 ) -> str:
+    from streamarr.shared.age_rating import TitleFilter
+
+    limit = catalog_limit(current_user, permissions)
     token = {
         "scope": scope,
         "inventory": 3,
         "layout_guid": str(layout.guid),
-        "layout_updated_at": layout.updated_at.isoformat() if layout.updated_at else None,
+        "layout_updated_at": layout.updated_at.isoformat()
+        if layout.updated_at
+        else None,
         "sections": [row.model_dump(mode="json") for row in layout.sections],
         "user_guid": str(current_user.guid),
         "ui_language": getattr(current_user, "ui_language", None),
         "is_superuser": bool(getattr(current_user, "is_superuser", False)),
-        "parental_max_age": getattr(current_user, "parental_max_age", None),
-        "allowed_libraries": sorted(getattr(permissions, "allowed_libraries", []) or []),
+        "parental_max_age": limit.key() if isinstance(limit, TitleFilter) else limit,
+        "allowed_libraries": sorted(
+            getattr(permissions, "allowed_libraries", []) or []
+        ),
     }
     return hashlib.sha256(_json_dump(token).encode("utf-8")).hexdigest()
 
@@ -225,9 +236,15 @@ def _list_item_payload(entry) -> dict[str, Any] | None:
     item = dict(entry.item_data)
     item_guid = item.get("guid") or entry.item_guid
     item["guid"] = str(item_guid)
-    item_type = entry.item_type.value if hasattr(entry.item_type, "value") else str(entry.item_type)
+    item_type = (
+        entry.item_type.value
+        if hasattr(entry.item_type, "value")
+        else str(entry.item_type)
+    )
     item.setdefault("type", item_type)
-    item.setdefault("media_type", _LIST_ITEM_TYPE_TO_MEDIA_TYPE.get(item_type, item_type))
+    item.setdefault(
+        "media_type", _LIST_ITEM_TYPE_TO_MEDIA_TYPE.get(item_type, item_type)
+    )
     return item
 
 
@@ -243,7 +260,9 @@ async def _render_list_items(
         return []
 
     friend_watchers_for_user = None
-    if list_obj.update_source and list_obj.update_source.startswith("rec:friends_watching:"):
+    if list_obj.update_source and list_obj.update_source.startswith(
+        "rec:friends_watching:"
+    ):
         friend_watchers_for_user = str(current_user.guid)
 
     entries, _total = await service.get_items_with_data(
@@ -272,14 +291,20 @@ async def _render_list_section(
 
     if prefix:
         # A library can inherit Home's layout, but not its selection of sources.
-        source = f"{prefix}{media_type.lower()}" if media_type and prefix == "rec:for_you:" else None
+        source = (
+            f"{prefix}{media_type.lower()}"
+            if media_type and prefix == "rec:for_you:"
+            else None
+        )
         max_rows = _clamped_limit(config.get("max_rows"), 3, 20)
         lists, _total = await service.get_all(
             skip=0,
             limit=1 if source else max_rows,
             owner_guid=str(current_user.guid),
             current_user_guid=str(current_user.guid),
-            current_user_is_superuser=bool(getattr(current_user, "is_superuser", False)),
+            current_user_is_superuser=bool(
+                getattr(current_user, "is_superuser", False)
+            ),
             update_source=source,
             update_source_prefix=None if source else prefix,
         )
@@ -291,7 +316,9 @@ async def _render_list_section(
             if used:
                 unseen = ~media_ids(db, used)
                 available = unseen if available is None else available & unseen
-            items = await _render_list_items(service, list_obj, current_user, item_limit, media_type, available)
+            items = await _render_list_items(
+                service, list_obj, current_user, item_limit, media_type, available
+            )
             if items:
                 used.update(card_ids(items))
                 payload = summary.model_dump(mode="json")
@@ -299,7 +326,11 @@ async def _render_list_section(
                 rendered_lists.append(payload)
         if prefix == "rec:for_you:":
             trim_mixed_lists(rendered_lists, item_limit)
-        return {"rendered_prefix_lists": [group for group in rendered_lists if group["items"]]}
+        return {
+            "rendered_prefix_lists": [
+                group for group in rendered_lists if group["items"]
+            ]
+        }
 
     list_obj = None
     list_guid = config.get("list_guid")
@@ -311,7 +342,9 @@ async def _render_list_section(
             limit=1,
             owner_guid=str(current_user.guid),
             current_user_guid=str(current_user.guid),
-            current_user_is_superuser=bool(getattr(current_user, "is_superuser", False)),
+            current_user_is_superuser=bool(
+                getattr(current_user, "is_superuser", False)
+            ),
             update_source=config["list_update_source"],
         )
         list_obj = lists[0] if lists else None
@@ -327,7 +360,9 @@ async def _render_list_section(
     }
 
 
-def _search_payload(filters: dict[str, Any], media_type: str | None, limit: int) -> dict[str, Any]:
+def _search_payload(
+    filters: dict[str, Any], media_type: str | None, limit: int
+) -> dict[str, Any]:
     allowed_fields = SearchRequest.model_fields.keys()
     payload = {
         key: value
@@ -352,7 +387,9 @@ async def _render_search_items(
     sources: BrowseSources,
 ) -> list[dict[str, Any]]:
     request = SearchRequest(**_search_payload(filters, media_type, limit))
-    result = await search_local_content(db, request, current_user, permissions, sources=sources)
+    result = await search_local_content(
+        db, request, current_user, permissions, sources=sources
+    )
     return list(result.get("hits") or [])[:limit]
 
 
@@ -365,13 +402,17 @@ async def _render_latest_items(
     catalog_filter: ColumnElement[bool],
 ) -> list[dict[str, Any]]:
     media_type_filter = (
-        "MUSIC" if (media_type or "").upper() == "MUSIC" else _media_type_enum(media_type)
+        "MUSIC"
+        if (media_type or "").upper() == "MUSIC"
+        else _media_type_enum(media_type)
     )
     if media_type and media_type_filter is None:
         return []
     conditions = visibility_conditions(current_user, permissions, media_type_filter)
     items = await SuggestionService(db).latest([*conditions, catalog_filter], limit)
-    summaries = await media_summaries(db, items, getattr(current_user, "ui_language", None))
+    summaries = await media_summaries(
+        db, items, getattr(current_user, "ui_language", None)
+    )
     return [summary.model_dump(mode="json") for summary in summaries]
 
 
@@ -441,7 +482,11 @@ async def _render_trending_items(
             "SHOWS": "trending_shows",
             "GAMES": "trending_games",
         }
-        sources = [source_by_type[media_type.upper()]] if media_type.upper() in source_by_type else []
+        sources = (
+            [source_by_type[media_type.upper()]]
+            if media_type.upper() in source_by_type
+            else []
+        )
 
     service = ListService(db, viewer=current_user)
     groups: list[list[dict[str, Any]]] = []
@@ -451,15 +496,23 @@ async def _render_trending_items(
             limit=1,
             owner_guid=None,
             current_user_guid=str(current_user.guid),
-            current_user_is_superuser=bool(getattr(current_user, "is_superuser", False)),
+            current_user_is_superuser=bool(
+                getattr(current_user, "is_superuser", False)
+            ),
             update_source=source,
         )
         if not lists:
             continue
-        groups.append(await _render_list_items(service, lists[0], current_user, 10, media_type, catalog_filter))
+        groups.append(
+            await _render_list_items(
+                service, lists[0], current_user, 10, media_type, catalog_filter
+            )
+        )
     # Keep provider ranking within each library. Concatenation filled all
     # twenty slots with movies and shows before a game could appear.
-    return [item for row in zip_longest(*groups) for item in row if item is not None][:20]
+    return [item for row in zip_longest(*groups) for item in row if item is not None][
+        :20
+    ]
 
 
 async def _render_section(
@@ -476,16 +529,25 @@ async def _render_section(
     limit = _clamped_limit(config.get("max_items"), 20)
 
     # A row inherited from Home can narrow a library to a subtype, never switch libraries.
-    configured = config.get("media_type") or (config.get("filters") or {}).get("media_type")
-    if media_type and configured and category_for(configured) != category_for(media_type):
+    configured = config.get("media_type") or (config.get("filters") or {}).get(
+        "media_type"
+    )
+    if (
+        media_type
+        and configured
+        and category_for(configured) != category_for(media_type)
+    ):
         return {"rendered_items": []}
 
     if section_type == SectionType.ALL_GENRES.value:
         criteria = {"availability": "ready", **(config.get("filters") or {})}
         request = SearchRequest(**_search_payload(criteria, media_type, limit))
         genre_filters = LocalSearchService.catalog_filters(
-            request=request, media_type_enum=None, user_guid=current_user.guid,
-            max_age=None, allowed_media_types=None,
+            request=request,
+            media_type_enum=None,
+            user_guid=current_user.guid,
+            max_age=None,
+            allowed_media_types=None,
         )
         if (mode := genre_filters.pop("availability")) in ("local", "releases"):
             catalog_filter = catalog_filter & sources.condition(mode)
@@ -499,8 +561,12 @@ async def _render_section(
 
     if section_type == SectionType.LATEST_ITEMS.value:
         items = await _render_latest_items(
-            db, current_user, permissions, config.get("media_type") or media_type,
-            limit, catalog_filter,
+            db,
+            current_user,
+            permissions,
+            config.get("media_type") or media_type,
+            limit,
+            catalog_filter,
         )
         return {"rendered_items": items}
 
@@ -513,9 +579,16 @@ async def _render_section(
         catalog_filter = catalog_filter & artwork
     source_type = config.get("source_type")
     if section_type == SectionType.LIST.value or (
-        hero and (source_type == "list" or config.get("list_guid") or config.get("list_update_source"))
+        hero
+        and (
+            source_type == "list"
+            or config.get("list_guid")
+            or config.get("list_update_source")
+        )
     ):
-        return await _render_list_section(db, section, current_user, media_type, catalog_filter)
+        return await _render_list_section(
+            db, section, current_user, media_type, catalog_filter
+        )
 
     if section_type in {SectionType.DYNAMIC_SEARCH.value, SectionType.GENRE.value} or (
         hero and source_type == "dynamic_search"
@@ -524,7 +597,13 @@ async def _render_section(
         if section_type == SectionType.GENRE.value and config.get("genre_id"):
             filters["genre_id"] = config["genre_id"]
         items = await _render_search_items(
-            db, filters, media_type, current_user, permissions, limit, sources,
+            db,
+            filters,
+            media_type,
+            current_user,
+            permissions,
+            limit,
+            sources,
         )
         return {"rendered_items": items}
 
@@ -532,18 +611,32 @@ async def _render_section(
         if (media_type or "").upper() == "MUSIC" and not source_type:
             # There is no trending feed for music. An album may be available via its tracks.
             albums = await _render_search_items(
-                db, {"media_type": "ALBUMS", "sort_by": "created_at"},
-                media_type, current_user, permissions, limit, sources,
+                db,
+                {"media_type": "ALBUMS", "sort_by": "created_at"},
+                media_type,
+                current_user,
+                permissions,
+                limit,
+                sources,
             )
             return {"rendered_items": albums}
-        items = await _render_trending_items(db, media_type, current_user, catalog_filter)
+        items = await _render_trending_items(
+            db, media_type, current_user, catalog_filter
+        )
         return {"rendered_items": items[:limit]}
     if section_type == SectionType.FAVORITES.value:
-        items = await _render_favorite_items(db, section, media_type, current_user, catalog_filter)
+        items = await _render_favorite_items(
+            db, section, media_type, current_user, catalog_filter
+        )
         return {"rendered_items": items}
     if section_type == SectionType.TRAILERS.value:
         items = await _render_trailer_items(
-            db, section, media_type, current_user, permissions, catalog_filter,
+            db,
+            section,
+            media_type,
+            current_user,
+            permissions,
+            catalog_filter,
         )
         return {"rendered_items": items}
     return {}
@@ -553,16 +646,18 @@ async def _render_section(
 # renders empty for the current user, we drop it from the rendered
 # payload so the client doesn't have to flicker through a "loading"
 # state on a section that will end up hidden anyway.
-_PRERENDERED_SECTION_TYPES: frozenset[str] = frozenset({
-    SectionType.LATEST_ITEMS.value,
-    SectionType.DYNAMIC_SEARCH.value,
-    SectionType.GENRE.value,
-    SectionType.ALL_GENRES.value,
-    SectionType.LIST.value,
-    SectionType.HERO_CAROUSEL.value,
-    SectionType.FAVORITES.value,
-    SectionType.TRAILERS.value,
-})
+_PRERENDERED_SECTION_TYPES: frozenset[str] = frozenset(
+    {
+        SectionType.LATEST_ITEMS.value,
+        SectionType.DYNAMIC_SEARCH.value,
+        SectionType.GENRE.value,
+        SectionType.ALL_GENRES.value,
+        SectionType.LIST.value,
+        SectionType.HERO_CAROUSEL.value,
+        SectionType.FAVORITES.value,
+        SectionType.TRAILERS.value,
+    }
+)
 
 
 def _section_has_content(section_payload: dict[str, Any]) -> bool:
@@ -629,7 +724,9 @@ async def _render_layout_payload(
     if isinstance(layout, PageLayout):
         layout = page_for_viewer(layout, media_type, current_user)
     payload = layout.model_dump(mode="json", exclude={"sections"})
-    sources = await browse_sources(db, max_age_for_user(current_user), media_type)
+    sources = await browse_sources(
+        db, catalog_limit(current_user, permissions), media_type
+    )
     visible = await visible_catalog(db, current_user, permissions)
     used: set[uuid.UUID] = set()
     grouped = sources.grouped(db)
@@ -646,15 +743,27 @@ async def _render_layout_payload(
             try:
                 if section.section_type == SectionType.CONTINUE_WATCHING:
                     used.update(continuing or ())
-                    used.update(await continue_ids(
-                        db, section, media_type, current_user, permissions, visible & sources.condition()
-                    ))
+                    used.update(
+                        await continue_ids(
+                            db,
+                            section,
+                            media_type,
+                            current_user,
+                            permissions,
+                            visible & sources.condition(),
+                        )
+                    )
                 else:
                     remaining = grouped.excluding(db, used)
                     section_payload.update(
                         await _render_section(
-                            db, section, media_type, current_user, permissions,
-                            visible & remaining.condition(), remaining,
+                            db,
+                            section,
+                            media_type,
+                            current_user,
+                            permissions,
+                            visible & remaining.condition(),
+                            remaining,
                         )
                     )
                     used.update(card_ids(section_cards(section_payload)))
@@ -686,10 +795,14 @@ async def _render_layout_payload(
     if any(s.is_enabled for s in layout.sections) and not cards and not used:
         catalog = select(MediaItem.guid).where(visible)
         if media_type:
-            catalog = catalog.where(MediaItem.media_type.in_(media_types_for_library(media_type)))
-        any_title, any_source = (await db.execute(
-            select(catalog.exists(), catalog.where(sources.condition()).exists())
-        )).one()
+            catalog = catalog.where(
+                MediaItem.media_type.in_(media_types_for_library(media_type))
+            )
+        any_title, any_source = (
+            await db.execute(
+                select(catalog.exists(), catalog.where(sources.condition()).exists())
+            )
+        ).one()
         payload["catalog_empty"] = not any_title
         payload["only_metadata"] = any_title and not any_source
     if dropped:
@@ -757,11 +870,15 @@ async def _render_layout_response(
     continuing: list[uuid.UUID] | None = None,
 ) -> Response:
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
 
     # ``drop_empty`` feeds the cache key so the drop=true and drop=false
     # responses don't share storage.
-    scope_with_flag = f"{scope}|library={media_type or ''}|drop_empty={int(bool(drop_empty))}"
+    scope_with_flag = (
+        f"{scope}|library={media_type or ''}|drop_empty={int(bool(drop_empty))}"
+    )
     page = page_for_viewer(layout, media_type, current_user)
     key = _layout_cache_key(page, scope_with_flag, current_user, permissions)
     if_none_match = request.headers.get("if-none-match")
@@ -789,7 +906,9 @@ async def _render_layout_response(
                 continuing=continuing,
             )
         if continuing:
-            return JSONResponse(content=payload, headers={"Cache-Control": "private, no-store"})
+            return JSONResponse(
+                content=payload, headers={"Cache-Control": "private, no-store"}
+            )
         etag = _payload_etag(payload)
         await _write_render_cache(key, payload, etag)
         record_layout_cache_event("miss")
@@ -802,7 +921,9 @@ async def _render_layout_response(
         return JSONResponse(content=payload, headers=headers)
     except Exception:
         logger.exception("Failed to render page layout %s", layout.guid)
-        stale = None if continuing else await _read_render_cache(RENDER_STALE_PREFIX, key)
+        stale = (
+            None if continuing else await _read_render_cache(RENDER_STALE_PREFIX, key)
+        )
         if stale:
             record_layout_cache_event("stale")
             etag = stale.get("etag") or _payload_etag(stale["payload"])
@@ -835,7 +956,9 @@ async def get_layout_by_slug(
     service = PageLayoutService(db)
     layout = await service.get_layout_by_slug(slug)
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
     media_type = layout.library.type if layout.library and slug != "home" else None
     return page_for_viewer(layout, media_type, current_user, defaults=defaults)
@@ -859,7 +982,9 @@ async def get_rendered_layout_by_slug(
     """
     service = PageLayoutService(db)
     layout = await service.get_layout_by_slug(slug)
-    media_type = layout.library.type if layout and layout.library and slug != "home" else None
+    media_type = (
+        layout.library.type if layout and layout.library and slug != "home" else None
+    )
     return await _render_layout_response(
         db,
         request,
@@ -886,9 +1011,13 @@ async def get_layout_for_library(
     service = PageLayoutService(db)
     layout = await service.get_layout_for_library(library_guid)
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
-    media_type = await db.scalar(select(Library.type).where(Library.guid == library_guid))
+    media_type = await db.scalar(
+        select(Library.type).where(Library.guid == library_guid)
+    )
     if not media_type:
         # A definition can exist before a library is registered. It has no personal scope yet.
         return PageLayoutRead.model_validate(layout)
@@ -919,7 +1048,9 @@ async def get_rendered_layout_for_library(
         else await db.scalar(select(Library.type).where(Library.guid == library_guid))
     )
     if not media_type:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Library not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
+        )
     return await _render_layout_response(
         db,
         request,
@@ -946,7 +1077,9 @@ async def get_layout_for_media_type(
     service = PageLayoutService(db)
     layout = await service.get_layout_for_media_type(media_type.upper())
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     response.headers["Cache-Control"] = _LAYOUT_CACHE_CONTROL
     return page_for_viewer(layout, media_type, current_user, defaults=defaults)
 
@@ -1059,7 +1192,9 @@ async def get_layout(
     service = PageLayoutService(db)
     layout = await service.get_layout_by_guid(layout_guid)
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     return layout
 
 
@@ -1080,7 +1215,9 @@ async def update_layout(
         is_active=data.is_active,
     )
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     logger.info("Admin %s updated page layout %s", current_user.guid, layout_guid)
     await clear_rendered_layout_cache("page_layout_changed")
     return layout
@@ -1096,7 +1233,9 @@ async def delete_layout(
     service = PageLayoutService(db)
     deleted = await service.delete_layout(layout_guid)
     if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     logger.info("Admin %s deleted page layout %s", current_user.guid, layout_guid)
     await clear_rendered_layout_cache("page_layout_changed")
 
@@ -1122,7 +1261,9 @@ async def add_section(
     # Verify layout exists
     layout = await service.get_layout_by_guid(layout_guid)
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
 
     section = await service.add_section(
         layout_guid=layout_guid,
@@ -1132,7 +1273,12 @@ async def add_section(
         config=data.config,
         is_enabled=data.is_enabled,
     )
-    logger.info("Admin %s added section %s to layout %s", current_user.guid, section.guid, layout_guid)
+    logger.info(
+        "Admin %s added section %s to layout %s",
+        current_user.guid,
+        section.guid,
+        layout_guid,
+    )
     await clear_rendered_layout_cache("page_layout_changed")
     return section
 
@@ -1149,7 +1295,9 @@ async def update_section(
     service = PageLayoutService(db)
     section = await service.get_section_by_guid(section_guid)
     if not section or section.layout_guid != layout_guid:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Section not found"
+        )
 
     updated = await service.update_section(
         section_guid,
@@ -1159,7 +1307,12 @@ async def update_section(
         config=data.config,
         is_enabled=data.is_enabled,
     )
-    logger.info("Admin %s updated section %s in layout %s", current_user.guid, section_guid, layout_guid)
+    logger.info(
+        "Admin %s updated section %s in layout %s",
+        current_user.guid,
+        section_guid,
+        layout_guid,
+    )
     await clear_rendered_layout_cache("page_layout_changed")
     return updated
 
@@ -1178,10 +1331,17 @@ async def delete_section(
     service = PageLayoutService(db)
     section = await service.get_section_by_guid(section_guid)
     if not section or section.layout_guid != layout_guid:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Section not found"
+        )
 
     await service.delete_section(section_guid)
-    logger.info("Admin %s deleted section %s from layout %s", current_user.guid, section_guid, layout_guid)
+    logger.info(
+        "Admin %s deleted section %s from layout %s",
+        current_user.guid,
+        section_guid,
+        layout_guid,
+    )
     await clear_rendered_layout_cache("page_layout_changed")
 
 
@@ -1196,6 +1356,8 @@ async def reorder_sections(
     service = PageLayoutService(db)
     layout = await service.reorder_sections(layout_guid, data.section_order)
     if not layout:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Layout not found"
+        )
     await clear_rendered_layout_cache("page_layout_changed")
     return layout

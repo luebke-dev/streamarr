@@ -17,7 +17,8 @@ from streamarr.modules.media.schemas.media import (
 )
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
-    max_age_for_user,
+    catalog_limit,
+    lock_fields,
     require_library_access_for_media_type,
     require_media_read_access,
 )
@@ -47,7 +48,7 @@ async def media_page(
     filter_kwargs = {
         **filters,
         "user_guid": current_user.guid,
-        "max_age": max_age_for_user(current_user),
+        "max_age": catalog_limit(current_user, permissions),
         "allowed_media_types": allowed_media_types_for_permissions(
             current_user, permissions
         ),
@@ -113,8 +114,12 @@ async def get_media_item(
         permissions,
         media_item,
         hide_age_denials=True,
+        metadata=True,
     )
 
+    denial = lock_fields(current_user, permissions, media_item)
+    if denial:
+        load_files = load_releases = False
     item_dict = await MediaDetailService(db).build_detail_payload(
         media_item,
         library_service=service,
@@ -124,6 +129,13 @@ async def get_media_item(
         load_external_ids=load_external_ids,
     )
     if media_item.media_type == MediaType.GAMES:
-        editions = await game_editions(db, max_age_for_user(current_user))
+        editions = await game_editions(db, catalog_limit(current_user, permissions))
         item_dict["game_editions"] = editions.choices(media_item.guid)
+    if denial:
+        item_dict.update(
+            **denial,
+            files=[],
+            releases=[],
+            extra_data=None,
+        )
     return MediaItemDetail(**item_dict)

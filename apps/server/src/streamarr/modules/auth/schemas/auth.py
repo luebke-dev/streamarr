@@ -43,6 +43,9 @@ class UserInfo(BaseModel):
     parental_max_age: int | None = None
     # Permission hints for frontend
     allowed_libraries: list[str] | None = None
+    party_join: bool = True
+    party_create: bool = True
+    party_control: bool = True
 
 
 class AuthStatus(BaseModel):

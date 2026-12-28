@@ -447,3 +447,60 @@ async def test_paired_screen_requires_approval_and_rechecks_ownership(
     runner["user_id"] = str(uuid4())
     assert (await status()).status_code == 404
     command.assert_awaited_once()
+
+
+@pytest.mark.parametrize("right", ["party_join", "party_control", "party_create"])
+async def test_couch_and_qr_cannot_bypass_party_policy(
+    client, user_headers, db_session, test_user, game_media, monkeypatch, right
+):
+    setattr(test_user, right, False)
+    await db_session.commit()
+    command = AsyncMock()
+    monkeypatch.setattr(coordinator, "session_command", command)
+    url = f"/api/coordinator/launch/{game_media.guid}"
+    for data in (
+        {"couch": "guest"},
+        {"controllers": 2},
+        {"couch": "host", "invited": True},
+    ):
+        assert (
+            await client.post(url, headers=user_headers, json=data)
+        ).status_code == 403
+    assert (
+        await client.post(
+            PREFIX + "create",
+            headers=user_headers,
+            json={"media_id": str(game_media.guid), "slot": 2},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            PREFIX + "controller",
+            headers=user_headers,
+            json={"action": "open", "session_id": SID},
+        )
+    ).status_code == 403
+    api.launch_session.assert_not_awaited()
+    command.assert_not_awaited()
+
+
+async def test_couch_locks_its_platform_for_both_screen_and_owner(
+    client, admin_headers, user_headers, test_user, db_session, offered, runner
+):
+    test_user.library_rules = {"games": {"platforms": ["snes"]}}
+    await db_session.commit()
+    response = await client.post(
+        PREFIX + "approve", headers=admin_headers, json=offered
+    )
+    assert response.status_code == 404
+    api.launch_session.assert_not_awaited()
+    test_user.library_rules = {"games": {"platforms": ["pc"]}}
+    await db_session.commit()
+    assert (
+        await client.post(PREFIX + "approve", headers=admin_headers, json=offered)
+    ).status_code == 200
+    runner["platform"] = "snes"
+    response = await client.post(
+        PREFIX + "display", headers=user_headers, json={**offered, "action": "ticket"}
+    )
+    assert response.status_code == 404

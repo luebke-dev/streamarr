@@ -21,8 +21,7 @@ from streamarr.modules.settings.services.store import SettingsService
 SETTING = "plugin.games.allowed_platforms"
 
 
-async def offered_platforms(db: AsyncSession) -> frozenset[str]:
-    values = await SettingsService(db).get(SETTING, [])
+def configured_platforms(values: list[str] | None) -> frozenset[str]:
     if not values:
         return SUPPORTED_PLATFORMS
     return (
@@ -33,6 +32,31 @@ async def offered_platforms(db: AsyncSession) -> frozenset[str]:
         )
         & SUPPORTED_PLATFORMS
     )
+
+
+def platform_allowed(permissions, platform: str | None) -> bool:
+    """A missing session platform is never proof of a restricted player's right."""
+    allowed = getattr(permissions, "game_platforms", None)
+    return allowed is None or platform in allowed
+
+
+async def offered_platforms(db: AsyncSession, permissions=None) -> frozenset[str]:
+    choices = configured_platforms(await SettingsService(db).get(SETTING, []))
+    allowed = getattr(permissions, "game_platforms", None)
+    return choices if allowed is None else choices.intersection(allowed)
+
+
+def platform_permissions(available: frozenset[str], sources) -> dict[str, str] | None:
+    """A group or account can narrow, never expand, another platform selection."""
+    for source in sources:
+        rule = source.rules.get("games")
+        if rule is not None and rule.platforms is not None:
+            available = available.intersection(rule.platforms)
+    if available == SUPPORTED_PLATFORMS:
+        return None
+    return {
+        slug: platform_label(slug) for slug in sorted(available, key=platform_label)
+    }
 
 
 async def selection(db: AsyncSession, names: list[str]) -> dict:

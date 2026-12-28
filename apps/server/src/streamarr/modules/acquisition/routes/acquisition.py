@@ -26,7 +26,11 @@ from streamarr.modules.acquisition.models.media_watch import (
     MediaRequest,
 )
 from streamarr.modules.acquisition.services import acquisition as ac
-from streamarr.modules.acquisition.services import issue_actions
+from streamarr.modules.acquisition.services import (
+    issue_actions,
+    stream_grants,
+    stream_requests,
+)
 from streamarr.modules.acquisition.services import requests as media_requests
 from streamarr.modules.acquisition.services.events import record
 from streamarr.modules.acquisition.services.requests import (
@@ -84,6 +88,69 @@ class Monitor(BaseModel):
 
 class Manual(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
+
+
+@router.post(
+    "/item/{guid}/access",
+    dependencies=[
+        Depends(
+            rate_limit(max_calls=5, window_seconds=300, scope="request_stream_access")
+        )
+    ],
+)
+async def request_stream_access(
+    guid: UUID,
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+) -> stream_requests.AccessRow:
+    return await stream_requests.submit(db, user, permissions, guid)
+
+
+@router.post(
+    "/time/{library}/{reason}",
+    dependencies=[
+        Depends(
+            rate_limit(max_calls=5, window_seconds=300, scope="request_library_time")
+        )
+    ],
+)
+async def request_library_time(
+    library: str,
+    reason: stream_requests.TimeReason,
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+) -> stream_requests.AccessRow:
+    return await stream_requests.submit_time(db, user, permissions, library, reason)
+
+
+@router.get("/access")
+async def access_requests(
+    db: DatabaseSession,
+    user: CurrentUser,
+    permissions: UserPermissionsDep,
+    offset: int = Query(0, ge=0),
+    mine: bool = False,
+) -> list[stream_requests.AccessRow]:
+    if mine and user.is_superuser:
+        return []
+    return await stream_requests.pending(db, user, permissions, offset)
+
+
+@router.post("/access/{guid}/finish", status_code=204)
+async def finish_access(guid: UUID, db: DatabaseSession, user: CurrentUser) -> None:
+    await stream_grants.finish_access(db, user.guid, guid)
+
+
+@router.post("/access/{guid}")
+async def decide_stream_access(
+    guid: UUID,
+    decision: stream_requests.ReviewDecision,
+    db: DatabaseSession,
+    admin: CurrentSuperuser,
+) -> stream_requests.AccessRow:
+    return await stream_requests.decide(db, admin, guid, decision)
 
 
 @router.post("/item/{guid}/requests", response_model=ThreadDetails)

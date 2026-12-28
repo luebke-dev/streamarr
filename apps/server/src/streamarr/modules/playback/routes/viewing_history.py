@@ -545,9 +545,26 @@ async def _record_playstate(
     permissions: UserPermissionsDep,
     data: PlaystateReport,
 ) -> PlaystateReportResponse:
-    media_item = await get_visible_media_item(
-        db, data.content_guid, current_user, permissions
-    )
+    granted = None
+    if data.client_session_id and getattr(permissions, "request_access", False):
+        from streamarr.modules.acquisition.services.stream_grants import (
+            for_stream,
+            media_ref,
+        )
+
+        candidate = await db.get(MediaItem, data.content_guid)
+        if candidate:
+            reference = media_ref(data.client_session_id)
+            checked = await for_stream(
+                db, current_user, permissions, candidate, reference
+            )
+            if checked.stream_exception == data.content_guid:
+                granted = reference
+                media_item = candidate
+    if not granted:
+        media_item = await get_visible_media_item(
+            db, data.content_guid, current_user, permissions
+        )
 
     device = None
     if data.device_guid:
@@ -588,6 +605,13 @@ async def _record_playstate(
             is_playing=is_playing,
             completed=progress_percentage == 100,
         )
+
+    if granted and data.event_name in {"stop", "finish"}:
+        from streamarr.modules.acquisition.services.stream_grants import (
+            finish_reference,
+        )
+
+        await finish_reference(db, current_user.guid, granted)
 
     history_data = ViewingHistoryCreate(
         content_type=data.media_type or "media",

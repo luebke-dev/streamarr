@@ -23,7 +23,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.modules.media.services.media_access import (
-    max_age_for_user,
+    catalog_limit,
     require_library_access,
 )
 from streamarr.modules.search.schemas.search import (
@@ -61,9 +61,9 @@ async def _stream_search(
         await asyncio.wait((ready, task), return_when=asyncio.FIRST_COMPLETED)
         if not task.done():
             page = SearchResponse[dict[str, Any]].model_validate(ready.result())
-            yield '{"preview":' + page.model_dump_json(exclude_none=True) + '}\n'
+            yield '{"preview":' + page.model_dump_json(exclude_none=True) + "}\n"
         final = SearchResponse[dict[str, Any]].model_validate(await task)
-        yield '{"result":' + final.model_dump_json(exclude_none=True) + '}\n'
+        yield '{"result":' + final.model_dump_json(exclude_none=True) + "}\n"
     except Exception:
         # Headers may already have been sent. A truncated preview is never a full result.
         logger.exception("Streaming search failed")
@@ -74,7 +74,9 @@ async def _stream_search(
             await asyncio.gather(task, return_exceptions=True)
 
 
-@router.post("/", response_model=SearchResponse, responses={200: {"content": {NDJSON: {}}}})
+@router.post(
+    "/", response_model=SearchResponse, responses={200: {"content": {NDJSON: {}}}}
+)
 async def search_all_content(
     search_request: SearchRequest,
     current_user: CurrentUser,
@@ -86,19 +88,35 @@ async def search_all_content(
     """Search active catalogs or browse the local library. Interactive clients can opt into a preview."""
     query = (search_request.query or "").strip()
     category = (search_request.media_type or "").upper()
-    if search_request.search_type == SearchType.ALL and (category == "MUSIC" or music_subtype(category)):
-        search_request = search_request.model_copy(update={"search_type": SearchType.MUSIC})
+    if search_request.search_type == SearchType.ALL and (
+        category == "MUSIC" or music_subtype(category)
+    ):
+        search_request = search_request.model_copy(
+            update={"search_type": SearchType.MUSIC}
+        )
 
     # Provider data has no trustworthy age rating. Finish every permission check
     # before opening a stream and never send a provider preview for gated accounts.
-    local = not query or max_age_for_user(current_user) is not None or search_request.has_library_filters
+    local = (
+        not query
+        or catalog_limit(current_user, permissions) is not None
+        or search_request.has_library_filters
+    )
     if not local:
-        require_library_access(current_user, permissions, SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value))
+        require_library_access(
+            current_user,
+            permissions,
+            SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value),
+        )
 
     async def resolve(on_preview: search.Preview | None) -> dict[str, Any]:
         if local:
             result = await local_queries.browse_visible(
-                search_service, search_request, current_user, permissions, check_search_type=bool(query)
+                search_service,
+                search_request,
+                current_user,
+                permissions,
+                check_search_type=bool(query),
             )
         else:
             result = await search_service.search(
@@ -109,19 +127,33 @@ async def search_all_content(
                 on_preview=on_preview,
             )
             if result.get("hits"):
-                result["hits"] = await search_service.enrich_with_library_status(result["hits"])
+                result["hits"] = await search_service.enrich_with_library_status(
+                    result["hits"]
+                )
 
-        if query and search_request.page == 1 and not search_request.has_library_filters:
+        if (
+            query
+            and search_request.page == 1
+            and not search_request.has_library_filters
+        ):
             list_hits = await search_service.search_lists(query, current_user.guid)
             if list_hits:
                 result["list_hits"] = list_hits
         return result
 
-    if not local and search_request.page == 1 and accept.split(",", 1)[0].strip() == NDJSON:
+    if (
+        not local
+        and search_request.page == 1
+        and accept.split(",", 1)[0].strip() == NDJSON
+    ):
         return StreamingResponse(
             _stream_search(resolve),
             media_type=NDJSON,
-            headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no", "Vary": "Accept"},
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Accel-Buffering": "no",
+                "Vary": "Accept",
+            },
         )
 
     try:
@@ -130,7 +162,9 @@ async def search_all_content(
         raise
     except Exception as exc:
         logger.error("Search error: %s", exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Search failed") from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Search failed"
+        ) from exc
 
 
 @router.post("/local", response_model=SearchResponse)
@@ -152,7 +186,9 @@ async def search_local_content(
     Returns:
         SearchResponse: Search results from the local database.
     """
-    return await local_queries.search_local_content(db, search_request, current_user, permissions)
+    return await local_queries.search_local_content(
+        db, search_request, current_user, permissions
+    )
 
 
 class GetOrImportRequest(BaseModel):
@@ -196,7 +232,14 @@ async def get_or_import_media_item(
         HTTPException 404: When the import failed.
     """
     if request.media_type.upper() not in (
-        "MOVIES", "SHOWS", "GAMES", "MUSIC", "ARTISTS", "ALBUMS", "SONGS", "BOOKS",
+        "MOVIES",
+        "SHOWS",
+        "GAMES",
+        "MUSIC",
+        "ARTISTS",
+        "ALBUMS",
+        "SONGS",
+        "BOOKS",
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -216,12 +259,20 @@ async def get_or_import_media_item(
     music_ids = {}
     if request.media_type.upper() in ("MUSIC", "ARTISTS", "ALBUMS", "SONGS"):
         if not request.musicbrainz_id:
-            raise HTTPException(status_code=400, detail="musicbrainz_id is required for music")
+            raise HTTPException(
+                status_code=400, detail="musicbrainz_id is required for music"
+            )
         music_ids["musicbrainz_id"] = str(request.musicbrainz_id)
         if request.media_type.upper() == "SONGS":
             if not request.album_mbid or not request.release_mbid:
-                raise HTTPException(status_code=400, detail="A recording requires its release group and release")
-            music_ids.update(album_mbid=str(request.album_mbid), release_mbid=str(request.release_mbid))
+                raise HTTPException(
+                    status_code=400,
+                    detail="A recording requires its release group and release",
+                )
+            music_ids.update(
+                album_mbid=str(request.album_mbid),
+                release_mbid=str(request.release_mbid),
+            )
     elif request.musicbrainz_id:
         raise HTTPException(status_code=400, detail="Expected a music media type")
 

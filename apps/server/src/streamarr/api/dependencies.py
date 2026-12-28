@@ -56,8 +56,10 @@ async def get_user_permissions(
     user: CurrentUser, db: DatabaseSession
 ) -> EffectivePermissions:
     """Get effective permissions for the current user."""
-    service = PermissionService(db)
-    return await service.resolve_user_permissions(user.guid)
+    current = getattr(user, "_request_permissions", None)
+    if isinstance(current, EffectivePermissions) and current.user_id == user.guid:
+        return current
+    return await PermissionService(db).resolve_user_permissions(user.guid)
 
 
 UserPermissionsDep = Annotated[EffectivePermissions, Depends(get_user_permissions)]

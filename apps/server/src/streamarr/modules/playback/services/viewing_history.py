@@ -682,14 +682,14 @@ class ViewingHistoryService:
                     catalog_condition,
                 )
                 from streamarr.modules.media.services.media_access import (
-                    max_age_for_user,
+                    catalog_limit,
                 )
 
                 # Resolve the actual next episode first. Continue cards point at
                 # playable leaves, so sibling files must not qualify this target.
                 if catalog_filter is None:
                     sources = await browse_sources(
-                        self.db, max_age_for_user(user), include_parents=False
+                        self.db, catalog_limit(user, permissions), include_parents=False
                     )
                     catalog_filter = await catalog_condition(
                         self.db, user, permissions, sources=sources

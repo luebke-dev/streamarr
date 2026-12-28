@@ -360,7 +360,9 @@ async def get_media_images(
     item_guid: uuid.UUID,
 ):
     """Return poster/backdrop image paths for a media item."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, current_user, permissions, metadata=True
+    )
 
     return MediaImagesResponse(
         poster_path=media_item.poster_path,
@@ -380,7 +382,9 @@ async def search_media_remote_images(
     include_language_neutral: bool = Query(True),
 ):
     """Return remote image candidates stored for a media item."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, current_user, permissions, metadata=True
+    )
 
     provider_filter = provider.strip().lower() if provider else None
     candidates = []
@@ -481,7 +485,9 @@ async def get_media_image_transform(
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
     """Return a normalized image transform descriptor for clients/proxies."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, current_user, permissions, metadata=True
+    )
 
     source_url = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
@@ -544,7 +550,9 @@ async def proxy_media_image(
         for size in (width, height, max_width, max_height, fill_width, fill_height)
     ):
         raise HTTPException(422, "Connected clients can request artwork up to 1024px")
-    media_item = await get_visible_media_item(db, item_guid, caller.user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, caller.user, permissions, metadata=True
+    )
     # Follow the visible hierarchy only. A song can contain a copy of its
     # album's local URL. Never follow a media ID taken from the URL itself.
     remaining = 2 if fallback else 0
@@ -564,7 +572,7 @@ async def proxy_media_image(
             )
         remaining -= 1
         media_item = await get_visible_media_item(
-            db, media_item.parent_guid, caller.user, permissions
+            db, media_item.parent_guid, caller.user, permissions, metadata=True
         )
 
     # Use the same CDN variants and cache as the library, including episode stills.
@@ -732,7 +740,9 @@ async def get_uploaded_media_image_content(
     asset_name: str,
 ):
     """Serve locally uploaded poster/backdrop content selected for a media item."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, current_user, permissions, metadata=True
+    )
 
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path
@@ -765,7 +775,9 @@ async def transform_uploaded_media_image_content(
     fill_height: int | None = Query(None, ge=1, le=8192),
 ):
     """Serve resized/transcoded content for a locally uploaded poster/backdrop."""
-    media_item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, item_guid, current_user, permissions, metadata=True
+    )
 
     selected_path = (
         media_item.poster_path if image_type == "poster" else media_item.backdrop_path

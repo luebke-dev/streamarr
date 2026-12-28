@@ -592,6 +592,9 @@ async def update_user_permission_overrides(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
+    from streamarr.modules.users.services.library_rules import validate_titles
+
+    await validate_titles(db, overrides.library_rules)
     updated_user = await service.update_permission_overrides(
         user, overrides.model_dump(exclude_unset=True)
     )
@@ -701,14 +704,7 @@ async def update_user_parental_control(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    if user.is_superuser and settings.parental_max_age is not None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail="Administrators have unrestricted access",
-        )
-    user.parental_max_age = settings.parental_max_age
-    await db.commit()
-    await db.refresh(user)
+    await service.update_permission_overrides(user, settings.model_dump())
     return UserParentalControl(parental_max_age=user.parental_max_age)
 
 

@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
 
+from streamarr.modules.users.schemas.library_rules import AccountRules
 from streamarr.shared.schemas import BaseSchema
 
 
@@ -172,50 +173,29 @@ class UserDisplayPreferences(BaseSchema):
     custom: dict[str, Any] = Field(default_factory=dict)
 
 
-class UserAccessSchedule(BaseModel):
-    """Allowed access window for a day of week."""
-
-    day_of_week: Literal[
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-    ]
-    start_hour: int = Field(0, ge=0, le=23)
-    end_hour: int = Field(24, ge=1, le=24)
-
-
-class UserPermissionOverride(BaseModel):
+class UserPermissionOverride(AccountRules):
     """Schema for setting per-user permission overrides (admin only). None = inherit."""
 
     allowed_libraries: list[str] | None = None
     max_concurrent_streams: int | None = Field(None, ge=0)
     max_game_streams: int | None = Field(None, ge=0)
-    # Stores can expose titles outside the catalog. Only a deliberate grant
-    # from an administrator can enable them on a regular account.
-    game_launchers_enabled: bool = False
     max_video_quality: Literal["sd", "hd", "fhd", "uhd"] | None = None
     max_audio_quality: Literal["lossy", "lossless"] | None = None
     max_concurrent_transcodings: int | None = Field(None, ge=0)
-    offline_download_limit: int | None = None
-    offline_download_period_minutes: int | None = None
-    prefetch_limit: int | None = None
-    prefetch_period_minutes: int | None = None
-    on_demand_fetch_limit: int | None = None
-    on_demand_fetch_period_minutes: int | None = None
-    indexer_api_requests_limit: int | None = None
-    indexer_api_requests_period_minutes: int | None = None
-    indexer_downloads_limit: int | None = None
-    indexer_downloads_period_minutes: int | None = None
-    playback_limit: int | None = None
-    playback_period_minutes: int | None = None
+    offline_download_limit: int | None = Field(default=None, ge=0)
+    offline_download_period_minutes: int | None = Field(default=None, ge=1)
+    prefetch_limit: int | None = Field(default=None, ge=0)
+    prefetch_period_minutes: int | None = Field(default=None, ge=1)
+    on_demand_fetch_limit: int | None = Field(default=None, ge=0)
+    on_demand_fetch_period_minutes: int | None = Field(default=None, ge=1)
+    indexer_api_requests_limit: int | None = Field(default=None, ge=0)
+    indexer_api_requests_period_minutes: int | None = Field(default=None, ge=1)
+    indexer_downloads_limit: int | None = Field(default=None, ge=0)
+    indexer_downloads_period_minutes: int | None = Field(default=None, ge=1)
+    playback_limit: int | None = Field(default=None, ge=0)
+    playback_period_minutes: int | None = Field(default=None, ge=1)
     favorites_permanent: bool | None = None
-    remote_access_enabled: bool | None = None
     mcp_enabled: bool | None = None
-    access_schedules: list[UserAccessSchedule] | None = None
 
 
 class UserLibraryAccessRead(BaseModel):

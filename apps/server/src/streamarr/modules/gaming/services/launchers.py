@@ -49,7 +49,7 @@ async def permitted(
         permissions
         and permissions.user_id == user.guid
         and permissions.game_launchers_enabled
-        and "pc" in await offered_platforms(db)
+        and "pc" in await offered_platforms(db, permissions)
         and await LibraryService(db).get_library_by_type(MediaType.GAMES.value)
     )
 

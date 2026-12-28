@@ -10,7 +10,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
-from streamarr.infrastructure.http.rate_limiter import check_and_record
+from streamarr.infrastructure.http.rate_limiter import check_permission_limit
 from streamarr.modules.acquisition.tasks import search_media_item_releases
 from streamarr.modules.downloads.services.download_status import download_phase
 from streamarr.modules.downloads.tasks import (
@@ -208,15 +208,17 @@ async def download_media_release(
 
     if media_item.media_type == MediaType.GAMES:
         targets = await game_releases(db, item_guid)
-        if not any(release_guid in choices for choices in targets.values()):
+        from streamarr.modules.gaming.services.game_offerings import platform_allowed
+
+        if not any(
+            release_guid in choices and platform_allowed(permissions, slug)
+            for slug, choices in targets.items()
+        ):
             raise HTTPException(422, "No usable release for an enabled platform")
 
     # Enforce per-user indexer-downloads rate limit (manual release-pick).
-    allowed = await check_and_record(
-        current_user.guid,
-        "indexer_downloads",
-        permissions.indexer_downloads_limit,
-        permissions.indexer_downloads_period_minutes,
+    allowed = await check_permission_limit(
+        current_user.guid, "indexer_downloads", permissions
     )
     if not allowed:
         raise HTTPException(

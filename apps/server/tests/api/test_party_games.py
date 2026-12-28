@@ -526,3 +526,55 @@ async def test_party_control_applies_to_members_starting_a_game_in_an_existing_p
         "game_session_id"
     ] is None
     assert command.await_args.args[3] == "close"
+
+
+async def test_party_join_create_and_controller_are_independent(
+    client, db_session, shared, test_user, user_headers, host, game_media
+):
+    test_user.party_create = False
+    test_user.party_control = False
+    await db_session.commit()
+    assert (
+        await client.post(
+            "/api/parties",
+            headers=user_headers,
+            json={"media_id": str(game_media.guid), "media_type": "game"},
+        )
+    ).status_code == 403
+    await join(client, user_headers, shared)
+    assert (await seat(client, user_headers)).json()["controller"] == 0
+    assert (await controller(client, user_headers, shared)).status_code in (403, 404)
+    assert all(row["action"] != "claim" for row in host)
+    test_user.party_control = True
+    await db_session.commit()
+    assert (await controller(client, user_headers, shared)).status_code == 204
+    test_user.party_join = False
+    await db_session.commit()
+    assert (await client.get("/api/parties", headers=user_headers)).json()[
+        "parties"
+    ] == []
+    assert (await seat(client, user_headers)).status_code == 404
+    assert (await controller(client, user_headers, shared)).status_code in (403, 404)
+    assert (
+        await client.post(f"/api/parties/{shared}/heartbeat", headers=user_headers)
+    ).status_code == 404
+    assert host[-1]["action"] == "release"
+
+
+async def test_party_checks_the_platform_running_on_host_after_a_policy_change(
+    client, shared, user_headers, test_user, db_session, host
+):
+    assert api.launch_session.await_args.kwargs["platform"] == "pc"
+    coordinator.get_session_record.return_value["platform"] = "pc"
+    test_user.library_rules = {"games": {"platforms": ["pc"]}}
+    await db_session.commit()
+    await join(client, user_headers, shared)
+    assert (await seat(client, user_headers)).status_code == 200
+    test_user.library_rules = {"games": {"platforms": ["n64"]}}
+    await db_session.commit()
+    assert (await seat(client, user_headers)).status_code == 403
+    assert (await controller(client, user_headers, shared)).status_code == 404
+    assert (
+        await client.post(f"/api/parties/{shared}/heartbeat", headers=user_headers)
+    ).status_code == 404
+    assert [entry["action"] for entry in host] == ["open", "watch", "release"]

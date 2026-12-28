@@ -13,6 +13,8 @@ account limit always means unrestricted access.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from uuid import UUID
 
 _MPAA = {
     "G": 0,
@@ -99,7 +101,40 @@ def is_allowed(
     return bool(media_type) and media_type not in RATING_REQUIRED
 
 
-def age_filter_clause(user_max_age: int | None, *, model=None):
+@dataclass(frozen=True)
+class TitleFilter:
+    """A resolved catalog policy shared by single-item checks and paged SQL."""
+
+    age: int | None
+    blocked: frozenset[UUID]
+    approved: frozenset[UUID]
+    limited_types: frozenset[str]
+    listed: frozenset[UUID]
+    discoverable: frozenset[str] = frozenset()
+
+    def key(self) -> list:
+        return [
+            self.age,
+            sorted(self.limited_types),
+            sorted(self.discoverable),
+            *[
+                sorted(map(str, ids))
+                for ids in (self.blocked, self.approved, self.listed)
+            ],
+        ]
+
+    def denial(self, guid: UUID, kind: str) -> str | None:
+        if guid in self.blocked:
+            return "blocked"
+        if kind in self.limited_types and guid not in self.listed:
+            return "not_listed"
+        return None
+
+
+CatalogLimit = int | TitleFilter | None
+
+
+def age_filter_clause(user_max_age: CatalogLimit, *, model=None):
     """SQL equivalent of is_allowed, also usable on aliased media items."""
     from sqlalchemy import and_, or_, true
 
@@ -108,6 +143,24 @@ def age_filter_clause(user_max_age: int | None, *, model=None):
     if user_max_age is None:
         return true()
     item = MediaItem if model is None else model
+    if isinstance(user_max_age, TitleFilter):
+        rule = user_max_age
+        clause = age_filter_clause(rule.age, model=item)
+        if rule.approved:
+            clause = or_(clause, item.guid.in_(rule.approved))
+        if rule.limited_types:
+            clause = and_(
+                clause,
+                or_(
+                    item.media_type.not_in(rule.limited_types),
+                    item.guid.in_(rule.listed),
+                ),
+            )
+        if rule.discoverable:
+            clause = or_(clause, item.media_type.in_(rule.discoverable))
+        if rule.blocked:
+            clause = and_(clause, item.guid.not_in(rule.blocked))
+        return clause
     return or_(
         item.min_age <= user_max_age,
         and_(

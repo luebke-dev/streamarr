@@ -31,6 +31,23 @@ MEDIA_TYPE_TO_CATEGORY: dict[str, str] = {
     "HOME_VIDEOS": "PHOTOS",
 }
 
+# Parent library category -> library permission name (SHOWS is exposed as
+# "series" for historical reasons).
+_CATEGORY_TO_LIBRARY = {
+    "MOVIES": "movies",
+    "SHOWS": "series",
+    "MUSIC": "music",
+    "BOOKS": "books",
+    "GAMES": "games",
+    "PHOTOS": "photos",
+}
+
+# Mapping from MediaType enum values to library permission names, derived from
+# the canonical category map so subtypes stay in sync automatically.
+MEDIA_TYPE_TO_LIBRARY = {
+    mt: _CATEGORY_TO_LIBRARY[cat] for mt, cat in MEDIA_TYPE_TO_CATEGORY.items()
+}
+
 # Downloadable categories that have a library plugin + quality profile.
 DOWNLOADABLE_CATEGORIES: tuple[str, ...] = (
     "MOVIES",

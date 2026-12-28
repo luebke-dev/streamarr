@@ -67,9 +67,10 @@ from streamarr.modules.media.services.catalog_queries import media_page
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
-    can_read_media,
+    can_discover_media,
+    catalog_limit,
     get_visible_media_item,
-    max_age_for_user,
+    lock_fields,
     require_library_access_for_media_type,
     require_media_mutation_access,
     require_media_read_access,
@@ -257,7 +258,7 @@ async def local_metadata_versions(
 ) -> list[str]:
     return await LibraryService(db).local_metadata_versions(
         allowed_media_types_for_permissions(current_user, permissions),
-        max_age_for_user(current_user),
+        catalog_limit(current_user, permissions),
         current_user.ui_language,
     )
 
@@ -274,7 +275,7 @@ async def local_metadata(
     """Page through visible file-backed titles and their parent containers."""
     items = await LibraryService(db).local_metadata_page(
         allowed_media_types_for_permissions(current_user, permissions),
-        max_age_for_user(current_user),
+        catalog_limit(current_user, permissions),
         bucket,
         after,
         limit + 1,
@@ -801,7 +802,7 @@ async def search_media_items(
         allowed_media_types=allowed_media_types_for_permissions(
             current_user, permissions
         ),
-        max_age=max_age_for_user(current_user),
+        max_age=catalog_limit(current_user, permissions),
     )
 
     results_read = await media_summaries(db, results, current_user.ui_language)
@@ -809,6 +810,15 @@ async def search_media_items(
 
 
 # ==================== Hierarchical Operations ====================
+
+
+def _catalog_child(item, user, permissions):
+    result = MediaItemRead.model_validate(item)
+    if locked := lock_fields(user, permissions, item):
+        return result.model_copy(
+            update={**locked, "extra_data": None, "files": [], "releases": []}
+        )
+    return result
 
 
 @router.put("/{item_guid}/recommendation")
@@ -886,6 +896,7 @@ async def get_media_item_children(
         current_user,
         permissions,
         parent,
+        metadata=True,
         hide_age_denials=True,
     )
 
@@ -900,7 +911,7 @@ async def get_media_item_children(
             for child in await service.get_children(
                 parent_guid=item_guid, order_by_sequence=order_by_sequence
             )
-            if can_read_media(current_user, permissions, child)
+            if can_discover_media(current_user, permissions, child)
         ]
 
     child_guids = [
@@ -912,7 +923,7 @@ async def get_media_item_children(
 
     result = []
     for child in children:
-        child_read = MediaItemRead.model_validate(child)
+        child_read = _catalog_child(child, current_user, permissions)
         child_read.children_count = grandchild_counts.get(child.guid, 0)
         result.append(child_read)
 
@@ -947,29 +958,34 @@ async def get_show_hierarchy(
         current_user,
         permissions,
         show,
+        metadata=True,
         hide_age_denials=True,
     )
 
     seasons = [
         season
         for season in await service.get_children(show_guid, order_by_sequence=True)
-        if can_read_media(current_user, permissions, season)
+        if can_discover_media(current_user, permissions, season)
     ]
     episodes_by_season = await service.get_children_bulk(
         [season.guid for season in seasons], order_by_sequence=True
     )
 
-    hierarchy = ShowWithHierarchy(show=MediaItemRead.model_validate(show), seasons=[])
+    hierarchy = ShowWithHierarchy(
+        show=_catalog_child(show, current_user, permissions), seasons=[]
+    )
     for season in seasons:
         episodes = [
             ep
             for ep in episodes_by_season.get(season.guid, [])
-            if can_read_media(current_user, permissions, ep)
+            if can_discover_media(current_user, permissions, ep)
         ]
         hierarchy.seasons.append(
             SeasonWithEpisodes(
-                season=MediaItemRead.model_validate(season),
-                episodes=[MediaItemRead.model_validate(ep) for ep in episodes],
+                season=_catalog_child(season, current_user, permissions),
+                episodes=[
+                    _catalog_child(ep, current_user, permissions) for ep in episodes
+                ],
             )
         )
 
@@ -990,7 +1006,9 @@ async def get_artist_top_tracks(
     artist = await library.get_media_item(artist_guid, load_external_ids=True)
     if not artist or artist.media_type != MediaType.ARTISTS:
         raise HTTPException(status_code=404, detail="Artist not found")
-    require_media_read_access(current_user, permissions, artist, hide_age_denials=True)
+    require_media_read_access(
+        current_user, permissions, artist, metadata=True, hide_age_denials=True
+    )
     songs = await library.get_music_tracks_bulk(
         [artist], current_user, permissions, order_by_sequence=False, local_only=True
     )
@@ -1018,6 +1036,7 @@ async def get_album_tracks(
         current_user,
         permissions,
         album,
+        metadata=True,
         hide_age_denials=True,
     )
 
@@ -1025,12 +1044,12 @@ async def get_album_tracks(
     tracks = [
         track
         for track in await service.get_children(album_guid, order_by_sequence=True)
-        if can_read_media(current_user, permissions, track)
+        if can_discover_media(current_user, permissions, track)
     ]
 
     return AlbumWithTracks(
-        album=MediaItemRead.model_validate(album),
-        tracks=[MediaItemRead.model_validate(track) for track in tracks],
+        album=_catalog_child(album, current_user, permissions),
+        tracks=[_catalog_child(track, current_user, permissions) for track in tracks],
     )
 
 
@@ -1289,6 +1308,7 @@ async def _availability(db, current_user, permissions, item_guid, game_platform)
         permissions,
         media_item,
         hide_age_denials=True,
+        metadata=True,
     )
 
     if game_platform is not None:
@@ -1296,11 +1316,15 @@ async def _availability(db, current_user, permissions, item_guid, game_platform)
 
         if (
             media_item.media_type != MediaType.GAMES
-            or game_platform not in await offered_platforms(db)
+            or game_platform not in await offered_platforms(db, permissions)
         ):
             raise HTTPException(422, "Unknown game platform")
     return await availability_service.check_availability(
-        db, media_item, current_user.guid, game_platform=game_platform
+        db,
+        media_item,
+        current_user.guid,
+        game_platform=game_platform,
+        viewer=availability_service.Viewer(current_user, permissions),
     )
 
 
@@ -1324,6 +1348,7 @@ async def get_media_availability(
         "download_phase": getattr(avail, "download_phase", None),
         "download_status_detail": getattr(avail, "download_status_detail", None),
         "is_watched": avail.is_watched,
+        **({"access": avail.access} if getattr(avail, "access", None) else {}),
     }
 
 

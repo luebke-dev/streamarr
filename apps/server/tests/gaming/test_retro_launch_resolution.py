@@ -482,3 +482,61 @@ def test_private_retro_system_cannot_use_a_shared_home():
     )
     with pytest.raises(cp.EmulatorSetupError, match="per-game"):
         cp._runner_storage(profile, profile, "ps3", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("retro_profile")
+async def test_locked_preferred_system_falls_back_without_forgetting_saved_rom(
+    db_session, test_user, tmp_path, monkeypatch
+):
+    from streamarr.modules.gaming.routes import coordinator as api
+    from streamarr.modules.gaming.services.roms import preferred_id
+
+    monkeypatch.setattr(cp, "GAMES_LIBRARY_CONTAINER", str(tmp_path))
+    first = tmp_path / "n64" / "A.z64"
+    second = tmp_path / "snes" / "B.sfc"
+    for rom in (first, second):
+        rom.parent.mkdir()
+        rom.write_bytes(b"fixture")
+    game = await _game_with_rom(db_session, str(first))
+    db_session.add(
+        MediaFile(
+            guid=uuid.uuid4(),
+            media_item_guid=game.guid,
+            file_path=str(second),
+            file_name=second.name,
+        )
+    )
+    await db_session.commit()
+    p = SimpleNamespace(
+        allowed_libraries=["games"], max_game_streams=1, game_platforms=None
+    )
+    options = await api.coordinator_platforms(game.guid, db_session, test_user, p)
+    preferred = next(
+        r for platform in options for r in platform.roms if r.name == first.name
+    )
+    selection = api.RomSelection(file_guid=preferred.file_guid)
+    await api.set_game_rom(game.guid, selection, db_session, test_user, p)
+    p.game_platforms = {"snes": "Super Nintendo"}
+    assert [
+        x.platform
+        for x in await api.coordinator_platforms(game.guid, db_session, test_user, p)
+    ] == ["snes"]
+    with pytest.raises(api.HTTPException):
+        await api.set_game_rom(game.guid, selection, db_session, test_user, p)
+    with pytest.raises(api.HTTPException) as denied:
+        await api._launch_target(
+            db_session, game.guid, api.LaunchRequest(platform="n64"), test_user, p
+        )
+    assert denied.value.status_code == 403
+    _, _, selected, _ = await api._launch_target(
+        db_session, game.guid, api.LaunchRequest(), test_user, p
+    )
+    assert selected["platform"] == "snes"
+    assert selected["app_env"]["RETRO_ROM"] == "/rom/B.sfc"
+    assert preferred_id(test_user, game.guid) == str(preferred.file_guid)
+    p.game_platforms = None
+    _, _, selected, _ = await api._launch_target(
+        db_session, game.guid, api.LaunchRequest(), test_user, p
+    )
+    assert selected["platform"] == "n64"

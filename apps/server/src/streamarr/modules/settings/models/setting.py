@@ -9,7 +9,9 @@ from sqlmodel import JSON, Column, Field, SQLModel
 
 # Local installation state is never imported from another server's settings.
 WIZARD_COMPLETED = "system.install_wizard_completed"
-INSTALLATION_KEYS = frozenset({"system.installed", "system.installed_at", WIZARD_COMPLETED})
+INSTALLATION_KEYS = frozenset(
+    {"system.installed", "system.installed_at", WIZARD_COMPLETED}
+)
 
 
 class Setting(SQLModel, table=True):
@@ -176,6 +178,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "permissions.max_concurrent_streams": 3,
     "permissions.max_game_streams": 1,
     "permissions.mcp_enabled": False,
+    "permissions.game_launchers_enabled": False,
+    "permissions.request_access": False,
+    "permissions.request_time": False,
+    "permissions.request_outside_hours": False,
+    "permissions.party_join": True,
+    "permissions.party_create": True,
+    "permissions.party_control": True,
+    "permissions.library_rules": None,
+    "permissions.parental_max_age": None,
+    "permissions.access_schedules": None,
     "permissions.max_video_quality": "uhd",
     "permissions.max_audio_quality": "lossless",
     "permissions.max_concurrent_transcodings": 2,
@@ -192,8 +204,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "permissions.playback_limit": None,
     "permissions.playback_period_minutes": 1440,
     # Skip Intro/Outro settings
-    "playback.skip_intro_mode": "button",    # "button", "auto", "disabled"
-    "playback.skip_outro_mode": "button",    # "button", "auto", "disabled"
+    "playback.skip_intro_mode": "button",  # "button", "auto", "disabled"
+    "playback.skip_outro_mode": "button",  # "button", "auto", "disabled"
     "playback.skip_credits_mode": "button",  # "button", "auto", "disabled"
     "playback.profiles": [],
     # Subtitle settings

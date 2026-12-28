@@ -34,7 +34,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
     usable_release,
 )
-from streamarr.shared.age_rating import age_filter_clause
+from streamarr.shared.age_rating import CatalogLimit, age_filter_clause
 
 
 def media_card(entry: dict[str, Any]) -> tuple[UUID | None, dict[str, Any]]:
@@ -102,7 +102,7 @@ class BrowseSources:
     def missing_favorites(
         self,
         user_guid: UUID | None,
-        max_age: int | None,
+        max_age: CatalogLimit,
         allowed: list[MediaType] | None,
     ) -> ColumnElement[bool]:
         """Match a viewer's favorites once, even when only some children are installed."""
@@ -208,7 +208,7 @@ async def download_sources(db: AsyncSession) -> tuple[frozenset[str], set[str]]:
 
 async def browse_sources(
     db: AsyncSession,
-    max_age: int | None,
+    max_age: CatalogLimit,
     media_type: str | None = None,
     *,
     include_parents: bool = True,
@@ -283,8 +283,8 @@ async def catalog_condition(
     db, user, permissions=None, *, sources: BrowseSources | None = None
 ) -> ColumnElement[bool]:
     """Apply both access and inventory checks to independently loaded rows."""
-    from streamarr.modules.media.services.media_access import max_age_for_user
+    from streamarr.modules.media.services.media_access import catalog_limit
 
     if sources is None:
-        sources = await browse_sources(db, max_age_for_user(user))
+        sources = await browse_sources(db, catalog_limit(user, permissions))
     return (await visible_catalog(db, user, permissions)) & sources.condition()

@@ -4,11 +4,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from streamarr.modules.users.schemas.library_rules import (
+    AccountRules,
+    AgeLimit,
+    RuleSource,
+    TimeStatus,
+)
 from streamarr.shared.schemas import BaseSchema
 
 
 # Group Schemas
-class GroupBase(BaseModel):
+class GroupBase(AccountRules):
     """Base group schema with common fields"""
 
     name: str = Field(..., min_length=1, max_length=100)
@@ -56,9 +62,13 @@ class GroupBase(BaseModel):
 
 class _GroupWrite(BaseModel):
     @field_validator(
-        "offline_download_period_minutes", "prefetch_period_minutes",
-        "on_demand_fetch_period_minutes", "indexer_api_requests_period_minutes",
-        "indexer_downloads_period_minutes", "playback_period_minutes", check_fields=False,
+        "offline_download_period_minutes",
+        "prefetch_period_minutes",
+        "on_demand_fetch_period_minutes",
+        "indexer_api_requests_period_minutes",
+        "indexer_downloads_period_minutes",
+        "playback_period_minutes",
+        check_fields=False,
     )
     @classmethod
     def positive_period(cls, value):
@@ -73,7 +83,7 @@ class GroupCreate(GroupBase, _GroupWrite):
     pass
 
 
-class GroupUpdate(_GroupWrite):
+class GroupUpdate(_GroupWrite, AccountRules):
     """Schema for updating a group (all fields optional)"""
 
     name: str | None = Field(None, min_length=1, max_length=100)
@@ -142,8 +152,17 @@ class UserWithGroups(BaseSchema):
     last_name: str
     group_ids: list[uuid.UUID] = Field(default_factory=list)
 
+
 # Permission Check Schema
-class UserPermissions(BaseModel):
+class RateWindows(BaseModel):
+    # The primary window keeps its familiar fields on the wire. Additional
+    # periods are simultaneous constraints, never alternative allowances.
+    additional_rate_limits: dict[str, list[tuple[int, int]]] = Field(
+        default_factory=dict
+    )
+
+
+class UserPermissions(RateWindows):
     """Computed permissions for a user (merged from all groups)"""
 
     user_id: uuid.UUID
@@ -167,15 +186,26 @@ class UserPermissions(BaseModel):
     max_concurrent_transcodings: int
     favorites_permanent: bool
     remote_access_enabled: bool
+    game_launchers_enabled: bool = False
     mcp_enabled: bool = False
     access_schedules: list[dict] = Field(default_factory=list)
     access_schedule_active: bool
+    group_schedules: list[list[dict]] = Field(default_factory=list, exclude=True)
+
+    request_access: bool = False
+    request_time: bool = False
+    request_outside_hours: bool = False
+    party_join: bool = True
+    party_create: bool = True
+    party_control: bool = True
+    right_sources: dict[str, list[str]] = Field(default_factory=dict)
+    rule_sources: list[RuleSource] = Field(default_factory=list, exclude=True)
 
     # Source groups
     group_names: list[str] = Field(default_factory=list)
 
 
-class EffectivePermissions(BaseModel):
+class EffectivePermissions(RateWindows):
     """Effective permissions for a user after merging Global > Group > User-Override"""
 
     user_id: uuid.UUID
@@ -203,6 +233,31 @@ class EffectivePermissions(BaseModel):
     mcp_enabled: bool = False
     access_schedules: list[dict] = Field(default_factory=list)
     access_schedule_active: bool
+
+    parental_max_age: AgeLimit | None = None
+    library_time: dict[str, TimeStatus] = Field(default_factory=dict)
+    age_sources: list[dict] = Field(default_factory=list)
+    library_controls: dict[str, dict] = Field(default_factory=dict)
+    request_access: bool = False
+    request_time: bool = False
+    request_outside_hours: bool = False
+    party_join: bool = True
+    party_create: bool = True
+    party_control: bool = True
+    right_sources: dict[str, list[str]] = Field(default_factory=dict)
+    server_limits: list[str] = Field(default_factory=list)
+    game_platforms: dict[str, str] | None = None
+    rule_sources: list[RuleSource] = Field(default_factory=list, exclude=True)
+    server_age: int | None = Field(default=None, exclude=True)
+    server_lists: frozenset[str] = Field(default_factory=frozenset, exclude=True)
+    # Catalog decisions are request-scoped. Never disclose blocked title IDs to a player.
+    stream_exception: uuid.UUID | None = Field(default=None, exclude=True)
+    title_rules: dict[str, frozenset[uuid.UUID]] = Field(
+        default_factory=dict, exclude=True
+    )
+    restricted_libraries: frozenset[str] = Field(
+        default_factory=frozenset, exclude=True
+    )
 
     # Sources
     group_names: list[str] = Field(default_factory=list)

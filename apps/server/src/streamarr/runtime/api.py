@@ -81,7 +81,9 @@ async def lifespan(_app: FastAPI):
     # Watch the local opt-in marker so connecting from the setup wizard works
     # immediately. No remote connection is opened without that marker.
     from streamarr.modules.link.services.link_remote import supervise
+    from streamarr.modules.users.services import library_limits
 
+    limits = asyncio.create_task(library_limits.supervise(), name="library-limits")
     connector = asyncio.create_task(supervise(), name="link-connector")
     presence = asyncio.create_task(sockets.refresh_presence(), name="device-presence")
     try:
@@ -90,7 +92,8 @@ async def lifespan(_app: FastAPI):
     finally:
         connector.cancel()
         presence.cancel()
-        await asyncio.gather(connector, presence, return_exceptions=True)
+        limits.cancel()
+        await asyncio.gather(connector, presence, limits, return_exceptions=True)
         metrics_stop_event.set()
         if metrics_task:
             metrics_task.cancel()

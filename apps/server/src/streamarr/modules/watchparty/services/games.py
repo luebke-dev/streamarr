@@ -17,6 +17,7 @@ from streamarr.modules.watchparty.services import events
 from streamarr.modules.watchparty.services.access import (
     active_party,
     connected_member,
+    party_viewer,
     playable_party,
 )
 
@@ -35,7 +36,7 @@ async def host_room(db, room_id, owner, *, lock=False):
             or_(WatchParty.owner_id == owner, WatchParty.allow_control),
             connected_member(owner),
             active_party(),
-            await playable_party(db, owner),
+            await playable_party(db, owner, take_controller=True),
             WatchParty.game_session_id.is_(None),
         )
     )
@@ -63,7 +64,9 @@ async def command(owner, session_id, room, action, member=None, *, target=None):
     )
 
 
-async def publish(db, room_id, owner, game, session_id) -> bool:
+async def publish(
+    db, room_id, owner, game, session_id, *, platform: str | None = None
+) -> bool:
     """Recheck the party after boot. An unsuccessful share stays private."""
     try:
         room = await host_room(db, room_id, owner, lock=True)
@@ -79,6 +82,7 @@ async def publish(db, room_id, owner, game, session_id) -> bool:
         room.media_title = title
         room.media_type = "game"
         room.game_session_id = session_id
+        room.game_platform = platform
         await db.commit()
     except HTTPException as exc:
         logger.info(
@@ -122,7 +126,14 @@ async def populate_controllers(room):
 
 
 async def member_room(
-    db, session_id, user_id, *, room_id=None, owner_id=None, media_id=None
+    db,
+    session_id,
+    user_id,
+    *,
+    room_id=None,
+    owner_id=None,
+    media_id=None,
+    take_controller=False,
 ):
     """Recheck visibility and lock the membership and room against concurrent kicks."""
     query = (
@@ -134,7 +145,7 @@ async def member_room(
             WatchParty.media_type == "game",
             active_party(),
             connected_member(user_id),
-            await playable_party(db, user_id),
+            await playable_party(db, user_id, take_controller=take_controller),
         )
         .with_for_update(of=(WatchParty.guid, WatchPartyMember.guid))
     )
@@ -155,7 +166,9 @@ async def member_room(
 async def change_controller(db, room_id, user_id, data):
     """Derive the actor from the login, never a caller-provided controller number."""
     sid = data.game_session_id
-    row = await member_room(db, sid, user_id, room_id=room_id)
+    row = await member_room(
+        db, sid, user_id, room_id=room_id, take_controller=data.action != "unclaim"
+    )
     owner = row.game_host_id
     actor = None if user_id == owner else user_id
     if (actor is None and (row.game_mode != "single" or data.action == "unclaim")) or (
@@ -167,7 +180,7 @@ async def change_controller(db, room_id, user_id, data):
         if target == user_id:
             raise HTTPException(400, "Select another player")
         try:
-            await member_room(db, sid, target, room_id=room_id)
+            await member_room(db, sid, target, room_id=room_id, take_controller=True)
         except ValueError:
             raise HTTPException(404, "Session not found") from None
     await command(
@@ -209,6 +222,11 @@ async def watch(
         db, session_id, user_id, owner_id=owner_id, media_id=media_id
     )
     reservation = await command(owner_id, session_id, row.guid, "watch", user_id)
+    if reservation.get("controller"):
+        _, p = await party_viewer(db, user_id)
+        if not p.party_control:
+            await command(owner_id, session_id, row.guid, "unclaim", user_id)
+            reservation["controller"] = 0
     allowed = (0, 1) if row.game_mode == "single" else (0, 2, 3, 4)
     result = viewer_ticket(reservation, node, session_id, allowed)
     await db.commit()
@@ -240,7 +258,12 @@ async def revoke(room_id, owner, session_id, member=None):
 
 async def keep_alive(db, room_id, owner, session_id, member):
     try:
-        await command(owner, session_id, room_id, "renew", member)
+        renewed = await command(owner, session_id, room_id, "renew", member)
+        if member != owner and renewed and renewed.get("controller"):
+            _, p = await party_viewer(db, member)
+            if not p.party_control:
+                await command(owner, session_id, room_id, "unclaim", member)
+                await events.roster_changed(room_id)
     except HTTPException as exc:
         if exc.status_code == 404:
             await game_finished(db, session_id)
@@ -257,6 +280,7 @@ async def game_finished(db, session_id):
         .where(WatchParty.game_session_id == session_id, WatchParty.is_active)
         .values(
             game_session_id=None,
+            game_platform=None,
             game_host_id=None,
             media_id=None,
             media_type=None,

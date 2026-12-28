@@ -9,7 +9,7 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.gaming.services import game_push, launchers
 from streamarr.modules.gaming.services.coordinator import owned_sessions
 from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.media.services.media_access import max_age_for_user
+from streamarr.modules.media.services.media_access import catalog_limit
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.permission import PermissionService
 from streamarr.shared.age_rating import age_filter_clause
@@ -38,7 +38,18 @@ async def session_cards(owner: str, session, previews: bool, *, permissions=None
         user = await session.get(User, UUID(owner))
         if user is None:
             return []
-        limit = max_age_for_user(user)
+        if permissions is None:
+            permissions = await PermissionService(session).resolve_user_permissions(
+                user.guid
+            )
+        from streamarr.modules.gaming.services.game_offerings import platform_allowed
+
+        items = [
+            item
+            for item in items
+            if platform_allowed(permissions, item.get("platform"))
+        ]
+        limit = catalog_limit(user, permissions, metadata=False)
         if limit is not None:
             permitted = await session.scalars(
                 select(MediaItem.guid).where(
@@ -50,11 +61,6 @@ async def session_cards(owner: str, session, previews: bool, *, permissions=None
             allowed = {str(guid) for guid in permitted}
             items = [item for item in items if item["media_id"] in allowed]
         elif any(launchers.identify(item.get("media_id")) for item in items):
-            # Background notification sync has no request-scoped permissions.
-            if permissions is None:
-                permissions = await PermissionService(session).resolve_user_permissions(
-                    user.guid
-                )
             published = {
                 row["guid"]
                 for row in await launchers.published(session, user, permissions)

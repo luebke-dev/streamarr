@@ -88,7 +88,9 @@ def _u(value: str | uuid.UUID) -> uuid.UUID:
 
 
 def _features(item: MediaItem) -> tuple[set, set[str]]:
-    return {g.id for g in item.genres or []}, {str(c.person_guid) for c in item.cast or []}
+    return {g.id for g in item.genres or []}, {
+        str(c.person_guid) for c in item.cast or []
+    }
 
 
 def _jaccard(left: set, right: set) -> float:
@@ -180,7 +182,10 @@ class RecommendationService:
                         ids.append(str(r["id"]))
         except Exception as e:
             logger.warning(
-                "TMDB similar fetch failed for %s/%s: %s", media_type_segment, tmdb_id, e
+                "TMDB similar fetch failed for %s/%s: %s",
+                media_type_segment,
+                tmdb_id,
+                e,
             )
 
         await rds.setex(key, TMDB_SIMILAR_CACHE_TTL, json.dumps(ids))
@@ -198,7 +203,9 @@ class RecommendationService:
 
         # Genre histogram from viewing history and favorites.
         # Episodes resolve to parent show before genre lookup (episodes have no genres).
-        excluded = set(await self.db.scalars(self._list_service.excluded_media(user_uuid)))
+        excluded = set(
+            await self.db.scalars(self._list_service.excluded_media(user_uuid))
+        )
 
         genre_counts: dict[int, float] = defaultdict(float)
         language_counts: dict[str, float] = defaultdict(float)
@@ -226,8 +233,9 @@ class RecommendationService:
                 recent = recent.limit(200)
             recent = recent.subquery()
             rows = await self.db.execute(
-                select(media_genre_table.c.genre_id, recent.c.latest)
-                .join(recent, recent.c.guid == media_genre_table.c.media_item_guid)
+                select(media_genre_table.c.genre_id, recent.c.latest).join(
+                    recent, recent.c.guid == media_genre_table.c.media_item_guid
+                )
             )
             for genre_id, latest in rows:
                 genre_counts[genre_id] += _weight_for(latest, base)
@@ -245,9 +253,7 @@ class RecommendationService:
         )
         top_cast_rows = await self.db.execute(top_media_q)
         top_cast_guids = [
-            {"guid": str(pg), "weight": float(c)}
-            for pg, c in top_cast_rows.all()
-            if pg
+            {"guid": str(pg), "weight": float(c)} for pg, c in top_cast_rows.all() if pg
         ]
 
         # Audio language preferences from user record
@@ -317,7 +323,9 @@ class RecommendationService:
         """One timestamp per title, including episodes under seasons or directly under shows."""
         if favorites:
             source = (
-                select(ListItem.item_guid.label("item"), ListItem.created_at.label("at"))
+                select(
+                    ListItem.item_guid.label("item"), ListItem.created_at.label("at")
+                )
                 .join(List, List.guid == ListItem.list_guid)
                 .where(
                     List.owner_guid == owner,
@@ -344,7 +352,11 @@ class RecommendationService:
             query = (
                 query.join(child, child.guid == signals.c.item)
                 .outerjoin(parent, parent.guid == child.parent_guid)
-                .join(MediaItem, MediaItem.guid == func.coalesce(parent.parent_guid, child.parent_guid, child.guid))
+                .join(
+                    MediaItem,
+                    MediaItem.guid
+                    == func.coalesce(parent.parent_guid, child.parent_guid, child.guid),
+                )
             )
         else:
             query = query.join(MediaItem, MediaItem.guid == signals.c.item)
@@ -359,12 +371,19 @@ class RecommendationService:
         return set(await self.db.scalars(select(history.c.guid)))
 
     async def _recent_anchors(
-        self, user_uuid: uuid.UUID, mt: str, limit: int = 5, *, include_favorites: bool = False
+        self,
+        user_uuid: uuid.UUID,
+        mt: str,
+        limit: int = 5,
+        *,
+        include_favorites: bool = False,
     ) -> list[MediaItem]:
         # Keep "Because you watched" literal. Only "For you" can use unwatched favorites.
         signals = self._title_signals(user_uuid, mt)
         if include_favorites:
-            signals = signals.union_all(self._title_signals(user_uuid, mt, favorites=True))
+            signals = signals.union_all(
+                self._title_signals(user_uuid, mt, favorites=True)
+            )
         signals = signals.subquery()
         latest = (
             select(signals.c.guid, func.max(signals.c.latest).label("at"))
@@ -433,13 +452,17 @@ class RecommendationService:
             return []
         top_genre_ids = [
             int(gid)
-            for gid, _ in sorted(weights.items(), key=lambda kv: kv[1], reverse=True)[:5]
+            for gid, _ in sorted(weights.items(), key=lambda kv: kv[1], reverse=True)[
+                :5
+            ]
         ]
         if not top_genre_ids:
             return []
         res = await self.db.execute(
             select(MediaItem.guid, func.count().label("matches"))
-            .join(media_genre_table, media_genre_table.c.media_item_guid == MediaItem.guid)
+            .join(
+                media_genre_table, media_genre_table.c.media_item_guid == MediaItem.guid
+            )
             .where(
                 MediaItem.media_type == mt,
                 media_genre_table.c.genre_id.in_(top_genre_ids),
@@ -467,7 +490,9 @@ class RecommendationService:
         q = (
             select(
                 ViewingHistory.media_item_guid,
-                func.array_agg(func.distinct(ViewingHistory.user_guid)).label("friends"),
+                func.array_agg(func.distinct(ViewingHistory.user_guid)).label(
+                    "friends"
+                ),
             )
             .join(MediaItem, MediaItem.guid == ViewingHistory.media_item_guid)
             .where(
@@ -517,7 +542,10 @@ class RecommendationService:
         # Load items + genres + cast (batch)
         item_res = await self.db.execute(
             select(MediaItem)
-            .where(MediaItem.guid.in_(candidates), MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)))
+            .where(
+                MediaItem.guid.in_(candidates),
+                MediaItem.guid.not_in(self._list_service.excluded_media(user_uuid)),
+            )
             .options(selectinload(MediaItem.genres), selectinload(MediaItem.cast))
         )
         items = {it.guid: it for it in item_res.scalars().unique().all()}
@@ -539,7 +567,9 @@ class RecommendationService:
                 continue
 
             genres, cast = _features(item)
-            genre_affinity = min(1.0, sum(genre_weights.get(str(gid), 0.0) for gid in genres))
+            genre_affinity = min(
+                1.0, sum(genre_weights.get(str(gid), 0.0) for gid in genres)
+            )
             content_similarity = 0.0
             if anchor_features:
                 anchor_genres, anchor_cast = anchor_features
@@ -552,7 +582,11 @@ class RecommendationService:
             popularity_decay, recency_bonus = _time_signals(item, now)
             cast_overlap = min(1.0, len(top_cast_set & cast) / 3.0)
             language = load_extra_data(item).get("original_language")
-            language_match = language_weights.get(language, 0.0) if isinstance(language, str) else 0.0
+            language_match = (
+                language_weights.get(language, 0.0)
+                if isinstance(language, str)
+                else 0.0
+            )
             quality_match = 0.5
 
             score = (
@@ -598,9 +632,7 @@ class RecommendationService:
     def _list_item_type(self, mt: str) -> ListItemType:
         return MEDIA_TYPE_MAP[mt][1]
 
-    async def rebuild_for_you_list(
-        self, user_uuid: uuid.UUID, mt: str
-    ) -> List:
+    async def rebuild_for_you_list(self, user_uuid: uuid.UUID, mt: str) -> List:
         upv = await self._get_or_build_profile(user_uuid, mt)
         source = f"rec:for_you:{self._mt_suffix(mt)}"
 
@@ -609,7 +641,9 @@ class RecommendationService:
 
         candidates: list[uuid.UUID] = []
         if not is_cold:
-            for anchor in await self._recent_anchors(user_uuid, mt, limit=5, include_favorites=True):
+            for anchor in await self._recent_anchors(
+                user_uuid, mt, limit=5, include_favorites=True
+            ):
                 anchor_ids = await self.retrieve_by_anchor(anchor, mt, limit=40)
                 for g in anchor_ids:
                     if g not in watched and g not in candidates:
@@ -627,9 +661,7 @@ class RecommendationService:
                 )
             )
 
-        scored = await self._score_candidates(
-            user_uuid, upv, candidates[:200]
-        )
+        scored = await self._score_candidates(user_uuid, upv, candidates[:200])
         ranked = [(c.guid, c.score) for c in scored][:30]
 
         name_translations = (
@@ -645,16 +677,11 @@ class RecommendationService:
         )
         await self._list_service.replace_items(
             lst.guid,
-            [
-                (g, self._list_item_type(mt), i)
-                for i, (g, _s) in enumerate(ranked)
-            ],
+            [(g, self._list_item_type(mt), i) for i, (g, _s) in enumerate(ranked)],
         )
         return lst
 
-    async def rebuild_top_picks_list(
-        self, user_uuid: uuid.UUID, mt: str
-    ) -> List:
+    async def rebuild_top_picks_list(self, user_uuid: uuid.UUID, mt: str) -> List:
         source = f"rec:top_picks:{self._mt_suffix(mt)}"
         watched = await self._watched_guids(user_uuid, mt)
         trending = await self._trending_candidates(mt, exclude=watched, limit=60)
@@ -693,7 +720,9 @@ class RecommendationService:
             select(List).where(
                 List.owner_guid == user_uuid,
                 List.update_source.like(f"rec:because:%:{suffix}"),
-                or_(List.deleted_at.is_(None), List.update_source.in_(sources.values())),
+                or_(
+                    List.deleted_at.is_(None), List.update_source.in_(sources.values())
+                ),
             )
         )
         remaining = {row.update_source: row for row in previous}
@@ -728,10 +757,7 @@ class RecommendationService:
             )
             await self._list_service.replace_items(
                 lst.guid,
-                [
-                    (g, self._list_item_type(mt), i)
-                    for i, (g, _s) in enumerate(ranked)
-                ],
+                [(g, self._list_item_type(mt), i) for i, (g, _s) in enumerate(ranked)],
             )
             produced.append(lst)
 
@@ -827,20 +853,22 @@ class RecommendationService:
             browse_sources,
             catalog_condition,
         )
-        from streamarr.modules.media.services.media_access import max_age_for_user
+        from streamarr.modules.media.services.media_access import catalog_limit
 
         mt = item.media_type.value
         if mt not in MEDIA_TYPE_MAP:
             return []
         recommended = await self.retrieve_by_anchor(item, mt, limit=40)
-        sources = await browse_sources(self.db, max_age_for_user(user), mt)
+        sources = await browse_sources(self.db, catalog_limit(user, permissions), mt)
         visible = await catalog_condition(self.db, user, permissions, sources=sources)
         genres = media_genre_table.c
         shared = (
             select(genres.media_item_guid, func.count().label("overlap"))
-            .where(genres.genre_id.in_(
-                select(genres.genre_id).where(genres.media_item_guid == item.guid)
-            ))
+            .where(
+                genres.genre_id.in_(
+                    select(genres.genre_id).where(genres.media_item_guid == item.guid)
+                )
+            )
             .group_by(genres.media_item_guid)
             .subquery()
         )
@@ -848,9 +876,15 @@ class RecommendationService:
         # before LIMIT. No imports, metadata refresh or release search on read.
         query = (
             select(
-                MediaItem.guid, MediaItem.media_type, MediaItem.title,
-                MediaItem.original_title, MediaItem.poster_path, MediaItem.backdrop_path,
-                MediaItem.release_date, MediaItem.content_rating, MediaItem.min_age,
+                MediaItem.guid,
+                MediaItem.media_type,
+                MediaItem.title,
+                MediaItem.original_title,
+                MediaItem.poster_path,
+                MediaItem.backdrop_path,
+                MediaItem.release_date,
+                MediaItem.content_rating,
+                MediaItem.min_age,
             )
             .outerjoin(shared, shared.c.media_item_guid == MediaItem.guid)
             .where(
@@ -863,7 +897,9 @@ class RecommendationService:
         )
         if recommended:
             rank = {guid: index for index, guid in enumerate(recommended)}
-            query = query.order_by(case(rank, value=MediaItem.guid, else_=len(recommended)))
+            query = query.order_by(
+                case(rank, value=MediaItem.guid, else_=len(recommended))
+            )
         rows = await self.db.execute(
             query.order_by(shared.c.overlap.desc(), MediaItem.guid).limit(limit)
         )

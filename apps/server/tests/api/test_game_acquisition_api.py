@@ -478,3 +478,28 @@ async def test_pc_category_supports_an_untagged_release_even_on_a_console_entry(
         str(catalog_game.guid)
     )
     assert set(await game_releases(db_session, catalog_game.guid)) == {"pc"}
+
+
+async def test_personal_platform_scope_applies_to_picker_and_playback_download(
+    db_session, catalog_game, client, user_headers, test_user
+):
+    db_session.add_all([release(catalog_game, "N64"), release(catalog_game, "SNES")])
+    test_user.library_rules = {"games": {"platforms": ["snes"]}}
+    await db_session.commit()
+    game = catalog_game.guid
+    response = await client.get(
+        f"/api/coordinator/platforms/{game}", headers=user_headers
+    )
+    assert response.status_code == 200
+    assert [o["platform"] for o in response.json()] == ["snes"]
+    assert (
+        await client.get(
+            f"/api/media/{game}/availability?game_platform=n64", headers=user_headers
+        )
+    ).status_code == 422
+    result = await client.post(
+        f"/api/play/{game}?game_platform=n64", headers=user_headers
+    )
+    assert result.json()["status"] == "unavailable"
+    assert await db_session.scalar(select(Download)) is None
+    add_download.kiq.assert_not_awaited()

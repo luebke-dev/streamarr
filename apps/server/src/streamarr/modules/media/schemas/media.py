@@ -211,6 +211,9 @@ class ArtistTopTracks(BaseSchema):
 class MediaItemRead(MediaItemBase):
     """Schema for reading media items."""
 
+    playback_denial: str | None = None
+    may_request_access: bool = False
+
     guid: uuid.UUID
     media_type: MediaType
     parent_guid: uuid.UUID | None = None

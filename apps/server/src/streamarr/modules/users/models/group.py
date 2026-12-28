@@ -28,6 +28,22 @@ class Group(Base):
     is_active: Mapped[bool] = mapped_column(default=True)
     mcp_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 
+    parental_max_age: Mapped[int | None] = mapped_column(default=None)
+    game_launchers_enabled: Mapped[bool | None] = mapped_column(default=None)
+    remote_access_enabled: Mapped[bool | None] = mapped_column(default=None)
+    access_schedules: Mapped[list[dict] | None] = mapped_column(
+        JSON(none_as_null=True), default=None
+    )
+    request_access: Mapped[bool | None] = mapped_column(default=None)
+    request_time: Mapped[bool | None] = mapped_column(default=None)
+    request_outside_hours: Mapped[bool | None] = mapped_column(default=None)
+    party_join: Mapped[bool | None] = mapped_column(default=None)
+    party_create: Mapped[bool | None] = mapped_column(default=None)
+    party_control: Mapped[bool | None] = mapped_column(default=None)
+    library_rules: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), default=None
+    )
+
     # Library Access Permissions
     allowed_libraries: Mapped[list[str]] = mapped_column(
         JSON, default=list

@@ -7,7 +7,14 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.libraries.types.categories import MEDIA_TYPE_TO_CATEGORY
+from streamarr.modules.gaming.services.game_offerings import SETTING as GAME_PLATFORMS
+from streamarr.modules.gaming.services.game_offerings import (
+    configured_platforms,
+    platform_permissions,
+)
+from streamarr.modules.libraries.types.categories import (
+    MEDIA_TYPE_TO_LIBRARY as MEDIA_TYPE_TO_LIBRARY,
+)
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
@@ -17,7 +24,10 @@ from streamarr.modules.users.services.group import (
     VIDEO_QUALITY_RANKS,
     GroupService,
     quality_allowed,
+    rate_windows,
 )
+from streamarr.modules.users.services.library_rules import resolve_library_access
+from streamarr.modules.users.services.server_permissions import server_permissions
 
 logger = logging.getLogger(__name__)
 
@@ -30,22 +40,47 @@ LIBRARY_TO_PLUGIN = {
     "music": "music",
 }
 
-# Parent library category -> library permission name (SHOWS is exposed as
-# "series" for historical reasons).
-_CATEGORY_TO_LIBRARY = {
-    "MOVIES": "movies",
-    "SHOWS": "series",
-    "MUSIC": "music",
-    "BOOKS": "books",
-    "GAMES": "games",
-    "PHOTOS": "photos",
-}
 
-# Mapping from MediaType enum values to library permission names, derived from
-# the canonical category map so subtypes stay in sync automatically.
-MEDIA_TYPE_TO_LIBRARY = {
-    mt: _CATEGORY_TO_LIBRARY[cat] for mt, cat in MEDIA_TYPE_TO_CATEGORY.items()
-}
+def _account_hours(sources: list[list[dict] | None]) -> tuple[list[dict], bool]:
+    """Intersect login hours independently of library-specific playback clocks."""
+    hours = None
+    for schedules in sources:
+        if not schedules:
+            continue
+        selected = {
+            (row["day_of_week"], h)
+            for row in schedules
+            if isinstance(row, dict) and "day_of_week" in row
+            for h in range(row.get("start_hour", 0), row.get("end_hour", 24))
+        }
+        hours = selected if hours is None else hours & selected
+    if hours is None:
+        return [], True
+    days = (
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    )
+    now = datetime.now()
+    windows: list[dict] = []
+    for day in days:
+        for h in range(24):
+            if (day, h) not in hours:
+                continue
+            if (
+                windows
+                and windows[-1]["day_of_week"] == day
+                and windows[-1]["end_hour"] == h
+            ):
+                windows[-1]["end_hour"] = h + 1
+            else:
+                windows.append({"day_of_week": day, "start_hour": h, "end_hour": h + 1})
+    return windows, (days[now.weekday()], now.hour) in hours
+
 
 class PermissionService:
     """Resolves effective permissions: Global > Group > User-Override."""
@@ -55,45 +90,19 @@ class PermissionService:
         self.settings = SettingsService(db)
         self.group_service = GroupService(db)
 
-    async def _get_global_permissions(self) -> dict:
-        """Load global permission settings."""
-        settings = await self.settings.get_all("permissions.")
-        settings.update(await self.settings.get_many(["network.remote_access_enabled", "favorites.permanent"]))
-        rates = {}
-        for name, period in RATE_PERIODS.items():
-            rates[f"{name}_limit"] = settings.get(f"permissions.{name}_limit")
-            rates[f"{name}_period_minutes"] = settings.get(f"permissions.{name}_period_minutes", period)
-        return {
-            "allowed_libraries": settings.get(
-                "permissions.allowed_libraries",
-                ["movies", "series", "games", "books", "music"],
-            ),
-            "max_concurrent_streams": settings.get(
-                "permissions.max_concurrent_streams", 3
-            ),
-            "max_game_streams": settings.get("permissions.max_game_streams", 1),
-            "mcp_enabled": settings.get("permissions.mcp_enabled") is True,
-            "max_video_quality": settings.get("permissions.max_video_quality", "uhd"),
-            "max_audio_quality": settings.get(
-                "permissions.max_audio_quality", "lossless"
-            ),
-            "max_concurrent_transcodings": settings.get(
-                "permissions.max_concurrent_transcodings", 2
-            ),
-            **rates,
-            "favorites_permanent": settings.get(
-                "favorites.permanent", False
-            ),
-            "remote_access_enabled": settings.get(
-                "network.remote_access_enabled", True
-            ),
-        }
-
-    async def _get_enabled_libraries(self) -> set[str]:
+    async def _get_library_options(self) -> tuple[set[str], frozenset[str]]:
         """Get set of globally enabled libraries (checking plugin.X.enabled)."""
-        keys = {name: f"plugin.{plugin}.enabled" for name, plugin in LIBRARY_TO_PLUGIN.items()}
-        values = await self.settings.get_many(list(keys.values()), default=True)
-        return {name for name, key in keys.items() if values[key]}
+        keys = {
+            name: f"plugin.{plugin}.enabled"
+            for name, plugin in LIBRARY_TO_PLUGIN.items()
+        }
+        values = await self.settings.get_many(
+            [*keys.values(), GAME_PLATFORMS], default=True
+        )
+        platforms = values[GAME_PLATFORMS]
+        return {
+            name for name, key in keys.items() if values[key]
+        }, configured_platforms(platforms if isinstance(platforms, list) else [])
 
     async def _get_user(self, user_id: uuid.UUID) -> User | None:
         result = await self.db.execute(select(User).where(User.guid == user_id))
@@ -113,10 +122,13 @@ class PermissionService:
         """
         user = await self._get_user(user_id)
         if not user:
-            logger.warning("Permission resolution for non-existent user_id=%s, returning empty permissions", user_id)
+            logger.warning(
+                "Permission resolution for non-existent user_id=%s, returning empty permissions",
+                user_id,
+            )
             return self._empty_permissions(user_id)
 
-        global_perms = await self._get_global_permissions()
+        global_perms = await server_permissions(self.settings)
         group_perms = await self.group_service.compute_user_permissions(user_id)
         # MCP is opt-in. Restrictions apply even to keys owned by admins.
         mcp_enabled = (
@@ -127,7 +139,7 @@ class PermissionService:
         if user.is_superuser:
             return await self._superuser_permissions(user_id, mcp_enabled=mcp_enabled)
 
-        enabled_libraries = await self._get_enabled_libraries()
+        enabled_libraries, offered = await self._get_library_options()
 
         has_groups = len(group_perms.group_names) > 0
         source = "global"
@@ -183,15 +195,31 @@ class PermissionService:
             AUDIO_QUALITY_RANKS,
         )
 
-        rates = {}
-        for name in RATE_PERIODS:
+        rates: dict = {}
+        extra = {}
+        for name, default in RATE_PERIODS.items():
             limit, period = f"{name}_limit", f"{name}_period_minutes"
-            rates[limit], rates[period] = self._resolve_rate_limit(
-                getattr(user, limit), getattr(user, period),
-                getattr(group_perms, limit) if has_groups else None,
-                getattr(group_perms, period) if has_groups else None,
-                global_perms[limit], global_perms[period],
-            )
+            minutes = global_perms[period] or default
+            candidates = []
+            if global_perms[limit] is not None:
+                candidates.append((global_perms[limit], minutes))
+            if getattr(user, limit) is not None:
+                candidates.append(
+                    (getattr(user, limit), getattr(user, period) or minutes)
+                )
+            elif has_groups and getattr(group_perms, limit) is not None:
+                candidates.append(
+                    (getattr(group_perms, limit), getattr(group_perms, period))
+                )
+                candidates.extend(group_perms.additional_rate_limits.get(name, []))
+            windows = rate_windows(candidates)
+            if name == "offline_download":
+                # The device list also has an active-copy ceiling.
+                windows.sort()
+            rates[limit], rates[period] = windows[0] if windows else (None, minutes)
+            if len(windows) > 1:
+                extra[name] = windows[1:]
+        rates["additional_rate_limits"] = extra
 
         # Personal preferences override groups, but cannot disable global permanence.
         permanent = user.favorites_permanent
@@ -199,45 +227,64 @@ class PermissionService:
             permanent = has_groups and group_perms.favorites_permanent
         favorites_permanent = global_perms["favorites_permanent"] or permanent
 
-        remote_access_enabled = bool(global_perms["remote_access_enabled"])
-        if user.remote_access_enabled is not None:
-            remote_access_enabled = remote_access_enabled and bool(
-                user.remote_access_enabled
-            )
-
-        access_schedules = user.access_schedules or []
-        access_schedule_active = self._access_schedule_active(access_schedules)
+        library_access = await resolve_library_access(
+            self.db, user, group_perms, global_perms
+        )
+        platforms = platform_permissions(offered, library_access["rule_sources"])
+        access_schedules, access_schedule_active = _account_hours(
+            [
+                global_perms["access_schedules"],
+                *group_perms.group_schedules,
+                user.access_schedules,
+            ]
+        )
+        if not global_perms["mcp_enabled"]:
+            library_access["server_limits"].append("mcp_enabled")
+        if global_perms["favorites_permanent"]:
+            library_access["server_limits"].append("favorites_permanent")
 
         logger.debug(
             "Resolved permissions for user_id=%s source=%s libraries=%s groups=%s",
-            user_id, source, allowed_libraries, group_perms.group_names,
+            user_id,
+            source,
+            allowed_libraries,
+            group_perms.group_names,
         )
 
         # Validate the dynamically named limit/period pairs together with the
         # fixed permissions. A period is always required even for unlimited use.
-        return EffectivePermissions.model_validate({
-            "user_id": user_id,
-            "allowed_libraries": allowed_libraries,
-            "max_concurrent_streams": max_concurrent_streams,
-            "max_game_streams": max_game_streams,
-            "game_launchers_enabled": (
-                user.game_launchers_enabled is True
-                and user.parental_max_age is None
-                and max_game_streams > 0
-                and "games" in allowed_libraries
-            ),
-            "max_video_quality": max_video_quality,
-            "max_audio_quality": max_audio_quality,
-            "max_concurrent_transcodings": max_concurrent_transcodings,
-            **rates,
-            "favorites_permanent": favorites_permanent,
-            "remote_access_enabled": remote_access_enabled,
-            "mcp_enabled": mcp_enabled,
-            "access_schedules": access_schedules,
-            "access_schedule_active": access_schedule_active,
-            "group_names": group_perms.group_names,
-            "source": source,
-        })
+        return EffectivePermissions.model_validate(
+            {
+                **library_access,
+                "user_id": user_id,
+                "allowed_libraries": allowed_libraries,
+                "max_concurrent_streams": max_concurrent_streams,
+                "max_game_streams": max_game_streams,
+                "game_platforms": platforms,
+                "game_launchers_enabled": (
+                    library_access["game_launchers_enabled"] is True
+                    and (platforms is None or "pc" in platforms)
+                    and library_access["parental_max_age"] is None
+                    and not any(
+                        rule.only_allowed or rule.block
+                        for source in library_access["rule_sources"]
+                        if (rule := source.rules.get("games"))
+                    )
+                    and max_game_streams > 0
+                    and "games" in allowed_libraries
+                ),
+                "max_video_quality": max_video_quality,
+                "max_audio_quality": max_audio_quality,
+                "max_concurrent_transcodings": max_concurrent_transcodings,
+                **rates,
+                "favorites_permanent": favorites_permanent,
+                "mcp_enabled": mcp_enabled,
+                "access_schedules": access_schedules,
+                "access_schedule_active": access_schedule_active,
+                "group_names": group_perms.group_names,
+                "source": source,
+            }
+        )
 
     def _resolve_int(
         self,
@@ -276,38 +323,6 @@ class PermissionService:
 
         return global_value
 
-    def _resolve_rate_limit(
-        self,
-        user_limit: int | None,
-        user_period: int | None,
-        group_limit: int | None,
-        group_period: int | None,
-        global_limit: int | None,
-        global_period: int,
-    ) -> tuple[int | None, int]:
-        """Resolve a rate limit: user-override → group → global, capped by global."""
-        # Determine the effective limit and period
-        if user_limit is not None:
-            limit = user_limit
-            period = user_period if user_period is not None else global_period
-        elif group_limit is not None:
-            limit = group_limit
-            period = group_period if group_period is not None else global_period
-        else:
-            return global_limit, global_period
-
-        # Cap by global if global is set (not None = not unlimited)
-        if global_limit is not None:
-            # Normalize both to per-minute rate for comparison
-            effective_rate = limit / period if period > 0 else float("inf")
-            global_rate = (
-                global_limit / global_period if global_period > 0 else float("inf")
-            )
-            if effective_rate > global_rate:
-                return global_limit, global_period
-
-        return limit, period
-
     def _empty_permissions(self, user_id: uuid.UUID) -> EffectivePermissions:
         """Return minimal permissions for non-existent user."""
         return EffectivePermissions(
@@ -336,19 +351,23 @@ class PermissionService:
             access_schedule_active=False,
             group_names=[],
             source="global",
+            party_join=False,
+            party_create=False,
+            party_control=False,
         )
 
     async def _superuser_permissions(
         self, user_id: uuid.UUID, *, mcp_enabled: bool
     ) -> EffectivePermissions:
         """Return maximum permissions for superuser."""
-        enabled_libraries = await self._get_enabled_libraries()
+        enabled_libraries, offered = await self._get_library_options()
         return EffectivePermissions(
             user_id=user_id,
             allowed_libraries=sorted(enabled_libraries),
             max_concurrent_streams=999,
             max_game_streams=999,
-            game_launchers_enabled="games" in enabled_libraries,
+            game_platforms=platform_permissions(offered, []),
+            game_launchers_enabled="games" in enabled_libraries and "pc" in offered,
             max_video_quality="uhd",
             max_audio_quality="lossless",
             max_concurrent_transcodings=999,
@@ -373,49 +392,45 @@ class PermissionService:
             source="superuser",
         )
 
-    def _access_schedule_active(self, schedules: list[dict]) -> bool:
-        """Return True when there is no schedule or now falls inside one."""
-        if not schedules:
-            return True
-        now = datetime.now()
-        current_day = now.strftime("%A").lower()
-        current_hour = now.hour
-        for schedule in schedules:
-            if not isinstance(schedule, dict):
-                continue
-            if schedule.get("day_of_week") != current_day:
-                continue
-            start_hour = schedule.get("start_hour", 0)
-            end_hour = schedule.get("end_hour", 24)
-            if start_hour <= current_hour < end_hour:
-                return True
-        return False
-
     # Convenience check methods
 
-    async def check_library_access(
-        self, user_id: uuid.UUID, library_type: str
-    ) -> bool:
+    async def check_library_access(self, user_id: uuid.UUID, library_type: str) -> bool:
         perms = await self.resolve_user_permissions(user_id)
         allowed = library_type in perms.allowed_libraries
         if not allowed:
-            logger.warning("Library access denied: user_id=%s library=%s", user_id, library_type)
+            logger.warning(
+                "Library access denied: user_id=%s library=%s", user_id, library_type
+            )
         return allowed
 
     async def check_video_quality(
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         perms = await self.resolve_user_permissions(user_id)
-        allowed = quality_allowed(requested_quality, perms.max_video_quality, VIDEO_QUALITY_RANKS)
+        allowed = quality_allowed(
+            requested_quality, perms.max_video_quality, VIDEO_QUALITY_RANKS
+        )
         if not allowed:
-            logger.warning("Video quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_video_quality)
+            logger.warning(
+                "Video quality denied: user_id=%s requested=%s max=%s",
+                user_id,
+                requested_quality,
+                perms.max_video_quality,
+            )
         return allowed
 
     async def check_audio_quality(
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         perms = await self.resolve_user_permissions(user_id)
-        allowed = quality_allowed(requested_quality, perms.max_audio_quality, AUDIO_QUALITY_RANKS)
+        allowed = quality_allowed(
+            requested_quality, perms.max_audio_quality, AUDIO_QUALITY_RANKS
+        )
         if not allowed:
-            logger.warning("Audio quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_audio_quality)
+            logger.warning(
+                "Audio quality denied: user_id=%s requested=%s max=%s",
+                user_id,
+                requested_quality,
+                perms.max_audio_quality,
+            )
         return allowed

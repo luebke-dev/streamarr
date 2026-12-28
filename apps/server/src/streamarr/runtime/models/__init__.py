@@ -40,6 +40,7 @@ __all__ = [
     "MediaItemTranslation",
     "MediaIssue",
     "MediaRequest",
+    "StreamAccessRequest",
     "ArchivedFile",
     "MediaCast",
     "Person",
@@ -67,6 +68,7 @@ __all__ = [
     "VoucherRedemption",
     "User",
     "UserGroupLink",
+    "LibraryUsage",
     "ViewingHistory",
     "WatchParty",
     "WatchPartyMember",
@@ -81,6 +83,7 @@ from streamarr.modules.acquisition.models.media_watch import (
     ArchivedFile,
     MediaIssue,
     MediaRequest,
+    StreamAccessRequest,
 )
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.artwork.models.banner import Banner, UserBannerDismissed
@@ -162,5 +165,6 @@ from streamarr.modules.storage.models import FileRetention
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.users.models.group import Group, UserGroupLink
 from streamarr.modules.users.models.invite import Invite
+from streamarr.modules.users.models.usage import LibraryUsage
 from streamarr.modules.users.models.user import User
 from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember

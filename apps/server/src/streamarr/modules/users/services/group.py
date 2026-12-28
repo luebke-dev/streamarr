@@ -14,6 +14,8 @@ from streamarr.modules.users.schemas.group import (
     UserPermissions,
     UserWithGroups,
 )
+from streamarr.modules.users.schemas.library_rules import PARTY_RIGHTS, REQUEST_RIGHTS
+from streamarr.modules.users.services.library_rules import validate_titles
 
 logger = logging.getLogger(__name__)
 
@@ -36,16 +38,34 @@ RATE_PERIODS = {
 
 
 def quality_allowed(requested: str, maximum: str | None, ranks: dict[str, int]) -> bool:
-    return maximum is not None and requested in ranks and ranks[requested] <= ranks.get(maximum, 0)
+    return (
+        maximum is not None
+        and requested in ranks
+        and ranks[requested] <= ranks.get(maximum, 0)
+    )
 
 
 def _highest_quality(qualities, ranks: dict[str, int]) -> str | None:
-    return max((q for q in qualities if q in ranks), key=ranks.__getitem__, default=None)
+    return max(
+        (q for q in qualities if q in ranks), key=ranks.__getitem__, default=None
+    )
 
 
-def _group_rates(groups: list[Group]) -> dict[str, int | None]:
+def rate_windows(candidates: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Keep simultaneous limits, dropping any covered by a longer, tighter window."""
+    kept: list[tuple[int, int]] = []
+    for count, minutes in sorted(set(candidates), key=lambda p: (-p[1], p[0])):
+        if not kept or kept[-1][0] > count:
+            kept.append((count, minutes))
+    if kept and kept[-1][0] == 0:
+        return kept[-1:]
+    return sorted(kept, key=lambda p: p[0] / p[1])
+
+
+def _group_rates(groups: list[Group]) -> dict:
     """Keep the original limit and period of the lowest per-minute rate."""
-    rates = {}
+    extra: dict[str, list[tuple[int, int]]] = {}
+    rates: dict = {"additional_rate_limits": extra}
     for name, period in RATE_PERIODS.items():
         limit_key, period_key = f"{name}_limit", f"{name}_period_minutes"
         candidates = []
@@ -55,12 +75,34 @@ def _group_rates(groups: list[Group]) -> dict[str, int | None]:
                 continue
             minutes = getattr(group, period_key)
             # Old invalid periods must not turn a restricted action into an unlimited one.
-            candidates.append((limit, minutes) if minutes and minutes > 0 else (0, period))
-        rates[limit_key], rates[period_key] = min(
-            candidates, key=lambda pair: pair[0] / pair[1],
-            default=(None, 60) if groups else (0, period),
+            candidates.append(
+                (limit, minutes) if minutes and minutes > 0 else (0, period)
+            )
+        windows = rate_windows(candidates)
+        if len(windows) > 1:
+            extra[name] = windows[1:]
+        rates[limit_key], rates[period_key] = (
+            windows[0] if windows else (None, 60) if groups else (0, period)
         )
     return rates
+
+
+def _right_sources(groups: list[Group]) -> dict[str, list[str]]:
+    origins = {}
+    for name in (
+        REQUEST_RIGHTS
+        + PARTY_RIGHTS
+        + ("game_launchers_enabled", "remote_access_enabled")
+    ):
+        choices = [getattr(group, name) for group in groups]
+        decisive = name in REQUEST_RIGHTS or (
+            name == "game_launchers_enabled" and False not in choices
+        )
+        matching = [g.name for g in groups if getattr(g, name) is decisive]
+        origins[name] = matching or [
+            g.name for g in groups if getattr(g, name) is not None
+        ]
+    return origins
 
 
 class GroupService:
@@ -71,6 +113,7 @@ class GroupService:
 
     async def create_group(self, group_data: GroupCreate) -> Group:
         """Create a new group"""
+        await validate_titles(self.db, group_data.library_rules)
         group = Group(**group_data.model_dump())
         self.db.add(group)
         await self.db.commit()
@@ -110,6 +153,7 @@ class GroupService:
             return None
 
         # Update only provided fields
+        await validate_titles(self.db, group_data.library_rules)
         update_data = group_data.model_dump(exclude_unset=True)
         if update_data.get("mcp_enabled") is None:
             update_data.pop("mcp_enabled", None)
@@ -209,7 +253,9 @@ class GroupService:
         if removed:
             logger.info("Removed user %s from group %s", user_id, group_id)
         else:
-            logger.warning("User %s not found in group %s for removal", user_id, group_id)
+            logger.warning(
+                "User %s not found in group %s for removal", user_id, group_id
+            )
         return removed
 
     async def get_user_groups(self, user_id: uuid.UUID) -> list[Group]:
@@ -238,23 +284,64 @@ class GroupService:
         """Merge active groups before personal overrides and global caps are applied."""
         groups = await self.get_user_groups(user_id)
         libraries = {lib for group in groups for lib in group.allowed_libraries or []}
-        return UserPermissions.model_validate({
-            "user_id": user_id,
-            "allowed_libraries": sorted(libraries),
-            "max_video_quality": _highest_quality((g.max_video_quality for g in groups), VIDEO_QUALITY_RANKS),
-            "max_audio_quality": _highest_quality((g.max_audio_quality for g in groups), AUDIO_QUALITY_RANKS),
-            "max_concurrent_streams": max((g.max_concurrent_streams for g in groups), default=0),
-            "max_game_streams": max((g.max_game_streams for g in groups), default=0),
-            "max_concurrent_transcodings": max((g.max_concurrent_transcodings for g in groups), default=0),
-            "favorites_permanent": any(g.favorites_permanent for g in groups),
-            "remote_access_enabled": True,
-            # A single active group can block MCP even if another allows it.
-            "mcp_enabled": all(g.mcp_enabled is True for g in groups),
-            "access_schedules": [],
-            "access_schedule_active": True,
-            "group_names": [g.name for g in groups],
-            **_group_rates(groups),
-        })
+        return UserPermissions.model_validate(
+            {
+                "user_id": user_id,
+                "allowed_libraries": sorted(libraries),
+                "max_video_quality": _highest_quality(
+                    (g.max_video_quality for g in groups), VIDEO_QUALITY_RANKS
+                ),
+                "max_audio_quality": _highest_quality(
+                    (g.max_audio_quality for g in groups), AUDIO_QUALITY_RANKS
+                ),
+                "max_concurrent_streams": max(
+                    (g.max_concurrent_streams for g in groups), default=0
+                ),
+                "max_game_streams": max(
+                    (g.max_game_streams for g in groups), default=0
+                ),
+                "max_concurrent_transcodings": max(
+                    (g.max_concurrent_transcodings for g in groups), default=0
+                ),
+                "favorites_permanent": any(g.favorites_permanent for g in groups),
+                "remote_access_enabled": all(
+                    g.remote_access_enabled is not False for g in groups
+                ),
+                "game_launchers_enabled": any(
+                    g.game_launchers_enabled is True for g in groups
+                )
+                and all(g.game_launchers_enabled is not False for g in groups),
+                "group_schedules": [
+                    g.access_schedules for g in groups if g.access_schedules
+                ],
+                # A single active group can block MCP even if another allows it.
+                "mcp_enabled": all(g.mcp_enabled is True for g in groups),
+                "access_schedules": [],
+                "access_schedule_active": True,
+                "group_names": [g.name for g in groups],
+                # Requests need a grant. For existing party features, any
+                # explicit group restriction wins unless the account overrides it.
+                **{
+                    name: any(getattr(g, name) is True for g in groups)
+                    for name in REQUEST_RIGHTS
+                },
+                **{
+                    name: all(getattr(g, name) is not False for g in groups)
+                    for name in PARTY_RIGHTS
+                },
+                "right_sources": _right_sources(groups),
+                "rule_sources": [
+                    {
+                        "group": g.name,
+                        "parental_max_age": g.parental_max_age,
+                        "rules": g.library_rules or {},
+                    }
+                    for g in groups
+                    if g.parental_max_age is not None or g.library_rules
+                ],
+                **_group_rates(groups),
+            }
+        )
 
     async def list_groups_with_count(
         self,
@@ -332,14 +419,18 @@ class GroupService:
     ) -> bool:
         """Check if user can access a specific video quality"""
         permissions = await self.compute_user_permissions(user_id)
-        return quality_allowed(requested_quality, permissions.max_video_quality, VIDEO_QUALITY_RANKS)
+        return quality_allowed(
+            requested_quality, permissions.max_video_quality, VIDEO_QUALITY_RANKS
+        )
 
     async def check_audio_quality_access(
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         """Check if user can access a specific audio quality"""
         permissions = await self.compute_user_permissions(user_id)
-        return quality_allowed(requested_quality, permissions.max_audio_quality, AUDIO_QUALITY_RANKS)
+        return quality_allowed(
+            requested_quality, permissions.max_audio_quality, AUDIO_QUALITY_RANKS
+        )
 
     async def check_transcoding_allowed(
         self, user_id: uuid.UUID, concurrent_count: int = 1

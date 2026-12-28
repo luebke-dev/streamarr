@@ -16,7 +16,9 @@ def _clocks():
         group = "continue" if continuing else "poster"
         for order, field in enumerate(("play_time", "parking"), start=10):
             yield {
-                "guid": uuid.uuid5(uuid.NAMESPACE_URL, f"streamarr:{group}:GAME:{field}"),
+                "guid": uuid.uuid5(
+                    uuid.NAMESPACE_URL, f"streamarr:{group}:GAME:{field}"
+                ),
                 "name": f"Game · {group.title()} · {field.replace('_', ' ').title()}",
                 "badge": field,
                 "enabled": continuing,

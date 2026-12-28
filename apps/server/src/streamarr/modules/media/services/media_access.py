@@ -16,7 +16,12 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
-from streamarr.shared.age_rating import age_filter_clause, is_allowed
+from streamarr.shared.age_rating import (
+    CatalogLimit,
+    TitleFilter,
+    age_filter_clause,
+    is_allowed,
+)
 
 
 def _media_type_value(media_type: MediaType | str | None) -> str | None:
@@ -33,9 +38,55 @@ def library_for_media_type(media_type: MediaType | str | None) -> str | None:
     return MEDIA_TYPE_TO_LIBRARY.get(media_type_value.upper())
 
 
-def max_age_for_user(user: User) -> int | None:
-    """Return the effective parental gate for read/play queries."""
-    return None if user.is_superuser else user.parental_max_age
+def max_age_for_user(
+    user: User, permissions: EffectivePermissions | None = None
+) -> int | None:
+    """Administrators have no parental gate. Preserve zero as an explicit age."""
+    if user.is_superuser:
+        return None
+    effective = permissions or getattr(user, "_request_permissions", None)
+    age = getattr(effective, "parental_max_age", None)
+    return age if isinstance(age, int) else getattr(user, "parental_max_age", None)
+
+
+def catalog_limit(
+    user: User,
+    permissions: EffectivePermissions | None = None,
+    *,
+    metadata: bool = True,
+) -> CatalogLimit:
+    if user.is_superuser:
+        return None
+    effective = permissions or getattr(user, "_request_permissions", None)
+    age = max_age_for_user(user, effective)
+    rules = getattr(effective, "title_rules", None)
+    if (
+        effective is None
+        or not isinstance(rules, dict)
+        or not rules
+        and (age is None or not metadata)
+    ):
+        return age
+    visible = frozenset(
+        kind
+        for kind, library in MEDIA_TYPE_TO_LIBRARY.items()
+        if metadata
+        and effective.library_controls.get(library, {}).get("show_restricted")
+    )
+    if not rules and not visible:
+        return age
+    return TitleFilter(
+        age,
+        rules.get("block", frozenset()),
+        rules.get("allow", frozenset()),
+        frozenset(
+            kind
+            for kind, library in MEDIA_TYPE_TO_LIBRARY.items()
+            if library in effective.restricted_libraries
+        ),
+        rules.get("listed", frozenset()),
+        visible,
+    )
 
 
 def allowed_media_types_for_permissions(
@@ -57,12 +108,23 @@ def allowed_media_types_for_permissions(
     ]
 
 
-def visible_items(query, user: User, permissions: EffectivePermissions, *, model=MediaItem):
+def visible_items(
+    query,
+    user: User,
+    permissions: EffectivePermissions,
+    *,
+    model=MediaItem,
+    metadata=True,
+):
     """Apply the same library and parental filters to an item or its SQL alias."""
     types = allowed_media_types_for_permissions(user, permissions)
     if types is not None:
         query = query.where(model.media_type.in_(types))
-    return query.where(age_filter_clause(max_age_for_user(user), model=model))
+    return query.where(
+        age_filter_clause(
+            catalog_limit(user, permissions, metadata=metadata), model=model
+        )
+    )
 
 
 def can_access_library(
@@ -77,10 +139,31 @@ def can_access_library(
     return library_name is None or library_name in permissions.allowed_libraries
 
 
-def _age_allowed(user: User, media_item: MediaItem) -> bool:
-    limit = max_age_for_user(user)
-    if limit is None:
+def title_denial(
+    user: User, permissions: EffectivePermissions, media_item: MediaItem
+) -> str | None:
+    limit = catalog_limit(user, permissions, metadata=False)
+    if isinstance(limit, TitleFilter):
+        if reason := limit.denial(media_item.guid, media_item.media_type):
+            return reason
+        if media_item.guid in limit.approved:
+            return None
+        limit = limit.age
+    return _age_denial(media_item, limit)
+
+
+def server_allows_exception(permissions: EffectivePermissions, item: MediaItem) -> bool:
+    """An individual playback grant cannot relax a server age or list ceiling."""
+    if item.guid in permissions.title_rules.get("server_allow", ()):
         return True
+    if library_for_media_type(item.media_type) in permissions.server_lists:
+        return False
+    return _age_denial(item, permissions.server_age) is None
+
+
+def _age_denial(media_item: MediaItem, limit: int | None) -> str | None:
+    if limit is None:
+        return None
     rating = media_item.min_age
     if rating is None:
         # Never trigger implicit async I/O for a partially loaded row.
@@ -88,7 +171,9 @@ def _age_allowed(user: User, media_item: MediaItem) -> bool:
             rating = vars(media_item).get("inherited_min_age")
         else:
             rating = getattr(media_item, "inherited_min_age", None)
-    return is_allowed(rating, limit, media_type=media_item.media_type)
+    return (
+        None if is_allowed(rating, limit, media_type=media_item.media_type) else "age"
+    )
 
 
 def can_read_media(
@@ -97,8 +182,27 @@ def can_read_media(
     media_item: MediaItem,
 ) -> bool:
     """Return whether a user may see a media item."""
-    return can_access_library(user, permissions, media_item.media_type) and _age_allowed(
-        user, media_item
+    return (
+        can_access_library(user, permissions, media_item.media_type)
+        and title_denial(user, permissions, media_item) is None
+    )
+
+
+def can_discover_media(
+    user: User, permissions: EffectivePermissions, media_item: MediaItem
+) -> bool:
+    """A locked poster is allowed to expose metadata, never streams or files."""
+    if not can_access_library(user, permissions, media_item.media_type):
+        return False
+    reason = title_denial(user, permissions, media_item)
+    if not reason:
+        return True
+    controls = getattr(permissions, "library_controls", None)
+    library = library_for_media_type(media_item.media_type)
+    return bool(
+        reason != "blocked"
+        and isinstance(controls, dict)
+        and controls.get(library, {}).get("show_restricted")
     )
 
 
@@ -145,7 +249,11 @@ def require_library_access(
     Use this when the caller already resolved a library key (e.g. from a search
     type) rather than from a media type. Superusers bypass the check.
     """
-    if user.is_superuser or library_name is None or library_name in permissions.allowed_libraries:
+    if (
+        user.is_superuser
+        or library_name is None
+        or library_name in permissions.allowed_libraries
+    ):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -159,10 +267,12 @@ def require_media_read_access(
     media_item: MediaItem,
     *,
     hide_age_denials: bool = False,
+    metadata: bool = False,
 ) -> None:
     """Raise when a user may not read a media item."""
     require_library_access_for_media_type(user, permissions, media_item.media_type)
-    if _age_allowed(user, media_item):
+    allowed = can_discover_media if metadata else can_read_media
+    if allowed(user, permissions, media_item):
         return
     if hide_age_denials:
         raise HTTPException(
@@ -189,7 +299,57 @@ def require_media_play_access(
     media_item: MediaItem,
 ) -> None:
     """Raise when a user may not play a media item."""
+    if (
+        getattr(permissions, "stream_exception", None)
+        and permissions.stream_exception == media_item.guid
+        and server_allows_exception(permissions, media_item)
+    ):
+        require_library_access_for_media_type(user, permissions, media_item.media_type)
+        if title_denial(user, permissions, media_item) != "blocked":
+            require_library_time(permissions, media_item.media_type)
+            return
     require_media_read_access(user, permissions, media_item)
+    require_library_time(permissions, media_item.media_type)
+
+
+def playback_denial(
+    user: User, permissions: EffectivePermissions, media_item: MediaItem
+) -> str | None:
+    return title_denial(user, permissions, media_item) or time_denial(
+        permissions, media_item.media_type
+    )
+
+
+def lock_fields(user: User, permissions: EffectivePermissions, item: MediaItem) -> dict:
+    """Expose the reason and action, without any admin configuration."""
+    if not (reason := playback_denial(user, permissions, item)):
+        return {}
+    right = {
+        "outside_hours": "request_outside_hours",
+        "budget_exhausted": "request_time",
+    }.get(reason, "request_access")
+    clock = permissions.library_time.get(library_for_media_type(item.media_type) or "")
+    return {
+        "playback_denial": reason,
+        "may_request_access": reason != "blocked"
+        and getattr(permissions, right, False) is True
+        and server_allows_exception(permissions, item)
+        and (clock is None or reason not in clock.server_limits),
+    }
+
+
+def time_denial(permissions: EffectivePermissions, media_type) -> str | None:
+    times = getattr(permissions, "library_time", None)
+    if isinstance(times, dict) and (library := library_for_media_type(media_type)):
+        state = times.get(library)
+        if state and not state.allowed:
+            return state.reason or "outside_hours"
+    return None
+
+
+def require_library_time(permissions: EffectivePermissions, media_type) -> None:
+    if reason := time_denial(permissions, media_type):
+        raise HTTPException(403, detail=reason)
 
 
 def require_media_offline_access(
@@ -200,7 +360,10 @@ def require_media_offline_access(
     hide_age_denials: bool = False,
 ) -> None:
     """Raise when a user may not request an offline copy of a media item."""
-    require_media_read_access(user, permissions, media_item, hide_age_denials=hide_age_denials)
+    require_media_read_access(
+        user, permissions, media_item, hide_age_denials=hide_age_denials
+    )
+    require_library_time(permissions, media_item.media_type)
     if permissions.offline_download_limit == 0:
         raise HTTPException(status_code=403, detail="Offline downloads disabled")
 
@@ -212,6 +375,7 @@ async def get_visible_media_item(
     permissions: EffectivePermissions,
     *,
     hide_age_denials: bool = True,
+    metadata: bool = False,
 ) -> MediaItem:
     """Fetch a media item and enforce read access, or raise 404/403.
 
@@ -230,5 +394,6 @@ async def get_visible_media_item(
         permissions,
         media_item,
         hide_age_denials=hide_age_denials,
+        metadata=metadata,
     )
     return media_item

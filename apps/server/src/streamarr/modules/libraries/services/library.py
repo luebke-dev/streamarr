@@ -38,6 +38,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.shared.age_rating import CatalogLimit
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +232,9 @@ class LibraryService:
 
     def _has_library_plugin(self, library_type: str) -> bool:
         # Existing IDs can refer to an older subtype such as AUDIOBOOKS (BOOKS).
-        return (category_for(library_type) or library_type.upper()) in self._plugin_classes
+        return (
+            category_for(library_type) or library_type.upper()
+        ) in self._plugin_classes
 
     async def get_library_by_type(
         self, library_type: str, *, include_disabled: bool = False
@@ -243,7 +246,9 @@ class LibraryService:
         if not include_disabled:
             query = query.where(Library.enabled)
         result = await self.db.execute(
-            query.order_by(Library.enabled.desc(), Library.created_at, Library.guid).limit(1)
+            query.order_by(
+                Library.enabled.desc(), Library.created_at, Library.guid
+            ).limit(1)
         )
         return result.scalars().first()
 
@@ -335,7 +340,11 @@ class LibraryService:
         """Register missing storage slots without creating folders or starting scans."""
         if self.db.get_bind().dialect.name == "postgresql":
             # Serialize concurrent API starts until this transaction completes.
-            await self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('streamarr.modules.libraries.types'))"))
+            await self.db.execute(
+                text(
+                    "SELECT pg_advisory_xact_lock(hashtext('streamarr.modules.libraries.types'))"
+                )
+            )
         existing = await self.list_libraries()
         known = {row.type.upper() for row in existing}
         settings = SettingsService(self.db)
@@ -356,7 +365,10 @@ class LibraryService:
             if row.type in active and not row.enabled:
                 continue
             prefix = f"plugin.{row.type.lower()}"
-            if False in (stored.get(f"{prefix}.enabled"), stored.get(f"{prefix}.enable_library")):
+            if False in (
+                stored.get(f"{prefix}.enabled"),
+                stored.get(f"{prefix}.enable_library"),
+            ):
                 row.enabled = False
             if not row.enabled and stored.get(f"{prefix}.enabled") is not False:
                 changes[f"{prefix}.enabled"] = False
@@ -366,7 +378,10 @@ class LibraryService:
                 continue
             prefix = f"plugin.{kind.lower()}"
             path = stored.get(f"{prefix}.library_path")
-            flags = (stored.get(f"{prefix}.enable_library"), stored.get(f"{prefix}.enabled"))
+            flags = (
+                stored.get(f"{prefix}.enable_library"),
+                stored.get(f"{prefix}.enabled"),
+            )
             enabled = True in flags and False not in flags
             try:
                 plugin = plugin_class()
@@ -445,7 +460,9 @@ class LibraryService:
             f"plugin.{getattr(lib.type, 'value', lib.type).lower()}.enable_library"
             for lib in libraries
         ]
-        enabled = await SettingsService(self.db).get_many(list(dict.fromkeys(keys)), default=True)
+        enabled = await SettingsService(self.db).get_many(
+            list(dict.fromkeys(keys)), default=True
+        )
         return [lib for lib, key in zip(libraries, keys, strict=True) if enabled[key]]
 
     async def replace_settings(self, library: Library, settings: dict) -> Library:
@@ -568,7 +585,12 @@ class LibraryService:
         return {kind.value for kind in MediaType if category_for(kind) not in available}
 
     async def _visible_media(
-        self, query, allowed_media_types, max_age, media_type=None, include_disabled_libraries=False,
+        self,
+        query,
+        allowed_media_types,
+        max_age,
+        media_type=None,
+        include_disabled_libraries=False,
     ):
         # Exclude items from disabled libraries
         if not include_disabled_libraries:
@@ -578,11 +600,13 @@ class LibraryService:
 
         if max_age is not None:
             from streamarr.shared.age_rating import age_filter_clause
+
             query = query.where(age_filter_clause(max_age))
 
         if media_type:
             query = query.where(
-                MediaItem.media_type.in_(media_type) if isinstance(media_type, tuple)
+                MediaItem.media_type.in_(media_type)
+                if isinstance(media_type, tuple)
                 else MediaItem.media_type == media_type
             )
         if allowed_media_types is not None:
@@ -591,18 +615,23 @@ class LibraryService:
         return query
 
     async def _local_metadata_query(self, allowed_media_types, max_age):
-        query = await self._visible_media(select(MediaItem), allowed_media_types, max_age)
+        query = await self._visible_media(
+            select(MediaItem), allowed_media_types, max_age
+        )
         # Traverse only accessible ancestors. UNION also terminates cycles
         # in malformed parent relationships. Apply the cursor last.
-        visible = query.with_only_columns(MediaItem.guid, MediaItem.parent_guid).subquery()
+        visible = query.with_only_columns(
+            MediaItem.guid, MediaItem.parent_guid
+        ).subquery()
         tree = (
             select(visible.c.guid, visible.c.parent_guid)
             .where(visible.c.guid.in_(select(MediaFile.media_item_guid)))
             .cte("local_tree", recursive=True)
         )
         tree = tree.union(
-            select(visible.c.guid, visible.c.parent_guid)
-            .join(tree, visible.c.guid == tree.c.parent_guid)
+            select(visible.c.guid, visible.c.parent_guid).join(
+                tree, visible.c.guid == tree.c.parent_guid
+            )
         )
         return query.where(MediaItem.guid.in_(select(tree.c.guid)))
 
@@ -616,7 +645,9 @@ class LibraryService:
 
         query = await self._local_metadata_query(allowed_media_types, max_age)
         query = (
-            query.with_only_columns(MediaItem.guid, MediaItem.updated_at, Translation.updated_at)
+            query.with_only_columns(
+                MediaItem.guid, MediaItem.updated_at, Translation.updated_at
+            )
             .outerjoin(
                 Translation,
                 (Translation.media_item_guid == MediaItem.guid)
@@ -631,30 +662,50 @@ class LibraryService:
             digest.update(f"{updated}/{translated}".encode())
         return [digest.hexdigest() for digest in hashes]
 
-    async def local_metadata_page(self, allowed_media_types, max_age, bucket, after, limit):
+    async def local_metadata_page(
+        self, allowed_media_types, max_age, bucket, after, limit
+    ):
         query = await self._local_metadata_query(allowed_media_types, max_age)
         if bucket is not None:
-            query = query.where(MediaItem.guid.between(
-                uuid.UUID(int=bucket << 124), uuid.UUID(int=((bucket + 1) << 124) - 1)
-            ))
+            query = query.where(
+                MediaItem.guid.between(
+                    uuid.UUID(int=bucket << 124),
+                    uuid.UUID(int=((bucket + 1) << 124) - 1),
+                )
+            )
         if after is not None:
             query = query.where(MediaItem.guid > after)
-        query = query.options(*_MEDIA_ITEM_SLIM_LOAD_OPTIONS).order_by(MediaItem.guid).limit(limit)
+        query = (
+            query.options(*_MEDIA_ITEM_SLIM_LOAD_OPTIONS)
+            .order_by(MediaItem.guid)
+            .limit(limit)
+        )
         return list((await self.db.scalars(query)).all())
 
-    async def _filtered_media(self, query, filters: MediaFilters, *, rank_lists: bool = False):
+    async def _filtered_media(
+        self, query, filters: MediaFilters, *, rank_lists: bool = False
+    ):
         query = await self._visible_media(
-            query, filters.get("allowed_media_types"), filters.get("max_age"),
-            filters.get("media_type"), filters.get("include_disabled_libraries", False),
+            query,
+            filters.get("allowed_media_types"),
+            filters.get("max_age"),
+            filters.get("media_type"),
+            filters.get("include_disabled_libraries", False),
         )
         return apply_media_filters(query, filters, rank_lists=rank_lists)
 
-    async def _ordered_media(self, filters: MediaFilters, order_by: str, order_desc: bool):
+    async def _ordered_media(
+        self, filters: MediaFilters, order_by: str, order_desc: bool
+    ):
         rank_lists = order_by == "list"
-        query = await self._filtered_media(select(MediaItem), filters, rank_lists=rank_lists)
+        query = await self._filtered_media(
+            select(MediaItem), filters, rank_lists=rank_lists
+        )
         if not rank_lists:
-            order_field = MediaItem.release_date if order_by == "year" else getattr(
-                MediaItem, order_by, MediaItem.created_at
+            order_field = (
+                MediaItem.release_date
+                if order_by == "year"
+                else getattr(MediaItem, order_by, MediaItem.created_at)
             )
             query = query.order_by(order_field.desc() if order_desc else order_field)
         return query.order_by(MediaItem.guid)
@@ -690,12 +741,20 @@ class LibraryService:
         selected = filters.get("media_type")
         if with_facets:
             filters["media_type"] = None
-        kinds = selected if isinstance(selected, tuple) else (selected,) if selected else None
+        kinds = (
+            selected
+            if isinstance(selected, tuple)
+            else (selected,)
+            if selected
+            else None
+        )
         query = await self._ordered_media(filters, order_by, order_desc)
         # A key alone is insufficient. "videos" can contain only behind-the-scenes clips.
         candidates = await self.db.stream_scalars(
             query.where(trailer_metadata_clause(self.db.get_bind().dialect.name))
-            .options(load_only(MediaItem.guid, MediaItem.media_type, MediaItem.extra_data))
+            .options(
+                load_only(MediaItem.guid, MediaItem.media_type, MediaItem.extra_data)
+            )
             .execution_options(yield_per=256)
         )
         counts: dict[MediaType, int] = {}
@@ -715,7 +774,9 @@ class LibraryService:
             await candidates.close()
         if not page_ids:
             return [], counts
-        result = await self.db.scalars(query.where(MediaItem.guid.in_(page_ids)).options(*load_options))
+        result = await self.db.scalars(
+            query.where(MediaItem.guid.in_(page_ids)).options(*load_options)
+        )
         return list(result.all()), counts
 
     async def count_media_items(self, **filters: Unpack[MediaFilters]) -> int:
@@ -724,9 +785,13 @@ class LibraryService:
         result = await self.db.execute(query)
         return result.scalar() or 0
 
-    async def count_by_media_type(self, **filters: Unpack[MediaFilters]) -> dict[MediaType, int]:
+    async def count_by_media_type(
+        self, **filters: Unpack[MediaFilters]
+    ) -> dict[MediaType, int]:
         """One pass over the same visible rows for all type tabs."""
-        query = await self._filtered_media(select(MediaItem.media_type, func.count(MediaItem.guid)), filters)
+        query = await self._filtered_media(
+            select(MediaItem.media_type, func.count(MediaItem.guid)), filters
+        )
         result = await self.db.execute(query.group_by(MediaItem.media_type))
         return dict(result.tuples().all())
 
@@ -738,7 +803,7 @@ class LibraryService:
         limit: int = 50,
         slim: bool = False,
         allowed_media_types: list[MediaType] | None = None,
-        max_age: int | None = None,
+        max_age: CatalogLimit = None,
     ) -> list[MediaItem]:
         """
         Search media items by title.
@@ -760,10 +825,14 @@ class LibraryService:
                 get_media_item_types_for_library,
             )
 
-            types = {item["name"] for item in get_media_item_types_for_library(library.type)}
+            types = {
+                item["name"] for item in get_media_item_types_for_library(library.type)
+            }
             allowed_media_types = [
-                kind for kind in MediaType
-                if kind.value in types and (allowed_media_types is None or kind in allowed_media_types)
+                kind
+                for kind in MediaType
+                if kind.value in types
+                and (allowed_media_types is None or kind in allowed_media_types)
             ]
             if not allowed_media_types:
                 return []
@@ -772,7 +841,9 @@ class LibraryService:
             title_only=True,
             media_type=media_type,
             limit=limit,
-            load_options=MEDIA_ITEM_SLIM_LOAD_OPTIONS if slim else MEDIA_ITEM_LOAD_OPTIONS,
+            load_options=MEDIA_ITEM_SLIM_LOAD_OPTIONS
+            if slim
+            else MEDIA_ITEM_LOAD_OPTIONS,
             allowed_media_types=allowed_media_types,
             max_age=max_age,
         )
@@ -820,21 +891,32 @@ class LibraryService:
         )
 
     async def get_music_tracks_bulk(
-        self, items: list[MediaItem], user, permissions, *,
-        order_by_sequence: bool = True, local_only: bool = False,
+        self,
+        items: list[MediaItem],
+        user,
+        permissions,
+        *,
+        order_by_sequence: bool = True,
+        local_only: bool = False,
     ) -> dict[uuid.UUID, list[MediaItem]]:
         """Resolve albums and artists in two bulk lookups, including visibility at every level."""
         from streamarr.modules.media.services.media_access import can_read_media
         from streamarr.modules.music.services.tracks import album_order
 
         visible = [item for item in items if can_read_media(user, permissions, item)]
-        artists = [item.guid for item in visible if item.media_type == MediaType.ARTISTS]
+        artists = [
+            item.guid for item in visible if item.media_type == MediaType.ARTISTS
+        ]
         albums = {item.guid for item in visible if item.media_type == MediaType.ALBUMS}
         discographies = await self.get_children_bulk(artists, order_by_sequence=False)
         for artist, children in discographies.items():
             ordered = sorted(
-                (child for child in children if child.media_type == MediaType.ALBUMS
-                 and can_read_media(user, permissions, child)),
+                (
+                    child
+                    for child in children
+                    if child.media_type == MediaType.ALBUMS
+                    and can_read_media(user, permissions, child)
+                ),
                 key=lambda album: (
                     -(album.release_date.year if album.release_date else 0),
                     album.title.casefold(),
@@ -844,19 +926,25 @@ class LibraryService:
             discographies[artist] = ordered
             albums.update(album.guid for album in ordered)
 
-        tracks = {item.guid: [item] for item in visible if item.media_type == MediaType.SONGS}
+        tracks = {
+            item.guid: [item] for item in visible if item.media_type == MediaType.SONGS
+        }
         children_by_album = await self.get_children_bulk(
             list(albums), order_by_sequence=False, local_only=local_only
         )
         for album, songs in children_by_album.items():
             tracks[album] = [
-                song for song in songs if song.media_type == MediaType.SONGS
+                song
+                for song in songs
+                if song.media_type == MediaType.SONGS
                 and can_read_media(user, permissions, song)
             ]
             if order_by_sequence:
                 tracks[album].sort(key=album_order)
         for artist, records in discographies.items():
-            tracks[artist] = [song for record in records for song in tracks.get(record.guid, ())]
+            tracks[artist] = [
+                song for record in records for song in tracks.get(record.guid, ())
+            ]
         return tracks
 
     async def get_children_bulk(
@@ -871,7 +959,9 @@ class LibraryService:
             return {}
         query = select(MediaItem).where(MediaItem.parent_guid.in_(parent_guids))
         if local_only:
-            query = query.where(MediaItem.files.any()).options(selectinload(MediaItem.external_ids))
+            query = query.where(MediaItem.files.any()).options(
+                selectinload(MediaItem.external_ids)
+            )
         else:
             query = query.options(*_MEDIA_ITEM_LOAD_OPTIONS)
         if order_by_sequence:
@@ -914,9 +1004,7 @@ class LibraryService:
         commit, no refresh) — behaviourally identical to the previous inline
         implementation.
         """
-        return await self.media.add_external_id(
-            media_item_guid, provider, external_id
-        )
+        return await self.media.add_external_id(media_item_guid, provider, external_id)
 
     async def scan_library_for_media(
         self,
@@ -1018,9 +1106,7 @@ class LibraryService:
         Delegates to the canonical ``MediaService.create_media_release``
         (add + commit + refresh) — behaviourally identical.
         """
-        return await self.media.create_media_release(
-            media_item_guid, title, **kwargs
-        )
+        return await self.media.create_media_release(media_item_guid, title, **kwargs)
 
     async def update_availability_status(
         self,
@@ -1090,7 +1176,9 @@ class LibraryService:
                     scoring_preferences = {}
                 scoring_preferences.setdefault("allowed_languages", raw_allowed)
         except Exception as e:
-            logger.warning("Could not load allowed_languages for %s: %s", library_type, e)
+            logger.warning(
+                "Could not load allowed_languages for %s: %s", library_type, e
+            )
 
         # Inject codec preferences from the requesting user's quality_preferences.
         # These are stored on the User model as quality_preferences JSON and include:
@@ -1156,7 +1244,9 @@ class LibraryConfigService:
             for key, setting in keys.items()
         }
 
-    async def read_type_settings(self, prefix: str, defaults: dict[str, Any]) -> dict[str, Any]:
+    async def read_type_settings(
+        self, prefix: str, defaults: dict[str, Any]
+    ) -> dict[str, Any]:
         """Read plugin keys together and prefer the scanner's actual storage row."""
         row = await LibraryService(self.db).get_library_by_type(
             prefix.removeprefix("plugin."), include_disabled=True
@@ -1164,10 +1254,14 @@ class LibraryConfigService:
         keys = {*defaults, "enable_library", "enabled", "library_path"}
         stored = await self.settings.get_many([f"{prefix}.{key}" for key in keys])
         values = {
-            key: value if (value := stored.get(f"{prefix}.{key}")) is not None else default
+            key: value
+            if (value := stored.get(f"{prefix}.{key}")) is not None
+            else default
             for key, default in defaults.items()
         }
-        values["library_path"] = row.path if row is not None else stored.get(f"{prefix}.library_path")
+        values["library_path"] = (
+            row.path if row is not None else stored.get(f"{prefix}.library_path")
+        )
         values["enable_library"] = (
             (row is None or row.enabled)
             and stored.get(f"{prefix}.enabled") is not False
@@ -1190,10 +1284,13 @@ class LibraryConfigService:
         updates = {f"{prefix}.{k}": v for k, v in values.items() if v is not None}
         naming = updates.pop(f"{prefix}.naming", None)
         if naming:
-            updates.update({
-                f"{prefix}.naming.{key}": value
-                for key, value in naming.items() if value is not None
-            })
+            updates.update(
+                {
+                    f"{prefix}.naming.{key}": value
+                    for key, value in naming.items()
+                    if value is not None
+                }
+            )
         enabled = values.get("enable_library")
         path = values.get("library_path")
         if enabled is not None:
@@ -1210,7 +1307,9 @@ class LibraryConfigService:
                 policy_changing,
             )
 
-            await policy_changing(self.db, prefix.removeprefix("plugin."), values["favorite_cleanup"])
+            await policy_changing(
+                self.db, prefix.removeprefix("plugin."), values["favorite_cleanup"]
+            )
         if values.get("favorite_optimization") is not None:
             from streamarr.modules.storage.services.favorite_retention import (
                 optimization_changing,

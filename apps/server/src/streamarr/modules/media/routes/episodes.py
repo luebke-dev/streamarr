@@ -54,6 +54,7 @@ async def get_show_resume_episode(
         resume = await resume_service.get_resume_episode(
             show_guid,
             user_guid=current_user.guid,
+            visible=lambda item: can_read_media(current_user, permissions, item),
         )
     except ShowResumeError as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from exc

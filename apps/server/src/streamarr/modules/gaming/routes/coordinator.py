@@ -41,6 +41,8 @@ from streamarr.modules.gaming.services.container_profiles import (
     available_platforms,
     compute_app_id,
     configured_game_start,
+    game_profile_platform,
+    permitted_game,
     resolve_launch_config,
     valid_image_reference,
 )
@@ -58,7 +60,10 @@ from streamarr.modules.gaming.services.coordinator import (
     session_websocket_url,
     update_session_context,
 )
-from streamarr.modules.gaming.services.game_offerings import offered_platforms
+from streamarr.modules.gaming.services.game_offerings import (
+    offered_platforms,
+    platform_allowed,
+)
 from streamarr.modules.gaming.services.game_push import (
     INACTIVITY_KEY as _INACTIVITY_KEY,
 )
@@ -77,6 +82,7 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
     require_game_stream_access,
+    require_library_time,
     require_media_play_access,
 )
 from streamarr.modules.playback.schemas.activity import PlaybackSample
@@ -92,6 +98,7 @@ router.include_router(push_router)
 
 
 class LaunchRequest(BaseModel):
+    access_request: UUID | None = None
     party_id: UUID | None = None
     couch: Literal["host", "guest"] | None = None
     width: int = Field(default=1920, ge=64, le=7680)
@@ -300,6 +307,7 @@ async def game_launchers(
 async def _game_target(db, media_id, current_user, permissions):
     launcher = launchers.identify(media_id)
     if launcher:
+        require_library_time(permissions, MediaType.GAMES)
         return await launchers.resolve(
             db, current_user, permissions, launcher, UUID(str(media_id))
         )
@@ -309,6 +317,8 @@ async def _game_target(db, media_id, current_user, permissions):
     if item.media_type != MediaType.GAMES:
         raise HTTPException(400, "Coordinator streaming is only available for games")
     require_media_play_access(current_user, permissions, item)
+    if not await permitted_game(db, item, permissions):
+        raise HTTPException(403, "No permitted platform for this game.")
     return item, None
 
 
@@ -320,11 +330,20 @@ async def game_preflight(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
+    access_request: UUID | None = None,
 ):
     """Check remote gaming access and ICE before allocating a GPU session."""
+    if access_request:
+        from streamarr.modules.acquisition.services.stream_grants import before_start
+
+        permissions = await before_start(
+            db, current_user, permissions, media_id, access_request, game=True
+        )
     response.headers["Cache-Control"] = "private, no-store"
-    if request.headers.get("x-streamarr-remote") != "1" and not launchers.identify(
-        media_id
+    if (
+        getattr(permissions, "game_platforms", None) is None
+        and request.headers.get("x-streamarr-remote") != "1"
+        and not launchers.identify(media_id)
     ):
         return {"ice_servers": []}
     require_game_stream_access(permissions)
@@ -357,19 +376,21 @@ def _input_preferences(gaming_prefs: dict) -> tuple[str | None, float | None]:
     return keyboard_layout, mouse_speed
 
 
-async def _request_rom(db, media_item, current_user, platform):
+async def _request_rom(db, media_item, current_user, platform, permissions):
     """Only acknowledge a pending start after a real transfer has been claimed."""
     from streamarr.modules.playback.services.play import request_game_download
 
     if not platform:
         choices = [
             p["platform"]
-            for p in await available_platforms(db, media_item)
+            for p in await available_platforms(db, media_item, permissions)
             if p["can_launch"] and p["release_available"] and not p["downloaded"]
         ]
         if len(choices) == 1:
             platform = choices[0]
-    action = await request_game_download(db, media_item, current_user.guid, platform)
+    action = await request_game_download(
+        db, media_item, current_user.guid, platform, permissions=permissions
+    )
     code = {"downloading": 409, "searching": 425, "request": 403, "error": 429}
     raise HTTPException(code.get(action.status, 422), action.message)
 
@@ -411,7 +432,7 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
         if str(option.guid) == preferred:
             # Keep the preference if its system is temporarily unavailable, but
             # let the resolver choose another enabled file for this launch.
-            if option.platform not in await offered_platforms(db):
+            if option.platform not in await offered_platforms(db, permissions):
                 return None
             return option if not platform or platform == option.platform else None
     raise HTTPException(
@@ -420,16 +441,22 @@ async def _preferred_rom(db, user, permissions, media_id, platform):
 
 
 async def _launch_target(
-    db, media_id: UUID, body: LaunchRequest, current_user, permissions
+    db, media_id: UUID, body: LaunchRequest, current_user, permissions, *, invited=False
 ):
     game, launcher = await _game_target(db, media_id, current_user, permissions)
     limit = require_game_stream_access(permissions)
-    if body.platform is not None and body.platform not in await offered_platforms(db):
+    if body.platform is not None and body.platform not in await offered_platforms(
+        db, permissions
+    ):
         raise HTTPException(403, "This platform is disabled in the Games library.")
     if body.platform is not None and (launcher or configured_game_start(game)):
         raise HTTPException(400, "A configured game has no platform selection")
     if launcher and (body.party_id or body.couch):
         raise HTTPException(400, "A launcher cannot be shared")
+    if body.couch or body.controllers > 1 or body.party_id:
+        from streamarr.modules.watchparty.services.access import require_party
+
+        require_party(permissions, create=not (body.party_id or invited), control=True)
     if body.couch and (body.party_id or body.controllers != 1):
         raise HTTPException(400, "Each local screen uses one independent controller")
     if body.party_id:
@@ -449,6 +476,7 @@ async def _launch_target(
             rom.platform if rom else body.platform,
             launcher_profile=launcher,
             selected_rom=rom,
+            permissions=permissions,
         )
         if rom:
             # Regional titles keep the per-user save directory they used before grouping.
@@ -510,7 +538,7 @@ async def player_saves(
 
 async def _check_game_offering(db, config, game, body, user, permissions):
     """The resolved file and store decide the policy, including implicit starts."""
-    allowed = await offered_platforms(db)
+    allowed = await offered_platforms(db, permissions)
     platform = config.get("platform") or body.platform
     profile = config.get("launcher_binding")
     if profile is not None:
@@ -526,13 +554,14 @@ async def _check_game_offering(db, config, game, body, user, permissions):
         if not configured_game_start(game) and config.get("profile_name") == "retro":
             # A missing ROM can still initiate a download, which is independently scoped.
             return
-        platform = "pc"
+        platform = game_profile_platform(game)
     if platform not in allowed:
         raise HTTPException(403, "This platform is disabled in the Games library.")
+    config["platform"] = platform
 
 
 async def _launch_environment(
-    db, media_item, launcher_profile, launch_config, current_user, platform
+    db, media_item, launcher_profile, launch_config, current_user, platform, permissions
 ):
     """Check the selected payload before merging per-user controller overrides."""
     app_env = launchers.launch_environment(
@@ -543,7 +572,7 @@ async def _launch_environment(
     if launcher_profile is None and not configured_game_start(media_item):
         env = app_env or {}
         if launch_config.get("profile_name") == "retro" and not env.get("RETRO_ROM"):
-            await _request_rom(db, media_item, current_user, platform)
+            await _request_rom(db, media_item, current_user, platform, permissions)
         if not (env.get("RETRO_ROM") or env.get("STREAMARR_GAME_FILE")):
             # An IGDB hit or a downloaded installer must never open the default
             # store desktop, let alone execute a newly downloaded program.
@@ -566,14 +595,35 @@ async def coordinator_launch(
     permissions: UserPermissionsDep,
 ):
     """Start a game or a published launcher through the same session service."""
+    from streamarr.modules.acquisition.services import stream_grants
+
+    if body.access_request and (body.party_id or body.couch or body.controllers > 1):
+        raise HTTPException(403, "A single stream approval is for one player")
     try:
-        return await _start_game(media_id, body, request, db, current_user, permissions)
+        async with stream_grants.admission(
+            db, current_user, permissions, media_id, body.access_request, game=True
+        ) as ticket:
+            launched = await _start_game(
+                media_id, body, request, db, current_user, ticket.permissions
+            )
+            if body.access_request and getattr(launched, "session_id", None):
+                await ticket.bind(
+                    db, stream_grants.game_ref(launched.session_id), launched.session_id
+                )
+            return launched
     except runner_packages.Preparing as pending:
         return pending.response()
 
 
 async def _start_game(
-    media_id, body: LaunchRequest, request, db, current_user, permissions
+    media_id,
+    body: LaunchRequest,
+    request,
+    db,
+    current_user,
+    permissions,
+    *,
+    invited=False,
 ) -> LaunchResponse:
     # The actual count and slot reservation are atomic just before launch.
     (
@@ -581,14 +631,22 @@ async def _start_game(
         launcher_profile,
         launch_config,
         max_game_streams,
-    ) = await _launch_target(db, media_id, body, current_user, permissions)
+    ) = await _launch_target(
+        db, media_id, body, current_user, permissions, invited=invited
+    )
     gaming_prefs = current_user.gaming_preferences or {}
     keyboard_layout, mouse_speed = _input_preferences(gaming_prefs)
 
     docker_image = _validate_coordinator_docker_image(launch_config.get("docker_image"))
     runtime_profile = launch_config.get("runtime_profile")
     app_env = await _launch_environment(
-        db, media_item, launcher_profile, launch_config, current_user, body.platform
+        db,
+        media_item,
+        launcher_profile,
+        launch_config,
+        current_user,
+        body.platform,
+        permissions,
     )
     app_env = await runner_packages.prepare(launch_config, app_env)
     # Sanctioned host→container bind mounts merged from the container profile +
@@ -634,6 +692,7 @@ async def _start_game(
             keyboard_layout=keyboard_layout,
             mouse_speed=mouse_speed,
             media_id=str(media_item.guid),
+            platform=launch_config.get("platform"),
         )
     except ProfileInUse:
         raise HTTPException(
@@ -660,7 +719,12 @@ async def _start_game(
     shared = None
     if body.party_id:
         shared = await party_games.publish(
-            db, body.party_id, owner, media_item, session_id
+            db,
+            body.party_id,
+            owner,
+            media_item,
+            session_id,
+            platform=launch_config.get("platform"),
         )
     await session_control.record_game_start(db, session_id, owner, game_id)
     return LaunchResponse(
@@ -717,7 +781,7 @@ async def approve_screen(
     permissions: UserPermissionsDep,
 ):
     """Consent on the player's device. Never return an owner ticket to the display."""
-    grant = await couch.reserve(db, body, current_user, permissions)
+    grant, permissions = await couch.reserve(db, body, current_user, permissions)
     launched = None
     try:
         launched = await _start_game(
@@ -727,6 +791,7 @@ async def approve_screen(
             db,
             current_user,
             permissions,
+            invited=True,
         )
         await couch.attach(body, grant, launched.session_id)
     except runner_packages.Preparing as pending:
@@ -1005,6 +1070,8 @@ async def reconnect(
     ):
         raise HTTPException(404, "Session not found")
     require_game_stream_access(permissions)
+    if not platform_allowed(permissions, record.get("platform")):
+        raise HTTPException(403, "Game platform unavailable")
     ice = None
     extra: dict[str, Any] = {}
     try:
@@ -1019,6 +1086,17 @@ async def reconnect(
             if body.mode != "reconnect":
                 ice = await _join_servers(body, user_id)
                 scope += f" coordinator:{body.mode}"
+            if getattr(permissions, "request_access", False):
+                from streamarr.modules.acquisition.services.stream_grants import (
+                    for_stream,
+                    game_ref,
+                )
+
+                item = await db.get(MediaItem, UUID(record["media_id"]))
+                if item:
+                    permissions = await for_stream(
+                        db, current_user, permissions, item, game_ref(body.session_id)
+                    )
             await _game_target(db, UUID(record["media_id"]), current_user, permissions)
             extra["ws_ticket"] = node.token(user_id, scope, session_id=body.session_id)
     except runners.Unavailable:
@@ -1084,12 +1162,19 @@ async def coordinator_platforms(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
+    access_request: UUID | None = None,
 ):
     """List the platforms a game can be played on (for the player's picker).
 
     Each entry says whether that platform is already downloaded and whether a
     release is available to acquire, so the UI can offer "Play" vs "Download".
     """
+    if access_request:
+        from streamarr.modules.acquisition.services.stream_grants import before_start
+
+        permissions = await before_start(
+            db, current_user, permissions, media_id, access_request, game=True
+        )
     return await _platform_options(media_id, db, current_user, permissions)
 
 
@@ -1099,7 +1184,10 @@ async def _platform_options(
     media_item, profile = await _game_target(db, media_id, current_user, permissions)
     if profile is not None:
         return []
-    plats = [GamePlatform(**p) for p in await available_platforms(db, media_item)]
+    plats = [
+        GamePlatform(**p)
+        for p in await available_platforms(db, media_item, permissions)
+    ]
     installed = {p.platform: p for p in plats if p.downloaded and p.platform != "pc"}
     if installed:
         preferred = roms.preferred_id(current_user, media_id)

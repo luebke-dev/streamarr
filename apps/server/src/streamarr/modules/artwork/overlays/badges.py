@@ -29,7 +29,8 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.media_access import (
-    can_read_media,
+    can_discover_media,
+    lock_fields,
     visible_items,
 )
 from streamarr.modules.media.services.media_hierarchy import episode_clause
@@ -269,7 +270,7 @@ async def _poster_items(db, user, permissions, guids, enabled, result):
             ).where(MediaItem.guid.in_(guids))
         )
     ).all()
-    visible = [row for row in rows if can_read_media(user, permissions, row)]
+    visible = [row for row in rows if can_discover_media(user, permissions, row)]
     books = [row.guid for row in visible if row.media_type == MediaType.BOOKS]
     book_files = defaultdict(list)
     if books:
@@ -292,6 +293,7 @@ async def _poster_items(db, user, permissions, guids, enabled, result):
             if "age" in fields
             else {"hide_age": True}
         )
+        result[item.guid].update(lock_fields(user, permissions, item))
         if scope == Scope.GAME:
             for badge in ("play_time", "parking"):
                 if badge in fields:

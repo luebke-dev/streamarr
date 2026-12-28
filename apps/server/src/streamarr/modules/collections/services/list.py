@@ -40,7 +40,7 @@ from streamarr.modules.media.models.media import (
     media_genre_table,
 )
 from streamarr.modules.media.schemas.media import MediaItemRead
-from streamarr.modules.media.services.media_access import max_age_for_user
+from streamarr.modules.media.services.media_access import catalog_limit
 from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.users.models.user import User
 from streamarr.shared.age_rating import age_filter_clause
@@ -68,7 +68,9 @@ MEDIA_TYPE_TO_ITEM_TYPE = {
 
 def require_feedback_type(item: MediaItem) -> None:
     if item.media_type.value not in MEDIA_TYPE_TO_ITEM_TYPE:
-        raise HTTPException(status_code=422, detail="This item does not support feedback")
+        raise HTTPException(
+            status_code=422, detail="This item does not support feedback"
+        )
 
 
 def _convert_to_uuid(value: str | uuid.UUID) -> uuid.UUID:
@@ -86,7 +88,7 @@ class ListService:
 
     def __init__(self, db: AsyncSession, *, viewer: User | None = None):
         self.db = db
-        self.max_age = max_age_for_user(viewer) if viewer is not None else None
+        self.max_age = catalog_limit(viewer) if viewer is not None else None
 
     def _allowed_entry(self):
         """Constrain list metadata, counts and play order before pagination."""
@@ -168,11 +170,7 @@ class ListService:
             # Hide per-user SYSTEM lists (e.g. rec:*) from default "my lists"
             # views. A caller who explicitly asks for them via list_type=SYSTEM
             # or update_source[_prefix] still gets them.
-            if (
-                list_type is None
-                and not update_source
-                and not update_source_prefix
-            ):
+            if list_type is None and not update_source and not update_source_prefix:
                 filters.append(List.list_type != ListType.SYSTEM)
 
         # A filter can narrow the viewer's access, never grant it.
@@ -184,7 +182,9 @@ class ListService:
         if update_source:
             filters.append(List.update_source == update_source)
         if update_source_prefix:
-            filters.append(List.update_source.startswith(update_source_prefix, autoescape=True))
+            filters.append(
+                List.update_source.startswith(update_source_prefix, autoescape=True)
+            )
 
         # Filter by content type (lists containing items of this type)
         if content_type:
@@ -244,7 +244,8 @@ class ListService:
             self._NOT_DELETED,
             or_(
                 List.list_type == ListType.USER,
-                (List.list_type == ListType.SYSTEM) & (List.update_source == RELEASE_RADAR)
+                (List.list_type == ListType.SYSTEM)
+                & (List.update_source == RELEASE_RADAR)
                 & (List.visibility == ListVisibility.PRIVATE),
             ),
             List.tags.like(f"%{tag}%"),
@@ -334,12 +335,15 @@ class ListService:
         ordered_ids = [*leading, *(guid for guid in previous if guid not in leading)]
         # Keep each CASE below SQLite's parameter limit, including the IN clause.
         for start in range(0, len(ordered_ids), 250):
-            positions = {guid: index for index, guid in enumerate(
-                ordered_ids[start:start + 250], start
-            )}
+            positions = {
+                guid: index
+                for index, guid in enumerate(ordered_ids[start : start + 250], start)
+            }
             await self.db.execute(
                 sa_update(ListItem)
-                .where(ListItem.list_guid == list_guid, ListItem.guid.in_(positions.keys()))
+                .where(
+                    ListItem.list_guid == list_guid, ListItem.guid.in_(positions.keys())
+                )
                 .values(order_index=case(positions, value=ListItem.guid))
                 .execution_options(synchronize_session="fetch")
             )
@@ -445,7 +449,9 @@ class ListService:
             .where(List.guid == db_list.guid)
         )
         created = result.scalar_one()
-        logger.info("Created list %s (%s) for owner %s", created.guid, created.name, owner_guid)
+        logger.info(
+            "Created list %s (%s) for owner %s", created.guid, created.name, owner_guid
+        )
         return created
 
     async def update(self, db_list: List, list_update: ListUpdate) -> List:
@@ -459,7 +465,10 @@ class ListService:
             The updated list
         """
         update_data = list_update.model_dump(exclude_unset=True)
-        if db_list.is_release_radar or update_data.get("update_source") == RELEASE_RADAR:
+        if (
+            db_list.is_release_radar
+            or update_data.get("update_source") == RELEASE_RADAR
+        ):
             raise HTTPException(403, "The release radar is managed by Streamarr")
 
         for key, value in update_data.items():
@@ -500,7 +509,6 @@ class ListService:
         """
         db_list.deleted_at = None
         await self.db.commit()
-
 
     async def get_lists_with_item_types(
         self, lists: list[List]
@@ -563,7 +571,11 @@ class ListService:
             Tuple of (enriched items, total count)
         """
         items, total = await self.get_items(
-            list_id, skip, limit, library_type=library_type, catalog_filter=catalog_filter
+            list_id,
+            skip,
+            limit,
+            library_type=library_type,
+            catalog_filter=catalog_filter,
         )
 
         # Batch-fetch media data for all items in one query
@@ -589,9 +601,7 @@ class ListService:
                     MediaItemTranslation.language == lang,
                 )
             )
-            translation_map = {
-                t.media_item_guid: t for t in tr_result.scalars().all()
-            }
+            translation_map = {t.media_item_guid: t for t in tr_result.scalars().all()}
 
         friend_watchers_map: dict[uuid.UUID, list[dict]] = {}
         if friend_watchers_for_user and item_guids:
@@ -609,7 +619,9 @@ class ListService:
                     "guid": str(media_data.guid),
                     "media_type": media_data.media_type.value,
                     "availability_status": media_data.availability_status,
-                    "updated_at": media_data.updated_at.isoformat() if media_data.updated_at else None,
+                    "updated_at": media_data.updated_at.isoformat()
+                    if media_data.updated_at
+                    else None,
                     "title": t.title if t and t.title else media_data.title,
                     "poster_path": media_data.poster_path,
                     "content_rating": media_data.content_rating,
@@ -710,15 +722,23 @@ class ListService:
                 continue
             display_name = (
                 preferred_username
-                or (f"{first_name} {last_name}".strip() if first_name or last_name else None)
+                or (
+                    f"{first_name} {last_name}".strip()
+                    if first_name or last_name
+                    else None
+                )
                 or "Friend"
             )
-            watchers.append({
-                "user_guid": str(user_guid),
-                "display_name": display_name,
-                "avatar_url": picture,
-                "last_watched_at": last_watched_at.isoformat() if last_watched_at else None,
-            })
+            watchers.append(
+                {
+                    "user_guid": str(user_guid),
+                    "display_name": display_name,
+                    "avatar_url": picture,
+                    "last_watched_at": last_watched_at.isoformat()
+                    if last_watched_at
+                    else None,
+                }
+            )
         return out
 
     async def get_items_optimized(
@@ -742,7 +762,10 @@ class ListService:
         stmt = (
             select(MediaItem)
             .join(ListItem, ListItem.item_guid == MediaItem.guid)
-            .where(ListItem.list_guid == _convert_to_uuid(list_id), age_filter_clause(self.max_age))
+            .where(
+                ListItem.list_guid == _convert_to_uuid(list_id),
+                age_filter_clause(self.max_age),
+            )
             .order_by(ListItem.created_at.desc())
         )
 
@@ -845,7 +868,9 @@ class ListService:
             # artists, albums and tracks, so use the actual item's type.
             query = query.join(MediaItem, MediaItem.guid == ListItem.item_guid)
             if library_type:
-                query = query.where(MediaItem.media_type.in_(media_types_for_library(library_type)))
+                query = query.where(
+                    MediaItem.media_type.in_(media_types_for_library(library_type))
+                )
             if catalog_filter is not None:
                 query = query.where(catalog_filter)
 
@@ -853,7 +878,9 @@ class ListService:
         page = (
             query.add_columns(func.count().over())
             .options(selectinload(ListItem.added_by))
-            .order_by(ListItem.order_index.asc().nulls_last(), ListItem.created_at.desc())
+            .order_by(
+                ListItem.order_index.asc().nulls_last(), ListItem.created_at.desc()
+            )
             .offset(skip)
             .limit(limit)
         )
@@ -861,7 +888,9 @@ class ListService:
         if rows:
             return [entry for entry, _ in rows], rows[0][1]
         if skip or not limit:
-            return [], await self.db.scalar(select(func.count()).select_from(query.subquery())) or 0
+            return [], await self.db.scalar(
+                select(func.count()).select_from(query.subquery())
+            ) or 0
         return [], 0
 
     async def add_item(
@@ -1181,10 +1210,16 @@ class ListService:
         if description is not None and existing.description != description:
             existing.description = description
             changed = True
-        if name_translations is not None and existing.name_translations != name_translations:
+        if (
+            name_translations is not None
+            and existing.name_translations != name_translations
+        ):
             existing.name_translations = name_translations
             changed = True
-        if context_item_guid is not None and existing.context_item_guid != context_item_guid:
+        if (
+            context_item_guid is not None
+            and existing.context_item_guid != context_item_guid
+        ):
             existing.context_item_guid = context_item_guid
             changed = True
         if changed:
@@ -1221,9 +1256,7 @@ class ListService:
                 )
             )
 
-        list_result = await self.db.execute(
-            select(List).where(List.guid == list_uuid)
-        )
+        list_result = await self.db.execute(select(List).where(List.guid == list_uuid))
         db_list = list_result.scalar_one()
         db_list.item_count = len(items)
         db_list.last_auto_update = datetime.now(UTC)
@@ -1233,9 +1266,11 @@ class ListService:
     @staticmethod
     def favorite_owners(item_guid):
         """Actual list membership, even while the asynchronous monitor catches up."""
-        return (select(List.owner_guid)
-                .join(ListItem, ListItem.list_guid == List.guid)
-                .where(*active_favorites(), ListItem.item_guid == item_guid))
+        return (
+            select(List.owner_guid)
+            .join(ListItem, ListItem.list_guid == List.guid)
+            .where(*active_favorites(), ListItem.item_guid == item_guid)
+        )
 
     @staticmethod
     def favorites_id(user_guid: str | uuid.UUID):
@@ -1248,10 +1283,14 @@ class ListService:
     async def is_in_favorites(
         self, user_guid: str | uuid.UUID, media_item_guid: uuid.UUID
     ) -> bool:
-        exists = select(ListItem.guid).where(
-            ListItem.list_guid == self.favorites_id(user_guid).scalar_subquery(),
-            ListItem.item_guid == media_item_guid,
-        ).exists()
+        exists = (
+            select(ListItem.guid)
+            .where(
+                ListItem.list_guid == self.favorites_id(user_guid).scalar_subquery(),
+                ListItem.item_guid == media_item_guid,
+            )
+            .exists()
+        )
         return bool(await self.db.scalar(select(exists)))
 
     async def toggle_favorite(
@@ -1284,9 +1323,11 @@ class ListService:
             if desired is False:
                 return False, False
             favorites = List(
-                name="Favorites", list_type=ListType.FAVORITES,
+                name="Favorites",
+                list_type=ListType.FAVORITES,
                 owner_guid=_convert_to_uuid(user_guid),
-                visibility=ListVisibility.PRIVATE, is_active=True,
+                visibility=ListVisibility.PRIVATE,
+                is_active=True,
             )
             try:
                 async with self.db.begin_nested():
@@ -1298,18 +1339,18 @@ class ListService:
                 if list_guid is None:
                     raise
 
-        existing = await self.db.scalar(select(ListItem.guid).where(
-            ListItem.list_guid == list_guid,
-            ListItem.item_guid == media_item_guid,
-        ))
+        existing = await self.db.scalar(
+            select(ListItem.guid).where(
+                ListItem.list_guid == list_guid,
+                ListItem.item_guid == media_item_guid,
+            )
+        )
         if desired is not None and desired == (existing is not None):
             return desired, False
 
         await lock_lineage(self.db, {media_item_guid})
         if existing is not None:
-            await self.db.execute(
-                sa_delete(ListItem).where(ListItem.guid == existing)
-            )
+            await self.db.execute(sa_delete(ListItem).where(ListItem.guid == existing))
             await self.db.execute(
                 sa_update(List)
                 .where(List.guid == list_guid)
@@ -1353,7 +1394,9 @@ class ListService:
             )
         )
 
-    async def _remove_suggestions(self, owner: uuid.UUID, item: MediaItem) -> set[uuid.UUID]:
+    async def _remove_suggestions(
+        self, owner: uuid.UUID, item: MediaItem
+    ) -> set[uuid.UUID]:
         """Only remove generated recommendations, never favorites or personal playlists."""
         owned = select(List.guid).where(
             List.owner_guid == owner,
@@ -1365,21 +1408,32 @@ class ListService:
             ListItem.item_guid == item.guid,
         )
         if item.media_type in {MediaType.ARTISTS, MediaType.ALBUMS, MediaType.SONGS}:
-            tracks = select(MediaItem.guid).where(MediaItem.media_type == MediaType.SONGS)
+            tracks = select(MediaItem.guid).where(
+                MediaItem.media_type == MediaType.SONGS
+            )
             if item.media_type == MediaType.ARTISTS:
-                albums = select(MediaItem.guid).where(MediaItem.parent_guid == item.guid)
+                albums = select(MediaItem.guid).where(
+                    MediaItem.parent_guid == item.guid
+                )
                 tracks = tracks.where(MediaItem.parent_guid.in_(albums))
             elif item.media_type == MediaType.ALBUMS:
                 tracks = tracks.where(MediaItem.parent_guid == item.guid)
             else:
                 tracks = tracks.where(MediaItem.guid == item.guid)
-            match = or_(match, and_(
-                ListItem.list_guid.in_(owned.where(List.update_source == RELEASE_RADAR)),
-                ListItem.item_guid.in_(tracks),
-            ))
-        return set(await self.db.scalars(
-            sa_delete(ListItem).where(match).returning(ListItem.list_guid)
-        ))
+            match = or_(
+                match,
+                and_(
+                    ListItem.list_guid.in_(
+                        owned.where(List.update_source == RELEASE_RADAR)
+                    ),
+                    ListItem.item_guid.in_(tracks),
+                ),
+            )
+        return set(
+            await self.db.scalars(
+                sa_delete(ListItem).where(match).returning(ListItem.list_guid)
+            )
+        )
 
     async def is_recommendation_hidden(self, owner: uuid.UUID, item: uuid.UUID) -> bool:
         query = self.excluded_media(owner).where(ListItem.item_guid == item)
@@ -1396,32 +1450,39 @@ class ListService:
         source = self.EXCLUDED_MEDIA_UPDATE_SOURCE
         if hidden:
             await self._insert_system_list(owner, source, name="Not interested")
-        row = (await self.db.execute(
-            select(List.guid, ListItem.guid)
-            .outerjoin(
-                ListItem,
-                (ListItem.list_guid == List.guid) & (ListItem.item_guid == item.guid),
+        row = (
+            await self.db.execute(
+                select(List.guid, ListItem.guid)
+                .outerjoin(
+                    ListItem,
+                    (ListItem.list_guid == List.guid)
+                    & (ListItem.item_guid == item.guid),
+                )
+                .where(
+                    List.owner_guid == owner,
+                    List.list_type == ListType.SYSTEM,
+                    self._NOT_DELETED,
+                    List.update_source == source,
+                )
             )
-            .where(
-                List.owner_guid == owner,
-                List.list_type == ListType.SYSTEM,
-                self._NOT_DELETED,
-                List.update_source == source,
-            )
-        )).one_or_none()
+        ).one_or_none()
         affected = set()
         if row:
             list_guid, membership = row
             if hidden and membership is None:
-                self.db.add(ListItem(
-                    list_guid=list_guid,
-                    item_guid=item.guid,
-                    added_by_guid=owner,
-                    item_type=MEDIA_TYPE_TO_ITEM_TYPE[item.media_type.value],
-                ))
+                self.db.add(
+                    ListItem(
+                        list_guid=list_guid,
+                        item_guid=item.guid,
+                        added_by_guid=owner,
+                        item_type=MEDIA_TYPE_TO_ITEM_TYPE[item.media_type.value],
+                    )
+                )
                 affected.add(list_guid)
             elif not hidden and membership:
-                await self.db.execute(sa_delete(ListItem).where(ListItem.guid == membership))
+                await self.db.execute(
+                    sa_delete(ListItem).where(ListItem.guid == membership)
+                )
                 affected.add(list_guid)
         if hidden:
             affected.update(await self._remove_suggestions(owner, item))

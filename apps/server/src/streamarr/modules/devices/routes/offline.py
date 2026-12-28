@@ -235,7 +235,14 @@ async def _check_offline_limit(
     offline_limit = permissions.offline_download_limit
     if offline_limit is not None:
         active_count = await _count_user_active_offline_items(session, user_guid)
-        if active_count + len(requested_new) > offline_limit:
+        from streamarr.infrastructure.http.rate_limiter import check_permission_limit
+
+        if requested_new and (
+            active_count + len(requested_new) > offline_limit
+            or not await check_permission_limit(
+                user_guid, "offline_download", permissions, amount=len(requested_new)
+            )
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Offline download limit exceeded",

@@ -65,6 +65,7 @@ class WatchParty(Base):
     media_type: Mapped[str | None] = mapped_column(
         index=True
     )  # 'movie', 'episode', etc.
+    game_platform: Mapped[str | None] = mapped_column(types.String(32))
     game_session_id: Mapped[str | None] = mapped_column(
         types.String(16), unique=True, index=True
     )

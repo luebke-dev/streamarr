@@ -210,6 +210,9 @@ async def enforce_user_policy(
         permissions = await PermissionService(session).resolve_user_permissions(
             user.guid
         )
+    # CurrentUser is bound to this request's SQLAlchemy session. Also provide
+    # the effective policy to list services that receive only the viewer.
+    user._request_permissions = permissions
     if not permissions.access_schedule_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

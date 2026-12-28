@@ -23,6 +23,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.api.rate_limit import rate_limit
+from streamarr.modules.acquisition.services import stream_grants
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
@@ -275,8 +276,12 @@ async def get_playback_info(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     params: PlaybackInfoQuery = Depends(),
+    access_request: UUID | None = None,
 ):
     """Return media-source playback decisions without starting a stream."""
+    permissions = await stream_grants.before_start(
+        db, current_user, permissions, media_id, access_request
+    )
     return await PlaybackInfoService(
         db,
         capability_resolver=_resolve_playback_capabilities,
@@ -295,17 +300,29 @@ async def play_media(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     params: PlayMediaQuery = Depends(),
+    access_request: UUID | None = None,
 ):
     """Smart Play endpoint."""
-    return await PlaybackSessionService(
-        db,
-        capability_resolver=_resolve_playback_capabilities,
-    ).play_media(
-        media_id=media_id,
-        current_user=current_user,
-        permissions=permissions,
-        request=PlayMediaRequest(**params.impl_kwargs()),
-    )
+    async with stream_grants.admission(
+        db, current_user, permissions, media_id, access_request
+    ) as ticket:
+        result = await PlaybackSessionService(
+            db,
+            capability_resolver=_resolve_playback_capabilities,
+        ).play_media(
+            media_id=media_id,
+            current_user=current_user,
+            permissions=ticket.permissions,
+            request=PlayMediaRequest(**params.impl_kwargs()),
+        )
+        if access_request and result.get("status") == "ready":
+            await ticket.bind(
+                db,
+                stream_grants.media_ref(result.get("session_id") or result["token"]),
+                result.get("session_id"),
+                params.device_guid,
+            )
+        return result
 
 
 # ==================== Seek (Resume from Position) ====================
@@ -346,6 +363,7 @@ async def seek_media(
     media_source_id: UUID | None = Query(
         None, description="Specific media source/file GUID to seek within"
     ),
+    access_request: UUID | None = None,
 ):
     """
     Seek to a specific position in the media.
@@ -356,28 +374,47 @@ async def seek_media(
 
     Works for all media types with video content.
     """
-    return await PlaybackSessionService(
+    if access_request and not old_session_id:
+        raise HTTPException(403, "A seek needs the current approved stream")
+    async with stream_grants.admission(
         db,
-        capability_resolver=_resolve_playback_capabilities,
-    ).seek_media(
-        media_id=media_id,
-        current_user=current_user,
-        permissions=permissions,
-        request=SeekMediaRequest(
-            position=position,
-            old_session_id=old_session_id,
-            video_codec=video_codec,
-            audio_codec=audio_codec,
-            video_bitrate=video_bitrate,
-            audio_bitrate=audio_bitrate,
-            resolution=resolution,
-            audio_track=audio_track,
-            requested_subtitle_stream_index=requested_subtitle_stream_index,
-            device_guid=device_guid,
-            profile_id=profile_id,
-            media_source_id=media_source_id,
-        ),
-    )
+        current_user,
+        permissions,
+        media_id,
+        access_request,
+        old_session=old_session_id,
+        device=device_guid,
+    ) as ticket:
+        result = await PlaybackSessionService(
+            db,
+            capability_resolver=_resolve_playback_capabilities,
+        ).seek_media(
+            media_id=media_id,
+            current_user=current_user,
+            permissions=ticket.permissions,
+            request=SeekMediaRequest(
+                position=position,
+                old_session_id=old_session_id,
+                video_codec=video_codec,
+                audio_codec=audio_codec,
+                video_bitrate=video_bitrate,
+                audio_bitrate=audio_bitrate,
+                resolution=resolution,
+                audio_track=audio_track,
+                requested_subtitle_stream_index=requested_subtitle_stream_index,
+                device_guid=device_guid,
+                profile_id=profile_id,
+                media_source_id=media_source_id,
+            ),
+        )
+        if access_request:
+            await ticket.bind(
+                db,
+                stream_grants.media_ref(result.session_id or result.token),
+                result.session_id,
+                device_guid,
+            )
+        return result
 
 
 @router.post(

@@ -416,6 +416,17 @@ def configured_game_start(media_item: Any) -> bool:
     )
 
 
+def game_profile_platform(game: Any) -> str:
+    """Manual ROM configurations still use the scanner's platform classifier."""
+    config = _load_coordinator_extra(game)
+    return (
+        configured_platform(
+            _clean_env(config.get("env")), _clean_str(config.get("app_ref"))
+        )
+        or "pc"
+    )
+
+
 async def catalog_game_starts(
     db: AsyncSession,
 ) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
@@ -446,13 +457,8 @@ async def catalog_game_starts(
     for row in await db.execute(games):
         if configured_game_start(row):
             config = _load_coordinator_extra(row)
-            slug = configured_platform(
-                _clean_env(config.get("env")), _clean_str(config.get("app_ref"))
-            )
-            if (
-                _clean_str(config.get("profile")) in disabled
-                or (slug or "pc") not in allowed
-            ):
+            slug = game_profile_platform(row)
+            if _clean_str(config.get("profile")) in disabled or slug not in allowed:
                 omitted.add(row.guid)
             else:
                 starts.add(row.guid)
@@ -471,7 +477,7 @@ async def catalog_game_starts(
 
 
 async def available_platforms(
-    db: AsyncSession, media_item: Any
+    db: AsyncSession, media_item: Any, permissions=None
 ) -> list[dict[str, Any]]:
     """Combine files with actual indexer offers. Metadata alone never enables Play."""
     guid = getattr(media_item, "guid", None)
@@ -487,7 +493,7 @@ async def available_platforms(
     from streamarr.modules.acquisition.services.acquisition import instant
 
     offers = await game_releases(db, guid) if await instant(db, media_item) else {}
-    candidates = (installed | offers.keys()) & await offered_platforms(db)
+    candidates = (installed | offers.keys()) & await offered_platforms(db, permissions)
     if not candidates:
         return []
 
@@ -532,12 +538,32 @@ async def available_platforms(
     return out
 
 
-async def _default_profile_name(db: AsyncSession, media_item: Any) -> str:
+async def permitted_game(
+    db: AsyncSession, game, permissions, *, installed=False
+) -> bool:
+    """Check a title before dispatch. The resolved platform is checked again on launch."""
+    from streamarr.modules.gaming.services.game_offerings import platform_allowed
+
+    if getattr(permissions, "game_platforms", None) is None:
+        return True
+    if configured_game_start(game):
+        return platform_allowed(permissions, game_profile_platform(game))
+    options = await available_platforms(db, game, permissions)
+    if installed:
+        return any(p["downloaded"] and p["can_launch"] for p in options)
+    return bool(options) or bool(
+        await catalog_platforms(db, game.guid) & set(permissions.game_platforms)
+    )
+
+
+async def _default_profile_name(
+    db: AsyncSession, media_item: Any, permissions=None
+) -> str:
     """Prefer a playable local file, then an offered release, then IGDB metadata."""
     guid = getattr(media_item, "guid", None)
     if guid is None:
         return DEFAULT_PROFILE_NAME
-    allowed = await offered_platforms(db)
+    allowed = await offered_platforms(db, permissions)
     # Use the same ordering as _derive_rom_launch for multi-platform titles.
     paths = await db.execute(
         select(MediaFile.file_path, MediaFile.format)
@@ -548,7 +574,10 @@ async def _default_profile_name(db: AsyncSession, media_item: Any) -> str:
         slug = platform_from_path(path, fmt)
         if slug and slug != "pc" and slug in allowed:
             return profile_for_platform(slug) or DEFAULT_PROFILE_NAME
-    if any(is_retro_platform(slug) for slug in await game_releases(db, guid)):
+    if any(
+        is_retro_platform(slug)
+        for slug in (await game_releases(db, guid)).keys() & allowed
+    ):
         return "retro"
     if any(
         is_retro_platform(slug) for slug in await catalog_platforms(db, guid) & allowed
@@ -562,6 +591,7 @@ async def _derive_rom_launch(
     media_item: Any,
     selected_platform: str | None = None,
     selected_rom: Rom | None = None,
+    permissions=None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None, str | None]:
     """Derive ``(rom_mount, app_ref, retro_core, platform)`` from a game's ROM.
 
@@ -577,7 +607,7 @@ async def _derive_rom_launch(
     guid = getattr(media_item, "guid", None)
     if guid is None:
         return None, None, None, None
-    allowed = await offered_platforms(db)
+    allowed = await offered_platforms(db, permissions)
     if selected_platform is not None and selected_platform not in allowed:
         raise EmulatorSetupError("This platform is disabled in the Games library.")
     if selected_rom is not None:
@@ -697,14 +727,20 @@ def _system_mount(platform: str | None):
 
 
 async def _emulator_config(
-    db, media_item, profile, app_ref, selected_platform, selected_rom=None
+    db,
+    media_item,
+    profile,
+    app_ref,
+    selected_platform,
+    selected_rom=None,
+    permissions=None,
 ):
     derived_mounts: list[dict[str, Any]] = []
     derived_env: dict[str, str] = {}
     rom_platform = selected_platform
     if profile.kind in ("libretro", "emulator") and not app_ref:
         rom_mount, rom_app_ref, rom_core, rom_platform = await _derive_rom_launch(
-            db, media_item, selected_platform, selected_rom
+            db, media_item, selected_platform, selected_rom, permissions
         )
         if profile.kind == "emulator" and (
             not rom_app_ref
@@ -784,6 +820,7 @@ async def resolve_launch_config(
     *,
     launcher_profile: ContainerProfile | None = None,
     selected_rom: Rom | None = None,
+    permissions=None,
 ) -> dict[str, Any]:
     """Resolve the effective launch config for a game.
 
@@ -867,7 +904,7 @@ async def resolve_launch_config(
         # platform. A console game (N64/SNES/…) defaults to the retro container,
         # not a PC runner. Store games carry an explicit profile so they
         # never reach this branch.
-        requested = await _default_profile_name(db, media_item)
+        requested = await _default_profile_name(db, media_item, permissions)
         profile = await _platform_runner(db, requested)
 
     if requested in STANDALONE_PROFILES and launcher_profile is None:
@@ -915,7 +952,7 @@ async def resolve_launch_config(
     # in-container ROM path (app_ref) from the file itself, unless the game
     # already supplies an explicit app_ref (manual override).
     app_ref, derived_mounts, derived_env, rom_platform = await _emulator_config(
-        db, media_item, profile, app_ref, selected_platform, selected_rom
+        db, media_item, profile, app_ref, selected_platform, selected_rom, permissions
     )
 
     env = _apply_app_ref({**profile_env, **derived_env, **per_game_env}, app_ref)

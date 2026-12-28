@@ -16,12 +16,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.services import coordinator, launchers
+from streamarr.modules.gaming.services.container_profiles import permitted_game
+from streamarr.modules.gaming.services.game_offerings import platform_allowed
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.watchparty.models.party import generate_session_code
 from streamarr.modules.watchparty.services import games
-from streamarr.modules.watchparty.services.access import party_viewer
+from streamarr.modules.watchparty.services.access import party_viewer, require_party
 
 PENDING_SECONDS = 180
 # Shorter than the Coordinator's 35s grant. A dead screen can't renew later.
@@ -99,30 +101,36 @@ def _missing() -> HTTPException:
     return HTTPException(404, "Couch Play invitation unavailable")
 
 
-async def _game(db, media_id, user, permissions):
+async def _game(db, media_id, user, permissions, *, hosting=False):
+    require_party(permissions, create=hosting, control=True)
     if (
         not permissions
         or permissions.max_game_streams <= 0
         or launchers.identify(media_id)
     ):
         raise _missing()
+    from streamarr.modules.media.services.media_access import require_library_time
+
     game = await get_visible_media_item(db, media_id, user, permissions)
-    if game.media_type != MediaType.GAMES:
+    require_library_time(permissions, game.media_type)
+    if game.media_type != MediaType.GAMES or not await permitted_game(
+        db, game, permissions
+    ):
         raise _missing()
     return game
 
 
-async def _participant(db, media_id, user_id):
+async def _participant(db, media_id, user_id, *, hosting=False):
     try:
         user, permissions = await party_viewer(db, user_id)
     except ValueError:
         raise _missing() from None
-    await _game(db, media_id, user, permissions)
-    return user
+    await _game(db, media_id, user, permissions, hosting=hosting)
+    return user, permissions
 
 
 async def create(db, data: ScreenRequest, user, permissions):
-    await _game(db, data.media_id, user, permissions)
+    await _game(db, data.media_id, user, permissions, hosting=True)
     grant = _Grant(**data.model_dump(), room=uuid4(), screen=user.guid)
     redis = await get_redis()
     for _ in range(3):
@@ -171,12 +179,28 @@ async def _invitation(db, data: Lookup, user, permissions):
     if grant.owner or grant.screen == user.guid:
         raise _missing()
     game = await _game(db, grant.media_id, user, permissions)
-    screen = await _participant(db, grant.media_id, grant.screen)
-    return grant, game, screen
+    screen, screen_permissions = await _participant(
+        db, grant.media_id, grant.screen, hosting=True
+    )
+    platforms = screen_permissions.game_platforms
+    if platforms is not None:
+        # A temporary display grant can only further narrow the owner for this start.
+        if permissions.game_platforms is not None:
+            platforms = {
+                key: label
+                for key, label in platforms.items()
+                if key in permissions.game_platforms
+            }
+        if not platforms:
+            raise _missing()
+        permissions = permissions.model_copy(update={"game_platforms": platforms})
+        if not await permitted_game(db, game, permissions):
+            raise _missing()
+    return grant, game, screen, permissions
 
 
 async def preview(db, data: Lookup, user, permissions):
-    grant, game, screen = await _invitation(db, data, user, permissions)
+    grant, game, screen, _ = await _invitation(db, data, user, permissions)
     return {
         "room": grant.room,
         "title": game.title,
@@ -186,11 +210,11 @@ async def preview(db, data: Lookup, user, permissions):
 
 
 async def reserve(db, data: Pairing, user, permissions):
-    grant, _, _ = await _invitation(db, data, user, permissions)
+    grant, _, _, permissions = await _invitation(db, data, user, permissions)
     reserved = grant.model_copy(update={"owner": user.guid})
     if not await _swap(data.code, grant, reserved, PENDING_SECONDS):
         raise _missing()
-    return reserved
+    return reserved, permissions
 
 
 async def attach(data: Pairing, grant: _Grant, session: str):
@@ -222,13 +246,15 @@ async def close(data: Display, grant: _Grant):
 async def _verified_display(db, grant: _Grant, user, permissions):
     if grant.screen != user.guid or not grant.owner or not grant.session:
         raise _missing()
-    await _game(db, grant.media_id, user, permissions)
-    await _participant(db, grant.media_id, grant.owner)
+    await _game(db, grant.media_id, user, permissions, hosting=True)
+    _, owner_permissions = await _participant(db, grant.media_id, grant.owner)
     record = await coordinator.get_session_record(grant.session)
     if (
         not record
         or record.get("user_id") != str(grant.owner)
         or record.get("media_id") != str(grant.media_id)
+        or not platform_allowed(permissions, record.get("platform"))
+        or not platform_allowed(owner_permissions, record.get("platform"))
     ):
         raise _missing()
     return record
@@ -240,6 +266,7 @@ async def _owned_game(db, sid, user, permissions):
         not record
         or record.get("user_id") != str(user.guid)
         or not record.get("media_id")
+        or not platform_allowed(permissions, record.get("platform"))
     ):
         raise _missing()
     await _game(db, UUID(record["media_id"]), user, permissions)
@@ -304,6 +331,7 @@ async def _approve_phone(db, user, permissions, data, record, sid):
 
 async def controller(db, data: Controller, user, permissions):
     """The QR only allows asking. Only a signed-in host can approve."""
+    require_party(permissions, create=True, control=True)
     if data.display:
         grant = await _read(data.display)
         record = await _verified_display(db, grant, user, permissions)

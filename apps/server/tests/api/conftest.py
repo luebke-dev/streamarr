@@ -202,6 +202,15 @@ def _make_auth_overrides(db_dependency):
 # ---------------------------------------------------------------------------
 # FastAPI app with overridden DB + auth dependencies
 # ---------------------------------------------------------------------------
+@pytest.fixture
+def token_sessions(test_db_engine, monkeypatch):
+    """Use the request DB for token-only streams without redirecting other API tests."""
+    from streamarr.core.database import sessionmanager
+
+    maker = async_sessionmaker(test_db_engine, expire_on_commit=False)
+    monkeypatch.setattr(sessionmanager, "_sessionmaker", maker)
+
+
 @pytest_asyncio.fixture(scope="function")
 async def client(test_db_engine) -> AsyncGenerator[AsyncClient]:
     """Provide an httpx AsyncClient wired to the FastAPI app with test DB."""
@@ -326,6 +335,17 @@ async def game_media(db_session: AsyncSession) -> MediaItem:
     await db_session.commit()
     await db_session.refresh(media)
     return media
+
+
+@pytest_asyncio.fixture
+async def review_permissions(db_session):
+    """Allow explicit account or group grants for review requests in these tests."""
+    from streamarr.modules.settings.services.store import SettingsService
+    from streamarr.modules.users.schemas.library_rules import REQUEST_RIGHTS
+
+    await SettingsService(db_session).set_many(
+        {f"permissions.{right}": True for right in REQUEST_RIGHTS}
+    )
 
 
 @pytest_asyncio.fixture
