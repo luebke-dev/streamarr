@@ -361,11 +361,53 @@ async function listenToMix(page) {
   return tracks
 }
 
+// Register all listeners before navigation, including requests loaded in parallel.
+async function checkAcquisition(page, action, ...endpoints) {
+  const replies = endpoints.map(endpoint => page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/acquisition/' + endpoint &&
+    response.request().method() === 'GET'))
+  const results = await Promise.all([...replies, action()])
+  return Promise.all(endpoints.map((endpoint, i) => {
+    const response = results[i]
+    assert.equal(response.status(), 200, endpoint)
+    assert.match(response.headers()['content-type'], /application\/json/)
+    return response.json()
+  }))
+}
+
+async function checkFileHistory(page) {
+  const guid = new URL(page.url()).pathname.split('/').at(-1)
+  const endpoint = 'item/' + guid + '/history'
+  await page.locator('.detail-actions').getByRole('button', { name: /^(Weitere Aktionen|More actions)$/i }).click()
+  const [history] = await checkAcquisition(page,
+    () => page.locator('.q-menu').getByText(/^(Dateiverlauf|File history)$/i).click(), endpoint)
+  assert.ok(Array.isArray(history.items))
+  const dialog = page.locator('.file-history')
+  const [copies] = await checkAcquisition(page,
+    () => dialog.getByRole('tab', { name: /^(Wiederherstellbar|Restorable)/i }).click(), endpoint)
+  assert.equal(copies.total, history.restorable)
+  assert.equal(copies.total, 0, 'A first scan cannot have replaced a file')
+  await dialog.getByRole('button', { name: /^(Schließen|Close)$/i }).click()
+  await dialog.waitFor({ state: 'detached' })
+}
+
+async function checkMissingFavorites(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/search/' &&
+      r.request().method() === 'POST' && r.request().postDataJSON().availability === 'missing_favorites'),
+    page.goto(base + '/search?availability=missing_favorites'),
+  ])
+  assert.equal(response.status(), 200)
+  assert.deepEqual((await response.json()).hits, [], 'A fresh account has no favorites')
+  await page.locator('.active-filter-strip').getByText(/Favoriten mit fehlenden Dateien|Favorites with missing files/i).waitFor()
+}
+
 async function checkFirstPlayback(page, email, password) {
   const scan = page.url()
   const open = async (title) => {
     await page.locator('.scan-panel a[href^="/media/"]').filter({ hasText: title }).click({ timeout: 60000 })
     await page.waitForURL(url => url.pathname.startsWith('/media/'))
+    if (title === 'Motion Study') await checkFileHistory(page)
     await page.locator('.detail-actions button[data-tv-default]').first().click()
   }
   const [file] = await Promise.all([
@@ -525,24 +567,14 @@ async function main() {
     assert.equal((await page.request.post(base+'/api/install/setup',{data:{
       email,password,first_name:'Install',last_name:'Test'
     }})).status(),403)
-    // A rendered admin shell alone does not prove that the API was deployed.
-    const checkPage = async (endpoint, navigate) => {
-      const response = page.waitForResponse(r =>
-        new URL(r.url()).pathname === '/api/acquisition/' + endpoint && r.request().method() === 'GET')
-      await navigate()
-      const result = await response
-      assert.equal(result.status(), 200, endpoint)
-      assert.match(result.headers()['content-type'], /application\/json/)
-    }
-    for (const section of ['requests', 'issues', 'missing', 'replaced']) {
-      const endpoint = section === 'replaced' ? 'trash' : section
-      await checkPage(endpoint, () => page.goto(base + '/admin/' + section))
+    for (const section of ['requests', 'issues']) {
+      const endpoints = section === 'requests' ? ['requests', 'access'] : ['issues']
+      await checkAcquisition(page, () => page.goto(base + '/admin/' + section), ...endpoints)
       assert.equal(await page.locator('.inbox').getByRole('tab').count(), 0)
     }
-    await Promise.all([
-      checkPage('issue-policy', () => page.goto(base + '/admin/settings?section=automation')),
-      checkPage('policy', () => undefined),
-    ])
+    await checkAcquisition(page, () => page.goto(base + '/admin/settings?section=automation'),
+      'issue-policy', 'policy')
+    await checkMissingFavorites(page)
     if (process.env.CHECK_DOWNLOADERS) await checkRuntimeConfiguration(page)
     if (process.env.STREAMARR_TEST_CREDENTIAL_FILE) {
       require('node:fs').writeFileSync(process.env.STREAMARR_TEST_CREDENTIAL_FILE, password, { flag: 'wx', mode: 0o600 })
