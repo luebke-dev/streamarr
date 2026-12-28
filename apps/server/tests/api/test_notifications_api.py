@@ -606,12 +606,10 @@ class TestDeleteAllNotifications:
 # POST /api/notifications/ (create notification)
 # ---------------------------------------------------------------------------
 class TestCreateNotification:
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_create_own_notification(
-        self, mock_email, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_user: User, user_headers
     ):
         """User can create a notification for themselves."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/",
@@ -628,17 +626,14 @@ class TestCreateNotification:
         data = resp.json()
         assert data["subject"] == "Self Notification"
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_create_notification_for_other_user_forbidden(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         test_superuser: User,
         user_headers,
     ):
         """Regular user cannot create notification for another user."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/",
@@ -653,17 +648,14 @@ class TestCreateNotification:
         )
         assert resp.status_code == 403
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_admin_create_notification_for_user(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         test_superuser: User,
         admin_headers,
     ):
         """Admin can create notification for any user."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/",
@@ -679,12 +671,11 @@ class TestCreateNotification:
         assert resp.status_code == 201
         assert resp.json()["subject"] == "Admin Notice"
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
+    @patch("streamarr.modules.notifications.tasks.send_notification_email.kiq", new_callable=AsyncMock)
     async def test_create_notification_with_email(
         self, mock_email, client: AsyncClient, test_user: User, user_headers
     ):
         """When send_email=True, email task is queued."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/",
@@ -698,24 +689,21 @@ class TestCreateNotification:
             },
         )
         assert resp.status_code == 201
-        mock_email.kiq.assert_called_once()
+        mock_email.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
 # POST /api/notifications/bulk (bulk create)
 # ---------------------------------------------------------------------------
 class TestBulkCreateNotifications:
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_bulk_create_as_admin(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         test_superuser: User,
         admin_headers,
     ):
         """Admin can bulk-create notifications."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/bulk",
@@ -732,16 +720,13 @@ class TestBulkCreateNotifications:
         data = resp.json()
         assert data["count"] == 2
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_bulk_create_as_user_forbidden(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         user_headers,
     ):
         """Regular user cannot bulk create."""
-        mock_email.kiq = AsyncMock()
 
         resp = await client.post(
             "/api/notifications/bulk",
@@ -856,12 +841,11 @@ class TestNotificationPagination:
 # POST /api/notifications/ — with send_email=True (queues email)
 # ---------------------------------------------------------------------------
 class TestCreateNotificationWithEmail:
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
+    @patch("streamarr.modules.notifications.tasks.send_notification_email.kiq", new_callable=AsyncMock)
     async def test_create_with_email_sends_to_kiq(
         self, mock_email, client: AsyncClient, test_user: User, user_headers
     ):
         """Creating notification with send_email=True queues email task."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/",
             headers=user_headers,
@@ -874,14 +858,14 @@ class TestCreateNotificationWithEmail:
             },
         )
         assert resp.status_code == 201
-        mock_email.kiq.assert_called_once()
+        mock_email.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
 # POST /api/notifications/bulk — with email
 # ---------------------------------------------------------------------------
 class TestBulkCreateWithEmail:
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
+    @patch("streamarr.modules.notifications.tasks.send_notification_email.kiq", new_callable=AsyncMock)
     async def test_bulk_create_with_email(
         self,
         mock_email,
@@ -891,7 +875,6 @@ class TestBulkCreateWithEmail:
         admin_headers,
     ):
         """Bulk create with send_email=True queues emails for each user."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/bulk",
             headers=admin_headers,
@@ -906,24 +889,21 @@ class TestBulkCreateWithEmail:
         assert resp.status_code == 201
         data = resp.json()
         assert data["count"] == 2
-        assert mock_email.kiq.call_count == 2
+        assert mock_email.await_count == 2
 
 
 # ---------------------------------------------------------------------------
 # POST /api/notifications/admin/send
 # ---------------------------------------------------------------------------
 class TestAdminSendNotification:
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_admin_send_to_specific_users(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         test_superuser: User,
         admin_headers,
     ):
         """Admin sends to specific user IDs."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/admin/send",
             headers=admin_headers,
@@ -940,17 +920,14 @@ class TestAdminSendNotification:
         assert data["count"] == 1
         assert data["recipients"] == 1
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_admin_send_to_all_users(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         test_superuser: User,
         admin_headers,
     ):
         """Admin sends to all active users."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/admin/send",
             headers=admin_headers,
@@ -967,15 +944,12 @@ class TestAdminSendNotification:
         assert data["count"] >= 2
         assert data["recipients"] >= 2
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_admin_send_no_targets(
         self,
-        mock_email,
         client: AsyncClient,
         admin_headers,
     ):
         """Admin send without user_ids or send_to_all -> 400."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/admin/send",
             headers=admin_headers,
@@ -990,7 +964,7 @@ class TestAdminSendNotification:
         assert resp.status_code == 400
         assert "Must specify" in resp.json()["detail"]
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
+    @patch("streamarr.modules.notifications.tasks.send_notification_email.kiq", new_callable=AsyncMock)
     async def test_admin_send_with_email(
         self,
         mock_email,
@@ -1000,7 +974,6 @@ class TestAdminSendNotification:
         admin_headers,
     ):
         """Admin send with send_email=True queues email tasks."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/admin/send",
             headers=admin_headers,
@@ -1013,18 +986,15 @@ class TestAdminSendNotification:
             },
         )
         assert resp.status_code == 201
-        mock_email.kiq.assert_called_once()
+        mock_email.assert_awaited_once()
 
-    @patch("streamarr.modules.notifications.routes.notifications.send_notification_email")
     async def test_admin_send_as_user_forbidden(
         self,
-        mock_email,
         client: AsyncClient,
         test_user: User,
         user_headers,
     ):
         """Regular user cannot use admin send endpoint."""
-        mock_email.kiq = AsyncMock()
         resp = await client.post(
             "/api/notifications/admin/send",
             headers=user_headers,

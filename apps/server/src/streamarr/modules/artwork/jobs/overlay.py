@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.artwork.models.overlay import (
     OverlayApplication,
     OverlayTarget,
@@ -127,10 +128,8 @@ async def tick_render_missing_overlays_impl(batch: int = 200) -> int:
 
     if not guids:
         return 0
-    from streamarr.modules.artwork.tasks import render_overlay_for_item
-
     for guid in guids:
-        await render_overlay_for_item.kiq(str(guid), "POSTER")
+        await worker_task("render_overlay_for_item").kiq(str(guid), "POSTER")
     logger.info(
         "overlay backstop tick: enqueued %d missing item renders", len(guids)
     )
@@ -164,10 +163,8 @@ async def bulk_rerender_for_template_impl(template_guid: str) -> int:
         guids = [row[0] for row in rows.all()]
         target_value = template.target.value
 
-    from streamarr.modules.artwork.tasks import render_overlay_for_item
-
     for media_guid in guids:
-        await render_overlay_for_item.kiq(str(media_guid), target_value)
+        await worker_task("render_overlay_for_item").kiq(str(media_guid), target_value)
     if guids:
         logger.info(
             "overlay bulk re-render: enqueued %d items for template %s",

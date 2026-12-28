@@ -4,7 +4,6 @@ Provides a FastAPI TestClient with an in-memory SQLite database,
 auth token helpers, and pre-created user fixtures.
 """
 
-import asyncio
 import os
 import uuid as uuid_mod
 from collections.abc import AsyncGenerator
@@ -14,46 +13,12 @@ import pytest_asyncio
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from streamarr.core.database import Base
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
-from streamarr.modules.billing.models.subscription import (  # noqa: F401
-    PaymentHistory,
-    SubscriptionPackage,
-    UserSession,
-    UserSubscription,
-)
-from streamarr.modules.downloads.models.downloads import Download  # noqa: F401
-from streamarr.modules.indexers.models.indexer import Indexer, IndexerCategory  # noqa: F401
-from streamarr.modules.libraries.models.library import Library  # noqa: F401
-from streamarr.modules.media.models.genre import Genre  # noqa: F401
-from streamarr.modules.media.models.media import MediaItem, MediaType  # noqa: F401
-from streamarr.modules.media.models.person import MediaCast, Person  # noqa: F401
-from streamarr.modules.playback.models.viewing_history import ViewingHistory  # noqa: F401
-from streamarr.modules.users.models.group import Group, UserGroupLink  # noqa: F401
-from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember  # noqa: F401
-
-# Import all models to register them with SQLAlchemy/SQLModel metadata
-from streamarr.runtime.models import (  # noqa: F401
-    ActivityLog,
-    ApiKey,
-    Device,
-    Downloader,
-    Invite,
-    List,
-    ListItem,
-    Notification,
-    NotificationStatus,
-    NotificationType,
-    Setting,
-    User,
-    UserListInteraction,
-)
+from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.users.models.user import User
 
 
 # ---------------------------------------------------------------------------
@@ -73,60 +38,6 @@ def _ssrf_guard_resolves_test_hosts():
         return_value=[ipaddress.ip_address("93.184.216.34")],
     ):
         yield
-
-
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    # Cancel lingering tasks so the process exits cleanly in CI.
-    pending = asyncio.all_tasks(loop)
-    for task in pending:
-        task.cancel()
-    if pending:
-        loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-    loop.close()
-
-
-@pytest_asyncio.fixture(scope="function")
-async def test_db_engine():
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        echo=False,
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def _register_functions(dbapi_conn, _connection_record):
-        dbapi_conn.create_function("gen_random_uuid", 0, lambda: str(uuid_mod.uuid4()))
-
-    @event.listens_for(Session, "before_flush")
-    def _set_uuid_defaults(session, _flush_context, _instances):
-        for obj in session.new:
-            if hasattr(obj, "guid") and obj.guid is None:
-                obj.guid = uuid_mod.uuid4()
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(SQLModel.metadata.create_all)
-
-    yield engine
-
-    async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.drop_all)
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
-
-
-@pytest_asyncio.fixture(scope="function")
-async def db_session(test_db_engine) -> AsyncGenerator[AsyncSession]:
-    maker = async_sessionmaker(
-        test_db_engine, class_=AsyncSession, expire_on_commit=False
-    )
-    async with maker() as session:
-        yield session
-        await session.rollback()
 
 
 # ---------------------------------------------------------------------------

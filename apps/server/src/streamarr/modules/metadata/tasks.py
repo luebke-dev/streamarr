@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
-from streamarr.infrastructure.messaging.broker import broker
+from streamarr.infrastructure.messaging.broker import broker, worker_task
 from streamarr.integrations.tmdb.provider import TMDB
 
 # Unified media models
@@ -26,19 +26,20 @@ from streamarr.modules.settings.services.store import get_tmdb_api_key
 logger = logging.getLogger(__name__)
 
 
-async def _import_trending(kind: str, task, fetch_ids, update_list) -> None:
-    try:
-        async with sessionmanager.session() as db:
-            service = TrendingService(db)
-            ids = await fetch_ids(service)
-            for external_id in ids:
-                await task.kiq(external_id)
-            if ids:
-                await asyncio.sleep(30)
-            await update_list(service)
-    except Exception:
-        logger.exception("Failed to import trending %s", kind)
-        raise
+async def _import_trending(kind: MediaType, task) -> None:
+    async with sessionmanager.session() as db:
+        service = TrendingService(db)
+        ranked = await service.fetch_tmdb_ids(kind)
+        missing = await service.missing_tmdb_ids(kind, ranked)
+
+    # Queuing jobs and waiting for their first results need no DB connection.
+    for external_id in missing:
+        await task.kiq(external_id)
+    if missing:
+        await asyncio.sleep(30)
+
+    async with sessionmanager.session() as db:
+        await TrendingService(db).update_tmdb_list(kind, ranked)
 
 
 @broker.task(
@@ -46,12 +47,7 @@ async def _import_trending(kind: str, task, fetch_ids, update_list) -> None:
     schedule=[{"cron": "0 */6 * * *"}],
 )  # Every 6 hours
 async def import_trending_movies() -> None:
-    await _import_trending(
-        "movies",
-        import_movie,
-        lambda service: service.get_new_trending_movie_ids(),
-        lambda service: service.update_trending_movies_list(),
-    )
+    await _import_trending(MediaType.MOVIES, import_movie)
 
 
 @broker.task(task_name="streamarr.worker:import_movie_metadata")
@@ -119,8 +115,6 @@ async def _queue_overlay_render(media_item) -> None:
     circuits when nothing has changed, and a missed enqueue just delays
     the first browse-time render to the next ``tick_overlay_renders``.
     """
-    from streamarr.modules.artwork.tasks import render_overlay_for_item
-
     if not media_item or not getattr(media_item, "poster_path", None):
         return
     media_type = getattr(media_item, "media_type", None)
@@ -128,7 +122,7 @@ async def _queue_overlay_render(media_item) -> None:
     if mt_value not in ("MOVIES", "SHOWS"):
         return
     try:
-        await render_overlay_for_item.kiq(str(media_item.guid), "POSTER")
+        await worker_task("render_overlay_for_item").kiq(str(media_item.guid), "POSTER")
     except Exception as exc:
         logger.debug(
             "queue overlay render skipped for %s: %s",
@@ -247,12 +241,7 @@ async def import_movie(tmdb_id: int) -> None:
     schedule=[{"cron": "0 */6 * * *"}],
 )  # Every 6 hours
 async def import_trending_shows() -> None:
-    await _import_trending(
-        "shows",
-        import_show,
-        lambda service: service.get_new_trending_show_ids(),
-        lambda service: service.update_trending_shows_list(),
-    )
+    await _import_trending(MediaType.SHOWS, import_show)
 
 
 @broker.task(

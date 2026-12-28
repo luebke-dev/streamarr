@@ -64,8 +64,8 @@ async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
 
     from streamarr.core import database
     from streamarr.infrastructure.cache import redis_client
-    from streamarr.infrastructure.messaging.broker import _worker_stopped
     from streamarr.modules.settings.services import store as settings
+    from streamarr.runtime.tasks import _worker_stopped
 
     state = TaskiqState()
     monitor = state.library_monitor = asyncio.create_task(asyncio.sleep(60))
@@ -91,9 +91,9 @@ async def test_one_watcher_per_worker_pool(monkeypatch):
 
     from taskiq import TaskiqState
 
-    from streamarr.infrastructure.messaging import broker as runtime
     from streamarr.modules.libraries.jobs import library_monitor
     from streamarr.modules.settings.services import store as settings
+    from streamarr.runtime import tasks as runtime
 
     start = AsyncMock()
     monkeypatch.setattr(settings, "start_settings_invalidator", start)

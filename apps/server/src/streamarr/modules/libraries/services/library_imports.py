@@ -7,22 +7,13 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.integrations.plugins import registry as plugin_registry
-from streamarr.modules.collections.models.list import (
-    List,
-    ListItem,
-    ListType,
-    ListVisibility,
-)
-from streamarr.modules.collections.schemas.list import ListCreate
-from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaItem, MediaType, media_genre_table
 from streamarr.modules.media.services.media import MediaService
+from streamarr.modules.metadata.services.metadata import get_provider_class
 from streamarr.modules.metadata.services.metadata_refresh import (
     MetadataService,
 )
@@ -53,22 +44,14 @@ class TrendingImportTarget:
     metadata_plugin_id: str
     fetch_method: str
     media_type: MediaType
-    update_source: str
-    item_type: str
 
 
 class LibraryImportService:
     """Coordinates metadata imports without coupling the flow to FastAPI."""
 
-    _movies = TrendingImportTarget(
-        "tmdb", "get_trending_movies", MediaType.MOVIES, "trending_movies", "movie"
-    )
-    _shows = TrendingImportTarget(
-        "tmdb", "get_trending_shows", MediaType.SHOWS, "trending_shows", "show"
-    )
-    _games = TrendingImportTarget(
-        "igdb", "get_trending_games", MediaType.GAMES, "trending_games", "game"
-    )
+    _movies = TrendingImportTarget("tmdb", "get_trending_movies", MediaType.MOVIES)
+    _shows = TrendingImportTarget("tmdb", "get_trending_shows", MediaType.SHOWS)
+    _games = TrendingImportTarget("igdb", "get_trending_games", MediaType.GAMES)
     _targets = {
         "movies": _movies,
         "movie": _movies,
@@ -144,14 +127,13 @@ class LibraryImportService:
         target = await self._target(library_guid)
         metadata_plugin, fetch_func = await self._trending_fetcher(target)
         try:
-            if target.media_type == MediaType.GAMES:
-                from streamarr.modules.recommendations.services.trending import (
-                    TrendingService,
-                )
+            from streamarr.modules.recommendations.services.trending import (
+                TrendingService,
+            )
 
-                return await TrendingService(self.db).update_trending_games_list(
-                    metadata_plugin
-                )
+            charts = TrendingService(self.db)
+            if target.media_type == MediaType.GAMES:
+                return await charts.update_trending_games_list(metadata_plugin)
 
             trending_data = await fetch_func()
             results = (
@@ -167,32 +149,21 @@ class LibraryImportService:
                     "imported_count": 0,
                 }
 
-            trending_list = await self._get_or_create_trending_list(
-                target.update_source
-            )
             imported_items, imported_count = await self._import_trending_batch(
                 metadata_plugin=metadata_plugin,
                 target=target,
                 results=results,
             )
 
-            await self.db.commit()
-
-            list_delta = await self._sync_trending_list(
-                trending_list=trending_list,
-                imported_items=imported_items,
-                item_type=target.item_type,
+            list_delta = await charts.save_ranking(
+                target.media_type, [item.guid for item in imported_items]
             )
-            await self.db.commit()
-
             return {
                 "status": "success",
                 "message": f"Successfully imported {imported_count} trending items",
                 "imported_count": imported_count,
                 "total_found": len(results),
-                "list_guid": str(trending_list.guid),
-                "items_added": list_delta["items_added"],
-                "items_removed": list_delta["items_removed"],
+                **list_delta,
             }
         except LibraryImportError:
             await self.db.rollback()
@@ -270,7 +241,7 @@ class LibraryImportService:
             await tmdb_plugin.close()
 
     async def _metadata_plugin(self, metadata_plugin_id: str):
-        plugin_class = plugin_registry.get_plugin_class(metadata_plugin_id)
+        plugin_class = get_provider_class(metadata_plugin_id)
         if not plugin_class:
             provider = metadata_plugin_id.upper()
             raise LibraryImportError(
@@ -317,85 +288,6 @@ class LibraryImportService:
                 500,
                 f"Failed to initialize {provider} provider",
             ) from exc
-
-    async def _get_or_create_trending_list(self, update_source: str) -> List:
-        result = await self.db.execute(
-            select(List).where(List.update_source == update_source)
-        )
-        trending_list = result.scalar_one_or_none()
-        if trending_list:
-            return trending_list
-
-        list_name_map = {
-            "trending_movies": "Trending Movies",
-            "trending_shows": "Trending Shows",
-            "trending_games": "Trending Games",
-        }
-        list_name = list_name_map.get(update_source, "Trending")
-        trending_list = await ListService(self.db).create(
-            ListCreate(
-                name=list_name,
-                description=f"Automatically updated {list_name.lower()} list",
-                list_type=ListType.SYSTEM,
-                visibility=ListVisibility.PUBLIC,
-                update_source=update_source,
-                is_active=True,
-            ),
-            owner_guid=None,
-            commit=False,
-        )
-        logger.info("Created trending list: %s", trending_list.name)
-        return trending_list
-
-    async def _sync_trending_list(
-        self,
-        *,
-        trending_list: List,
-        imported_items: list[MediaItem],
-        item_type: str,
-    ) -> dict[str, int]:
-        current_items_result = await self.db.execute(
-            select(ListItem).where(ListItem.list_guid == trending_list.guid)
-        )
-        current_items = current_items_result.scalars().all()
-        current_by_media_guid = {str(item.item_guid): item for item in current_items}
-        new_item_guids = {str(item.guid) for item in imported_items}
-
-        items_to_remove = set(current_by_media_guid) - new_item_guids
-        items_to_add = new_item_guids - set(current_by_media_guid)
-
-        if items_to_remove:
-            stale_list_item_guids = [
-                current_by_media_guid[g].guid for g in items_to_remove
-            ]
-            await self.db.execute(
-                sa_delete(ListItem).where(ListItem.guid.in_(stale_list_item_guids))
-            )
-            logger.info(
-                "Removed %s stale items from trending list",
-                len(stale_list_item_guids),
-            )
-
-        new_list_items = [
-            ListItem(
-                list_guid=trending_list.guid,
-                item_type=item_type,
-                item_guid=media_item.guid,
-            )
-            for media_item in imported_items
-            if str(media_item.guid) in items_to_add
-        ]
-        if new_list_items:
-            self.db.add_all(new_list_items)
-            logger.info("Added %s items to trending list", len(new_list_items))
-
-        trending_list.item_count = (
-            len(current_items) - len(items_to_remove) + len(new_list_items)
-        )
-        return {
-            "items_added": len(new_list_items),
-            "items_removed": len(items_to_remove),
-        }
 
     async def import_genres_for_media(
         self,

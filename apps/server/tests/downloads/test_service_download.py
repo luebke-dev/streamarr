@@ -196,7 +196,7 @@ class TestHandleCompletedDownload:
                 side_effect=mock_path,
             ),
             patch(
-                "streamarr.modules.downloads.services.download.get_plugin_instance",
+                "streamarr.modules.downloads.services.download.get_plugin_for_media_type",
                 return_value=mock_plugin,
             ),
         ):
@@ -250,7 +250,7 @@ class TestHandleCompletedDownload:
             ),
             patch.object(svc, "is_valid_media_file", return_value=True),
             patch(
-                "streamarr.modules.downloads.services.download.get_plugin_instance",
+                "streamarr.modules.downloads.services.download.get_plugin_for_media_type",
                 return_value=mock_plugin,
             ),
         ):

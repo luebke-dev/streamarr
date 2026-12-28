@@ -20,6 +20,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.api.rate_limit import join_rate_limit, rate_limit
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.integrations.steam.importer import import_steam_games
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_ref,
@@ -27,6 +28,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope
 from streamarr.modules.artwork.overlays.badges import enabled_badges
 from streamarr.modules.computing.services import runners
+from streamarr.modules.computing.services.credentials import COORDINATOR_JWT_AUDIENCE
 from streamarr.modules.gaming.routes.game_push import router as push_router
 from streamarr.modules.gaming.services import (
     couch,
@@ -48,7 +50,6 @@ from streamarr.modules.gaming.services.container_profiles import (
     valid_image_reference,
 )
 from streamarr.modules.gaming.services.coordinator import (
-    COORDINATOR_JWT_AUDIENCE,
     ProfileInUse,
     get_session_record,
     get_stats,
@@ -1290,10 +1291,8 @@ async def coordinator_steam_import(
 
     result = await import_steam_games(db, games)
     if imported := result.get("items"):
-        from streamarr.modules.metadata.tasks import identify_scanned_media
-
         try:
-            await identify_scanned_media.kiq(game_ids=imported)
+            await worker_task("identify_scanned_media").kiq(game_ids=imported)
         except Exception:
             logger.warning("IGDB lookup could not be queued after Steam import")
     return SteamImportResponse(

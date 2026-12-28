@@ -7,10 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.storage import HLS_ROOT
 from streamarr.modules.libraries.services.library import LibraryConfigService
-from streamarr.modules.playback.services import trickplay
-from streamarr.modules.settings.models.setting import DEFAULT_SETTINGS
-from streamarr.modules.settings.schemas.settings import TranscodingSettingsUpdate
+from streamarr.modules.settings.schemas.settings import (
+    AutomationSettingsResponse,
+    AutomationSettingsUpdate,
+    TranscodingSettingsUpdate,
+)
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.settings.services.transcoding import read_transcoding_settings
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +42,14 @@ class SettingsSections:
         """Get which libraries are enabled (dynamic from registered plugins)."""
         from streamarr.modules.libraries.types import get_available_media_types
 
-        result = {}
-        for media_type in get_available_media_types():
-            prefix = media_type.lower()
-            result[f"{prefix}_enabled"] = await self._settings_service.get(
-                f"plugin.{prefix}.enabled", True
-            )
-        return result
+        keys = {
+            f"{name.lower()}_enabled": f"plugin.{name.lower()}.enabled"
+            for name in get_available_media_types()
+        }
+        values = await self._settings_service.get_many(
+            list(keys.values()), default=True
+        )
+        return {field: values[key] for field, key in keys.items()}
 
     async def update_libraries_enabled(self, **kwargs) -> dict[str, bool]:
         """Update which libraries are enabled."""
@@ -265,31 +269,7 @@ class SettingsSections:
 
     # Transcoding settings helpers
     async def get_transcoding_settings(self) -> dict[str, Any]:
-        """Read all exposed fields in one cache-aware query."""
-        defaults = {
-            "ffmpeg_image": None,
-            "allowed_video_codecs": ["h264", "h265", "av1", "vp9"],
-            "allowed_audio_codecs": ["aac", "opus", "mp3"],
-            "default_audio_bitrate": "128k",
-            "default_crf": 23,
-            "hls_segment_duration": 6,
-            "thread_count": 0,
-            "max_concurrent_transcodes": 0,
-            "prefer_compatible_codecs": False,
-            "trickplay_cache_max_gb": trickplay.DEFAULT_MAX_CACHE_GB,
-        }
-        keys = {
-            f"transcoding.{name}": name
-            for name in TranscodingSettingsUpdate.model_fields
-        }
-        missing = object()
-        values = await self._settings_service.get_many(list(keys), default=missing)
-        return {
-            name: DEFAULT_SETTINGS.get(key, defaults.get(name))
-            if values[key] is missing
-            else values[key]
-            for key, name in keys.items()
-        }
+        return await read_transcoding_settings(self._settings_service)
 
     async def update_transcoding_settings(self, **changes: Any) -> dict[str, Any]:
         """Validate all fields before committing the change as one transaction."""
@@ -792,47 +772,20 @@ class SettingsSections:
         return await self.get_favorites_settings()
 
     # Automation (library scans / auto-download / upgrades / RSS sync)
-    _AUTOMATION_KEYS = {
-        "favorites_autodownload_enabled": (
-            "automation.favorites_autodownload_enabled",
-            False,
-        ),
-        "upgrades_enabled": ("automation.upgrades_enabled", False),
-        "rss_sync_enabled": ("automation.rss_sync_enabled", False),
-        "rss_min_interval_minutes": (
-            "automation.rss_min_interval_minutes",
-            15,
-        ),
-        "upgrade_scan_batch_size": (
-            "automation.upgrade_scan_batch_size",
-            25,
-        ),
-        "max_concurrent_upgrade_downloads": (
-            "automation.max_concurrent_upgrade_downloads",
-            3,
-        ),
-        "library_scan_interval_hours": (
-            "automation.library_scan_interval_hours",
-            12,
-        ),
-        "realtime_library_monitor": (
-            "automation.realtime_library_monitor",
-            True,
-        ),
-    }
-
     async def get_automation_settings(self) -> dict[str, object]:
-        """Get favorites-automation settings."""
-        out: dict[str, object] = {}
-        for field, (key, default) in self._AUTOMATION_KEYS.items():
-            out[field] = await self._settings_service.get(key, default)
-        return out
+        """Read the fields exposed by the API with the defaults used by workers."""
+        fields = AutomationSettingsResponse.model_fields
+        values = await self._settings_service.get_many(
+            [f"automation.{field}" for field in fields]
+        )
+        return {field: values[f"automation.{field}"] for field in fields}
 
     async def update_automation_settings(self, **kwargs) -> dict[str, object]:
-        """Update favorites-automation settings (only provided fields)."""
-        for field, (key, _default) in self._AUTOMATION_KEYS.items():
-            if kwargs.get(field) is not None:
-                await self._settings_service.set(key, kwargs[field])
+        """Commit changes to the supported fields together."""
+        fields = AutomationSettingsUpdate.model_fields
+        await self._set_section(
+            "automation", **{key: kwargs[key] for key in fields if key in kwargs}
+        )
         return await self.get_automation_settings()
 
     # Friends enable/disable helpers

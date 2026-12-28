@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.collections.models.smart_collection import (
     SmartCollectionRule,
     SmartCollectionRun,
@@ -259,9 +260,7 @@ async def run_rule_now(
 
     # Importing inside the function keeps the API import-graph free of
     # taskiq broker dependencies at module load.
-    from streamarr.modules.collections.tasks import run_smart_collection_rule
-
-    await run_smart_collection_rule.kiq(str(rule.guid))
+    await worker_task("run_smart_collection_rule").kiq(str(rule.guid))
     return {"rule_guid": str(rule.guid), "enqueued": True}
 
 

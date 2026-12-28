@@ -444,7 +444,7 @@ async def test_pause_resume_only_one_queue(
 ):
     import httpx
 
-    import streamarr.modules.storage.services.storage_cleanup as storage
+    import streamarr.infrastructure.storage.capacity as storage
     from streamarr.core.config import settings
     from streamarr.modules.downloads.service_auth import HEADER
 
@@ -491,12 +491,12 @@ async def test_pause_resume_only_one_queue(
 
 
 async def test_storage_protection(client, admin_headers, monkeypatch):
-    from streamarr.modules.storage.services import storage_cleanup
+    from streamarr.infrastructure.storage import capacity
 
     service = DownloadControlService(None)
     service.pause_all = AsyncMock()
     alerts = [{"name": "downloads", "level": "warning"}]
-    monkeypatch.setattr(storage_cleanup, "storage_alerts", lambda: alerts)
+    monkeypatch.setattr(capacity, "storage_alerts", lambda: alerts)
     await service.protect_storage()
     service.pause_all.assert_not_awaited()
     alerts[0]["level"] = "critical"

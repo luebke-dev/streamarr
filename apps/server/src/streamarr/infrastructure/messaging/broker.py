@@ -1,24 +1,17 @@
 """Taskiq runtime wiring shared by worker task modules."""
 
-import asyncio
-import logging
 import os
 
-from prometheus_client import Gauge, multiprocess
-from taskiq import TaskiqEvents, TaskiqScheduler, TaskiqState
-from taskiq.middlewares import SimpleRetryMiddleware
+from prometheus_client import Gauge
+from taskiq import TaskiqScheduler
 from taskiq.schedule_sources import LabelScheduleSource
 from taskiq_redis import RedisAsyncResultBackend, RedisStreamBroker
 
 from streamarr.core.config import (
     connection_settings,
-    load_settings_from_database,
     settings,
 )
 from streamarr.core.logging import setup_logging
-from streamarr.infrastructure.messaging.task_events import WorkerTaskEventMiddleware
-
-logger = logging.getLogger(__name__)
 
 WORKER_UP = Gauge(
     "streamarr_worker_up",
@@ -71,85 +64,18 @@ result_backend = build_result_backend(settings.redis_url)
 # of per-file probe/index tasks while a slow consumer catches up.
 _STREAM_MAXLEN = 50_000
 
-broker = (
-    RedisStreamBroker(url=settings.redis_url, maxlen=_STREAM_MAXLEN)
-    .with_result_backend(result_backend)
-    .with_middlewares(
-        WorkerTaskEventMiddleware(),
-        SimpleRetryMiddleware(default_retry_count=3),
-    )
-)
-
-
-@broker.on_event(TaskiqEvents.WORKER_STARTUP, TaskiqEvents.CLIENT_STARTUP)
-async def _hydrate_settings_from_database(_state: TaskiqState) -> None:
-    """Populate the global ``settings`` snapshot from the database.
-
-    The FastAPI app hydrates ``settings`` in its lifespan, but the Taskiq
-    worker and scheduler processes never run that code path. Without this
-    hook they would only ever see the in-memory defaults (email/transcoding/
-    oidc disabled, empty API keys, …) and admin changes stored in the DB
-    would be invisible to background jobs. ``WORKER_STARTUP`` fires for the
-    worker process and ``CLIENT_STARTUP`` for the scheduler process.
-    """
-    try:
-        await load_settings_from_database()
-    except Exception:
-        logger.error("Failed to load settings from database", exc_info=True)
-
-
-@broker.on_event(TaskiqEvents.WORKER_STARTUP)
-async def _worker_ready(_state: TaskiqState) -> None:
-    from multiprocessing import current_process
-
-    from streamarr.modules.libraries.jobs.library_monitor import monitor_library_changes
-    from streamarr.modules.settings.services.store import start_settings_invalidator
-    from streamarr.modules.transcoding.tasks import watch_transcodes
-
-    await start_settings_invalidator()
-    WORKER_UP.set(1)
-    # Taskiq preserves slot names across restarts. One watcher per pool.
-    if current_process().name not in ("MainProcess", "worker-0"):
-        return
-    for name, run in (
-        ("library_monitor", monitor_library_changes),
-        ("transcode_monitor", watch_transcodes),
-    ):
-        monitor = getattr(_state, name, None)
-        if monitor is None or monitor.done():
-            setattr(_state, name, asyncio.create_task(run(), name=name))
-
-    # Preserve the endpoint for direct, single-process Taskiq invocations.
-    if os.getenv("PROMETHEUS_MULTIPROC_DIR") or getattr(_state, "metrics_server", None):
-        return
-    from streamarr.infrastructure.observability.listener import serve_metrics
-
-    _state.metrics_server = serve_metrics()
-
-
-@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
-async def _worker_stopped(_state: TaskiqState) -> None:
-    from streamarr.core.database import sessionmanager
-    from streamarr.infrastructure.cache.redis_client import close_redis
-    from streamarr.modules.settings.services.store import stop_settings_invalidator
-
-    WORKER_UP.set(0)
-    watchers = [
-        task
-        for name in ("library_monitor", "transcode_monitor")
-        if (task := getattr(_state, name, None)) is not None
-    ]
-    for task in watchers:
-        task.cancel()
-    await asyncio.gather(*watchers, return_exceptions=True)
-    await stop_settings_invalidator()
-    await asyncio.gather(close_redis(), sessionmanager.close())
-    if os.getenv("PROMETHEUS_MULTIPROC_DIR"):
-        multiprocess.mark_process_dead(os.getpid())
-    elif server := getattr(_state, "metrics_server", None):
-        await asyncio.to_thread(server.shutdown)
-        server.server_close()
+broker = RedisStreamBroker(
+    url=settings.redis_url, maxlen=_STREAM_MAXLEN
+).with_result_backend(result_backend)
 
 
 def create_scheduler():
     return TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])
+
+
+def worker_task(name: str):
+    """Resolve the registered task, keeping its retry policy and middleware."""
+    task = broker.find_task(name if ":" in name else f"streamarr.worker:{name}")
+    if task is None:
+        raise LookupError(f"Unregistered worker task: {name}")
+    return task

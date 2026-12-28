@@ -9,13 +9,19 @@ from streamarr.modules.downloads.models.downloads import Download, DownloadStatu
 from streamarr.modules.downloads.queries import has_active_download
 from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_queue import (
+    list_downloads,
+    queue_titles,
+)
 from streamarr.modules.media.models.media import (
     MediaRelease,
     MediaReleaseLink,
     MediaType,
 )
 from streamarr.modules.playback.queries import current_download
+from streamarr.modules.storage.services import media_usage
 from tests.downloads.album_jobs import offers, pending
+from tests.sql_queries import record_sql
 
 pytestmark = pytest.mark.asyncio
 
@@ -46,7 +52,7 @@ async def test_song_join_cannot_dispatch_its_own_mirror_for_pending_album(
     assert (await current_download(db, album.guid)).guid == original.guid
     assert await has_active_download(db, songs[2].guid)
     assert await db.scalar(select(func.count()).select_from(Download)) == 1
-    (row,) = await service.list_downloads()
+    (row,) = await list_downloads(db)
     assert row["display_title"] == "Two-Tone Choir - Night Music"
     assert row["media_title"] == album.title
     assert row["media_item_guid"] == str(album.guid)
@@ -67,9 +73,7 @@ async def test_both_legacy_and_pending_imports_covered_without_reviving_pauses(
     found = await reserve_download(db, pending(target, links[1], 10))
     assert found.guid == job.guid and found.status == phase
     assert found.priority == (5 if phase in ("Completed", "Paused") else 10)
-    assert (await DownloadService(db).list_downloads())[0]["media_item_guid"] == str(
-        album.guid
-    )
+    assert (await list_downloads(db))[0]["media_item_guid"] == str(album.guid)
     found.status = DownloadStatus.FAILED
     await db.commit()
     assert not await current_download(db, songs[0].guid)
@@ -89,7 +93,7 @@ async def test_independent_singles_are_not_album_downloads(db_session, kind):
     b = await reserve_download(db, pending(target, links[1]))
     await db.commit()
     assert a.guid != b.guid and a.type == b.type == "SONGS"
-    rows = await DownloadService(db).list_downloads()
+    rows = await list_downloads(db)
     assert {d["media_title"] for d in rows} == {s.title for s in songs[:2]}
 
 
@@ -122,7 +126,7 @@ async def test_album_id_is_the_scope_including_direct_album_grabs(db_session):
 
 
 async def test_import_miss_excludes_only_that_pack_for_that_song(db_session):
-    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+    from streamarr.modules.acquisition.services.release_selection import ReleaseSelector
     from streamarr.modules.downloads.album_scope import record_album_result
     from streamarr.modules.playback.queries import song_sources_failed
 
@@ -151,10 +155,61 @@ async def test_import_miss_excludes_only_that_pack_for_that_song(db_session):
     await db.refresh(songs[1], ["releases"])
     for release in songs[1].releases:
         await db.refresh(release, ["links"])
-    allowed = await AutoDownloadService(db)._usable_releases(
-        songs[1], None, {"nzb"}, set()
-    )
+    allowed = await ReleaseSelector(db).usable_releases(songs[1], None, {"nzb"}, set())
     assert [r.guid for r in allowed] == [alternate.guid]
     record_album_result(original, songs, {song.guid for song in songs})
     await db.commit()
     assert "unmatched_tracks" not in original.release_metadata
+
+
+async def test_file_protection_checks_the_complete_album_in_one_query(
+    db_session, monkeypatch
+):
+    target, _, songs, links = await offers(db_session, tracks=20)
+    _, _, others, _ = await offers(db_session, tracks=7, title="Another Album")
+    job = pending(target, links[0])
+    job.status = DownloadStatus.COMPLETED
+    db_session.add(job)
+    await db_session.commit()
+    check = AsyncMock(return_value=[])
+    monkeypatch.setattr(media_usage, "reserved_media_ids", check)
+    monkeypatch.setattr(
+        media_usage,
+        "get_transcoding_session_service",
+        lambda: AsyncMock(get_all_sessions=check),
+    )
+
+    # The pending import is on another track of the same album.
+    other_ids = {row.guid for row in others}
+    ids = other_ids | {song.guid for song in songs[1:]}
+    with record_sql(db_session) as reads:
+        assert await media_usage.media_in_use(db_session, ids, "/test/file")
+    assert len(reads) == 1
+    check.assert_not_awaited()
+    assert not await media_usage.media_in_use(db_session, other_ids, "/test/unrelated")
+
+
+async def test_queue_titles_and_history_have_constant_query_counts(db_session):
+    db = db_session
+    target, _, _, links = await offers(db, tracks=20)
+    client_id = target.guid
+    ids = []
+    for i, link in enumerate(links):
+        job = pending(target, link)
+        job.external_id = f"test-job-{i}"
+        ids.append(job.external_id)
+        db.add(job)
+    await db.commit()
+    db.expunge_all()
+    with record_sql(db) as queries:
+        titles = await queue_titles(db, ids)
+    assert len(queries) == 1
+    assert "hashed_password" not in queries[0]
+    assert titles == {(client_id, ref): "Two-Tone Choir - Night Music" for ref in ids}
+    db.expunge_all()
+    with record_sql(db) as queries:
+        rows = await list_downloads(db, limit=10)
+    assert len(queries) == 1
+    assert "hashed_password" not in queries[0]
+    assert len(rows) == 10
+    assert all(row["display_title"] == "Two-Tone Choir - Night Music" for row in rows)

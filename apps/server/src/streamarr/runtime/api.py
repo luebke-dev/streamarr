@@ -14,14 +14,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse, Response
 
-import streamarr.runtime.models  # noqa: F401  Register SQLAlchemy relationships.
+import streamarr.runtime.registry  # noqa: F401  Register models and queued tasks.
 import streamarr.runtime.schemas  # noqa: F401  Resolve cross-module schema references.
 from streamarr.api import clients
 from streamarr.api.dependencies import CurrentSuperuser
 from streamarr.api.router import router as api_router
 from streamarr.core.config import (
     connection_settings,
-    load_settings_from_database,
     settings,
 )
 from streamarr.core.logging import request_id_var, setup_logging
@@ -32,6 +31,7 @@ from streamarr.modules.admin.routes.health import router as health_router
 from streamarr.modules.integrations.routes import oauth
 from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.modules.mcp.routes.mcp_server import router as mcp_router
+from streamarr.modules.settings.services.store import load_settings_from_database
 
 # Configure logging before anything else
 setup_logging(

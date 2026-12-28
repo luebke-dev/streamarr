@@ -247,7 +247,7 @@ class TestSessionListing:
         await service.create_session(_create_session_data("sess_001"))
 
         with patch(
-            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files",
+            "streamarr.infrastructure.storage.hls.cleanup_session_temp_files",
             MagicMock(return_value={"deleted": 3, "errors": 0}),
         ) as cleanup:
             result = await service.terminate_session("sess_001")
@@ -263,7 +263,7 @@ class TestSessionListing:
         await service.create_session(_create_session_data("sess_001"))
 
         with patch(
-            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files",
+            "streamarr.infrastructure.storage.hls.cleanup_session_temp_files",
             MagicMock(return_value={"deleted": 0, "errors": 0}),
         ) as cleanup:
             await service.mark_failed("sess_001")
@@ -313,7 +313,7 @@ async def test_disconnected_runner_never_causes_deletion_of_a_writable_playlist(
     with (
         patch(RUNNER + "job_request", side_effect=TimeoutError),
         patch(
-            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files"
+            "streamarr.infrastructure.storage.hls.cleanup_session_temp_files"
         ) as cleanup,
     ):
         assert "unavailable" in await service.get_session_logs(session)
@@ -383,7 +383,7 @@ async def test_prune_only_idle_stopped_jobs_on_reachable_hosts(
             return_value=(jobs, {"default"} if state == "offline" else set()),
         ),
         patch(
-            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files"
+            "streamarr.infrastructure.storage.hls.cleanup_session_temp_files"
         ) as cleanup,
     ):
         assert await service.cleanup_stale_sessions() == removed

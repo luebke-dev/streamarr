@@ -1640,7 +1640,7 @@ class TestDownloadRelease:
         assert resp.status_code == 400
         assert "no download links" in resp.json()["detail"].lower()
 
-    @patch("streamarr.modules.media.routes.releases.add_download")
+    @patch("streamarr.modules.downloads.tasks.add_download.kiq", new_callable=AsyncMock)
     async def test_download_movie_success(
         self,
         mock_add_download,
@@ -1651,7 +1651,6 @@ class TestDownloadRelease:
     ):
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
-        mock_add_download.kiq = AsyncMock()
 
         item = await _create_media_item(db_session, media_type=MediaType.MOVIES)
         release = MediaRelease(
@@ -1680,9 +1679,9 @@ class TestDownloadRelease:
         data = resp.json()
         assert data["status"] == "queued"
         assert data["release_title"] == "Movie.2024.1080p"
-        mock_add_download.kiq.assert_called_once()
+        mock_add_download.assert_awaited_once()
 
-    @patch("streamarr.modules.media.routes.releases.add_show_download")
+    @patch("streamarr.modules.downloads.tasks.add_show_download.kiq", new_callable=AsyncMock)
     async def test_download_show_success(
         self,
         mock_add_show_download,
@@ -1693,7 +1692,6 @@ class TestDownloadRelease:
     ):
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
-        mock_add_show_download.kiq = AsyncMock()
 
         item = await _create_media_item(db_session, media_type=MediaType.SHOWS)
         release = MediaRelease(
@@ -1719,10 +1717,10 @@ class TestDownloadRelease:
             headers=admin_headers,
         )
         assert resp.status_code == 202
-        mock_add_show_download.kiq.assert_called_once()
+        mock_add_show_download.assert_awaited_once()
 
-    @patch("streamarr.modules.media.routes.releases.add_show_download")
-    @patch("streamarr.modules.media.routes.releases.add_download")
+    @patch("streamarr.modules.downloads.tasks.add_show_download.kiq", new_callable=AsyncMock)
+    @patch("streamarr.modules.downloads.tasks.add_download.kiq", new_callable=AsyncMock)
     async def test_download_episode_uses_the_show_flow(
         self,
         mock_add_download,
@@ -1735,8 +1733,6 @@ class TestDownloadRelease:
         """A scanned episode is typed EPISODES, not SHOWS."""
         from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
-        mock_add_download.kiq = AsyncMock()
-        mock_add_show_download.kiq = AsyncMock()
 
         show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
         season = await _create_media_item(
@@ -1775,8 +1771,8 @@ class TestDownloadRelease:
         )
 
         assert resp.status_code == 202
-        mock_add_show_download.kiq.assert_called_once()
-        mock_add_download.kiq.assert_not_called()
+        mock_add_show_download.assert_awaited_once()
+        mock_add_download.assert_not_awaited()
 
 
 # ============================================================================
@@ -2405,7 +2401,7 @@ class TestRefreshMetadata:
         )
         assert resp.status_code == 404
 
-    @patch("streamarr.modules.media.routes.media.refresh_media_item_metadata")
+    @patch("streamarr.modules.metadata.tasks.refresh_media_item_metadata.kiq", new_callable=AsyncMock)
     async def test_success(
         self,
         mock_refresh,
@@ -2414,7 +2410,6 @@ class TestRefreshMetadata:
         test_superuser: User,
         admin_headers,
     ):
-        mock_refresh.kiq = AsyncMock()
 
         item = await _create_media_item(db_session)
         resp = await client.post(
@@ -2423,7 +2418,7 @@ class TestRefreshMetadata:
         assert resp.status_code == 200
         data = resp.json()
         assert "queued" in data["message"].lower()
-        mock_refresh.kiq.assert_called_once_with(str(item.guid))
+        mock_refresh.assert_awaited_once_with(str(item.guid))
 
     async def test_regular_user_forbidden(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
@@ -3742,7 +3737,7 @@ class TestReprobeMediaFile:
         )
         assert resp.status_code == 403
 
-    @patch("streamarr.modules.media.routes.files.probe_media_file")
+    @patch("streamarr.modules.media.tasks.probe_media_file.kiq", new_callable=AsyncMock)
     async def test_reprobe_success(
         self,
         mock_probe,
@@ -3753,7 +3748,6 @@ class TestReprobeMediaFile:
     ):
         from streamarr.modules.media.models.media import MediaFile
 
-        mock_probe.kiq = AsyncMock()
 
         item = await _create_media_item(db_session)
         f = MediaFile(
@@ -3771,7 +3765,7 @@ class TestReprobeMediaFile:
         assert resp.status_code == 200
         data = resp.json()
         assert "queued" in data["message"].lower()
-        mock_probe.kiq.assert_called_once_with(str(f.guid))
+        mock_probe.assert_awaited_once_with(str(f.guid))
 
 
 class TestReprobeAllMediaFiles:
@@ -3808,7 +3802,7 @@ class TestReprobeAllMediaFiles:
         )
         assert resp.status_code == 403
 
-    @patch("streamarr.modules.media.routes.files.probe_media_file")
+    @patch("streamarr.modules.media.tasks.probe_media_file.kiq", new_callable=AsyncMock)
     async def test_reprobe_all_success(
         self,
         mock_probe,
@@ -3819,7 +3813,6 @@ class TestReprobeAllMediaFiles:
     ):
         from streamarr.modules.media.models.media import MediaFile
 
-        mock_probe.kiq = AsyncMock()
 
         item = await _create_media_item(db_session)
         for i in range(3):
@@ -3839,7 +3832,7 @@ class TestReprobeAllMediaFiles:
         data = resp.json()
         assert "3" in data["message"]
         assert len(data["file_guids"]) == 3
-        assert mock_probe.kiq.call_count == 3
+        assert mock_probe.await_count == 3
 
 
 @pytest.mark.parametrize(

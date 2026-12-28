@@ -15,11 +15,28 @@ from streamarr.modules.computing.services.media_probe import (
     verified_trailer,
 )
 from streamarr.modules.downloads.models.trailer import TrailerAsset
-from streamarr.modules.downloads.schemas.youtube import Inspection
-from streamarr.modules.downloads.services import trailer_downloads, youtube_music
+from streamarr.modules.downloads.schemas.youtube import Inspection, source_id
+from streamarr.modules.downloads.services import youtube_music
 from streamarr.modules.downloads.services.import_delivery import defer_import
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.music.services.tracks import probe_track, similar_duration
+
+TRAILER = "TRAILER"
+
+
+def has_trailer(item, video: str, variant: dict) -> bool:
+    if item.media_type not in (MediaType.MOVIES, MediaType.SHOWS, MediaType.EPISODES):
+        return False
+    for row in _trailer_candidates(item):
+        try:
+            if source_id(row["url"]) == video and all(
+                row.get(k) == v for k, v in variant.items()
+            ):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def filename(kind):
@@ -31,7 +48,7 @@ def expected_path(guid) -> Path:
 
 
 def exact_manifest(job, folder, files):
-    if job.type not in (MediaType.SONGS, trailer_downloads.TRAILER):
+    if job.type not in (MediaType.SONGS, TRAILER):
         return False
     kind = "audio" if job.type == MediaType.SONGS else "trailer"
     return (
@@ -74,7 +91,7 @@ async def saved_trailers(db, item) -> list[TrailerAsset]:
     return [
         row
         for row in rows
-        if trailer_downloads.has_trailer(item, row.source_id, row.variant)
+        if has_trailer(item, row.source_id, row.variant)
         and (await asyncio.to_thread(local_path, row.guid, "trailer")) is not None
     ]
 
@@ -152,7 +169,7 @@ async def _trailer(service, job, path):
         not item
         or metadata.source_id != asset.source_id
         or metadata.kind != "trailer"
-        or not trailer_downloads.has_trailer(item, asset.source_id, asset.variant)
+        or not has_trailer(item, asset.source_id, asset.variant)
         or not await _verify(db, job, path, metadata)
     ):
         return await _reject(service, job)
@@ -206,7 +223,7 @@ async def import_source(service, job, folder, files):
         or not exact_manifest(job, folder, files)
     ):
         return await _reject(service, job)
-    trailer = job.type == trailer_downloads.TRAILER
+    trailer = job.type == TRAILER
     try:
         path = await asyncio.to_thread(
             local_path, job.guid, "trailer" if trailer else "audio"

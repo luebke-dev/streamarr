@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.acquisition import tasks as acquisition_tasks
 from streamarr.modules.computing.services.computing import ComputingService
+from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.playback.services.play import (
     _match_language,
     _probe_video_with_computing_service,
@@ -16,7 +18,6 @@ from streamarr.modules.playback.services.play import (
     resolve_play_action,
     select_streams_for_user,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -246,202 +247,49 @@ class TestNegotiateCodecsAudioCopy:
 
 class TestResolvePlayAction:
     @pytest.mark.asyncio
-    async def test_resolve_play_action_downloading_completed(self, db_session: AsyncSession):
-        """When existing download status is Completed, returns importing status."""
-        media_id = uuid.uuid4()
-        media_item = MagicMock()
-        media_item.title = "Test Movie"
-
-        mock_download = MagicMock()
-        mock_download.status = "Completed"
-        mock_download.progress = 100.0
-
-        file_result = MagicMock()
-        file_result.scalars.return_value.first.return_value = None
-
-        download_result = MagicMock()
-        download_result.scalars.return_value.first.return_value = mock_download
-
-        call_count = 0
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return file_result
-            elif call_count == 2:
-                return download_result
-
-        mock_worker = MagicMock()
-        mock_worker.auto_download_media_item = MagicMock()
-        mock_worker.auto_download_media_item.kiq = AsyncMock()
-        mock_worker.search_media_item_releases = MagicMock()
-        mock_worker.search_media_item_releases.kiq = AsyncMock()
-
-        with patch.object(db_session, "execute", side_effect=mock_execute), \
-             patch.dict("sys.modules", {"streamarr.modules.acquisition.tasks": mock_worker}):
-            result = await resolve_play_action(db_session, media_item, media_id)
+    @pytest.mark.parametrize(
+        ("state", "progress", "expected"),
+        [("Completed", 100.0, "importing"), ("Downloading", 45.5, "Downloading")],
+    )
+    async def test_existing_download(self, db_session: AsyncSession, state, progress, expected):
+        download = MagicMock(status=state, progress=progress)
+        with (
+            patch("streamarr.modules.playback.services.play.local_source", return_value=None),
+            patch("streamarr.modules.playback.services.play.current_download", return_value=download),
+            patch.object(acquisition_tasks.auto_download_media_item, "kiq", AsyncMock()) as enqueue,
+            patch.object(acquisition_tasks.search_media_item_releases, "kiq", AsyncMock()) as search,
+        ):
+            result = await resolve_play_action(db_session, MagicMock(title="Test Movie"), uuid.uuid4())
 
         assert result.status == "downloading"
-        assert result.download_progress == 100.0
-        assert result.download_status == "importing"
+        assert result.download_progress == progress
+        assert result.download_status == expected
+        enqueue.assert_not_awaited()
+        search.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_resolve_play_action_downloading_in_progress(self, db_session: AsyncSession):
-        """When existing download in progress, returns downloading status."""
+    @pytest.mark.parametrize("flags", [(True, True), (True, False), (False, False)])
+    async def test_release_dispatch(self, db_session: AsyncSession, flags, test_user):
         media_id = uuid.uuid4()
-        media_item = MagicMock()
-        media_item.title = "Test Movie"
+        user_id = test_user.guid
+        with (
+            patch("streamarr.modules.playback.services.play.local_source", return_value=None),
+            patch("streamarr.modules.playback.services.play.current_download", return_value=None),
+            patch("streamarr.modules.playback.services.play.release_flags", return_value=flags),
+            patch.object(acquisition_tasks.auto_download_media_item, "kiq", AsyncMock()) as enqueue,
+            patch.object(acquisition_tasks.search_media_item_releases, "kiq", AsyncMock()) as search,
+        ):
+            result = await resolve_play_action(db_session, MagicMock(title="Test Movie"), media_id, user_guid=user_id)
 
-        mock_download = MagicMock()
-        mock_download.status = "Downloading"
-        mock_download.progress = 45.5
-
-        file_result = MagicMock()
-        file_result.scalars.return_value.first.return_value = None
-
-        download_result = MagicMock()
-        download_result.scalars.return_value.first.return_value = mock_download
-
-        call_count = 0
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return file_result
-            return download_result
-
-        mock_worker = MagicMock()
-        mock_worker.auto_download_media_item = MagicMock()
-        mock_worker.auto_download_media_item.kiq = AsyncMock()
-        mock_worker.search_media_item_releases = MagicMock()
-        mock_worker.search_media_item_releases.kiq = AsyncMock()
-
-        with patch.object(db_session, "execute", side_effect=mock_execute), \
-             patch.dict("sys.modules", {"streamarr.modules.acquisition.tasks": mock_worker}):
-            result = await resolve_play_action(db_session, media_item, media_id)
-
-        assert result.status == "downloading"
-        assert result.download_progress == 45.5
-
-    @pytest.mark.asyncio
-    async def test_resolve_play_action_releases_with_links(self, db_session: AsyncSession):
-        """Releases with links triggers auto-download."""
-        media_id = uuid.uuid4()
-        media_item = MagicMock()
-        media_item.title = "Test Movie"
-
-        file_result = MagicMock()
-        file_result.scalars.return_value.first.return_value = None
-
-        download_result = MagicMock()
-        download_result.scalars.return_value.first.return_value = None
-
-        releases_result = MagicMock()
-        releases_result.one.return_value = (True, True)
-
-        call_count = 0
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return file_result
-            elif call_count == 2:
-                return download_result
-            return releases_result
-
-        mock_worker = MagicMock()
-        mock_worker.auto_download_media_item = MagicMock()
-        mock_worker.auto_download_media_item.kiq = AsyncMock()
-        mock_worker.search_media_item_releases = MagicMock()
-        mock_worker.search_media_item_releases.kiq = AsyncMock()
-
-        with patch.object(db_session, "execute", side_effect=mock_execute), \
-             patch.dict("sys.modules", {"streamarr.modules.acquisition.tasks": mock_worker}):
-            result = await resolve_play_action(db_session, media_item, media_id, user_guid=uuid.uuid4())
-
-        assert result.status == "downloading"
-        assert result.download_status == "preparing"
-
-    @pytest.mark.asyncio
-    async def test_resolve_play_action_releases_without_links(self, db_session: AsyncSession):
-        """Releases without links triggers search."""
-        media_id = uuid.uuid4()
-        media_item = MagicMock()
-        media_item.title = "Test Movie"
-
-        file_result = MagicMock()
-        file_result.scalars.return_value.first.return_value = None
-
-        download_result = MagicMock()
-        download_result.scalars.return_value.first.return_value = None
-
-        releases_result = MagicMock()
-        releases_result.one.return_value = (True, False)
-
-        call_count = 0
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return file_result
-            elif call_count == 2:
-                return download_result
-            return releases_result
-
-        mock_worker = MagicMock()
-        mock_worker.auto_download_media_item = MagicMock()
-        mock_worker.auto_download_media_item.kiq = AsyncMock()
-        mock_worker.search_media_item_releases = MagicMock()
-        mock_worker.search_media_item_releases.kiq = AsyncMock()
-
-        with patch.object(db_session, "execute", side_effect=mock_execute), \
-             patch.dict("sys.modules", {"streamarr.modules.acquisition.tasks": mock_worker}):
-            result = await resolve_play_action(db_session, media_item, media_id)
-
-        assert result.status == "searching"
-
-    @pytest.mark.asyncio
-    async def test_resolve_play_action_no_releases(self, db_session: AsyncSession):
-        """No releases at all triggers search."""
-        media_id = uuid.uuid4()
-        media_item = MagicMock()
-        media_item.title = "Test Movie"
-
-        file_result = MagicMock()
-        file_result.scalars.return_value.first.return_value = None
-
-        download_result = MagicMock()
-        download_result.scalars.return_value.first.return_value = None
-
-        releases_result = MagicMock()
-        releases_result.one.return_value = (False, False)
-
-        call_count = 0
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return file_result
-            elif call_count == 2:
-                return download_result
-            return releases_result
-
-        mock_worker = MagicMock()
-        mock_worker.auto_download_media_item = MagicMock()
-        mock_worker.auto_download_media_item.kiq = AsyncMock()
-        mock_worker.search_media_item_releases = MagicMock()
-        mock_worker.search_media_item_releases.kiq = AsyncMock()
-
-        with patch.object(db_session, "execute", side_effect=mock_execute), \
-             patch.dict("sys.modules", {"streamarr.modules.acquisition.tasks": mock_worker}):
-            result = await resolve_play_action(db_session, media_item, media_id)
-
-        assert result.status == "searching"
+        if flags[1]:
+            assert result.status == "downloading"
+            assert result.download_status == "preparing"
+            enqueue.assert_awaited_once_with(str(media_id), None, str(user_id), priority=PLAY_NOW)
+            search.assert_not_awaited()
+        else:
+            assert result.status == "searching"
+            search.assert_awaited_once_with(str(media_id), str(user_id))
+            enqueue.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -615,7 +463,12 @@ class TestSelectStreamsForUser:
 async def test_release_flags_are_scoped_to_the_requested_item(db_session):
     from datetime import UTC, datetime
 
-    from streamarr.modules.media.models.media import MediaItem, MediaRelease, MediaReleaseLink, MediaType
+    from streamarr.modules.media.models.media import (
+        MediaItem,
+        MediaRelease,
+        MediaReleaseLink,
+        MediaType,
+    )
     from streamarr.modules.playback.queries import release_flags
 
     item = MediaItem(guid=uuid.uuid4(), title="Movie", media_type=MediaType.MOVIES)
@@ -637,10 +490,11 @@ async def playback_probe_queue():
     from fakeredis.aioredis import FakeRedis
 
     from streamarr.modules.media import tasks
+    from streamarr.modules.media.services import probing
 
     async with FakeRedis(decode_responses=True) as redis:
         with (
-            patch.object(tasks, "get_redis", return_value=redis),
+            patch.object(probing, "get_redis", return_value=redis),
             patch.object(tasks.probe_media_file, "kiq", new_callable=AsyncMock) as probe,
         ):
             yield probe
@@ -671,16 +525,16 @@ async def test_invalid_probe_queues_refresh(raw, playback_probe_queue):
 
 @pytest.mark.asyncio
 async def test_playback_probe_enqueue_failure_and_worker_timeout(playback_probe_queue):
-    from streamarr.modules.media import tasks
+    from streamarr.modules.media.services import probing
 
     guid = str(uuid.uuid4())
     playback_probe_queue.side_effect = [OSError, None]
     with pytest.raises(OSError):
-        await tasks.request_playback_probe(guid)
-    assert await tasks.request_playback_probe(guid)
-    with patch.object(tasks, "time") as clock:
+        await probing.request_playback_probe(guid)
+    assert await probing.request_playback_probe(guid)
+    with patch.object(probing, "time") as clock:
         clock.time.return_value = 10**10
-        assert not await tasks.request_playback_probe(guid)
+        assert not await probing.request_playback_probe(guid)
     assert playback_probe_queue.await_count == 2
 
 

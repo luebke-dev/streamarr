@@ -204,7 +204,7 @@ async def test_rss_one_search_per_favorite_and_watch_then_recheck_actual_members
 async def test_real_search_notifies_only_after_verifying_a_matching_link(
     db_session, test_user, tmp_path
 ):
-    from streamarr.modules.acquisition.services.availability_requests import (
+    from streamarr.modules.acquisition.services.acquisition import (
         reconcile_imports,
     )
     from streamarr.modules.indexers.services.indexer import IndexerService

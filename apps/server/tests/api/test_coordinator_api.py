@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope, OverlayTemplate
+from streamarr.modules.computing.services import credentials
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.models.user import User
@@ -582,12 +583,11 @@ class TestCoordinatorReconnect:
     ):
         from jose import jwt
 
-        from streamarr.modules.gaming.services import coordinator
 
         record = {"user_id": str(test_user.guid), "media_id": str(game_media.guid)}
         with (
             patch("streamarr.modules.gaming.routes.coordinator.get_session_record", return_value=record),
-            patch.object(coordinator, "COORDINATOR_JWT_SECRET", "test-only"),
+            patch.object(credentials, "COORDINATOR_JWT_SECRET", "test-only"),
         ):
             resp = await client.post(
                 "/api/coordinator/reconnect",
@@ -599,7 +599,7 @@ class TestCoordinatorReconnect:
             resp.json()["ws_ticket"],
             "test-only",
             algorithms=["HS256"],
-            audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+            audience=credentials.COORDINATOR_JWT_AUDIENCE,
         )
         assert claims["sid"] == "sess-123"
         assert claims["scope"] == "coordinator:ws"
@@ -628,7 +628,6 @@ class TestCoordinatorReconnect:
     ):
         from jose import jwt
 
-        from streamarr.modules.gaming.services import coordinator
 
         record = {"user_id": str(test_user.guid), "media_id": str(game_media.guid)}
         row = {"session_id": "sess-123", "media_id": record["media_id"], "devices": 1}
@@ -637,7 +636,7 @@ class TestCoordinatorReconnect:
             patch(
                 "streamarr.modules.gaming.routes.coordinator.owned_sessions", return_value=([row], [])
             ),
-            patch.object(coordinator, "COORDINATOR_JWT_SECRET", "test-only"),
+            patch.object(credentials, "COORDINATOR_JWT_SECRET", "test-only"),
         ):
             body = {**row, "mode": mode, "width": 1920, "height": 1080}
             response = await client.post(
@@ -692,11 +691,11 @@ class TestCoordinatorReconnect:
                 return_value=[{"session_id": "s1"}],
             ) as cards,
             patch(
-                "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET",
+                "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET",
                 "test-only",
             ),
             patch(
-                "streamarr.modules.gaming.services.coordinator.create_coordinator_token",
+                "streamarr.modules.computing.services.credentials.create_coordinator_token",
                 return_value="preview",
             ) as mint,
         ):
@@ -910,7 +909,7 @@ async def test_game_monitor_only_admin(
     )
     with (
         patch(
-            "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET", "test"
+            "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET", "test"
         ),
         patch(
             "streamarr.modules.computing.services.runners.Host.headers", return_value={}

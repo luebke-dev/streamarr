@@ -8,8 +8,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.acquisition.models.media_watch import MediaRequest
-from streamarr.modules.acquisition.services.acquisition import WATCH_STATES
+from streamarr.modules.acquisition.models.media_watch import WATCH_STATES, MediaRequest
 from streamarr.modules.downloads.services.download_control import (
     playback_download_phase,
 )
@@ -270,7 +269,7 @@ async def _check_leaf_availability(
             download_status_detail=download.error_reason,
         )
 
-    from streamarr.modules.acquisition.services.acquisition import instant
+    from streamarr.modules.acquisition.services.policy import instant
 
     if not await instant(db, media_item):
         return AvailabilityResult(
@@ -450,7 +449,7 @@ async def _check_collection_availability(
     if has_file:
         return AvailabilityResult(status="available", target_guid=item.guid)
 
-    from streamarr.modules.acquisition.services.acquisition import instant
+    from streamarr.modules.acquisition.services.policy import instant
 
     if not await instant(db, item):
         return AvailabilityResult(status="request", target_guid=leaf_guids[0])

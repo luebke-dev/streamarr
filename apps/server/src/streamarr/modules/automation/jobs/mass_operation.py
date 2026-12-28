@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.messaging.task_events import record_worker_task_event
 from streamarr.infrastructure.messaging.tick_lock import tick_lock
 from streamarr.modules.automation.models.mass_operation import (
@@ -46,10 +47,8 @@ async def tick_mass_operations_impl() -> int:
         if not due_guids:
             return 0
 
-        from streamarr.modules.automation.tasks import run_mass_operation_rule
-
         for rule_guid in due_guids:
-            await run_mass_operation_rule.kiq(str(rule_guid), False)
+            await worker_task("run_mass_operation_rule").kiq(str(rule_guid), False)
         logger.info("mass-operation tick enqueued %d run(s)", len(due_guids))
         return len(due_guids)
 

@@ -6,6 +6,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from streamarr.infrastructure.storage.capacity import storage_alerts
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services.container_profiles import by_reference
@@ -24,7 +25,6 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.media_hierarchy import show_tree_types
-from streamarr.modules.storage.services.storage_cleanup import storage_alerts
 from streamarr.modules.users.models.user import User
 
 

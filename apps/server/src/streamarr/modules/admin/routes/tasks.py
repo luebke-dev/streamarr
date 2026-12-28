@@ -1,22 +1,19 @@
-import inspect
 import json
 import logging
 import math
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
-from streamarr.core.database import get_db_session
+from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.infrastructure.messaging.task_events import record_worker_task_event
 from streamarr.infrastructure.messaging.task_progress import list_runs, request_stop
-from streamarr.infrastructure.observability.metrics import record_worker_task_event
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.admin.schemas.activity_log import (
-    ActivityLogCreate,
     ActivityLogRead,
     PaginatedActivityLogResponse,
 )
@@ -25,41 +22,6 @@ from streamarr.modules.admin.services.activity_log import ActivityLogService
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-async def _record_task_event(
-    db: AsyncSession,
-    *,
-    event_type: str,
-    task_info: "TaskInfo",
-    actor_guid,
-    run_id: str,
-    message: str,
-    error: str | None = None,
-) -> None:
-    extra_data = {
-        "task_id": task_info.id,
-        "category": task_info.category,
-        "run_id": run_id,
-        "status": event_type.removeprefix("task."),
-    }
-    if error:
-        extra_data["error"] = error
-    record_worker_task_event(
-        task_id=task_info.id,
-        category=task_info.category,
-        status=extra_data["status"],
-    )
-    await ActivityLogService(db).create(
-        ActivityLogCreate(
-            event_type=event_type,
-            message=message,
-            severity="error" if event_type == "task.failed" else "info",
-            entity_type="task",
-            extra_data=json.dumps(extra_data, sort_keys=True),
-        ),
-        actor_guid=actor_guid,
-    )
 
 
 class TaskInfo(BaseModel):
@@ -405,7 +367,6 @@ async def get_task_run_history(
 async def run_task(
     task_id: str,
     current_user: CurrentSuperuser,
-    db: AsyncSession | None = Depends(get_db_session),
 ):
     """Trigger a background task by ID."""
     task_info = next((t for t in AVAILABLE_TASKS if t.id == task_id), None)
@@ -413,91 +374,33 @@ async def run_task(
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
     run_id = str(uuid.uuid4())
-    queued_by_middleware = False
 
     try:
-        from streamarr.modules.downloads import tasks as downloads_tasks
-        from streamarr.modules.gaming import tasks as gaming_tasks
-        from streamarr.modules.libraries import tasks as libraries_tasks
-        from streamarr.modules.metadata import tasks as metadata_tasks
-        from streamarr.modules.playback import tasks as playback_tasks
-        from streamarr.modules.search import tasks as search_tasks
-        from streamarr.modules.storage import tasks as storage_tasks
-        from streamarr.modules.transcoding import tasks as transcoding_tasks
-        from streamarr.modules.users import tasks as users_tasks
-
-        worker_tasks = {
-            "scan_media_libraries": libraries_tasks.scan_media_libraries,
-            "refresh_downloads": downloads_tasks.refresh_downloads,
-            "import_trending_movies": metadata_tasks.import_trending_movies,
-            "import_trending_shows": metadata_tasks.import_trending_shows,
-            "import_trending_games": metadata_tasks.import_trending_games,
-            "cleanup_orphaned_temp_files": storage_tasks.cleanup_orphaned_temp_files,
-            "cleanup_expired_invites": users_tasks.cleanup_expired_invites,
-            "retry_stuck_downloads": downloads_tasks.retry_stuck_downloads,
-            "cleanup_trickplay_cache": playback_tasks.cleanup_trickplay_cache,
-            "cleanup_stale_transcoding_sessions": transcoding_tasks.cleanup_stale_transcoding_sessions,
-            "audit_game_library": gaming_tasks.audit_game_library,
-            "cleanup_storage": storage_tasks.cleanup_storage,
-            "identify_game_metadata": metadata_tasks.identify_game_metadata,
-            "backfill_age_ratings": metadata_tasks.backfill_age_ratings,
-            "reindex_all": search_tasks.reindex_all,
-            "reindex_movies": search_tasks.reindex_movies,
-            "reindex_shows": search_tasks.reindex_shows,
-        }
-        if task_id in worker_tasks:
-            worker_task = worker_tasks[task_id]
-            kicker_factory = getattr(worker_task, "kicker", None)
-            if inspect.ismethod(kicker_factory):
-                kicker = (
-                    kicker_factory()
-                    .with_task_id(run_id)
-                    .with_labels(
-                        streamarr_task_id=task_info.id,
-                        streamarr_category=task_info.category,
-                        streamarr_run_id=run_id,
-                        streamarr_actor_guid=str(current_user.guid),
-                    )
-                )
-                message = await kicker.kiq()
-                queued_by_middleware = True
-            else:
-                # Compatibility for tests and third-party decorated tasks
-                # built against an older Taskiq surface.
-                message = await worker_task.kiq()
-            broker_run_id = getattr(message, "task_id", None)
-            if broker_run_id:
-                run_id = str(broker_run_id)
-        else:
-            raise HTTPException(
-                status_code=400, detail=f"Task '{task_id}' is not runnable"
+        # Only the administrative allowlist above may select a registered task.
+        kicker = (
+            worker_task(task_info.id)
+            .kicker()
+            .with_task_id(run_id)
+            .with_labels(
+                streamarr_task_id=task_info.id,
+                streamarr_category=task_info.category,
+                streamarr_run_id=run_id,
+                streamarr_actor_guid=str(current_user.guid),
             )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to start task '%s': %s", task_id, e)
-        if isinstance(db, AsyncSession):
-            await _record_task_event(
-                db,
-                event_type="task.failed",
-                task_info=task_info,
-                actor_guid=current_user.guid,
-                run_id=run_id,
-                message=f"Task '{task_info.name}' failed to start",
-                error=str(e),
-            )
-        raise HTTPException(status_code=500, detail="Failed to start task") from e
-
-    if isinstance(db, AsyncSession) and not queued_by_middleware:
-        await _record_task_event(
-            db,
-            event_type="task.queued",
-            task_info=task_info,
-            actor_guid=current_user.guid,
-            run_id=run_id,
-            message=f"Task '{task_info.name}' was queued",
         )
+        await kicker.kiq()
+    except Exception as exc:
+        logger.error("Failed to start task '%s': %s", task_id, exc)
+        await record_worker_task_event(
+            task_id=task_info.id,
+            category=task_info.category,
+            status="failed",
+            actor_guid=str(current_user.guid),
+            run_id=run_id,
+            message=f"Task '{task_info.name}' failed to start",
+            error=str(exc),
+        )
+        raise HTTPException(status_code=500, detail="Failed to start task") from exc
 
     return TaskRunResponse(
         task_id=task_id,

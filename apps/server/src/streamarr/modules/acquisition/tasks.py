@@ -148,9 +148,9 @@ async def run_upgrade_search(media_item_guid: str) -> dict:
     schedule=[{"cron": "* * * * *"}],
 )
 async def dispatch_media_requests():
-    from streamarr.modules.acquisition.services.acquisition import retry_approved
-    from streamarr.modules.acquisition.services.availability_requests import (
+    from streamarr.modules.acquisition.services.acquisition import (
         reconcile_imports,
+        retry_approved,
     )
 
     async with sessionmanager.session() as db:
@@ -182,10 +182,7 @@ async def reconcile_issues() -> None:
 async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
 
     from streamarr.modules.acquisition.models.media_watch import MediaRequest
-    from streamarr.modules.acquisition.services.acquisition import (
-        complete,
-        note,
-    )
+    from streamarr.modules.acquisition.services.acquisition import complete
     from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
     from streamarr.modules.acquisition.services.review_alerts import commit_updates
 
@@ -203,7 +200,7 @@ async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
         item = await db.get(MediaItem, case.media_item_guid)
         if item is None:
             case.status = "cancelled"
-            note(case, None, "Media item no longer exists")
+            case.note(None, "Media item no longer exists")
             await db.commit()
             return
         try:
@@ -224,7 +221,7 @@ async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
             await db.refresh(case)
             if case.status == "queued":
                 case.status = "waiting"
-                note(case, None, "No matching release or downloader")
+                case.note(None, "No matching release or downloader")
                 await commit_updates(db, [case], item.title, needs_review=True)
 
 
@@ -243,22 +240,22 @@ async def reconcile_manual_media():
     task_name="streamarr.worker:deferred_media", schedule=[{"cron": "*/5 * * * *"}]
 )
 async def deferred_media():
-    from streamarr.modules.media.models.media import MediaItem
-
+    has_file = (
+        select(MediaFile.guid)
+        .where(MediaFile.media_item_guid == MediaItem.guid)
+        .exists()
+    )
     async with sessionmanager.session() as db:
-        items = (
-            await db.scalars(
-                select(MediaItem)
-                .where(MediaItem.deferred_until <= func.now())
-                .limit(25)
-                .with_for_update(skip_locked=True)
-            )
-        ).all()
-        for item in items:
+        items = await db.execute(
+            select(MediaItem, has_file)
+            .where(MediaItem.deferred_until <= func.now())
+            .order_by(MediaItem.deferred_until, MediaItem.guid)
+            .limit(25)
+            .with_for_update(skip_locked=True)
+        )
+        for item, on_disk in items:
             if item.monitored:
-                if await db.scalar(
-                    select(MediaFile.guid).filter_by(media_item_guid=item.guid)
-                ):
+                if on_disk:
                     await run_upgrade_search.kiq(str(item.guid))
                 else:
                     await search_media_item_releases.kiq(

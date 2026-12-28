@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import get_db_session
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user,
@@ -32,7 +33,6 @@ from streamarr.modules.notifications.services.notification import (
 )
 
 # TODO: Worker needs migration to unified models
-from streamarr.modules.notifications.tasks import send_notification_email
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
@@ -357,7 +357,7 @@ async def create_notification(
 
     # Queue email sending if enabled
     if notification.send_email:
-        await send_notification_email.kiq(str(notification.guid))
+        await worker_task("send_notification_email").kiq(str(notification.guid))
 
     return notification
 
@@ -390,7 +390,7 @@ async def create_bulk_notifications(
 
         # Queue email sending if enabled
         if notification.send_email:
-            await send_notification_email.kiq(str(notification.guid))
+            await worker_task("send_notification_email").kiq(str(notification.guid))
 
     logger.info("Admin sent bulk notifications to %d users", len(bulk_create.user_ids))
     return {
@@ -409,7 +409,7 @@ async def admin_send_notification(
     Admin endpoint to send notification to specific users or all users
     (Only superusers can use this endpoint)
     """
-    notification_service = NotificationService(db, email_task=send_notification_email)
+    notification_service = NotificationService(db, email_task=worker_task("send_notification_email"))
     try:
         result = await notification_service.send_admin_broadcast(admin_notification)
         logger.info("Admin sent broadcast notification: %s", admin_notification.subject)

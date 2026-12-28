@@ -3,12 +3,43 @@
 import json
 import logging
 import math
+import time
+import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.media.models.media import MediaFile
 
 logger = logging.getLogger(__name__)
+
+
+def _playback_probe_key(guid: str) -> str:
+    return f"streamarr:playback_probe:{guid}"
+
+
+async def request_playback_probe(guid: str) -> bool:
+    """Share one repair job across players polling the same unprobed file."""
+    redis = await get_redis()
+    key = _playback_probe_key(guid)
+    now = int(time.time())
+    # A provider probe can take 120 seconds. Leave time for the worker queue,
+    # then report a failed attempt even if the worker has disappeared.
+    deadline = await redis.set(key, now + 150, nx=True, ex=180, get=True)
+    if deadline is not None:
+        return int(deadline) > now
+    try:
+        await worker_task("probe_media_file").kiq(guid)
+    except Exception:
+        await redis.delete(key)
+        raise
+    return True
+
+
+async def mark_probe_failed(guid: str) -> None:
+    redis = await get_redis()
+    await redis.set(_playback_probe_key(guid), 0, xx=True, ex=30)
 
 
 # Height-to-quality mapping thresholds (descending order)
@@ -45,6 +76,18 @@ def metadata_snapshot(file: MediaFile) -> dict:
         str(file.source_release_guid) if file.source_release_guid else None
     )
     data["library_guid"] = str(file.library_guid) if file.library_guid else None
+    return data
+
+
+async def archived_metadata(db, record):
+    data = dict(record.metadata_snapshot)
+    if data.get("source_release_guid"):
+        from streamarr.modules.media.models.media import MediaRelease
+
+        release = await db.get(MediaRelease, uuid.UUID(data["source_release_guid"]))
+        data["source_release_guid"] = release.guid if release else None
+    if data["library_guid"]:
+        data["library_guid"] = uuid.UUID(data["library_guid"])
     return data
 
 

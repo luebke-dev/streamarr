@@ -18,9 +18,6 @@ from streamarr.modules.collections.services.favorite_scope import (
     lock_lineage,
     protected_items,
 )
-from streamarr.modules.devices.models.device import Device
-from streamarr.modules.downloads.queries import has_active_download
-from streamarr.modules.gaming.services.coordinator import reserved_media_ids
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.schemas.library import FavoriteCleanupPolicy
 from streamarr.modules.libraries.services.library_paths import library_root_paths
@@ -33,6 +30,7 @@ from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.modules.media.services.probing import metadata_snapshot
 from streamarr.modules.storage.models import FileRetention
 from streamarr.modules.storage.services.favorite_retention import read_policy
+from streamarr.modules.storage.services.media_usage import media_in_use
 from streamarr.modules.storage.services.recovery_check import (
     VerifiedLink,
     verify_recovery,
@@ -42,9 +40,6 @@ from streamarr.modules.storage.services.retention_files import (
     inspect_source,
     matches_registration,
     remove_source,
-)
-from streamarr.modules.transcoding.services.transcoding_session import (
-    get_transcoding_session_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,35 +73,6 @@ def _reference_matches(
         == (str(file.source_release_guid) if file.source_release_guid else None)
         and matches_registration(file, mark.identity)
     )
-
-
-async def media_in_use(db: AsyncSession, items: set[UUID], path: str) -> bool:
-    recent = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=5)
-    active = await db.scalar(
-        select(Device.guid)
-        .where(
-            Device.is_active.is_(True),
-            Device.current_media_guid.in_(items),
-            or_(
-                Device.is_playing.is_(True),
-                Device.playback_updated_at.is_(None),
-                Device.playback_updated_at >= recent,
-            ),
-        )
-        .limit(1)
-    )
-    if active:
-        return True
-    for item in items:
-        if await has_active_download(db, item, include_importing=True):
-            return True
-    ids = {str(item) for item in items}
-    sessions = await get_transcoding_session_service().get_all_sessions(
-        active_only=True
-    )
-    if any(s.input_path == path or str(s.content_id) in ids for s in sessions):
-        return True
-    return bool(ids.intersection(await reserved_media_ids()))
 
 
 class FavoriteCleanup:

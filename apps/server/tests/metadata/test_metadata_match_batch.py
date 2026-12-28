@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from streamarr.modules.media.models.media import (
@@ -21,6 +21,7 @@ from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.users.services.permission import PermissionService
 from tests.metadata.tmdb_stub import tmdb_stub
+from tests.sql_queries import record_sql
 
 
 @pytest.fixture
@@ -46,9 +47,7 @@ def item(db, title, path=None, kind=MediaType.MOVIES, parent=None):
     return row.guid
 
 
-async def test_batch_uses_two_reads_for_movies_and_nested_episodes(
-    db_session, test_db_engine, tmdb
-):
+async def test_batch_uses_two_reads_for_movies_and_nested_episodes(db_session, tmdb):
     for i in range(20):
         item(db_session, f"Film {i}", f"/movies/[tmdbid-{i + 1}]/test.mkv")
     show = item(db_session, "Show", kind=MediaType.SHOWS)
@@ -61,16 +60,8 @@ async def test_batch_uses_two_reads_for_movies_and_nested_episodes(
         season,
     )
     await db_session.commit()
-    queries = []
-
-    def count(_conn, _cursor, statement, _params, _context, _many):
-        queries.append(statement)
-
-    event.listen(test_db_engine.sync_engine, "before_cursor_execute", count)
-    try:
+    with record_sql(db_session) as queries:
         report = await matcher.match_media_items_impl(allow_search=False)
-    finally:
-        event.remove(test_db_engine.sync_engine, "before_cursor_execute", count)
     assert report["matched"] == report["considered"] == 21
     assert len(queries) == 2
     assert all(query.lstrip().startswith("SELECT") for query in queries)
@@ -246,7 +237,7 @@ async def test_braced_imdb_match_enriches_existing_continue_watching_entry(
     monkeypatch.setattr(
         tasks, "_refresh_provider", AsyncMock(return_value=(provider, "tmdb"))
     )
-    enqueue = AsyncMock(side_effect=tasks.refresh_media_item_metadata)
+    enqueue = AsyncMock(side_effect=tasks.refresh_media_item_metadata.original_func)
     report = await matcher.match_media_items_impl(
         dry_run=False, allow_search=False, enqueue_metadata=enqueue
     )

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from streamarr.modules.computing.services import credentials
 from streamarr.modules.gaming.services import coordinator
 
 PAYLOAD = {
@@ -124,12 +125,12 @@ async def test_runner_errors_never_leak_credentials(
 
 
 async def test_only_signed_runner_requests_and_distinct_scopes(monkeypatch):
-    monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", "")
+    monkeypatch.setattr(credentials, "COORDINATOR_JWT_SECRET", "")
     with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as send:
         with pytest.raises(RuntimeError):
             await coordinator.save_runner_settings("admin", PAYLOAD)
         send.assert_not_awaited()
-        monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", "test")
+        monkeypatch.setattr(credentials, "COORDINATOR_JWT_SECRET", "test")
         send.return_value = httpx.Response(
             200, request=httpx.Request("GET", "https://runner.example.org"), json={}
         )

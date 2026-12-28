@@ -1091,42 +1091,23 @@ class TestListLibraryTypes:
         resp = await client.get("/api/libraries/types")
         assert resp.status_code == 401
 
-    @patch("streamarr.integrations.plugins.get_registry")
-    @patch("streamarr.integrations.plugins.get_registered_plugins")
-    async def test_success(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_superuser: User,
-        admin_headers,
-    ):
-        mock_registered.return_value = {"MOVIES": MagicMock(), "SHOWS": MagicMock()}
+    async def test_unoccupied_categories(self, client, user_headers):
+        response = await client.get("/api/libraries/types", headers=user_headers)
+        assert response.status_code == 200
+        assert response.json() == [
+            {
+                "type": kind, "label": kind.title(), "plugin_id": kind.lower(),
+                "description": f"{kind.title()} Library", "plugin_name": kind.title(),
+            }
+            for kind in ("MOVIES", "SHOWS", "MUSIC", "GAMES", "BOOKS")
+        ]
 
-        mock_plugin_info = MagicMock()
-        mock_plugin_info.name = "Movies"
-        mock_plugin_info.manifest.description = "Movie library"
-        mock_plugin_info.load_translations.return_value = {
-            "name": "Movies",
-            "description": "Movie library",
-        }
-
-        registry = MagicMock()
-        registry._plugins = {"movies": mock_plugin_info}
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/types", headers=admin_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert isinstance(data, list)
-        # At least "movies" should be present since no existing libraries
-        type_ids = [t["type"] for t in data]
-        assert "MOVIES" in type_ids
-
-
-# ============================================================================
-# LIBRARY PLUGINS
-# ============================================================================
+    @pytest.mark.parametrize("enabled", [False, True])
+    async def test_existing_category_is_not_offered(self, client, db_session, user_headers, enabled):
+        await _create_library(db_session, enabled=enabled)
+        response = await client.get("/api/libraries/types", headers=user_headers)
+        assert response.status_code == 200
+        assert [row["type"] for row in response.json()] == ["SHOWS", "MUSIC", "GAMES", "BOOKS"]
 
 
 class TestListLibraryPlugins:
@@ -1140,86 +1121,27 @@ class TestListLibraryPlugins:
         resp = await client.get("/api/libraries/plugins", headers=user_headers)
         assert resp.status_code == 403
 
-    @patch("streamarr.modules.libraries.routes.libraries.get_registry")
-    @patch("streamarr.modules.libraries.routes.libraries.get_registered_plugins")
-    async def test_success(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_superuser: User,
-        admin_headers,
-    ):
-        mock_plugin_class = MagicMock()
-        mock_instance = MagicMock()
-        mock_instance.get_library_type.return_value = "MOVIES"
-        mock_instance.get_name.return_value = "Movies"
-        mock_instance.get_version.return_value = "1.0.0"
-        mock_instance.get_description.return_value = "Movie library plugin"
-        mock_plugin_class.return_value = mock_instance
+    async def test_plugins_describe_the_registered_libraries(self, client, admin_headers):
+        response = await client.get("/api/libraries/plugins", headers=admin_headers)
+        assert response.status_code == 200
+        assert response.json() == [
+            {
+                "id": kind, "library_type": kind, "builtin": True, "name": name,
+                "description": f"{name} plugin", "version": "1.0.0",
+            }
+            for kind, name in [
+                ("MOVIES", "Movie Library"), ("SHOWS", "Show Library"),
+                ("MUSIC", "Music Library"), ("GAMES", "Game Library"), ("BOOKS", "Book Library"),
+            ]
+        ]
 
-        mock_registered.return_value = {"MOVIES": mock_plugin_class}
-
-        # Registry with plugin info
-        mock_plugin_info = MagicMock()
-        mock_plugin_info.manifest.builtin = True
-        mock_plugin_info.load_translations.return_value = None
-        registry = MagicMock()
-        registry.get_plugin.return_value = mock_plugin_info
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/plugins", headers=admin_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) >= 1
-        assert data[0]["id"] == "MOVIES"
-        assert data[0]["name"] == "Movies"
-
-    @patch("streamarr.modules.libraries.routes.libraries.get_registry")
-    @patch("streamarr.modules.libraries.routes.libraries.get_registered_plugins")
-    async def test_filter_by_type(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_superuser: User,
-        admin_headers,
-    ):
-        mock_movies = MagicMock()
-        mock_movies_inst = MagicMock()
-        mock_movies_inst.get_library_type.return_value = "MOVIES"
-        mock_movies_inst.get_name.return_value = "Movies"
-        mock_movies_inst.get_version.return_value = "1.0.0"
-        mock_movies_inst.get_description.return_value = "Movie library"
-        mock_movies.return_value = mock_movies_inst
-
-        mock_shows = MagicMock()
-        mock_shows_inst = MagicMock()
-        mock_shows_inst.get_library_type.return_value = "SHOWS"
-        mock_shows_inst.get_name.return_value = "Shows"
-        mock_shows_inst.get_version.return_value = "1.0.0"
-        mock_shows_inst.get_description.return_value = "Show library"
-        mock_shows.return_value = mock_shows_inst
-
-        mock_registered.return_value = {"MOVIES": mock_movies, "SHOWS": mock_shows}
-
-        registry = MagicMock()
-        registry.get_plugin.return_value = None
-        mock_registry.return_value = registry
-
-        resp = await client.get(
-            "/api/libraries/plugins",
-            headers=admin_headers,
-            params={"library_type": "MOVIES"},
+    @pytest.mark.parametrize("filter_by,expected", [("movies", ["MOVIES"]), ("GAMES", ["GAMES"]), ("bad", [])])
+    async def test_filter_by_type(self, client, admin_headers, filter_by, expected):
+        response = await client.get(
+            "/api/libraries/plugins", params={"library_type": filter_by}, headers=admin_headers
         )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert all(p["library_type"] == "MOVIES" for p in data)
-
-
-# ============================================================================
-# METADATA PROVIDERS
-# ============================================================================
+        assert response.status_code == 200
+        assert [row["library_type"] for row in response.json()] == expected
 
 
 class TestListMetadataProviders:
@@ -1521,7 +1443,7 @@ class TestImportTrending:
         assert resp.status_code == 400
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_no_api_key(
         self,
         mock_plugin_class,
@@ -1543,7 +1465,7 @@ class TestImportTrending:
         assert "API key" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_success_movies(
         self,
         mock_plugin_class,
@@ -1569,7 +1491,7 @@ class TestImportTrending:
         data = resp.json()
         assert data["imported_count"] == 0
 
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_plugin_not_found(
         self,
         mock_plugin_class,
@@ -1588,7 +1510,7 @@ class TestImportTrending:
         assert resp.status_code == 404
 
     @patch("streamarr.modules.settings.services.store.get_igdb_credentials")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_igdb_no_credentials(
         self,
         mock_plugin_class,
@@ -1649,7 +1571,7 @@ class TestImportByExternalId:
         lib = await _create_library(db_session, type="AUDIOBOOKS", name="Audiobooks")
 
         # Need to mock TMDB plugin first since it checks library type after plugin init
-        with patch("streamarr.integrations.plugins.registry.get_plugin_class") as mock_cls, \
+        with patch("streamarr.modules.libraries.services.library_imports.get_provider_class") as mock_cls, \
              patch("streamarr.modules.settings.services.store.get_tmdb_api_key") as mock_key:
             mock_cls.return_value = MagicMock(return_value=AsyncMock())
             mock_key.return_value = "test-key"
@@ -1662,7 +1584,7 @@ class TestImportByExternalId:
         assert resp.status_code == 400
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_tmdb_not_configured(
         self,
         mock_plugin_class,
@@ -1685,7 +1607,7 @@ class TestImportByExternalId:
         assert "API key" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_already_exists(
         self,
         mock_plugin_class,
@@ -1729,7 +1651,7 @@ class TestImportByExternalId:
         assert data["already_existed"] is True
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_not_found_on_tmdb(
         self,
         mock_plugin_class,
@@ -1755,7 +1677,7 @@ class TestImportByExternalId:
         assert resp.status_code == 404
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_success(
         self,
         mock_plugin_class,
@@ -1795,154 +1717,6 @@ class TestImportByExternalId:
 # ============================================================================
 # ADDITIONAL COVERAGE TESTS
 # ============================================================================
-
-
-class TestListLibraryTypesDetailed:
-    """Cover list_library_types body with more branches."""
-
-    @patch("streamarr.integrations.plugins.get_registry")
-    @patch("streamarr.integrations.plugins.get_registered_plugins")
-    async def test_existing_type_skipped(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        db_session: AsyncSession,
-        test_superuser: User,
-        admin_headers,
-    ):
-        """When a library of type MOVIES exists, it is skipped (line 315-316)."""
-        await _create_library(db_session, name="Movies", type="MOVIES")
-
-        mock_registered.return_value = {"MOVIES": MagicMock()}
-
-        mock_plugin_info = MagicMock()
-        mock_plugin_info.name = "Movies"
-        mock_plugin_info.manifest.description = "Movie library"
-        mock_plugin_info.load_translations.return_value = None
-
-        registry = MagicMock()
-        registry._plugins = {"movies": mock_plugin_info}
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/types", headers=admin_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        type_ids = [t["type"] for t in data]
-        assert "MOVIES" not in type_ids
-
-    @patch("streamarr.integrations.plugins.get_registry")
-    @patch("streamarr.integrations.plugins.get_registered_plugins")
-    async def test_plugin_not_in_registry(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_user: User,
-        user_headers,
-    ):
-        """When plugin_id is not in registry._plugins (line 351)."""
-        mock_registered.return_value = {"UNKNOWN": MagicMock()}
-
-        registry = MagicMock()
-        registry._plugins = {}
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/types", headers=user_headers)
-        assert resp.status_code == 200
-        assert resp.json() == []
-
-    @patch("streamarr.integrations.plugins.get_registry")
-    @patch("streamarr.integrations.plugins.get_registered_plugins")
-    async def test_no_translations(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_user: User,
-        user_headers,
-    ):
-        """Cover the 'no translations' branch (line 330)."""
-        mock_registered.return_value = {"GAMES": MagicMock()}
-
-        mock_plugin_info = MagicMock()
-        mock_plugin_info.name = "Games"
-        mock_plugin_info.manifest.description = None
-        mock_plugin_info.load_translations.return_value = None
-
-        registry = MagicMock()
-        registry._plugins = {"games": mock_plugin_info}
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/types", headers=user_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 1
-        assert data[0]["description"] == "Games Library"
-
-
-class TestListLibraryPluginsDetailed:
-    """Cover list_library_plugins additional branches."""
-
-    @patch("streamarr.modules.libraries.routes.libraries.get_registry")
-    @patch("streamarr.modules.libraries.routes.libraries.get_registered_plugins")
-    async def test_plugin_exception_skipped(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_superuser: User,
-        admin_headers,
-    ):
-        """Cover the except block that skips broken plugins (line 420-422)."""
-        mock_plugin_class = MagicMock(side_effect=RuntimeError("broken"))
-        mock_registered.return_value = {"BROKEN": mock_plugin_class}
-
-        registry = MagicMock()
-        registry.get_plugin.return_value = None
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/plugins", headers=admin_headers)
-        assert resp.status_code == 200
-        assert resp.json() == []
-
-    @patch("streamarr.modules.libraries.routes.libraries.get_registry")
-    @patch("streamarr.modules.libraries.routes.libraries.get_registered_plugins")
-    async def test_plugin_with_translations(
-        self,
-        mock_registered,
-        mock_registry,
-        client: AsyncClient,
-        test_superuser: User,
-        admin_headers,
-    ):
-        """Cover the translations branch (lines 406-408)."""
-        mock_plugin_class = MagicMock()
-        mock_instance = MagicMock()
-        mock_instance.get_library_type.return_value = "GAMES"
-        mock_instance.get_name.return_value = "Games"
-        mock_instance.get_version.return_value = "1.0.0"
-        mock_instance.get_description.return_value = "Games plugin"
-        mock_plugin_class.return_value = mock_instance
-
-        mock_registered.return_value = {"GAMES": mock_plugin_class}
-
-        mock_plugin_info = MagicMock()
-        mock_plugin_info.manifest.builtin = False
-        mock_plugin_info.load_translations.return_value = {
-            "name": "Jeux",
-            "description": "Plugin de jeux",
-        }
-        registry = MagicMock()
-        registry.get_plugin.return_value = mock_plugin_info
-        mock_registry.return_value = registry
-
-        resp = await client.get("/api/libraries/plugins", headers=admin_headers)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 1
-        assert data[0]["name"] == "Jeux"
-        assert data[0]["description"] == "Plugin de jeux"
 
 
 class TestMetadataProvidersDetailed:
@@ -2099,7 +1873,7 @@ class TestImportTrendingShowsAndGames:
     """Cover show and game branches in import-trending."""
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_shows_empty_trending(
         self,
         mock_plugin_class,
@@ -2126,7 +1900,7 @@ class TestImportTrendingShowsAndGames:
         assert resp.json()["imported_count"] == 0
 
     @patch("streamarr.modules.settings.services.store.get_igdb_credentials")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_games_empty_trending(
         self,
         mock_plugin_class,
@@ -2153,7 +1927,7 @@ class TestImportTrendingShowsAndGames:
         assert resp.json()["imported_count"] == 0
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_plugin_init_fails(
         self,
         mock_plugin_class,
@@ -2178,7 +1952,7 @@ class TestImportTrendingShowsAndGames:
         assert "Failed to initialize" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_fetch_method_not_available(
         self,
         mock_plugin_class,
@@ -2203,7 +1977,7 @@ class TestImportTrendingShowsAndGames:
         assert resp.status_code == 500
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_trending_with_results(
         self,
         mock_plugin_class,
@@ -2282,7 +2056,7 @@ class TestImportTrendingShowsAndGames:
 class TestImportByExternalIdDetailed:
     """Cover import_by_external_id additional branches."""
 
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_tmdb_plugin_class_none(
         self,
         mock_plugin_class,
@@ -2291,7 +2065,7 @@ class TestImportByExternalIdDetailed:
         test_superuser: User,
         admin_headers,
     ):
-        """Cover line 1811: get_plugin_class returns None."""
+        """Cover line 1811: get_provider_class returns None."""
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
         mock_plugin_class.return_value = None
 
@@ -2304,7 +2078,7 @@ class TestImportByExternalIdDetailed:
         assert "TMDB plugin not found" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_plugin_init_exception(
         self,
         mock_plugin_class,
@@ -2329,7 +2103,7 @@ class TestImportByExternalIdDetailed:
         assert "Failed to initialize TMDB provider" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_show_with_seasons(
         self,
         mock_plugin_class,
@@ -2390,7 +2164,7 @@ class TestImportByExternalIdDetailed:
         assert "seasons" in data["message"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_movie_no_release_date(
         self,
         mock_plugin_class,
@@ -2425,7 +2199,7 @@ class TestImportByExternalIdDetailed:
         assert resp.status_code == 201
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_general_exception(
         self,
         mock_plugin_class,
@@ -2453,7 +2227,7 @@ class TestImportByExternalIdDetailed:
         assert "Failed to import item" in resp.json()["detail"]
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_show_season_fails(
         self,
         mock_plugin_class,
@@ -2498,7 +2272,7 @@ class TestImportTrendingWithRealItems:
     """Cover the detailed import loop with trending items that have actual data."""
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_trending_shows_with_data(
         self,
         mock_plugin_class,
@@ -2549,7 +2323,7 @@ class TestImportTrendingWithRealItems:
         assert "imported_count" in data
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_trending_item_with_timestamp_release(
         self,
         mock_plugin_class,
@@ -2592,7 +2366,7 @@ class TestImportTrendingWithRealItems:
         assert resp.status_code == 202
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_trending_item_without_title(
         self,
         mock_plugin_class,
@@ -2623,7 +2397,7 @@ class TestImportTrendingWithRealItems:
         assert resp.json()["imported_count"] == 0
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_trending_fetch_exception(
         self,
         mock_plugin_class,
@@ -2858,7 +2632,7 @@ class TestImportByExternalIdReImport:
     """Cover re-import branches: season/episode already exists."""
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_reimport_show_existing_seasons(
         self,
         mock_plugin_class,
@@ -2952,7 +2726,7 @@ class TestImportByExternalIdReImport:
         assert data["already_existed"] is True
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_show_no_details_for_season(
         self,
         mock_plugin_class,
@@ -2992,7 +2766,7 @@ class TestImportByExternalIdReImport:
         assert resp.status_code == 201
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_movie_no_release_date_string(
         self,
         mock_plugin_class,
@@ -3027,7 +2801,7 @@ class TestImportByExternalIdReImport:
         assert resp.status_code == 201
 
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
-    @patch("streamarr.integrations.plugins.registry.get_plugin_class")
+    @patch("streamarr.modules.libraries.services.library_imports.get_provider_class")
     async def test_import_show_episode_bad_air_date(
         self,
         mock_plugin_class,

@@ -13,7 +13,7 @@ def linked(tmp_path, monkeypatch):
     monkeypatch.setenv("STREAMARR_CLOUD_URL", "https://cloud.example.org")
     monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
     monkeypatch.setattr(
-        "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET", "unit-test-key"
+        "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET", "unit-test-key"
     )
     private = cloud.key(create=True)
     cloud.set_relay(private, True)

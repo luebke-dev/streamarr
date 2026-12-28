@@ -11,13 +11,9 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.infrastructure.http.rate_limiter import check_permission_limit
-from streamarr.modules.acquisition.tasks import search_media_item_releases
+from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.modules.downloads.services.dispatch import dispatch_download
 from streamarr.modules.downloads.services.download_status import download_phase
-from streamarr.modules.downloads.tasks import (
-    add_download,
-    add_music_download,
-    add_show_download,
-)
 from streamarr.modules.gaming.services.game_releases import game_releases
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import (
@@ -35,7 +31,6 @@ from streamarr.modules.media.services.media_access import (
     require_media_mutation_access,
     require_media_read_access,
 )
-from streamarr.modules.media.services.media_hierarchy import is_show_tree
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +168,7 @@ async def search_media_releases(
     """
     if await db.get(MediaItem, item_guid) is None:
         raise HTTPException(status_code=404, detail="Media item not found")
-    await search_media_item_releases.kiq(
+    await worker_task("search_media_item_releases").kiq(
         str(item_guid),
         str(current_user.guid),
     )
@@ -226,26 +221,9 @@ async def download_media_release(
             detail="Download rate limit reached. Please wait.",
         )
 
-    # Pick the first link
-    link = release.links[0]
-
-    # Dispatch the appropriate worker task based on media type
-    if media_item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
-        await add_music_download.kiq(
-            str(link.guid),
-            str(current_user.guid),
-        )
-    elif is_show_tree(media_item.media_type):
-        # Every level of the show tree uses the show flow; the download row's
-        # own type comes from the media item either way, but the hint decides
-        # the downloader set and what the log says it queued.
-        await add_show_download.kiq(
-            str(link.guid),
-            str(current_user.guid),
-        )
-    else:
-        await add_download.kiq(str(link.guid), str(current_user.guid))
-
+    await dispatch_download(
+        media_item.media_type, release.links[0].guid, str(current_user.guid)
+    )
     return {"status": "queued", "release_title": release.title}
 
 

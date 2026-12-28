@@ -19,6 +19,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.artwork.models.overlay import (
     OverlayApplication,
     OverlayTarget,
@@ -370,9 +371,7 @@ async def rerender_template(
 
     if template.badge is not None:
         raise HTTPException(422, detail="Live poster fields do not need rendering")
-    from streamarr.modules.artwork.tasks import bulk_rerender_overlays_for_template
-
-    await bulk_rerender_overlays_for_template.kiq(str(template_guid))
+    await worker_task("bulk_rerender_overlays_for_template").kiq(str(template_guid))
     return BulkRerenderResponse(template_guid=template_guid, enqueued=-1)
 
 
@@ -447,9 +446,7 @@ async def serve_overlay_artwork(
     render_queued = False
     if await _has_renderable_template(db, item, target):
         try:
-            from streamarr.modules.artwork.tasks import render_overlay_for_item
-
-            await render_overlay_for_item.kiq(str(media_guid), target.value)
+            await worker_task("render_overlay_for_item").kiq(str(media_guid), target.value)
             render_queued = True
         except Exception as exc:
             # Best effort — a queue failure shouldn't break the redirect.

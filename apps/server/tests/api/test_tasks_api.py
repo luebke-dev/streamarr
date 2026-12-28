@@ -1,10 +1,14 @@
 """Tests for the Tasks API endpoints (/api/tasks/*)."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+import inspect
 
+import pytest
 from httpx import AsyncClient
 
+from streamarr.infrastructure.messaging.broker import broker, worker_task
+from streamarr.infrastructure.messaging.task_events import WorkerTaskEventMiddleware
 from streamarr.modules.admin.models.activity_log import ActivityLog
+from streamarr.modules.admin.routes.tasks import AVAILABLE_TASKS
 from streamarr.modules.users.models.user import User
 
 
@@ -35,7 +39,12 @@ class TestListTasks:
         assert resp.status_code == 403
 
 
+@pytest.mark.usefixtures("token_sessions")
 class TestTaskHistory:
+    @pytest.fixture(autouse=True)
+    def log_events(self, task_outbox):
+        broker.middlewares.append(WorkerTaskEventMiddleware())
+
     async def test_history_requires_auth(self, client: AsyncClient):
         resp = await client.get("/api/tasks/history")
         assert resp.status_code == 401
@@ -49,13 +58,9 @@ class TestTaskHistory:
     async def test_history_records_queued_task(
         self, client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.downloads.tasks.refresh_downloads", mock_task, create=True):
-            run_resp = await client.post(
-                "/api/tasks/refresh_downloads/run", headers=admin_headers
-            )
+        run_resp = await client.post(
+            "/api/tasks/refresh_downloads/run", headers=admin_headers
+        )
         assert run_resp.status_code == 200
 
         history_resp = await client.get("/api/tasks/history", headers=admin_headers)
@@ -64,19 +69,16 @@ class TestTaskHistory:
         assert data["total"] >= 1
         assert data["items"][0]["event_type"] == "task.queued"
         assert data["items"][0]["entity_type"] == "task"
-        assert "Refresh Downloads" in data["items"][0]["message"]
-        assert "run_id" in data["items"][0]["extra_data"]
+        assert "refresh_downloads" in data["items"][0]["message"]
+        assert run_resp.json()["run_id"] in data["items"][0]["extra_data"]
 
     async def test_history_filters_by_status(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+        self, client: AsyncClient, admin_headers, task_outbox
     ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock(side_effect=RuntimeError("redis down"))
-
-        with patch("streamarr.modules.downloads.tasks.refresh_downloads", mock_task, create=True):
-            run_resp = await client.post(
-                "/api/tasks/refresh_downloads/run", headers=admin_headers
-            )
+        task_outbox.side_effect = RuntimeError("redis down")
+        run_resp = await client.post(
+            "/api/tasks/refresh_downloads/run", headers=admin_headers
+        )
         assert run_resp.status_code == 500
 
         failed_resp = await client.get(
@@ -86,7 +88,8 @@ class TestTaskHistory:
         data = failed_resp.json()
         assert data["total"] >= 1
         assert data["items"][0]["event_type"] == "task.failed"
-        assert "redis down" in data["items"][0]["extra_data"]
+        assert "error" in data["items"][0]["extra_data"]
+        assert "Failed to start task" in run_resp.json()["detail"]
 
     async def test_history_invalid_status(
         self, client: AsyncClient, test_superuser: User, admin_headers
@@ -159,246 +162,46 @@ class TestTaskHistory:
 
 
 class TestRunTask:
-    async def test_invite_cleanup_requires_admin_and_uses_manual_task_history(
-        self, client: AsyncClient, admin_headers, user_headers
+    @pytest.mark.parametrize("info", AVAILABLE_TASKS, ids=lambda info: info.id)
+    async def test_admin_task(
+        self, client, admin_headers, test_superuser, task_outbox, info
     ):
-        from taskiq import InMemoryBroker
+        task = worker_task(info.id)
+        inspect.signature(task.original_func).bind()
+        response = await client.post(f"/api/tasks/{info.id}/run", headers=admin_headers)
 
-        from streamarr.modules.users import tasks
+        assert response.status_code == 200
+        data = response.json()
+        assert data["task_id"] == info.id
+        assert "queued successfully" in data["message"]
+        task_outbox.assert_awaited_once()
+        message = broker.formatter.loads(task_outbox.await_args.args[0].message)
+        assert message.task_name == task.task_name
+        assert message.task_id == data["run_id"]
+        assert message.labels["streamarr_task_id"] == info.id
+        assert message.labels["streamarr_category"] == info.category
+        assert message.labels["streamarr_run_id"] == data["run_id"]
+        assert message.labels["streamarr_actor_guid"] == str(test_superuser.guid)
 
-        route = "/api/tasks/cleanup_expired_invites/run"
-        # conftest uses a passthrough broker. Exercise the real Taskiq
-        # labelling path without dispatching a destructive task.
-        task = InMemoryBroker().task(tasks.cleanup_expired_invites)
-        with (
-            patch.object(tasks, "cleanup_expired_invites", task),
-            patch.object(
-                type(task.kicker()), "kiq", autospec=True, return_value=MagicMock(task_id="cleanup-run")
-            ) as run,
-        ):
-            denied = await client.post(route, headers=user_headers)
-            assert denied.status_code == 403
-            run.assert_not_called()
-            result = await client.post(route, headers=admin_headers)
-            assert result.status_code == 200
-            assert result.json()["run_id"] == "cleanup-run"
-            run.assert_awaited_once()
-            labels = run.call_args.args[0].labels
-            assert labels["streamarr_task_id"] == "cleanup_expired_invites"
-            assert labels["streamarr_category"] == "cleanup"
-
-    async def test_task_not_found(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+    @pytest.mark.parametrize(
+        "task_id", ["nonexistent_task", "auto_download_media_item"]
+    )
+    async def test_only_allowlisted_tasks(
+        self, client, admin_headers, task_outbox, task_id
     ):
-        resp = await client.post(
-            "/api/tasks/nonexistent_task/run", headers=admin_headers
-        )
+        resp = await client.post(f"/api/tasks/{task_id}/run", headers=admin_headers)
         assert resp.status_code == 404
         assert "not found" in resp.json()["detail"]
-
-    async def test_run_scan_media_libraries(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.libraries.tasks.scan_media_libraries", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/scan_media_libraries/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-        assert resp.json()["task_id"] == "scan_media_libraries"
-        mock_task.kiq.assert_awaited_once()
-
-    async def test_run_refresh_downloads(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch(
-            "streamarr.modules.admin.routes.tasks.refresh_downloads", mock_task, create=True
-        ), patch("streamarr.modules.downloads.tasks.refresh_downloads", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/refresh_downloads/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["task_id"] == "refresh_downloads"
-        assert data["run_id"]
-        assert "queued successfully" in data["message"]
-
-    async def test_run_import_trending_movies(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.metadata.tasks.import_trending_movies", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/import_trending_movies/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-        assert resp.json()["task_id"] == "import_trending_movies"
-
-    async def test_run_import_trending_shows(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.metadata.tasks.import_trending_shows", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/import_trending_shows/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-        assert resp.json()["task_id"] == "import_trending_shows"
-
-    async def test_run_import_trending_games(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.metadata.tasks.import_trending_games", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/import_trending_games/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-        assert resp.json()["task_id"] == "import_trending_games"
-
-    async def test_run_cleanup_orphaned_temp_files(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch(
-            "streamarr.modules.storage.tasks.cleanup_orphaned_temp_files", mock_task, create=True
-        ):
-            resp = await client.post(
-                "/api/tasks/cleanup_orphaned_temp_files/run",
-                headers=admin_headers,
-            )
-
-        assert resp.status_code == 200
-
-    async def test_run_cleanup_stale_transcoding_sessions(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch(
-            "streamarr.modules.transcoding.tasks.cleanup_stale_transcoding_sessions",
-            mock_task,
-            create=True,
-        ):
-            resp = await client.post(
-                "/api/tasks/cleanup_stale_transcoding_sessions/run",
-                headers=admin_headers,
-            )
-
-        assert resp.status_code == 200
-
-    async def test_run_cleanup_storage(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        mock_task = AsyncMock()
-        mock_task.kiq = AsyncMock()
-
-        with patch("streamarr.modules.storage.tasks.cleanup_storage", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/cleanup_storage/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 200
-
-    async def test_run_reindex_all(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        """Test reindex_all task endpoint directly (bypassing ASGI)."""
-        from streamarr.modules.admin.routes.tasks import run_task
-
-        mock_user = MagicMock()
-
-        mock_task = MagicMock()
-        mock_task.kiq = AsyncMock()
-        with patch("streamarr.modules.search.tasks.reindex_all", mock_task):
-            result = await run_task("reindex_all", mock_user)
-
-        assert result.task_id == "reindex_all"
-        assert "queued successfully" in result.message
-        mock_task.kiq.assert_awaited_once_with()
-
-    async def test_run_reindex_movies(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        from streamarr.modules.admin.routes.tasks import run_task
-
-        mock_user = MagicMock()
-
-        mock_task = MagicMock()
-        mock_task.kiq = AsyncMock()
-        with patch("streamarr.modules.search.tasks.reindex_movies", mock_task):
-            result = await run_task("reindex_movies", mock_user)
-
-        assert result.task_id == "reindex_movies"
-        mock_task.kiq.assert_awaited_once_with()
-
-    async def test_run_reindex_shows(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        from streamarr.modules.admin.routes.tasks import run_task
-
-        mock_user = MagicMock()
-
-        mock_task = MagicMock()
-        mock_task.kiq = AsyncMock()
-        with patch("streamarr.modules.search.tasks.reindex_shows", mock_task):
-            result = await run_task("reindex_shows", mock_user)
-
-        assert result.task_id == "reindex_shows"
-        mock_task.kiq.assert_awaited_once_with()
-
-    async def test_run_task_worker_exception(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        """Worker task raises exception -> 500."""
-        mock_task = MagicMock()
-        mock_task.kiq = AsyncMock(side_effect=RuntimeError("redis down"))
-
-        with patch("streamarr.modules.downloads.tasks.refresh_downloads", mock_task, create=True):
-            resp = await client.post(
-                "/api/tasks/refresh_downloads/run", headers=admin_headers
-            )
-
-        assert resp.status_code == 500
-        assert "Failed to start task" in resp.json()["detail"]
+        task_outbox.assert_not_awaited()
 
     async def test_run_task_unauthorized(self, client: AsyncClient):
         resp = await client.post("/api/tasks/refresh_downloads/run")
         assert resp.status_code == 401
 
     async def test_run_task_forbidden_regular_user(
-        self, client: AsyncClient, test_user: User, user_headers
+        self, client: AsyncClient, test_user: User, user_headers, task_outbox
     ):
-        resp = await client.post(
-            "/api/tasks/refresh_downloads/run", headers=user_headers
-        )
-        assert resp.status_code == 403
-
-    async def test_run_task_http_exception_reraise(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        """HTTPException from task lookup is re-raised (not wrapped in 500)."""
-        resp = await client.post(
-            "/api/tasks/nonexistent_task/run", headers=admin_headers
-        )
-        assert resp.status_code == 404
-        assert "not found" in resp.json()["detail"]
+        for task_id in ("refresh_downloads", "cleanup_expired_invites"):
+            resp = await client.post(f"/api/tasks/{task_id}/run", headers=user_headers)
+            assert resp.status_code == 403
+        task_outbox.assert_not_awaited()

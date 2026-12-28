@@ -279,7 +279,7 @@ class TestSearchMediaItemReleases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -451,7 +451,7 @@ class TestSearchMediaItemReleases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -498,7 +498,7 @@ class TestSearchMediaItemReleases:
         with (
             patch("streamarr.modules.acquisition.tasks.sessionmanager") as sm,
             patch("streamarr.modules.acquisition.services.release_search.IndexerService", return_value=mock_indexer_service),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -573,7 +573,7 @@ class TestSearchMediaItemReleases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -634,7 +634,7 @@ class TestSearchMediaItemReleases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
             patch("streamarr.modules.acquisition.parsers.release_parser.ReleaseParser.LANGUAGE_PATTERN", mock_pattern),
@@ -672,9 +672,9 @@ class TestAutoDownloadMediaItem:
         release = _make_release(links=[link])
         item = _make_media_item(media_type=kind, releases=[release])
         service = AutoDownloadService(session)
-        monkeypatch.setattr(service, "load_media_item", AsyncMock(return_value=item))
+        monkeypatch.setattr(service.selection, "load_media_item", AsyncMock(return_value=item))
         service._is_eligible = AsyncMock(return_value=True)
-        service._resolve_scoring_params = AsyncMock(return_value={})
+        service.selection.scoring_params = AsyncMock(return_value={})
         service._get_best_link = AsyncMock(return_value=link)
         downloader = SimpleNamespace(guid=uuid.uuid4(), type="usenet_downloader")
         monkeypatch.setattr(
@@ -1162,19 +1162,23 @@ class TestHandleCompletedDownload:
                 "media_item_guid": str(uuid.uuid4()),
             }
         )
-        mock_download = MagicMock()
-        mock_download.user_guid = uuid.uuid4()
-        mock_dl_service.get_by_external_id = AsyncMock(return_value=mock_download)
+        retry = {
+            "user_guid": str(uuid.uuid4()),
+            "media_item_guid": mock_dl_service.handle_completed_download.return_value["media_item_guid"],
+            "priority": 10,
+        }
+        mock_dl_service.handle_failed_download.return_value = retry
 
         with (
             patch("streamarr.modules.downloads.tasks.sessionmanager") as sm,
             patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_dl_service),
-            patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
+            patch("streamarr.modules.acquisition.tasks.auto_download_media_item.kiq", new_callable=AsyncMock) as enqueue,
         ):
             sm.session.return_value = _fake_session_ctx(session)
-            mock_auto_dl.kiq = AsyncMock()
             await handle_completed_download("ext-123", "/path/to/file")
-            mock_auto_dl.kiq.assert_awaited_once()
+            enqueue.assert_awaited_once_with(
+                retry["media_item_guid"], None, retry["user_guid"], priority=retry["priority"], platform=None
+            )
 
     @pytest.mark.asyncio
     async def test_exception(self):
@@ -1382,43 +1386,26 @@ class TestSendNotificationEmail:
 
 class TestTrendingTasks:
     @pytest.mark.asyncio
-    async def test_import_trending_movies(self):
-        from streamarr.modules.metadata.tasks import import_trending_movies
+    @pytest.mark.parametrize("kind", ["movie", "show"])
+    async def test_import_trending(self, kind):
+        from streamarr.modules.metadata import tasks
 
+        service = AsyncMock()
+        service.fetch_tmdb_ids.return_value = [1, 2, 3]
+        service.missing_tmdb_ids.return_value = [1, 3]
+        media_type = tasks.MediaType[f"{kind.upper()}S"]
         session = _mock_session()
-        mock_service = AsyncMock()
-        mock_service.get_new_trending_movie_ids = AsyncMock(return_value=[1, 2])
-        mock_service.update_trending_movies_list = AsyncMock()
-
         with (
-            patch("streamarr.modules.metadata.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.metadata.tasks.TrendingService", return_value=mock_service),
-            patch("streamarr.modules.metadata.tasks.import_movie") as mock_import,
-            patch("streamarr.modules.metadata.tasks.asyncio.sleep", new_callable=AsyncMock),
+            patch.object(tasks, "sessionmanager") as manager,
+            patch.object(tasks, "TrendingService", return_value=service),
+            patch.object(getattr(tasks, f"import_{kind}"), "kiq", AsyncMock()) as enqueue,
+            patch.object(tasks.asyncio, "sleep", AsyncMock()),
         ):
-            sm.session.return_value = _fake_session_ctx(session)
-            mock_import.kiq = AsyncMock()
-            await import_trending_movies()
-            assert mock_import.kiq.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_import_trending_shows(self):
-        from streamarr.modules.metadata.tasks import import_trending_shows
-
-        session = _mock_session()
-        mock_service = AsyncMock()
-        mock_service.get_new_trending_show_ids = AsyncMock(return_value=[10])
-        mock_service.update_trending_shows_list = AsyncMock()
-
-        with (
-            patch("streamarr.modules.metadata.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.metadata.tasks.TrendingService", return_value=mock_service),
-            patch("streamarr.modules.metadata.tasks.import_show") as mock_import,
-            patch("streamarr.modules.metadata.tasks.asyncio.sleep", new_callable=AsyncMock),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            mock_import.kiq = AsyncMock()
-            await import_trending_shows()
+            manager.session.side_effect = lambda: _fake_session_ctx(session)
+            await getattr(tasks, f"import_trending_{kind}s")()
+        assert [call.args for call in enqueue.await_args_list] == [(1,), (3,)]
+        service.fetch_tmdb_ids.assert_awaited_once_with(media_type)
+        service.update_tmdb_list.assert_awaited_once_with(media_type, [1, 2, 3])
 
     @pytest.mark.asyncio
     async def test_import_trending_games(self):
@@ -1891,7 +1878,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -1930,7 +1917,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -2030,7 +2017,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -2080,7 +2067,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -2113,7 +2100,7 @@ class TestSearchReleasesEdgeCases:
         with (
             patch("streamarr.modules.acquisition.tasks.sessionmanager") as sm,
             patch("streamarr.modules.acquisition.services.release_search.IndexerService", return_value=mock_indexer_service),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -2170,7 +2157,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -2222,7 +2209,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
@@ -2275,7 +2262,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -2333,7 +2320,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=None),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=None),
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -2387,7 +2374,7 @@ class TestSearchReleasesEdgeCases:
                 "streamarr.modules.acquisition.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
             ),
-            patch("streamarr.modules.acquisition.services.release_search.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.acquisition.services.release_search.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.infrastructure.messaging.redis_event.get_redis_event_service", return_value=mock_redis_service),
         ):

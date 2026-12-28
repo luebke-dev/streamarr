@@ -77,7 +77,7 @@ class TestInitializeDefaultLibraries:
         service = LibraryService(db_session)
         with patch.object(service, "create_library", new_callable=AsyncMock) as manual:
             created = await service.initialize_default_libraries()
-            assert {row.type for row in created} == set(service._plugin_classes)
+            assert {row.type for row in created} == set(service._plugins)
             assert all(not row.enabled for row in created)
             assert await service.initialize_default_libraries() == []
             assert not await service.list_visible_libraries(include_disabled=True)
@@ -89,7 +89,7 @@ class TestInitializeDefaultLibraries:
 
         service = LibraryService(db_session)
         config = LibraryConfigService(db_session)
-        service._plugin_classes = {"MOVIES": service._plugin_classes["MOVIES"]}
+        service._plugins = {"MOVIES": service._plugins["MOVIES"]}
         [row] = await service.initialize_default_libraries()
         row.path = "/mnt/films"
         await db_session.commit()
@@ -114,7 +114,7 @@ class TestInitializeDefaultLibraries:
         from streamarr.modules.settings.services.sections import SettingsSections
 
         service = LibraryService(db_session)
-        service._plugin_classes = {"BOOKS": service._plugin_classes["BOOKS"]}
+        service._plugins = {"BOOKS": service._plugins["BOOKS"]}
         [books] = await service.initialize_default_libraries()
         legacy = SettingsSections(db_session)
         config = LibraryConfigService(db_session)
@@ -132,9 +132,9 @@ class TestInitializeDefaultLibraries:
     @pytest.mark.asyncio
     async def test_one_faulty_plugin_does_not_block_others(self, db_session):
         service = LibraryService(db_session)
-        service._plugin_classes = {
-            "BROKEN": MagicMock(side_effect=ValueError("broken plugin")),
-            "MOVIES": service._plugin_classes["MOVIES"],
+        service._plugins = {
+            "BROKEN": MagicMock(get_name=MagicMock(side_effect=ValueError("broken plugin"))),
+            "MOVIES": service._plugins["MOVIES"],
         }
         [row] = await service.initialize_default_libraries()
         assert row.type == "MOVIES"

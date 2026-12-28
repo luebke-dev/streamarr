@@ -11,10 +11,25 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
+from streamarr.core.config import apply_database_settings, get_app_url
 from streamarr.core.config import settings as app_settings
 from streamarr.modules.settings.models.setting import DEFAULT_SETTINGS, Setting
 
 logger = logging.getLogger(__name__)
+
+
+async def load_settings_from_database():
+    """Load application settings from the database at startup."""
+    from streamarr.core.database import sessionmanager
+
+    async with sessionmanager.session() as session:
+        values = await SettingsService(session).get_all()
+    apply_database_settings(values)
+    if not (app_settings.app_url or "").strip():
+        logger.warning(
+            "APP_URL is not configured. Outbound links fall back to %s. "
+            "Set APP_URL or system.app_url.", get_app_url(),
+        )
 
 
 # The single canonical fallback locale, used when ``system.locale`` is unset.
@@ -62,8 +77,6 @@ async def _invalidator_loop() -> None:
             # scheduler/web processes pick up admin changes live, not just on
             # restart. Best-effort: a failure must not kill the loop.
             try:
-                from streamarr.core.config import load_settings_from_database
-
                 await load_settings_from_database()
             except Exception:
                 logger.exception("Settings invalidator: snapshot re-hydrate failed")

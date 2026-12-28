@@ -66,3 +66,9 @@ def media_type_name(media_type: Any) -> str:
 def category_for(media_type: Any) -> str | None:
     """Parent library category for a media type, or None if unknown."""
     return MEDIA_TYPE_TO_CATEGORY.get(media_type_name(media_type))
+
+
+def plugin_key_for(media_type: Any) -> str:
+    """Only downloadable library categories have a quality profile."""
+    category = category_for(media_type)
+    return category if category in DOWNLOADABLE_CATEGORIES else ""

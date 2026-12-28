@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.models.person import MediaCast, Person
 from streamarr.modules.media.schemas.person import MediaCastWithMedia, MediaItemBrief
@@ -441,8 +442,6 @@ class PersonService:
             shows_library = await library_service.get_library_by_type("SHOWS")
 
             # Step 5: Dispatch import tasks for new credits
-            from streamarr.modules.metadata.tasks import import_movie, import_show
-
             for key in keys:
                 if key in existing_tmdb_ids:
                     stats["already_exists"] += 1
@@ -450,10 +449,10 @@ class PersonService:
 
                 tmdb_id = by_title[key]["id"]
                 if key[0] == MediaType.MOVIES and movies_library:
-                    await import_movie.kiq(tmdb_id)
+                    await worker_task("import_movie").kiq(tmdb_id)
                     stats["movies_queued"] += 1
                 elif key[0] == MediaType.SHOWS and shows_library:
-                    await import_show.kiq(tmdb_id)
+                    await worker_task("import_show").kiq(tmdb_id)
                     stats["shows_queued"] += 1
 
             await self.db.commit()

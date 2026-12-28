@@ -130,7 +130,7 @@ class LibraryService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-        self._plugin_classes = get_registered_plugins()
+        self._plugins = get_registered_plugins()
         # Lazily-created shared MediaService (same session) so the unified
         # media operations below delegate to a single canonical implementation
         # instead of duplicating create/read/delete logic.
@@ -143,22 +143,8 @@ class LibraryService:
             self._media_service = MediaService(self.db)
         return self._media_service
 
-    def get_plugin(self, library_type: str, config: dict | None = None):
-        """Get the plugin instance for a specific library type.
-
-        Args:
-            library_type: Library type string (e.g., 'MOVIES', 'SHOWS', 'AUDIOBOOKS')
-            config: Optional plugin configuration
-
-        Returns:
-            Plugin instance for the library type, or None if not found
-        """
-        plugin_class = self._plugin_classes.get(library_type)
-        if not plugin_class:
-            return None
-
-        # Return an instance of the plugin class
-        return plugin_class()
+    def get_plugin(self, library_type: str):
+        return self._plugins.get(library_type.upper())
 
     async def create_library(
         self,
@@ -232,9 +218,7 @@ class LibraryService:
 
     def _has_library_plugin(self, library_type: str) -> bool:
         # Existing IDs can refer to an older subtype such as AUDIOBOOKS (BOOKS).
-        return (
-            category_for(library_type) or library_type.upper()
-        ) in self._plugin_classes
+        return (category_for(library_type) or library_type.upper()) in self._plugins
 
     async def get_library_by_type(
         self, library_type: str, *, include_disabled: bool = False
@@ -254,7 +238,7 @@ class LibraryService:
 
     async def list_libraries(self, enabled_only: bool = False) -> list[Library]:
         """Only offer libraries with a registered plugin, including during setup."""
-        query = select(Library).where(Library.type.in_(self._plugin_classes))
+        query = select(Library).where(Library.type.in_(self._plugins))
         if enabled_only:
             query = query.where(Library.enabled)
         query = query.order_by(Library.created_at)
@@ -354,7 +338,7 @@ class LibraryService:
 
         keys = [
             f"plugin.{kind.lower()}.{field}"
-            for kind in self._plugin_classes
+            for kind in self._plugins
             for field in ("library_path", "enable_library", "enabled")
         ]
         rows = await self.db.scalars(select(Setting).where(col(Setting.key).in_(keys)))
@@ -373,7 +357,7 @@ class LibraryService:
             if not row.enabled and stored.get(f"{prefix}.enabled") is not False:
                 changes[f"{prefix}.enabled"] = False
         created = []
-        for kind, plugin_class in self._plugin_classes.items():
+        for kind, plugin in self._plugins.items():
             if kind in known:
                 continue
             prefix = f"plugin.{kind.lower()}"
@@ -384,7 +368,6 @@ class LibraryService:
             )
             enabled = True in flags and False not in flags
             try:
-                plugin = plugin_class()
                 row = Library(
                     name=plugin.get_name(),
                     type=kind,
@@ -581,7 +564,7 @@ class LibraryService:
         disabled = await self.db.scalars(
             select(Library.type).where(Library.enabled.is_(False))
         )
-        available = self._plugin_classes.keys() - set(disabled)
+        available = self._plugins.keys() - set(disabled)
         return {kind.value for kind in MediaType if category_for(kind) not in available}
 
     async def _visible_media(

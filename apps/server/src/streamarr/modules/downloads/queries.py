@@ -1,7 +1,11 @@
 """Shared filters for live downloads. History keeps rows from retired clients."""
 
+from collections.abc import Collection
+from uuid import UUID
+
 from sqlalchemy import func, select
 
+from streamarr.modules.downloads.album_scope import covering_links
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.schemas.downloader import (
@@ -43,23 +47,19 @@ async def youtube_unsearched(db, item_id) -> bool:
     return await db.scalar(query) is not None
 
 
-async def has_active_download(
-    db, media_item_guid, *, include_importing: bool = False
-) -> bool:
-    """Check all transports for this item before claiming another release."""
-    from streamarr.modules.downloads.album_scope import covering_links
-
+def active_downloads(item_ids: Collection[UUID], *, include_importing: bool = False):
+    """Include pack downloads that cover a track, even on a different mirror."""
     active = ACTIVE_DOWNLOAD
     if include_importing:
         active = SUPPORTED_DOWNLOAD & Download.status.not_in(DownloadStatus.TERMINAL)
-    return (
-        await db.scalar(
-            select(Download.guid)
-            .where(
-                Download.media_release_link_guid.in_(covering_links(media_item_guid)),
-                active,
-            )
-            .limit(1)
-        )
-        is not None
+    return select(Download).where(
+        Download.media_release_link_guid.in_(covering_links(item_ids)), active
     )
+
+
+async def has_active_download(
+    db, media_item_guid: UUID, *, include_importing: bool = False
+) -> bool:
+    """Check all transports for this item before claiming another release."""
+    jobs = active_downloads([media_item_guid], include_importing=include_importing)
+    return bool(await db.scalar(select(jobs.exists())))

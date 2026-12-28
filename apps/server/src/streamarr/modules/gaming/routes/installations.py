@@ -18,6 +18,7 @@ from streamarr.api.dependencies import (
 )
 from streamarr.api.private_input import PrivateInputRoute
 from streamarr.api.rate_limit import rate_limit
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.automation.services.assistant import AssistantError
 from streamarr.modules.computing.services.runners import Unavailable
 from streamarr.modules.gaming.services.installs import (
@@ -75,10 +76,8 @@ limit = rate_limit(max_calls=40, window_seconds=60, scope="installation_operatio
 
 async def _wake(job):
     if job.due_at is not None:
-        from streamarr.modules.gaming.tasks import advance_installation
-
         try:
-            await advance_installation.kiq(str(job.guid))
+            await worker_task("advance_installation").kiq(str(job.guid))
         except Exception:
             logger.warning(
                 "Installation %s will be picked up by scheduled recovery", job.guid

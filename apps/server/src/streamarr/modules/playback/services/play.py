@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.services.download_control import (
     needs_promotion,
@@ -150,7 +151,7 @@ async def _local_play_action(file) -> PlayAction:
     if not probe_data or not any(
         probe_data.get(key) for key in ("video_streams", "audio_streams", "streams")
     ):
-        from streamarr.modules.media.tasks import request_playback_probe
+        from streamarr.modules.media.services.probing import request_playback_probe
 
         try:
             pending = await request_playback_probe(str(file.guid))
@@ -261,8 +262,8 @@ async def request_game_download(
     permissions=None,
 ) -> PlayAction:
     """Resolve one explicit game offer. Never dispatch a speculative transfer."""
-    from streamarr.modules.acquisition.services.acquisition import instant
     from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+    from streamarr.modules.acquisition.services.policy import instant
     from streamarr.modules.gaming.services.game_offerings import offered_platforms
     from streamarr.modules.gaming.services.game_releases import (
         download_platform,
@@ -327,8 +328,7 @@ async def resolve_play_action(
 ) -> PlayAction:
     """Resolve local playback before initiating any user-requested acquisition."""
     from streamarr.modules.acquisition.services import search_dispatch
-    from streamarr.modules.acquisition.services.acquisition import instant
-    from streamarr.modules.acquisition.tasks import auto_download_media_item
+    from streamarr.modules.acquisition.services.policy import instant
 
     file = await local_source(
         db, media_id, media_source_id, retries=1 if local_only else 3
@@ -367,7 +367,7 @@ async def resolve_play_action(
         return error
     await note_playback_request(media_id)
     if has_links:
-        await auto_download_media_item.kiq(
+        await worker_task("auto_download_media_item").kiq(
             str(media_id),
             None,
             str(user_guid) if user_guid else None,
@@ -454,8 +454,7 @@ async def prefetch_next_episode(
     4. Triggers search and download for the next episode
     """
     from streamarr.infrastructure.http.rate_limiter import check_permission_limit
-    from streamarr.modules.acquisition.services.acquisition import instant
-    from streamarr.modules.acquisition.tasks import auto_download_media_item
+    from streamarr.modules.acquisition.services.policy import instant
     from streamarr.modules.media.services.media_access import can_read_media
     from streamarr.modules.users.models.user import User
     from streamarr.modules.users.services.permission import PermissionService
@@ -493,7 +492,7 @@ async def prefetch_next_episode(
             return
 
         # AutoDownloadService searches on cache miss before choosing a release.
-        await auto_download_media_item.kiq(
+        await worker_task("auto_download_media_item").kiq(
             str(next_episode.guid),
             None,
             str(user_guid) if user_guid else None,

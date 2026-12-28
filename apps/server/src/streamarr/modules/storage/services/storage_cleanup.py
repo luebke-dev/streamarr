@@ -16,7 +16,7 @@ from typing import NotRequired, TypedDict
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
+from streamarr.infrastructure.storage import HLS_ROOT, hls, hls_owner
 from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.collections.services.favorite_scope import protected_items
 from streamarr.modules.downloads.models.downloads import Download
@@ -25,54 +25,6 @@ from streamarr.modules.playback.services import trickplay
 from streamarr.modules.storage.models import FileRetention
 
 logger = logging.getLogger(__name__)
-
-def storage_paths() -> dict[str, Path]:
-    paths = {
-        "cache": Path(
-            os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")
-        ).parent,
-        "downloads": Path("/downloads"),
-        "usenet_downloads": Path("/usenet-downloads"),
-        "torrent_downloads": Path("/torrent-downloads"),
-        "ytdlp_downloads": Path("/ytdlp-downloads"),
-        "temp": HLS_ROOT,
-        "library_games": Path("/library/games"),
-        "library_audiobooks": Path("/library/audiobooks"),
-        "library_movies": Path("/library/movies"),
-        "library_shows": Path("/library/shows"),
-        "library_music": Path("/library/music"),
-        "library_books": Path("/library/books"),
-    }
-    return paths
-
-
-def storage_alerts() -> list[dict]:
-    """Fast statfs checks only. Ensure room for database recovery and extraction."""
-    alerts: list[dict] = []
-    for name, path in storage_paths().items():
-        if name.startswith("library_"):
-            continue
-        try:
-            usage = shutil.disk_usage(path)
-        except FileNotFoundError:
-            # Optional mounts are absent in lightweight installations.
-            continue
-        except OSError:
-            alerts.append({"name": name, "level": "unavailable"})
-            continue
-        reserve = min(10 * 1024**3, usage.total // 20)
-        if usage.free < reserve * 2:
-            alerts.append({
-                "name": name,
-                "free": usage.free,
-                "reserve": reserve,
-                "level": "critical" if usage.free < reserve else "warning",
-            })
-    return alerts
-
-
-async def download_blockers() -> list[dict]:
-    return [a for a in await asyncio.to_thread(storage_alerts) if a["level"] != "warning"]
 
 
 class _TempFile(TypedDict):
@@ -119,61 +71,6 @@ def _confirmed_missing(rows):
         except OSError:
             continue
     return missing
-
-
-def _runner_writers(directory: Path) -> set[str]:
-    """Take one snapshot per sweep, even with thousands of HLS segments."""
-    return {
-        path.stem.removeprefix(".runner-")
-        for path in directory.glob(".runner-*")
-        if path.suffix in (".lock", ".writer")
-    }
-
-
-def _runner_owns(directory: Path, owner: str) -> bool:
-    # Check immediately before cleanup as a writer can start after a scan.
-    for extension in ("lock", "writer"):
-        try:
-            (directory / f".runner-{owner}.{extension}").lstat()
-        except FileNotFoundError:
-            continue
-        return True
-    return False
-
-
-def cleanup_session_temp_files(session_id: str, temp_path: str | None = None) -> dict:
-    """Remove only this session's playlist and numbered segments."""
-    result: dict = {"deleted": 0, "errors": 0}
-    if not HLS_SESSION_ID.fullmatch(session_id):
-        logger.warning("Rejecting cleanup for invalid session_id: %r", session_id)
-        return result
-
-    directory = Path(temp_path) if temp_path is not None else HLS_ROOT
-    try:
-        if _runner_owns(directory, session_id):
-            return result
-        files = [directory / f"{session_id}.m3u8"]
-        files.extend(
-            f
-            for f in directory.glob(f"{session_id}_*.ts")
-            if hls_owner(f) == session_id
-        )
-        for path in files:
-            try:
-                if _runner_owns(directory, session_id):
-                    break
-                if path.is_file() and not path.is_symlink():
-                    path.unlink()
-                    result["deleted"] += 1
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                result["errors"] += 1
-                result.setdefault("details", []).append(str(exc))
-    except OSError as exc:
-        result["errors"] += 1
-        result.setdefault("details", []).append(str(exc))
-    return result
 
 
 def _unlink_media(path: Path, size: int | None, *, purge: bool) -> int | None:
@@ -393,7 +290,7 @@ class StorageCleanupService:
         # Age and size cleanup use the same writer and file identity checks.
         temp_files: list[_TempFile] = []
         try:
-            writers = _runner_writers(temp_dir)
+            writers = hls.runner_writers(temp_dir)
             if active:
                 writers.update(active)
             for path in temp_dir.iterdir():
@@ -433,7 +330,7 @@ class StorageCleanupService:
                 continue
             path = entry["path"]
             try:
-                if _runner_owns(temp_dir, entry["owner"]):
+                if hls.runner_owns(temp_dir, entry["owner"]):
                     continue
                 current = path.lstat()
                 original = entry["identity"]

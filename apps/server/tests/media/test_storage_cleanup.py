@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 
-from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService, cleanup_session_temp_files
+from streamarr.infrastructure.storage.hls import cleanup_session_temp_files
+from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
 
 
 class TestDiskUsage:
@@ -604,7 +605,7 @@ async def test_orphan_pages_skip_unavailable_and_scanner_owned_paths(db_session,
 def test_storage_reserve(monkeypatch):
     from types import SimpleNamespace
 
-    from streamarr.modules.storage.services import storage_cleanup as storage
+    from streamarr.infrastructure.storage import capacity as storage
 
     gib = 1024**3
     monkeypatch.setattr(storage, "storage_paths", lambda: {"temp": "/temp", "library_games": "/games"})

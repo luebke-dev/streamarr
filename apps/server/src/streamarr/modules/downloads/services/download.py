@@ -21,12 +21,10 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
-from streamarr.modules.downloads.album_scope import album_target
 from streamarr.modules.downloads.clients.base import NORMAL, PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
-from streamarr.modules.downloads.schemas.downloader import DOWNLOADER_TYPES
 from streamarr.modules.downloads.services.dispatch import (
     lock_submission,
     missing_playback_job,
@@ -34,7 +32,6 @@ from streamarr.modules.downloads.services.dispatch import (
     reserve_download,
 )
 from streamarr.modules.downloads.services.download_status import (
-    download_phase,
     note_retry,
     poll_snapshot,
 )
@@ -48,9 +45,11 @@ from streamarr.modules.downloads.services.import_delivery import (
 )
 from streamarr.modules.libraries.types import (
     get_library_type_for_media_item_type,
-    get_plugin_instance,
+    get_plugin_for_media_type,
 )
-from streamarr.modules.libraries.types.books import ALL_EXTENSIONS as BOOK_EXTENSIONS
+from streamarr.modules.libraries.types.book_formats import (
+    ALL_EXTENSIONS as BOOK_EXTENSIONS,
+)
 from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
     MediaFile,
@@ -63,7 +62,6 @@ from streamarr.modules.media.services.media_hierarchy import (
     EPISODE,
     hierarchy_labels,
     is_episode_candidate,
-    is_show_tree,
     show_level,
     show_parents,
 )
@@ -155,172 +153,6 @@ class DownloadService:
             db: Database session
         """
         self.db = db
-
-    @staticmethod
-    def _build_display_title(download: Download) -> dict:
-        """Build display title and media metadata for a download.
-
-        Traverses the release link -> release -> media item -> parent hierarchy
-        to construct a human-readable display title (e.g. "Show - S01E03 - Episode Title").
-
-        Args:
-            download: Download with eagerly loaded relationships
-
-        Returns:
-            Dict with keys: display_title, media_item_guid, media_title,
-            show_title, season_number, episode_number
-        """
-        display_title = download.title
-        media_type = download.type
-        media_item_guid = None
-        media_title = None
-        show_title = None
-        season_number = None
-        episode_number = None
-
-        if download.media_release_link:
-            try:
-                release_link = download.media_release_link
-                if release_link.release and release_link.release.media_item:
-                    album = album_target(release_link)
-                    media_item = album or release_link.release.media_item
-                    if album is not None:
-                        media_type = MediaType.ALBUMS.value
-                    media_item_guid = str(media_item.guid)
-                    media_title = media_item.title
-
-                    parent = media_item.parent
-                    display_title = media_title
-                    if is_show_tree(media_item.media_type):
-                        labels = hierarchy_labels(media_item, parent, parent.parent if parent else None)
-                        show_title = labels["show_title"]
-                        season_number = labels["season_number"]
-                        episode_number = labels["episode_number"]
-                        if show_title and show_level(media_item, parent) == EPISODE:
-                            code = f"S{season_number or 0:02d}E{episode_number or 0:02d}"
-                            display_title = f"{show_title} - {code} - {media_title}"
-                    elif album is not None and parent:
-                        display_title = f"{parent.title} - {media_title}"
-                    elif media_item.media_type == MediaType.SONGS and parent and parent.parent:
-                        display_title = f"{parent.parent.title} - {media_title}"
-            except Exception as e:
-                logger.warning("Failed to resolve download display title: %s", e)
-
-        return {
-            "display_title": display_title,
-            "type": media_type,
-            "media_item_guid": media_item_guid,
-            "media_title": media_title,
-            "show_title": show_title,
-            "season_number": season_number,
-            "episode_number": episode_number,
-        }
-
-    async def queue_titles(self, external_ids: list[str]) -> dict[tuple[uuid.UUID, str], str]:
-        """Match preview rows by client and job ID, even for opaque NZB names."""
-        rows = await self._with_media(select(Download).where(Download.external_id.in_(external_ids)))
-        return {
-            (row.downloader_id, row.external_id): self._build_display_title(row)["display_title"]
-            for row in reversed(rows)
-            if row.external_id is not None
-        }
-
-    async def _with_media(self, query) -> list[Download]:
-        result = await self.db.execute(
-            query
-            .options(
-                selectinload(Download.media_release_link)
-                .selectinload(MediaReleaseLink.release)
-                .selectinload(MediaRelease.media_item)
-                .selectinload(MediaItem.parent)  # season
-                .selectinload(MediaItem.parent),  # show (grandparent)
-                selectinload(Download.started_by),
-                selectinload(Download.downloader),
-            )
-            .order_by(Download.created_at.desc())
-        )
-        return list(result.scalars().all())
-
-    async def list_downloads(
-        self, user_guid: uuid.UUID | None = None, *, limit: int | None = None
-    ) -> list[dict]:
-        """List all downloads with resolved media information.
-
-        Args:
-            user_guid: Optional filter by user GUID
-
-        Returns:
-            List of dicts ready for DownloadResponse construction
-        """
-        query = select(Download)
-        if user_guid:
-            query = query.where(Download.user_guid == user_guid)
-        if limit is not None:
-            query = query.limit(limit)
-        downloads = await self._with_media(query)
-
-        response = []
-        for download in downloads:
-            meta = self._build_display_title(download)
-            # Keep the original record, but don't offer live controls on a
-            # job that Streamarr can no longer reach.
-            status = download.status
-            if (
-                download.downloader
-                and download.downloader.type.lower() not in DOWNLOADER_TYPES
-                and status.lower() not in {"imported", "failed", "completed", "cancelled"}
-            ):
-                status = "inactive"
-            response.append(
-                {
-                    "guid": str(download.guid),
-                    "title": download.title,
-                    "display_title": meta["display_title"],
-                    "type": meta["type"],
-                    "status": status,
-                    "status_phase": download_phase(status),
-                    "status_detail": download.error_reason,
-                    "progress": download.progress,
-                    "speed_bps": None if status == "inactive" else download.speed_bps,
-                    "media_item_guid": meta["media_item_guid"],
-                    "media_title": meta["media_title"],
-                    "show_title": meta["show_title"],
-                    "season_number": meta["season_number"],
-                    "episode_number": meta["episode_number"],
-                    # Identity on the downloader, so the UI can join the live
-                    # job (speed/progress/bytes) onto this row instead of
-                    # matching by release name.
-                    "external_id": download.external_id,
-                    "priority": download.priority,
-                    # Total size lives on the release; the UI needs it for
-                    # "1.2 / 3.4 GB" and the ETA.
-                    "size_bytes": (
-                        download.media_release_link.release.size
-                        if download.media_release_link
-                        and download.media_release_link.release
-                        else None
-                    ),
-                    "downloader_guid": download.downloader_id,
-                    "downloader_name": download.downloader.label
-                    if download.downloader
-                    else None,
-                    "downloader_type": download.downloader.type
-                    if download.downloader
-                    else None,
-                    "user_guid": str(download.user_guid)
-                    if download.user_guid
-                    else None,
-                    "started_by_name": (
-                        f"{download.started_by.first_name} {download.started_by.last_name}".strip()
-                        if download.started_by
-                        else None
-                    ),
-                    "created_at": download.created_at,
-                    "error_reason": download.error_reason,
-                }
-            )
-
-        return response
 
     async def delete(self, download_id: uuid.UUID) -> Download | None:
         """Delete a download by ID and cancel it on the downloader.
@@ -1336,14 +1168,7 @@ class DownloadService:
         return None
 
     async def _run_import_plugin(self, download, release, media_item, files, plan) -> dict:
-        # Get the appropriate plugin based on media type.
-        # media_type may be a sub-type (e.g. "SONGS"), so resolve to the
-        # library type ("MUSIC") when a direct lookup fails.
-        plugin = get_plugin_instance(media_item.media_type)
-        if not plugin:
-            library_type = get_library_type_for_media_item_type(media_item.media_type)
-            if library_type:
-                plugin = get_plugin_instance(library_type)
+        plugin = get_plugin_for_media_type(media_item.media_type)
         if not plugin:
             logger.error(
                 "No plugin found for media type '%s'", media_item.media_type

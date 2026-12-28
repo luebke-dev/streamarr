@@ -48,7 +48,9 @@ async def _direct(
     ):
         return False
     service = AutoDownloadService(db)
-    item = await service.load_media_item(str(file.media_item_guid), refresh=True)
+    item = await service.selection.load_media_item(
+        str(file.media_item_guid), refresh=True
+    )
     if not item or not await service._is_eligible(item, upgrade=True):
         return False
     current = await QualityProfileService(db).best_existing_file(item.guid)

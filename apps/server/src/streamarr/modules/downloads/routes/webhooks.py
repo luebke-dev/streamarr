@@ -31,6 +31,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request, status
 
 from streamarr.api.dependencies import DatabaseSession
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
@@ -154,9 +155,7 @@ async def _queue_import(db, download: Download, downloader_name: str, payload: d
     await db.commit()
     record_download_transition(old_status, download.status, downloader_name)
 
-    from streamarr.modules.downloads.tasks import handle_completed_download
-
-    await handle_completed_download.kiq(job_id, mapped_path, expected_files, str(download.guid))
+    await worker_task("handle_completed_download").kiq(job_id, mapped_path, expected_files, str(download.guid))
     return {"processed": True, "action": "import_queued", "path": mapped_path}
 
 
@@ -209,13 +208,11 @@ async def _fail_download(
 
     params = await service.retry_parameters(download) if media_item_guid else None
     if media_item_guid and params is not None:
-        from streamarr.modules.acquisition.tasks import auto_download_media_item
-
         logger.info(
             "%s webhook: no alternative links, retrying media item %s with next release",
             downloader_name, media_item_guid,
         )
-        await auto_download_media_item.kiq(
+        await worker_task("auto_download_media_item").kiq(
             str(media_item_guid), None, user_guid, priority=download.priority, platform=params.get("platform")
         )
         await note_retry(download.guid, "search")

@@ -37,6 +37,7 @@ from pydantic import (
 from streamarr.core.credentials import credential_cipher
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.http.http import get_pinned_async_client
+from streamarr.modules.computing.services import credentials
 from streamarr.modules.computing.services.transcoding import HostTranscoding
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -247,13 +248,9 @@ class Host:
         minutes: int = 2,
         preview: dict | None = None,
     ) -> str:
-        from streamarr.modules.gaming.services.coordinator import (
-            create_coordinator_token,
-        )
-
         if not self.secret:
             raise Unavailable("The runner has no credential")
-        return create_coordinator_token(
+        return credentials.create_coordinator_token(
             user,
             scope=scope,
             session_id=session_id,
@@ -358,14 +355,12 @@ async def proxy_origin(node: Host) -> str:
 
 
 def host(row: Stored) -> Host:
-    from streamarr.modules.gaming.services import coordinator
-
     config = Policy.model_validate(row.model_dump(exclude={"url", "sealed"}))
     if row.id == PRIMARY:
         return Host(
             config,
-            coordinator.COORDINATOR_URL.rstrip("/"),
-            coordinator.COORDINATOR_JWT_SECRET,
+            credentials.COORDINATOR_URL.rstrip("/"),
+            credentials.COORDINATOR_JWT_SECRET,
         )
     try:
         data = base64.urlsafe_b64decode(row.sealed)

@@ -9,8 +9,8 @@ from sqlalchemy import case, func, select, union_all
 from sqlalchemy.orm import aliased, joinedload, load_only
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
-from streamarr.modules.acquisition.services.acquisition import policy
-from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+from streamarr.modules.acquisition.services.policy import policy
+from streamarr.modules.acquisition.services.release_selection import ReleaseSelector
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
 from streamarr.modules.artwork.models.overlay import OverlayTemplate
 from streamarr.modules.artwork.overlays.context import (
@@ -21,7 +21,7 @@ from streamarr.modules.artwork.overlays.scopes import overlay_scope
 from streamarr.modules.artwork.schemas.overlay import LivePreviewSettings
 from streamarr.modules.gaming.services.container_profiles import configured_game_start
 from streamarr.modules.libraries.services.catalog_availability import download_sources
-from streamarr.modules.libraries.types.books import ALL_EXTENSIONS
+from streamarr.modules.libraries.types.book_formats import ALL_EXTENSIONS
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import (
     MediaFile,
@@ -127,7 +127,7 @@ async def _add_downloads(db, user, members, sources, missing):
             .load_only(*source)
         )
     pairs = (await db.execute(query.options(load_only(*fields)))).all()
-    choices = await AutoDownloadService(db).preferred_offers(
+    choices = await ReleaseSelector(db).preferred_offers(
         {item.guid: item for _, item, _ in pairs}, str(user.guid), transports
     )
     for root, item, episode in pairs:

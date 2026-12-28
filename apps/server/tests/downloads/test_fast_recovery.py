@@ -7,9 +7,9 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
+from streamarr.infrastructure.storage import capacity
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.download import DownloadService
-from streamarr.modules.storage.services import storage_cleanup
 from tests.downloads.album_jobs import offers, pending
 
 pytestmark = pytest.mark.asyncio
@@ -44,9 +44,7 @@ async def timed_out(db, monkeypatch):
         "get_downloader_client",
         lambda d: client if d.guid == target.guid else None,
     )
-    monkeypatch.setattr(
-        storage_cleanup, "download_blockers", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr(capacity, "download_blockers", AsyncMock(return_value=[]))
     return service, client, job, target, links[0]
 
 
@@ -95,7 +93,7 @@ async def test_same_transport_failure_does_not_repeat_on_each_poll(
 async def test_no_unsafe_retries(reason, db_session, monkeypatch):
     service, client, job, target, _ = await timed_out(db_session, monkeypatch)
     if reason == "storage":
-        storage_cleanup.download_blockers.return_value = [{"level": "critical"}]
+        capacity.download_blockers.return_value = [{"level": "critical"}]
     elif reason == "service_paused":
         client.get_control.return_value = {"paused": True}
     elif reason == "paused":

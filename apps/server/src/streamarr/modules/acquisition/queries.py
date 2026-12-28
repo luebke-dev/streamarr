@@ -4,9 +4,9 @@ from sqlalchemy import func, literal, select
 from sqlalchemy.orm import aliased
 
 from streamarr.modules.acquisition.models.media_watch import MediaIssue, MediaRequest
-from streamarr.modules.acquisition.services import acquisition as ac
-from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+from streamarr.modules.acquisition.services import policy as rules
 from streamarr.modules.acquisition.services.events import FILE_EVENTS
+from streamarr.modules.acquisition.services.release_selection import ReleaseSelector
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.media.models.media import (
     MediaItem,
@@ -95,7 +95,7 @@ async def thread_page(
 
 
 async def item_detail(db, guid):
-    item, _, decisions = await AutoDownloadService(db).explain_selection(guid)
+    item, _, decisions = await ReleaseSelector(db).explain_selection(guid)
     if not item:
         return None
     events = [
@@ -119,5 +119,5 @@ async def item_detail(db, guid):
         "decisions": decisions,
         "history": sorted(events, key=lambda e: str(e["at"]), reverse=True),
         "monitor": (item.extra_data or {}).get("monitoring"),
-        "tags": ac.assignment(item, (await ac.policy(db)).assignments)[0],
+        "tags": rules.assignment(item, (await rules.policy(db)).assignments)[0],
     }

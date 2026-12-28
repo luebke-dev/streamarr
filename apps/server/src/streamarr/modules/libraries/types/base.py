@@ -1,9 +1,4 @@
-"""
-Base class for streamarr library plugins.
-
-This module defines the LibraryBase abstract base class for library management,
-extracted from the former LibraryPlugin in streamarr.integrations.plugins.base.
-"""
+"""Shared scanning, naming and import operations for library plugins."""
 
 import asyncio
 import logging

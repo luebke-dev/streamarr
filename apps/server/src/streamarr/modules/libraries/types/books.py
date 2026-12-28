@@ -8,7 +8,6 @@ Audiobook chapters are tracked as AUDIOBOOK_CHAPTERS children.
 import asyncio
 import json
 import logging
-import re
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -18,22 +17,14 @@ from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.computing.services.media_probe import probe_local_file
 from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
+from streamarr.modules.libraries.types.book_formats import (
+    ALL_EXTENSIONS,
+    EBOOK_EXTENSIONS,
+    book_file_order,
+    is_audiobook_file,
+)
 
 logger = logging.getLogger(__name__)
-
-EBOOK_EXTENSIONS = {
-    ".epub", ".pdf", ".mobi", ".azw", ".azw3",
-    ".cbz", ".cbr", ".cb7", ".cbt", ".djvu", ".fb2", ".lit", ".txt",
-}
-AUDIOBOOK_EXTENSIONS = {
-    ".m4b", ".m4a", ".mp3", ".aax", ".aa",
-    ".flac", ".ogg", ".opus", ".wma", ".aac",
-}
-ALL_EXTENSIONS = EBOOK_EXTENSIONS | AUDIOBOOK_EXTENSIONS
-
-
-def is_audiobook_file(path: Path | str) -> bool:
-    return Path(path).suffix.lower() in AUDIOBOOK_EXTENSIONS
 
 
 def _epub_metadata(path: Path) -> dict[str, str]:
@@ -62,10 +53,6 @@ def _epub_metadata(path: Path) -> dict[str, str]:
             if value and value.strip():
                 fields[key] = value.strip()
         return fields
-
-
-def book_file_order(name: str):
-    return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", name)]
 
 
 def _scan_books(root: Path) -> list[dict[str, Any]]:

@@ -6,10 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from streamarr.core.database import sessionmanager
-from streamarr.infrastructure.messaging.broker import broker
+from streamarr.infrastructure.messaging.broker import broker, worker_task
 from streamarr.modules.downloads.jobs.downloads import DownloadRefreshWorker
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
+from streamarr.modules.downloads.services import source_files
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import DownloaderService
@@ -181,8 +182,6 @@ async def handle_completed_download(
     download_guid: str | None = None,
 ) -> None:
     """Handle a completed download by its external ID."""
-    from streamarr.modules.acquisition.tasks import auto_download_media_item
-
     try:
         async with sessionmanager.session() as db:
             download_service = DownloadService(db)
@@ -218,7 +217,7 @@ async def handle_completed_download(
                     result, external_id, download_guid=download_guid
                 )
                 if retry_info:
-                    await auto_download_media_item.kiq(
+                    await worker_task("auto_download_media_item").kiq(
                         retry_info["media_item_guid"],
                         None,
                         retry_info["user_guid"],
@@ -258,8 +257,8 @@ async def retry_stuck_downloads() -> dict:
 
     from sqlalchemy import select
 
-    from streamarr.modules.acquisition.services.auto_download import dispatch_download
     from streamarr.modules.downloads.models.downloads import DownloadStatus
+    from streamarr.modules.downloads.services.dispatch import dispatch_download
 
     now = datetime.now(UTC)
     result = {"stuck": 0, "retried": 0, "failed": 0}
@@ -291,7 +290,7 @@ async def retry_stuck_downloads() -> dict:
             from streamarr.modules.downloads.services import trailer_downloads
 
             expired = age > timedelta(hours=_STUCK_DOWNLOAD_MAX_AGE_HOURS)
-            if not expired and download.type == trailer_downloads.TRAILER:
+            if not expired and download.type == source_files.TRAILER:
                 if await trailer_downloads.dispatch(db, download):
                     result["retried"] += 1
                 continue

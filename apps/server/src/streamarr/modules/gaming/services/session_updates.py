@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.gaming.services import game_push, launchers
 from streamarr.modules.gaming.services.coordinator import owned_sessions
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -88,8 +89,8 @@ async def queue_sync(owner: str):
         async with asyncio.timeout(1):
             redis = await get_redis()
             if await redis.zscore(game_push.OWNERS, owner):
-                from streamarr.modules.gaming.jobs.game_push import sync_game_push
-
-                await sync_game_push.kiq(owner)
+                await worker_task("streamarr.workers.game_push:sync_game_push").kiq(
+                    owner
+                )
     except Exception:
         logger.warning("Android game updates deferred to scheduled reconciliation")

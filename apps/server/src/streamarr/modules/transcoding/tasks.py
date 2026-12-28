@@ -5,6 +5,7 @@ from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.infrastructure.messaging.tick_lock import tick_lock
+from streamarr.infrastructure.storage import hls
 from streamarr.modules.transcoding.jobs.playback import TranscodeMonitorWorker
 from streamarr.modules.transcoding.services.transcoding_session import (
     REDIS_SESSIONS_SET,
@@ -30,10 +31,6 @@ async def cleanup_orphaned_transcode_containers() -> dict:
 
 async def _stop_orphans(compute, sessions) -> dict:
     """Stop abandoned HLS jobs. Sprites also run during direct playback."""
-    from streamarr.modules.storage.services.storage_cleanup import (
-        cleanup_session_temp_files,
-    )
-
     stopped = errors = 0
     # Sample jobs first. A runner records a job before Python receives the
     # launch response (up to 120s) and publishes its owner to Redis.
@@ -58,7 +55,7 @@ async def _stop_orphans(compute, sessions) -> dict:
                     continue
                 await compute.terminate_task(job["task_id"])
                 stopped += 1
-                await asyncio.to_thread(cleanup_session_temp_files, sid)
+                await asyncio.to_thread(hls.cleanup_session_temp_files, sid)
             except Exception as exc:
                 logger.warning(
                     "Cannot stop orphaned job %s (%s)",

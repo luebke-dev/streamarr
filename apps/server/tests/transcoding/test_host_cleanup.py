@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from streamarr.infrastructure.storage import hls
 from streamarr.modules.storage.services import storage_cleanup
 from streamarr.modules.transcoding.schemas.transcoding import (
     TranscodingSession,
@@ -31,7 +32,7 @@ async def test_skip_launches_and_check_for_concurrent_registration():
     ]
     sessions.get_all_sessions.return_value = [SimpleNamespace(session_id="active")]
     sessions.get_session.side_effect = [SimpleNamespace(is_active=True), None]
-    with patch.object(storage_cleanup, "cleanup_session_temp_files") as cleanup:
+    with patch.object(hls, "cleanup_session_temp_files") as cleanup:
         assert await _stop_orphans(compute, sessions) == {"stopped": 1, "errors": 0}
     compute.list_tasks.assert_awaited_once_with({"transcode.type": "hls"})
     assert [c.args for c in sessions.get_session.await_args_list] == [
@@ -52,18 +53,12 @@ def test_a_shared_writer_blocks_explicit_and_scheduled_cleanup(tmp_path, suffix)
     old.write_text("old")
     lease = tmp_path / f".runner-{session}.{suffix}"
     lease.touch()
-    assert (
-        storage_cleanup.cleanup_session_temp_files(session, str(tmp_path))["deleted"]
-        == 0
-    )
+    assert hls.cleanup_session_temp_files(session, str(tmp_path))["deleted"] == 0
     storage_cleanup.StorageCleanupService._cleanup_transcode_temp(str(tmp_path), 0, 0)
     assert all(f.exists() for f in files) and lease.exists()
     assert not old.exists()
     lease.unlink()
-    assert (
-        storage_cleanup.cleanup_session_temp_files(session, str(tmp_path))["deleted"]
-        == 2
-    )
+    assert hls.cleanup_session_temp_files(session, str(tmp_path))["deleted"] == 2
 
 
 def test_public_job_has_the_selected_runner_and_gpu_but_no_input_path():

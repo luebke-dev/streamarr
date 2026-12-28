@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.acquisition.services import upgrade_interfaces as ui
 from streamarr.modules.downloads.queries import has_active_download
 from streamarr.modules.settings.services.store import SettingsService
@@ -68,11 +69,9 @@ class UpgradeScanService:
             due.append(str(mi.guid))
 
         if due:
-            from streamarr.modules.acquisition.tasks import run_upgrade_search
-
             for guid in due:
                 try:
-                    await run_upgrade_search.kiq(guid)
+                    await worker_task("run_upgrade_search").kiq(guid)
                     res.enqueued += 1
                 except Exception as exc:
                     res.errors.append(f"enqueue {guid}: {exc}")

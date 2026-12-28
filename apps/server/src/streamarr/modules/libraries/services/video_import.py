@@ -16,7 +16,10 @@ from streamarr.modules.media.models.media import (
     MediaItem,
 )
 from streamarr.modules.media.services.media_hierarchy import season_number, show_parents
-from streamarr.modules.media.services.probing import metadata_snapshot
+from streamarr.modules.media.services.probing import (
+    archived_metadata,
+    metadata_snapshot,
+)
 from streamarr.shared.extra_data import load_extra_data
 
 
@@ -213,18 +216,6 @@ async def archive(db, old):
         await asyncio.to_thread(stored.rename, path)
         raise
     return True
-
-
-async def archived_metadata(db, record):
-    data = dict(record.metadata_snapshot)
-    if data.get("source_release_guid"):
-        from streamarr.modules.media.models.media import MediaRelease
-
-        release = await db.get(MediaRelease, uuid.UUID(data["source_release_guid"]))
-        data["source_release_guid"] = release.guid if release else None
-    if data["library_guid"]:
-        data["library_guid"] = uuid.UUID(data["library_guid"])
-    return data
 
 
 async def restore(db, record):

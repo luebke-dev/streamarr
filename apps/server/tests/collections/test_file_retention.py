@@ -46,6 +46,7 @@ from streamarr.modules.playback.models.media_marker import MarkerType, MediaMark
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services import trickplay
 from streamarr.modules.storage.models import FileRetention
+from streamarr.modules.storage.services import media_usage
 from streamarr.modules.storage.services import retention_cleanup as cleanup
 from streamarr.modules.storage.services.favorite_retention import read_policy
 from streamarr.modules.storage.services.recovery_check import _live_link
@@ -337,7 +338,7 @@ async def test_defer_unsafe_removal(
         movie.path.write_bytes(b"changed")
     elif reason == "busy":
         monkeypatch.setattr(
-            cleanup, "reserved_media_ids", AsyncMock(return_value={str(movie.item)})
+            media_usage, "reserved_media_ids", AsyncMock(return_value={str(movie.item)})
         )
     elif reason == "refavorite":
 

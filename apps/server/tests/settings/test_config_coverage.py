@@ -165,18 +165,21 @@ class TestLoadSettingsFromDatabase:
         monkeypatch.setattr(config, "settings", config.AppSettings())
 
     def test_only_declared_fields_and_nonblank_url_override(self):
-        from streamarr.core.config import _apply_database_settings, settings
+        from streamarr.core.config import apply_database_settings, settings
 
         settings.app_url = "https://example.com"
-        _apply_database_settings({"system.app_url": " ", "email.__dict__": {}, "email.enabled": True})
+        apply_database_settings({"system.app_url": " ", "email.__dict__": {}, "email.enabled": True})
         assert settings.app_url == "https://example.com"
         assert settings.email.enabled and "smtp_host" in vars(settings.email)
-        _apply_database_settings({"system.app_url": " https://example.org "})
+        apply_database_settings({"system.app_url": " https://example.org "})
         assert settings.app_url == "https://example.org"
 
     @pytest.mark.asyncio
     async def test_load_settings_applies_prefixes(self):
-        from streamarr.core.config import load_settings_from_database, settings
+        from streamarr.core.config import settings
+        from streamarr.modules.settings.services.store import (
+            load_settings_from_database,
+        )
 
         mock_settings = {
             "oidc.enabled": True,
@@ -226,7 +229,9 @@ class TestLoadSettingsFromDatabase:
     @pytest.mark.asyncio
     async def test_load_settings_empty(self):
         """Loading with empty settings doesn't crash."""
-        from streamarr.core.config import load_settings_from_database
+        from streamarr.modules.settings.services.store import (
+            load_settings_from_database,
+        )
 
         mock_session = AsyncMock()
         mock_settings_service = AsyncMock()

@@ -20,6 +20,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import ACTIVE_DOWNLOAD
 from streamarr.modules.media.models.media import (
@@ -240,19 +241,14 @@ def favorite_writable():
 async def enqueue_backfill(leaf_guids: list, user_guid: str | None) -> int:
     """Enqueue force-search + backfill-download for each missing leaf,
     rate-limited so a 10-season show doesn't flood the indexers."""
-    from streamarr.modules.acquisition.tasks import (
-        auto_download_media_item,
-        search_media_item_releases,
-    )
-
     n = 0
     for i in range(0, len(leaf_guids), _BATCH):
         batch = leaf_guids[i : i + _BATCH]
         for guid in batch:
-            await search_media_item_releases.kiq(
+            await worker_task("search_media_item_releases").kiq(
                 str(guid), user_guid, force=True
             )
-            await auto_download_media_item.kiq(
+            await worker_task("auto_download_media_item").kiq(
                 str(guid), None, user_guid, backfill=True
             )
             n += 1

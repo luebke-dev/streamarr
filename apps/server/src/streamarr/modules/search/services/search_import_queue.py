@@ -6,6 +6,7 @@ from typing import TypedDict
 from redis.asyncio import Redis
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.search.schemas.search import SearchType
 
 logger = logging.getLogger(__name__)
@@ -65,24 +66,17 @@ class SearchImportQueueMixin:
     @staticmethod
     async def _dispatch_import(hit_type: SearchType, external_id: int | str) -> None:
         """Send a single item to the appropriate import worker task."""
-        from streamarr.modules.metadata.tasks import (
-            import_book,
-            import_game,
-            import_movie,
-            import_show,
-        )
-
         if hit_type == SearchType.BOOKS:
-            await import_book.kiq(str(external_id))
+            await worker_task("import_book").kiq(str(external_id))
             logger.debug("Queued book import: OpenLibrary %s", external_id)
         elif hit_type == SearchType.MOVIES:
-            await import_movie.kiq(int(external_id))
+            await worker_task("import_movie").kiq(int(external_id))
             logger.debug("Queued movie import: TMDB %s", external_id)
         elif hit_type == SearchType.SHOWS:
-            await import_show.kiq(int(external_id))
+            await worker_task("import_show").kiq(int(external_id))
             logger.debug("Queued show import: TMDB %s", external_id)
         elif hit_type == SearchType.GAMES:
-            await import_game.kiq(int(external_id))
+            await worker_task("import_game").kiq(int(external_id))
             logger.debug("Queued game import: IGDB %s", external_id)
 
     async def _dispatch_pending(self, pending: list[tuple[SearchType, int | str]]) -> None:

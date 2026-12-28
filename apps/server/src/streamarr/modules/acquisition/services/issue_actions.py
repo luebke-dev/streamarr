@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.acquisition.models.media_watch import IssueReason, MediaIssue
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
@@ -62,10 +63,8 @@ async def accept(db: AsyncSession, issue: MediaIssue, item: MediaItem) -> None:
 
 
 async def dispatch(guid: UUID) -> None:
-    from streamarr.modules.acquisition.tasks import process_issue
-
     try:
-        await process_issue.kiq(str(guid))
+        await worker_task("process_issue").kiq(str(guid))
     except Exception:
         # The scheduled state survives a broker outage.
         logger.warning("Issue action deferred until reconciliation")
@@ -117,7 +116,7 @@ async def _review(db: AsyncSession, issue: MediaIssue, state: str) -> None:
 
 async def _run(db: AsyncSession, guid: UUID, issue: MediaIssue) -> None:
     service = AutoDownloadService(db)
-    item = await service.load_media_item(str(issue.media_item_guid))
+    item = await service.selection.load_media_item(str(issue.media_item_guid))
     if item is None:
         return
     if not await _allowed(db, issue, item):

@@ -91,25 +91,20 @@ class TestTick:
         execute_result.all = MagicMock(return_value=_due_rules(guid1, guid2))
         fake_db.execute = AsyncMock(return_value=execute_result)
 
-        kiq_calls: list[str] = []
-        fake_task = SimpleNamespace(
-            kiq=AsyncMock(side_effect=lambda g: kiq_calls.append(g))
-        )
         with (
             patch.object(tick_lock.redis_async, "from_url", return_value=redis),
             patch.object(worker.sessionmanager, "session") as session_cm,
             patch.object(worker, "SettingsService", return_value=fake_settings),
             patch(
-                "streamarr.modules.collections.tasks.run_smart_collection_rule",
-                fake_task,
-                create=True,
-            ),
+                "streamarr.modules.collections.tasks.run_smart_collection_rule.kiq",
+                new_callable=AsyncMock,
+            ) as enqueue,
         ):
             session_cm.return_value.__aenter__.return_value = fake_db
             session_cm.return_value.__aexit__.return_value = None
             enqueued = await worker.tick_smart_collections_impl()
         assert enqueued == 2
-        assert kiq_calls == [guid1, guid2]
+        assert [call.args for call in enqueue.await_args_list] == [(guid1,), (guid2,)]
         assert redis.delete_calls == [worker._TICK_LOCK_KEY]
 
 

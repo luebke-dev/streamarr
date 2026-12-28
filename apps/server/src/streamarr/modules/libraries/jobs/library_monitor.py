@@ -21,6 +21,7 @@ from watchdog.events import (
 from watchdog.observers import Observer
 
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.libraries.services.library_paths import library_root_paths
 from streamarr.modules.settings.services.store import SettingsService
@@ -103,8 +104,6 @@ async def _watching(roots: dict[str, list[str]]):
 
 
 async def _monitor_roots(roots: dict[str, list[str]]) -> None:
-    from streamarr.modules.libraries.tasks import scan_changed_library
-
     loop = asyncio.get_running_loop()
     async with _watching(roots) as (observer, handlers):
         refresh_at = loop.time() + _REFRESH_SECONDS
@@ -113,7 +112,7 @@ async def _monitor_roots(roots: dict[str, list[str]]) -> None:
             for guid, handler in handlers.items():
                 if handler.pending.is_set():
                     handler.pending.clear()
-                    await scan_changed_library.kiq(guid)
+                    await worker_task("scan_changed_library").kiq(guid)
             if loop.time() >= refresh_at:
                 if await _configured_roots() != roots:
                     return

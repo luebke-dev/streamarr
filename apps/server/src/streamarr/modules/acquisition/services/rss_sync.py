@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from streamarr.core.config import settings
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.observability.monitoring import MonitoringService
 from streamarr.modules.acquisition.models.media_watch import MediaRequest
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
@@ -227,7 +228,6 @@ class RssSyncService:
         return matched
 
     async def _enqueue_matches(self, matched, favorites, watches, limit, res):
-        from streamarr.modules.acquisition.tasks import process_rss_release
 
         jobs: dict[uuid.UUID, str | None] = {}
         for guid, titles in matched.items():
@@ -252,7 +252,7 @@ class RssSyncService:
                         jobs.setdefault(leaf, None)
         for leaf, source in jobs.items():
             try:
-                await process_rss_release.kiq(str(leaf), source)
+                await worker_task("process_rss_release").kiq(str(leaf), source)
                 if not source:
                     res.watch_searches += 1
             except Exception:

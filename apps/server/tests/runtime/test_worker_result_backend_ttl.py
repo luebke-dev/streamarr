@@ -18,11 +18,7 @@ import pytest
 
 
 def _build(ttl_seconds):
-    """Call the real builder while capturing its constructor arguments.
-
-    ``conftest.py`` replaces ``taskiq_redis`` with a blanket MagicMock, so the
-    kwargs are recorded through the module reference the builder actually uses.
-    """
+    """Record the options passed to Taskiq without connecting to Redis."""
     from streamarr.infrastructure.messaging import broker as runtime
 
     captured = {}

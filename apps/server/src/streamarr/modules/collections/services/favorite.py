@@ -6,6 +6,7 @@ from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.collections.models.list import ListItem
 from streamarr.modules.collections.schemas.favorite import (
     FavoriteListItem,
@@ -153,20 +154,14 @@ class FavoriteService:
 
             if perms is not None and perms.favorites_permanent:
                 try:
-                    from streamarr.modules.downloads.tasks import (
-                        promote_favorite_to_library,
-                    )
-                    await promote_favorite_to_library.kiq(str(media_item.guid))
+                    await worker_task("promote_favorite_to_library").kiq(str(media_item.guid))
                 except Exception as e:
                     logger.warning("Failed to queue library promotion: %s", e)
 
                 # Backwards search: monitor the whole root subtree and
                 # acquire every missing leaf at the favorites quality.
                 try:
-                    from streamarr.modules.collections.tasks import (
-                        backfill_favorite_monitored,
-                    )
-                    await backfill_favorite_monitored.kiq(
+                    await worker_task("backfill_favorite_monitored").kiq(
                         str(root_item.guid), str(user_guid)
                     )
                 except Exception as e:
@@ -176,8 +171,7 @@ class FavoriteService:
             # normal retention can reclaim it. Ungated — a user may have
             # lost favorites_permanent after favoriting. Never deletes files.
             try:
-                from streamarr.modules.collections.tasks import unmonitor_favorite
-                await unmonitor_favorite.kiq(str(root_item.guid))
+                await worker_task("unmonitor_favorite").kiq(str(root_item.guid))
             except Exception as e:
                 logger.warning("Failed to queue unmonitor: %s", e)
 

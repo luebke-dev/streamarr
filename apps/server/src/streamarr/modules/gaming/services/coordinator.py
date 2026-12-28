@@ -8,13 +8,11 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 from fastapi import HTTPException
-from jose import jwt
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import (
@@ -38,16 +36,10 @@ def _breaker_key(host: runners.Host) -> str:
 # observation. This is a cache TTL, never a limit on the length of a game.
 SESSION_BOOKKEEPING_SECONDS = 3600 + 60
 
-COORDINATOR_URL = os.environ.get("COORDINATOR_URL", "http://coordinator:8080")
 COORDINATOR_PUBLIC_URL = os.environ.get("COORDINATOR_PUBLIC_URL", "")
 COORDINATOR_DEFAULT_RUNTIME_PROFILE = os.environ.get(
     "COORDINATOR_DEFAULT_RUNTIME_PROFILE", "gow-app"
 )
-COORDINATOR_JWT_SECRET = os.environ.get("COORDINATOR_JWT_SECRET", "")
-
-# Audience the Coordinator server validates tokens against (see Rust fix S-M3).
-# Minted on every backend-issued token so they pass the upcoming aud check.
-COORDINATOR_JWT_AUDIENCE = "coordinator"
 
 # A GOW cold start (image pull + container boot) can take well over the
 # default 30s. Give ``/api/launch`` a generous *read* timeout so a slow —
@@ -58,53 +50,6 @@ COORDINATOR_JWT_AUDIENCE = "coordinator"
 COORDINATOR_LAUNCH_READ_TIMEOUT_SECS = float(
     os.environ.get("COORDINATOR_LAUNCH_READ_TIMEOUT_SECS", "180")
 )
-
-# One-shot guard so a missing-secret misconfiguration is logged loudly once
-# instead of silently sending unauthenticated requests on every call.
-_warned_missing_secret = False
-
-
-def create_coordinator_token(
-    user_id: str,
-    expires_minutes: int = 30,
-    scope: str | None = None,
-    *,
-    session_id: str | None = None,
-    secret: str | None = None,
-    preview: dict | None = None,
-) -> str:
-    """Create a short-lived JWT for authenticating with Coordinator.
-
-    Returns an empty string when no shared secret is configured (auth
-    disabled). In that case a warning is logged once so an accidentally
-    unset ``COORDINATOR_JWT_SECRET`` — which would make Coordinator reject every
-    request — is visible rather than silent.
-    """
-    global _warned_missing_secret
-    key = COORDINATOR_JWT_SECRET if secret is None else secret
-    if not key:
-        if not _warned_missing_secret:
-            logger.warning(
-                "COORDINATOR_JWT_SECRET is not set; sending UNAUTHENTICATED "
-                "requests to Coordinator. If Coordinator enforces auth every call "
-                "will be rejected — set COORDINATOR_JWT_SECRET."
-            )
-            _warned_missing_secret = True
-        return ""
-
-    payload: dict = {
-        "sub": user_id,
-        "aud": COORDINATOR_JWT_AUDIENCE,
-        "exp": datetime.now(UTC) + timedelta(minutes=expires_minutes),
-        "iat": datetime.now(UTC),
-    }
-    if scope:
-        payload["scope"] = scope
-    if session_id:
-        payload["sid"] = session_id
-    if preview is not None:
-        payload["preview"] = preview
-    return jwt.encode(payload, key, algorithm="HS256")
 
 
 async def session_host(session_id: str, record: dict | None = None) -> runners.Host:

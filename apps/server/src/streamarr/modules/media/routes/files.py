@@ -12,6 +12,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.api.utils import resolve_media_path
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.auth.security.dependencies import get_current_superuser
 from streamarr.modules.computing.services.delivery import media_response
 from streamarr.modules.libraries.services.library import LibraryService
@@ -24,7 +25,6 @@ from streamarr.modules.media.services.media_access import (
     require_media_mutation_access,
     require_media_offline_access,
 )
-from streamarr.modules.media.tasks import probe_media_file
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +173,7 @@ async def reprobe_media_file(
         raise HTTPException(status_code=404, detail="File not found")
 
     # Queue the probe task
-    await probe_media_file.kiq(str(file_guid))
+    await worker_task("probe_media_file").kiq(str(file_guid))
 
     return {
         "message": "File probe queued",
@@ -209,7 +209,7 @@ async def reprobe_all_media_files(
     # Queue probe tasks for all files
     queued = []
     for file in media_item.files:
-        await probe_media_file.kiq(str(file.guid))
+        await worker_task("probe_media_file").kiq(str(file.guid))
         queued.append(str(file.guid))
 
     return {

@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.acquisition.services.acquisition import instant_categories
+from streamarr.modules.acquisition.services.policy import instant_categories
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.gaming.services.container_profiles import catalog_game_starts
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions

@@ -116,7 +116,7 @@ async def test_badges_preview_the_play_choice_including_favorites_and_format_rul
     assert "test.invalid" not in response.text and "preferred" not in response.text
     service = AutoDownloadService(db_session)
     for guid, expected in zip(ids, ("1080p", "2160p", None), strict=True):
-        loaded = await service.load_media_item(guid)
+        loaded = await service.selection.load_media_item(guid)
         plan = await service.plan_release(
             loaded, str(test_user.guid), search_missing=False
         )
@@ -145,7 +145,7 @@ async def test_badges_ignore_incompatible_links_and_keep_the_actual_file(
     result = await badge()
     assert result["resolution"] == "1080p" and result["hdr"] is True
     service = AutoDownloadService(db_session)
-    loaded = await service.load_media_item(str(item.guid))
+    loaded = await service.selection.load_media_item(str(item.guid))
     plan = await service.plan_release(loaded, None, search_missing=False)
     assert plan.release.guid == selected.guid
     await SettingsService(db_session).set(

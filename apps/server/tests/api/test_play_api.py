@@ -5,13 +5,14 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -19,12 +20,9 @@ from streamarr.modules.media.models.media import (
     MediaItem,
     MediaType,
 )
-from streamarr.modules.devices.models.device import Device
-from streamarr.modules.users.models.user import User
-from streamarr.modules.playback.schemas.play_token import PlayToken, PlayTokenCreate
+from streamarr.modules.playback.schemas.play_token import PlayToken
 from streamarr.modules.settings.services.store import SettingsService
-
-from .conftest import auth_headers
+from streamarr.modules.users.models.user import User
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -192,7 +190,7 @@ class TestPlayMedia:
             patch.object(video_preparation, "enqueue_marker_analysis", new_callable=AsyncMock),
             patch.object(video_preparation, "start_trickplay_container", new_callable=AsyncMock) as trickplay,
             patch.object(session, "start_transcode_container", new_callable=AsyncMock),
-            patch.object(auto_download_media_item, "kiq", AsyncMock(wraps=auto_download_media_item)) as enqueue,
+            patch.object(auto_download_media_item, "kiq", AsyncMock(wraps=auto_download_media_item.original_func)) as enqueue,
             patch.object(IndexerService, "search_shows", return_value=[]) as search,
         ):
             response = await client.post(

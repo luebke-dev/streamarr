@@ -316,7 +316,7 @@ def _apply_config_section(values: dict, prefix: str, target) -> None:
             setattr(target, entry.name, values[key])
 
 
-def _apply_database_settings(values: dict) -> None:
+def apply_database_settings(values: dict) -> None:
     for name in ("oidc", "invites", "payment", "email", "transcoding"):
         _apply_config_section(values, name, getattr(settings, name))
     for name in ("movies", "shows", "music", "books", "games"):
@@ -336,21 +336,6 @@ def _apply_database_settings(values: dict) -> None:
     app_url = values.get("system.app_url")
     if isinstance(app_url, str) and app_url.strip():
         settings.app_url = app_url.strip()
-
-
-async def load_settings_from_database():
-    """Load application settings from the database at startup."""
-    from streamarr.core.database import sessionmanager
-    from streamarr.modules.settings.services.store import SettingsService
-
-    async with sessionmanager.session() as session:
-        values = await SettingsService(session).get_all()
-    _apply_database_settings(values)
-    if not (settings.app_url or "").strip():
-        logging.getLogger(__name__).warning(
-            "APP_URL is not configured. Outbound links fall back to %s. "
-            "Set APP_URL or system.app_url.", get_app_url(),
-        )
 
 
 def get_app_url() -> str:

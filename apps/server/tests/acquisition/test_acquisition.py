@@ -12,6 +12,7 @@ from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.routes import acquisition as api
 from streamarr.modules.acquisition.schemas.scoring import FormatRule
 from streamarr.modules.acquisition.services import acquisition as ac
+from streamarr.modules.acquisition.services.policy import Policy, Quota
 from streamarr.modules.acquisition.services.quality_profile import (
     QualityProfileService,
     default_profile,
@@ -47,7 +48,7 @@ async def test_policy_gate_and_limits(db_session, test_user, test_superuser, tmp
     assert issue.status == "pending"
     await SettingsService(db).set("plugin.movies.enable_on_demand_downloads", False)
     await api.save(
-        ac.Policy(quotas=[ac.Quota(subject=test_user.guid, movies=1)]),
+        Policy(quotas=[Quota(subject=test_user.guid, movies=1)]),
         db,
         test_superuser,
     )
@@ -184,8 +185,8 @@ async def test_safe_group_approval_and_decline(
     await db.commit()
     await SettingsService(db).set("plugin.movies.enable_on_demand_downloads", False)
     await api.save(
-        ac.Policy(
-            approve_groups=[group.guid], quotas=[ac.Quota(subject=group.guid, movies=2)]
+        Policy(
+            approve_groups=[group.guid], quotas=[Quota(subject=group.guid, movies=2)]
         ),
         db,
         test_superuser,
@@ -201,7 +202,7 @@ async def test_safe_group_approval_and_decline(
         c = await api.request(a.guid, api.Request(), db, test_user, perms)
         assert c.status == "queued"
         job.assert_awaited_once()
-        await api.save(ac.Policy(), db, test_superuser)
+        await api.save(Policy(), db, test_superuser)
         d = await api.request(b.guid, api.Request(), db, test_user, perms)
         assert d.status == "pending"
         with pytest.raises(HTTPException) as e:
@@ -546,13 +547,13 @@ async def test_requests_apply_age_gate_before_pagination(db_session, test_user):
 
 def test_personal_quotas_override_group_and_default_limits():
     user, team, unlimited = uuid4(), uuid4(), uuid4()
-    policy = ac.Policy(
+    policy = Policy(
         movie_limit=2,
         show_limit=3,
         quotas=[
-            ac.Quota(subject=team, movies=8, episodes=20),
-            ac.Quota(subject=unlimited),
-            ac.Quota(subject=user, movies=1, episodes=9),
+            Quota(subject=team, movies=8, episodes=20),
+            Quota(subject=unlimited),
+            Quota(subject=user, movies=1, episodes=9),
         ],
     )
     groups = {team, unlimited}

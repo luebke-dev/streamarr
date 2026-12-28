@@ -22,6 +22,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.integrations.igdb.provider import IGDBUnavailable
 from streamarr.modules.acquisition.services.acquisition import set_watch
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
@@ -90,7 +91,6 @@ from streamarr.modules.media.services.normalizers import (
 from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.metadata.services.metadata import MetadataService
 from streamarr.modules.metadata.services.translation import TranslationService
-from streamarr.modules.metadata.tasks import refresh_media_item_metadata
 from streamarr.modules.music.services.popularity import top_tracks
 from streamarr.modules.playback.services import availability as availability_service
 from streamarr.modules.playback.services.media_streams import MediaStreamOptionsService
@@ -1312,7 +1312,7 @@ async def refresh_media_metadata(
     require_media_mutation_access(current_user, media_item)
 
     # Queue the refresh task
-    await refresh_media_item_metadata.kiq(str(item_guid))
+    await worker_task("refresh_media_item_metadata").kiq(str(item_guid))
 
     return {"message": "Metadata refresh queued", "item_guid": item_guid}
 

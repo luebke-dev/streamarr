@@ -13,8 +13,11 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.infrastructure.storage import hls
 from streamarr.modules.acquisition.services.events import record_file
-from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.libraries.types import get_plugin_for_media_type
+from streamarr.modules.libraries.types.categories import plugin_key_for
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -86,9 +89,7 @@ class MediaService:
         if not self._is_indexed(media_type):
             return
         try:
-            from streamarr.modules.search.jobs.search_index import reindex_media_item
-
-            await reindex_media_item.kiq(str(media_item_guid))
+            await worker_task("streamarr.workers.search_index_worker:reindex_media_item").kiq(str(media_item_guid))
         except Exception as exc:
             logger.debug(
                 "ES reindex enqueue skipped for %s: %s", media_item_guid, exc
@@ -100,11 +101,7 @@ class MediaService:
             return
         mt = getattr(media_type, "value", str(media_type))
         try:
-            from streamarr.modules.search.jobs.search_index import (
-                remove_media_item_from_index,
-            )
-
-            await remove_media_item_from_index.kiq(str(media_item_guid), mt)
+            await worker_task("streamarr.workers.search_index_worker:remove_media_item_from_index").kiq(str(media_item_guid), mt)
         except Exception as exc:
             logger.debug(
                 "ES remove enqueue skipped for %s: %s", media_item_guid, exc
@@ -909,17 +906,13 @@ class MediaService:
 
     # ==================== PLUGIN INTEGRATION ====================
 
-    async def get_library_plugin(self, media_type: MediaType):
-        """Get the library plugin for this media type."""
-        return get_plugin_instance(media_type.value)
-
     async def validate_with_plugin(
         self,
         media_type: MediaType,
         file_path: str,
     ) -> bool:
         """Validate file using library plugin."""
-        plugin = await self.get_library_plugin(media_type)
+        plugin = get_plugin_for_media_type(media_type)
         if plugin:
             return await plugin.validate_path(file_path)
         return True
@@ -977,18 +970,12 @@ class MediaService:
         if not releases:
             return None
 
-        # Resolve the library plugin. MOVIES/SHOWS keep their dedicated
-        # scoring plugins; MUSIC/BOOKS/GAMES use their plugin too (flat
-        # additive base score) so they can be quality-profile gated.
         from streamarr.modules.acquisition.services.quality_profile import (
             QualityProfileService,
-            plugin_key_for,
         )
 
         plugin_key = plugin_key_for(media_item.media_type)
-        library_plugin = (
-            get_plugin_instance(plugin_key) if plugin_key else None
-        )
+        library_plugin = get_plugin_for_media_type(media_item.media_type)
 
         # Effective quality profile. Gate selection only when a profile is
         # explicitly configured (favorites variant wins for favorite-monitored
@@ -1264,11 +1251,7 @@ class MediaService:
 
 async def cleanup_stream_on_stop(session_id: str) -> dict:
     """Clean HLS segments only. Library media and shared previews survive a stop."""
-    from streamarr.modules.storage.services.storage_cleanup import (
-        cleanup_session_temp_files,
-    )
-
-    counts = await asyncio.to_thread(cleanup_session_temp_files, session_id)
+    counts = await asyncio.to_thread(hls.cleanup_session_temp_files, session_id)
     return stream_cleanup_result(
         session_id, counts["deleted"], counts["errors"], counts.get("details")
     )

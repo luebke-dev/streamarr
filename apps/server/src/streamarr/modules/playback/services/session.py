@@ -489,7 +489,7 @@ class PlaybackSessionService:
         if file is None:
             raise HTTPException(status_code=404, detail="Playback file unavailable")
         if media_item.media_type == MediaType.BOOKS:
-            from streamarr.modules.libraries.types.books import (
+            from streamarr.modules.libraries.types.book_formats import (
                 book_file_order,
                 is_audiobook_file,
             )

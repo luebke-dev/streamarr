@@ -4,6 +4,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncGenerator
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -11,39 +12,10 @@ import pytest_asyncio
 pytest_plugins = ("tests.computing.fixtures",)
 
 
-# ---------------------------------------------------------------------------
-# Force-exit after pytest completes.
-#
-# Background: importing streamarr.runtime.tasks creates a taskiq RedisStreamBroker that
-# opens persistent Redis connections with non-daemon threads.  These threads
-# prevent the Python interpreter from exiting after pytest finishes.  We
-# capture the exit code and call os._exit() in pytest_unconfigure which runs
-# after all plugins (including coverage) have finished their work.
-# ---------------------------------------------------------------------------
-_pytest_exit_code = 0
-
-
-def pytest_sessionfinish(session, exitstatus):
-    global _pytest_exit_code
-    _pytest_exit_code = exitstatus
-
-
-def pytest_unconfigure(config):
-    import sys
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(_pytest_exit_code)
-
-
 # Set test environment variables BEFORE any streamarr imports
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
-_redis_url = os.environ.get("PYTEST_REDIS_URL") or os.environ.get(
-    "REDIS_URL",
-    "redis://localhost:6379/15",
-)
-if _redis_url.rsplit("/", 1)[-1] == "0":
-    _redis_url = f"{_redis_url.rsplit('/', 1)[0]}/15"
-os.environ["REDIS_URL"] = _redis_url
+# This database is flushed before every test. Never inherit the application URL.
+os.environ["REDIS_URL"] = os.environ.get("PYTEST_REDIS_URL") or "redis://localhost:6379/15"
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -51,6 +23,9 @@ async def _clear_test_redis():
     import redis.asyncio as redis
 
     client = redis.from_url(os.environ["REDIS_URL"])
+    if not client.connection_pool.connection_kwargs.get("db"):
+        await client.aclose()
+        raise RuntimeError("PYTEST_REDIS_URL must select a dedicated nonzero test database")
     try:
         await client.flushdb()
     except Exception:
@@ -76,92 +51,35 @@ def _clear_settings_cache():
     yield
     _settings_module._cache.clear()
 
-# Prevent the worker module from creating a real Redis broker connection
-# that would keep the process alive after tests complete.
-# We must force-replace the module since taskiq_redis may already be
-# installed and importable.
-import sys
-from unittest.mock import MagicMock
-
-
-class _FakeBroker:
-    """A no-op broker that acts as a passthrough decorator."""
-
-    def with_result_backend(self, *a, **kw):
-        return self
-
-    def with_middlewares(self, *a, **kw):
-        return self
-
-    def task(self, fn=None, **kw):
-        if fn is not None:
-            # @broker.task  (no parentheses)
-            fn.kiq = MagicMock()
-            return fn
-
-        def wrapper(f):
-            f.kiq = MagicMock()
-            return f
-
-        return wrapper
-
-    def on_event(self, *events):
-        # @broker.on_event(...) — passthrough decorator for startup hooks.
-        def wrapper(f):
-            return f
-
-        return wrapper
-
-
-_taskiq_redis_mod = MagicMock()
-_taskiq_redis_mod.RedisStreamBroker.return_value = _FakeBroker()
-_taskiq_redis_mod.RedisAsyncResultBackend.return_value = MagicMock()
-sys.modules["taskiq_redis"] = _taskiq_redis_mod
-
 # Now we can import streamarr modules safely
 from sqlalchemy import event  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 from sqlmodel import SQLModel  # noqa: E402
 
-from streamarr.core.database import Base  # noqa: E402
-
-# Import all models to ensure they are registered with SQLModel/SQLAlchemy
-# This must be done before creating tables
-from streamarr.runtime.models import (  # noqa: E402, F401
-    ActivityLog,
-    ApiKey,
-    Device,
-    Downloader,
-    Invite,
-    List,
-    ListItem,
-    Notification,
-    NotificationStatus,
-    NotificationType,
-    Setting,
-    User,
-    UserListInteraction,
-)
-from streamarr.modules.downloads.models.downloads import Download  # noqa: E402, F401
-from streamarr.modules.media.models.genre import Genre  # noqa: E402, F401
-from streamarr.modules.users.models.group import Group, UserGroupLink  # noqa: E402, F401
-from streamarr.modules.indexers.models.indexer import Indexer, IndexerCategory  # noqa: E402, F401
-from streamarr.modules.billing.models.subscription import (  # noqa: E402, F401
-    PaymentHistory,
-    SubscriptionPackage,
-    UserSession,
-    UserSubscription,
-)
-from streamarr.modules.playback.models.viewing_history import ViewingHistory  # noqa: E402, F401
-from streamarr.modules.watchparty.models.party import WatchParty, WatchPartyMember  # noqa: E402, F401
-from streamarr.modules.users.models.friendship import Friendship  # noqa: E402, F401
-from streamarr.modules.media.models.media import MediaFile, MediaItem  # noqa: E402, F401
-from streamarr.modules.libraries.models.library import Library  # noqa: E402, F401
-from streamarr.modules.collections.models.page_layout import PageLayout, PageSection, SectionType  # noqa: E402, F401
+import streamarr.runtime.registry  # noqa: E402, F401
+from streamarr.core.database import Base, sessionmanager  # noqa: E402
+from streamarr.infrastructure.messaging.broker import broker  # noqa: E402
+from streamarr.modules.users.models.user import User  # noqa: E402
 
 
-# Configure pytest-asyncio
+@pytest.fixture(autouse=True)
+def task_outbox(monkeypatch):
+    """Use real task names, signatures, labels and serialization without sending jobs."""
+    send = AsyncMock()
+    monkeypatch.setattr(broker, "kick", send)
+    # Tests of task events explicitly opt into the database-backed middleware.
+    monkeypatch.setattr(broker, "middlewares", [])
+    return send
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session", autouse=True)
+async def close_global_database():
+    """Some background jobs open their own SQLite connection outside a request."""
+    yield
+    await sessionmanager.close()
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create an instance of the default event loop for the test session."""
@@ -203,19 +121,15 @@ async def test_db_engine():
             if hasattr(obj, "guid") and obj.guid is None:
                 obj.guid = uuid.uuid4()
 
-    # Create all tables (both DeclarativeBase and SQLModel)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(SQLModel.metadata.create_all)
-
-    yield engine
-
-    # Clean up
-    async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.drop_all)
-        await conn.run_sync(Base.metadata.drop_all)
-
-    await engine.dispose()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(SQLModel.metadata.create_all)
+        yield engine
+    finally:
+        event.remove(Session, "before_flush", _set_uuid_defaults)
+        # Disposing the connection drops the entire in-memory database.
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture(scope="function")

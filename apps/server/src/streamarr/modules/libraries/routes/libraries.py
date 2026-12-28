@@ -9,10 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
-import streamarr.integrations.plugins as plugin_facade
 from streamarr.api.dependencies import DatabaseSession
-from streamarr.api.utils import get_user_locale
-from streamarr.integrations.plugins import get_registered_plugins, get_registry
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
 from streamarr.modules.auth.security.dependencies import (
@@ -47,13 +44,15 @@ from streamarr.modules.libraries.services.library_paths import (
     parse_library_settings,
 )
 from streamarr.modules.libraries.services.library_post_scan import (
-    PostScanEnqueuers,
     dispatch_post_scan,
 )
 from streamarr.modules.libraries.services.library_scanner import (
     LibraryScanIncompleteError,
 )
-from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.libraries.types import (
+    get_plugin_instance,
+    get_registered_plugins,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,183 +88,42 @@ class LibraryTypeInfo(BaseModel):
     plugin_name: str
 
 
-def _library_type_name_description(
-    plugin_class, plugin_info, locale: str
-) -> tuple[str, str]:
-    translations = (
-        plugin_info.load_translations(locale)
-        if plugin_info and hasattr(plugin_info, "load_translations")
-        else None
-    )
-    if translations:
-        name = translations.get("name") or getattr(plugin_info, "name", None)
-        description = translations.get("description")
-    elif plugin_info:
-        name = getattr(plugin_info, "name", None)
-        manifest = getattr(plugin_info, "manifest", None)
-        description = getattr(manifest, "description", None)
-    else:
-        name = None
-        description = None
-
-    if not name:
-        plugin_instance = plugin_class()
-        name = plugin_instance.get_name()
-        description = getattr(
-            plugin_instance,
-            "get_description",
-            lambda: f"{name} Library",
-        )()
-    return name, description or f"{name} Library"
-
-
-def _library_type_entries(
-    *,
-    request: Request,
-    registered: dict,
-    registry_plugins: dict,
-    existing_types: set,
-) -> list[LibraryTypeInfo]:
-    entries = []
-    locale = get_user_locale(request)
-    for library_type_str, plugin_class in registered.items():
-        if library_type_str in existing_types:
-            logger.debug("Skipping library type %s - already exists", library_type_str)
-            continue
-
-        plugin_id = library_type_str.lower()
-        plugin_info = registry_plugins.get(plugin_id)
-        if registry_plugins and plugin_info is None:
-            logger.debug(
-                "Skipping library type %s - no registry metadata", library_type_str
-            )
-            continue
-
-        try:
-            name, description = _library_type_name_description(
-                plugin_class,
-                plugin_info,
-                locale,
-            )
-            entries.append(
-                LibraryTypeInfo(
-                    type=library_type_str,
-                    label=name,
-                    description=description,
-                    plugin_id=plugin_id,
-                    plugin_name=name,
-                )
-            )
-        except Exception as e:
-            logger.warning("Failed to load plugin for type %s: %s", library_type_str, e)
-    return entries
-
-
 @router.get("/types", response_model=list[LibraryTypeInfo])
 async def list_library_types(
-    request: Request,
-    db: DatabaseSession,
-    current_user=Depends(get_current_user),
+    db: DatabaseSession, current_user=Depends(get_current_user)
 ):
-    """
-    List available library types from installed library plugins.
-    Only returns types that have no library, including inactive slots.
-    Returns translated names and descriptions based on Accept-Language header.
-
-    Returns:
-        List of available library types with metadata
-    """
-    registry = plugin_facade.get_registry()
-    registry_plugins = getattr(registry, "_plugins", {})
-    registered = plugin_facade.get_registered_plugins()
-
-    service = LibraryService(db)
-    existing_libraries = await service.list_libraries()
-    existing_types = {lib.type for lib in existing_libraries}
-
-    logger.info("Found %s registered library plugins", len(registered))
-    logger.info("Existing library types: %s", existing_types)
-
-    library_types = _library_type_entries(
-        request=request,
-        registered=registered,
-        registry_plugins=registry_plugins,
-        existing_types=existing_types,
-    )
-
-    logger.info(
-        "Returning %s library types (filtered from %s)",
-        len(library_types),
-        len(registered),
-    )
-    return library_types
+    """Offer each built-in category once, including inactive slots in the check."""
+    existing = {row.type for row in await LibraryService(db).list_libraries()}
+    return [
+        LibraryTypeInfo(
+            type=kind,
+            label=kind.title(),
+            description=f"{kind.title()} Library",
+            plugin_id=kind.lower(),
+            plugin_name=kind.title(),
+        )
+        for kind in get_registered_plugins()
+        if kind not in existing
+    ]
 
 
 @router.get("/plugins", response_model=list[PluginInfo])
 async def list_library_plugins(
-    request: Request,
-    library_type: str | None = None,
-    current_user=Depends(get_current_superuser),
+    library_type: str | None = None, current_user=Depends(get_current_superuser)
 ):
-    """
-    List available library plugins with translated names and descriptions.
-
-    Args:
-        request: Request object for locale detection
-        library_type: Optional filter by library type (MOVIES, SHOWS, etc.)
-
-    Returns:
-        List of available plugins with translations
-    """
-    plugins = []
-    registry = get_registry()
-    locale = get_user_locale(request)
-    for plugin_id, plugin_class in get_registered_plugins().items():
-        try:
-            plugin_instance = plugin_class()
-            plugin_lib_type = plugin_instance.get_library_type()
-
-            # Filter by type if provided
-            if library_type and plugin_lib_type.upper() != library_type.upper():
-                continue
-
-            # Get version and description with fallbacks for library plugins
-            version = getattr(plugin_instance, "get_version", lambda: "1.0.0")()
-            description = getattr(
-                plugin_instance,
-                "get_description",
-                lambda pi=plugin_instance: f"{pi.get_name()} plugin",
-            )()
-
-            plugin_info = registry.get_plugin(str(plugin_id).lower())
-            translations = (
-                plugin_info.load_translations(locale)
-                if plugin_info and hasattr(plugin_info, "load_translations")
-                else None
-            )
-            builtin = (
-                getattr(getattr(plugin_info, "manifest", None), "builtin", True)
-                if plugin_info
-                else True
-            )
-            name = (translations or {}).get("name") or plugin_instance.get_name()
-            description = (translations or {}).get("description") or description
-
-            plugins.append(
-                PluginInfo(
-                    id=plugin_id,
-                    name=name,
-                    version=version,
-                    description=description,
-                    library_type=plugin_lib_type,
-                    builtin=builtin,
-                )
-            )
-        except Exception as e:
-            logger.warning("Failed to load plugin %s: %s", plugin_id, e)
-            continue
-
-    return plugins
+    """Describe the same library implementations used for scans and imports."""
+    return [
+        PluginInfo(
+            id=kind,
+            name=plugin.get_name(),
+            version="1.0.0",
+            description=f"{plugin.get_name()} plugin",
+            library_type=kind,
+            builtin=True,
+        )
+        for kind, plugin in get_registered_plugins().items()
+        if not library_type or kind == library_type.upper()
+    ]
 
 
 @router.get("/metadata-providers")
@@ -984,25 +842,7 @@ async def _run_library_scan(
         ),
         actor_guid=current_user.guid,
     )
-    from streamarr.modules.media.tasks import probe_media_file
-    from streamarr.modules.metadata.tasks import (
-        download_missing_subtitles,
-        identify_scanned_media,
-        refresh_media_item_metadata,
-    )
-    from streamarr.modules.search.jobs.search_index import reindex_media_item
-
-    queued = await dispatch_post_scan(
-        library,
-        result,
-        PostScanEnqueuers(
-            probe=probe_media_file.kiq,
-            identify=identify_scanned_media.kiq,
-            metadata=refresh_media_item_metadata.kiq,
-            subtitles=download_missing_subtitles.kiq,
-            search_index=reindex_media_item.kiq,
-        ),
-    )
+    queued = await dispatch_post_scan(library, result)
     probes_queued = queued["probes"]
 
     return LibraryScanResponse(

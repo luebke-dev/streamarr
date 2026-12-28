@@ -11,6 +11,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.users.models.user import User
 
@@ -125,12 +126,8 @@ class FriendshipService:
         """Refresh both users' friend-based recommendation lists + profile
         friend_guids caches after a friendship accept/remove."""
         try:
-            from streamarr.modules.recommendations.tasks import (
-                rebuild_user_recommendations,
-            )
-
-            await rebuild_user_recommendations.kiq(str(user_a))
-            await rebuild_user_recommendations.kiq(str(user_b))
+            await worker_task("rebuild_user_recommendations").kiq(str(user_a))
+            await worker_task("rebuild_user_recommendations").kiq(str(user_b))
         except Exception as e:
             logger.warning("Failed to enqueue rec rebuilds for pair: %s", e)
 

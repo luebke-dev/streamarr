@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Response
 
-from streamarr.modules.acquisition.services.acquisition import instant
+from streamarr.modules.acquisition.services.policy import instant
 from streamarr.modules.downloads.schemas.youtube import TrailerRequest, source_id
 from streamarr.modules.downloads.services import trailer_downloads, youtube_music
 from streamarr.modules.downloads.services.source_files import (

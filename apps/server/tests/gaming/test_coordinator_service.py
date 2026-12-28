@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from streamarr.modules.computing.services.credentials import create_coordinator_token
 from streamarr.modules.gaming.services.coordinator import (
     _browser_websocket_url,
-    create_coordinator_token,
     get_stats,
     launch_session,
     stop_session,
@@ -25,11 +25,11 @@ from streamarr.modules.gaming.services.coordinator import (
 def configured_coordinator(monkeypatch):
     # Other modules can import the service first during full-suite collection.
     monkeypatch.setattr(
-        "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET",
+        "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET",
         "test-secret-key-for-testing",
     )
     monkeypatch.setattr(
-        "streamarr.modules.gaming.services.coordinator.COORDINATOR_URL",
+        "streamarr.modules.computing.services.credentials.COORDINATOR_URL",
         "http://coordinator-test:8080",
     )
 
@@ -53,7 +53,9 @@ class TestCreateCoordinatorToken:
         token = create_coordinator_token("user-1", scope="coordinator:admin")
         assert len(token) > 0
 
-    @patch("streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET", "")
+    @patch(
+        "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET", ""
+    )
     def test_empty_secret_returns_empty(self):
         token = create_coordinator_token("user-1")
         assert token == ""
@@ -76,7 +78,8 @@ class TestLaunchSession:
     @pytest.mark.asyncio
     async def test_custom_image_requires_configured_signing_secret(self, monkeypatch):
         monkeypatch.setattr(
-            "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET", ""
+            "streamarr.modules.computing.services.credentials.COORDINATOR_JWT_SECRET",
+            "",
         )
         with pytest.raises(RuntimeError, match="custom docker_image"):
             await launch_session(

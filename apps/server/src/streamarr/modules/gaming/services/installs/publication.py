@@ -7,7 +7,6 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from streamarr.modules.acquisition.services.acquisition import note
 from streamarr.modules.acquisition.services.availability_requests import (
     relevant_requests,
 )
@@ -48,7 +47,7 @@ async def notify(db, job: GameBuild, game: MediaItem) -> None:
     for case in watchers:
         if case.user_guid in recipients:
             case.status = "available"
-            note(case, None, "")
+            case.note(None, "")
     for row in rows:
         if not row.notified_at and row.requester in recipients:
             row.notified_at = queue.now()

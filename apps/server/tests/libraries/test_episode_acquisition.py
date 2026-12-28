@@ -89,16 +89,14 @@ class TestEpisodeReleaseSearch:
         assert context["season_number"] == 1
         assert context["episode_number"] is None
 
-    async def test_episodes_use_the_shows_plugin_for_metadata(
-        self, db_session: AsyncSession
-    ):
+    def test_episodes_use_the_shows_plugin_for_metadata(self):
         """No plugin means no release metadata, hence "480p" and a profile reject."""
-        svc = ReleaseSearchService(db_session)
+        from streamarr.modules.libraries.types import get_plugin_for_media_type
         from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
 
-        assert isinstance(svc._library_plugin_for(MediaType.EPISODES), ShowLibraryPlugin)
-        assert isinstance(svc._library_plugin_for(MediaType.SEASONS), ShowLibraryPlugin)
-        assert isinstance(svc._library_plugin_for(MediaType.MOVIES), MovieLibraryPlugin)
+        assert isinstance(get_plugin_for_media_type(MediaType.EPISODES), ShowLibraryPlugin)
+        assert isinstance(get_plugin_for_media_type(MediaType.SEASONS), ShowLibraryPlugin)
+        assert isinstance(get_plugin_for_media_type(MediaType.MOVIES), MovieLibraryPlugin)
 
 
 class TestRssAnnouncedEpisode:

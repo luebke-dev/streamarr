@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import redis.asyncio as redis_async
@@ -21,7 +20,6 @@ from streamarr.modules.admin.services.activity_log import ActivityLogService
 from streamarr.modules.artwork.services.artwork_warmup import warm_scanned_artwork
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.libraries.services.library_post_scan import (
-    PostScanEnqueuers,
     dispatch_post_scan,
 )
 from streamarr.modules.libraries.services.library_scanner import LibraryScanBusy
@@ -29,11 +27,9 @@ from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
 _LOCK_KEY = "library_scan:full:lock"
-_PROBE_LIBRARY_TYPES = {"MOVIES", "SHOWS", "MUSIC", "AUDIOBOOKS"}
 # Per-scan artwork warmup budget. Items without a poster yet are skipped, so
 # this only covers items whose artwork the scan could already know about.
 _SCAN_WARMUP_ITEMS = 20
-ProbeEnqueuer = Callable[[str], Awaitable[object]]
 
 
 async def _scan_is_due(db, library_guid, interval_hours: int) -> bool:
@@ -91,15 +87,7 @@ async def _record_scan(db, library, *, status: str, counts: dict, error=None) ->
         logger.debug("Could not publish library scan event", exc_info=True)
 
 
-async def scan_libraries_impl(
-    *,
-    force: bool,
-    enqueue_probe: ProbeEnqueuer | None = None,
-    enqueue_identify=None,
-    enqueue_metadata=None,
-    enqueue_subtitles=None,
-    enqueue_search_index=None,
-) -> dict[str, int | str]:
+async def scan_libraries_impl(*, force: bool) -> dict[str, int | str]:
     """Scan enabled libraries once, using existing settings/events/task queue."""
     redis = redis_async.from_url(settings.redis_url, decode_responses=True)
     token = uuid.uuid4().hex
@@ -156,17 +144,7 @@ async def scan_libraries_impl(
                     totals["files_skipped"] += counts["skipped"]
                     await _record_scan(db, library, status="completed", counts=counts)
 
-                    queued = await dispatch_post_scan(
-                        library,
-                        result,
-                        PostScanEnqueuers(
-                            probe=enqueue_probe,
-                            identify=enqueue_identify,
-                            metadata=enqueue_metadata,
-                            subtitles=enqueue_subtitles,
-                            search_index=enqueue_search_index,
-                        ),
-                    )
+                    queued = await dispatch_post_scan(library, result)
                     totals["probes_queued"] += queued["probes"]
 
                     # Best effort and bounded: the browser should find the
@@ -210,13 +188,3 @@ async def scan_libraries_impl(
             await redis.aclose()
         if totals["added"] or totals["removed"]:
             await clear_rendered_layout_cache("library_scan")
-
-
-async def scan_all_libraries_impl(
-    enqueue_probe: ProbeEnqueuer | None = None,
-    **enqueue_kwargs,
-) -> dict[str, int | str]:
-    """Compatibility entry point for an explicit full scan."""
-    return await scan_libraries_impl(
-        force=True, enqueue_probe=enqueue_probe, **enqueue_kwargs
-    )

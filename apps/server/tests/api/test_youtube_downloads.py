@@ -412,7 +412,7 @@ async def test_parallel_song_search_uses_the_same_quality_rules(
     guid = str(selected.guid)
     await ReleaseSearchService(db_session).search_and_store_releases(guid)
     auto = AutoDownloadService(db_session)
-    item = await auto.load_media_item(guid, refresh=True)
+    item = await auto.selection.load_media_item(guid, refresh=True)
     assert {link.link_type for row in item.releases for link in row.links} == {
         "nzb",
         "youtube",
@@ -436,7 +436,9 @@ async def test_outage_cannot_hide_a_working_indexer(
     monkeypatch.setattr(YtdlpDownloader, "search", unavailable)
     await _create_downloader(db_session)
     auto = AutoDownloadService(db_session)
-    plan = await auto.plan_release(await auto.load_media_item(str(selected.guid)), None)
+    plan = await auto.plan_release(
+        await auto.selection.load_media_item(str(selected.guid)), None
+    )
     unavailable.assert_awaited_once()
     assert plan and plan.release.links[0].link_type == "nzb"
     assert not provider[1]
@@ -469,7 +471,7 @@ async def test_enable_after_an_old_indexer_search_refreshes_once(
     monkeypatch.setattr(IndexerService, "search_music_releases", indexers)
     for _ in range(2):
         plan = await auto.plan_release(
-            await auto.load_media_item(guid, refresh=True), None
+            await auto.selection.load_media_item(guid, refresh=True), None
         )
         assert plan and plan.release.links[0].link_type == "youtube"
     indexers.assert_awaited_once()

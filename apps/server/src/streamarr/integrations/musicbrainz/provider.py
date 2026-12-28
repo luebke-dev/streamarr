@@ -18,7 +18,6 @@ from uuid import UUID
 
 import httpx
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.version import app_version
 from streamarr.infrastructure.cache.redis_client import get_redis
@@ -381,20 +380,6 @@ class MusicBrainz(MetadataBase):
                 )
             )
         return result
-
-    async def catalog_recording(
-        self, db: AsyncSession, artist: str, recording: NewRecording
-    ) -> UUID | None:
-        from streamarr.modules.music.services.catalog import MusicCatalog
-
-        track = await MusicCatalog(db, self).album(
-            recording.album_id,
-            recording=recording.recording_id,
-            edition=recording.edition_id,
-            expected_artist=artist,
-            require_response=True,
-        )
-        return track.guid if track else None
 
     async def search_tracks(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
         """A song belongs to an edition, so keep its release-group with the recording."""

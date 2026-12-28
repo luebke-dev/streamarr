@@ -1,5 +1,6 @@
 """Share only verified album offers between tracks of the same catalog album."""
 
+from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy import case, select
@@ -94,13 +95,13 @@ def _album_offers():
     )
 
 
-def album_links(album_id):
+def album_links(album_ids):
     """Match across independent song searches, mirrors and indexer protocols."""
     return _album_offers().where(
-        (MediaItem.guid == album_id)
+        MediaItem.guid.in_(album_ids)
         | (
             (MediaItem.media_type == MediaType.SONGS)
-            & (MediaItem.parent_guid == album_id)
+            & MediaItem.parent_guid.in_(album_ids)
         )
     )
 
@@ -112,25 +113,19 @@ def _owner():
     )
 
 
-def covering_links(item_id: UUID):
-    """Direct jobs plus an album job that covers this item, including import."""
-    owner = (
-        select(_owner())
-        .where(MediaItem.guid == item_id)
-        .correlate(None)
-        .scalar_subquery()
-    )
-    album = (
+def covering_links(item_ids: Collection[UUID]):
+    """Direct offers and album packs covering any of the requested items."""
+    owners = select(_owner()).where(MediaItem.guid.in_(item_ids)).correlate(None)
+    albums = (
         select(MediaItem.guid)
-        .where(MediaItem.guid == owner, MediaItem.media_type == MediaType.ALBUMS)
+        .where(MediaItem.guid.in_(owners), MediaItem.media_type == MediaType.ALBUMS)
         .correlate(None)
-        .scalar_subquery()
     )
     direct = _links().where(
-        MediaRelease.media_item_guid == item_id,
+        MediaRelease.media_item_guid.in_(item_ids),
         MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
     )
-    return direct.union_all(album_links(album))
+    return direct.union_all(album_links(albums))
 
 
 async def lock_album(db: AsyncSession, link_id: UUID) -> MediaItem | None:

@@ -245,7 +245,7 @@ async def test_game_download_respects_request_mode(
     db_session.add(release(catalog_game, "N64"))
     await db_session.commit()
     monkeypatch.setattr(
-        "streamarr.modules.acquisition.services.acquisition.instant",
+        "streamarr.modules.acquisition.services.policy.instant",
         AsyncMock(return_value=False),
     )
     assert (

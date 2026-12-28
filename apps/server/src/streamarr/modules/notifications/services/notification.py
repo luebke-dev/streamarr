@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.infrastructure.http.net import UnsafeUrlError, assert_safe_url
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.notifications.models.notification import (
     Notification,
     NotificationStatus,
@@ -375,11 +376,7 @@ class NotificationService:
             if notification.send_email:
                 email_task = self.email_task
                 if email_task is None:
-                    from streamarr.modules.notifications.tasks import (
-                        send_notification_email,
-                    )
-
-                    email_task = send_notification_email
+                    email_task = worker_task("send_notification_email")
                 await email_task.kiq(str(notification.guid))
 
         return {

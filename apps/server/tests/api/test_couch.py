@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 from jose import jwt
 
+from streamarr.modules.computing.services import credentials
 from streamarr.modules.gaming.routes import coordinator as api
 from streamarr.modules.gaming.services import coordinator, couch
 from streamarr.modules.watchparty.services import games
@@ -21,7 +22,7 @@ KEY = "test-only-couch"
 @pytest.fixture(autouse=True)
 def runner(test_superuser, game_media, monkeypatch):
     record = {"user_id": str(test_superuser.guid), "media_id": str(game_media.guid)}
-    monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", KEY)
+    monkeypatch.setattr(credentials, "COORDINATOR_JWT_SECRET", KEY)
     monkeypatch.setattr(
         coordinator, "get_session_record", AsyncMock(return_value=record)
     )
@@ -135,7 +136,7 @@ async def test_one_consent_for_one_screen_and_title(
         data["ws_ticket"],
         KEY,
         algorithms=["HS256"],
-        audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+        audience=credentials.COORDINATOR_JWT_AUDIENCE,
     )
     assert (
         claims["sid"] == SID and claims["scope"] == "coordinator:ws coordinator:guest"
@@ -283,7 +284,7 @@ async def test_only_host_can_assign_a_phone_and_no_ticket_has_playback_rights(
             request.headers["Authorization"].removeprefix("Bearer "),
             KEY,
             algorithms=["HS256"],
-            audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+            audience=credentials.COORDINATOR_JWT_AUDIENCE,
         )
         assert token["scope"] == f"coordinator:controller:{SID}"
         assert token["sub"] == runner["user_id"]
@@ -361,7 +362,7 @@ async def test_only_host_can_assign_a_phone_and_no_ticket_has_playback_rights(
             token,
             KEY,
             algorithms=["HS256"],
-            audience=coordinator.COORDINATOR_JWT_AUDIENCE,
+            audience=credentials.COORDINATOR_JWT_AUDIENCE,
         )
         assert claims["sid"] == "pad:" + SID and claims["scope"] == scope
         assert claims["sub"] == nonce and runner["user_id"] not in str(claims)

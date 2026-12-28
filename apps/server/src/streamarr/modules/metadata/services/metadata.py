@@ -114,8 +114,8 @@ METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
         "name": "MusicBrainz",
         "description": "MusicBrainz — free music metadata database",
         "icon": "mdi-music-box",
-        "module": "streamarr.integrations.musicbrainz.provider",
-        "class_name": "MusicBrainz",
+        "module": "streamarr.modules.music.services.catalog",
+        "class_name": "MusicBrainzSource",
         "media_types": ["music"],
         "capabilities": {
             "new_recordings": True,
@@ -148,7 +148,7 @@ METADATA_PROVIDERS: dict[str, dict[str, Any]] = {
 }
 
 
-def _get_provider_class(domain: str):
+def get_provider_class(domain: str):
     """Get a metadata provider class by domain."""
     import importlib
 
@@ -162,7 +162,7 @@ def _get_provider_class(domain: str):
 
 def _get_schema(domain: str) -> dict[str, Any]:
     """Get config schema without instantiating the provider."""
-    cls = _get_provider_class(domain)
+    cls = get_provider_class(domain)
     # Create bare instance to call get_config_schema without __init__
     instance = object.__new__(cls)
     return instance.get_config_schema()
@@ -170,7 +170,7 @@ def _get_schema(domain: str) -> dict[str, Any]:
 
 def _get_provider_instance(domain: str, config: dict[str, Any]):
     """Instantiate a metadata provider by domain with config."""
-    cls = _get_provider_class(domain)
+    cls = get_provider_class(domain)
     return cls(**config)
 
 
@@ -215,9 +215,12 @@ class MetadataService:
     async def get_provider_config(self, domain: str) -> dict[str, Any]:
         """Get current config for a provider from Settings table."""
         schema = self.get_provider_schema(domain)
+        values = await self.settings.get_many(
+            [f"plugin.{domain}.{key}" for key in schema]
+        )
         config = {}
         for key, field in schema.items():
-            value = await self.settings.get(f"plugin.{domain}.{key}")
+            value = values[f"plugin.{domain}.{key}"]
             if value is not None:
                 config[key] = _SAVED if field.get("write_only") else value
         return config
@@ -225,10 +228,15 @@ class MetadataService:
     async def _resolved_config(self, domain: str, config: dict) -> dict:
         schema = self.get_provider_schema(domain)
         resolved = {key: value for key, value in config.items() if key in schema}
-        for key, field in schema.items():
-            if field.get("write_only") and resolved.get(key) == _SAVED:
-                setting = f"plugin.{domain}.{key}"
-                value = await self.settings.get(setting)
+        saved = {
+            key: f"plugin.{domain}.{key}"
+            for key, field in schema.items()
+            if field.get("write_only") and resolved.get(key) == _SAVED
+        }
+        if saved:
+            values = await self.settings.get_many(list(saved.values()))
+            for key, setting in saved.items():
+                value = values[setting]
                 resolved[key] = _open_field(setting, value) if value else None
         return resolved
 

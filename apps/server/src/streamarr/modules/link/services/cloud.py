@@ -242,6 +242,7 @@ async def game_ice(
     user_id: str, sid: str | None, ice: list[dict] | None, *, via_link: bool = False
 ) -> list[dict] | None:
     """Resolve the actual Coordinator configuration before requesting any cloud relay."""
+    from streamarr.modules.computing.services import credentials
     from streamarr.modules.gaming.services import coordinator
 
     if sid is None:
@@ -250,7 +251,7 @@ async def game_ice(
         public = [
             item for item in _fallback_ice(ice or [], True) if has_turn([item], True)
         ]
-        if public or not coordinator.COORDINATOR_JWT_SECRET:
+        if public or not credentials.COORDINATOR_JWT_SECRET:
             return public
         private = key()
         if private is None or not relay_enabled(private):
@@ -258,7 +259,7 @@ async def game_ice(
         lease = await _turn_lease(private)
         return [{k: lease[k] for k in ("urls", "username", "credential")}]
 
-    if not coordinator.COORDINATOR_JWT_SECRET or has_turn(ice or [], via_link):
+    if not credentials.COORDINATOR_JWT_SECRET or has_turn(ice or [], via_link):
         return _fallback_ice(ice, via_link)
     try:
         private = key()

@@ -10,6 +10,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.playback.schemas.media_marker import (
     MediaMarkerCreate,
@@ -100,9 +101,7 @@ async def trigger_season_detection(
     current_user: CurrentSuperuser,
 ):
     """Kick off chromaprint intro/outro detection for a season."""
-    from streamarr.modules.playback.tasks import detect_intro_outro_season
-
-    await detect_intro_outro_season.kiq(str(season_id))
+    await worker_task("detect_intro_outro_season").kiq(str(season_id))
     return {"status": "queued", "message": "Detection started for season"}
 
 
@@ -113,7 +112,5 @@ async def trigger_credits_detection(
     current_user: CurrentSuperuser,
 ):
     """Kick off credits detection for a movie."""
-    from streamarr.modules.playback.tasks import detect_credits_movie
-
-    await detect_credits_movie.kiq(str(media_id))
+    await worker_task("detect_credits_movie").kiq(str(media_id))
     return {"status": "queued", "message": "Credits detection started"}

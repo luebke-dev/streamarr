@@ -11,11 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
 from streamarr.modules.downloads.queries import youtube_unsearched
 from streamarr.modules.indexers.services.indexer import IndexerService
-from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.quality import QualityKind, kind_for_media_type
 from streamarr.modules.media.models.media import (
     MediaItem,
@@ -595,7 +594,7 @@ class ReleaseSearchService:
             if r.title and is_download_link(link)
         }
 
-        library_plugin = self._library_plugin_for(media_item.media_type)
+        library_plugin = get_plugin_for_media_type(media_item.media_type)
 
         for release_data, match_result in matching_releases:
             release_title = release_data.get("title")
@@ -676,11 +675,6 @@ class ReleaseSearchService:
 
         await self.db.commit()
         return release_count
-
-    @staticmethod
-    def _library_plugin_for(media_type: MediaType):
-        key = plugin_key_for(media_type)
-        return get_plugin_instance(key) if key else None
 
     async def _enrich_metadata(
         self,

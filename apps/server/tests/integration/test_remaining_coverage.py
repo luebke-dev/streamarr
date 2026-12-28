@@ -1200,38 +1200,30 @@ class TestWorkerTasks:
         )
 
     @pytest.mark.asyncio
-    async def test_handle_completed_download_failure_with_blacklist(self):
-        from streamarr.modules.downloads.tasks import handle_completed_download
+    async def test_handle_completed_download_failure_with_blacklist(self, task_outbox):
+        from streamarr.infrastructure.messaging.broker import broker
+        from streamarr.modules.downloads import tasks
 
-        mock_session = AsyncMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute.return_value = mock_result
-        mock_download_service = AsyncMock()
-        mock_download_service.handle_completed_download = AsyncMock(
-            return_value={
-                "success": False,
-                "error": "bad release",
-                "blacklisted": True,
-                "media_item_guid": "guid-123",
-            }
-        )
-        mock_download = MagicMock()
-        mock_download.user_guid = uuid.uuid4()
-        mock_download_service.get_by_external_id = AsyncMock(return_value=mock_download)
+        retry = {
+            "user_guid": str(uuid.uuid4()),
+            "media_item_guid": str(uuid.uuid4()),
+            "priority": 10,
+            "platform": "linux",
+        }
+        service = AsyncMock()
+        service.handle_completed_download.return_value = {
+            "success": False, "error": "bad release", "blacklisted": True,
+            "media_item_guid": retry["media_item_guid"],
+        }
+        service.handle_failed_download.return_value = retry
+        with patch.object(tasks, "sessionmanager"), patch.object(tasks, "DownloadService", return_value=service):
+            await tasks.handle_completed_download("ext-123", "/downloads/movie")
 
-        with (
-            patch("streamarr.modules.downloads.tasks.sessionmanager") as mock_sm,
-            patch("streamarr.modules.downloads.tasks.DownloadService", return_value=mock_download_service),
-            patch("streamarr.modules.acquisition.tasks.auto_download_media_item") as mock_auto,
-        ):
-            mock_sm.session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_sm.session.return_value.__aexit__ = AsyncMock(return_value=False)
-            mock_auto.kiq = AsyncMock()
-
-            await handle_completed_download("ext-123", "/downloads/movie")
-
-        mock_auto.kiq.assert_awaited_once()
+        task_outbox.assert_awaited_once()
+        message = broker.formatter.loads(task_outbox.await_args.args[0].message)
+        assert message.task_name == "streamarr.worker:auto_download_media_item"
+        assert message.args == [retry["media_item_guid"], None, retry["user_guid"]]
+        assert message.kwargs == {"priority": 10, "platform": "linux"}
 
     @pytest.mark.asyncio
     async def test_add_download_success(self):
@@ -1383,44 +1375,23 @@ class TestWorkerTasks:
             await send_notification_email("notif-disabled")
 
     @pytest.mark.asyncio
-    async def test_import_trending_movies(self):
-        from streamarr.modules.metadata.tasks import import_trending_movies
+    @pytest.mark.parametrize("kind", ["movie", "show"])
+    async def test_import_known_ranked_items(self, kind):
+        from streamarr.modules.metadata import tasks
 
-        mock_session = AsyncMock()
-        mock_trending = AsyncMock()
-        mock_trending.get_new_trending_movie_ids = AsyncMock(return_value=[])
-        mock_trending.update_trending_movies_list = AsyncMock()
-
+        service = AsyncMock()
+        service.fetch_tmdb_ids.return_value = [2, 1]
+        service.missing_tmdb_ids.return_value = []
         with (
-            patch("streamarr.modules.metadata.tasks.sessionmanager") as mock_sm,
-            patch("streamarr.modules.metadata.tasks.TrendingService", return_value=mock_trending),
+            patch.object(tasks, "sessionmanager"),
+            patch.object(tasks, "TrendingService", return_value=service),
+            patch.object(tasks.asyncio, "sleep", AsyncMock()) as wait,
+            patch.object(getattr(tasks, f"import_{kind}"), "kiq", AsyncMock()) as enqueue,
         ):
-            mock_sm.session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_sm.session.return_value.__aexit__ = AsyncMock(return_value=False)
-
-            await import_trending_movies()
-
-        mock_trending.update_trending_movies_list.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_import_trending_shows(self):
-        from streamarr.modules.metadata.tasks import import_trending_shows
-
-        mock_session = AsyncMock()
-        mock_trending = AsyncMock()
-        mock_trending.get_new_trending_show_ids = AsyncMock(return_value=[])
-        mock_trending.update_trending_shows_list = AsyncMock()
-
-        with (
-            patch("streamarr.modules.metadata.tasks.sessionmanager") as mock_sm,
-            patch("streamarr.modules.metadata.tasks.TrendingService", return_value=mock_trending),
-        ):
-            mock_sm.session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_sm.session.return_value.__aexit__ = AsyncMock(return_value=False)
-
-            await import_trending_shows()
-
-        mock_trending.update_trending_shows_list.assert_awaited_once()
+            await getattr(tasks, f"import_trending_{kind}s")()
+        wait.assert_not_awaited()
+        enqueue.assert_not_awaited()
+        service.update_tmdb_list.assert_awaited_once_with(tasks.MediaType[f"{kind.upper()}S"], [2, 1])
 
     @pytest.mark.asyncio
     async def test_import_trending_games(self):

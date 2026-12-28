@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from streamarr.modules.acquisition import tasks
-from streamarr.modules.acquisition.services import acquisition
+from streamarr.modules.acquisition.services import policy
 from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
@@ -135,7 +135,7 @@ async def test_play_precedes_search_and_only_boosts_the_requested_item(
     monkeypatch.setattr(play, "current_download", AsyncMock(return_value=None))
     monkeypatch.setattr(play, "release_flags", AsyncMock(return_value=(linked, linked)))
     monkeypatch.setattr(play, "download_limit_error", AsyncMock(return_value=None))
-    monkeypatch.setattr(acquisition, "instant", AsyncMock(return_value=True))
+    monkeypatch.setattr(policy, "instant", AsyncMock(return_value=True))
     enqueue = AsyncMock()
     task = (
         tasks.auto_download_media_item if linked else tasks.search_media_item_releases

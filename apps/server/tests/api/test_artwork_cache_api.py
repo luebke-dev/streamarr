@@ -167,13 +167,10 @@ class TestOverlayFallback:
         monkeypatch,
     ):
         item = await _create_item(db_session)
-        queued: list[tuple] = []
+        from unittest.mock import AsyncMock
 
-        class _FakeTask:
-            async def kiq(self, *args, **kwargs):
-                queued.append((args, kwargs))
-
-        monkeypatch.setattr("streamarr.modules.artwork.tasks.render_overlay_for_item", _FakeTask())
+        enqueue = AsyncMock()
+        monkeypatch.setattr("streamarr.modules.artwork.tasks.render_overlay_for_item.kiq", enqueue)
 
         resp = await client.get(
             f"/api/overlays/serve/{item.guid}", headers=user_headers
@@ -184,7 +181,7 @@ class TestOverlayFallback:
         assert location.startswith("/api/media/images/proxy?url=")
         assert parse_qs(urlsplit(location).query)["url"] == ["https://image.tmdb.org/t/p/w780/abc123.jpg"]
         # No template is enabled in this test, so nothing renderable exists.
-        assert queued == []
+        enqueue.assert_not_awaited()
         assert resp.headers["x-overlay-render-queued"] == "false"
         assert "private" in resp.headers["cache-control"]
         assert "authorization" in resp.headers["vary"].lower()
@@ -211,20 +208,17 @@ class TestOverlayFallback:
         )
         await db_session.commit()
 
-        queued: list[tuple] = []
+        from unittest.mock import AsyncMock
 
-        class _FakeTask:
-            async def kiq(self, *args, **kwargs):
-                queued.append((args, kwargs))
-
-        monkeypatch.setattr("streamarr.modules.artwork.tasks.render_overlay_for_item", _FakeTask())
+        enqueue = AsyncMock()
+        monkeypatch.setattr("streamarr.modules.artwork.tasks.render_overlay_for_item.kiq", enqueue)
 
         resp = await client.get(
             f"/api/overlays/serve/{item.guid}", headers=admin_headers
         )
 
         assert resp.status_code == 302
-        assert queued == [((str(item.guid), "POSTER"), {})]
+        enqueue.assert_awaited_once_with(str(item.guid), "POSTER")
         assert resp.headers["x-overlay-render-queued"] == "true"
         assert "private" in resp.headers["cache-control"]
         assert "authorization" in resp.headers["vary"].lower()

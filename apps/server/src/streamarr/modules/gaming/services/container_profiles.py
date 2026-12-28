@@ -491,7 +491,7 @@ async def available_platforms(
         )
     )
     installed = {slug for path, fmt in paths if (slug := platform_from_path(path, fmt))}
-    from streamarr.modules.acquisition.services.acquisition import instant
+    from streamarr.modules.acquisition.services.policy import instant
 
     offers = await game_releases(db, guid) if await instant(db, media_item) else {}
     candidates = (installed | offers.keys()) & await offered_platforms(db, permissions)

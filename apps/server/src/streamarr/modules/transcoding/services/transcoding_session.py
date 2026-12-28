@@ -11,9 +11,9 @@ from uuid import uuid4
 import redis.asyncio as redis
 
 from streamarr.infrastructure.cache.redis_client import get_redis
-from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
+from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls, hls_owner
 from streamarr.modules.computing.services import runners
-from streamarr.modules.computing.services.computing import collect_jobs, job_request
+from streamarr.modules.computing.services.job_client import collect_jobs, job_request
 from streamarr.modules.transcoding.schemas.transcoding import (
     TranscodingSession,
     TranscodingSessionCreate,
@@ -485,11 +485,7 @@ class TranscodingSessionService:
 
         # The sweep only looks at active sessions, so a failed one keeps its
         # segments on disk forever unless they are dropped here.
-        from streamarr.modules.storage.services.storage_cleanup import (
-            cleanup_session_temp_files,
-        )
-
-        await asyncio.to_thread(cleanup_session_temp_files, session_id)
+        await asyncio.to_thread(hls.cleanup_session_temp_files, session_id)
 
         from streamarr.core.database import sessionmanager
         from streamarr.modules.admin.services.admin_playbacks import (
@@ -585,11 +581,9 @@ class TranscodingSessionService:
             await self.delete_session(session_id)
 
         # Release segments now. The periodic sweep also repairs interrupted stops.
-        from streamarr.modules.storage.services.storage_cleanup import (
-            cleanup_session_temp_files,
+        temp_result = await asyncio.to_thread(
+            hls.cleanup_session_temp_files, session_id
         )
-
-        temp_result = await asyncio.to_thread(cleanup_session_temp_files, session_id)
         result["temp_files_deleted"] = temp_result["deleted"]
         if temp_result["errors"]:
             result["temp_errors"] = temp_result["errors"]
@@ -765,10 +759,6 @@ class TranscodingSessionService:
             return 0
 
     async def _prune(self, sessions, statuses, offline) -> set[str]:
-        from streamarr.modules.storage.services.storage_cleanup import (
-            cleanup_session_temp_files,
-        )
-
         removed = set()
         now = datetime.now(UTC)
         for session in sessions:
@@ -789,7 +779,7 @@ class TranscodingSessionService:
                     continue
                 await self.delete_session(session.session_id)
                 removed.add(session.session_id)
-            await asyncio.to_thread(cleanup_session_temp_files, session.session_id)
+            await asyncio.to_thread(hls.cleanup_session_temp_files, session.session_id)
         return removed
 
 

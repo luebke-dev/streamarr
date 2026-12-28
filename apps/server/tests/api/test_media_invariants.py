@@ -48,7 +48,7 @@ async def test_variants(db_session, test_user, tmp_path):
         await db_session.commit()
     path.write_bytes(b"local")
     with patch(
-        "streamarr.modules.acquisition.services.acquisition.instant",
+        "streamarr.modules.acquisition.services.policy.instant",
         AsyncMock(return_value=False),
     ):
         r = await check_availability(db_session, item, test_user.guid)
@@ -206,7 +206,7 @@ async def test_prefetch_across_seasons_respects_the_current_user(
             AsyncMock(return_value={"enable_prefetch_downloads": True}),
         ),
         patch(
-            "streamarr.modules.acquisition.services.acquisition.instant",
+            "streamarr.modules.acquisition.services.policy.instant",
             AsyncMock(return_value=True),
         ),
         patch(

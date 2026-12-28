@@ -1,7 +1,7 @@
 """One scope mapping for the overlay editor, player badges and artwork jobs."""
 
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
-from streamarr.modules.libraries.types.books import is_audiobook_file
+from streamarr.modules.libraries.types.book_formats import is_audiobook_file
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaType
 

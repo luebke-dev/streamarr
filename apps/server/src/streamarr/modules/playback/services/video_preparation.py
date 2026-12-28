@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media_hierarchy import (
     EPISODE,
@@ -31,20 +32,17 @@ logger = logging.getLogger(__name__)
 
 async def enqueue_marker_analysis(video_id: UUID, *, season_id: UUID | None) -> None:
     """Share one analysis request across import, local playback and streaming."""
-    from streamarr.modules.playback.tasks import (
-        detect_credits_movie,
-        detect_intro_outro_season,
-    )
-
     redis = await get_redis()
     key = f"markers:on-demand:{video_id}"
     if not await redis.set(key, "1", nx=True, ex=3600):
         return
     try:
         if season_id is None:
-            await detect_credits_movie.kiq(str(video_id))
+            await worker_task("detect_credits_movie").kiq(str(video_id))
         else:
-            await detect_intro_outro_season.kiq(str(season_id), str(video_id))
+            await worker_task("detect_intro_outro_season").kiq(
+                str(season_id), str(video_id)
+            )
     except Exception:
         await redis.delete(key)
         raise
@@ -76,8 +74,6 @@ def video_jobs(
 
 async def _check_season(db: AsyncSession, season_id: UUID) -> None:
     """Normal imports still trigger the existing season-wide intro comparison."""
-    from streamarr.modules.playback.tasks import detect_intro_outro_season
-
     matches = await db.scalars(
         select(MediaItem.guid)
         .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
@@ -89,7 +85,7 @@ async def _check_season(db: AsyncSession, season_id: UUID) -> None:
         .limit(2)
     )
     if len(matches.all()) == 2:
-        await detect_intro_outro_season.kiq(str(season_id))
+        await worker_task("detect_intro_outro_season").kiq(str(season_id))
 
 
 async def prepare_imported_video(

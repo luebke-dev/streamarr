@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.automation.models.mass_operation import (
     MassOperationRule,
     MassOperationRun,
@@ -203,9 +204,7 @@ async def run_rule_now(
     if rule is None:
         raise HTTPException(404, detail="Mass-operation rule not found")
 
-    from streamarr.modules.automation.tasks import run_mass_operation_rule
-
-    await run_mass_operation_rule.kiq(str(rule.guid), False)
+    await worker_task("run_mass_operation_rule").kiq(str(rule.guid), False)
     return MassOperationRunResponse(
         rule_guid=rule.guid, enqueued=True, dry_run=False
     )

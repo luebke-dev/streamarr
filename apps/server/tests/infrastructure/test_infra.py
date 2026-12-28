@@ -704,7 +704,7 @@ class TestLibraryRegistry:
 
         assert library in libraries.get_available_media_types()
         instance = libraries.get_plugin_instance(library.lower())
-        assert isinstance(instance, libraries.get_registered_plugins()[library])
+        assert instance is libraries.get_registered_plugins()[library]
         assert libraries.get_plugin_instance(library) is instance
         for item in libraries.get_media_item_types_for_library(library.lower()):
             assert libraries.get_library_type_for_media_item_type(item["name"].lower()) == library

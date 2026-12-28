@@ -250,63 +250,27 @@ class TestListDownloads:
         assert data[0]["started_by_name"] is not None
 
     async def test_list_downloads_navigation_exception_handled(
-        self, client: AsyncClient, admin_headers, test_superuser
+        self, client: AsyncClient, admin_headers, db_session, monkeypatch
     ):
-        """If release-link navigation raises any exception the original title is kept."""
-        from datetime import datetime as dt
-        from unittest.mock import AsyncMock, MagicMock
+        """A damaged relation must not hide a job or the rest of the queue."""
+        from streamarr.modules.downloads.services import download_queue
 
-        from streamarr.core.database import get_db_session
-        from streamarr.runtime.api import app
+        def broken_link(_link):
+            raise RuntimeError("Cannot read album metadata")
 
-        # Create a media_release_link whose guid conversion raises → triggers except block
-        class _BrokenGuid:
-            def __str__(self):
-                raise RuntimeError("cannot serialize guid")
-
-        mock_link = MagicMock()
-        mock_link.release.media_item.guid = _BrokenGuid()
-
-        mock_dl = MagicMock()
-        mock_dl.media_release_link = mock_link
-        mock_dl.external_id = "fixture"
-        mock_link.release.size = 123
-        mock_dl.title = "Fallback.Title"
-        mock_dl.type = "nzb"
-        mock_dl.status = "done"
-        mock_dl.progress = 100.0
-        mock_dl.speed_bps = 0
-        mock_dl.error_reason = None
-        mock_dl.downloader_id = uuid.uuid4()
-        mock_dl.downloader = None
-        mock_dl.user_guid = None
-        mock_dl.started_by = None
-        mock_dl.created_at = dt.now()
-        mock_dl.guid = uuid.uuid4()
-
-        async def _fake_db():
-            mock_session = AsyncMock()
-            mock_result = MagicMock()
-            mock_result.scalars.return_value.all.return_value = [mock_dl]
-            mock_session.execute = AsyncMock(return_value=mock_result)
-            yield mock_session
-
-        original = app.dependency_overrides.get(get_db_session)
-        app.dependency_overrides[get_db_session] = _fake_db
-        try:
-            resp = await client.get("/api/downloads", headers=admin_headers)
-        finally:
-            if original is not None:
-                app.dependency_overrides[get_db_session] = original
-            else:
-                app.dependency_overrides.pop(get_db_session, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 1
-        assert data[0]["title"] == "Fallback.Title"
-        assert data[0]["display_title"] == "Fallback.Title"
-        assert data[0]["downloader_guid"] == str(mock_dl.downloader_id)
+        downloader = await _create_downloader(db_session)
+        _, link = await _create_movie_with_release_link(db_session)
+        await _create_download(
+            db_session, downloader.guid, title="Fallback.Title", media_release_link_guid=link.guid
+        )
+        await _create_download(db_session, downloader.guid, title="Unlinked")
+        monkeypatch.setattr(download_queue, "album_target", broken_link)
+        response = await client.get("/api/downloads", headers=admin_headers)
+        assert response.status_code == 200
+        jobs = {row["title"]: row for row in response.json()}
+        assert jobs["Fallback.Title"]["display_title"] == "Fallback.Title"
+        assert jobs["Fallback.Title"]["downloader_guid"] == str(downloader.guid)
+        assert jobs["Unlinked"]["display_title"] == "Unlinked"
 
 
 # ---------------------------------------------------------------------------
@@ -365,6 +329,7 @@ async def test_failed_download_shows_only_confirmed_retry(client, admin_headers,
 async def test_retired_download_is_history_only(db_session, monkeypatch, kind):
     from streamarr.modules.downloads.queries import has_active_download
     from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.downloads.services.download_queue import list_downloads
     from streamarr.modules.downloads.services.downloader import DownloaderService
     from streamarr.modules.playback.queries import current_download
 
@@ -384,7 +349,7 @@ async def test_retired_download_is_history_only(db_session, monkeypatch, kind):
     assert await current_download(db_session, movie.guid) is None
     assert not await has_active_download(db_session, movie.guid)
     assert await service.get_by_external_id(job.external_id) is None
-    [history] = await service.list_downloads()
+    [history] = await list_downloads(db_session)
     assert history["status"] == "inactive" and history["speed_bps"] is None
     assert await service.add_media_download(link.guid, [native], "movie") is None
     await db_session.refresh(job)

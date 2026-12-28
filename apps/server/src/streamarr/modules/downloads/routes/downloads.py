@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.infrastructure.storage import capacity
+from streamarr.modules.downloads.services import download_queue
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import retry_receipts
 
@@ -61,8 +63,7 @@ async def list_downloads(
     limit: int | None = Query(None, ge=1, le=100),
 ):
     """List all downloads with media information"""
-    service = DownloadService(db)
-    downloads = await service.list_downloads(user_guid=user_guid, limit=limit)
+    downloads = await download_queue.list_downloads(db, user_guid=user_guid, limit=limit)
     await retry_receipts(downloads)
     return [DownloadResponse(**d) for d in downloads]
 
@@ -95,9 +96,7 @@ async def pause_download_queue(db: DatabaseSession, current_user: CurrentSuperus
 
 
 async def _ensure_storage():
-    from streamarr.modules.storage.services.storage_cleanup import download_blockers
-
-    if await download_blockers():
+    if await capacity.download_blockers():
         raise HTTPException(409, "Check storage before resuming the download queue")
 
 

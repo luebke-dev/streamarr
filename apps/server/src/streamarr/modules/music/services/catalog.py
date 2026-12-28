@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +15,7 @@ from streamarr.modules.libraries.services.music_collection import (
     children_changed,
 )
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.metadata.providers.recordings import NewRecording
 from streamarr.modules.music.services.tracks import name_key
 from streamarr.shared.dates import parse_partial_date
 from streamarr.shared.extra_data import load_extra_data
@@ -347,3 +349,19 @@ class MusicCatalog:
         await children_changed(artist.guid)
         await children_changed(album.guid)
         return selected
+
+
+class MusicBrainzSource(MusicBrainz):
+    """Connect Release Radar to the same album import as an explicit selection."""
+
+    async def catalog_recording(
+        self, db: AsyncSession, artist: str, recording: NewRecording
+    ) -> UUID | None:
+        track = await MusicCatalog(db, self).album(
+            recording.album_id,
+            recording=recording.recording_id,
+            edition=recording.edition_id,
+            expected_artist=artist,
+            require_response=True,
+        )
+        return track.guid if track else None

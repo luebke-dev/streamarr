@@ -1,38 +1,15 @@
 import logging
-import time
 
 from streamarr.core.database import sessionmanager
-from streamarr.infrastructure.cache.redis_client import get_redis
-from streamarr.infrastructure.messaging.broker import broker
+from streamarr.infrastructure.messaging.broker import broker, worker_task
 
 # Unified media models
 from streamarr.modules.media.models.media import (
     MediaItem,
 )
+from streamarr.modules.media.services.probing import mark_probe_failed
 
 logger = logging.getLogger(__name__)
-
-
-def _playback_probe_key(guid: str) -> str:
-    return f"streamarr:playback_probe:{guid}"
-
-
-async def request_playback_probe(guid: str) -> bool:
-    """Share one repair job across players polling the same unprobed file."""
-    redis = await get_redis()
-    key = _playback_probe_key(guid)
-    now = int(time.time())
-    # A provider probe can take 120 seconds. Leave time for the worker queue,
-    # then report a failed attempt even if the worker has disappeared.
-    deadline = await redis.set(key, now + 150, nx=True, ex=180, get=True)
-    if deadline is not None:
-        return int(deadline) > now
-    try:
-        await probe_media_file.kiq(guid)
-    except Exception:
-        await redis.delete(key)
-        raise
-    return True
 
 
 @broker.task(task_name="streamarr.worker:probe_media_file")
@@ -41,14 +18,11 @@ async def probe_media_file(media_file_guid: str) -> dict:
     result = await _probe_media_file(media_file_guid)
     if not result["success"]:
         # An unattended scan must not allocate a status key for every bad file.
-        redis = await get_redis()
-        await redis.set(_playback_probe_key(media_file_guid), 0, xx=True, ex=30)
+        await mark_probe_failed(media_file_guid)
     return result
 
 
 async def _probe_media_file(media_file_guid: str) -> dict:
-    from streamarr.modules.artwork.tasks import render_overlay_for_item
-
     try:
         from streamarr.modules.media.models.media import MediaFile
         from streamarr.modules.media.services.probing import MediaFileService
@@ -79,7 +53,7 @@ async def _probe_media_file(media_file_guid: str) -> dict:
             # resolution-based templates (4K/1080p/HEVC badges) pick it up.
             if file and file.media_item_guid:
                 try:
-                    await render_overlay_for_item.kiq(
+                    await worker_task("render_overlay_for_item").kiq(
                         str(file.media_item_guid), "POSTER"
                     )
                 except Exception as exc:

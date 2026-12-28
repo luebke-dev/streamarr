@@ -7,6 +7,7 @@ import logging
 from uuid import uuid4
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.messaging.broker import worker_task
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +43,9 @@ async def finished(guid, ticket: str | None) -> None:
 
 
 async def enqueue(guid, user_guid, media_type) -> bool:
-    from streamarr.modules.acquisition.tasks import search_media_item_releases
-
     owner = str(user_guid) if user_guid else None
     if media_type != "SONGS":
-        await search_media_item_releases.kiq(str(guid), owner)
+        await worker_task("search_media_item_releases").kiq(str(guid), owner)
         return True
 
     ticket: str | None
@@ -61,7 +60,9 @@ async def enqueue(guid, user_guid, media_type) -> bool:
         logger.debug("Could not reserve song search", exc_info=True)
         ticket = None
     try:
-        await search_media_item_releases.kiq(str(guid), owner, song_ticket=ticket)
+        await worker_task("search_media_item_releases").kiq(
+            str(guid), owner, song_ticket=ticket
+        )
     except BaseException:
         await finished(guid, ticket)
         raise

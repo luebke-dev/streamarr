@@ -7,12 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from streamarr.modules.downloads.album_scope import (
-    covering_links,
     missed_album_releases,
 )
-from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import (
-    SUPPORTED_DOWNLOAD,
+    active_downloads,
     youtube_service,
     youtube_unsearched,
 )
@@ -27,13 +26,8 @@ from streamarr.modules.media.models.media import (
 async def current_download(db: AsyncSession, item_id: UUID) -> Download | None:
     """Include completed downloads while they are awaiting import."""
     result = await db.execute(
-        select(Download)
+        active_downloads([item_id], include_importing=True)
         .options(joinedload(Download.downloader))
-        .where(
-            Download.media_release_link_guid.in_(covering_links(item_id)),
-            SUPPORTED_DOWNLOAD,
-            Download.status.notin_(DownloadStatus.TERMINAL),
-        )
         .order_by(Download.created_at.desc().nullslast(), Download.guid)
         .limit(1)
     )

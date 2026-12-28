@@ -31,6 +31,7 @@ from streamarr.modules.libraries.services.music_collection import (
     MusicCollection,
     children_changed,
 )
+from streamarr.modules.libraries.types import get_plugin_instance
 from streamarr.modules.libraries.types.base import get_import_mode
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -285,8 +286,6 @@ async def register_provider_track(
     This cannot create a song. The source metadata must already agree with
     this exact catalog item. Embedded tags can reject but never redirect it.
     """
-    from streamarr.modules.libraries.types.music import MusicLibraryPlugin
-
     artist = await _parent(db, album)
     artist_name = artist.title if artist else credit["artist"]
     info = tagged_track({**credit, "album_artist": artist_name}, probe)
@@ -306,9 +305,12 @@ async def register_provider_track(
     owners = await registered_files(db, [path])
     if any(row.media_item_guid != item.guid for row in owners.get(path, ())):
         return None
+    plugin = get_plugin_instance("MUSIC")
+    if plugin is None:
+        raise RuntimeError("Music library plugin unavailable")
     return await _store_tracks(
         db,
-        MusicLibraryPlugin(),
+        plugin,
         {
             "provider_track": True,
             "media_item": item,

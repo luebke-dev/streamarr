@@ -1,11 +1,15 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from sqlalchemy import ForeignKey, func, types
 from sqlalchemy.orm import Mapped, mapped_column
 
 from streamarr.core.database import Base
+
+WATCH_STATES = ("watching", "matched")
+ACTIVE = ("pending", "approved", "queued", "waiting", *WATCH_STATES)
+
 
 IssueReason = Literal[
     "wrong_content",
@@ -40,6 +44,17 @@ class ReviewThread(_ReviewEntry):
         ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
     )
     thread: Mapped[list] = mapped_column(types.JSON, default=list)
+
+    def note(self, actor: uuid.UUID | None, text: str) -> None:
+        self.thread = [
+            *(self.thread or []),
+            {
+                "at": datetime.now(UTC).isoformat(),
+                "status": self.status,
+                "text": text,
+                "author": str(actor) if actor else None,
+            },
+        ]
 
 
 class MediaRequest(ReviewThread):

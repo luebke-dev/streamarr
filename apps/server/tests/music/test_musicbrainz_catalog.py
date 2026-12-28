@@ -22,7 +22,7 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.metadata import tasks
 from streamarr.modules.metadata.services.metadata_refresh import load_refresh_item
-from streamarr.modules.music.services.catalog import MusicCatalog
+from streamarr.modules.music.services.catalog import MusicBrainzSource, MusicCatalog
 from streamarr.modules.search.schemas.search import (
     SearchHit,
     SearchRequest,
@@ -131,7 +131,7 @@ async def search(db_session, tmp_path, monkeypatch):
     service = SearchService(db_session)
     monkeypatch.setattr(provider, "_reserve_request", AsyncMock(return_value=True))
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        service._musicbrainz = provider.MusicBrainz(client=http)
+        service._musicbrainz = MusicBrainzSource(client=http)
         yield service, calls, docs
         await service.close()
 
@@ -905,6 +905,7 @@ async def test_recording_source_registry_closes_clients_and_respects_disabled_pr
     service = MetadataService(db_session)
     async with service.recording_providers() as sources:
         assert set(sources) == {"musicbrainz"}
+        assert isinstance(sources["musicbrainz"], MusicBrainzSource)
         client = sources["musicbrainz"].client
         assert not client.is_closed
     assert client.is_closed
@@ -935,7 +936,7 @@ async def test_radar_defers_an_incomplete_album_lookup(
 
     entry = NewRecording(SONG, "Test", date(2026, 1, 2), GROUP, EDITION)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        source = provider.MusicBrainz(client=http)
+        source = MusicBrainzSource(client=http)
         with pytest.raises(ConnectionError):
             await source.catalog_recording(db_session, ARTIST, entry)
         # Ordinary album lookups still degrade gracefully during a busy period.

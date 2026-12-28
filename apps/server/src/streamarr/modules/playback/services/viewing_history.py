@@ -18,6 +18,7 @@ from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_LOAD_OPTIONS
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -124,8 +125,6 @@ async def _enqueue_rec_rebuilds_for_watcher_and_friends(
     friends so their rec:friends_watching:* lists refresh on the next
     on-demand rebuild (Redis-debounced 5 min)."""
     try:
-        from streamarr.modules.recommendations.tasks import rebuild_user_recommendations
-
         targets: set[str] = {str(user_guid)}
         friend_q = await db.execute(
             select(
@@ -145,7 +144,7 @@ async def _enqueue_rec_rebuilds_for_watcher_and_friends(
             targets.add(str(friend_guid))
 
         for target in targets:
-            await rebuild_user_recommendations.kiq(target)
+            await worker_task("rebuild_user_recommendations").kiq(target)
     except Exception as e:
         logging.getLogger(__name__).warning(
             "Failed to enqueue rec rebuilds for %s: %s", user_guid, e

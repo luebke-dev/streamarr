@@ -128,7 +128,7 @@ class TestValidateWithPlugin:
         mock_plugin = MagicMock()
         mock_plugin.validate_path = AsyncMock(return_value=True)
 
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin):
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin):
             result = await svc.validate_with_plugin(MediaType.MOVIES, "/library/movies/test.mkv")
         assert result is True
 
@@ -136,7 +136,7 @@ class TestValidateWithPlugin:
     async def test_validate_with_plugin_none(self, db_session: AsyncSession):
         """validate_with_plugin returns True when no plugin found."""
         svc = MediaService(db_session)
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=None):
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=None):
             result = await svc.validate_with_plugin(MediaType.MOVIES, "/library/movies/test.mkv")
         assert result is True
 
@@ -188,7 +188,7 @@ class TestSelectBestRelease:
         media_item = _make_media_item(media_type=MagicMock(value="UNKNOWN"))
         releases = [_make_release()]
 
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=None):
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=None):
             result = await svc.select_best_release(media_item, releases)
         assert result == releases[0]
 
@@ -205,7 +205,7 @@ class TestSelectBestRelease:
         mock_plugin.extract_release_metadata = AsyncMock(side_effect=lambda t: {"title": t})
         mock_plugin.score_release = AsyncMock(side_effect=[30.0, 90.0])
 
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin), \
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin), \
              patch("streamarr.modules.settings.services.store.SettingsService.get", new_callable=AsyncMock, return_value=None):
             result = await svc.select_best_release(media_item, [r1, r2])
 
@@ -222,7 +222,7 @@ class TestSelectBestRelease:
         mock_plugin = MagicMock()
         mock_plugin.extract_release_metadata = AsyncMock(side_effect=Exception("parse error"))
 
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin), \
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin), \
              patch("streamarr.modules.settings.services.store.SettingsService.get", new_callable=AsyncMock, return_value=None):
             result = await svc.select_best_release(media_item, [r1])
 
@@ -239,7 +239,7 @@ class TestSelectBestRelease:
         mock_plugin.extract_release_metadata = AsyncMock(return_value={"title": "test"})
         mock_plugin.score_release = AsyncMock(return_value=80.0)
 
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin), \
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin), \
              patch("streamarr.modules.settings.services.store.SettingsService.get", new_callable=AsyncMock, return_value=None):
             result = await svc.select_best_release(
                 media_item, [r1],
@@ -458,7 +458,7 @@ class TestCleanupStreamOnStop:
         """cleanup_stream_on_stop leaves source library files to retention cleanup."""
         with (
             patch(
-                "streamarr.modules.storage.services.storage_cleanup.HLS_ROOT", tmp_path
+                "streamarr.infrastructure.storage.hls.HLS_ROOT", tmp_path
             ),
             patch.object(
                 MediaService, "cleanup_media_file", new_callable=AsyncMock
@@ -480,7 +480,7 @@ async def test_scoring_is_request_local_and_preserves_equal_rank_order(db_sessio
     plugin = MagicMock()
     plugin.score_release = AsyncMock(return_value=75)
     decisions = {}
-    with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=plugin):
+    with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=plugin):
         result = await service.select_best_release(
             item, [first, second], user_preferences=preferences, allowed_languages=[],
             user_languages=["de"], codec_match_bonus=5, decisions=decisions,
@@ -504,7 +504,7 @@ async def test_missing_plugin_still_respects_required_links(db_session):
     retired = _make_release(blacklisted_reason=None, links=[MagicMock(link_type="spotify", blacklisted_reason=None)])
     valid = _make_release(blacklisted_reason=None, links=[MagicMock(link_type="nzb", blacklisted_reason=None)])
     decisions = {}
-    with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=None):
+    with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=None):
         result = await service.select_best_release(
             item, [blocked, missing, retired, valid], require_links=True,
             user_preferences={}, decisions=decisions,

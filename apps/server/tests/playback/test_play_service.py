@@ -2,10 +2,8 @@
 
 import json
 import uuid
-from dataclasses import dataclass
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -17,7 +15,6 @@ from streamarr.modules.playback.services.play import (
     negotiate_codecs,
     select_streams_for_user,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helper to create a minimal fake MediaFile
@@ -750,8 +747,7 @@ class TestResolvePlayAction:
         db_session.add(item)
         await db_session.commit()
 
-        with patch("streamarr.modules.acquisition.tasks.search_media_item_releases") as mock_search:
-            mock_search.kiq = AsyncMock()
+        with patch("streamarr.modules.acquisition.tasks.search_media_item_releases.kiq", new_callable=AsyncMock) as enqueue:
             action = await resolve_play_action(db_session, item, media_id)
             assert action.status == "searching"
-            mock_search.kiq.assert_awaited_once()
+            enqueue.assert_awaited_once_with(str(media_id), None)

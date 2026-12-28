@@ -47,7 +47,7 @@ class MediaDetailService:
             **hierarchy,
         )
         if load_files and media_item.media_type == MediaType.BOOKS:
-            from streamarr.modules.libraries.types.books import is_audiobook_file
+            from streamarr.modules.libraries.types.book_formats import is_audiobook_file
 
             item_dict["is_audiobook"] = any(
                 is_audiobook_file(file.file_path) for file in media_item.files

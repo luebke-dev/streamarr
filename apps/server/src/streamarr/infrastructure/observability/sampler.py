@@ -27,6 +27,7 @@ from streamarr.infrastructure.observability.metrics import (
     set_storage_stats,
 )
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
+from streamarr.infrastructure.storage.capacity import storage_paths
 from streamarr.modules.collections.models.list import List, ListItem, ListType
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
@@ -115,8 +116,6 @@ def _bool(value: object) -> str:
 
 
 def _configured_storage_paths() -> dict[str, Path]:
-    from streamarr.modules.storage.services.storage_cleanup import storage_paths
-
     return {name: path for name, path in storage_paths().items() if path.exists()}
 
 

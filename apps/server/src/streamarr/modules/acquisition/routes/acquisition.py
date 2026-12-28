@@ -31,6 +31,7 @@ from streamarr.modules.acquisition.services import (
     stream_grants,
     stream_requests,
 )
+from streamarr.modules.acquisition.services import policy as rules
 from streamarr.modules.acquisition.services import requests as media_requests
 from streamarr.modules.acquisition.services.events import record
 from streamarr.modules.acquisition.services.requests import (
@@ -250,7 +251,7 @@ async def save_issue_settings(
 
 @router.get("/policy")
 async def settings(db: DatabaseSession, user: CurrentSuperuser):
-    cfg = await ac.policy(db)
+    cfg = await rules.policy(db)
     cfg.import_mode = await SettingsService(db).get(
         "automation.import_mode", "register"
     )
@@ -268,10 +269,10 @@ async def settings(db: DatabaseSession, user: CurrentSuperuser):
 
 
 @router.put("/policy")
-async def save(body: ac.Policy, db: DatabaseSession, user: CurrentSuperuser):
+async def save(body: rules.Policy, db: DatabaseSession, user: CurrentSuperuser):
     await SettingsService(db).set_many(
         {
-            ac.KEY: body.model_dump(mode="json"),
+            rules.KEY: body.model_dump(mode="json"),
             "automation.import_mode": body.import_mode,
         }
     )
@@ -325,7 +326,7 @@ async def manual(guid: UUID, body: Manual, db: DatabaseSession, user: CurrentSup
         raise HTTPException(422, "Invalid file")
     if await db.scalar(select(MediaFile.guid).filter_by(file_path=str(path))):
         raise HTTPException(409, "Already imported")
-    result = await get_plugin_instance(ac.category(item)).handle_completed_download(
+    result = await get_plugin_instance(rules.category(item)).handle_completed_download(
         download_context={"media_item": item, "manual": True, "release_metadata": {}},
         files=[path],
         db=db,

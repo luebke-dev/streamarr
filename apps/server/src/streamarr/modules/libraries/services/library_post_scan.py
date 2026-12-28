@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.libraries.services.library_paths import (
     library_processing_options,
 )
@@ -25,9 +26,17 @@ class PostScanEnqueuers:
 async def dispatch_post_scan(
     library,
     result: LibraryReconcileResult,
-    enqueuers: PostScanEnqueuers,
+    enqueuers: PostScanEnqueuers | None = None,
 ) -> dict[str, int]:
     """Fan out idempotent work according to the library's existing options."""
+    if enqueuers is None:
+        enqueuers = PostScanEnqueuers(
+            probe=worker_task("probe_media_file").kiq,
+            identify=worker_task("identify_scanned_media").kiq,
+            metadata=worker_task("refresh_media_item_metadata").kiq,
+            subtitles=worker_task("download_missing_subtitles").kiq,
+            search_index=worker_task("streamarr.workers.search_index_worker:reindex_media_item").kiq,
+        )
     options = library_processing_options(library)
     video_or_audio = library.type in {"MOVIES", "SHOWS", "MUSIC", "AUDIOBOOKS"}
     counts = {"probes": 0, "identify": 0, "metadata": 0, "subtitles": 0, "search": 0}

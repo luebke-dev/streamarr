@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.messaging.task_events import record_worker_task_event
 from streamarr.infrastructure.messaging.tick_lock import tick_lock
 from streamarr.modules.collections.models.smart_collection import (
@@ -78,10 +79,8 @@ async def tick_smart_collections_impl() -> int:
 
         # Importing the broker-decorated task here keeps the impl easy
         # to test without booting taskiq.
-        from streamarr.modules.collections.tasks import run_smart_collection_rule
-
         for rule_guid in due_guids:
-            await run_smart_collection_rule.kiq(str(rule_guid))
+            await worker_task("run_smart_collection_rule").kiq(str(rule_guid))
             enqueued += 1
         if enqueued:
             logger.info("smart-collection tick enqueued %d run(s)", enqueued)

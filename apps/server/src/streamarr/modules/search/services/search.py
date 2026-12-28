@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.background import BackgroundTasks
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.integrations.igdb.provider import IGDB
 from streamarr.integrations.musicbrainz.provider import MusicBrainz
@@ -1215,10 +1216,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
     @staticmethod
     async def _queue_artist_refresh(guid: str) -> None:
-        from streamarr.modules.metadata.tasks import refresh_media_item_metadata
-
         try:
-            await refresh_media_item_metadata.kiq(guid)
+            await worker_task("refresh_media_item_metadata").kiq(guid)
         except Exception as exc:
             # The artist is already committed. A later selection can retry.
             logger.warning(
@@ -1461,7 +1460,5 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
     @staticmethod
     async def _queue_show_import(media_item_guid, external_id: int) -> None:
-        from streamarr.modules.metadata.tasks import import_show
-
-        await import_show.kiq(external_id)
+        await worker_task("import_show").kiq(external_id)
         logger.info("Queued show import for %s (TMDB %s)", media_item_guid, external_id)

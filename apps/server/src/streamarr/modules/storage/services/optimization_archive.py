@@ -25,13 +25,16 @@ from streamarr.modules.libraries.services.library_scanner import (
     claim_library_scan,
     file_identity_key,
 )
-from streamarr.modules.libraries.services.video_import import archived_metadata
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
-from streamarr.modules.media.services.probing import MediaFileService, metadata_snapshot
+from streamarr.modules.media.services.probing import (
+    MediaFileService,
+    archived_metadata,
+    metadata_snapshot,
+)
 from streamarr.modules.storage.services import optimization_files as files
 from streamarr.modules.storage.services.favorite_retention import read_optimization
-from streamarr.modules.storage.services.retention_cleanup import media_in_use
+from streamarr.modules.storage.services.media_usage import media_in_use
 from streamarr.modules.storage.services.retention_files import (
     eligible_path,
     inspect_source,

@@ -615,23 +615,9 @@ class TestLibraryServiceGetPlugin:
 
     def test_get_plugin_found(self):
         from streamarr.modules.libraries.services.library import LibraryService
-        db = MagicMock()
-        mock_cls = MagicMock()
-        with patch("streamarr.modules.libraries.services.library.get_registered_plugins", return_value={"MOVIES": mock_cls}):
-            svc = LibraryService(db)
-            result = svc.get_plugin("MOVIES")
-            assert result is mock_cls.return_value
-            mock_cls.assert_called_once_with()
+        from streamarr.modules.libraries.types import get_plugin_instance
 
-    def test_get_plugin_with_config(self):
-        from streamarr.modules.libraries.services.library import LibraryService
-        db = MagicMock()
-        mock_cls = MagicMock()
-        with patch("streamarr.modules.libraries.services.library.get_registered_plugins", return_value={"MOVIES": mock_cls}):
-            svc = LibraryService(db)
-            result = svc.get_plugin("MOVIES", config={"key": "val"})
-            assert result is mock_cls.return_value
-            mock_cls.assert_called_once_with()
+        assert LibraryService(MagicMock()).get_plugin("movies") is get_plugin_instance("MOVIES")
 
 
 # ============================================================================

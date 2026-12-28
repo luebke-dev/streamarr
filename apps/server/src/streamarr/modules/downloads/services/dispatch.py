@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -9,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.infrastructure.storage import capacity
 from streamarr.modules.downloads.album_scope import album_links, lock_album
 from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
@@ -20,6 +23,21 @@ from streamarr.modules.downloads.services.downloader import (
     DownloaderService,
 )
 from streamarr.modules.media.models.media import MediaReleaseLink, MediaType
+from streamarr.modules.media.services.media_hierarchy import is_show_tree
+
+
+async def dispatch_download(
+    media_type: str, link_guid: uuid.UUID, user_guid: str | None
+) -> None:
+    """Route manual, automatic and retried grabs, including legacy MUSIC and SHOWS rows."""
+    kind = media_type.upper()
+    if kind in (MediaType.SONGS, MediaType.ALBUMS, "MUSIC"):
+        task = worker_task("add_music_download")
+    elif is_show_tree(kind):
+        task = worker_task("add_show_download")
+    else:
+        task = worker_task("add_download")
+    await task.kiq(str(link_guid), user_guid)
 
 
 async def promote_existing(
@@ -47,7 +65,7 @@ async def reserve_download(db: AsyncSession, candidate: Download) -> Download | 
         if album is not None:
             candidate.type = MediaType.ALBUMS.value
             candidate.title = album.title
-            scope = Download.media_release_link_guid.in_(album_links(album.guid))
+            scope = Download.media_release_link_guid.in_(album_links([album.guid]))
     result = await db.execute(
         select(Download, SUPPORTED_DOWNLOAD)
         .where(
@@ -85,8 +103,6 @@ async def missing_playback_job(
     Keep the row lock until _dispatch_pending commits. Live progress, paused
     jobs and terminal webhook processing all take precedence over a retry.
     """
-    from streamarr.modules.storage.services.storage_cleanup import download_blockers
-
     now = datetime.now(UTC).replace(tzinfo=None)
     job = await db.scalar(
         select(Download)
@@ -121,7 +137,7 @@ async def missing_playback_job(
         return None
     async with asyncio.timeout(3):
         if (
-            await download_blockers()
+            await capacity.download_blockers()
             or (await client.get_control()).get("paused") is not False
         ):
             return None

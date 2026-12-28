@@ -105,7 +105,7 @@ def test_nontrivial_functions_do_not_repeat_the_same_body():
 
 def test_task_names_are_explicit_unique_and_registered():
     """Moving a module must not strand jobs that have already been queued."""
-    registration = ROOT / "streamarr/runtime/tasks.py"
+    registration = ROOT / "streamarr/runtime/registry.py"
     registered = {name for _, name in imports(registration)}
     owners = {}
     for path in (ROOT / "streamarr/modules").rglob("*.py"):

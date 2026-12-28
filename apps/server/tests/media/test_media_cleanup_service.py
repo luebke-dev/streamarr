@@ -14,7 +14,7 @@ from streamarr.modules.storage.services import storage_cleanup as storage
 
 @pytest.fixture(autouse=True)
 def temp_root(monkeypatch, tmp_path):
-    monkeypatch.setattr(storage, "HLS_ROOT", tmp_path)
+    monkeypatch.setattr("streamarr.infrastructure.storage.hls.HLS_ROOT", tmp_path)
 
 
 @pytest.mark.parametrize(

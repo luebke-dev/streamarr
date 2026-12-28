@@ -22,10 +22,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.schemas.scoring import QualityProfile
-from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.acquisition.services.policy import assignment, policy
+from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.categories import (
     DOWNLOADABLE_CATEGORIES,
-    MEDIA_TYPE_TO_CATEGORY,
+    plugin_key_for,
 )
 from streamarr.modules.libraries.types.quality import (
     QualityInfo,
@@ -39,18 +40,7 @@ from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaRele
 
 logger = logging.getLogger(__name__)
 
-# media_type -> library plugin key (derived from the canonical category map;
-# only the downloadable categories carry a plugin / quality profile).
-_PLUGIN_KEY = {
-    mt: cat
-    for mt, cat in MEDIA_TYPE_TO_CATEGORY.items()
-    if cat in DOWNLOADABLE_CATEGORIES
-}
-
-# media_type -> profile/settings key segment (lowercased plugin key).
-_PROFILE_TYPE = {mt: cat.lower() for mt, cat in _PLUGIN_KEY.items()}
-
-PROFILE_TYPES = ("movies", "shows", "music", "books", "games")
+PROFILE_TYPES = tuple(category.lower() for category in DOWNLOADABLE_CATEGORIES)
 
 # Sensible default cutoff per ladder kind (upgrades target this rung).
 _DEFAULT_CUTOFF = {
@@ -62,21 +52,8 @@ _DEFAULT_CUTOFF = {
 }
 
 
-def _media_type_name(media_type: Any) -> str:
-    return str(getattr(media_type, "value", media_type) or "").upper()
-
-
 def profile_type_for(media_type: Any) -> str:
-    return _PROFILE_TYPE.get(_media_type_name(media_type), "movies")
-
-
-def plugin_key_for(media_type: Any) -> str:
-    """Library plugin key for a media type (MOVIES/SHOWS/MUSIC/BOOKS/GAMES)."""
-    return _PLUGIN_KEY.get(_media_type_name(media_type), "")
-
-
-def _plugin_for(media_type: Any):
-    return get_plugin_instance(plugin_key_for(media_type))
+    return plugin_key_for(media_type).lower() or "movies"
 
 
 def default_profile(media_type: Any) -> QualityProfile:
@@ -170,11 +147,6 @@ class QualityProfileService:
         favorite-monitored items). When False the built-in default is returned
         and callers should preserve legacy (pure-additive) behaviour."""
         ptype = profile_type_for(media_item.media_type)
-        from streamarr.modules.acquisition.services.acquisition import (
-            assignment,
-            policy,
-        )
-
         chosen = "inherit"
         if isinstance(media_item, MediaItem):
             rules = (await policy(self.db)).assignments
@@ -207,7 +179,7 @@ class QualityProfileService:
     ) -> QualityInfo:
         metadata = release.release_metadata
         if not metadata:
-            plugin = _plugin_for(media_type)
+            plugin = get_plugin_for_media_type(media_type)
             if plugin is not None:
                 try:
                     metadata = await plugin.extract_release_metadata(release.title)

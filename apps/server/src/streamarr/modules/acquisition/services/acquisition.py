@@ -1,126 +1,38 @@
-"""Policy shared by Smart Play, availability, requests and the existing download worker."""
+"""Manage the lifecycle of media requests and reported issues."""
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.acquisition.models.media_watch import (
+    ACTIVE,
+    WATCH_STATES,
     MediaIssue,
     MediaRequest,
     ReviewThread,
 )
 from streamarr.modules.acquisition.services.events import record
-from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
+from streamarr.modules.acquisition.services.policy import (
+    Policy,
+    category,
+    instant,
+    policy,
+)
 from streamarr.modules.acquisition.services.review_alerts import (
     commit_updates,
     owner_can_read,
 )
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.playback.services.source_selection import local_source
-from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.group import UserGroupLink
 from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
-KEY = "automation.media_policy"
-WATCH_STATES = ("watching", "matched")
-ACTIVE = ("pending", "approved", "queued", "waiting", *WATCH_STATES)
-
-
-class Assignment(BaseModel):
-    category: Literal["MOVIES", "SHOWS", "*"] = "*"
-    contains: str = Field(max_length=100, min_length=1)
-    tag: str = Field(max_length=60, min_length=1)
-    profile: Literal["inherit", "standard", "favorites"] = "inherit"
-
-
-class Quota(BaseModel):
-    subject: UUID
-    movies: int = Field(0, ge=0, le=10000)
-    episodes: int = Field(0, ge=0, le=10000)
-
-
-class Policy(BaseModel):
-    quotas: list[Quota] = Field(default_factory=list, max_length=500)
-    movie_limit: int = Field(0, ge=0, le=10000)
-    show_limit: int = Field(0, ge=0, le=10000)
-    days: int = Field(30, ge=1, le=365)
-    approve_groups: list[UUID] = Field(default_factory=list)
-    assignments: list[Assignment] = Field(default_factory=list, max_length=100)
-    import_mode: Literal["register", "library", "hardlink"] = "register"
-
-
-async def policy(db):
-    settings = SettingsService(db)
-    raw = await settings.get(KEY, {})
-    return Policy.model_validate(raw if isinstance(raw, dict) else {})
-
-
-def category(item):
-    return plugin_key_for(item.media_type)
-
-
-def _instant_key(category: str) -> str:
-    return f"plugin.{category.lower()}.enable_on_demand_downloads"
-
-
-async def instant(db, item):
-    key = category(item)
-    return (
-        not key or await SettingsService(db).get(_instant_key(key), True) is not False
-    )
-
-
-async def instant_categories(db):
-    """The same on-demand policy as playback, read in one batch for mixed rows."""
-    from streamarr.modules.libraries.types.categories import DOWNLOADABLE_CATEGORIES
-
-    keys = {_instant_key(category): category for category in DOWNLOADABLE_CATEGORIES}
-    settings = await SettingsService(db).get_many(list(keys), default=True)
-    return {
-        category for key, category in keys.items() if settings.get(key) is not False
-    }
-
-
-def assignment(item, rules):
-    tags = []
-    profile = "inherit"
-    data = item.extra_data if isinstance(item.extra_data, dict) else {}
-    text = " ".join(
-        map(
-            str,
-            [
-                item.title,
-                item.original_title,
-                data.get("original_language"),
-                data.get("genres"),
-                data.get("studio"),
-            ],
-        )
-    ).casefold()
-    for rule in rules:
-        if rule.category in ("*", category(item)) and rule.contains.casefold() in text:
-            tags.append(rule.tag)
-            if rule.profile != "inherit":
-                profile = rule.profile
-    return tags, profile
-
-
-def note(case, actor, text):
-    case.thread = [
-        *(case.thread or []),
-        {
-            "at": datetime.now(UTC).isoformat(),
-            "status": case.status,
-            "text": text,
-            "author": str(actor) if actor else None,
-        },
-    ]
 
 
 def _validate_target(item):
@@ -203,7 +115,7 @@ async def submit_request(db, user, item, text):
         return existing
     if existing:
         existing.status = "cancelled"
-        note(existing, user.guid, "")
+        existing.note(user.guid, "")
         await db.flush()
     request = MediaRequest(
         media_item_guid=item.guid,
@@ -255,7 +167,7 @@ async def submit_issue(db, user, item, reason, text):
         if text.strip() and (
             not existing.thread or text != existing.thread[-1]["text"]
         ):
-            note(existing, user.guid, text)
+            existing.note(user.guid, text)
             await commit_updates(
                 db, [existing], item.title, needs_review=True, notify_owners=False
             )
@@ -274,7 +186,7 @@ async def submit_issue(db, user, item, reason, text):
 
 
 def _record_thread(db, user, item, case, text, kind):
-    note(case, user.guid, text)
+    case.note(user.guid, text)
     db.add(case)
     record(db, item.guid, kind, kind + " · " + case.status)
 
@@ -287,8 +199,6 @@ async def enqueue(db, case):
 
 
 async def dispatch_approved(db, guid):
-    from streamarr.modules.acquisition.tasks import acquire_request
-
     case = await db.scalar(
         select(MediaRequest)
         .filter_by(guid=guid, status="approved")
@@ -302,14 +212,14 @@ async def dispatch_approved(db, guid):
     # so it cannot consume a message before the queued transition commits.
     dispatch_id = str(uuid4())
     try:
-        await acquire_request.kiq(str(case.guid), dispatch_id)
+        await worker_task("acquire_request").kiq(str(case.guid), dispatch_id)
     except Exception:
         logger.exception("Broker unavailable for request %s; retrying later", guid)
         case.updated_at = datetime.now(UTC)
         await db.commit()
         return False
     case.status = "queued"
-    note(case, None, "")
+    case.note(None, "")
     case.dispatch_id = UUID(dispatch_id)
     await commit_updates(db, [case], item.title)
     return True
@@ -360,10 +270,30 @@ async def complete(db, item_id):
     recipients = []
     for case in requests:
         case.status = "available"
-        note(case, None, "")
+        case.note(None, "")
         if await owner_can_read(db, case.user_guid, item):
             recipients.append(case)
     await commit_updates(db, recipients, item.title)
+
+
+async def reconcile_imports(db: AsyncSession) -> None:
+    """Pick up local scans or imports that completed without an item callback."""
+    from streamarr.modules.media.models.media import MediaFile
+    from streamarr.modules.playback.services.source_selection import (
+        available_local_items,
+    )
+
+    # Start with open requests. Do not stat the entire library each minute.
+    pending = select(MediaRequest.media_item_guid).where(
+        MediaRequest.status.in_(ACTIVE)
+    )
+    rows = await db.scalars(
+        select(MediaFile.media_item_guid)
+        .where(MediaFile.media_item_guid.in_(pending))
+        .distinct()
+    )
+    for item_id in await available_local_items(db, rows):
+        await complete(db, item_id)
 
 
 async def failed(db, guid):
@@ -380,7 +310,7 @@ async def failed(db, guid):
     ).all()
     for case in requests:
         case.status = "waiting"
-        note(case, None, "Download failed")
+        case.note(None, "Download failed")
     if requests:
         # One failed download can hold several requests for the same title.
         await commit_updates(db, requests, item.title, needs_review=True)
@@ -422,7 +352,7 @@ async def transition(
         and case.automation_state in ("scheduled", "working")
     ):
         case.automation_state = None
-    note(case, actor_guid, text)
+    case.note(actor_guid, text)
     if action == "approve":
         await enqueue(db, case)
     elif action == "comment" and actor_guid == case.user_guid:

@@ -208,7 +208,7 @@ class TestSelectBestRelease:
             media_item_guid=media_item.guid,
             title="Release B",
         )
-        with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=None):
+        with patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=None):
             result = await svc.select_best_release(media_item, [r1, r2])
         assert result is r1
 
@@ -242,7 +242,7 @@ class TestSelectBestRelease:
         mock_settings_cls.return_value.get = AsyncMock(return_value=None)
 
         with (
-            patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.settings.services.store.SettingsService", mock_settings_cls),
         ):
             result = await svc.select_best_release(media_item, [r_low, r_high])
@@ -271,7 +271,7 @@ class TestSelectBestRelease:
         mock_settings_cls.return_value.get = AsyncMock(return_value=None)
 
         with (
-            patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.settings.services.store.SettingsService", mock_settings_cls),
         ):
             result = await svc.select_best_release(media_item, [r1])
@@ -305,7 +305,7 @@ class TestSelectBestRelease:
         mock_settings_cls.return_value.get = AsyncMock(return_value=None)
 
         with (
-            patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.settings.services.store.SettingsService", mock_settings_cls),
         ):
             await svc.select_best_release(
@@ -345,7 +345,7 @@ class TestSelectBestRelease:
         mock_settings_cls.return_value.get = AsyncMock(return_value=None)
 
         with (
-            patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=mock_plugin),
+            patch("streamarr.modules.media.services.media.get_plugin_for_media_type", return_value=mock_plugin),
             patch("streamarr.modules.settings.services.store.SettingsService", mock_settings_cls),
         ):
             await svc.select_best_release(

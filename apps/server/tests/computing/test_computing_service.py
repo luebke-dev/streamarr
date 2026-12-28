@@ -10,7 +10,7 @@ import pytest
 from jose import jwt
 from pydantic import ValidationError
 
-from streamarr.modules.computing.services import computing, runners
+from streamarr.modules.computing.services import computing, job_client, runners
 from streamarr.modules.transcoding.formats import TranscodingDisallowedError
 from streamarr.modules.transcoding.jobs.playback import TranscodeMonitorWorker
 from streamarr.modules.transcoding.schemas.transcoding import TranscodingSession
@@ -324,7 +324,7 @@ async def test_inventory_query_includes_draining_and_distinguishes_unavailable(
         )
 
     monkeypatch.setattr(runners.Host, "request", request)
-    rows, offline = await computing.collect_jobs()
+    rows, offline = await job_client.collect_jobs()
     assert offline == {missing.id}
     assert rows[0]["task_id"] == f"coordinator:{owner.id}:{job}"
     service = computing.ComputingService(object())
@@ -370,8 +370,8 @@ async def test_recovery_checks_original_dimensions_and_reapplies_the_new_hosts_p
         capabilities(),
     )
     monkeypatch.setattr(
-        computing.SettingsSections,
-        "get_transcoding_settings",
+        computing,
+        "read_transcoding_settings",
         AsyncMock(return_value={"thread_count": 8, "default_crf": 24}),
     )
     request = AsyncMock(
@@ -413,8 +413,8 @@ async def test_subtitle_burn_cannot_expand_server_codec_permissions(
     monkeypatch, launch_spec
 ):
     monkeypatch.setattr(
-        computing.SettingsSections,
-        "get_transcoding_settings",
+        computing,
+        "read_transcoding_settings",
         AsyncMock(return_value={"allowed_video_codecs": ["h265"]}),
     )
     dispatch = AsyncMock()
@@ -435,8 +435,8 @@ async def test_hls_uses_stable_job_address_and_rolls_back_untracked_launch(
     task = uuid.uuid4().hex
     ref = f"coordinator:{host.id}:{task}"
     monkeypatch.setattr(
-        computing.SettingsSections,
-        "get_transcoding_settings",
+        computing,
+        "read_transcoding_settings",
         AsyncMock(return_value={"thread_count": 3}),
     )
     monkeypatch.setattr(runners, "by_id", AsyncMock(return_value=host))
@@ -580,7 +580,7 @@ async def test_recovery_skips_second_timeout_but_refreshes_a_healthy_owner(monke
         return httpx.Response(200, json=caps.model_dump())
 
     monkeypatch.setattr(runners.Host, "request", inventory)
-    assert await computing.collect_jobs(owners={owner.id}) == ([], {owner.id})
+    assert await job_client.collect_jobs(owners={owner.id}) == ([], {owner.id})
     assert await runners.candidates("video", preferred=owner.id, fresh=True) == [
         standby
     ]

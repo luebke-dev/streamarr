@@ -9,6 +9,7 @@ import pytest
 from jose import jwt
 from sqlalchemy.dialects import postgresql
 
+from streamarr.modules.computing.services import credentials
 from streamarr.modules.gaming.routes import coordinator as api
 from streamarr.modules.gaming.services import coordinator
 from streamarr.modules.watchparty.services import games
@@ -19,7 +20,7 @@ KEY = "test-only-party-signing"
 
 def claims(token):
     return jwt.decode(
-        token, KEY, algorithms=["HS256"], audience=coordinator.COORDINATOR_JWT_AUDIENCE
+        token, KEY, algorithms=["HS256"], audience=credentials.COORDINATOR_JWT_AUDIENCE
     )
 
 
@@ -28,7 +29,7 @@ async def host(test_superuser, game_media, monkeypatch):
     commands = []
     owner = str(test_superuser.guid)
     record = {"user_id": owner, "media_id": str(game_media.guid)}
-    monkeypatch.setattr(coordinator, "COORDINATOR_JWT_SECRET", KEY)
+    monkeypatch.setattr(credentials, "COORDINATOR_JWT_SECRET", KEY)
     monkeypatch.setattr(
         coordinator, "get_session_record", AsyncMock(return_value=record)
     )

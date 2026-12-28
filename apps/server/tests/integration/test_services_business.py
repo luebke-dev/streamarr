@@ -14,8 +14,6 @@ Targets coverage gaps identified in:
 """
 
 import json
-import uuid
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -23,14 +21,11 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.media.models.media import (
-    AvailabilityStatus,
     MediaExternalId,
     MediaItem,
-    MediaRelease,
     MediaType,
 )
 from streamarr.modules.users.models.user import User
-
 
 # ===========================================================================
 # SettingsSections - missing coverage
@@ -211,9 +206,10 @@ class TestSystemSettingsStandaloneHelpers:
 
     @pytest.mark.asyncio
     async def test_standalone_get_tmdb_api_key(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import get_tmdb_api_key
-
-        from streamarr.modules.settings.services.store import SettingsService
+        from streamarr.modules.settings.services.store import (
+            SettingsService,
+            get_tmdb_api_key,
+        )
 
         await SettingsService(db_session).set("plugin.tmdb.api_key", "test-key-123")
         result = await get_tmdb_api_key(db_session)
@@ -221,9 +217,10 @@ class TestSystemSettingsStandaloneHelpers:
 
     @pytest.mark.asyncio
     async def test_standalone_get_tvdb_api_key(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import get_tvdb_api_key
-
-        from streamarr.modules.settings.services.store import SettingsService
+        from streamarr.modules.settings.services.store import (
+            SettingsService,
+            get_tvdb_api_key,
+        )
 
         await SettingsService(db_session).set("plugin.tvdb.api_key", "tvdb-key")
         result = await get_tvdb_api_key(db_session)
@@ -231,9 +228,10 @@ class TestSystemSettingsStandaloneHelpers:
 
     @pytest.mark.asyncio
     async def test_standalone_get_igdb_credentials(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import get_igdb_credentials
-
-        from streamarr.modules.settings.services.store import SettingsService
+        from streamarr.modules.settings.services.store import (
+            SettingsService,
+            get_igdb_credentials,
+        )
 
         svc = SettingsService(db_session)
         await svc.set("plugin.igdb.client_id", "igdb-id")
@@ -259,21 +257,20 @@ class TestTrendingServiceInit:
     """Cover _get_tmdb and _get_igdb initialization and error paths."""
 
     @pytest.mark.asyncio
-    async def test_get_tmdb_initializes_once(self, db_session: AsyncSession):
+    async def test_tmdb_snapshot_releases_client_on_error(self, db_session: AsyncSession):
         from streamarr.modules.recommendations.services.trending import TrendingService
 
         svc = TrendingService(db_session)
-        assert svc._tmdb is None
-
-        with patch(
-            "streamarr.modules.recommendations.services.trending.get_tmdb_api_key",
-            AsyncMock(return_value="my-key"),
+        with (
+            patch("streamarr.modules.recommendations.services.trending.get_tmdb_api_key", return_value="my-key"),
+            patch("streamarr.modules.recommendations.services.trending.TMDB") as provider,
         ):
-            with patch("streamarr.modules.recommendations.services.trending.TMDB") as MockTMDB:
-                tmdb1 = await svc._get_tmdb()
-                tmdb2 = await svc._get_tmdb()  # should reuse
-                MockTMDB.assert_called_once_with(api_key="my-key")
-                assert tmdb1 is tmdb2
+            tmdb = provider.return_value = AsyncMock()
+            tmdb.get_trending_movies.side_effect = TimeoutError()
+            with pytest.raises(TimeoutError):
+                await svc.fetch_tmdb_ids(MediaType.MOVIES)
+            provider.assert_called_once_with(api_key="my-key")
+            tmdb.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_get_igdb_initializes_with_credentials(
@@ -343,13 +340,7 @@ class TestTrendingExistingMovies:
         await db_session.commit()
 
         svc = TrendingService(db_session)
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_trending_movies = AsyncMock(
-            return_value={"results": [{"id": 100}, {"id": 200}]}
-        )
-        svc._tmdb = mock_tmdb
-
-        ids = await svc.get_new_trending_movie_ids()
+        ids = await svc.missing_tmdb_ids(MediaType.MOVIES, [100, 200])
         # 100 already exists, only 200 should be new
         assert 100 not in ids
         assert 200 in ids
@@ -370,13 +361,7 @@ class TestTrendingExistingMovies:
         await db_session.commit()
 
         svc = TrendingService(db_session)
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_trending_shows = AsyncMock(
-            return_value={"results": [{"id": 300}, {"id": 400}]}
-        )
-        svc._tmdb = mock_tmdb
-
-        ids = await svc.get_new_trending_show_ids()
+        ids = await svc.missing_tmdb_ids(MediaType.SHOWS, [300, 400])
         assert 300 not in ids
         assert 400 in ids
 
@@ -421,20 +406,21 @@ class TestTrendingUpdateWithoutCredentials:
     """
 
     @pytest.mark.asyncio
-    async def test_update_trending_shows_list_raises_without_tmdb(
+    async def test_missing_tmdb_key_keeps_system_list_without_network(
         self, db_session: AsyncSession
     ):
         from streamarr.modules.recommendations.services.trending import TrendingService
 
         svc = TrendingService(db_session)
-        # TMDB key is missing → tmdb client returns empty results / 401;
-        # either way the method should not crash silently on the caller.
-        # Currently the implementation tolerates a 401 by returning an
-        # empty trending list; the SYSTEM list is still created.
-        await svc.update_trending_shows_list()
+        with patch("streamarr.modules.recommendations.services.trending.TMDB") as provider:
+            ids = await svc.fetch_tmdb_ids(MediaType.SHOWS)
+            assert ids == []
+            provider.assert_not_called()
+        await svc.update_tmdb_list(MediaType.SHOWS, ids)
+
+        from sqlalchemy import select
 
         from streamarr.modules.collections.models.list import List
-        from sqlalchemy import select
 
         result = await db_session.execute(
             select(List).where(List.update_source == "trending_shows")
@@ -689,7 +675,10 @@ class TestSettingsStandaloneHelpers:
 
     @pytest.mark.asyncio
     async def test_standalone_get_setting(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.store import SettingsService, get_setting
+        from streamarr.modules.settings.services.store import (
+            SettingsService,
+            get_setting,
+        )
 
         svc = SettingsService(db_session)
         await svc.set("custom.key", "custom-value")
@@ -742,8 +731,8 @@ class TestGenreGetOrCreate:
     ):
         """When genre does not exist, the ON CONFLICT INSERT is attempted.
         Note: pg_insert does not work on SQLite, so we mock the dialect import."""
-        from streamarr.modules.media.services.genre import GenreService
         from streamarr.modules.media.models.genre import Genre
+        from streamarr.modules.media.services.genre import GenreService
 
         service = GenreService(db_session)
 
@@ -779,7 +768,9 @@ class TestStorageCleanupErrorHandling:
         self, db_session: AsyncSession
     ):
         """Cover the except branch in cleanup_old_downloads."""
-        from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
+        from streamarr.modules.storage.services.storage_cleanup import (
+            StorageCleanupService,
+        )
 
         service = StorageCleanupService(db=db_session)
 
@@ -797,7 +788,9 @@ class TestStorageCleanupErrorHandling:
         self, db_session: AsyncSession
     ):
         """Cover the except branch in cleanup_orphaned_media_files."""
-        from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
+        from streamarr.modules.storage.services.storage_cleanup import (
+            StorageCleanupService,
+        )
 
         service = StorageCleanupService(db=db_session)
 
@@ -813,7 +806,9 @@ class TestStorageCleanupErrorHandling:
         self, db_session: AsyncSession
     ):
         """Cover the except branch in cleanup_library_duplicates."""
-        from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
+        from streamarr.modules.storage.services.storage_cleanup import (
+            StorageCleanupService,
+        )
 
         service = StorageCleanupService(db=db_session)
 
@@ -860,7 +855,10 @@ class TestPlayTokenEdgeCases:
         """Cover the JSONDecodeError/KeyError branch in get_token."""
         import fakeredis
 
-        from streamarr.modules.playback.services.tokens import PlayTokenService, REDIS_KEY_PREFIX
+        from streamarr.modules.playback.services.tokens import (
+            REDIS_KEY_PREFIX,
+            PlayTokenService,
+        )
 
         service = PlayTokenService()
         service._redis = fakeredis.FakeAsyncRedis(decode_responses=True)
@@ -875,7 +873,10 @@ class TestPlayTokenEdgeCases:
         """Cover KeyError branch when token data is missing required fields."""
         import fakeredis
 
-        from streamarr.modules.playback.services.tokens import PlayTokenService, REDIS_KEY_PREFIX
+        from streamarr.modules.playback.services.tokens import (
+            REDIS_KEY_PREFIX,
+            PlayTokenService,
+        )
 
         service = PlayTokenService()
         service._redis = fakeredis.FakeAsyncRedis(decode_responses=True)
@@ -914,9 +915,11 @@ class TestPlayTokenEdgeCases:
 
     def test_get_play_token_service_singleton(self):
         """Cover get_play_token_service global singleton."""
-        from streamarr.modules.playback.services.tokens import get_play_token_service, PlayTokenService
-
         import streamarr.modules.playback.services.tokens as pt_module
+        from streamarr.modules.playback.services.tokens import (
+            PlayTokenService,
+            get_play_token_service,
+        )
 
         # Reset global
         pt_module._token_service = None
@@ -933,8 +936,8 @@ class TestPlayTokenEdgeCases:
         import fakeredis
 
         from streamarr.modules.playback.services.tokens import (
-            PlayTokenService,
             REDIS_TOKENS_SET,
+            PlayTokenService,
         )
 
         service = PlayTokenService()
@@ -1055,14 +1058,18 @@ class TestReleaseMatcherEdgeCases:
     """Cover fuzzy matching edge cases and filter_matching_releases."""
 
     def test_match_title_empty_after_normalization(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._match_title("", "The Matrix", None, 1999)
         assert not result.is_match
         assert result.match_type == "no_match"
 
     def test_match_title_partial_containment(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._match_title(
             "matrix", "the matrix reloaded", None, None
@@ -1072,7 +1079,9 @@ class TestReleaseMatcherEdgeCases:
         assert result.score >= 0.85
 
     def test_match_title_partial_with_year(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._match_title(
             "matrix", "the matrix", 1999, 1999
@@ -1082,7 +1091,9 @@ class TestReleaseMatcherEdgeCases:
 
     def test_match_title_fuzzy_with_year_appended(self):
         """Cover the fuzzy_with_year branch."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         # A title that wouldn't match normally but matches with year appended
         result = ReleaseMatcher._match_title(
@@ -1091,19 +1102,25 @@ class TestReleaseMatcherEdgeCases:
         assert result.is_match
 
     def test_normalize_imdb_id_empty(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         assert ReleaseMatcher._normalize_imdb_id("") == ""
         assert ReleaseMatcher._normalize_imdb_id("tt1234567") == "tt1234567"
         assert ReleaseMatcher._normalize_imdb_id("1234567") == "tt1234567"
 
     def test_normalize_imdb_id_short_number(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         assert ReleaseMatcher._normalize_imdb_id("123") == "tt0000123"
 
     def test_match_movie_with_alternate_titles(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher.match_movie_release(
             release_title="Die.Hard.1988.1080p.BluRay.x264-GROUP",
@@ -1114,7 +1131,9 @@ class TestReleaseMatcherEdgeCases:
         assert result.is_match
 
     def test_match_episode_by_tvdb_id(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher.match_episode_release(
             release_title="Something.S01E01.1080p.WEB.x264-GROUP",
@@ -1130,7 +1149,9 @@ class TestReleaseMatcherEdgeCases:
 
     def test_match_episode_tvdb_mismatch_season(self):
         """TVDB ID matches but season/episode doesn't - should not match."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher.match_episode_release(
             release_title="Show.S02E01.1080p.WEB.x264-GROUP",
@@ -1144,26 +1165,34 @@ class TestReleaseMatcherEdgeCases:
         assert not result.is_match
 
     def test_season_episode_matches_season_none(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._season_episode_matches(None, None, None, 1, 1)
         assert result is False
 
     def test_season_episode_matches_season_mismatch(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._season_episode_matches(2, 1, None, 1, 1)
         assert result is False
 
     def test_season_episode_matches_multi_episode_out_of_range(self):
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher._season_episode_matches(1, 1, 3, 1, 5)
         assert result is False
 
     def test_filter_matching_releases_empty_title(self):
         """Releases with empty titles are skipped."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         releases = [
             {"title": ""},
@@ -1181,7 +1210,9 @@ class TestReleaseMatcherEdgeCases:
 
     def test_filter_matching_releases_with_external_ids(self):
         """Test filter with IMDB external IDs."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         releases = [
             {
@@ -1201,7 +1232,9 @@ class TestReleaseMatcherEdgeCases:
 
     def test_filter_matching_releases_with_min_score(self):
         """Test min_score filtering."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         releases = [
             {"title": "The.Matrix.1999.1080p.BluRay.x264-GROUP"},
@@ -1220,7 +1253,9 @@ class TestReleaseMatcherEdgeCases:
 
     def test_match_episode_season_pack(self):
         """Cover the season pack matching branch."""
-        from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+        from streamarr.modules.acquisition.services.release_matcher import (
+            ReleaseMatcher,
+        )
 
         result = ReleaseMatcher.match_episode_release(
             release_title="Breaking.Bad.S01.1080p.BluRay.x264-GROUP",

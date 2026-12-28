@@ -21,14 +21,14 @@ async def test_manual_scan_reports_the_actual_outcome(
     monkeypatch, status, failed, error
 ):
     report = {"status": status, "failed": failed, "added": 0}
-    monkeypatch.setattr(
-        tasks, "scan_all_libraries_impl", AsyncMock(return_value=report)
-    )
+    scan = AsyncMock(return_value=report)
+    monkeypatch.setattr(tasks, "scan_libraries_impl", scan)
     if error:
         with pytest.raises(RuntimeError, match=error):
             await tasks.scan_media_libraries()
     else:
         assert await tasks.scan_media_libraries() == report
+    scan.assert_awaited_once_with(force=True)
 
 
 @pytest.mark.asyncio

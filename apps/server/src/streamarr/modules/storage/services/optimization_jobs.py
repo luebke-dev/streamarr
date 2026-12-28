@@ -10,11 +10,8 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.computing.services.computing import (
-    ComputingService,
-    collect_jobs,
-    job_request,
-)
+from streamarr.modules.computing.services.computing import ComputingService
+from streamarr.modules.computing.services.job_client import collect_jobs, job_request
 from streamarr.modules.computing.services.runners import Unavailable as HostUnavailable
 from streamarr.modules.libraries.services.library_scanner import LibraryScanBusy
 from streamarr.modules.libraries.types.base import structure_probe_data

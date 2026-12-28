@@ -22,13 +22,14 @@ from cachetools import TTLCache
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.storage import capacity
 from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 from streamarr.modules.downloads.schemas.downloader import DownloaderStatus
 from streamarr.modules.downloads.services.dispatch import promote_existing
-from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_queue import queue_titles
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     download_status_value,
@@ -264,7 +265,7 @@ class DownloadControlService:
             for row in preview
             if row["id"] and (limit is not None or row["status"] == "downloading")
         ]
-        titles = await DownloadService(self.db).queue_titles(ids) if ids else {}
+        titles = await queue_titles(self.db, ids) if ids else {}
         for row in preview:
             key = (row["downloader_guid"], row["id"])
             row["name"] = titles.get(key) or row["name"]
@@ -277,9 +278,7 @@ class DownloadControlService:
         }
 
     async def protect_storage(self) -> None:
-        from streamarr.modules.storage.services.storage_cleanup import download_blockers
-
-        blocked = await download_blockers()
+        blocked = await capacity.download_blockers()
         if not blocked:
             return
         logger.warning("Pausing downloads for storage protection: %s", blocked)

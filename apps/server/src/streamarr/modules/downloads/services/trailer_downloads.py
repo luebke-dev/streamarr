@@ -19,27 +19,14 @@ from streamarr.modules.downloads.schemas.youtube import (
     Inspection,
     Submission,
     TrailerRequest,
-    source_id,
 )
 from streamarr.modules.downloads.services.dispatch import lock_submission
-from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.media.services.normalizers import _trailer_candidates
-
-TRAILER = "TRAILER"
-
-
-def has_trailer(item, video: str, variant: dict) -> bool:
-    if item.media_type not in (MediaType.MOVIES, MediaType.SHOWS, MediaType.EPISODES):
-        return False
-    for row in _trailer_candidates(item):
-        try:
-            if source_id(row["url"]) == video and all(
-                row.get(k) == v for k, v in variant.items()
-            ):
-                return True
-        except ValueError:
-            continue
-    return False
+from streamarr.modules.downloads.services.source_files import (
+    TRAILER,
+    has_trailer,
+    local_path,
+)
+from streamarr.modules.media.models.media import MediaItem
 
 
 async def dispatch(db, job) -> bool:
@@ -115,8 +102,6 @@ async def pending(db, item_guid):
 
 
 async def _reserve(db, slot, asset, job):
-    from streamarr.modules.downloads.services.source_files import local_path
-
     old = await db.scalar(
         select(TrailerAsset).where(TrailerAsset.slot == slot).with_for_update()
     )

@@ -13,7 +13,7 @@ from streamarr.modules.gaming.services.game_platforms import (
     emulator_file,
     is_non_game_path,
 )
-from streamarr.modules.libraries.types.books import ALL_EXTENSIONS
+from streamarr.modules.libraries.types.book_formats import ALL_EXTENSIONS
 from streamarr.modules.libraries.types.video_helpers import VIDEO_EXTENSIONS
 from streamarr.modules.media.models.media import MediaFile
 from streamarr.modules.music.services.tracks import AUDIO_EXTENSIONS
