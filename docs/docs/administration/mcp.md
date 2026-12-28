@@ -11,7 +11,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-
 1. Configure HTTPS for your own Streamarr hostname, such as `https://media.example.org`. The client and browser must be able to reach it.
 2. Set **Administration → Settings → General → Server address** to that exact origin and restart the API workers. A saved address overrides `APP_URL`. The API validates the Host and any Origin header against the configured address.
 3. For a [Compose deployment](../getting-started/installation.md), forward the site to the Streamarr web service. Keep the public Host, including any nonstandard port, and the Authorization, Accept and MCP-Protocol-Version headers. Browser sign-in uses `/.well-known/oauth-protected-resource/api/mcp`, `/.well-known/oauth-authorization-server`, `/api/oauth/` and the normal Streamarr web app. If you only forward `/api/mcp`, use a manual key.
-4. Enable **Administration → Settings → Permissions → Allow MCP access**. MCP starts off. A block in **Groups** or under **Users → Edit → Access → Permission Overrides** takes priority, including when a user belongs to other groups.
+4. Enable **Administration → Settings → Permissions → Allow MCP access**. MCP starts off. A block in **Groups** or under **Users → Access → Permission Overrides** takes priority, including when a user belongs to other groups.
 
 Streamarr checks access on every request. Disabling MCP suspends existing clients. To permanently disconnect a client, revoke its access.
 
@@ -31,7 +31,7 @@ The client receives a short-lived access token and a refresh token that changes 
 
 ### Use a manual key
 
-1. Sign in and open **Settings → Integrations**. If the MCP option is missing, ask your administrator to check the server, group and account permissions. Administrators can manage manual MCP keys under **Administration → Users → Edit → Access → MCP access**.
+1. Sign in and open **Settings → Integrations**. If the MCP option is missing, ask your administrator to check the server, group and account permissions. Administrators can manage manual MCP keys under **Administration → Users → Access → MCP access**.
 2. Select **+** at the bottom right and choose **MCP**. Name the client, review the optional permissions and select **Create key**. Store the key immediately in the client's secret store. Streamarr only shows it once.
 3. Enter the raw key in the client's bearer-token field. If it accepts HTTP headers instead, set `Authorization` to `Bearer <key>`. Keep the key out of URLs, prompts and shared configuration files.
 4. Give each client a different key. To disconnect a client, select **Revoke key** on its card and confirm.

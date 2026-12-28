@@ -37,6 +37,7 @@ const room = computed(() => party.activeParty)
 const single = computed(() => room.value?.game_mode === 'single')
 const viewer = computed(() => party.connectedMembers.find((m) => m.user_id === auth.user?.guid))
 const action = computed(() => {
+  if (auth.user?.party_control === false) return null
   const me = viewer.value
   if (!me || !room.value?.game_session_id || room.value.controllers_available == null) return null
   if (props.recipient)

@@ -140,51 +140,84 @@ it('keeps individual library inheritance distinct from explicit denial', async (
   streams.vm.$emit('update:modelValue', '')
   expect(values.max_concurrent_streams).toBeNull()
 })
-it('omits remote access and schedules even on reset, and leaves the form intact on a failed reset', async () => {
+it('sends only changed account controls and protects login policy on a reset', async () => {
   const saved = {
+    ...permissionDefaults(true),
     allowed_libraries: [],
     max_game_streams: 0,
     favorites_permanent: false,
     game_launchers_enabled: true,
+    remote_access_enabled: false,
+    access_schedules: [{ day_of_week: 'sunday', start_hour: 4, end_hour: 20 }],
   }
-  api.get.mockResolvedValueOnce({
-    data: { ...saved, remote_access_enabled: false, access_schedules: [{ start_hour: 4 }] },
-  })
+  api.get.mockResolvedValueOnce({ data: saved })
   show(UserPermissionOverridesForm, { userGuid: 'restricted' })
   await flushPromises()
   await page.vm.savePermissionOverrides()
-  expect(api.put).toHaveBeenCalledWith('/api/users/restricted/permission-overrides', saved)
+  expect(api.put).not.toHaveBeenCalled()
+  page.vm.permOverrides.max_game_streams = 1
+  const next = { ...saved, max_game_streams: 1 }
+  api.put.mockResolvedValueOnce({ data: next })
+  await page.vm.savePermissionOverrides()
+  expect(api.put).toHaveBeenCalledWith('/api/users/restricted/permission-overrides', {
+    max_game_streams: 1,
+  })
   page.vm.confirmReset()
   expect(api.put).toHaveBeenCalledTimes(1)
   api.put.mockRejectedValueOnce(new Error('failed'))
   confirm.mock.calls[0][0]()
   await flushPromises()
-  expect(page.vm.permOverrides).toEqual(saved)
+  expect(page.vm.permOverrides).toEqual(next)
   const reset = api.put.mock.calls[1][1]
   expect(reset).not.toHaveProperty('remote_access_enabled')
   expect(reset).not.toHaveProperty('access_schedules')
   expect(reset).toMatchObject({
     allowed_libraries: null,
-    game_launchers_enabled: false,
+    game_launchers_enabled: null,
     mcp_enabled: null,
     favorites_permanent: null,
   })
 })
 
-it('does not send group or user-only fields from the server defaults', async () => {
+it('shares all 31 permissions and never writes group metadata or unchanged settings as server limits', async () => {
   show(PermissionDefaultsCard)
   await flushPromises()
   const form = page.findComponent({ name: 'SettingsForm' })
+  const fields = page.findComponent(PermissionFields)
+  const current = fields.props('modelValue')
+  expect(Object.keys(permissionDefaults()).sort()).toEqual(
+    Object.keys(permissionDefaults(true)).sort(),
+  )
+  expect(Object.keys(permissionDefaults())).toHaveLength(31)
+  expect(fields.find('[data-library="games"]').exists()).toBe(true)
+  expect(fields.find('[data-right="party_join"]').exists()).toBe(true)
   await form.vm.submit()
-  expect(api.put).toHaveBeenCalledWith('defaults', {
-    mcp_enabled: false,
-    allowed_libraries: [],
-    max_concurrent_streams: 1,
-    max_concurrent_transcodings: 1,
-    max_game_streams: 0,
-    max_video_quality: 'uhd',
-    max_audio_quality: 'lossless',
-  })
+  expect(api.put).not.toHaveBeenCalled()
+  const changes = {
+    game_launchers_enabled: true,
+    mcp_enabled: true,
+    party_join: false,
+    request_access: true,
+    request_time: true,
+    request_outside_hours: true,
+    parental_max_age: 12,
+    max_concurrent_transcodings: 0,
+    library_rules: { games: { only_allowed: true } },
+    access_schedules: [{ day_of_week: 'wednesday', start_hour: 1, end_hour: 12 }],
+    remote_access_enabled: false,
+    favorites_permanent: true,
+    playback_limit: 2,
+    indexer_downloads_limit: 3,
+    offline_download_limit: 1,
+    prefetch_limit: 2,
+    indexer_api_requests_limit: 0,
+    on_demand_fetch_limit: 1,
+  }
+  Object.assign(current, changes, { name: 'not shared', unrelated: false })
+  await nextTick()
+  api.put.mockResolvedValueOnce(current)
+  await form.vm.submit()
+  expect(api.put).toHaveBeenCalledWith('defaults', changes)
 })
 it('pages the entire list of active group choices and uses the existing membership endpoints', async () => {
   api.get
@@ -245,6 +278,10 @@ it('cannot send a previous user’s form to another account during a route chang
   show(EditUserPage, {}, { UserBasicInfoForm: true, UserHeaderCard: true })
   await flushPromises()
   expect(page.vm.record.guid).toBe('alpha')
+  expect(page.findAll('.access-tabs .q-tab').map((tab) => tab.text())).toEqual([
+    de.editUser.accountTab,
+    de.editUser.playTab,
+  ])
   expect(api.get).toHaveBeenCalledTimes(1)
   route.params.guid = 'beta'
   await page.vm.saveAccount()
@@ -264,3 +301,44 @@ it('uses the single account form for creation and never sends an empty local pas
   expect(api.post).toHaveBeenCalledWith('/api/users', values)
   expect(api.put).not.toHaveBeenCalled()
 })
+
+it.each(['user', 'group'])(
+  'keeps inheritance distinct from blocking all game platforms for a %s',
+  async (scope) => {
+    const values = reactive(permissionDefaults(scope === 'user'))
+    show(
+      PermissionFields,
+      { scope, modelValue: values },
+      { QExpansionItem: { template: '<div><slot /></div>' } },
+    )
+    expect(api.get).not.toHaveBeenCalled()
+    const toggle = () => page.getComponent('[data-platform-toggle]')
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    toggle().vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(values.library_rules).toBeNull()
+    expect(page.text()).toContain(de.access.platformLoadFailed)
+    api.get.mockResolvedValueOnce({
+      data: {
+        allowed_platforms: ['Super Nintendo', 'pc'],
+        game_platforms: [
+          { slug: 'snes', value: 'Super Nintendo', label: 'SNES' },
+          { slug: 'pc', value: 'pc', label: 'PC' },
+          { slug: 'n64', value: 'n64', label: 'Nintendo 64' },
+        ],
+      },
+    })
+    toggle().vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(api.get).toHaveBeenLastCalledWith('/api/libraries/games/config')
+    expect(values.library_rules).toEqual({ games: { platforms: [] } })
+    const picker = page.getComponent({ name: 'GamePlatformSelect' })
+    expect(picker.props('platforms').map((p) => p.value)).toEqual(['snes', 'pc'])
+    picker.vm.$emit('update:modelValue', ['snes'])
+    await nextTick()
+    expect(values.library_rules.games.platforms).toEqual(['snes'])
+    expect(page.get('[data-right="game_launchers_enabled"]').attributes('disable')).toBe('true')
+    toggle().vm.$emit('update:modelValue', false)
+    expect(values.library_rules).toBeNull()
+  },
+)

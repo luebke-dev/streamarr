@@ -1,83 +1,85 @@
 <template>
   <CouchPair v-if="joining" @close="joining = false" @paired="$emit('paired')" />
   <section v-else>
-    <div class="row q-col-gutter-sm" role="group" :aria-label="t('party.couch.mode')">
-      <div v-for="mode in modes" :key="mode.id" class="col">
-        <button
-          class="couch-option"
-          :aria-pressed="split === mode.split"
-          @click="split = mode.split"
-        >
-          <q-icon :name="mode.icon" size="24px" aria-hidden="true" />
-          <span>{{ t('party.couch.' + mode.id) }}</span>
-        </button>
-      </div>
-    </div>
-    <p class="text-body2 text-grey-4 q-mt-sm q-mb-md">
-      {{ t(split ? 'party.couch.splitHint' : 'party.couch.sameHint') }}
-    </p>
-    <div class="row items-center q-mb-md">
-      <label class="col">{{ t('party.couch.players') }}</label>
-      <q-btn-toggle
-        v-model="count"
-        flat
-        no-caps
-        toggle-color="primary"
-        :options="counts"
-        :aria-label="t('party.couch.players')"
-      />
-    </div>
-    <q-select
-      v-if="split"
-      v-model="layout"
-      :options="layouts"
-      emit-value
-      map-options
-      dense
-      dark
-      outlined
-      :label="t('party.couch.layout')"
-      class="q-mb-md"
-    />
-    <template v-if="split">
-      <section v-for="(slot, index) in seats" :key="index" class="screen-options q-mt-sm">
-        <div class="row items-center justify-between q-mb-sm">
-          <span>{{ t('party.couch.player', { n: index + 2 }) }}</span>
-          <q-btn-toggle
-            v-model="slot.kind"
-            dense
-            no-caps
-            flat
-            toggle-color="primary"
-            :options="profiles"
-            :aria-label="t('party.couch.player', { n: index + 2 })"
-          />
+    <template v-if="auth.user?.party_create !== false">
+      <div class="row q-col-gutter-sm" role="group" :aria-label="t('party.couch.mode')">
+        <div v-for="mode in modes" :key="mode.id" class="col">
+          <button
+            class="couch-option"
+            :aria-pressed="split === mode.split"
+            @click="split = mode.split"
+          >
+            <q-icon :name="mode.icon" size="24px" aria-hidden="true" />
+            <span>{{ t('party.couch.' + mode.id) }}</span>
+          </button>
         </div>
-        <q-toggle v-model="slot.same" :label="t('party.couch.sameGame')" />
-      </section>
-      <p class="text-caption text-grey-5 q-mt-sm q-mb-none">{{ t('party.couch.guestHint2') }}</p>
-      <p class="text-caption text-grey-5 q-mt-sm q-mb-none" v-if="has('guest')">
-        {{ t('party.couch.guestHint') }}
+      </div>
+      <p class="text-body2 text-grey-4 q-mt-sm q-mb-md">
+        {{ t(split ? 'party.couch.splitHint' : 'party.couch.sameHint') }}
       </p>
-      <p class="text-caption text-grey-5 q-mt-sm q-mb-none" v-if="has('account')">
-        {{ t('party.couch.accountHint') }}
-      </p>
-    </template>
-    <p v-if="overLimit" role="alert" class="text-warning q-mt-sm q-mb-none">
-      {{ t('party.couch.streamLimit', { required: requiredSlots, limit }) }}
-    </p>
-    <div class="row justify-end q-mt-md">
-      <q-btn
-        no-caps
-        color="primary"
-        unelevated
-        icon="mdi-controller"
-        :label="t('party.browseGames')"
-        :disable="overLimit"
-        @click="start"
+      <div class="row items-center q-mb-md">
+        <label class="col">{{ t('party.couch.players') }}</label>
+        <q-btn-toggle
+          v-model="count"
+          flat
+          no-caps
+          toggle-color="primary"
+          :options="counts"
+          :aria-label="t('party.couch.players')"
+        />
+      </div>
+      <q-select
+        v-if="split"
+        v-model="layout"
+        :options="layouts"
+        emit-value
+        map-options
+        dense
+        dark
+        outlined
+        :label="t('party.couch.layout')"
+        class="q-mb-md"
       />
-    </div>
-    <q-separator dark class="q-mt-md q-mb-sm" />
+      <template v-if="split">
+        <section v-for="(slot, index) in seats" :key="index" class="screen-options q-mt-sm">
+          <div class="row items-center justify-between q-mb-sm">
+            <span>{{ t('party.couch.player', { n: index + 2 }) }}</span>
+            <q-btn-toggle
+              v-model="slot.kind"
+              dense
+              no-caps
+              flat
+              toggle-color="primary"
+              :options="profiles"
+              :aria-label="t('party.couch.player', { n: index + 2 })"
+            />
+          </div>
+          <q-toggle v-model="slot.same" :label="t('party.couch.sameGame')" />
+        </section>
+        <p class="text-caption text-grey-5 q-mt-sm q-mb-none">{{ t('party.couch.guestHint2') }}</p>
+        <p class="text-caption text-grey-5 q-mt-sm q-mb-none" v-if="has('guest')">
+          {{ t('party.couch.guestHint') }}
+        </p>
+        <p class="text-caption text-grey-5 q-mt-sm q-mb-none" v-if="has('account')">
+          {{ t('party.couch.accountHint') }}
+        </p>
+      </template>
+      <p v-if="overLimit" role="alert" class="text-warning q-mt-sm q-mb-none">
+        {{ t('party.couch.streamLimit', { required: requiredSlots, limit }) }}
+      </p>
+      <div class="row justify-end q-mt-md">
+        <q-btn
+          no-caps
+          color="primary"
+          unelevated
+          icon="mdi-controller"
+          :label="t('party.browseGames')"
+          :disable="overLimit"
+          @click="start"
+        />
+      </div>
+      <q-separator dark class="q-mt-md q-mb-sm" />
+    </template>
     <q-btn
       flat
       no-caps
@@ -93,6 +95,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useAuthStore } from 'src/shared/session/auth'
 import { accountPermissions } from 'src/shared/session/accountPermissions'
 import { useI18n } from 'vue-i18n'
 import { usePartyStore } from 'src/features/parties/party'
@@ -104,6 +107,7 @@ const { t } = useI18n()
 const party = usePartyStore()
 const count = ref(2)
 const split = ref(false)
+const auth = useAuthStore()
 const joining = ref(false)
 const layout = ref('auto')
 const layouts = computed(() =>

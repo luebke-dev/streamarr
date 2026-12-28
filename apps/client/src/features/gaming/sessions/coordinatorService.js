@@ -1,4 +1,5 @@
 import { api } from 'src/shared/api/client'
+import { approvalParams, bindApproval } from 'src/features/playback/approval'
 
 // Coordinator game-streaming API. Kept in the services layer so components and
 // composables don't import the HTTP client directly (see eslint.config.js — the
@@ -21,7 +22,9 @@ export async function launchGameSession(
     couch = null,
   } = {},
 ) {
+  const grant = approvalParams(mediaGuid)
   const response = await api.post(`/api/coordinator/launch/${mediaGuid}`, {
+    ...grant,
     width,
     height,
     fps,
@@ -31,6 +34,7 @@ export async function launchGameSession(
     ...(controllers > 1 ? { controllers } : {}),
     ...(couch ? { couch } : {}),
   })
+  bindApproval(mediaGuid, response.data, grant.access_request)
   return response.data
 }
 
@@ -47,7 +51,11 @@ export async function couchScreen(operation, data) {
  * download/availability status, for the player's version picker.
  */
 export async function getGamePlatforms(mediaGuid) {
-  const response = await api.get(`/api/coordinator/platforms/${mediaGuid}`)
+  const params = approvalParams(mediaGuid)
+  const response = await api.get(
+    `/api/coordinator/platforms/${mediaGuid}`,
+    ...(params.access_request ? [{ params }] : []),
+  )
   return response.data
 }
 
@@ -100,6 +108,7 @@ export async function gamePreflight(mediaId) {
     '/api/coordinator/preflight/' + encodeURIComponent(mediaId),
     null,
     {
+      ...(approvalParams(mediaId).access_request ? { params: approvalParams(mediaId) } : {}),
       timeout: 3500,
     },
   )

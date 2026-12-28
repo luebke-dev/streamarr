@@ -37,11 +37,19 @@
               </div>
             </div>
             <q-btn
-              v-if="episode.availability_status !== 'unavailable' || episode.files?.length"
-              :aria-label="$t('common.play') + ' · ' + episode.title"
+              v-if="
+                episode.playback_denial ||
+                episode.availability_status !== 'unavailable' ||
+                episode.files?.length
+              "
+              :aria-label="
+                $t(episode.playback_denial ? 'access.locked' : 'common.play') +
+                ' · ' +
+                episode.title
+              "
               round
               color="primary"
-              icon="mdi-play"
+              :icon="episode.playback_denial ? 'mdi-lock-outline' : 'mdi-play'"
               size="md"
               class="q-ml-md"
               @click.stop="$emit('play-episode', episode)"

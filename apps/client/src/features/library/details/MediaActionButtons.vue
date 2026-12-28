@@ -8,12 +8,13 @@
       :label="playLabel"
       :aria-label="playLabel"
       data-tv-default
-      :data-tv-play="!playLoading && playIcon === 'mdi-play' ? '' : undefined"
-      @tv-play="!playLoading && playIcon === 'mdi-play' && $emit('play')"
+      :data-tv-play="!playDisabled && !playLoading && playIcon === 'mdi-play' ? '' : undefined"
+      @tv-play="!playDisabled && !playLoading && playIcon === 'mdi-play' && $emit('play')"
       :outline="playOutline"
       size="md"
       @click="$emit('play')"
       :loading="playLoading"
+      :disable="playDisabled"
     />
 
     <!-- Add to List Button -->
@@ -149,6 +150,7 @@ const props = defineProps({
   playOutline: { type: Boolean, default: false },
 
   // Loading props
+  playDisabled: Boolean,
   playLoading: { type: Boolean, default: false },
   favoriteLoading: { type: Boolean, default: false },
   playedLoading: { type: Boolean, default: false },

@@ -17,7 +17,13 @@ Under **My account**, choose [Viewing History](history.md) to return to a previo
 - **My Devices** lets you review active devices and remove access.
 - **Integrations** lists your [Home Assistant](home-assistant.md) and [MCP](../administration/mcp.md) connections. Review permissions and last use, disconnect an app or select **+** to create a personal key.
 
-Open **Settings → Profile → Parental control** to see the age limit set by the server administrator. With a limit, unrated movies, shows and games are hidden. Episodes without a rating use the season or show rating. Unrated music and books remain available. Ask the administrator to [change your age limit](../administration/user-management.md#parental-control).
+## My permissions
+
+Open **Settings → Profile → My permissions** to see your age limit, library access, party permissions and their sources. Expand a library to check its schedule, remaining time and when a budget resets. Expand **Games** to see the platforms you can use. If a game has several versions, you can select an allowed version on its detail page. Only a server administrator can [change these rules](../administration/user-management.md#parental-control).
+
+If the Play button says **Request access**, select it once. It shows **Requested** while an administrator reviews it. After approval, choose **Play once** within 30 minutes. Pausing keeps the same playback open. Ending it uses the approval.
+
+If you have five minutes or less left, the library in your profile can offer **Request more time** or **Request a time window**. Extra minutes cover any title you can play in that library. A time window changes the allowed hours. Your administrator decides which requests are available.
 
 ## Home and libraries
 

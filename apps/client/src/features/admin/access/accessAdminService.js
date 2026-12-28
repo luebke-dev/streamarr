@@ -17,11 +17,6 @@ export async function createUser(userData) {
   return response.data
 }
 
-export async function setUserAgeLimit(guid, age) {
-  const response = await api.put(`/api/users/${guid}/parental-control`, { parental_max_age: age })
-  return response.data.parental_max_age
-}
-
 // --- Account detail panels ---
 
 export async function getUserViewingHistory(guid, page, perPage) {

@@ -391,7 +391,14 @@
             <q-tooltip>{{ $t('playPage.nativeGame.resume') }}</q-tooltip>
           </q-btn>
           <q-btn
-            v-if="localPads > 1 && !partyHere && !guest && !editing"
+            v-if="
+              auth.user?.party_create !== false &&
+              auth.user?.party_control !== false &&
+              localPads > 1 &&
+              !partyHere &&
+              !guest &&
+              !editing
+            "
             flat
             dense
             round

@@ -1,5 +1,8 @@
-export const LIBRARY_OPTIONS = ['movies', 'series', 'games', 'books', 'music']
+import { libraryKeys, libraryLabel } from 'src/shared/utils/libraryAccess'
+export const LIBRARY_OPTIONS = libraryKeys
 
+export const REQUEST_RIGHTS = ['request_access', 'request_time', 'request_outside_hours']
+export const PARTY_RIGHTS = ['party_join', 'party_create', 'party_control']
 export const VIDEO_QUALITY_OPTIONS = [
   { label: 'SD', value: 'sd' },
   { label: 'HD (720p)', value: 'hd' },
@@ -41,7 +44,7 @@ export const RATE_LIMITS = [
 ]
 
 export function buildLibraryOptions(t) {
-  return LIBRARY_OPTIONS.map((value) => ({ value, label: t(value === 'series' ? 'shows' : value) }))
+  return LIBRARY_OPTIONS.map((value) => ({ value, label: libraryLabel(t, value) }))
 }
 
 // Null inherits a limit on an account. Zero is an explicit restriction, and
@@ -49,6 +52,10 @@ export function buildLibraryOptions(t) {
 export function permissionDefaults(individual = false) {
   const values = {
     allowed_libraries: individual ? null : [],
+    ...Object.fromEntries(REQUEST_RIGHTS.map((key) => [key, individual ? null : false])),
+    ...Object.fromEntries(PARTY_RIGHTS.map((key) => [key, individual ? null : true])),
+    parental_max_age: null,
+    library_rules: null,
     mcp_enabled: individual ? null : true,
     max_concurrent_streams: individual ? null : 1,
     max_game_streams: individual ? null : 0,
@@ -57,7 +64,9 @@ export function permissionDefaults(individual = false) {
     max_audio_quality: individual ? null : 'lossless',
     favorites_permanent: individual ? null : false,
   }
-  if (individual) values.game_launchers_enabled = false
+  values.game_launchers_enabled = null
+  values.remote_access_enabled = null
+  values.access_schedules = null
   for (const [name, , period] of RATE_LIMITS) {
     values[name + '_limit'] = null
     values[name + '_period_minutes'] = individual ? null : period
@@ -65,12 +74,15 @@ export function permissionDefaults(individual = false) {
   return values
 }
 
-// Only write settings owned by this form. In particular a reset must leave
-// access schedules and remote access untouched.
-export function editableOverrides(data) {
+// Shared whitelist for server and account writes. Keep directory metadata out.
+export function editableOverrides(data, previous) {
   return Object.fromEntries(
     Object.keys(permissionDefaults(true))
-      .filter((key) => Object.hasOwn(data, key))
+      .filter(
+        (key) =>
+          Object.hasOwn(data, key) &&
+          (!previous || JSON.stringify(data[key]) !== JSON.stringify(previous[key])),
+      )
       .map((key) => [key, data[key]]),
   )
 }

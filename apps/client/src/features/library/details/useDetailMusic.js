@@ -47,7 +47,7 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
     return mediaItem.value?.guid === item.guid ? tracks : null
   }
 
-  async function playTrack(selected, artistTracks) {
+  async function playTrack(selected, artistTracks, once = false) {
     try {
       const tracks = await musicSelection(selected, artistTracks)
       if (!tracks) return
@@ -56,6 +56,7 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
         return
       }
       const index = selected ? tracks.findIndex((track) => track.guid === selected.guid) : 0
+      if (once) return await player.play(tracks[index], [tracks[index]], 0, 0)
       await playTracks(tracks, index, 0, (device) =>
         $q.notify({ message: t('audioPlayer.sentToDevice', { device }), timeout: 2400 }),
       )

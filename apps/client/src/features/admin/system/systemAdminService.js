@@ -65,16 +65,6 @@ export async function saveSystemSettings(changes) {
   return (await api.put('/api/settings/system', changes)).data
 }
 
-export async function getFavoritesSettings() {
-  const response = await api.get('/api/settings/favorites')
-  return response.data
-}
-
-export async function saveFavoritesSettings(payload) {
-  const response = await api.put('/api/settings/favorites', payload)
-  return response.data
-}
-
 export async function getAutomationSettings() {
   const response = await api.get('/api/settings/automation')
   return response.data

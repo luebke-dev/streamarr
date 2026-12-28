@@ -47,10 +47,21 @@ it.each([
     thread: [{ at: '2026-01-15T12:00:00Z', status: 'pending', text: 'Example', author: null }],
     ...(view === 'issues' && { reason: 'bad_audio', automation_state: 'manual' }),
   }
-  request.mockResolvedValue({ data: [{ title: 'City', user: 'Alex', entry }] })
+  request.mockImplementation(async ({ url }) => ({
+    data: url.endsWith('/access') ? [] : [{ title: 'City', user: 'Alex', entry }],
+  }))
   await show(AcquisitionPage, { view, personal })
   const url = '/api/acquisition/' + view
-  expect(request).toHaveBeenCalledExactlyOnceWith(
+  expect(request).toHaveBeenCalledTimes(view === 'requests' ? 2 : 1)
+  if (view === 'requests')
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: '/api/acquisition/access',
+        method: 'get',
+        params: { mine: personal, offset: 0 },
+      }),
+    )
+  expect(request).toHaveBeenCalledWith(
     expect.objectContaining({
       method: 'get',
       url,
@@ -67,7 +78,7 @@ it.each([
   await buttons[personal ? 1 : 0].trigger('click')
   await flushPromises()
   expect(request).toHaveBeenNthCalledWith(
-    2,
+    view === 'requests' ? 3 : 2,
     expect.objectContaining({ url: url + '/abc', method: 'post', data: { action, text: '' } }),
   )
 })

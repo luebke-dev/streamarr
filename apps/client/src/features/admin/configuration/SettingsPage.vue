@@ -134,10 +134,6 @@ import { useQuasar } from 'quasar'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { publicOrigin } from 'src/shared/utils/publicOrigin'
 import {
-  getFavoritesSettings,
-  saveFavoritesSettings,
-} from 'src/features/admin/system/systemAdminService'
-import {
   getInactivitySettings,
   saveInactivitySettings,
 } from 'src/features/admin/game-runtimes/gameRuntimesService'
@@ -185,7 +181,6 @@ async function saveServer({ site_name, app_url }) {
   return serverValues()
 }
 const pending = reactive(new Set())
-const favorites = ref(null)
 function flag(name, load, save) {
   return {
     name,
@@ -199,24 +194,13 @@ const features = [
   flag('invites', settings.fetchInviteSettings, settings.updateInviteSettings),
   flag('friends', settings.fetchFriendsSettings, settings.updateFriendsSettings),
   flag('subscriptions', settings.fetchSubscriptionSettings, settings.updateSubscriptionSettings),
-  {
-    name: 'favorites',
-    enabled: () => !!favorites.value?.favorites_permanent,
-    failed: () => !favorites.value && !pending.has('favorites'),
-    load: async () => {
-      favorites.value = await getFavoritesSettings()
-    },
-    save: async (enabled) => {
-      favorites.value = await saveFavoritesSettings({ favorites_permanent: enabled })
-    },
-  },
 ]
 async function loadFlag(item) {
   pending.add(item.name)
   try {
     await item.load()
   } catch {
-    if (item.name === 'favorites') favorites.value = null
+    // The feature store exposes the failed state and retries on refresh.
   } finally {
     pending.delete(item.name)
   }

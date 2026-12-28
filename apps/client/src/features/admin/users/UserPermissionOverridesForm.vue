@@ -7,20 +7,15 @@
       <q-skeleton v-else-if="reading || !permOverrides" height="96px" />
       <q-form v-else @submit="savePermissionOverrides" class="access-stack">
         <p class="access-note">{{ t('editUser.permissionOverridesHint') }}</p>
-        <PermissionFields v-model="permOverrides" scope="user" :busy="permLoading">
-          <template v-if="!administrator" #launcher>
-            <div class="q-mt-sm">
-              <q-toggle
-                v-model="permOverrides.game_launchers_enabled"
-                :disable="permLoading || (ageRestricted && !permOverrides.game_launchers_enabled)"
-                :label="t('launchers.allow')"
-              />
-              <p class="access-note">
-                {{ t(ageRestricted ? 'launchers.restricted' : 'launchers.grantHint') }}
-              </p>
-            </div>
-          </template>
-        </PermissionFields>
+        <PermissionFields
+          v-model="permOverrides"
+          scope="user"
+          :busy="permLoading"
+          :administrator="administrator"
+          :restricted-launchers="groupRestrictsLaunchers"
+          :server-limits="serverLimits"
+          :server-age="serverAge"
+        />
         <div class="access-actions">
           <q-btn
             flat
@@ -60,19 +55,27 @@ import PermissionFields from 'src/features/admin/access/PermissionFields.vue'
 const props = defineProps({
   userGuid: { type: String, required: true },
   administrator: Boolean,
-  ageRestricted: Boolean,
+  groupRestrictsLaunchers: Boolean,
+  serverAge: Number,
+  serverLimits: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['saved'])
 const { t } = useI18n()
 const q = useQuasar()
 const permLoading = ref(false)
+let original = {}
 const {
   data: permOverrides,
   loading: reading,
   error,
   refresh,
 } = useAsyncResource(
-  async () => editableOverrides(await getUserPermissionOverrides(props.userGuid)),
+  async () => {
+    const guid = props.userGuid
+    const values = editableOverrides(await getUserPermissionOverrides(guid))
+    if (guid === props.userGuid) original = JSON.parse(JSON.stringify(values))
+    return values
+  },
   { immediate: true, watch: () => props.userGuid },
 )
 usePageRefresh(refresh, 15000, { enabled: () => !!error.value && !reading.value })
@@ -82,9 +85,11 @@ async function persist(values) {
   const guid = props.userGuid
   permLoading.value = true
   try {
-    await updateUserPermissionOverrides(guid, values)
+    const saved = await updateUserPermissionOverrides(guid, values)
     if (guid !== props.userGuid) return
-    permOverrides.value = values
+    const next = saved ? editableOverrides(saved) : { ...permOverrides.value, ...values }
+    permOverrides.value = next
+    original = JSON.parse(JSON.stringify(next))
     q.notify({ type: 'positive', message: t('editUser.permissionsSaved') })
     emit('saved')
   } catch {
@@ -94,10 +99,16 @@ async function persist(values) {
   }
 }
 function savePermissionOverrides() {
-  if (permOverrides.value) return persist(editableOverrides(permOverrides.value))
+  if (!permOverrides.value) return
+  const changes = editableOverrides(permOverrides.value, original)
+  if (Object.keys(changes).length) return persist(changes)
 }
 function resetPermissionOverrides() {
-  return persist(permissionDefaults(true))
+  const values = permissionDefaults(true)
+  // Resetting library controls must never accidentally unlock remote login.
+  delete values.remote_access_enabled
+  delete values.access_schedules
+  return persist(values)
 }
 function confirmReset() {
   const guid = props.userGuid

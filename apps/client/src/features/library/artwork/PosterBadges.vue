@@ -18,12 +18,28 @@
     <span v-if="remaining">{{ remaining }}</span>
   </span>
   <div
-    v-if="source || badges?.resolution || badges?.hdr || badges?.format || gameTime"
+    v-if="
+      badges?.playback_denial ||
+      source ||
+      badges?.resolution ||
+      badges?.hdr ||
+      badges?.format ||
+      gameTime
+    "
     class="file-badges q--avoid-card-border"
     :class="{ 'above-progress': inset && badges?.progress }"
     :aria-label="description || undefined"
     role="group"
   >
+    <q-icon
+      v-if="badges?.playback_denial"
+      name="mdi-lock-outline"
+      color="white"
+      size="15px"
+      role="img"
+      :aria-label="t('access.locked')"
+      :title="t('access.locked')"
+    />
     <q-icon
       v-if="source"
       :name="source.icon"

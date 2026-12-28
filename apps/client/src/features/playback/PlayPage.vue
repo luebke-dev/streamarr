@@ -33,6 +33,7 @@
     <BookReader
       v-else-if="status === 'book-reading'"
       :key="bookFileUrl"
+      @reading="startReading"
       :file-url="bookFileUrl"
       @back="goBack"
       :format="bookFormat"
@@ -356,6 +357,7 @@ import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.
 import { useStreamSwap } from 'src/features/playback/useStreamSwap'
 import { usePlaybackStatus } from 'src/features/playback/usePlaybackStatus'
 import { useVideoPlayerEvents } from 'src/features/playback/useVideoPlayerEvents'
+import { useReadingPresence } from 'src/features/books/useReadingPresence'
 import { useBookPlayback } from 'src/features/books/useBookPlayback'
 import { usePlaybackTitles } from 'src/features/playback/usePlaybackTitles'
 import { useNativePlaybackExtras } from 'src/features/playback/native/useNativePlaybackExtras'
@@ -1917,6 +1919,7 @@ function leavePlayback() {
 const goBack = () => {
   playbackNavigation.back()
 }
+const startReading = useReadingPresence({ wsStore, status, uuid, contentInfo, goBack, localOnly })
 
 // Trust the actual decoder over the last WebSocket heartbeat. A delayed
 // command must never replace a different episode, group or game.

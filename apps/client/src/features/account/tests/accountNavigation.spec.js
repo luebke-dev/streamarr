@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { createI18n, useI18n } from 'vue-i18n'
 import { h, nextTick, reactive } from 'vue'
 import { Dialog, Notify } from 'quasar'
+import { accountPermissions } from 'src/shared/session/accountPermissions'
 import SecuritySection from 'src/features/account/SecuritySection.vue'
 import { getCurrentUser, updateUserPassword, deleteUser } from 'src/shared/session/userApi'
 import AccountButton from 'src/features/account/AccountButton.vue'
@@ -46,6 +47,9 @@ vi.mock('quasar', async (real) => ({
   ...(await real()),
   Dialog: { create: vi.fn() },
   Notify: { create: vi.fn() },
+}))
+vi.mock('src/shared/session/accountPermissions', () => ({
+  accountPermissions: vi.fn(async () => null),
 }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('src/features/settings/settings', () => ({ useSettingsStore: () => settings }))
@@ -196,15 +200,24 @@ describe('Account overview', () => {
     [0, de.settings.allAgesOnly],
     [12, 'Bis 12 Jahre'],
   ])('shows the read-only age limit (%s) only on the profile', async (age, label) => {
-    getCurrentUser.mockResolvedValueOnce({ ...user, parental_max_age: age })
+    getCurrentUser.mockResolvedValueOnce({ ...user, parental_max_age: null })
+    accountPermissions.mockResolvedValueOnce({
+      parental_max_age: age,
+      age_sources: age == null ? [] : [{ group: 'Kinder', age }],
+      allowed_libraries: ['games'],
+    })
     route.query = { section: 'profile' }
     const page = await render(Settings)
     const panel = page
       .findAll('.q-card')
       .find((card) => card.text().includes(de.settings.parentalControl))
-    expect(panel.get('.q-badge').text()).toBe(label)
+    const ageRule = panel.get('.age-rule')
+    expect(panel.text()).toContain(de.access.ctaAccount)
+    expect(page.findAll('.age-rule')).toHaveLength(1)
+    expect(ageRule.get('.q-badge').text()).toBe(label)
+    if (age != null) expect(ageRule.text()).toContain('Kinder')
     expect(panel.text()).toContain(de.settings.ageManaged)
-    expect(panel.find('input, button, select, [role="combobox"]').exists()).toBe(false)
+    expect(ageRule.find('input, button, select, [role="combobox"]').exists()).toBe(false)
 
     route.query = { section: 'playback' }
     await nextTick()

@@ -48,6 +48,9 @@
             </AdminPanel>
           </div>
         </q-tab-panel>
+        <q-tab-panel name="access" class="q-pa-none">
+          <UserAccessSection :user="user" />
+        </q-tab-panel>
         <q-tab-panel name="activity" class="q-pa-none">
           <UserActivity :user-guid="guid" />
         </q-tab-panel>
@@ -68,6 +71,7 @@ import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { getUser } from 'src/features/admin/access/accessAdminService'
 import { formatDate } from 'src/shared/composables/useMediaFormatters'
 import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
+import UserAccessSection from './UserAccessSection.vue'
 import UserDevicesSection from 'src/features/admin/users/UserDevicesSection.vue'
 import UserActivity from 'src/features/admin/users/UserActivity.vue'
 import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
@@ -75,7 +79,7 @@ import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
 const route = useRoute()
 const guid = computed(() => route.params.guid)
 const { t, locale } = useI18n()
-const tabs = ['overview', 'activity', 'devices']
+const tabs = ['overview', 'access', 'activity', 'devices']
 const tab = ref(tabs[0])
 watch(guid, () => {
   tab.value = tabs[0]

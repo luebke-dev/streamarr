@@ -170,7 +170,7 @@ import { registerEpubStyles } from 'src/features/books/epubStyles'
 import { openPages } from 'src/features/books/bookPages'
 import { logger } from 'src/shared/utils/logger'
 
-defineEmits(['back'])
+const emit = defineEmits(['back', 'reading'])
 const props = defineProps({
   fileUrl: { type: String, required: true },
   format: { type: String, required: true },
@@ -276,7 +276,10 @@ async function initFixed() {
     await showPage(
       savedPage >= 1 && savedPage <= pages.count && Number.isInteger(savedPage) ? savedPage - 1 : 0,
     )
-    if (!disposed) document.addEventListener('keyup', handleKey)
+    if (!disposed && !failed.value) {
+      emit('reading')
+      document.addEventListener('keyup', handleKey)
+    }
   } catch {
     if (!disposed) failed.value = true
   }
@@ -430,6 +433,7 @@ async function initEpub() {
       await rendition.display()
     }
     if (disposed) return
+    emit('reading')
     // Keyboard navigation
     for (const [event, handler] of Object.entries(gestures)) rendition.on(event, handler)
     rendition.on('keyup', handleKey)

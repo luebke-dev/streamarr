@@ -24,7 +24,6 @@
         dense
       >
         <q-tab name="account" :label="t('editUser.accountTab')" />
-        <q-tab name="access" :label="t('editUser.accessTab')" />
         <q-tab name="playback" :label="t('editUser.playTab')" />
       </q-tabs>
       <q-tab-panels v-model="tab" keep-alive class="bg-transparent">
@@ -35,42 +34,6 @@
             @submit="saveAccount"
             @cancel="goBack"
           />
-        </q-tab-panel>
-        <q-tab-panel name="access" class="q-pa-none">
-          <div class="access-stack">
-            <AdminPanel
-              v-if="!record.saved.is_superuser"
-              icon="mdi-shield-account-outline"
-              :title="t('settings.parentalControl')"
-            >
-              <div class="access-body access-stack">
-                <p class="access-note">{{ t('settings.parentalControlDescription') }}</p>
-                <AgeRuleForm
-                  :value="record.parental_max_age"
-                  :disabled="saving"
-                  :save="saveAgeLimit"
-                />
-              </div>
-            </AdminPanel>
-            <UserEffectivePermissionsCard ref="effective" :user-guid="guid" />
-            <UserGroupMembership :user="record.saved" @saved="effective?.refresh()" />
-            <UserPermissionOverridesForm
-              :user-guid="guid"
-              :administrator="record.saved.is_superuser"
-              :age-restricted="record.parental_max_age != null"
-              @saved="effective?.refresh()"
-            />
-            <q-card flat class="admin-card">
-              <q-expansion-item v-model="mcpExpanded" icon="mdi-connection" :label="t('mcp.title')">
-                <IntegrationAccess
-                  v-if="mcpExpanded"
-                  :key="guid"
-                  :user-guid="guid"
-                  class="q-pa-md"
-                />
-              </q-expansion-item>
-            </q-card>
-          </div>
         </q-tab-panel>
         <q-tab-panel name="playback" class="q-pa-none">
           <UserPlaybackPreferencesForm :user-guid="guid" />
@@ -86,17 +49,11 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
-import { getUser, createUser, setUserAgeLimit } from 'src/features/admin/access/accessAdminService'
+import { getUser, createUser } from 'src/features/admin/access/accessAdminService'
 import { updateUser, updateUserPassword } from 'src/shared/session/userApi'
-import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
-import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
 import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
-import UserGroupMembership from 'src/features/admin/users/UserGroupMembership.vue'
-import IntegrationAccess from 'src/features/account/integrations/IntegrationAccess.vue'
 import UserBasicInfoForm from 'src/features/admin/users/UserBasicInfoForm.vue'
-import UserEffectivePermissionsCard from 'src/features/admin/users/UserEffectivePermissionsCard.vue'
 import UserPlaybackPreferencesForm from 'src/features/admin/users/UserPlaybackPreferencesForm.vue'
-import UserPermissionOverridesForm from 'src/features/admin/users/UserPermissionOverridesForm.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -104,12 +61,9 @@ const q = useQuasar()
 const { t } = useI18n()
 const guid = computed(() => route.params.guid)
 const tab = ref('account')
-const mcpExpanded = ref(false)
-const effective = ref(null)
 const saving = ref(false)
 watch(guid, () => {
   tab.value = 'account'
-  mcpExpanded.value = false
 })
 
 const {
@@ -144,15 +98,6 @@ usePageRefresh(refresh, 15000, { enabled: () => !!error.value && !loading.value 
 
 function goBack() {
   return router.push('/admin/users')
-}
-async function saveAgeLimit(age) {
-  const current = record.value
-  if (!current?.guid || current.guid !== guid.value || current.saved.is_superuser) return
-  const limit = await setUserAgeLimit(current.guid, age)
-  if (guid.value === current.guid) {
-    current.parental_max_age = limit
-    await effective.value?.refresh()
-  }
 }
 async function saveAccount() {
   const current = record.value

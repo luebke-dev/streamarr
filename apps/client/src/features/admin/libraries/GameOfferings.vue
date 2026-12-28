@@ -6,26 +6,13 @@
         {{ t('adminLibrary.allowedPlatforms') }}
       </h2>
     </div>
-    <q-select
-      :model-value="values.allowed_platforms"
-      :options="filtered"
-      :disable="busy"
-      :label="t('adminLibrary.choosePlatforms')"
-      :hint="t('adminLibrary.allowedPlatformsHint')"
-      stack-label
-      :placeholder="values.allowed_platforms.length ? undefined : t('adminLibrary.allPlatforms')"
+    <GamePlatformSelect
+      v-model="values.allowed_platforms"
       class="q-mt-md"
-      outlined
-      dense
-      multiple
-      use-input
-      input-debounce="0"
-      use-chips
-      clearable
-      emit-value
-      map-options
-      @filter="filter"
-      @update:model-value="values.allowed_platforms = $event ?? []"
+      :platforms="platforms"
+      :busy="busy"
+      :hint="t('adminLibrary.allowedPlatformsHint')"
+      :empty="t('adminLibrary.allPlatforms')"
     />
   </div>
   <div class="settings-panel">
@@ -79,7 +66,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
+import GamePlatformSelect from './GamePlatformSelect.vue'
 import { useI18n } from 'vue-i18n'
 import GameLauncherIcon from 'src/features/gaming/launchers/GameLauncherIcon.vue'
 
@@ -98,15 +86,6 @@ const hasPc = computed(
       (p) => p.slug === 'pc' && values.value.allowed_platforms.includes(p.value),
     ),
 )
-const search = ref('')
-const filtered = computed(() =>
-  props.platforms.filter((p) => (p.label + ' ' + p.slug).toLowerCase().includes(search.value)),
-)
-function filter(text, update) {
-  update(() => {
-    search.value = text.trim().toLowerCase()
-  })
-}
 </script>
 
 <style scoped>

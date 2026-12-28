@@ -141,19 +141,16 @@
                 </q-form>
               </q-card-section>
             </q-card>
-            <q-card flat bordered class="q-mt-md">
+            <q-card v-if="permissions || rightsError" flat bordered class="q-mt-md">
               <q-card-section>
-                <div class="row items-center q-gutter-sm q-mb-sm">
-                  <q-icon name="mdi-shield-account" size="sm" />
-                  <h2 class="text-h6 q-mb-none">{{ t('settings.parentalControl') }}</h2>
-                  <q-badge v-if="account.parental_max_age !== undefined" color="grey-9">
-                    {{ ageLimitLabel(account.parental_max_age, t) }}
-                  </q-badge>
-                </div>
-                <p class="text-body2 q-mb-xs">{{ t('settings.ageManaged') }}</p>
-                <p class="text-caption text-grey-5 q-mb-none">
-                  {{ t('settings.parentalControlDescription') }}
-                </p>
+                <h2 class="text-h6 q-mt-none q-mb-md">{{ t('access.ctaAccount') }}</h2>
+                <LibraryAccessSummary
+                  v-if="permissions"
+                  personal
+                  :effective="permissions"
+                  @refresh="refreshRights"
+                />
+                <p v-else class="text-warning" role="alert">{{ t('access.failed') }}</p>
               </q-card-section>
             </q-card>
             <q-card flat bordered class="q-mt-md">
@@ -383,7 +380,9 @@
 </template>
 
 <script setup>
-import { ageLimitLabel, getDisplayName } from 'src/shared/utils/userDisplay'
+import LibraryAccessSummary from './LibraryAccessSummary.vue'
+import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
+import { getDisplayName } from 'src/shared/utils/userDisplay'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
@@ -431,7 +430,11 @@ const desktopServerUrl = ref(isDesktop ? getServerUrl() : '')
 // State
 const userInfo = ref({})
 const devicesSection = ref(null)
-const { data: permissions } = useAsyncResource(accountPermissions, { immediate: true })
+const {
+  data: permissions,
+  error: rightsError,
+  refresh: refreshRights,
+} = useAsyncResource(accountPermissions, { immediate: true })
 const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
@@ -528,6 +531,7 @@ const sectionHints = {
   playback: 'settings.playbackDescription',
   language: 'settings.languageDescription',
 }
+usePageRefresh(refreshRights, 15000, { enabled: () => active.value === 'profile' })
 const needsAccount = computed(() => ['profile', 'security', 'language'].includes(active.value))
 const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore.user || {}))
 const displayName = computed(() =>

@@ -174,9 +174,11 @@ beforeEach(() => {
 it('allows a deliberate launcher grant and lets an admin revoke it even after setting an age limit', async () => {
   const url = '/api/users/other/permission-overrides'
   api.get.mockResolvedValueOnce({ data: { max_game_streams: 2, game_launchers_enabled: false } })
-  api.put.mockResolvedValue({ data: {} })
+  api.put.mockImplementation(async (_url, changes) => ({
+    data: { max_game_streams: 2, ...changes },
+  }))
   const page = mount(UserPermissionOverridesForm, {
-    props: { userGuid: 'other', ageRestricted: true },
+    props: { userGuid: 'other', groupRestrictsLaunchers: true },
     global: {
       mocks: { $t: (key) => key },
       stubs: {
@@ -190,22 +192,30 @@ it('allows a deliberate launcher grant and lets an admin revoke it even after se
   })
   await flushPromises()
   expect(api.get).toHaveBeenCalledWith(url)
-  const grant = () => page.get('q-toggle-stub[label="launchers.allow"]')
+  const grant = () => page.get('q-select-stub[data-right="game_launchers_enabled"]')
   expect(grant().attributes('disable')).toBe('true')
-  await page.setProps({ ageRestricted: false })
+  await page.setProps({ groupRestrictsLaunchers: false })
   expect(grant().attributes('disable')).toBe('false')
+  page.vm.permOverrides.parental_max_age = 0
+  await flushPromises()
+  expect(grant().attributes('disable')).toBe('true')
+  delete page.vm.permOverrides.parental_max_age
+  page.vm.permOverrides.library_rules = { games: { block: ['blocked'] } }
+  await flushPromises()
+  expect(grant().attributes('disable')).toBe('true')
+  delete page.vm.permOverrides.library_rules
   page.vm.permOverrides.game_launchers_enabled = true
   await page.vm.savePermissionOverrides()
-  expect(api.put).toHaveBeenCalledWith(url, { max_game_streams: 2, game_launchers_enabled: true })
-  await page.setProps({ ageRestricted: true })
+  expect(api.put).toHaveBeenCalledWith(url, { game_launchers_enabled: true })
+  await page.setProps({ groupRestrictsLaunchers: true })
   expect(grant().attributes('disable')).toBe('false')
   await page.vm.resetPermissionOverrides()
   expect(api.put).toHaveBeenLastCalledWith(
     url,
-    expect.objectContaining({ game_launchers_enabled: false }),
+    expect.objectContaining({ game_launchers_enabled: null }),
   )
   await page.setProps({ administrator: true })
-  expect(page.find('q-toggle-stub[label="launchers.allow"]').exists()).toBe(false)
+  expect(page.find('q-select-stub[data-right="game_launchers_enabled"]').exists()).toBe(false)
   page.unmount()
 })
 

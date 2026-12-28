@@ -6,6 +6,7 @@
  */
 
 import { api } from 'src/shared/api/client'
+import { approvalParams, bindApproval } from './approval'
 import { getServerUrl } from 'src/platform/authStorage'
 import { getCodecCapabilities } from 'src/platform/capabilities'
 
@@ -87,7 +88,9 @@ export async function startPlayback(mediaId, options = {}) {
 // Music plays in an audio element on every platform. Its decoder capabilities
 // differ from the native video player, but it uses the same server endpoint.
 export async function requestPlayback(mediaId, params) {
-  const response = await api.post(`/api/play/${mediaId}`, null, { params })
+  const grant = approvalParams(mediaId)
+  const response = await api.post(`/api/play/${mediaId}`, null, { params: { ...params, ...grant } })
+  bindApproval(mediaId, response.data, grant.access_request)
   return response.data
 }
 
@@ -108,7 +111,11 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
     ...options,
   }
 
-  const response = await api.post(`/api/play/${mediaId}/seek`, null, { params })
+  const grant = currentSessionId ? approvalParams(mediaId, currentSessionId) : {}
+  const response = await api.post(`/api/play/${mediaId}/seek`, null, {
+    params: { ...params, ...grant },
+  })
+  bindApproval(mediaId, response.data, grant.access_request, currentSessionId)
   return response.data
 }
 

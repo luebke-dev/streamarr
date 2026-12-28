@@ -12,6 +12,7 @@ import parties from './parties.js'
 import acquisition from './acquisition.js'
 import admin from './admin.js'
 import adminAccess from './adminAccess.js'
+import libraryAccess from './libraryAccess.js'
 import adminLibrary from './adminLibrary.js'
 import hosts from './hosts.js'
 import setup from './setup.js'
@@ -31,6 +32,7 @@ export default {
   ...acquisition,
   ...admin,
   ...adminAccess,
+  ...libraryAccess,
   ...adminLibrary,
   ...hosts,
   ...setup,

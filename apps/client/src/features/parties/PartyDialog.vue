@@ -51,7 +51,11 @@
           indicator-color="primary"
         >
           <q-tab name="join" :label="$t('party.groups')" />
-          <q-tab name="create" :label="$t('party.create')" />
+          <q-tab
+            v-if="auth.user?.party_create !== false"
+            name="create"
+            :label="$t('party.create')"
+          />
           <q-tab v-if="allowGames" name="couch" :label="t('party.couch.title')" />
         </q-tabs>
         <q-separator dark />
@@ -205,6 +209,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useDialogPluginComponent } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { useAuthStore } from 'src/shared/session/auth'
 import { usePartyStore } from 'src/features/parties/party'
 import PartyDetails from './PartyDetails.vue'
 import PartyCouch from './PartyCouch.vue'
@@ -220,8 +225,11 @@ defineEmits([...useDialogPluginComponent.emits])
 const { dialogRef, onDialogHide, onDialogOK, onDialogCancel } = useDialogPluginComponent()
 const { t } = useI18n()
 const router = useRouter()
+const auth = useAuthStore()
 const partyStore = usePartyStore()
-const allowGames = computed(() => props.games && !props.fromPlayer && !props.mediaId)
+const allowGames = computed(
+  () => auth.user?.party_control !== false && props.games && !props.fromPlayer && !props.mediaId,
+)
 const tab = ref('join')
 const room = computed(() => partyStore.activeParty)
 const gameMode = ref('single')

@@ -46,7 +46,6 @@
           @update:model-value="(v) => (values[key] = v === null || v === '' ? null : Number(v))"
         />
       </div>
-      <slot name="launcher" />
     </div>
     <div>
       <q-toggle
@@ -93,59 +92,68 @@
         />
       </div>
     </div>
-    <template v-if="scope !== 'server'">
-      <q-select
-        v-if="individual"
-        v-model="values.favorites_permanent"
-        :options="favoriteOptions"
-        :label="t('adminGroups.favoritesPermanent')"
-        outlined
-        dense
-        emit-value
-        map-options
-        :display-value="
-          favoriteOptions.find((o) => o.value === (values.favorites_permanent ?? null)).label
-        "
-        stack-label
-        :disable="busy"
-      />
-      <q-toggle
-        v-else
-        v-model="values.favorites_permanent"
-        :label="t('adminGroups.favoritesPermanent')"
-        :disable="busy"
-      />
-      <q-expansion-item
-        class="quotas"
-        :label="t('editUser.quotas')"
-        icon="mdi-timer-outline"
-        :caption="
-          rateCount
-            ? t('editUser.quotasSet', { count: rateCount })
-            : t(individual ? 'editUser.inherited' : 'adminGroups.unlimitedHint')
-        "
-      >
-        <div class="rate-fields">
-          <LimitPeriodPair
-            v-for="[name, label] in RATE_LIMITS"
-            :key="name"
-            v-model:limit="values[name + '_limit']"
-            v-model:period="values[name + '_period_minutes']"
-            :limit-label="t('adminGroups.' + label)"
-            :period-label="t('adminGroups.period')"
-            :period-options="periodOptions"
-            :individual="individual"
-            :busy="busy"
-          />
-        </div>
-      </q-expansion-item>
-    </template>
+    <LibraryAccessFields
+      v-if="!administrator"
+      v-model="values"
+      :individual="individual"
+      :server="scope === 'server'"
+      :restricted-launchers="restrictedLaunchers"
+      :server-limits="serverLimits"
+      :server-age="serverAge"
+      :busy="busy"
+    />
+    <q-select
+      v-if="individual"
+      v-model="values.favorites_permanent"
+      :options="favoriteOptions"
+      :label="t('adminGroups.favoritesPermanent')"
+      outlined
+      dense
+      emit-value
+      map-options
+      :display-value="
+        favoriteOptions.find((o) => o.value === (values.favorites_permanent ?? null)).label
+      "
+      stack-label
+      :disable="busy"
+    />
+    <q-toggle
+      v-else
+      v-model="values.favorites_permanent"
+      :label="t('adminGroups.favoritesPermanent')"
+      :disable="busy"
+    />
+    <q-expansion-item
+      class="quotas"
+      :label="t('editUser.quotas')"
+      icon="mdi-timer-outline"
+      :caption="
+        rateCount
+          ? t('editUser.quotasSet', { count: rateCount })
+          : t(individual ? 'editUser.inherited' : 'adminGroups.unlimitedHint')
+      "
+    >
+      <div class="rate-fields">
+        <LimitPeriodPair
+          v-for="[name, label] in RATE_LIMITS"
+          :key="name"
+          v-model:limit="values[name + '_limit']"
+          v-model:period="values[name + '_period_minutes']"
+          :limit-label="t('adminGroups.' + label)"
+          :period-label="t('adminGroups.period')"
+          :period-options="periodOptions"
+          :individual="individual"
+          :busy="busy"
+        />
+      </div>
+    </q-expansion-item>
   </div>
 </template>
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LimitPeriodPair from './LimitPeriodPair.vue'
+import LibraryAccessFields from './LibraryAccessFields.vue'
 import {
   RATE_LIMITS,
   STREAM_LIMITS,
@@ -162,6 +170,10 @@ const props = defineProps({
     validator: (value) => ['user', 'group', 'server'].includes(value),
   },
   busy: Boolean,
+  administrator: Boolean,
+  restrictedLaunchers: Boolean,
+  serverAge: Number,
+  serverLimits: { type: Array, default: () => [] },
 })
 const values = defineModel({ type: Object, required: true })
 const { t } = useI18n()

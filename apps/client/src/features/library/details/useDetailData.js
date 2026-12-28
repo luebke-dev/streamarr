@@ -160,5 +160,6 @@ export function useDetailData(
     loadMediaItem,
     availability: updates.availability,
     toggleWatch: updates.toggleWatch,
+    refreshAvailability: updates.refreshAvailability,
   }
 }

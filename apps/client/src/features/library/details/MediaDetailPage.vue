@@ -200,11 +200,13 @@
             @saving="savingRom = $event"
           />
           <MediaActionButtons
-            :show-play="hasPlayableContent || isUnavailable"
+            :show-play="!!accessAction || hasPlayableContent || isUnavailable"
             :show-add-to-list="true"
             :show-favorite="feedbackSupported"
             :show-played="!isGame && !isContainerType && !isUnavailable"
-            :show-instant-mix="!isGame && !isMusicType && !isContainerType && !isUnavailable"
+            :show-instant-mix="
+              !accessAction && !isGame && !isMusicType && !isContainerType && !isUnavailable
+            "
             :show-refresh-metadata="authStore.isSuperuser"
             :show-admin="showAdminTools"
             :show-history="authStore.isSuperuser"
@@ -217,28 +219,41 @@
             :played-loading="togglingPlayed"
             :instant-mix-loading="loadingInstantMix"
             :refresh-metadata-loading="refreshingMetadata"
-            :play-loading="savingRom || isSearching || ((isGame || isMusicType) && playingMedia)"
+            :play-disabled="accessAction?.disabled"
+            :play-loading="
+              requesting || savingRom || isSearching || ((isGame || isMusicType) && playingMedia)
+            "
             :play-label="
-              isUnavailable
-                ? availability?.is_watched
-                  ? $t('mediaDetail.watching')
-                  : $t('mediaDetail.notifyWhenAvailable')
-                : playButtonLabel
+              accessAction
+                ? accessAction.label
+                : isUnavailable
+                  ? availability?.is_watched
+                    ? $t('mediaDetail.watching')
+                    : $t('mediaDetail.notifyWhenAvailable')
+                  : playButtonLabel
             "
             :play-icon="
-              isUnavailable
-                ? availability?.is_watched
-                  ? 'mdi-bell-check'
-                  : 'mdi-bell-outline'
-                : isGame && availability?.status === 'downloadable'
-                  ? 'mdi-download'
-                  : 'mdi-play'
+              accessAction
+                ? accessAction.icon
+                : isUnavailable
+                  ? availability?.is_watched
+                    ? 'mdi-bell-check'
+                    : 'mdi-bell-outline'
+                  : isGame && availability?.status === 'downloadable'
+                    ? 'mdi-download'
+                    : 'mdi-play'
             "
             :play-color="
-              isUnavailable ? (availability?.is_watched ? 'positive' : 'grey-7') : 'primary'
+              accessAction
+                ? 'primary'
+                : isUnavailable
+                  ? availability?.is_watched
+                    ? 'positive'
+                    : 'grey-7'
+                  : 'primary'
             "
-            :play-outline="isUnavailable && !availability?.is_watched"
-            @play="isUnavailable ? toggleWatch() : playMedia()"
+            :play-outline="!accessAction && isUnavailable && !availability?.is_watched"
+            @play="activatePlay(isUnavailable ? toggleWatch : playMedia)"
             @add-to-list="addToList"
             @toggle-favorite="toggleFavorite"
             @toggle-played="togglePlayed"
@@ -274,7 +289,7 @@
                 <q-tooltip>{{ $t('audioPlayer.mix.radio') }}</q-tooltip>
               </q-btn>
               <MusicDownloadButton
-                v-if="isAlbum && mediaItem.guid"
+                v-if="isAlbum && mediaItem.guid && !accessAction"
                 :key="mediaItem.guid"
                 kind="album"
                 :guid="mediaItem.guid"
@@ -282,11 +297,11 @@
                 :prepare="offlineAlbum"
               />
               <MusicQueueButton
-                v-if="canQueue && isMusicType && !isUnavailable"
+                v-if="canQueue && isMusicType && !isUnavailable && !accessAction"
                 @queue="queueMusic"
               />
               <q-btn
-                v-if="showOffline"
+                v-if="showOffline && (!accessAction || downloadStatus === 'ready')"
                 data-test="offline-download"
                 :outline="downloadStatus !== 'ready'"
                 :color="downloadStatus === 'ready' ? 'positive' : 'grey-7'"
@@ -325,7 +340,7 @@
                 :requestable="availability?.status === 'request' && downloadStatus !== 'ready'"
               />
               <q-btn
-                v-if="gameSession"
+                v-if="gameSession && !availability?.access"
                 outline
                 icon="mdi-plus"
                 :label="$t('viewingHistory.newGameSession')"
@@ -338,7 +353,7 @@
             {{ downloadError }}
           </div>
           <PlaybackChoices
-            v-if="(isMovie || isEpisode) && !isUnavailable"
+            v-if="(isMovie || isEpisode) && !isUnavailable && !accessAction"
             :key="mediaItem.guid"
             :files="files"
             :runtime="mediaItem.runtime"
@@ -472,6 +487,7 @@ import MusicDownloadButton from 'src/features/music/MusicDownloadButton.vue'
 import MusicQueueButton from 'src/features/music/MusicQueueButton.vue'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { useDetailData } from './useDetailData'
+import { usePlaybackAccess } from 'src/features/acquisition/usePlaybackAccess'
 import { useMediaHelpers } from 'src/features/library/details/useMediaHelpers'
 import { usePageTitle } from 'src/shared/navigation/usePageTitle'
 import { usePartyStore } from 'src/features/parties/party'
@@ -575,6 +591,7 @@ export default {
       admin,
       loadMediaItem,
       availability,
+      refreshAvailability,
       toggleWatch,
     } = useDetailData(mediaGuidRef, {
       selectDefault: (guid) => route.query.edition !== mediaGuidRef.value && selectEdition(guid),
@@ -904,6 +921,17 @@ export default {
       playQuery,
     })
 
+    const {
+      action: accessAction,
+      busy: requesting,
+      activate: activatePlay,
+    } = usePlaybackAccess({
+      item: mediaItem,
+      availability,
+      refresh: refreshAvailability,
+      resumingGame: gameSession,
+    })
+
     // Play media
     async function playMedia(newSession = false) {
       if (!mediaItem.value) return
@@ -917,7 +945,8 @@ export default {
       playingMedia.value = true
 
       try {
-        if (isGame.value) {
+        const approved = availability.value?.access?.state === 'approved'
+        if (isGame.value && !approved) {
           const target = party.selectGame(mediaItem.value)
           if (target) return await router.push(target)
           if (!newSession && (await resumeGame())) return
@@ -925,7 +954,10 @@ export default {
 
         // For shows and seasons, use availability target
         if ((isShow.value || isSeason.value) && availability.value?.target_guid) {
-          if (await playSelectedRemoteTarget(availability.value.target_guid, 'episode')) {
+          if (
+            !approved &&
+            (await playSelectedRemoteTarget(availability.value.target_guid, 'episode'))
+          ) {
             return
           }
           router.push(`/play/${availability.value.target_guid}?type=episode`)
@@ -933,7 +965,7 @@ export default {
         }
 
         if (isMusicType.value) {
-          await playTrack()
+          await playTrack(undefined, undefined, approved)
           return
         }
 
@@ -958,7 +990,7 @@ export default {
         }
 
         // Navigate directly to play page - PlayPage handles all states (streaming, downloading, etc.)
-        if (await playSelectedRemoteTarget(mediaItem.value.guid, getPlayType())) {
+        if (!approved && (await playSelectedRemoteTarget(mediaItem.value.guid, getPlayType()))) {
           return
         }
         router.push({
@@ -1019,6 +1051,7 @@ export default {
     // Play episode directly
     async function playEpisode(episode) {
       if (!episode) return
+      if (episode.playback_denial) return viewChild(episode)
 
       try {
         if (await playSelectedRemoteTarget(episode.guid, 'episode')) {
@@ -1116,6 +1149,9 @@ export default {
       backRoute,
       backLabel,
       playButtonLabel,
+      accessAction,
+      requesting,
+      activatePlay,
       gameDownloading,
       gameProgress,
       // Offline copy (Android): the composable's refs and actions, returned so the template

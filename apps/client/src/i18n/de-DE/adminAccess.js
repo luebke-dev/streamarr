@@ -156,7 +156,6 @@ export default {
   // Edit User Page
   editUser: {
     accountTab: 'Konto',
-    accessTab: 'Zugriff',
     playTab: 'Wiedergabe',
     accountInfo: 'Kontodaten',
     chooseLibraries: 'Bibliotheken für dieses Konto festlegen',
@@ -215,6 +214,7 @@ export default {
   },
   // Admin User Detail Page
   adminUserPage: {
+    access: 'Zugriff',
     overview: 'Übersicht',
     activity: 'Aktivität',
     copyId: 'Benutzer-ID kopieren',

@@ -36,6 +36,10 @@ function load(path, options) {
   switch (path) {
     case '/api/users/alpha':
       return result({ guid: 'alpha', first_name: 'Ada', last_name: 'Lovelace', is_active: true })
+    case '/api/groups/user/alpha/effective-permissions':
+      return result({ allowed_libraries: ['games'], parental_max_age: 16 })
+    case '/api/users/alpha/permission-overrides':
+      return result({ allowed_libraries: null, library_rules: null, parental_max_age: null })
     case '/api/users/alpha/stats':
       return result({ total_movies_watched: 11, total_episodes_watched: 9 })
     case '/api/users/alpha/invites':
@@ -71,8 +75,11 @@ async function show() {
   })
   await flushPromises()
 }
-async function tab(index) {
-  await view.findAll('.access-tabs .q-tab')[index].trigger('click')
+async function tab(name) {
+  const selected = view
+    .findAll('.access-tabs .q-tab')
+    .find((button) => button.text() === de.adminUserPage[name])
+  await selected.trigger('click')
   await flushPromises()
 }
 beforeEach(() => {
@@ -89,7 +96,7 @@ afterEach(() => {
 it('only reads the profile on entry and loads device sessions separately', async () => {
   await show()
   expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/users/alpha'])
-  await tab(2)
+  await tab('devices')
   expect(get).toHaveBeenLastCalledWith('/api/devices/user/alpha', {
     params: { page: 1, page_size: 10 },
   })
@@ -103,7 +110,7 @@ it('opens a device session on demand and ignores late replies from another devic
     { guid: 'two', name: 'Phone' },
   ]
   get.mockResolvedValueOnce({ data: { items, total: items.length } })
-  await tab(2)
+  await tab('devices')
   expect(get.mock.calls.map(([url]) => url)).toEqual([
     '/api/users/alpha',
     '/api/devices/user/alpha',
@@ -124,7 +131,7 @@ it('opens a device session on demand and ignores late replies from another devic
 })
 it('uses totals for visible lists and invites and defers unrelated activity until expanded', async () => {
   await show()
-  await tab(1)
+  await tab('activity')
   expect(view.find('.stats').text()).toContain('23')
   expect(view.find('.stats').text()).toContain('143')
   expect(get).toHaveBeenCalledWith('/api/users/alpha/invites', {
@@ -140,7 +147,7 @@ it('uses totals for visible lists and invites and defers unrelated activity unti
 })
 it('moves to the requested page, ignores delayed responses and keeps the total', async () => {
   await show()
-  await tab(1)
+  await tab('activity')
   const lists = view.findComponent(UserListsSection)
   await lists.get('button.record-toggle').trigger('click')
   expect(lists.text()).toContain('List page 1')
@@ -168,19 +175,19 @@ it('shows a load failure instead of claiming there are no devices and retries on
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   await show()
   get.mockRejectedValueOnce(new Error('offline'))
-  await tab(2)
+  await tab('devices')
   expect(view.text()).toContain(de.adminUserPage.sectionFailed)
   expect(view.text()).not.toContain(de.adminUserPage.noDevices)
-  await tab(0)
+  await tab('overview')
   const reads = get.mock.calls.length
   await vi.advanceTimersByTimeAsync(61000)
   expect(get).toHaveBeenCalledTimes(reads)
-  await tab(2)
+  await tab('devices')
   expect(view.text()).toContain(de.adminUserPage.noDevices)
 })
 it('clears private details on an account change, including when access is denied', async () => {
   await show()
-  await tab(1)
+  await tab('activity')
   expect(view.find('.stats').exists()).toBe(true)
   get.mockRejectedValueOnce({ response: { status: 403 } })
   route.params.guid = 'other'
@@ -189,4 +196,28 @@ it('clears private details on an account change, including when access is denied
   await flushPromises()
   expect(view.text()).toContain(de.adminUserPage.errorForbidden)
   expect(view.text()).not.toContain('Ada')
+})
+
+it('opens one access editor on the detail page and preserves unsaved choices across tabs', async () => {
+  await show()
+  expect(view.findAll('.access-tabs .q-tab').map((button) => button.text())).toEqual(
+    ['overview', 'access', 'activity', 'devices'].map((name) => de.adminUserPage[name]),
+  )
+  await tab('access')
+  expect(view.text()).toContain(de.editUser.effectivePermissions)
+  expect(view.text()).toContain(de.editUser.permissionOverrides)
+  expect(view.text()).toContain(de.mcp.title)
+  expect(view.findAllComponents({ name: 'UserGroupMembership' })).toHaveLength(1)
+  expect(view.findAllComponents({ name: 'PermissionFields' })).toHaveLength(1)
+  const editor = view.getComponent({ name: 'UserPermissionOverridesForm' })
+  expect(editor.props('userGuid')).toBe('alpha')
+  editor.vm.permOverrides.parental_max_age = 12
+  await tab('overview')
+  await tab('access')
+  expect(
+    view.getComponent({ name: 'UserPermissionOverridesForm' }).vm.permOverrides.parental_max_age,
+  ).toBe(12)
+  expect(
+    get.mock.calls.map(([url]) => url).filter((url) => url.includes('permission-overrides')),
+  ).toEqual(['/api/users/alpha/permission-overrides'])
 })
