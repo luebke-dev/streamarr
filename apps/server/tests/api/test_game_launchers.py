@@ -356,9 +356,19 @@ async def test_profile_opt_in_and_discovery(client, admin_headers, db_session):
         "Battle.net",
     ]
     assert all(
-        set(row) == {"title", "launcher", "guid", "available", "games", "acknowledged"}
+        set(row)
+        == {
+            "title",
+            "launcher",
+            "guid",
+            "available",
+            "games",
+            "acknowledged",
+            "library_sync",
+        }
         for row in rows.json()
     )
+    assert [row["library_sync"] for row in rows.json()] == [True, False]
     assert not any(row["acknowledged"] for row in rows.json())
     settings = "/api/users/me/gaming-preferences"
     confirmed = await client.put(
@@ -858,7 +868,7 @@ async def test_runner_toggle_keeps_its_bindings_and_blocks_starts(
     assert response.status_code == 200 and not response.json()["available"]
     store = (await client.get(binding_url, headers=admin_headers)).json()
     assert store["enabled"] and not store["available"]
-    assert "steam" not in await launchers._profiles(db_session)
+    assert "steam" not in await launchers.active_profiles(db_session)
     media = MediaItem(
         guid=uuid4(),
         title="Game",
@@ -868,7 +878,10 @@ async def test_runner_toggle_keeps_its_bindings_and_blocks_starts(
         await cp.resolve_launch_config(db_session, media)
     await client.put(url, headers=admin_headers, json={"enabled": True})
     assert (await client.get(binding_url, headers=admin_headers)).json()["available"]
-    assert str((await launchers._profiles(db_session))["steam"].guid) == steam["guid"]
+    assert (
+        str((await launchers.active_profiles(db_session))["steam"].guid)
+        == steam["guid"]
+    )
 
 
 async def test_custom_runner_platforms_and_private_folders(
@@ -1026,3 +1039,376 @@ async def test_runner_preparation_does_not_consume_a_slot_or_start_twice(
         assert result.status_code == 200
         assert len(calls) == 1
         start.assert_awaited_once()
+
+
+LIBRARIES = API + "/store-libraries"
+
+
+@pytest.mark.usefixtures("games")
+async def test_personal_library_opt_in_and_disconnection(
+    client, admin_headers, user_headers, test_user, db_session, tmp_path, monkeypatch
+):
+    from streamarr.integrations.launchers import agent
+    from streamarr.modules.gaming.models.installations import GameBuild, StoreLibrary
+    from streamarr.modules.gaming.services import store_libraries
+    from streamarr.modules.media.models.media import MediaType
+
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
+    await publish(client, admin_headers, "gog")
+    api = LIBRARIES + "/gog"
+    shared = LIBRARIES + "/shared/" + str(test_user.guid)
+    result = await client.post(api + "/refresh", headers=user_headers, json={})
+    assert result.status_code == 404
+    await client.put(
+        f"/api/users/{test_user.guid}/permission-overrides",
+        headers=admin_headers,
+        json={"game_launchers_enabled": True},
+    )
+    profile = (await launchers.active_profiles(db_session))["gog"]
+    assert not await store_libraries.launcher_export(
+        db_session, test_user.guid, profile
+    )
+    assert (
+        await client.post(api + "/refresh", headers=user_headers, json={})
+    ).json() == {"status": "pending"}
+    row = await db_session.get(StoreLibrary, (test_user.guid, "gog"))
+    outbox = (
+        tmp_path
+        / "apps_state"
+        / ".launcher_inventory"
+        / str(test_user.guid)
+        / str(row.binding)
+    )
+    outbox.mkdir(parents=True)
+    monkeypatch.setattr(agent, "OUTBOX", outbox)
+    monkeypatch.setenv("STREAMARR_LAUNCHER_REVOKE", "")
+    monkeypatch.setenv("STREAMARR_LAUNCHER_BINDING", str(row.binding))
+    launcher = launchers.BY_KEY["gog"]
+    private = Installation("gog", "12", "Same title")
+    local = Installation("gog", "99", "Only on disk")
+    write_report(outbox, encode(launcher, [local]))
+    agent.report_library("gog", [private])
+    assert not (outbox / "library.json").exists()
+    env = await store_libraries.launcher_export(db_session, test_user.guid, profile)
+    monkeypatch.setenv("STREAMARR_LAUNCHER_SYNC", env["STREAMARR_LAUNCHER_SYNC"])
+    agent.report_library("gog", [private])
+    assert await store_libraries.collect_pending(db_session) == 1
+    assert await store_libraries.collect_pending(db_session) == 0
+    await db_session.refresh(row)
+    assert row.status == "ready" and not row.host
+    exported = launchers.launch_environment(env, profile)
+    await store_libraries.remember_host(
+        db_session, test_user.guid, exported, "runner-a"
+    )
+    await db_session.refresh(row)
+    assert row.host == "runner-a"
+    spoofed = {**exported, "STREAMARR_LAUNCHER_BINDING": str(uuid4())}
+    await store_libraries.remember_host(db_session, test_user.guid, spoofed, "wrong")
+    await db_session.refresh(row)
+    assert row.host == "runner-a"
+    watch = await store_libraries.launcher_export(db_session, test_user.guid, profile)
+    assert watch == {"STREAMARR_LAUNCHER_REVOKE": str(row.sync_id)}
+    item = MediaItem(
+        title="Same title",
+        media_type=MediaType.GAMES,
+        extra_data={"coordinator": {"profile": "kept"}},
+    )
+    db_session.add(item)
+    await db_session.flush()
+    for source, ref in [("gog", "12"), ("gog", "13"), ("epic", "12")]:
+        db_session.add(
+            GameBuild(
+                game_guid=item.guid,
+                source=source,
+                product=ref,
+                edition="Gold",
+                release=source + ref,
+                fingerprint=str(uuid4()),
+                source_path="/unused",
+                source_title="Test",
+                manifest={},
+                phase="published",
+                host="runner-b",
+            )
+        )
+    await db_session.commit()
+    assert (await client.get(shared, headers=user_headers)).status_code == 403
+    assert (await client.get(shared, headers=admin_headers)).json() == []
+    assert (await client.get(LIBRARIES, headers=admin_headers)).json()[0]["games"] == []
+    view = (await client.get(LIBRARIES, headers=user_headers)).json()[0]
+    installed, owned = view["games"]
+    assert installed["installed"] and installed["access"] == "unknown"
+    assert not owned["installed"] and owned["access"] == "owned"
+    assert "target" not in owned and len(owned["builds"]) == 1
+    assert owned["builds"][0]["release"] == "gog12"
+    assert (
+        await client.put(
+            api + "/sharing",
+            headers=user_headers,
+            json={"share_with_admin": True, "revision": view["revision"]},
+        )
+    ).status_code == 200
+    shown = (await client.get(shared, headers=admin_headers)).json()
+    assert len(shown) == 1 and shown[0]["games"][1]["builds"][0]["host"] == "runner-b"
+    assert shown[0]["host"] == "runner-a"
+    assert "revision" not in shown[0]
+    assert "target" not in shown[0]["games"][0]
+    # A new private launch may only revoke. Never expose a different account
+    # after signing out, even between request collection cycles.
+    monkeypatch.delenv("STREAMARR_LAUNCHER_SYNC", raising=False)
+    monkeypatch.setenv("STREAMARR_LAUNCHER_REVOKE", str(row.sync_id))
+    agent.report_library("gog", [], status="signed_out")
+    agent.report_library("gog", [local])
+    assert await store_libraries.logout_event(row)
+    assert (await client.get(shared, headers=admin_headers)).json() == []
+    view = (await client.get(LIBRARIES, headers=user_headers)).json()[0]
+    assert view["status"] == "signed_out" and not view["share_with_admin"]
+    assert [g["ref"] for g in view["games"]] == ["99"]
+    assert (
+        await client.put(
+            api + "/sharing",
+            headers=user_headers,
+            json={"share_with_admin": True, "revision": view["revision"]},
+        )
+    ).status_code == 409
+    assert (
+        await client.post(api + "/refresh", headers=user_headers, json={})
+    ).status_code == 200
+    await db_session.refresh(row)
+    monkeypatch.setenv("STREAMARR_LAUNCHER_SYNC", str(row.sync_id))
+    agent.report_library("gog", [private], new_login=True)
+    assert await store_libraries.collect_pending(db_session) == 1
+    assert (await client.post(api + "/refresh", headers=user_headers, json={})).json()[
+        "status"
+    ] == "pending"
+    assert (await client.post(api + "/collect", headers=user_headers)).json()[
+        "status"
+    ] == "pending"
+    await db_session.refresh(row)
+    monkeypatch.setenv("STREAMARR_LAUNCHER_SYNC", str(row.sync_id))
+    agent.report_library("gog", [], status="unavailable")
+    assert (await client.post(api + "/collect", headers=user_headers)).json()[
+        "status"
+    ] == "unavailable"
+    games = (await client.get(LIBRARIES, headers=user_headers)).json()[0]["games"]
+    assert len(games) == 2 and all(g["access"] == "unknown" for g in games)
+    await db_session.refresh(item)
+    assert item.extra_data == {"coordinator": {"profile": "kept"}}
+    assert (await client.delete(api, headers=user_headers)).status_code == 204
+    assert (await client.get(shared, headers=admin_headers)).json() == []
+    assert (await client.get(LIBRARIES, headers=user_headers)).json()[0]["games"] == []
+    assert (outbox / "games.json").is_file()
+
+
+@pytest.mark.usefixtures("games")
+async def test_steam_private_empty_and_partial_libraries(
+    client, admin_headers, db_session, test_superuser, monkeypatch, caplog
+):
+    import secrets
+
+    import httpx
+
+    from streamarr.modules.gaming.models.installations import StoreLibrary
+    from streamarr.modules.gaming.services import store_libraries
+
+    await publish(client, admin_headers, "steam")
+    credential = secrets.token_hex(16)
+    payload = {"steam_id": "76561199000000001", "key": credential}
+    endpoint = LIBRARIES + "/steam/refresh"
+    games = [
+        {"appid": 100, "name": "First"},
+        {"appid": 200, "name": "Second", "is_family_shared": True},
+    ]
+    responses = [
+        {"game_count": 2, "games": games},
+        {},
+        {"game_count": 2, "games": games[:1]},
+    ]
+
+    async def data(request):
+        assert request.headers["x-webapi-key"] == credential and credential not in str(
+            request.url
+        )
+        return httpx.Response(200, json={"response": responses.pop(0)})
+
+    monkeypatch.setattr(
+        store_libraries,
+        "make_async_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(data), **kw),
+    )
+    invalid = await client.post(
+        endpoint, headers=admin_headers, json={**payload, "extra": "x"}
+    )
+    assert invalid.status_code == 422 and credential not in invalid.text
+    for status, access in [
+        ("ready", ["owned", "shared"]),
+        ("private", ["unknown", "unknown"]),
+        ("partial", ["owned", "unknown"]),
+    ]:
+        result = await client.post(endpoint, headers=admin_headers, json=payload)
+        assert result.json()["status"] == status
+        view = await client.get(LIBRARIES, headers=admin_headers)
+        assert credential not in view.text and payload["steam_id"] not in view.text
+        assert [x["access"] for x in view.json()[0]["games"]] == access
+    row = await db_session.get(StoreLibrary, (test_superuser.guid, "steam"))
+    assert credential not in str(row.games) and credential not in caplog.text
+    consent = LIBRARIES + "/steam/sharing"
+    old_consent = {"share_with_admin": True, "revision": view.json()[0]["revision"]}
+    assert (
+        await client.put(consent, headers=admin_headers, json=old_consent)
+    ).status_code == 200
+    from datetime import timedelta
+
+    await db_session.refresh(row)
+    row.refreshed_at -= timedelta(days=2)
+    await db_session.commit()
+    view = (await client.get(LIBRARIES, headers=admin_headers)).json()[0]
+    assert view["status"] == "stale"
+    assert all(g["access"] == "unknown" for g in view["games"])
+    # Partial sync for another account must never retain titles or consent.
+    responses.append({"game_count": 2, "games": games[1:]})
+    replacement = {**payload, "steam_id": "76561199000000002"}
+    assert (
+        await client.post(endpoint, headers=admin_headers, json=replacement)
+    ).status_code == 200
+    view = (await client.get(LIBRARIES, headers=admin_headers)).json()[0]
+    assert not view["share_with_admin"] and [g["ref"] for g in view["games"]] == ["200"]
+    assert (
+        await client.put(consent, headers=admin_headers, json=old_consent)
+    ).status_code == 409
+    # A disconnected library was deleted, not incremented. An in-flight
+    # consent from before the disconnect must still fail on reconnection.
+    stale_consent = {**old_consent, "revision": view["revision"]}
+    assert (
+        await client.delete(LIBRARIES + "/steam", headers=admin_headers)
+    ).status_code == 204
+    responses.append({"game_count": 2, "games": games})
+    assert (
+        await client.post(endpoint, headers=admin_headers, json=payload)
+    ).status_code == 200
+    assert (
+        await client.put(consent, headers=admin_headers, json=stale_consent)
+    ).status_code == 409
+    current = (await client.get(LIBRARIES, headers=admin_headers)).json()[0]
+    assert not current["share_with_admin"]
+    assert (
+        await client.put(
+            consent,
+            headers=admin_headers,
+            json={**old_consent, "revision": current["revision"]},
+        )
+    ).status_code == 200
+    assert (
+        await client.put(
+            consent, headers=admin_headers, json={"share_with_admin": False}
+        )
+    ).status_code == 200
+
+
+@pytest.mark.usefixtures("games")
+async def test_direct_libraries_remain_separate_across_refresh_and_late_logout(
+    client, admin_headers, db_session, tmp_path, test_superuser, monkeypatch
+):
+    """Exercise all three store client parsers and the runner's actual report path."""
+    from contextlib import nullcontext
+
+    from streamarr.integrations.launchers import agent, store, store_client
+    from streamarr.modules.gaming.services import store_libraries
+
+    monkeypatch.setenv("COORDINATOR_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(store, "progress_dialog", lambda _: nullcontext())
+    monkeypatch.setattr(store, "choose", lambda *_: ("exit", None))
+    title = "Same game, same number"
+    product = {"title": title, "id": "123"}
+    shared = LIBRARIES + "/shared/" + str(test_superuser.guid)
+    endpoints = ["amazon", "epic", "gog"]
+    for key in endpoints:
+        await publish(client, admin_headers, key)
+
+    profiles = await launchers.active_profiles(db_session)
+    for key in endpoints:
+        profile = profiles[key]
+        (tmp_path / key).mkdir()
+        runner = store_client.Store(
+            launchers.BY_KEY[key], tmp_path / key, tmp_path / "fixture"
+        )
+        monkeypatch.setattr(runner, "signed_in", lambda: True)
+        if key == "amazon":
+            commands = {
+                ("library", "sync"): None,
+                ("library", "list", "--json"): [{"product": product}],
+            }
+        elif key == "epic":
+            commands = {
+                ("list-games", "--json"): [{"app_title": title, "app_name": "123"}]
+            }
+        else:
+            commands = {("auth",): {"access_token": "synthetic"}}
+            monkeypatch.setattr(store_client, "_gog_products", lambda _: [product])
+        monkeypatch.setattr(
+            runner, "_run", lambda *args, _commands=commands, **_kwargs: _commands[args]
+        )
+        endpoint = LIBRARIES + "/" + key
+        binding = launchers.binding_id(profile, runner.launcher)
+        outbox = (
+            tmp_path
+            / "apps_state"
+            / ".launcher_inventory"
+            / str(test_superuser.guid)
+            / str(binding)
+        )
+        outbox.mkdir(parents=True)
+        monkeypatch.setattr(agent, "OUTBOX", outbox)
+        monkeypatch.setenv("STREAMARR_LAUNCHER_BINDING", str(binding))
+        for _ in range(2):
+            assert (
+                await client.post(endpoint + "/refresh", headers=admin_headers, json={})
+            ).json() == {"status": "pending"}
+            env = await store_libraries.launcher_export(
+                db_session, test_superuser.guid, profile
+            )
+            monkeypatch.setenv(
+                "STREAMARR_LAUNCHER_SYNC", env["STREAMARR_LAUNCHER_SYNC"]
+            )
+            store._browse(runner)
+            assert "synthetic" not in (outbox / "library.json").read_text()
+            assert await store_libraries.collect_pending(db_session) == 1
+    rows = (await client.get(LIBRARIES, headers=admin_headers)).json()
+    assert [row["store"] for row in rows] == endpoints
+    for row in rows:
+        assert row["games"] == [
+            {
+                "ref": "123",
+                "title": title,
+                "access": "owned",
+                "installed": None,
+                "builds": [],
+            }
+        ]
+    assert (await client.get(shared, headers=admin_headers)).json() == []
+    assert (
+        await client.put(
+            endpoint + "/sharing",
+            headers=admin_headers,
+            json={"share_with_admin": True, "revision": rows[-1]["revision"]},
+        )
+    ).status_code == 200
+    assert [
+        r["store"] for r in (await client.get(shared, headers=admin_headers)).json()
+    ] == ["gog"]
+    # Leave an older launcher open. Its logout after the next refresh was
+    # requested must still invalidate the previous user's sharing consent.
+    assert (
+        await client.post(endpoint + "/refresh", headers=admin_headers, json={})
+    ).status_code == 200
+    agent.report_library("gog", [], status="signed_out")
+    env = await store_libraries.launcher_export(
+        db_session, test_superuser.guid, profile
+    )
+    assert (await client.get(shared, headers=admin_headers)).json() == []
+    monkeypatch.setenv("STREAMARR_LAUNCHER_SYNC", env["STREAMARR_LAUNCHER_SYNC"])
+    agent.report_library("gog", [Installation("gog", "65", "New login")])
+    assert await store_libraries.collect_pending(db_session) == 1
+    rows = (await client.get(LIBRARIES, headers=admin_headers)).json()
+    assert [g["ref"] for row in rows for g in row["games"]] == ["123", "123", "65"]
+    assert (await client.get(shared, headers=admin_headers)).json() == []

@@ -55,8 +55,20 @@ class SessionGesture(BaseModel, extra="forbid"):
             response.status_code == 200 and response.json().get("status") == "released"
         )
 
-    async def send(self, owner: str, session_id: str) -> bool:
-        endpoint = await coordinator.session_endpoint(owner, session_id, self.action)
+    async def send(
+        self,
+        owner: str,
+        session_id: str,
+        *,
+        setup: coordinator.SetupAccess | None = None,
+    ) -> bool:
+        endpoint = (
+            await coordinator.session_endpoint(
+                owner, session_id, self.action, setup=setup
+            )
+            if setup
+            else await coordinator.session_endpoint(owner, session_id, self.action)
+        )
         if endpoint is None:
             return False
         url, headers = endpoint

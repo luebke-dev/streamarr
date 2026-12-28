@@ -47,7 +47,11 @@ from streamarr.modules.downloads.routes.downloads import router as downloads_rou
 from streamarr.modules.downloads.routes.webhooks import router as webhooks_router
 from streamarr.modules.gaming.routes.coordinator import router as coordinator_router
 from streamarr.modules.gaming.routes.game_runtimes import router as game_runtimes_router
+from streamarr.modules.gaming.routes.installations import router as installations_router
 from streamarr.modules.gaming.routes.platforms import router as platforms_router
+from streamarr.modules.gaming.routes.store_libraries import (
+    router as store_libraries_router,
+)
 from streamarr.modules.indexers.routes.indexers import router as indexers_router
 from streamarr.modules.integrations.routes.settings import (
     router as integration_settings_router,
@@ -143,6 +147,12 @@ router.include_router(libraries_quality_router, prefix="/libraries", tags=["libr
 router.include_router(libraries_imports_router, prefix="/libraries", tags=["libraries"])
 router.include_router(twitch_router, prefix="/coordinator/twitch", tags=["coordinator"])
 router.include_router(coordinator_router, prefix="/coordinator", tags=["coordinator"])
+router.include_router(
+    installations_router, prefix="/coordinator/installations", tags=["coordinator"]
+)
+router.include_router(
+    store_libraries_router, prefix="/coordinator/store-libraries", tags=["coordinator"]
+)
 router.include_router(
     localization_router, prefix="/localization", tags=["localization"]
 )

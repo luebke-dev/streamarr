@@ -7,6 +7,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from urllib.parse import urljoin, urlparse, urlunparse
@@ -116,25 +117,60 @@ async def session_host(session_id: str, record: dict | None = None) -> runners.H
     return await runners.by_id(ident)
 
 
+@dataclass(frozen=True)
+class SetupAccess:
+    """Extra signed scope. An ordinary game gesture never has this capability."""
+
+    attempt: uuid.UUID
+    grant: uuid.UUID
+    session_id: str
+
+    def scope(self, owner: str, action: str, session_id: str) -> str:
+        if (
+            owner != f"setup-{self.attempt.hex}"
+            or self.session_id != session_id
+            or action not in ("snapshot", "keyboard-mouse")
+        ):
+            raise PermissionError("Mismatched setup grant")
+        return f"coordinator:automation:{self.attempt}:{self.grant}:{session_id}"
+
+
 async def session_endpoint(
     owner: str,
     session_id: str,
-    action: Literal["snapshot", "input", "keyboard-mouse", "party", "controller"],
+    action: Literal[
+        "snapshot", "input", "keyboard-mouse", "party", "controller", "installation"
+    ],
+    *,
+    setup: SetupAccess | None = None,
+    node: runners.Host | None = None,
 ) -> tuple[str, dict[str, str]] | None:
     """Address exactly one action on the host that owns this game."""
     if not re.fullmatch(r"[a-f0-9]{16}", session_id):
         return None
-    node = await session_host(session_id)
-    token = node.token(owner, f"coordinator:{action}:{session_id}", minutes=1)
+    node = node or await session_host(session_id)
+    scope = f"coordinator:{action}:{session_id}"
+    if setup:
+        scope += " " + setup.scope(owner, action, session_id)
+    token = node.token(owner, scope, minutes=1)
     return f"{node.url}/api/{action}/{session_id}", {"Authorization": f"Bearer {token}"}
 
 
 async def session_command(
-    owner: str, session_id: str, action: Literal["party", "controller"], body: dict
+    owner: str,
+    session_id: str,
+    action: Literal["party", "controller", "installation"],
+    body: dict,
+    *,
+    node: runners.Host | None = None,
 ) -> dict:
     """This internal route accepts only an owner token scoped to one session."""
     try:
-        endpoint = await session_endpoint(str(owner), session_id, action)
+        endpoint = (
+            await session_endpoint(str(owner), session_id, action, node=node)
+            if node
+            else await session_endpoint(str(owner), session_id, action)
+        )
         if not endpoint:
             raise HTTPException(404, "Session not found")
         url, headers = endpoint
@@ -171,9 +207,15 @@ async def session_command(
 _SNAPSHOT_LIMIT = 12 * 1024 * 1024
 
 
-async def snapshot_frame(owner: str, session_id: str) -> bytes | None:
+async def snapshot_frame(
+    owner: str, session_id: str, *, setup: SetupAccess | None = None
+) -> bytes | None:
     """Fetch one native JPEG. Never fall back to a cached notification image."""
-    endpoint = await session_endpoint(owner, session_id, "snapshot")
+    endpoint = (
+        await session_endpoint(owner, session_id, "snapshot", setup=setup)
+        if setup
+        else await session_endpoint(owner, session_id, "snapshot")
+    )
     if endpoint is None:
         return None
     url, headers = endpoint
@@ -227,8 +269,10 @@ def _valve_apparmor(
     return env.get("STREAMARR_GE_PROTON") == "1" and policy.proton_apparmor
 
 
-async def select_game_host() -> runners.Host:
+async def select_game_host(target: str | None = None) -> runners.Host:
     choices = await runners.candidates("gaming", fresh=True)
+    if target is not None:
+        choices = [host for host in choices if host.id == target]
     if not choices:
         raise runners.Unavailable("No eligible game runner is available")
     return choices[0]
@@ -247,6 +291,18 @@ async def preview_ticket(owner: str, sid: str, limits: dict) -> str | None:
     except runners.Unavailable:
         # Keep the user's session list available even without a preview.
         return None
+
+
+async def _launch_host(
+    media_id, build, target_host, docker_image, fresh
+) -> runners.Host:
+    if build:
+        if not (media_id and docker_image and target_host and fresh):
+            raise ValueError(
+                "A managed build requires a new session on its selected host"
+            )
+        return await select_game_host(target_host)
+    return await select_game_host() if media_id is not None else runners.builtin()
 
 
 class ProfileInUse(Exception):
@@ -276,6 +332,8 @@ async def launch_session(
     mouse_speed: float | None = None,
     media_id: str | None = None,
     platform: str | None = None,
+    build: dict | None = None,
+    target_host: str | None = None,
 ) -> dict:
     """Launch a streaming session via Coordinator API.
 
@@ -308,7 +366,7 @@ async def launch_session(
     """
     if not user_id:
         user_id = "streamarr-backend"
-    node = await select_game_host() if media_id is not None else runners.builtin()
+    node = await _launch_host(media_id, build, target_host, docker_image, fresh)
     if media_id is not None:
         choice = node.policy.gaming_gpu
         render_node = "software" if choice == "cpu" else "gpu:" + choice
@@ -353,6 +411,10 @@ async def launch_session(
         "start_virtual_compositor": True,
         "start_audio_server": True,
     }
+    scope = "coordinator:image coordinator:couch" if couch else "coordinator:image"
+    if build:
+        payload["build"] = build
+        scope += f" coordinator:build:{uuid.UUID(build['attempt'])}"
     if fresh:
         payload["fresh"] = True
     if render_node:
@@ -362,9 +424,8 @@ async def launch_session(
     # `/home/retro` regardless of which game they launch. Callers that want
     # per-game isolation (e.g. separate saves per game) pass an explicit
     # `<user_id>-<game_guid>` style id.
-    effective_app_id = app_id or (f"{user_id}-default" if user_id else None)
-    if effective_app_id:
-        payload["app_id"] = effective_app_id
+    effective_app_id = app_id or f"{user_id}-default"
+    payload["app_id"] = effective_app_id
     if docker_image:
         payload["docker_image"] = docker_image
     if limits:
@@ -410,16 +471,7 @@ async def launch_session(
                 # override, never from the end user), which the Coordinator S-C1
                 # gate requires for any `docker_image`.
                 headers={
-                    **(
-                        node.headers(
-                            user_id,
-                            "coordinator:image coordinator:couch"
-                            if couch
-                            else "coordinator:image",
-                        )
-                        if node.secret
-                        else {}
-                    ),
+                    **(node.headers(user_id, scope) if node.secret else {}),
                     **({"X-Streamarr-Media-Id": media_id} if media_id else {}),
                 },
             ),
@@ -435,6 +487,8 @@ async def launch_session(
             raise ProfileInUse
         resp.raise_for_status()
         data = resp.json()
+        if (app_env or {}).get("STREAMARR_LAUNCHER_BINDING"):
+            data["profile_host"] = node.id
         data["websocket_url"] = session_websocket_url(
             data.get("session_id", ""), node.id, data.get("ws_url")
         )
@@ -600,6 +654,24 @@ async def update_session_context(
                 continue
 
 
+def _build_snapshot(result: dict) -> bool:
+    # A previous Coordinator may respond with its in-memory list. Only a
+    # successful inventory from Docker can prove that a version is idle.
+    if result.get("builds_checked") is not True or not isinstance(
+        result.get("sessions"), list
+    ):
+        return False
+    for row in result["sessions"]:
+        if not isinstance(row, dict):
+            return False
+        attempt = uuid.UUID(str(row["build_attempt"]))
+        if row.get("user_id") != f"setup-{attempt.hex}":
+            uuid.UUID(str(row["user_id"]))
+        if not re.fullmatch(r"[a-f0-9]{16}", row["session_id"]):
+            return False
+    return True
+
+
 async def _game_snapshots(
     user: str, scope: str
 ) -> tuple[list[dict], dict[str, list], set[str]]:
@@ -616,6 +688,10 @@ async def _game_snapshots(
                 )
                 response.raise_for_status()
                 result = response.json()
+                if "coordinator:builds" in scope and (
+                    not isinstance(result, dict) or not _build_snapshot(result)
+                ):
+                    return None
                 sessions = [dict(row, runner_id=node.id) for row in result["sessions"]]
                 if not all(isinstance(row.get("session_id"), str) for row in sessions):
                     return None
@@ -634,6 +710,14 @@ async def _game_snapshots(
     if hosts and not ice:
         raise runners.Unavailable("Game runners unavailable")
     return rows, ice, unavailable
+
+
+async def installation_snapshots() -> tuple[list[dict], set[str], set[str]]:
+    """Only registered, responding hosts can confirm that a pinned version ended."""
+    rows, responded, missing = await _game_snapshots(
+        "installations", "coordinator:monitor coordinator:builds"
+    )
+    return [row for row in rows if row.get("build_attempt")], set(responded), missing
 
 
 async def monitored_sessions(admin_id: str, *, timing: bool = False) -> list[dict]:
@@ -840,6 +924,15 @@ async def stop_session(
     body: dict[str, str | bool] = {"session_id": session_id}
     if expected_parked is not None:
         body["expected_parked"] = expected_parked
+    scopes = []
+    if admin:
+        scopes.append("coordinator:admin")
+    if end:
+        scopes.append("coordinator:end")
+        if re.fullmatch(r"setup-[a-f0-9]{32}", str(user_id)):
+            if not re.fullmatch(r"[a-f0-9]{16}", session_id):
+                raise ValueError("Invalid installation session")
+            scopes.append(f"coordinator:installation:{session_id}")
     logger.info("Stopping Coordinator session session_id=%s", session_id)
     node = node or await session_host(session_id)
     async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
@@ -847,14 +940,7 @@ async def stop_session(
             lambda: client.post(
                 f"{node.url}/api/stop",
                 json=body,
-                headers=node.headers(
-                    user_id,
-                    scope="coordinator:admin coordinator:end"
-                    if admin and end
-                    else "coordinator:end"
-                    if end
-                    else ("coordinator:admin" if admin else None),
-                ),
+                headers=node.headers(user_id, scope=" ".join(scopes) or None),
             ),
             breaker_key=_breaker_key(node),
         )

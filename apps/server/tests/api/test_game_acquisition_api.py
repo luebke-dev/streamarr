@@ -503,3 +503,112 @@ async def test_personal_platform_scope_applies_to_picker_and_playback_download(
     assert result.json()["status"] == "unavailable"
     assert await db_session.scalar(select(Download)) is None
     add_download.kiq.assert_not_awaited()
+
+
+@pytest.mark.parametrize("unsafe", [False, True])
+async def test_pc_package_notices_wait_for_approval_and_invalid_receipts_leave_no_files(
+    db_session, catalog_game, tmp_path, monkeypatch, test_user, unsafe
+):
+    import json
+
+    from streamarr.modules.acquisition.services import acquisition
+    from streamarr.modules.downloads.models.downloads import DownloadStatus
+    from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.gaming.models.installations import BuildReceipt, GameBuild
+    from streamarr.modules.libraries.types.games import GameLibraryPlugin
+
+    db, game = db_session, catalog_game
+    monkeypatch.setenv(
+        "DOWNLOADER_MOUNT_MAP", json.dumps({"usenet": ["/downloads", str(tmp_path)]})
+    )
+    folder = tmp_path / "package"
+    folder.mkdir()
+    (folder / "bin").mkdir()
+    (folder / "bin" / "setup.exe").write_bytes(b"MZsetup")
+    (folder / "part1.bin").write_bytes(b"fixture")
+    (folder / "selective-de.bin").write_bytes(b"fixture")
+    (folder / "unrelated.txt").write_text("outside receipt")
+    files = ["bin/setup.exe", "part1.bin", "selective-de.bin"]
+    if unsafe:
+        (folder / "part2.bin").symlink_to(tmp_path / "outside")
+        files.append("part2.bin")
+    monkeypatch.setattr(
+        GameLibraryPlugin,
+        "get_default_path",
+        AsyncMock(return_value=str(tmp_path / "games")),
+    )
+    monkeypatch.setattr(acquisition, "complete", AsyncMock())
+    row = release(game, "PC GOG")
+    row.release_metadata = {"platform": "pc"}
+    task = Download(
+        guid=uuid4(),
+        external_id=uuid4().hex,
+        title=row.title,
+        type="usenet",
+        downloader_id=await db.scalar(select(Downloader.guid)),
+        media_release_link_guid=row.links[0].guid,
+        status=DownloadStatus.COMPLETED,
+        import_receipt={"path": str(folder), "files": files, "attempt": 1},
+        user_guid=test_user.guid,
+    )
+    db.add_all([row, task])
+    await db.commit()
+    service = DownloadService(db)
+    result = await service.handle_completed_download(
+        task.external_id, str(folder), files
+    )
+    acquisition.complete.assert_not_awaited()
+    if unsafe:
+        assert not result["success"] and result["blacklisted"] is False
+        assert task.status == DownloadStatus.FAILED
+        assert not await db.scalar(select(MediaFile.guid))
+        assert not await db.scalar(select(GameBuild.guid))
+        assert not row.blacklisted_reason
+        return
+    assert result.get("setup_required"), result
+    assert task.status == DownloadStatus.IMPORTED and task.import_receipt is None
+    await service.handle_completed_download(task.external_id, str(folder), files)
+    package = (await db.scalars(select(GameBuild))).one()
+    receipt = (await db.scalars(select(BuildReceipt))).one()
+    assert package.phase == "waiting" and str(package.guid) == result["installation"]
+    assert {f["path"] for f in package.manifest["files"]} == set(files)
+    assert receipt.build == package.guid and receipt.requester == test_user.guid
+    assert not receipt.notified_at and (folder / "part1.bin").read_bytes() == b"fixture"
+    assert (await db.scalars(select(MediaFile))).one().file_path == str(
+        folder / "bin" / "setup.exe"
+    )
+
+    # A second request after admin selection must not install the same release twice.
+    from streamarr.modules.gaming.services.installs import queue
+
+    package.components = ["selective-de.bin"]
+    package.edition = "Selected"
+    package.fingerprint = queue.identity(
+        game.guid,
+        package.source,
+        package.product,
+        package.edition,
+        package.release,
+        package.components,
+    )
+    package.phase = "copying"
+    await db.commit()
+    again = Download(
+        guid=uuid4(),
+        external_id=uuid4().hex,
+        title=row.title,
+        type="usenet",
+        downloader_id=task.downloader_id,
+        media_release_link_guid=row.links[0].guid,
+        status=DownloadStatus.COMPLETED,
+        import_receipt={"path": str(folder), "files": files, "attempt": 1},
+        user_guid=test_user.guid,
+    )
+    db.add(again)
+    await db.commit()
+    joined = await service.handle_completed_download(
+        again.external_id, str(folder), files
+    )
+    assert joined["installation"] == result["installation"]
+    assert (await db.scalars(select(GameBuild.guid))).one() == package.guid
+    assert len(list(await db.scalars(select(BuildReceipt.download_guid)))) == 2

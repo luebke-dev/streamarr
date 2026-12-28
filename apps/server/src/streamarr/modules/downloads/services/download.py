@@ -625,11 +625,11 @@ class DownloadService:
         so archives count too.
         """
         from streamarr.modules.gaming.services.game_platforms import (
-            PC_PACKAGE_EXTENSIONS,
             ROM_EXTENSIONS,
+            pc_payload,
         )
 
-        return file_path.suffix.lower() in ROM_EXTENSIONS | PC_PACKAGE_EXTENSIONS
+        return file_path.suffix.lower() in ROM_EXTENSIONS or pc_payload(file_path)
 
     @staticmethod
     def _title_tokens(text: str) -> set[str]:
@@ -1140,6 +1140,13 @@ class DownloadService:
                 expected_files or not await asyncio.to_thread(lambda: any(folder.iterdir()))
             ):
                 return await defer_import(self.db, download, path, expected_files)
+            if media_item.media_type == "GAMES" and not receipt:
+                # A direct worker call carries the same list as a webhook.
+                download.import_receipt = {
+                    "path": path,
+                    "files": expected_files,
+                    "attempt": 1,
+                }
             return await self._import_completed(download, release, media_item, files, folder)
         except OSError:
             return await defer_import(self.db, download, path, expected_files)
@@ -1159,7 +1166,7 @@ class DownloadService:
     async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
         kind = get_library_type_for_media_item_type(media_type)
         books = kind == "BOOKS"
-        nested = books or kind == "MUSIC"
+        nested = books or kind in ("MUSIC", "GAMES")
 
         def single_file() -> list[Path] | None:
             if not folder.is_file():
@@ -1329,6 +1336,22 @@ class DownloadService:
                 "media_item_guid": str(media_item.guid),
                 "blacklisted": False,
             }
+        if result.get("pc_package"):
+            if not result.get("success") or not result.get("installation"):
+                # The plugin verified the whole receipt before registering a
+                # file. An unsafe or ambiguous inbox is never a bad release.
+                code = result.get("error", "invalid_receipt")
+                await self.mark_as_failed(
+                    download, f"Game package requires review ({code})"
+                )
+                return {"success": False, "error": code, "blacklisted": False}
+            result.update(
+                media_item_guid=str(media_item.guid),
+                media_type="GAMES",
+                setup_required=True,
+            )
+            await self.mark_as_imported(download)
+            return result
         if result.get("success"):
             await self.mark_as_imported(download)
             from streamarr.modules.acquisition.services.acquisition import complete

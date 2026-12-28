@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.integrations.launchers.catalog import BY_GUID, Launcher
+from streamarr.integrations.launchers.catalog import BY_GUID, DIRECT_STORES, Launcher
 from streamarr.integrations.launchers.catalog import BY_KEY as BY_KEY
 from streamarr.integrations.launchers.catalog import LAUNCHERS as LAUNCHERS
 from streamarr.integrations.launchers.inventory import Installation, read_report
@@ -113,7 +113,7 @@ async def installations(
     )
 
 
-async def _profiles(db: AsyncSession) -> dict[str, ContainerProfile]:
+async def active_profiles(db: AsyncSession) -> dict[str, ContainerProfile]:
     rows = await db.scalars(
         select(ContainerProfile).where(
             ContainerProfile.launcher.is_not(None), ContainerProfile.available
@@ -150,7 +150,7 @@ async def catalog(
     """All known launchers. Only the user's own enabled profiles have games."""
     if not await permitted(db, user, permissions):
         return []
-    profiles = await _profiles(db)
+    profiles = await active_profiles(db)
     cards = []
     for launcher in LAUNCHERS:
         profile = profiles.get(launcher.key)
@@ -159,6 +159,8 @@ async def catalog(
         card = {
             **launcher.card(),
             "available": True,
+            "library_sync": launcher.key in {*DIRECT_STORES, "steam"}
+            and has_inventory(profile, launcher),
             "acknowledged": launcher.key
             in (user.gaming_preferences or {}).get("launcher_acknowledgements", ()),
             "games": [],
@@ -182,7 +184,7 @@ async def published(
 ) -> list[dict]:
     if not await permitted(db, user, permissions):
         return []
-    enabled = await _profiles(db)
+    enabled = await active_profiles(db)
     return [launcher.card() for launcher in LAUNCHERS if launcher.key in enabled]
 
 

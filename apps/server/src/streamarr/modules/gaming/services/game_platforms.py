@@ -384,6 +384,23 @@ _NON_GAME_DIRS = {
 # as a launchable arcade ZIP or disc image based on the suffix alone.
 PC_PACKAGE = "pc-package"
 PC_PACKAGE_EXTENSIONS = frozenset({".exe", ".msi", ".iso", ".rar", ".7z", ".zip"})
+
+
+def pc_payload(path) -> bool:
+    """Include split archives and Linux executables without an extension."""
+    if path.suffix.lower() in PC_PACKAGE_EXTENSIONS or path.name.lower().endswith(
+        ".7z.001"
+    ):
+        return True
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as stream:
+            return stream.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
 PC_SUPPORT_FILE = re.compile(r"(^|/)pc/(.*/)?(fg-[^/]+|index)[.]bin$")
 
 

@@ -9,12 +9,12 @@ from typing import Any
 
 from streamarr.modules.gaming.services.game_platforms import (
     PC_PACKAGE,
-    PC_PACKAGE_EXTENSIONS,
     ROM_EXTENSIONS,
     SUPPORTED_PLATFORMS,
     emulator_file,
     is_non_game_path,
     is_xbox_manifest,
+    pc_payload,
     platform_folder,
     platform_from_path,
     platform_from_release_title,
@@ -84,7 +84,7 @@ def _rom_targets(
         if expected == "pc":
             # Register in place. Copying an installer without its siblings
             # breaks multi-file packages and needlessly duplicates large files.
-            if path.suffix.lower() in PC_PACKAGE_EXTENSIONS:
+            if pc_payload(path):
                 targets[path] = path
             continue
         if path.suffix.lower() not in ROM_EXTENSIONS:
@@ -452,11 +452,18 @@ class GameLibraryPlugin(LibraryBase):
             _rom_targets, files, root, media_item.title, expected
         )
         registered = await registered_files(db, candidates)
+        additions = []
         platform = None
         files_imported = 0
         for dest, source in candidates.items():
             owners = registered.get(dest, ())
             if any(row.media_item_guid != media_item.guid for row in owners):
+                if expected == "pc" and download_context.get("download"):
+                    return {
+                        "pc_package": True,
+                        "success": False,
+                        "error": "conflicting_build",
+                    }
                 logger.warning("ROM destination belongs to another title")
                 continue
             size: int | None
@@ -468,7 +475,7 @@ class GameLibraryPlugin(LibraryBase):
                 logger.warning("Skipping conflicting ROM filename")
                 continue
             if not owners:
-                db.add(
+                additions.append(
                     MediaFile(
                         guid=uuid.uuid4(),
                         media_item_guid=media_item.guid,
@@ -493,12 +500,29 @@ class GameLibraryPlugin(LibraryBase):
                 "error": "No matching game files in completed download",
             }
 
-        if expected != "pc":
+        installation = None
+        if expected == "pc" and (download := download_context.get("download")):
+            from streamarr.modules.gaming.services.installs.queue import receive
+            from streamarr.modules.gaming.services.installs.storage import InstallError
+
+            try:
+                package = await receive(db, media_item, download, release)
+            except InstallError as exc:
+                return {"pc_package": True, "success": False, "error": str(exc)}
+            installation = str(package.guid)
+        elif expected != "pc":
             self.stamp_retro_profile(media_item, platform)
+        for row in additions:
+            db.add(row)
         media_item.availability_status = AvailabilityStatus.AVAILABLE
-        await db.commit()
+        # The download service commits the verified inventory, file rows and
+        # completion acknowledgement in a single transaction.
+        if not installation:
+            await db.commit()
 
         return {
+            "pc_package": expected == "pc",
+            **({"installation": installation} if installation else {}),
             "success": True,
             "files_imported": files_imported,
             "game_title": media_item.title,

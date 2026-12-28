@@ -106,3 +106,23 @@ def test_save_target_never_forwards_environment_or_mounts():
         saves.target(item, {"state_scope": "game", "save_storage": storage})["folders"]
         == storage["folders"]
     )
+
+
+async def test_managed_game_backups_and_restores_use_only_the_build_host(shared):
+    node, client = shared
+    node.id = "unrelated"
+    with pytest.raises(HTTPException) as unavailable:
+        await saves.request(
+            None,
+            str(uuid4()),
+            str(uuid4()),
+            "home",
+            {},
+            saves.Operation(action="backup"),
+            host="dedicated",
+        )
+    assert unavailable.value.status_code == 503
+    node.sample.assert_not_awaited()
+    client.post.assert_not_awaited()
+    node.id = "dedicated"
+    assert await saves._host(None, "dedicated") is node

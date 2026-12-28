@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 _ADMIN_TOPICS = {"admin_requests", "admin_issues"}
 _TOPICS = {"requests", "issues"} | _ADMIN_TOPICS
 _EVENTS = {
+    "game_install": ("Spiel zur Installation bereit", "Game ready to install"),
+    "game_review": ("Spielinstallation prüfen", "Review game setup"),
+    "game_ready": ("Spielbereit", "Ready to play"),
     "pending": ("Eingegangen", "Received"),
     "approved": ("Freigegeben", "Approved"),
     "queued": ("Download beauftragt", "Download queued"),
@@ -48,6 +51,8 @@ def _subject(
     reason: str | None = None,
 ) -> str:
     de = language.lower().startswith("de")
+    if event in ("game_install", "game_review", "game_ready"):
+        return _EVENTS[event][0 if de else 1]
     if stream:
         if reason in ("outside_hours", "budget_exhausted"):
             if reason == "outside_hours":
@@ -111,6 +116,32 @@ async def commit_updates(
         await db.commit()
         return
     owners = {e.user_guid for e in entries} if notify_owners else set()
+    await commit_notices(
+        db,
+        owners,
+        title,
+        "issues" if isinstance(entries[0], MediaIssue) else "requests",
+        event or entries[0].status,
+        needs_review=needs_review,
+        stream=isinstance(entries[0], StreamAccessRequest),
+        reason=entries[0].reason
+        if isinstance(entries[0], StreamAccessRequest)
+        else None,
+    )
+
+
+async def commit_notices(
+    db: AsyncSession,
+    owners: set[UUID],
+    title: str,
+    section: str,
+    event: str,
+    *,
+    needs_review: bool = False,
+    stream: bool = False,
+    reason: str | None = None,
+) -> None:
+    """Commit state and inbox notices together before waking the recipients."""
     personal = User.guid.in_(owners)
     target = or_(personal, User.is_superuser.is_(True)) if needs_review else personal
     recipients = await db.execute(
@@ -119,7 +150,6 @@ async def commit_updates(
         )
     )
     pending = []
-    section = "issues" if isinstance(entries[0], MediaIssue) else "requests"
     for owner, language, locale, admin in recipients:
         topic = "admin_" + section if admin and needs_review else section
         notice_id = uuid4()
@@ -130,11 +160,9 @@ async def commit_updates(
                 subject=_subject(
                     topic,
                     language or locale or "",
-                    event or entries[0].status,
-                    stream=isinstance(entries[0], StreamAccessRequest),
-                    reason=entries[0].reason
-                    if isinstance(entries[0], StreamAccessRequest)
-                    else None,
+                    event,
+                    stream=stream,
+                    reason=reason,
                 ),
                 message=title[:500],
                 extra_data=json.dumps({"review": topic}),

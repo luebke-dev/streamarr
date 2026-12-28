@@ -9,6 +9,12 @@ __all__ = [
     "Banner",
     "UserBannerDismissed",
     "ContainerProfile",
+    "StoreLibrary",
+    "GameBuild",
+    "BuildReceipt",
+    "BuildPlayer",
+    "SetupRule",
+    "BuildSeat",
     "Device",
     "Downloader",
     "Download",
@@ -139,6 +145,14 @@ from streamarr.modules.devices.models.device import Device
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
+from streamarr.modules.gaming.models.installations import (
+    BuildPlayer,
+    BuildReceipt,
+    BuildSeat,
+    GameBuild,
+    SetupRule,
+    StoreLibrary,
+)
 from streamarr.modules.gaming.models.platform import Platform
 from streamarr.modules.indexers.models.indexer import Indexer
 from streamarr.modules.integrations.models.grant import IntegrationGrant

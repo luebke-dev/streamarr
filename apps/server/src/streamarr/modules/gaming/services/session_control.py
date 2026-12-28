@@ -173,8 +173,10 @@ async def stop_game(
     if result.get("status") == "detached":
         return result
 
+    from streamarr.modules.gaming.services.installs.access import release
     from streamarr.modules.watchparty.services.games import game_finished
 
+    await release(db, session_id)
     await game_finished(db, session_id)
     from streamarr.modules.acquisition.services.stream_grants import (
         finish_reference,

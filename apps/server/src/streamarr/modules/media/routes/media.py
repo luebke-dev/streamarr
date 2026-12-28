@@ -436,6 +436,10 @@ async def update_media_item(
     update_data = update.model_dump(exclude_unset=True)
 
     extra = update_data.get("extra_data")
+    if "extra_data" in update_data:
+        from streamarr.modules.gaming.services.installs.access import guard_profile
+
+        await guard_profile(db, item_guid, extra)
     if isinstance(extra, dict) and isinstance(extra.get("coordinator"), dict):
         from streamarr.modules.gaming.services.container_profiles import runner_limits
 
@@ -1349,6 +1353,11 @@ async def get_media_availability(
         "download_status_detail": getattr(avail, "download_status_detail", None),
         "is_watched": avail.is_watched,
         **({"access": avail.access} if getattr(avail, "access", None) else {}),
+        **(
+            {"installation": avail.installation}
+            if getattr(avail, "installation", None)
+            else {}
+        ),
     }
 
 

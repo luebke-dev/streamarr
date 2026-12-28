@@ -334,7 +334,23 @@ async def complete(db, item_id):
     item = await db.get(MediaItem, item_id)
     if not item:
         return
-    if not await local_source(db, item.guid):
+    if item.media_type == "GAMES":
+        from streamarr.modules.gaming.services.container_profiles import (
+            available_platforms,
+            configured_game_start,
+        )
+
+        if not configured_game_start(item) and not any(
+            row["downloaded"] and row["can_launch"]
+            for row in await available_platforms(db, item)
+        ):
+            return
+        from streamarr.modules.gaming.services.installs.access import reference
+
+        if reference(item):
+            # Per-player entitlements are checked by the publication service.
+            return
+    elif not await local_source(db, item.guid):
         return
     from streamarr.modules.acquisition.services.availability_requests import (
         relevant_requests,

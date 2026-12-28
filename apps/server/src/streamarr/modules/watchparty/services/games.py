@@ -160,6 +160,9 @@ async def member_room(
     row = (await db.execute(query)).one_or_none()
     if not row:
         raise HTTPException(404, "Session not found")
+    from streamarr.modules.gaming.services.installs.access import check_member
+
+    await check_member(db, session_id, user_id)
     return row
 
 

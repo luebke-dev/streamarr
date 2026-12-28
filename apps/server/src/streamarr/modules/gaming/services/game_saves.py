@@ -79,11 +79,15 @@ def target(game, config: dict) -> dict:
     }
 
 
-async def _host(db) -> runners.Host:
+async def _host(db, required: str | None) -> runners.Host:
     # Capacity limits apply to new streams. A parked game may occupy the
     # last GPU slot while its owner is checking status or changing retention.
     nodes = [
-        n for n in await runners.hosts(db) if "gaming" in n.policy.roles and n.secret
+        n
+        for n in await runners.hosts(db)
+        if "gaming" in n.policy.roles
+        and n.secret
+        and (required is None or n.id == required)
     ]
     samples = await asyncio.gather(*(n.sample() for n in nodes))
     for node, cap in zip(nodes, samples, strict=True):
@@ -93,13 +97,20 @@ async def _host(db) -> runners.Host:
 
 
 async def request(
-    db, owner: str, game: str, app: str, metadata: dict, command: Command
+    db,
+    owner: str,
+    game: str,
+    app: str,
+    metadata: dict,
+    command: Command,
+    *,
+    host: str | None = None,
 ) -> dict:
     """Use one signed request on shared storage. Never replay a write on failover."""
     if isinstance(command, Restore) and not command.confirmed:
         raise HTTPException(422, "confirmation")
     try:
-        node = await _host(db)
+        node = await _host(db, host)
         client = await get_pinned_async_client(node.url, runner=True)
         response = await client.post(
             f"{node.url}/api/game-saves",

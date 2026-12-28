@@ -157,7 +157,7 @@ async def get_by_name(db: AsyncSession, name: str) -> ContainerProfile | None:
     return result.scalar_one_or_none()
 
 
-async def _platform_runner(db: AsyncSession, key: str) -> ContainerProfile | None:
+async def platform_runner(db: AsyncSession, key: str) -> ContainerProfile | None:
     # PC runners may have been seeded with a different name to preserve an
     # administrator's pre-existing profile. Explicit game references still use
     # the exact name or ID, including any such custom profile.
@@ -894,7 +894,7 @@ async def resolve_launch_config(
         requested = profile_for_platform(selected_platform)
         if not requested:
             raise EmulatorSetupError("Unknown game platform.")
-        profile = await _platform_runner(db, requested)
+        profile = await platform_runner(db, requested)
     elif ref:
         profile = await get_by_name(db, ref)
         if profile is None:
@@ -905,7 +905,7 @@ async def resolve_launch_config(
         # not a PC runner. Store games carry an explicit profile so they
         # never reach this branch.
         requested = await _default_profile_name(db, media_item, permissions)
-        profile = await _platform_runner(db, requested)
+        profile = await platform_runner(db, requested)
 
     if requested in STANDALONE_PROFILES and launcher_profile is None:
         if (

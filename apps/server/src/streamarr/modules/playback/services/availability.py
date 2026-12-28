@@ -56,6 +56,7 @@ class AvailabilityResult:
     download_status_detail: str | None = None
     is_watched: bool = False
     access: dict | None = None
+    installation: dict | None = None
 
 
 @dataclass
@@ -117,6 +118,38 @@ async def check_availability(
             configured_game_start,
         )
 
+        if viewer and game_platform in (None, "pc"):
+            from streamarr.modules.gaming.services.installs.views import (
+                status as installation_status,
+            )
+
+            installation = await installation_status(
+                db, media_item, viewer.user, viewer.permissions
+            )
+            if installation["state"] == "shared":
+                return AvailabilityResult(
+                    status="setup_required"
+                    if installation["restriction"]
+                    else "available",
+                    target_guid=media_item.guid,
+                    installation=installation,
+                )
+            if installation["state"] == "waiting":
+                from streamarr.modules.gaming.services.container_profiles import (
+                    available_platforms,
+                )
+
+                if game_platform == "pc" or not any(
+                    p["can_launch"]
+                    for p in await available_platforms(
+                        db, media_item, viewer.permissions
+                    )
+                ):
+                    return AvailabilityResult(
+                        status="setup_required",
+                        target_guid=media_item.guid,
+                        installation=installation,
+                    )
         if configured_game_start(media_item):
             return AvailabilityResult(status="available", target_guid=media_item.guid)
         return await _check_leaf_availability(

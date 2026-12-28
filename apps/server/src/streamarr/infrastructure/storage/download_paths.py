@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,11 @@ def map_download_path(downloader_name: str, remote_path: str) -> str:
     if remote_prefix and remote_path.startswith(remote_prefix):
         return local_prefix + remote_path[len(remote_prefix) :]
     return remote_path
+
+
+def is_download_root(path: Path) -> bool:
+    """A downloader inbox may contain unrelated packages."""
+    return any(path == Path(local) for _, local in _load_mount_map().values() if local)
 
 
 def is_within_allowed_roots(mapped_path: str) -> bool:

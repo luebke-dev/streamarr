@@ -11,6 +11,7 @@ FILE_EVENTS = (
     "media.download",
     "media.failure",
     "media.import",
+    "media.installation",
     "media.manual_import",
     "media.scan",
     "media.missing",

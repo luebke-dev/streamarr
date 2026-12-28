@@ -35,6 +35,7 @@ from streamarr.modules.gaming.services import (
     roms,
     runner_packages,
     session_control,
+    store_libraries,
 )
 from streamarr.modules.gaming.services.container_profiles import (
     EmulatorSetupError,
@@ -71,6 +72,7 @@ from streamarr.modules.gaming.services.game_push import InactivitySettings
 from streamarr.modules.gaming.services.game_push import (
     inactivity_settings as _inactivity_settings,
 )
+from streamarr.modules.gaming.services.installs import access as installations
 from streamarr.modules.gaming.services.session_control import (
     check_session_access,
     stop_game,
@@ -492,6 +494,10 @@ async def _launch_target(
             config["save_game_guid"] = rom.owner
     except EmulatorSetupError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if not launcher:
+        await installations.configure(
+            db, game, config, current_user, permissions, guest=body.couch == "guest"
+        )
     await _check_game_offering(db, config, game, body, current_user, permissions)
     return game, launcher, config, limit
 
@@ -542,6 +548,7 @@ async def player_saves(
         app,
         game_saves.target(game, config),
         body,
+        host=config.get("build_host"),
     )
 
 
@@ -573,10 +580,25 @@ async def _launch_environment(
     db, media_item, launcher_profile, launch_config, current_user, platform, permissions
 ):
     """Check the selected payload before merging per-user controller overrides."""
+    # A verified installation uses its tested profile, including when a
+    # player has also customized RetroArch or connected a separate launcher.
+    if launch_config.get("build"):
+        return launch_config["app_env"]
     app_env = launchers.launch_environment(
         launch_config.get("app_env"),
         launch_config.get("launcher_binding") or launcher_profile,
     )
+
+    if (
+        launcher_profile
+        and media_item.guid == launchers.BY_KEY[launcher_profile.launcher].guid
+    ):
+        app_env = {
+            **(app_env or {}),
+            **await store_libraries.launcher_export(
+                db, current_user.guid, launcher_profile
+            ),
+        }
 
     if launcher_profile is None and not configured_game_start(media_item):
         env = app_env or {}
@@ -669,6 +691,7 @@ async def _start_game(
         app_id = f"guest:{uuid4().hex}"
 
     reservation = None
+    seat = None
     try:
         reservation = await _reserve_game_slot(
             str(current_user.guid), max_game_streams, app_id, str(media_item.guid)
@@ -677,14 +700,23 @@ async def _start_game(
         # launch_session: it records the session and rolls the Coordinator
         # launch back if recording fails, so no orphaned GPU session is left
         # behind. This is the single record_session path.
+        seat, managed = await installations.reserve(
+            db,
+            media_item,
+            launch_config.get("build"),
+            current_user,
+            permissions,
+            guest=body.couch == "guest",
+        )
         data = await launch_session(
+            **managed,
             title=media_item.title or "Game",
             width=body.width,
             height=body.height,
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
             controllers=body.controllers,
-            fresh=bool(body.couch or body.party_id or body.controllers > 1),
+            fresh=bool(managed or body.couch or body.party_id or body.controllers > 1),
             couch=bool(body.couch or (body.controllers > 1 and not body.party_id)),
             packet_size=body.packet_size,
             audio_channels=body.audio_channels,
@@ -703,7 +735,9 @@ async def _start_game(
             media_id=str(media_item.guid),
             platform=launch_config.get("platform"),
         )
+        await installations.attach(db, seat, data["session_id"])
     except ProfileInUse:
+        await installations.drop_reservation(db, seat)
         raise HTTPException(
             423,
             "This profile is already in use. Resume or end the active session first.",
@@ -711,8 +745,11 @@ async def _start_game(
     except HTTPException:
         raise
     except runners.Unavailable:
+        await installations.drop_reservation(db, seat)
         raise HTTPException(503, "No available host for game streaming") from None
     except Exception as exc:
+        # A lost response does not imply the game stopped. Keep the durable
+        # seat until the runtime inventory confirms the outcome, even on cancellation.
         logger.error("Coordinator launch failed: %s", type(exc).__name__)
         raise HTTPException(
             status_code=502,
@@ -735,6 +772,7 @@ async def _start_game(
             session_id,
             platform=launch_config.get("platform"),
         )
+    await store_libraries.remember_host(db, owner, app_env, data.get("profile_host"))
     await session_control.record_game_start(db, session_id, owner, game_id)
     return LaunchResponse(
         party_shared=shared,
@@ -1112,6 +1150,7 @@ async def reconnect(
                 permissions,
                 session_id=body.session_id,
             )
+            await installations.check_member(db, body.session_id, current_user.guid)
             extra["ws_ticket"] = node.token(user_id, scope, session_id=body.session_id)
     except runners.Unavailable:
         raise HTTPException(503, "Game runner unavailable") from None
