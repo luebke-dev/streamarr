@@ -88,6 +88,7 @@ def origin():
     # fmt: on
     os.environ["SSL_CERT_FILE"] = "/tmp/cert.pem"
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain("cert.pem", "key.pem")
     service = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     service.missing_fragment = threading.Event()

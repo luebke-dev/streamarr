@@ -136,7 +136,8 @@ enum FromChild {
     Hits(Vec<Song>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Mode<'a> {
     Video(&'a Source),
     Search(&'a str),
@@ -434,14 +435,6 @@ async fn run(mode: Mode<'_>, lease: &Lease<()>) -> Result<FromChild> {
     };
     #[cfg(test)]
     let mut command = crate::tests::offline::extractor();
-    match mode {
-        Mode::Video(source) => {
-            command.args([&source.source_id, source.kind.name()]);
-        }
-        Mode::Search(_) => {
-            command.arg("search");
-        }
-    }
     let mut child = command
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -457,11 +450,10 @@ async fn run(mode: Mode<'_>, lease: &Lease<()>) -> Result<FromChild> {
         .map_err(|_| Failure::Storage)?;
     let mut group = ProcessGroup(child.id().ok_or(Failure::Storage)? as i32);
     let mut stdin = child.stdin.take().ok_or(Failure::Storage)?;
-    if let Mode::Search(query) = mode {
-        let mut line = serde_json::to_vec(query).map_err(|_| Failure::Unsupported)?;
-        line.push(b'\n');
-        stdin.write_all(&line).await.map_err(|_| Failure::Storage)?;
-    }
+    // Both operations use the same framed input. No request data in argv.
+    let mut line = serde_json::to_vec(&mode).map_err(|_| Failure::Unsupported)?;
+    line.push(b'\n');
+    stdin.write_all(&line).await.map_err(|_| Failure::Storage)?;
     let mut reader = BufReader::new(child.stdout.take().ok_or(Failure::Storage)?);
     let mut budget = 48 * 1024 * 1024;
     for _ in 0..24 {

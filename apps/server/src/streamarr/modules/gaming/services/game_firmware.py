@@ -122,20 +122,33 @@ def inventory(root: Path, subdir: str):
     ]
 
 
-def _validate_target(platform: str, path: str) -> None:
-    name = Path(path).name
-    for rule in firmware_requirements(platform):
-        for pattern in rule["paths"]:
-            if pattern == path and "*" not in pattern:
-                return
-            if (
-                "*" in pattern
-                and _NAMES.fullmatch(name)
-                and path == (Path(pattern).parent / name).as_posix()
-                and fnmatchcase(name.lower(), Path(pattern).name.lower())
-            ):
-                if platform != "psx" or re.fullmatch(r"scph[0-9]{3,5}\.bin", name):
-                    return
+# Only names from the server manifest may contribute directory components.
+# A wildcard can change one filename, never the directory that holds it.
+_TARGETS = {
+    slug: [
+        Path(slug, pattern)
+        for group in firmware_requirements(slug)
+        for pattern in group["paths"]
+    ]
+    for slug in SUPPORTED_PLATFORMS
+}
+
+
+def _validate_target(platform: str, path: str) -> tuple[tuple[str, ...], str]:
+    name = os.path.basename(path)
+    for target in _TARGETS.get(platform, ()):
+        relative = target.relative_to(platform)
+        if "*" not in target.name:
+            if path == relative.as_posix():
+                return target.parent.parts, target.name
+            continue
+        if (
+            _NAMES.fullmatch(name)
+            and path == (relative.parent / name).as_posix()
+            and fnmatchcase(name.lower(), target.name.lower())
+            and (platform != "psx" or re.fullmatch(r"scph[0-9]{3,5}\.bin", name))
+        ):
+            return target.parent.parts, name
     raise ValueError("This platform does not accept that system file.")
 
 
@@ -196,9 +209,8 @@ async def install(
     stream: AsyncIterable[bytes],
     replace: str | None = None,
 ) -> None:
-    _validate_target(platform, path)
-    parts = (*_parts(root, subdir), platform, *Path(path).parent.parts)
-    name = Path(path).name
+    directories, name = _validate_target(platform, path)
+    parts = (*_parts(root, subdir), *directories)
     temporary = f".streamarr-{uuid4().hex}.part"
     with _directory(root, parts) as folder:
         version = _revision(folder, name)

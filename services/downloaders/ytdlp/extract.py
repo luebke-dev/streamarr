@@ -312,18 +312,27 @@ def select(info, source, kind):
 
 def main():
     offline()
-    if sys.argv[1:] == ["search"]:
-        query = json.loads(sys.stdin.buffer.readline(4096))
-        with contextlib.redirect_stdout(sys.stderr):
-            hits = extract(query=query)
-        send(hits=hits)
-        return
-    source, kind = sys.argv[1:]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", source):
+    line = sys.stdin.buffer.readline(4096)
+    if not line.endswith(b"\n"):
         raise ValueError
-    with contextlib.redirect_stdout(sys.stderr):
-        result = select(extract(source), source, kind)
-    send(result=result)
+    request = json.loads(line)
+    if not isinstance(request, dict) or len(request) != 1:
+        raise ValueError
+    match request:
+        case {"search": str(query)} if 0 < len(query) <= 250:
+            with contextlib.redirect_stdout(sys.stderr):
+                hits = extract(query=query)
+            send(hits=hits)
+        case {"video": {"source_id": str(source), "kind": kind} as video} if (
+            len(video) == 2
+            and kind in ("audio", "trailer")
+            and re.fullmatch(r"[a-zA-Z0-9_-]{11}", source)
+        ):
+            with contextlib.redirect_stdout(sys.stderr):
+                result = select(extract(source), source, kind)
+            send(result=result)
+        case _:
+            raise ValueError
 
 
 if __name__ == "__main__":

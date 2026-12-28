@@ -37,15 +37,18 @@ int main(int argc, char **argv) {
     }
     assert(!strcmp(argv[1], "two words"));
     assert(load("/home/retro/registered") == who);
-    struct stat st;
     const char *asset = "../Data/asset.bin";
-    assert(stat(asset, &st) == 0);
-    assert(open(asset, O_WRONLY) < 0 && (errno == EROFS || errno == EACCES));
+    int fd = open(asset, O_RDONLY | O_NOFOLLOW);
+    struct stat st;
+    char content;
+    assert(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+    assert(read(fd, &content, 1) == 1 && close(fd) == 0);
+    assert(open(asset, O_WRONLY | O_NOFOLLOW) < 0 && (errno == EROFS || errno == EACCES));
     const char *save = "../Data/Save/slot";
     const char *mod = "../Data/Mods/skin";
     const char *cfg = "settings.ini";
     printf("%llu %c%c%c%c\n", (unsigned long long)st.st_ino,
-           load(asset), load(save), load(mod), load(cfg));
+           content, load(save), load(mod), load(cfg));
     const char *profile = "../Data/Preferences/Nested/player.xml";
     const char *camera = "../Data/camera.dat";
     assert(load(profile) == load(cfg) && load(camera) == load(cfg));

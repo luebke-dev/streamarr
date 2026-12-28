@@ -85,6 +85,23 @@ def test_predefined_slots_only(slug, name):
         fw._validate_target(slug, name)
 
 
+@pytest.mark.parametrize(
+    "slug,path,expected",
+    [
+        ("ps3", "PS3UPDAT.PUP", (("ps3",), "PS3UPDAT.PUP")),
+        ("ps2", "pcsx2/bios/Europe 2.BIN", (("ps2", "pcsx2", "bios"), "Europe 2.BIN")),
+        ("psx", "scph1234.bin", (("psx",), "scph1234.bin")),
+        (
+            "xbox",
+            "xemu/Complex_4627v1.03.bin",
+            (("xbox", "xemu"), "Complex_4627v1.03.bin"),
+        ),
+    ],
+)
+def test_upload_slot_uses_manifest_directories(slug, path, expected):
+    assert fw._validate_target(slug, path) == expected
+
+
 async def test_stream_abort_symlinks_and_checksums_do_not_publish(bios):
     async def body(fail=False):
         yield b"test"

@@ -127,14 +127,13 @@ def search_page():
 
 
 def fixture_extract(kind):
+    request = (
+        {"search": "Lab Calibration"}
+        if kind == "search"
+        else {"video": {"source_id": source, "kind": kind}}
+    )
     with subprocess.Popen(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            str(script),
-            *(["search"] if kind == "search" else [source, kind]),
-        ],
+        [sys.executable, "-I", "-B", str(script)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -144,9 +143,8 @@ def fixture_extract(kind):
             "HOME": "/nonexistent",
         },
     ) as proc:
-        if kind == "search":
-            proc.stdin.write(b'"Lab Calibration"\n')
-            proc.stdin.flush()
+        proc.stdin.write(json.dumps(request).encode() + b"\n")
+        proc.stdin.flush()
         result = {}
         for line in proc.stdout:
             data = json.loads(line)
@@ -208,6 +206,25 @@ class TestContract(unittest.TestCase):
                 }
             ],
         )
+
+    def test_extractor_rejects_ambiguous_or_incomplete_input(self):
+        for frame in (
+            b'{"search":"Lab","video":{}}\n',
+            b'{"video":{"kind":"unknown","source_id":"USERFIX1234"}}\n',
+            b'{"search":"Lab"}',
+        ):
+            with self.subTest(frame=frame):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(script)],
+                    input=frame,
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    json.loads(result.stdout), {"error": "unavailable_source"}
+                )
 
     def test_extract(self):
         for kind, size in (("audio", 424242), ("trailer", 654321)):
