@@ -185,6 +185,7 @@ fn listed_for(principal: &auth::Principal, owner: &str) -> bool {
 #[test]
 fn monitoring_is_read_only_and_normal_lists_remain_private() {
     let mut viewer = auth::Principal {
+        preview: None,
         subject: "sam".into(),
         scopes: vec!["coordinator:list".into(), "coordinator:preview".into()],
     };

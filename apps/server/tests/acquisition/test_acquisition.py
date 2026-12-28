@@ -226,8 +226,8 @@ async def test_admin_lists_and_import_scope(db_session, test_superuser, tmp_path
     a = item(monitored=True, release_date=datetime(2026, 1, 1))
     db.add(a)
     await db.commit()
-    result = await api.missing(db, test_superuser, None, 0)
-    assert [x["guid"] for x in result] == [a.guid]
+    result = await api.history(a.guid, db, test_superuser, page=1, per_page=30)
+    assert result.total == 0
     file = tmp_path / "movie.mkv"
     file.write_bytes(b"original")
     allowed = tmp_path / "allowed"
@@ -402,7 +402,8 @@ async def test_local_video_import(db_session, test_superuser, tmp_path):
         and f.duration == 2
         and f.width == 128
     )
-    assert (await api.detail(a.guid, db, test_superuser))["history"]
+    timeline = await api.history(a.guid, db, test_superuser, page=1, per_page=30)
+    assert [(e.event, e.name) for e in timeline.items] == [("manual_import", file.name)]
 
 
 def test_unrelated_season_pack_rejected():
@@ -541,26 +542,6 @@ async def test_requests_apply_age_gate_before_pagination(db_session, test_user):
         db_session, test_user, SimpleNamespace(allowed_libraries=["movies"]), 0
     )
     assert len(rows) == 1
-
-
-async def test_missing_page_only_returns_missing_monitored_media(
-    db_session, test_superuser
-):
-    missing = [item(monitored=True) for _ in range(101)]
-    available = item(monitored=True)
-    db_session.add_all(
-        [
-            *missing,
-            item(monitored=False),
-            available,
-            MediaFile(media_item_guid=available.guid, file_path="/test/file.mkv"),
-        ]
-    )
-    await db_session.commit()
-    first = await api.missing(db_session, test_superuser, None, 0)
-    second = await api.missing(db_session, test_superuser, None, 100)
-    assert len(first) == 100 and len(second) == 1
-    assert {r["guid"] for r in first + second} == {i.guid for i in missing}
 
 
 def test_personal_quotas_override_group_and_default_limits():

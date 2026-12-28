@@ -77,3 +77,18 @@ async def scheduled_database_backup() -> dict:
     if result.get("file"):
         await nightly(result["file"])
     return result
+
+
+@broker.task(
+    task_name="streamarr.worker:optimize_favorites", schedule=[{"cron": "* * * * *"}]
+)
+async def optimize_favorites() -> dict:
+    """Advance the low-priority favorite storage job, including interrupted restores."""
+    from streamarr.infrastructure.messaging.tick_lock import tick_lock
+    from streamarr.modules.storage.services.favorite_optimization import tick
+
+    async with tick_lock("favorite_optimization:tick", ttl=120, renew=True) as acquired:
+        if not acquired:
+            return {"skipped": "locked"}
+        async with sessionmanager.session() as db:
+            return await tick(db)

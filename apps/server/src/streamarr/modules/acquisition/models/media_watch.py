@@ -67,4 +67,10 @@ class ArchivedFile(Base):
     original: Mapped[str]
     stored: Mapped[str] = mapped_column(unique=True)
     metadata_snapshot: Mapped[dict] = mapped_column(types.JSON)
+    # Regular upgrade archives have no deadline. Only verified optimization
+    # backups carry a file identity and an explicit cleanup deadline.
+    optimization: Mapped[dict | None] = mapped_column(types.JSON(none_as_null=True))
+    restore_until: Mapped[datetime | None] = mapped_column(
+        types.DateTime(timezone=True), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

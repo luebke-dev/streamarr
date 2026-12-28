@@ -14,11 +14,95 @@ use axum::{
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use std::sync::{Arc, Weak};
+use std::sync::{atomic::Ordering, Arc, Weak};
 use std::time::{Duration, Instant};
 
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(167);
-const MAX_VIDEO_PROFILES: usize = 2;
+/// One budget per Coordinator. Only distinct active video encoders use a
+/// slot. Card JPEGs, stills and additional readers of the same view do not.
+#[derive(Default)]
+pub(super) struct Budget(Arc<std::sync::atomic::AtomicU8>);
+
+struct Permit(Arc<std::sync::atomic::AtomicU8>);
+
+impl Budget {
+    fn acquire(&self, count: u8) -> Option<Permit> {
+        self.0
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                (used < count).then(|| used + 1)
+            })
+            .ok()
+            .map(|_| Permit(self.0.clone()))
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Parked {
+    Off,
+    Still,
+    Live,
+}
+
+/// Embedded in the signed, session-bound ticket. Absence denies that surface,
+/// zero means a single still, positive values are maximum frames per second.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(super) struct Grant {
+    card: Option<u16>,
+    hero: Option<u16>,
+    width: u16,
+    parked: Parked,
+}
+
+struct View {
+    size: Size,
+    fps: u32,
+    ceiling: u32,
+    still: bool,
+    video: Option<Profile>,
+}
+
+impl Grant {
+    fn apply(&self, mut query: Viewport, source: (u32, u32), parked: bool) -> Option<View> {
+        if parked && self.parked == Parked::Off {
+            return None;
+        }
+        let mut size = query.size(source);
+        let ceiling = match self.width {
+            1280 | 1920 | 2560 => u32::from(self.width),
+            _ => return None,
+        };
+        let maximum = if size == Size::Card {
+            self.card.filter(|v| matches!(v, 0 | 1 | 3 | 6))?
+        } else {
+            if size.width() > ceiling {
+                size = if ceiling == 1280 {
+                    Size::Hd
+                } else {
+                    Size::FullHd
+                };
+            }
+            self.hero
+                .filter(|v| matches!(v, 0 | 6 | 12 | 15 | 24 | 30))?
+        };
+        let still = maximum == 0 || (parked && self.parked == Parked::Still);
+        let fps = query.rate(size).min(u32::from(maximum)).max(1);
+        query.fps = fps as u16;
+        Some(View {
+            size,
+            fps,
+            ceiling,
+            still,
+            video: if still { None } else { query.video(size) },
+        })
+    }
+}
 
 /// One full compositor frame on demand. Leave the card cache, encoder and
 /// activity timer alone. A disconnected request must not queue more work.
@@ -89,7 +173,7 @@ impl Size {
 
     fn interval(self, fps: u32, bytes: usize, blocked: Duration) -> Duration {
         if self == Self::Card {
-            return PREVIEW_INTERVAL;
+            return Duration::from_millis(1000u64.div_ceil(u64::from(fps.clamp(1, 6))));
         }
         // The independent JPEG fallback must stay bounded even when the
         // browser cannot decode video. Keep the cap lower on metered links.
@@ -155,7 +239,9 @@ type Cached = (Instant, Option<Arc<Vec<u8>>>);
 #[derive(Default)]
 pub(super) struct Cache {
     entries: [tokio::sync::Mutex<Option<Cached>>; 5],
-    video: parking_lot::Mutex<std::collections::HashMap<Profile, broadcast::WeakSender<Packet>>>,
+    video: parking_lot::Mutex<
+        std::collections::HashMap<(Profile, bool), broadcast::WeakSender<Packet>>,
+    >,
 }
 
 impl Cache {
@@ -165,21 +251,24 @@ impl Cache {
         &self,
         session: &Session,
         profile: Profile,
+        state: &AppState,
     ) -> Option<broadcast::Receiver<Packet>> {
+        let settings = state.config.runner.get();
+        let hardware = settings.preview_hardware_only;
+        let key = (profile, hardware);
         let mut active = self.video.lock();
         active.retain(|_, v| v.upgrade().is_some_and(|s| s.receiver_count() > 0));
-        if let Some(tx) = active.get(&profile).and_then(|v| v.upgrade()) {
+        if let Some(tx) = active.get(&key).and_then(|v| v.upgrade()) {
             return Some(tx.subscribe());
         }
-        if active.len() >= MAX_VIDEO_PROFILES {
-            return None;
-        }
+        let permit = state.preview_encoders.acquire(settings.preview_encoders)?;
         let (tx, rx) = broadcast::channel(4);
-        active.insert(profile, tx.downgrade());
+        active.insert(key, tx.downgrade());
         let stream = session.stream.clone();
         tokio::task::spawn_blocking(move || {
-            if let Err(error) = profile.publish(stream, tx) {
-                log::debug!("Cannot encode preview, using JPEG: {error}");
+            let _permit = permit;
+            if let Err(error) = profile.publish(stream, tx, hardware) {
+                log::debug!("Cannot encode preview, using a still: {error}");
             }
         });
         Some(rx)
@@ -215,7 +304,7 @@ struct Delivery {
 }
 
 impl Delivery {
-    async fn next(&mut self, session: &Session, size: Size) -> Option<Arc<Vec<u8>>> {
+    async fn next(&mut self, session: &Session, size: Size, ceiling: u32) -> Option<Arc<Vec<u8>>> {
         let current = frame(session, size).await?;
         // A second reader may have populated the cache just before this tick.
         // Only a new capture can tell us whether the scene is stationary.
@@ -237,13 +326,19 @@ impl Delivery {
             return None;
         }
         self.refined = true;
-        let detail = frame(session, size.detail()?).await?;
+        let detail = frame(
+            session,
+            size.detail().filter(|next| next.width() <= ceiling)?,
+        )
+        .await?;
         (detail != current).then_some(detail)
     }
 }
 
 struct Feed {
     session: Weak<Session>,
+    still: bool,
+    ceiling: u32,
     size: Size,
     fps: u32,
     video: Option<broadcast::Receiver<Packet>>,
@@ -253,15 +348,21 @@ struct Feed {
 }
 
 impl Feed {
-    fn new(session: &Arc<Session>, view: Viewport) -> Self {
-        let size = view.size(session.stream.compositor_size());
-        let video = view
-            .video(size)
-            .and_then(|profile| session.preview.subscribe(session, profile));
+    fn new(session: &Arc<Session>, view: View, state: &AppState) -> Self {
+        let settings = state.config.runner.get();
+        let disabled = view.size != Size::Card && settings.preview_encoders == 0;
+        let video = if disabled {
+            None
+        } else {
+            view.video
+                .and_then(|profile| session.preview.subscribe(session, profile, state))
+        };
         Self {
             session: Arc::downgrade(session),
-            size,
-            fps: view.rate(size),
+            size: view.size,
+            fps: view.fps,
+            still: view.still || disabled || (view.video.is_some() && video.is_none()),
+            ceiling: view.ceiling,
             video,
             needs_key: true,
             jpeg: Delivery::default(),
@@ -278,7 +379,10 @@ impl Feed {
                 }
                 Ok(_) => continue,
                 Err(broadcast::error::RecvError::Lagged(_)) => self.needs_key = true,
-                Err(broadcast::error::RecvError::Closed) => self.video = None,
+                Err(broadcast::error::RecvError::Closed) => {
+                    self.video = None;
+                    self.still = true;
+                }
             }
         }
         loop {
@@ -286,7 +390,7 @@ impl Feed {
             let session = self.session.upgrade()?;
             self.next_jpeg =
                 tokio::time::Instant::now() + self.size.interval(self.fps, 0, Duration::ZERO);
-            if let Some(image) = self.jpeg.next(&session, self.size).await {
+            if let Some(image) = self.jpeg.next(&session, self.size, self.ceiling).await {
                 return Some(image);
             }
         }
@@ -325,14 +429,23 @@ pub(super) async fn handle_preview(
     let Some(session) = session.filter(|s| s.owner_sub == principal.subject) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let Some(grant) = principal.preview else {
+        return forbidden("Preview limits required").into_response();
+    };
+    let parked = session.peers.lock().await.is_parked();
+    let Some(view) = grant.apply(viewport, session.stream.compositor_size(), parked) else {
+        return forbidden("Preview disabled").into_response();
+    };
     let weak = Arc::downgrade(&session);
     ws.protocols(["coordinator"])
         .max_message_size(128)
         .max_frame_size(128)
         .on_upgrade(move |mut socket| async move {
             let Some(session) = weak.upgrade() else { return };
-            let mut feed = Feed::new(&session, viewport);
+            let mut feed = Feed::new(&session, view, &state);
             drop(session);
+            drop(state);
+            let mut finished = false;
             let deadline = tokio::time::sleep(Duration::from_secs(60));
             tokio::pin!(deadline);
             loop {
@@ -343,14 +456,23 @@ pub(super) async fn handle_preview(
                             break;
                         }
                     }
-                    image = feed.next() => {
+                    image = feed.next(), if !finished => {
                         let Some(image) = image else { break };
+                        if grant.parked != Parked::Live {
+                            let Some(session) = weak.upgrade() else { break };
+                            if session.peers.lock().await.is_parked() != parked {
+                                break;
+                            }
+                        }
                         let started = Instant::now();
                         let send = socket.send(Message::Binary((*image).clone()));
                         if !matches!(tokio::time::timeout(Duration::from_secs(2), send).await, Ok(Ok(()))) {
                             break;
                         }
                         feed.sent(image.len(), started);
+                        // Let the client finish decoding its still before closing.
+                        // No more frames are requested while it does so.
+                        finished = feed.still;
                     }
                 }
             }
@@ -361,6 +483,58 @@ pub(super) async fn handle_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_encoder_slots_return_on_every_exit() {
+        let budget = Budget::default();
+        assert!(budget.acquire(0).is_none());
+        let first = budget.acquire(2).unwrap();
+        let other = budget.acquire(2).unwrap();
+        assert!(budget.acquire(2).is_none());
+        drop(first);
+        assert!(budget.acquire(1).is_none());
+        assert!(budget.acquire(2).is_some());
+        drop(other);
+        assert!(budget.acquire(1).is_some());
+    }
+
+    #[test]
+    fn grants_constrain_every_requested_surface_and_park_state() {
+        let source = (5120, 1440);
+        let mut grant: Grant = serde_json::from_str(
+            r#"{"card":1,"hero":12,"width":1280,"parked":"still","via_link":true}"#,
+        )
+        .unwrap();
+        let query = || Viewport {
+            width: u16::MAX,
+            height: u16::MAX,
+            fps: 30,
+            codec: "h264".to_string(),
+        };
+        let normal = grant.apply(query(), source, false).unwrap();
+        assert_eq!(normal.size, Size::Hd);
+        assert_eq!(normal.ceiling, 1280);
+        assert_eq!(normal.video.unwrap().fps, 12);
+        let card = grant.apply(Viewport::default(), source, false).unwrap();
+        assert_eq!(card.fps, 1);
+        assert_eq!(
+            card.size.interval(card.fps, 0, Duration::ZERO),
+            Duration::from_secs(1)
+        );
+        assert!(card.video.is_none() && !card.still);
+        let still = grant.apply(query(), source, true).unwrap();
+        assert!(still.still && still.video.is_none());
+        grant.parked = Parked::Off;
+        assert!(grant.apply(query(), source, true).is_none());
+        grant.card = None;
+        assert!(grant.apply(Viewport::default(), source, false).is_none());
+        grant.hero = None;
+        assert!(grant.apply(query(), source, false).is_none());
+        grant.hero = Some(0);
+        assert!(grant.apply(query(), source, false).unwrap().still);
+        grant.hero = Some(120);
+        assert!(grant.apply(query(), source, false).is_none());
+    }
 
     #[test]
     fn small_cards_and_tall_or_wide_heroes_do_not_share_jpegs() {

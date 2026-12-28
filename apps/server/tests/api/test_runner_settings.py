@@ -9,6 +9,8 @@ from streamarr.modules.gaming.services import coordinator
 
 PAYLOAD = {
     "revision": 0,
+    "preview_encoders": 2,
+    "preview_hardware_only": False,
     "stun_server": "stun://stun.example.org:3478",
     "turn_server": "turn:relay.example.org:3478",
     "turn_username": "player",
@@ -52,6 +54,8 @@ async def test_settings_are_admin_only(client, user_headers, admin_headers, runn
 async def test_host_preferences_round_trip(client, admin_headers, runner):
     request = {
         **PAYLOAD,
+        "preview_encoders": 0,
+        "preview_hardware_only": True,
         "prefer_vulkan": True,
         "hostname": "Games",
         "dump_container_logs": False,
@@ -60,7 +64,13 @@ async def test_host_preferences_round_trip(client, admin_headers, runner):
     result = await client.put(WRITE, json=request, headers=admin_headers)
     assert result.status_code == 200
     assert result.json()["prefer_vulkan"] is True
-    for field in ("hostname", "prefer_vulkan", "dump_container_logs"):
+    for field in (
+        "hostname",
+        "prefer_vulkan",
+        "dump_container_logs",
+        "preview_encoders",
+        "preview_hardware_only",
+    ):
         assert (
             result.json()[field] == runner.await_args.args[1][field] == request[field]
         )
@@ -70,6 +80,10 @@ async def test_host_preferences_round_trip(client, admin_headers, runner):
     "field,value",
     [
         ("gow_compositor", "unknown"),
+        ("preview_encoders", -1),
+        ("preview_encoders", 5),
+        ("preview_encoders", True),
+        ("preview_hardware_only", "true"),
         ("prefer_vulkan", "true"),
         ("dump_container_logs", "true"),
         ("hostname", ""),

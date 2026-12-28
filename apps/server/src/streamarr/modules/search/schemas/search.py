@@ -67,7 +67,7 @@ class SearchRequest(BaseSchema):
     )
     media_type: str | None = Field(default=None, description="Media type filter (MOVIES, SHOWS, GAMES, MUSIC, BOOKS)")
     library_guid: uuid.UUID | None = Field(default=None, description="Deprecated: use media_type instead")
-    availability: str | None = Field(default=None, description="Availability filter: 'ready' (local or downloadable), 'local', 'releases', 'none'")
+    availability: str | None = Field(default=None, description="Availability filter: 'ready' (local or downloadable), 'local', 'releases', 'none', 'missing_favorites'")
     has_poster: bool | None = Field(default=None, description="Filter by poster availability")
     has_backdrop: bool | None = Field(default=None, description="Filter by backdrop availability")
     has_description: bool | None = Field(default=None, description="Filter by description availability")

@@ -101,7 +101,8 @@ class AutoDownloadService:
             return None
 
         plan = await self.plan_release(
-            media_item, user_guid, user_preferences, platform, search_missing=search_missing
+            media_item, user_guid, user_preferences, platform, search_missing=search_missing,
+            replacing=replace_media_file_guid if upgrade else None
         )
         if plan is None:
             return None
@@ -130,6 +131,7 @@ class AutoDownloadService:
         *,
         excluded_titles: frozenset[str] = frozenset(),
         search_missing: bool = True,
+        replacing: str | None = None,
     ) -> ReleasePlan | None:
         """Use the same profile, language and scoring rules for every acquisition."""
         downloaders, link_types = await self._download_options()
@@ -142,6 +144,10 @@ class AutoDownloadService:
         if candidates is None:
             return None
         media_item, releases = candidates
+        if replacing:
+            releases = await self._upgrade_candidates(media_item,replacing,releases)
+            if not releases:
+                return None
         scoring_params = await self._resolve_scoring_params(media_item, user_guid)
         best_release = await MediaService(self.db).select_best_release(
             media_item,
@@ -197,6 +203,21 @@ class AutoDownloadService:
     # ------------------------------------------------------------------ #
     # Internal helpers
     # ------------------------------------------------------------------ #
+
+    async def _upgrade_candidates(self,item,replacing,releases):
+        """A higher-scoring non-target release must not hide a matching direct copy."""
+        from streamarr.modules.acquisition.services.quality_profile import (
+            QualityProfileService,
+        )
+        from streamarr.modules.storage.services.optimization_plan import direct_upgrade
+
+        file = await self.db.get(MediaFile, uuid.UUID(str(replacing)))
+        if file is None or file.media_item_guid != item.guid:
+            return []
+        policy = await QualityProfileService(self.db).optimized_policy(item,file)
+        if policy is None:
+            return releases
+        return [r for r in releases if direct_upgrade(file,r,policy)]
 
     async def _download_options(self):
         """Check transports before scoring interchangeable NZBs and torrents."""
@@ -304,7 +325,7 @@ class AutoDownloadService:
                 # the reported release or check that the issue is still open.
                 if issue is not None:
                     return None
-                from streamarr.modules.acquisition.services.acquisition import record
+                from streamarr.modules.acquisition.services.events import record
 
                 record(
                     self.db,
@@ -651,7 +672,7 @@ class AutoDownloadService:
         if active is not download:
             await self.db.commit()
             return active
-        from streamarr.modules.acquisition.services.acquisition import record
+        from streamarr.modules.acquisition.services.events import record
 
         record(self.db, media_item.guid, "download", f"Download · {best_release.title}")
         await self.db.commit()

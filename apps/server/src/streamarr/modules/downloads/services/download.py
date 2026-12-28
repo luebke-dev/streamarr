@@ -1322,10 +1322,8 @@ class DownloadService:
     async def _finish_import(self, download, media_item, release, result) -> dict:
         if result.get("success"):
             await self.mark_as_imported(download)
-            from streamarr.modules.acquisition.services.acquisition import (
-                complete,
-                record,
-            )
+            from streamarr.modules.acquisition.services.acquisition import complete
+            from streamarr.modules.acquisition.services.events import record
 
             imported_ids = result.get("tracks_imported") or result.get("episodes_imported")
             for item_id in imported_ids or [str(media_item.guid)]:

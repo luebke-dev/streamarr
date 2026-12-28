@@ -196,6 +196,8 @@ class RunnerDefaults(BaseModel):
     turn_username: str = Field(max_length=256)
     max_sessions_global: int = Field(ge=0, le=65535)
     max_sessions_per_user: int = Field(ge=0, le=65535)
+    preview_encoders: int = Field(default=2, ge=0, le=4, strict=True)
+    preview_hardware_only: bool = Field(default=False, strict=True)
     session_timeout_secs: int = Field(ge=0, le=86400)
     reconnect_grace_secs: int = Field(ge=0, le=3600)
     twitch_grace_secs: int = Field(ge=0, le=3600)

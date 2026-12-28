@@ -70,6 +70,7 @@ def create_coordinator_token(
     *,
     session_id: str | None = None,
     secret: str | None = None,
+    preview: dict | None = None,
 ) -> str:
     """Create a short-lived JWT for authenticating with Coordinator.
 
@@ -90,7 +91,7 @@ def create_coordinator_token(
             _warned_missing_secret = True
         return ""
 
-    payload = {
+    payload: dict = {
         "sub": user_id,
         "aud": COORDINATOR_JWT_AUDIENCE,
         "exp": datetime.now(UTC) + timedelta(minutes=expires_minutes),
@@ -100,6 +101,8 @@ def create_coordinator_token(
         payload["scope"] = scope
     if session_id:
         payload["sid"] = session_id
+    if preview is not None:
+        payload["preview"] = preview
     return jwt.encode(payload, key, algorithm="HS256")
 
 
@@ -231,11 +234,15 @@ async def select_game_host() -> runners.Host:
     return choices[0]
 
 
-async def preview_ticket(owner: str, sid: str) -> str | None:
+async def preview_ticket(owner: str, sid: str, limits: dict) -> str | None:
     try:
         node = await session_host(sid)
         return node.token(
-            owner, "coordinator:ws", session_id=f"preview:{sid}", minutes=1
+            owner,
+            "coordinator:ws",
+            session_id=f"preview:{sid}",
+            minutes=1,
+            preview=limits,
         )
     except runners.Unavailable:
         # Keep the user's session list available even without a preview.

@@ -391,6 +391,10 @@ class MediaFile(Base):
     # Stream information (stored as JSON)
     probe_data: Mapped[str | None] = mapped_column()  # JSON with all streams
 
+    # A worker checks local favorites incrementally and resumes the same job after a restart.
+    optimization: Mapped[dict | None] = mapped_column(types.JSON(none_as_null=True), nullable=True)
+    optimization_due_at: Mapped[datetime | None] = mapped_column(types.DateTime(timezone=True), index=True)
+
     # Audio fingerprint for intro detection (fpcalc -raw output)
     chromaprint_raw: Mapped[str | None] = mapped_column(nullable=True)
 

@@ -690,7 +690,7 @@ class TestCoordinatorReconnect:
             patch(
                 "streamarr.modules.gaming.services.session_updates.session_cards",
                 return_value=[{"session_id": "s1"}],
-            ),
+            ) as cards,
             patch(
                 "streamarr.modules.gaming.services.coordinator.COORDINATOR_JWT_SECRET",
                 "test-only",
@@ -704,13 +704,15 @@ class TestCoordinatorReconnect:
             assert (await client.get(url, headers=user_headers)).json() == [{"session_id": "s1"}]
             mint.assert_not_called()
             result = await client.get(url + "&live_preview=true", headers=user_headers)
-            assert result.json() == [{"session_id": "s1", "preview_ticket": "preview"}]
+            assert cards.await_args.args[2] is False
+            assert result.json() == [{"session_id": "s1", "preview_ticket": "preview", "preview_views":{"hero":"live","card":"live"}}]
             mint.assert_called_once_with(
                 str(test_user.guid),
                 expires_minutes=1,
                 scope="coordinator:ws",
                 session_id="preview:s1",
                 secret="test-only",
+                preview={"card":6, "hero":30, "width":2560, "parked":"live", "via_link":False},
             )
 
     async def test_live_game_caption_year(
@@ -752,7 +754,7 @@ class TestCoordinatorReconnect:
             assert data["artwork"] == "/cover.jpg"
             assert "year" not in data and "preview_ticket" not in data
 
-    async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
+    async def test_previews_opt_in_and_private(self, client, user_headers, test_user, game_card_switches):
         with patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([], [])) as owned:
             result = await client.get("/api/coordinator/sessions?previews=true", headers=user_headers)
             assert result.status_code == 200
@@ -1078,3 +1080,25 @@ async def test_game_time_never_revives_deleted_history_or_overwrites_new_session
     await db_session.commit()
     await service.save_game_time(user, game, "new-session", 70)
     assert await service.get_history_entry(user, game) is None
+
+
+async def test_library_and_relay_policy_limit_tickets(client, user_headers, db_session, preview_switches):
+    preview_switches["GAME"].preview = {"parked":"still","link_fps":6,"hero_width":1280,"card":"off"}
+    await db_session.commit()
+    rows = [{"session_id":"a", "devices":0}, {"session_id":"b","devices":2}]
+    url = "/api/coordinator/sessions?previews=true&live_preview=true"
+    with patch("streamarr.modules.gaming.services.session_updates.session_cards", return_value=rows), patch(
+        "streamarr.modules.gaming.routes.coordinator.preview_ticket",return_value="test"
+    ) as mint:
+        data = (await client.get(url,headers={**user_headers,"X-Streamarr-Remote":"1"})).json()
+        assert data[0]["preview_views"] == {"card":"off","hero":"still"}
+        assert data[1]["preview_views"] == {"card":"off","hero":"live"}
+        assert mint.await_args.args[2] == {"card":None,"hero":6,"width":1280,"parked":"still","via_link":True}
+        preview_switches["GAME"].preview={"link":"off"}
+        await db_session.commit()
+        mint.reset_mock()
+        rows.clear()
+        rows.append({"session_id":"b","devices":1})
+        data = (await client.get(url,headers={**user_headers,"X-Streamarr-Remote":"1"})).json()
+        assert "preview_ticket" not in data[0]
+        mint.assert_not_awaited()

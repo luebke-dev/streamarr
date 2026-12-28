@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -69,7 +70,11 @@ class BrowseSources:
         )
 
     async def label_cards(
-        self, db: AsyncSession, cards: Iterable[dict[str, Any]]
+        self,
+        db: AsyncSession,
+        cards: Iterable[dict[str, Any]],
+        *,
+        include_unavailable: bool = False,
     ) -> None:
         """Stamp the returned cards without changing ORM data or creating per-card lookups."""
         by_guid: dict[UUID, list[dict[str, Any]]] = {}
@@ -79,20 +84,67 @@ class BrowseSources:
                 by_guid.setdefault(guid, []).append(item)
         if not by_guid:
             return
-        local = set(
-            await db.scalars(
-                select(MediaItem.guid).where(media_ids(db, set(by_guid)), self.local)
-            )
+        # Ordinary browse rows are already guaranteed to have at least one source.
+        offers = self.offers if include_unavailable else literal(True)
+        inventory = select(MediaItem.guid, self.local, offers).where(
+            media_ids(db, set(by_guid))
         )
-        for guid, items in by_guid.items():
-            status = (
-                AvailabilityStatus.AVAILABLE
-                if guid in local
-                else AvailabilityStatus.DOWNLOADABLE
-            )
-            for item in items:
+        for guid, local, downloadable in await db.execute(inventory):
+            status = AvailabilityStatus.UNKNOWN
+            if local:
+                status = AvailabilityStatus.AVAILABLE
+            elif downloadable:
+                status = AvailabilityStatus.DOWNLOADABLE
+            for item in by_guid[guid]:
                 item["availability_status"] = status.value
                 self.editions.label(guid, item)
+
+    def missing_favorites(
+        self,
+        user_guid: UUID | None,
+        max_age: int | None,
+        allowed: list[MediaType] | None,
+    ) -> ColumnElement[bool]:
+        """Match a viewer's favorites once, even when only some children are installed."""
+        from streamarr.modules.collections.services.favorite_scope import (
+            favorite_ids,
+            subtree,
+        )
+
+        if user_guid is None:
+            return false()
+        # Catalog dates are stored as naive UTC. A dated album can contain undated
+        # songs. Do not flag unaired episodes or a future album's tracks.
+        visibility = [
+            age_filter_clause(max_age),
+            or_(
+                MediaItem.release_date <= datetime.now(UTC).replace(tzinfo=None),
+                MediaItem.release_date.is_(None)
+                & (MediaItem.media_type != MediaType.EPISODES),
+            ),
+        ]
+        if allowed is not None:
+            visibility.append(MediaItem.media_type.in_(allowed))
+        tree = subtree(MediaItem.guid.in_(favorite_ids(user_guid)), *visibility)
+        missing = (
+            select(tree.c.origin)
+            .join(MediaItem, MediaItem.guid == tree.c.guid)
+            .where(
+                MediaItem.media_type.in_(
+                    (
+                        MediaType.MOVIES,
+                        MediaType.EPISODES,
+                        MediaType.SONGS,
+                        MediaType.GAMES,
+                        MediaType.BOOKS,
+                        MediaType.AUDIOBOOK_CHAPTERS,
+                    )
+                ),
+                ~self.local,
+            )
+            .correlate(None)
+        )
+        return MediaItem.guid.in_(missing)
 
     def condition(self, mode: str | None = None) -> ColumnElement[bool]:
         if mode == "local":

@@ -14,6 +14,7 @@ from streamarr.modules.acquisition.models.media_watch import (
     MediaRequest,
     ReviewThread,
 )
+from streamarr.modules.acquisition.services.events import record
 from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.acquisition.services.review_alerts import (
     commit_updates,
@@ -347,20 +348,6 @@ async def complete(db, item_id):
         if await owner_can_read(db, case.user_guid, item):
             recipients.append(case)
     await commit_updates(db, recipients, item.title)
-
-
-def record(db, guid, event, message):
-    """Keep the per-title audit trail independent of transient download rows."""
-    from streamarr.modules.admin.models.activity_log import ActivityLog
-
-    db.add(
-        ActivityLog(
-            entity_type="media_item",
-            entity_guid=guid,
-            event_type="media." + event,
-            message=message[:1000],
-        )
-    )
 
 
 async def failed(db, guid):

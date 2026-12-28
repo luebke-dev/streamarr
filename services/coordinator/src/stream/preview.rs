@@ -33,8 +33,18 @@ impl Profile {
         (kbps * self.fps / 30).clamp(1_200, 12_000)
     }
 
-    pub fn publish(self, stream: StreamSession, tx: broadcast::Sender<Packet>) -> Result<()> {
-        let mut encoder = Encoder::new(&stream.frames, stream.compositor_size(), self)?;
+    pub fn publish(
+        self,
+        stream: StreamSession,
+        tx: broadcast::Sender<Packet>,
+        hardware_only: bool,
+    ) -> Result<()> {
+        let mut encoder = Encoder::new(
+            &stream.frames,
+            stream.compositor_size(),
+            self,
+            hardware_only,
+        )?;
         let interval = Duration::from_secs_f64(1.0 / self.fps as f64);
         let mut next = Instant::now();
         while tx.receiver_count() > 0 {
@@ -60,9 +70,18 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(frames: &Frames, source: (u32, u32), profile: Profile) -> Result<Self> {
+    fn new(
+        frames: &Frames,
+        source: (u32, u32),
+        profile: Profile,
+        hardware_only: bool,
+    ) -> Result<Self> {
         let size = dimensions(source, profile.width);
         let plan = video::Plan::preview(frames, size, profile.fps, profile.bitrate());
+        ensure!(
+            !hardware_only || plan.encoder_name != "x264enc",
+            "software previews disabled"
+        );
         let graph = format!(
             "appsrc name=preview is-live=true do-timestamp=true format=time max-buffers=1 block=false \
              ! {} h264parse \
@@ -191,7 +210,7 @@ mod tests {
             .caps(&info.to_caps().unwrap())
             .buffer(&gst::Buffer::from_slice(vec![64u8; info.size()]))
             .build();
-        let mut encoder = Encoder::new(&Frames::default(), (640, 360), profile).unwrap();
+        let mut encoder = Encoder::new(&Frames::default(), (640, 360), profile, false).unwrap();
         for index in 0..=profile.fps {
             let frame = encoder.encode(&sample).unwrap();
             let key = index % profile.fps == 0;

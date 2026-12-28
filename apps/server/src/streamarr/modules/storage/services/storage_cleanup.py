@@ -17,6 +17,7 @@ from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
+from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.collections.services.favorite_scope import protected_items
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.media.models.media import MediaFile
@@ -578,16 +579,19 @@ class StorageCleanupService:
                 missing = await asyncio.to_thread(_confirmed_missing, rows)
                 if missing:
                     # Re-check the binding in case a scan claimed or renamed it.
-                    removed = await self.db.scalars(
+                    removed = await self.db.execute(
                         delete(MediaFile)
                         .where(
                             MediaFile.library_root.is_(None),
                             MediaFile.library_guid.is_(None),
                             tuple_(MediaFile.guid, MediaFile.file_path).in_(missing),
                         )
-                        .returning(MediaFile.media_item_guid)
+                        .returning(MediaFile.media_item_guid, MediaFile.file_path)
                     )
-                    ids = removed.all()
+                    ids = []
+                    for media_guid, file_path in removed:
+                        record_file(self.db, media_guid, "missing", file_path)
+                        ids.append(media_guid)
                     result["orphaned_records"] += len(ids)
                     orphaned_item_guids.update(ids)
                 if len(rows) < _ORPHAN_PAGE_SIZE:
@@ -696,6 +700,7 @@ class StorageCleanupService:
                                 dup.file_path, keep.file_path,
                             )
 
+                        record_file(self.db, dup.media_item_guid, "duplicate" if freed is not None else "missing", dup.file_path)
                         await self.db.delete(dup)
                         result["duplicates_removed"] += 1
                     except Exception as e:
@@ -786,6 +791,7 @@ class StorageCleanupService:
                 if size is not None:
                     files_deleted += 1
                     bytes_freed += size
+                record_file(self.db, mf.media_item_guid, "expired" if size is not None else "missing", mf.file_path)
                 await self.db.delete(mf)
                 rows_deleted += 1
             except Exception as e:

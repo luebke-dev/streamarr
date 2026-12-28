@@ -46,15 +46,16 @@ class HostTranscoding(TranscodingOptions):
     def apply(self, payload: dict) -> None:
         # Each candidate gets a new HLS dict. A rejected job must not carry
         # this host's tuning into a retry on another machine.
-        if "hls" not in payload:
+        key = "optimize" if "optimize" in payload else "hls"
+        if key not in payload:
             return
-        hls = payload["hls"].copy()
+        hls = payload[key].copy()
         if self.thread_count is not None:
             hls["thread_count"] = self.thread_count
         if self.default_crf is not None:
             hls["default_crf"] = self.default_crf
-        if self.hls_segment_duration is not None:
+        if key == "hls" and self.hls_segment_duration is not None:
             hls["hls_time"] = self.hls_segment_duration
         if self.ffmpeg_image is not None:
             payload["image"] = self.ffmpeg_image
-        payload["hls"] = hls
+        payload[key] = hls

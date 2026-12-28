@@ -13,6 +13,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.libraries.types import get_plugin_instance
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -38,7 +39,7 @@ class MediaService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-
+        self._storage_policies: dict[str, Any] = {}
 
     async def _persist(
         self,
@@ -787,6 +788,7 @@ class MediaService:
 
         file_path = media_file.file_path
 
+        record_file(self.db, media_file.media_item_guid, "removed", file_path)
         await self.db.delete(media_file)
         if commit:
             await self.db.commit()
@@ -1033,8 +1035,25 @@ class MediaService:
             codec_match_bonus=codec_match_bonus,
             codec_mismatch_penalty=codec_mismatch_penalty,
         )
+        storage_policy = None
+        if (
+            plugin_key in {"MOVIES","SHOWS"}
+            and user_preferences is None
+            and qp_service.is_favorite_monitored(media_item)
+        ):
+            from streamarr.modules.storage.services.favorite_retention import (
+                read_optimization,
+            )
+
+            # A poster page may rank thousands of episodes with the same service.
+            if plugin_key not in self._storage_policies:
+                self._storage_policies[plugin_key] = await read_optimization(self.db, plugin_key)
+            policy = self._storage_policies[plugin_key]
+            if policy.enabled:
+                storage_policy = policy
         return await select_release(
             releases,
+            storage_policy=storage_policy,
             media_type=media_item.media_type,
             plugin=library_plugin,
             preferences=preferences,
@@ -1096,6 +1115,7 @@ class MediaService:
                     continue
 
                 paths_to_delete.append(Path(media_file.file_path))
+                record_file(self.db, media_file.media_item_guid, "removed", media_file.file_path)
                 await self.db.delete(media_file)
                 result["files_deleted_from_db"] += 1
                 logger.info("Deleted media file from DB: %s", media_file.guid)

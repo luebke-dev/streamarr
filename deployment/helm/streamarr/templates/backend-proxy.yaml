@@ -52,6 +52,7 @@
             proxy_set_header Authorization $http_authorization;
             proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
             proxy_set_header X-Streamarr-Signal-Path $request_uri;
+            proxy_set_header X-Streamarr-Remote $http_x_streamarr_remote;
             proxy_pass http://{{ $proxyName }}-python:8000/api/coordinator/signal-target;
         }
         location /api/coordinator-ws/ {

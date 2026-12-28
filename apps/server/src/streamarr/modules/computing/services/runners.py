@@ -204,6 +204,7 @@ class Capabilities(BaseModel):
     games: int = Field(ge=0)
     game_limit: int = Field(ge=0)
     transcodes: int = Field(ge=0)
+    optimizations: int = Field(default=0, ge=0)
     analysis: int = Field(ge=0)
     encoders: list[str]
     runtime: Literal["docker", "kubernetes"]
@@ -244,6 +245,7 @@ class Host:
         *,
         session_id: str | None = None,
         minutes: int = 2,
+        preview: dict | None = None,
     ) -> str:
         from streamarr.modules.gaming.services.coordinator import (
             create_coordinator_token,
@@ -257,6 +259,7 @@ class Host:
             session_id=session_id,
             secret=self.secret,
             expires_minutes=minutes,
+            **({"preview": preview} if preview is not None else {}),
         )
 
     def headers(
@@ -483,6 +486,7 @@ async def _available(
     fresh: bool,
     *,
     hls: dict | None = None,
+    background: bool = False,
     source_size: tuple[int, int] | None = None,
 ) -> AsyncGenerator[Host]:
     """On shared storage, the first available file host can immediately serve a range.
@@ -517,7 +521,18 @@ async def _available(
             for task in tuple(probes):
                 if task.done():
                     host = probes.pop(task)
-                    rank = _rank(host, task.result(), role, codec, preferred)
+                    capacity = task.result()
+                    if (
+                        background
+                        and capacity
+                        and (
+                            capacity.games
+                            or capacity.transcodes
+                            or capacity.optimizations
+                        )
+                    ):
+                        continue
+                    rank = _rank(host, capacity, role, codec, preferred)
                     if rank is not None:
                         eligible.append((rank, host))
             for _, host in sorted(eligible, key=lambda item: item[0]):
@@ -568,7 +583,12 @@ async def dispatch(
             preferred,
             codec,
             role == "video",
-            hls=body.get("hls"),
+            hls=(
+                {**body["optimize"], "audio_codec": "copy"}
+                if "optimize" in body
+                else body.get("hls")
+            ),
+            background="optimize" in body,
             source_size=source_size,
         )
     ) as choices:

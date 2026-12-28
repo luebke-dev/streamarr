@@ -58,7 +58,7 @@ def eligible_path(file: MediaFile, category: str, roots: list[str]) -> bool:
     )
 
 
-def _identity(parent: int, name: str) -> dict[str, int] | None:
+def file_identity(parent: int, name: str) -> dict[str, int] | None:
     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
         return None
@@ -81,7 +81,7 @@ def matches_registration(file: MediaFile, identity: dict[str, int]) -> bool:
 def inspect_source(path: Path) -> dict[str, int] | None:
     try:
         with pinned_directory(path.parent) as parent:
-            return _identity(parent, path.name)
+            return file_identity(parent, path.name)
     except (OSError, ValueError):
         return None
 
@@ -89,6 +89,6 @@ def inspect_source(path: Path) -> dict[str, int] | None:
 def remove_source(path: Path, expected: dict[str, int]) -> None:
     """Re-open every component without following links and compare under the same dirfd."""
     with pinned_directory(path.parent) as parent:
-        if not expected or _identity(parent, path.name) != expected:
+        if not expected or file_identity(parent, path.name) != expected:
             raise OSError("The marked media file changed")
         os.unlink(path.name, dir_fd=parent)

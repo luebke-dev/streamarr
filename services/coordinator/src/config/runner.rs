@@ -27,6 +27,10 @@ pub struct RunnerSettings {
     pub turn_password: String,
     pub max_sessions_global: usize,
     pub max_sessions_per_user: usize,
+    #[serde(default = "default_preview_encoders")]
+    pub preview_encoders: u8,
+    #[serde(default)]
+    pub preview_hardware_only: bool,
     pub session_timeout_secs: u64,
     pub reconnect_grace_secs: u64,
     pub twitch_grace_secs: u64,
@@ -35,6 +39,10 @@ pub struct RunnerSettings {
     pub gow_compositor: String,
     #[serde(default)]
     pub(crate) prefer_vulkan: Option<bool>,
+}
+
+fn default_preview_encoders() -> u8 {
+    2
 }
 
 impl RunnerSettings {
@@ -61,6 +69,8 @@ impl RunnerSettings {
             turn_password: std::env::var("COORDINATOR_TURN_PASSWORD").unwrap_or_default(),
             max_sessions_global: seconds("COORDINATOR_MAX_SESSIONS", 0) as usize,
             max_sessions_per_user: seconds("COORDINATOR_MAX_SESSIONS_PER_USER", 0) as usize,
+            preview_encoders: default_preview_encoders(),
+            preview_hardware_only: false,
             session_timeout_secs: seconds("COORDINATOR_SESSION_TIMEOUT_SECS", 3600),
             reconnect_grace_secs: seconds("COORDINATOR_RECONNECT_GRACE_SECS", 3600),
             twitch_grace_secs: seconds("COORDINATOR_TWITCH_GRACE_SECS", 3600),
@@ -103,6 +113,8 @@ impl RunnerSettings {
             "turn_password_set": !self.turn_password.is_empty(),
             "max_sessions_global": self.max_sessions_global,
             "max_sessions_per_user": self.max_sessions_per_user,
+            "preview_encoders": self.preview_encoders,
+            "preview_hardware_only": self.preview_hardware_only,
             "session_timeout_secs": self.session_timeout_secs,
             "reconnect_grace_secs": self.reconnect_grace_secs,
             "twitch_grace_secs": self.twitch_grace_secs,
@@ -139,6 +151,7 @@ impl RunnerSettings {
         }
         if self.max_sessions_global > 65535
             || self.max_sessions_per_user > 65535
+            || self.preview_encoders > 4
             || self.session_timeout_secs > 86400
             || self.reconnect_grace_secs > 3600
             || self.twitch_grace_secs > self.reconnect_grace_secs
@@ -364,6 +377,8 @@ pub(crate) fn test_config() -> RunnerSettings {
         turn_server: String::new(),
         turn_username: String::new(),
         turn_password: String::new(),
+        preview_encoders: default_preview_encoders(),
+        preview_hardware_only: false,
         session_timeout_secs: 3600,
         reconnect_grace_secs: 3600,
         twitch_grace_secs: 3600,
@@ -403,6 +418,19 @@ mod tests {
             stun_server: "stun:Relay.Example.org:3478".into(),
             ..test_config()
         }
+    }
+
+    #[test]
+    fn preview_limits_apply_to_existing_hosts_and_reject_unbounded_slots() {
+        let mut legacy = serde_json::to_value(test_config()).unwrap();
+        let values = legacy.as_object_mut().unwrap();
+        values.remove("preview_encoders");
+        values.remove("preview_hardware_only");
+        let mut settings: RunnerSettings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(settings.preview_encoders, 2);
+        assert!(!settings.preview_hardware_only);
+        settings.preview_encoders = 5;
+        assert!(settings.validate(&[]).is_err());
     }
 
     #[test]

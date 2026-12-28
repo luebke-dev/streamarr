@@ -143,9 +143,16 @@ async def select_release(
     profile_service,
     decisions,
     require_links,
+    storage_policy=None,
 ):
     """Rank in one pass. Keep the first candidate on ties, preserving indexer order."""
+    from streamarr.modules.storage.services.optimization_plan import (
+        fits_storage_target,
+        preferred_release,
+    )
+
     best = best_rank = best_entry = None
+    direct = direct_rank = direct_entry = None
     for release in releases:
         entry = {"title": release.title, "reason": "lower_rank"}
         if decisions is not None:
@@ -168,8 +175,16 @@ async def select_release(
                 entry,
                 require_links,
             )
-        if rank is not None and (best_rank is None or rank > best_rank):
+        if rank is None:
+            continue
+        if best_rank is None or rank > best_rank:
             best, best_rank, best_entry = release, rank, entry
+        if storage_policy and preferred_release(release, storage_policy):
+            entry["storage_match"] = True
+            if direct_rank is None or rank > direct_rank:
+                direct, direct_rank, direct_entry = release, rank, entry
+    if direct is not None and fits_storage_target(direct, best, storage_policy):
+        best, best_entry = direct, direct_entry
     if best_entry is not None:
         best_entry["reason"] = "selected"
     return best

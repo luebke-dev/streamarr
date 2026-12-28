@@ -83,7 +83,7 @@ class ReleaseSearchService:
             media_item, matching_releases
         )
 
-        from streamarr.modules.acquisition.services.acquisition import record
+        from streamarr.modules.acquisition.services.events import record
 
         record(
             self.db,

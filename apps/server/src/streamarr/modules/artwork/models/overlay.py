@@ -59,6 +59,9 @@ class OverlayTemplate(Base):
     badge: Mapped[str | None] = mapped_column(types.String(24))
     continue_card: Mapped[bool] = mapped_column(default=False, server_default="false")
 
+    # Settings belong only to the per-library live_preview switch.
+    preview: Mapped[dict | None] = mapped_column(types.JSON(none_as_null=True))
+
     # Condition tree:
     # {"all": [{"field": "resolution.height", "op": "gte", "value": 2160}]}
     # An empty/null condition means "applies to every item".

@@ -91,6 +91,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     }
 
     let state = Arc::new(AppState {
+        preview_encoders: Default::default(),
         media_encoders: Default::default(),
         launches: Default::default(),
         config,

@@ -3,8 +3,9 @@
 import json
 import uuid
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ============================================================================
 # LIBRARY CRUD MODELS
@@ -251,6 +252,40 @@ class FavoriteCleanupPolicy(BaseModel):
     require_release: bool = True
 
 
+class FavoriteOptimizationPolicy(BaseModel):
+    """The library owns permanent file changes. Disabled until explicitly selected."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool = False
+    video_codec: Literal["keep", "hevc", "av1", "h264"] = "hevc"
+    max_resolution: Literal["original", "4k", "1080p", "720p"] = "original"
+    audio_languages: list[str] = Field(default_factory=list, max_length=24)
+    subtitle_mode: Literal["all", "languages", "none"] = "all"
+    subtitle_languages: list[str] = Field(default_factory=list, max_length=24)
+    minimum_savings: int = Field(default=15, ge=1, le=90)
+    upgrade_optimized: bool = False
+    restore_days: int = Field(default=14, ge=1, le=365)
+
+    @field_validator("audio_languages", "subtitle_languages")
+    @classmethod
+    def validate_languages(cls, value: list[str]) -> list[str]:
+        from streamarr.shared.media_languages import LANGUAGE_CODES
+
+        if any(code not in LANGUAGE_CODES for code in value):
+            raise ValueError("Choose supported audio languages")
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def require_subtitle_selection(self):
+        if (
+            self.enabled
+            and self.subtitle_mode == "languages"
+            and not self.subtitle_languages
+        ):
+            raise ValueError("Choose subtitle languages to keep")
+        return self
+
+
 class LibraryStorageConfig(BaseModel):
     favorite_cleanup: FavoriteCleanupPolicy = Field(
         default_factory=FavoriteCleanupPolicy
@@ -265,6 +300,9 @@ class MovieLibraryConfig(LibraryStorageConfig):
     enable_on_demand_downloads: bool
     naming: NamingConfig
     allowed_languages: list[str] = []
+    favorite_optimization: FavoriteOptimizationPolicy = Field(
+        default_factory=FavoriteOptimizationPolicy
+    )
 
 
 class ShowLibraryConfig(LibraryStorageConfig):
@@ -277,6 +315,9 @@ class ShowLibraryConfig(LibraryStorageConfig):
     hide_season_zero: bool
     naming: NamingConfig
     allowed_languages: list[str] = []
+    favorite_optimization: FavoriteOptimizationPolicy = Field(
+        default_factory=FavoriteOptimizationPolicy
+    )
 
 
 class SimpleLibraryConfig(LibraryStorageConfig):
@@ -318,6 +359,7 @@ class MovieLibraryUpdate(LibraryStorageUpdate):
     enable_on_demand_downloads: bool | None = None
     naming: dict[str, str | bool] | None = None
     allowed_languages: list[str] | None = None
+    favorite_optimization: FavoriteOptimizationPolicy | None = None
 
 
 class ShowLibraryUpdate(LibraryStorageUpdate):
@@ -328,6 +370,7 @@ class ShowLibraryUpdate(LibraryStorageUpdate):
     hide_season_zero: bool | None = None
     naming: dict[str, str | bool] | None = None
     allowed_languages: list[str] | None = None
+    favorite_optimization: FavoriteOptimizationPolicy | None = None
 
 
 class SimpleLibraryUpdate(LibraryStorageUpdate):

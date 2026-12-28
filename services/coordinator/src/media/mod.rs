@@ -165,7 +165,7 @@ async fn capabilities(
     let config = runner.state.config.runner.get();
     let devices = runner.devices().await;
     let games = runner.state.sessions.lock().await.len();
-    let (active, previews) = runner.job_counts();
+    let (active, previews, optimizing) = runner.job_counts();
     let mut roles = Vec::new();
     if runner.executor.is_some() {
         roles.push("files");
@@ -183,7 +183,7 @@ async fn capabilities(
         "valve_apparmor": valve_apparmor,
         "protocol":1, "hostname":config.hostname(), "roles":roles, "devices":devices,
         "games":games, "game_limit":config.max_sessions_global,
-        "transcodes":active, "analysis":previews + 4-runner.analysis.available_permits(),
+        "transcodes":active,"optimizations":optimizing, "analysis":previews + 4-runner.analysis.available_permits(),
         "encoders": runner.state.media_encoders.get().into_iter().flatten().filter(|s| matches!(s.as_str(),"libx264"|"libx265"|"libsvtav1"|"libvpx-vp9"|"libaom-av1")).collect::<Vec<_>>(),
         "runtime": match runner.state.config.runtime_backend {
             crate::config::RuntimeBackend::Docker => "docker",

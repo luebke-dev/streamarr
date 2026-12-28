@@ -35,6 +35,8 @@ pub(super) struct Start {
     #[serde(default)]
     hls: Option<recipe::Hls>,
     #[serde(default)]
+    optimize: Option<recipe::Optimize>,
+    #[serde(default)]
     cache_key: Option<String>,
     #[serde(default)]
     gpu: Option<String>,
@@ -61,6 +63,7 @@ impl Job {
     }
     fn video(&self) -> bool {
         self.labels.contains_key("transcode.session_id")
+            || self.labels.contains_key("optimization.session_id")
     }
     fn info(&self, id: &str) -> Value {
         json!({
@@ -71,15 +74,20 @@ impl Job {
 }
 
 impl Media {
-    pub(super) fn job_counts(&self) -> (usize, usize) {
+    pub(super) fn job_counts(&self) -> (usize, usize, usize) {
         self.jobs
             .lock()
             .values()
             .filter(|j| j.stopped.is_none())
-            .fold(
-                (0, 0),
-                |(v, a), job| if job.video() { (v + 1, a) } else { (v, a + 1) },
-            )
+            .fold((0, 0, 0), |(v, a, background), job| {
+                if job.labels.contains_key("optimization.session_id") {
+                    (v, a, background + 1)
+                } else if job.video() {
+                    (v + 1, a, background)
+                } else {
+                    (v, a + 1, background)
+                }
+            })
     }
 }
 
@@ -117,7 +125,13 @@ pub(super) async fn cancel(
     Param(id): Param<String>,
 ) -> Result<StatusCode, StatusCode> {
     runner.authorize(&headers)?;
-    if let Some(job) = runner.jobs.lock().get_mut(&id) {
+    stop_writer(&runner, &id).await?;
+    runner.jobs.lock().remove(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop_writer(runner: &Media, id: &str) -> Result<(), StatusCode> {
+    if let Some(job) = runner.jobs.lock().get_mut(id) {
         if let Some(tx) = job.cancel.take() {
             let _ = tx.send(());
         }
@@ -128,11 +142,10 @@ pub(super) async fn cancel(
         if !runner
             .jobs
             .lock()
-            .get(&id)
+            .get(id)
             .is_some_and(|j| j.stopped.is_none())
         {
-            runner.jobs.lock().remove(&id);
-            return Ok(StatusCode::NO_CONTENT);
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -284,7 +297,17 @@ pub(super) async fn start(
     Json(spec): Json<Start>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     runner.authorize(&headers)?;
-    if !files::safe_id(&spec.session_id) || spec.hls.is_some() == spec.cache_key.is_some() {
+    if !files::safe_id(&spec.session_id)
+        || [
+            spec.hls.is_some(),
+            spec.cache_key.is_some(),
+            spec.optimize.is_some(),
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+            != 1
+    {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let folder = spec
@@ -306,14 +329,17 @@ pub(super) async fn start(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     let mut labels = HashMap::new();
     let mut gpu = None;
-    let plan;
-    if let Some(hls) = spec.hls {
-        labels.insert("transcode.session_id", spec.session_id.clone());
-        labels.insert("transcode.type", "hls".into());
+    let codec = if let Some(hls) = &spec.hls {
+        Some(hls.codec())
+    } else {
+        spec.optimize.as_ref().map(recipe::Optimize::codec)
+    }
+    .transpose()
+    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    if let Some(codec) = codec {
         if let Some(content) = spec.content_id {
             labels.insert("content_id", content.to_string());
         }
-        let codec = hls.codec().map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         if !matches!(codec, "copy" | "vp9") {
             let which = spec.gpu.as_deref().unwrap_or("auto");
             if which != "cpu" {
@@ -322,6 +348,17 @@ pub(super) async fn start(
                     .cloned();
             }
         }
+    }
+    let plan;
+    if let Some(settings) = spec.optimize {
+        labels.insert("optimization.session_id", spec.session_id.clone());
+        plan = Plan::Optimize {
+            session: spec.session_id,
+            settings,
+        };
+    } else if let Some(hls) = spec.hls {
+        labels.insert("transcode.session_id", spec.session_id.clone());
+        labels.insert("transcode.type", "hls".into());
         let fast = if let Some(card) = gpu.as_ref().filter(|g| g.engine() == "nvenc") {
             let count = runner
                 .jobs
@@ -348,6 +385,19 @@ pub(super) async fn start(
     let device = gpu.as_ref().map(|g| g.id.clone());
     let work = Work::new(plan, Some(source), gpu, spec.image.as_deref())?;
     let id = work.id().to_owned();
+    // Background work yields the encoder to a real playback. Keep its final
+    // job status so the library worker can safely discard incomplete output.
+    if labels.contains_key("transcode.session_id") {
+        let active = runner
+            .jobs
+            .lock()
+            .iter()
+            .find(|(_, j)| j.stopped.is_none() && j.labels.contains_key("optimization.session_id"))
+            .map(|(id, _)| id.clone());
+        if let Some(background) = active {
+            stop_writer(&runner, &background).await?;
+        }
+    }
     let (tx, rx) = oneshot::channel();
     let job = Job {
         status: "running",
@@ -370,7 +420,9 @@ pub(super) async fn start(
                 jobs.remove(&old.1);
             }
         }
-        let limit = if spec.limit == 0 {
+        let limit = if job.labels.contains_key("optimization.session_id") {
+            1
+        } else if spec.limit == 0 {
             MAX_ACTIVE
         } else {
             spec.limit.min(MAX_ACTIVE)

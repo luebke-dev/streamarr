@@ -1211,4 +1211,12 @@ class LibraryConfigService:
             )
 
             await policy_changing(self.db, prefix.removeprefix("plugin."), values["favorite_cleanup"])
+        if values.get("favorite_optimization") is not None:
+            from streamarr.modules.storage.services.favorite_retention import (
+                optimization_changing,
+            )
+
+            await optimization_changing(
+                self.db, prefix.removeprefix("plugin."), values["favorite_optimization"]
+            )
         await self.settings.set_many(updates)

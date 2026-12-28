@@ -1576,7 +1576,7 @@ class TestMyDevicesPagination:
 
 @pytest.mark.parametrize("kind", [MediaType.MOVIES, MediaType.EPISODES])
 async def test_remote_video_scene_uses_own_device_and_actual_position(
-    client, db_session, test_user, test_user2, user_headers, tmp_path, monkeypatch, kind
+    client, db_session, test_user, test_user2, user_headers, tmp_path, monkeypatch, kind, preview_switches
 ):
     from io import BytesIO
 
@@ -1607,9 +1607,20 @@ async def test_remote_video_scene_uses_own_device_and_actual_position(
     frame = Image.open(BytesIO(response.content))
     assert frame.size == (32, 18)
     assert frame.getpixel((16, 9))[0] > 230
+    settings = preview_switches["MOVIE" if kind == MediaType.MOVIES else "SHOW"]
+    settings.preview = {"interval_seconds": 60, "card": "off", "link": "off"}
+    await db_session.commit()
+    assert (await client.get(url, headers=user_headers)).status_code == 204
+    hero = url + "?surface=hero&cell=9876"
+    assert (await client.get(hero, headers={**user_headers, "X-Streamarr-Remote":"1"})).status_code == 204
+    shot = await client.get(hero, headers=user_headers)
+    assert shot.status_code == 200
+    assert Image.open(BytesIO(shot.content)).getpixel((16, 9))[0] < 30
+    assert (await client.get(url + "?surface=bad", headers=user_headers)).status_code == 422
 
 
 @pytest.mark.parametrize("kind", [MediaType.MOVIES, MediaType.EPISODES])
+@pytest.mark.usefixtures("preview_switches")
 async def test_companion_scene_requires_fresh_owned_game_playback(
     client, db_session, test_user, test_user2, user_headers, tmp_path, monkeypatch, kind
 ):

@@ -19,7 +19,7 @@ from streamarr.api.dependencies import (
 from streamarr.api.rate_limit import rate_limit
 from streamarr.infrastructure.observability.monitoring import configure_monitor
 from streamarr.infrastructure.storage.roots import get_allowed_roots, is_under_allowed
-from streamarr.modules.acquisition import queries as queries
+from streamarr.modules.acquisition import file_history, queries
 from streamarr.modules.acquisition.models.media_watch import (
     ArchivedFile,
     MediaIssue,
@@ -28,6 +28,7 @@ from streamarr.modules.acquisition.models.media_watch import (
 from streamarr.modules.acquisition.services import acquisition as ac
 from streamarr.modules.acquisition.services import issue_actions
 from streamarr.modules.acquisition.services import requests as media_requests
+from streamarr.modules.acquisition.services.events import record
 from streamarr.modules.acquisition.services.requests import (
     Issue,
     IssueUpdate,
@@ -264,29 +265,45 @@ async def manual(guid: UUID, body: Manual, db: DatabaseSession, user: CurrentSup
     )
     if not result.get("success"):
         raise HTTPException(422, "Import failed")
-    ac.record(db, guid, "manual_import", "Import · " + path.name)
+    record(db, guid, "manual_import", "Import · " + path.name)
     await ac.complete(db, guid)
     return {"success": True}
 
 
-@router.get("/trash")
-async def trash(
-    db: DatabaseSession, user: CurrentSuperuser, offset: int = Query(0, ge=0)
+@router.get(
+    "/item/{guid}/history",
+    response_model=file_history.FileHistory,
+    response_model_exclude_none=True,
+)
+async def history(
+    guid: UUID,
+    db: DatabaseSession,
+    user: CurrentSuperuser,
+    restorable: bool = False,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(30, ge=1, le=100),
 ):
-    return [
-        {"guid": r.guid, "title": r.original, "at": r.created_at}
-        for r in await db.scalars(
-            select(ArchivedFile)
-            .order_by(ArchivedFile.created_at.desc(), ArchivedFile.guid)
-            .offset(offset)
-            .limit(100)
-        )
-    ]
+    if not await db.scalar(select(MediaItem.guid).where(MediaItem.guid == guid)):
+        raise HTTPException(404)
+    return await file_history.history(
+        db,
+        user,
+        guid,
+        restorable=restorable,
+        page=page,
+        per_page=per_page,
+    )
 
 
-@router.post("/trash/{guid}")
-async def undelete(guid: UUID, db: DatabaseSession, user: CurrentSuperuser):
-    r = await db.scalar(select(ArchivedFile).filter_by(guid=guid).with_for_update())
+@router.post("/item/{guid}/history/{archive_guid}/restore")
+async def undelete(
+    guid: UUID, archive_guid: UUID, db: DatabaseSession, user: CurrentSuperuser
+):
+    r = await db.scalar(
+        select(ArchivedFile)
+        .filter_by(guid=archive_guid, media_item_guid=guid)
+        .with_for_update()
+    )
     if not r:
         raise HTTPException(404)
     try:
@@ -294,13 +311,3 @@ async def undelete(guid: UUID, db: DatabaseSession, user: CurrentSuperuser):
     except (ValueError, OSError) as exc:
         raise HTTPException(409, "Restore path unavailable") from exc
     return {"success": True}
-
-
-@router.get("/missing")
-async def missing(
-    db: DatabaseSession,
-    user: CurrentSuperuser,
-    permissions: UserPermissionsDep,
-    offset: int = Query(0, ge=0),
-):
-    return await queries.missing_page(db, user, permissions, offset)

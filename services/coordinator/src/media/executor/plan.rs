@@ -1,7 +1,7 @@
 //! Declarative requests shared with the runtime. No argv, environment,
 //! device paths or output paths can be supplied over the socket.
 use super::{Capture, Gpu, TIME_LIMIT};
-use crate::media::recipe::{self, Analyze, Hls};
+use crate::media::recipe::{self, Analyze, Hls, Optimize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -19,6 +19,10 @@ pub(in crate::media) enum Plan {
         settings: Hls,
         fast: bool,
     },
+    Optimize {
+        session: String,
+        settings: Optimize,
+    },
     Sprites {
         key: String,
     },
@@ -31,7 +35,7 @@ impl Plan {
 
     pub(super) fn writer(&self) -> Option<&str> {
         match self {
-            Self::Hls { session, .. } => Some(session),
+            Self::Hls { session, .. } | Self::Optimize { session, .. } => Some(session),
             Self::Sprites { key } => Some(key),
             _ => None,
         }
@@ -41,7 +45,12 @@ impl Plan {
         &self,
         gpu: Option<&Gpu>,
     ) -> Result<(Vec<String>, Capture, u64), &'static str> {
-        if gpu.is_some() && !matches!(self, Self::Codecs { .. } | Self::Hls { .. }) {
+        if gpu.is_some()
+            && !matches!(
+                self,
+                Self::Codecs { .. } | Self::Hls { .. } | Self::Optimize { .. }
+            )
+        {
             return Err("Unexpected media GPU");
         }
         let (tool, args, capture, limit) = match self {
@@ -73,6 +82,12 @@ impl Plan {
             } => (
                 "ffmpeg",
                 settings.command(session, gpu, *fast, Path::new("/temp"))?,
+                Capture::Log,
+                TIME_LIMIT,
+            ),
+            Self::Optimize { session, settings } => (
+                "optimize",
+                settings.command(session, gpu)?,
                 Capture::Log,
                 TIME_LIMIT,
             ),

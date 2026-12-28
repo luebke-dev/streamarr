@@ -26,6 +26,126 @@ pub(super) struct Hls {
     default_crf: Option<u8>,
 }
 
+/// A permanent library copy uses the same encoders as playback. All target
+/// paths are derived locally. The source and every library mount stay read-only.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Optimize {
+    video_codec: String,
+    #[serde(default)]
+    resolution: Option<String>,
+    #[serde(default)]
+    thread_count: u16,
+    #[serde(default)]
+    default_crf: Option<u8>,
+    container: String,
+    remove_audio: Vec<u16>,
+    #[serde(default)]
+    remove_subtitles: Vec<u16>,
+    minimum_savings: u8,
+}
+
+impl Optimize {
+    pub fn codec(&self) -> Result<&str, &'static str> {
+        match self.video_codec.as_str() {
+            "hevc" | "h264" | "av1" => Ok(&self.video_codec),
+            "copy"
+                if self.resolution.is_none()
+                    && (!self.remove_audio.is_empty() || !self.remove_subtitles.is_empty()) =>
+            {
+                Ok("copy")
+            }
+            _ => Err("Invalid optimization codec"),
+        }
+    }
+
+    pub fn command(&self, id: &str, gpu: Option<&Gpu>) -> Result<Vec<String>, &'static str> {
+        let codec = self.codec()?;
+        if !id.strip_prefix("opt-").is_some_and(cache_id)
+            || !matches!(self.container.as_str(), "mkv" | "mp4")
+            || !(1..=90).contains(&self.minimum_savings)
+            || self.remove_subtitles.len() > 256
+            || self.remove_subtitles.iter().any(|&i| i >= 256)
+            || self.remove_subtitles.windows(2).any(|p| p[0] >= p[1])
+            || self.remove_audio.len() > 63
+            || self.remove_audio.iter().any(|&i| i >= 64)
+            || self.remove_audio.windows(2).any(|p| p[0] >= p[1])
+            || (codec == "copy" && gpu.is_some())
+        {
+            return Err("Invalid optimization request");
+        }
+        let mut cmd = Vec::new();
+        push(
+            &mut cmd,
+            &[
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-n",
+                "-xerror",
+            ],
+        );
+        configure_device(&mut cmd, gpu)?;
+        if self.thread_count > 0 {
+            push(
+                &mut cmd,
+                &["-threads", &self.thread_count.min(128).to_string()],
+            );
+        }
+        push(
+            &mut cmd,
+            &[
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                CONTAINER_INPUT,
+                "-map",
+                "0",
+            ],
+        );
+        for index in &self.remove_audio {
+            push(&mut cmd, &["-map", &format!("-0:a:{index}")]);
+        }
+        for index in &self.remove_subtitles {
+            push(&mut cmd, &["-map", &format!("-0:s:{index}")]);
+        }
+        // Keep all other streams, chapters, attachments and metadata.
+        cmd.insert(
+            0,
+            if codec == "copy" {
+                "0".into()
+            } else {
+                self.minimum_savings.to_string()
+            },
+        );
+        push(
+            &mut cmd,
+            &["-map_metadata", "0", "-map_chapters", "0", "-c", "copy"],
+        );
+        if codec != "copy" {
+            Hls {
+                video_codec: Some(self.video_codec.clone()),
+                resolution: self.resolution.clone(),
+                default_crf: self.default_crf,
+                ..Hls::default()
+            }
+            .video(&mut cmd, gpu, false)?;
+            if self.thread_count > 0 {
+                push(
+                    &mut cmd,
+                    &["-threads:v", &self.thread_count.min(128).to_string()],
+                );
+            }
+        }
+        if self.container == "mp4" {
+            push(&mut cmd, &["-movflags", "+faststart"]);
+        }
+        cmd.push(format!("/temp/.{id}.{}", self.container));
+        Ok(cmd)
+    }
+}
+
 fn bitrate(text: &str) -> Result<u32, &'static str> {
     let (number, factor) = match text.strip_suffix(['m', 'M']) {
         Some(number) => (number, 1000),
@@ -600,6 +720,73 @@ mod tests {
 
     fn option<'a>(cmd: &'a [String], name: &str) -> Option<&'a str> {
         cmd.windows(2).find(|p| p[0] == name).map(|p| p[1].as_str())
+    }
+
+    const ARCHIVE_ID: &str = "opt-32dace90fdd34fe6bbae2cfcf1690d4e";
+
+    fn archive_spec() -> Optimize {
+        serde_json::from_str(r#"{"video_codec":"copy","container":"mkv","remove_audio":[1,3],"remove_subtitles":[2],"minimum_savings":15}"#)
+            .unwrap()
+    }
+
+    #[test]
+    fn optimization_preserves_non_audio_and_never_uses_a_library_output() {
+        let task = archive_spec();
+        let cmd = task.command(ARCHIVE_ID, None).unwrap();
+        let maps: Vec<_> = cmd
+            .windows(2)
+            .filter(|p| p[0] == "-map")
+            .map(|p| p[1].as_str())
+            .collect();
+        assert_eq!(maps, ["0", "-0:a:1", "-0:a:3", "-0:s:2"]);
+        assert_eq!(option(&cmd, "-i"), Some(CONTAINER_INPUT));
+        assert_eq!(option(&cmd, "-c"), Some("copy"));
+        assert_eq!(option(&cmd, "-map_chapters"), Some("0"));
+        assert!(option(&cmd, "-c:v").is_none());
+        assert_eq!(cmd.last().unwrap(), &format!("/temp/.{ARCHIVE_ID}.mkv"));
+        assert!(cmd.iter().any(|a| a == "-n"));
+    }
+
+    #[test]
+    fn optimization_reuses_software_and_hardware_encoders() {
+        let mut task = archive_spec();
+        task.video_codec = "hevc".into();
+        task.resolution = Some("1280x720".into());
+        task.default_crf = Some(22);
+        let cmd = task.command(ARCHIVE_ID, None).unwrap();
+        assert_eq!(option(&cmd, "-c:v"), Some("libx265"));
+        assert_eq!(option(&cmd, "-crf"), Some("22"));
+        assert!(option(&cmd, "-vf").unwrap().contains("scale=1280:720"));
+        let card = Gpu::new("NVIDIA", "pci", "gpu".into());
+        let hw = task.command(ARCHIVE_ID, Some(&card)).unwrap();
+        assert_eq!(option(&hw, "-c:v"), Some("hevc_nvenc"));
+        assert_eq!(option(&hw, "-cq"), Some("22"));
+    }
+
+    #[test]
+    fn optimization_rejects_bad_ids_filters_and_extra_options() {
+        let valid = archive_spec();
+        for bad in ["../path", "stream", "opt-3"] {
+            assert!(valid.command(bad, None).is_err());
+        }
+        let mut task = archive_spec();
+        task.remove_subtitles.clear();
+        for indexes in [vec![2, 2], vec![4, 1], vec![80], vec![]] {
+            task.remove_audio = indexes;
+            assert!(task.command(ARCHIVE_ID, None).is_err());
+        }
+        task.remove_audio = vec![0];
+        task.container = "../output".into();
+        assert!(task.command(ARCHIVE_ID, None).is_err());
+        task.container = "mp4".into();
+        task.resolution = Some("512x288".into());
+        assert!(task.command(ARCHIVE_ID, None).is_err());
+        task.video_codec = "custom".into();
+        assert!(task.command(ARCHIVE_ID, None).is_err());
+        assert!(serde_json::from_str::<Optimize>(
+            r#"{"container":"mkv","video_codec":"copy","remove_audio":[1],"minimum_savings":15,"command":"ignored"}"#
+        )
+        .is_err());
     }
 
     #[test]

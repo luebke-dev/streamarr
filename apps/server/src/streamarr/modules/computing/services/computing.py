@@ -233,6 +233,33 @@ class ComputingService:
             raise
         return task_id
 
+    async def start_optimization(
+        self, path: str, session_id: str, spec: dict, source_size: tuple[int, int]
+    ) -> str:
+        """A low-priority file job. Never create a playback or accept FFmpeg arguments."""
+        prefs = await SettingsSections(self.db).get_transcoding_settings()
+        codec = spec["video_codec"]
+        validate_codecs(prefs, codec, "copy")
+        node, response = await runners.dispatch(
+            "video",
+            "jobs",
+            {
+                "input_path": path,
+                "session_id": session_id,
+                "image": prefs.get("ffmpeg_image"),
+                "optimize": {
+                    **spec,
+                    "default_crf": prefs.get("default_crf"),
+                    "thread_count": prefs.get("thread_count") or 0,
+                },
+            },
+            db=self.db,
+            codec=codec,
+            source_size=source_size,
+            timeout_seconds=120,
+        )
+        return remote_id(node, response.json())
+
     async def start_trickplay_generation(
         self, input_path: str, session_id: str
     ) -> str | None:

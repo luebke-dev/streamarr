@@ -15,12 +15,14 @@ pub type AuthError = (StatusCode, Json<serde_json::Value>);
 pub struct Principal {
     pub subject: String,
     pub scopes: Vec<String>,
+    pub(super) preview: Option<super::preview::Grant>,
 }
 
 impl Principal {
     pub fn anonymous() -> Self {
         Self {
             subject: "anonymous".to_string(),
+            preview: None,
             scopes: vec!["coordinator:admin".to_string()],
         }
     }
@@ -51,6 +53,8 @@ pub struct JwtClaims {
     pub sid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aud: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) preview: Option<super::preview::Grant>,
 }
 
 /// Validate a raw JWT string against the shared secret. When `audience` is
@@ -93,6 +97,7 @@ fn principal_from_claims(claims: &JwtClaims) -> Principal {
         .collect();
     Principal {
         subject: claims.sub.clone(),
+        preview: claims.preview.clone(),
         scopes,
     }
 }
@@ -206,6 +211,7 @@ pub fn create_ws_ticket(
     }
     let now = unix_now();
     let claims = JwtClaims {
+        preview: None,
         sub: principal.subject.clone(),
         exp: (now + ttl_secs) as usize,
         iat: Some(now as usize),
@@ -258,6 +264,7 @@ mod tests {
     fn mint(secret: &str, sub: &str, scope: Option<&str>, sid: Option<&str>) -> String {
         let now = unix_now();
         let claims = JwtClaims {
+            preview: None,
             sub: sub.to_string(),
             exp: (now + 60) as usize,
             iat: Some(now as usize),
@@ -282,14 +289,17 @@ mod tests {
     #[test]
     fn can_access_owner_or_admin() {
         let owner = Principal {
+            preview: None,
             subject: "alice".into(),
             scopes: vec![],
         };
         let stranger = Principal {
+            preview: None,
             subject: "bob".into(),
             scopes: vec![],
         };
         let admin = Principal {
+            preview: None,
             subject: "svc".into(),
             scopes: vec!["coordinator:admin".into()],
         };
@@ -346,6 +356,7 @@ mod tests {
     fn bearer_accepts_matching_audience() {
         let now = unix_now();
         let claims = JwtClaims {
+            preview: None,
             sub: "alice".into(),
             exp: (now + 60) as usize,
             iat: Some(now as usize),

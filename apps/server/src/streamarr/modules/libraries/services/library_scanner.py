@@ -22,6 +22,7 @@ from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.artwork.services.artwork_storage import store_local_artwork
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.music_collection import (
@@ -77,6 +78,10 @@ async def claim_library_scan(db: AsyncSession, library_guid: uuid.UUID) -> None:
         )
         if not acquired:
             raise LibraryScanBusy("A scan for this library is already running")
+
+
+def file_identity_key(device: int, inode: int, size: int, modified_ns: int) -> str:
+    return f"fs:{device}:{inode}" if inode else f"meta:{size}:{modified_ns}"
 
 
 def _key(value: object) -> str:
@@ -170,6 +175,7 @@ class LibraryScanner:
             if row.file_path in current_paths or str(original) in current_paths:
                 continue
             if original == root or root in original.parents:
+                record_file(self.db, row.media_item_guid, "missing", row.file_path)
                 await self.forget_file(row)
                 result.removed += 1
 
@@ -230,11 +236,7 @@ class LibraryScanner:
             except OSError:
                 result.skipped += 1
                 continue
-            identity_key = (
-                f"fs:{stat.st_dev}:{stat.st_ino}"
-                if stat.st_ino
-                else f"meta:{stat.st_size}:{stat.st_mtime_ns}"
-            )
+            identity_key = file_identity_key(stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
             normalized_file = {
                 **file,
                 "size": file.get("size") or file.get("file_size") or stat.st_size,
@@ -383,6 +385,7 @@ class LibraryScanner:
         if file.get("probe"):
             MediaFileService.apply_probe_data(row, file["probe"])
         self.db.add(row)
+        record_file(self.db, item.guid, "scan", path)
         await self.db.flush()
         await self._mark_available(item)
         result.added += 1

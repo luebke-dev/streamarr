@@ -232,6 +232,19 @@ async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket
     bound = "preview:" + sid if preview else sid
     token = active.token("me", "coordinator:ws", session_id=bound)
     path = {"x-streamarr-signal-path": route}
+    if preview:
+        remote = path | {"x-streamarr-remote": "1"}
+        direct = await client.get(
+            target, headers=remote | {"authorization": "Bearer " + token}
+        )
+        assert direct.status_code == 403
+        link_token = active.token(
+            "me", "coordinator:ws", session_id=bound, preview={"via_link": True}
+        )
+        link = await client.get(
+            target, headers=remote | {"authorization": "Bearer " + link_token}
+        )
+        assert link.status_code == 204
     for invalid in [
         "",
         active.token("me", "coordinator:ws", session_id="other"),

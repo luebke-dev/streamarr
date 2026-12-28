@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -18,13 +18,16 @@ from streamarr.modules.collections.services.favorite_scope import (
     subtree,
 )
 from streamarr.modules.libraries.models.library import Library
-from streamarr.modules.libraries.schemas.library import FavoriteCleanupPolicy
+from streamarr.modules.libraries.schemas.library import (
+    FavoriteCleanupPolicy,
+    FavoriteOptimizationPolicy,
+)
 from streamarr.modules.libraries.services.library_paths import library_root_paths
 from streamarr.modules.libraries.types.categories import (
     DOWNLOADABLE_CATEGORIES,
     category_for,
 )
-from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.probing import metadata_snapshot
 from streamarr.modules.playback.services.trickplay import version_key
 from streamarr.modules.settings.models.setting import Setting
@@ -41,16 +44,58 @@ logger = logging.getLogger(__name__)
 async def read_policy(
     db: AsyncSession, category: str, *, lock: bool = False
 ) -> FavoriteCleanupPolicy:
-    """Never authorize a removal using a worker's settings cache."""
+    return await read_storage_policy(
+        db, category, "favorite_cleanup", FavoriteCleanupPolicy, lock=lock
+    )
+
+
+async def read_optimization(
+    db: AsyncSession, category: str, *, lock: bool = False
+) -> FavoriteOptimizationPolicy:
+    return await read_storage_policy(
+        db, category, "favorite_optimization", FavoriteOptimizationPolicy, lock=lock
+    )
+
+
+async def read_storage_policy[T: BaseModel](
+    db: AsyncSession, category: str, name: str, model: type[T], *, lock: bool
+) -> T:
+    """Never authorize a persistent change using a worker's settings cache."""
     query = select(col(Setting.value)).where(
-        col(Setting.key) == f"plugin.{category.lower()}.favorite_cleanup"
+        col(Setting.key) == f"plugin.{category.lower()}.{name}"
     )
     raw = await db.scalar(query.with_for_update() if lock else query)
     try:
-        return FavoriteCleanupPolicy.model_validate(raw if raw is not None else {})
+        return model.model_validate(raw if raw is not None else {})
     except ValidationError:
-        logger.warning("Ignoring invalid favorite cleanup settings for %s", category)
-        return FavoriteCleanupPolicy()
+        logger.warning("Ignoring invalid %s settings for %s", name, category)
+        return model()
+
+
+async def optimization_changing(db: AsyncSession, category: str, config: dict) -> None:
+    """Changing the target must not leave the old skip decision in effect for a month."""
+    policy = FavoriteOptimizationPolicy.model_validate(config)
+    kind = {"movies": MediaType.MOVIES, "shows": MediaType.EPISODES}.get(
+        category.lower()
+    )
+    if (
+        not kind
+        or not policy.enabled
+        or await read_optimization(db, category, lock=True) == policy
+    ):
+        return
+    await db.execute(
+        update(MediaFile)
+        .where(
+            MediaFile.optimization_due_at.is_not(None),
+            MediaFile.optimization["state"].as_string() == "waiting",
+            MediaFile.media_item_guid.in_(
+                select(MediaItem.guid).where(MediaItem.media_type == kind)
+            ),
+        )
+        .values(optimization_due_at=None)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _pending():

@@ -317,17 +317,9 @@ def _user_history(query, filters: MediaFilters):
     is_played = filters.get("is_played")
     user_guid = filters.get("user_guid")
     if user_guid is not None and is_favorite is not None:
-        from streamarr.modules.collections.models.list import List as ListModel
-        from streamarr.modules.collections.models.list import ListItem, ListType
+        from streamarr.modules.collections.services.favorite_scope import favorite_ids
 
-        favorite_items = select(ListItem.item_guid).where(
-            ListItem.list_guid.in_(
-                select(ListModel.guid).where(
-                    ListModel.owner_guid == user_guid,
-                    ListModel.list_type == ListType.FAVORITES,
-                )
-            )
-        )
+        favorite_items = favorite_ids(user_guid)
         query = query.where(
             MediaItem.guid.in_(favorite_items)
             if is_favorite

@@ -9,7 +9,10 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.media.models.media import MediaFile
+from streamarr.modules.artwork.overlays.badges import enabled_badges
+from streamarr.modules.artwork.overlays.scopes import overlay_scope
+from streamarr.modules.artwork.schemas.overlay import PreviewSurface
+from streamarr.modules.media.models.media import MediaFile, MediaItem
 from streamarr.modules.playback.services import trickplay
 
 
@@ -35,11 +38,19 @@ def _video_scene(path: str, position: int) -> bytes | None:
         return None
 
 
-async def video_scene_response(session: AsyncSession, media_guid: UUID, position: int):
+async def video_scene_response(
+    session: AsyncSession,
+    media_guid: UUID,
+    position: int,
+    *,
+    via_link: bool,
+    surface: PreviewSurface = "card",
+):
     """Render a frame after the caller has verified the playback and permissions."""
     paths = (
-        await session.scalars(
-            select(MediaFile.file_path)
+        await session.execute(
+            select(MediaFile.file_path, MediaItem.media_type)
+            .join(MediaItem, MediaItem.guid == MediaFile.media_item_guid)
             .where(MediaFile.media_item_guid == media_guid)
             .limit(2)
         )
@@ -47,7 +58,13 @@ async def video_scene_response(session: AsyncSession, media_guid: UUID, position
     # Do not guess the edition when two different cuts are available.
     headers = {"Cache-Control": "private, no-store"}
     if len(paths) == 1:
-        frame = await asyncio.to_thread(_video_scene, paths[0], position)
-        if frame:
-            return Response(frame, media_type="image/jpeg", headers=headers)
+        path, kind = paths[0]
+        scope = overlay_scope(kind)
+        enabled = await enabled_badges(session, continue_card=True)
+        policy = enabled.previews.get(scope) if scope else None
+        if policy and policy.mode(surface, link=via_link) != "off":
+            moment = position - position % policy.interval_seconds
+            frame = await asyncio.to_thread(_video_scene, path, moment)
+            if frame:
+                return Response(frame, media_type="image/jpeg", headers=headers)
     return Response(status_code=204, headers=headers)

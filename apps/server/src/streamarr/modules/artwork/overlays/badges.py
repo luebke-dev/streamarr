@@ -18,6 +18,7 @@ from streamarr.modules.artwork.overlays.context import (
     series_resolution,
 )
 from streamarr.modules.artwork.overlays.scopes import overlay_scope
+from streamarr.modules.artwork.schemas.overlay import LivePreviewSettings
 from streamarr.modules.gaming.services.container_profiles import configured_game_start
 from streamarr.modules.libraries.services.catalog_availability import download_sources
 from streamarr.modules.libraries.types.books import ALL_EXTENSIONS
@@ -325,18 +326,71 @@ async def _part_counts(db, members, items, result):
         result[root]["part_count"] = count
 
 
-async def enabled_badges(db, *, continue_card: bool):
-    enabled: defaultdict[Scope, set[str]] = defaultdict(set)
+class BadgeSelection(defaultdict[Scope, set[str]]):
+    """Load preview options with the badge switches in a single query."""
+
+    def __init__(self) -> None:
+        super().__init__(set)
+        self.previews: dict[Scope, LivePreviewSettings] = {}
+
+
+async def enabled_badges(db, *, continue_card: bool) -> BadgeSelection:
+    enabled = BadgeSelection()
     if await SettingsService(db).get("overlays.enabled", True):
-        for scope, field in await db.execute(
-            select(OverlayTemplate.media_scope, OverlayTemplate.badge).where(
+        for scope, field, preview in await db.execute(
+            select(
+                OverlayTemplate.media_scope,
+                OverlayTemplate.badge,
+                OverlayTemplate.preview,
+            ).where(
                 OverlayTemplate.badge.is_not(None),
                 OverlayTemplate.enabled.is_(True),
                 OverlayTemplate.continue_card.is_(continue_card),
             )
         ):
             enabled[scope].add(field)
+            if field == "live_preview":
+                enabled.previews[scope] = LivePreviewSettings.model_validate(
+                    preview or {}
+                )
     return enabled
+
+
+async def _hero_scenes(db, user, permissions, guids, parent_guid, enabled, via_link):
+    """Match current playback to this detail page without querying files or releases."""
+    root = await db.scalar(
+        visible_items(
+            select(MediaItem.media_type).where(MediaItem.guid == parent_guid),
+            user,
+            permissions,
+        )
+    )
+    scope = overlay_scope(root) if root else None
+    if scope not in {Scope.MOVIE, Scope.SHOW}:
+        return {}
+    policy = enabled.previews.get(scope)
+    if not policy or policy.mode("hero", link=via_link) == "off":
+        return {}
+    matches = MediaItem.guid == parent_guid
+    if scope == Scope.SHOW:
+        season = aliased(MediaItem)
+        seasons = visible_items(
+            select(season.guid).where(season.parent_guid == parent_guid),
+            user,
+            permissions,
+            model=season,
+        )
+        matches = (
+            matches
+            | (MediaItem.parent_guid == parent_guid)
+            | MediaItem.parent_guid.in_(seasons)
+        )
+    media_type = MediaType.EPISODES if scope == Scope.SHOW else MediaType.MOVIES
+    query = select(MediaItem.guid).where(
+        MediaItem.guid.in_(guids), MediaItem.media_type == media_type, matches
+    )
+    items = await db.scalars(visible_items(query, user, permissions))
+    return {guid: {"scene_preview": policy.scenes(link=via_link)} for guid in items}
 
 
 async def poster_badges(
@@ -347,8 +401,16 @@ async def poster_badges(
     *,
     include_parts: bool = False,
     continue_card: bool = False,
+    via_link: bool = False,
+    preview_for: UUID | None = None,
 ):
-    enabled = await enabled_badges(db, continue_card=continue_card)
+    enabled = await enabled_badges(
+        db, continue_card=continue_card or preview_for is not None
+    )
+    if preview_for is not None:
+        return await _hero_scenes(
+            db, user, permissions, guids, preview_for, enabled, via_link
+        )
     result: dict[UUID, dict[str, object]] = {}
     items = await _poster_items(db, user, permissions, guids, enabled, result)
     if not items:
@@ -377,11 +439,16 @@ async def poster_badges(
         # Reading the latest history of its parent here can show a different track.
         for guid, item in items.items():
             fields = enabled[item.scope]
+            preview = enabled.previews.get(item.scope)
             result[guid].update(
                 show_year="year" in fields,
                 show_progress="progress" in fields,
-                live_preview="live_preview" in fields,
+                live_preview=bool(
+                    preview and preview.mode("card", link=via_link) != "off"
+                ),
             )
+            if preview and item.scope in (Scope.MOVIE, Scope.SHOW):
+                result[guid]["scene_preview"] = preview.scenes(link=via_link)
         return result
     progress = [
         guid for guid, item in items.items() if "progress" in enabled[item.scope]

@@ -69,6 +69,30 @@ class LocalSearchService:
             filters["game_matches"] = matches
         return editions
 
+    async def _inventory(
+        self, request: SearchRequest, media_type: MediaType | None, filters: MediaFilters
+    ) -> BrowseSources | None:
+        sources = self.sources
+        max_age = filters.get("max_age")
+        user_guid = filters.get("user_guid")
+        if sources is None and request.availability in {"ready", "local", "releases", "none", "missing_favorites"}:
+            sources = await browse_sources(
+                self.db, max_age, None if request.with_facets else media_type
+            )
+        if sources is not None:
+            mode = filters.pop("availability")
+            # A saved page rule may narrow the available catalog, never invert it.
+            if self.sources is not None and mode == "none":
+                mode = "ready"
+            if mode == "missing_favorites":
+                condition = sources.missing_favorites(user_guid, max_age, filters.get("allowed_media_types"))
+                if self.sources is not None:
+                    condition = condition & sources.condition()
+                filters["catalog_filter"] = condition
+            else:
+                filters["catalog_filter"] = sources.condition(mode)
+        return sources
+
     async def browse_local(
         self,
         request: SearchRequest,
@@ -92,18 +116,7 @@ class LocalSearchService:
             allowed_media_types=allowed_media_types,
         )
 
-        sources = self.sources
-        if sources is None and request.availability in {"ready", "local", "releases", "none"}:
-            sources = await browse_sources(
-                self.db, max_age, None if request.with_facets else media_type_enum
-            )
-        if sources is not None:
-            mode = filter_kwargs.pop("availability")
-            # A saved page rule may narrow the available catalog, never invert it.
-            if self.sources is not None and mode == "none":
-                mode = "ready"
-            filter_kwargs["catalog_filter"] = sources.condition(mode)
-
+        sources = await self._inventory(request, media_type_enum, filter_kwargs)
         editions = await self._group_games(filter_kwargs, sources, request.with_facets)
         page: dict[str, Any] = {
             **filter_kwargs,
@@ -155,7 +168,7 @@ class LocalSearchService:
                 for hit in response["hits"]:
                     hit["availability_status"] = AvailabilityStatus.UNKNOWN.value
             else:
-                await sources.label_cards(self.db, response["hits"])
+                await sources.label_cards(self.db, response["hits"], include_unavailable=request.availability == "missing_favorites")
         if sources is None and editions.by_guid:
             for item, hit in zip(items, response["hits"], strict=True):
                 editions.label(item.guid, hit)
@@ -258,7 +271,8 @@ class LocalSearchService:
         explicit_music = music_subtype(request.media_type) is not None
         # A collection may explicitly contain an episode, album or track.
         # Expand the selected tab without including unlisted siblings.
-        collection = not request.has_trailer and bool(request.list_guid or request.for_you or request.is_favorite)
+        missing = request.availability == "missing_favorites"
+        collection = not request.has_trailer and bool(request.list_guid or request.for_you or request.is_favorite or missing)
         include_music = not request.has_trailer and bool((request.query or "").strip() or collection or explicit_music)
         kinds: MediaType | tuple[MediaType, ...] | None = media_type_enum
         if collection and media_type_enum and not explicit_music:
@@ -282,7 +296,7 @@ class LocalSearchService:
             "has_poster": request.has_poster,
             "has_backdrop": request.has_backdrop,
             "has_description": request.has_description,
-            "is_favorite": request.is_favorite,
+            "is_favorite": None if missing else request.is_favorite,
             "is_played": request.is_played,
             "list_guid": request.list_guid,
             "for_you": request.for_you,

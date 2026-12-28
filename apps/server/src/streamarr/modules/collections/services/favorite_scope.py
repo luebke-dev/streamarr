@@ -11,12 +11,15 @@ from streamarr.modules.media.models.media import MediaItem
 _MAX_DEPTH = 4  # A root, season/album and episode/song, plus one nested level.
 
 
-def subtree(root_filter):
+def subtree(root_filter, *visibility):
     tree = (
         select(
-            MediaItem.guid, MediaItem.parent_guid, literal_column("1").label("depth")
+            MediaItem.guid,
+            MediaItem.parent_guid,
+            literal_column("1").label("depth"),
+            MediaItem.guid.label("origin"),
         )
-        .where(root_filter)
+        .where(root_filter, *visibility)
         .cte(recursive=True)
     )
     child = (
@@ -24,9 +27,10 @@ def subtree(root_filter):
             MediaItem.guid,
             MediaItem.parent_guid,
             tree.c.depth + 1,
+            tree.c.origin,
         )
         .join(tree, MediaItem.parent_guid == tree.c.guid)
-        .where(tree.c.depth < _MAX_DEPTH)
+        .where(tree.c.depth < _MAX_DEPTH, *visibility)
     )
     return tree.union_all(child)
 
@@ -63,6 +67,15 @@ def active_favorites():
     )
 
 
+def favorite_ids(owner_guid: UUID | None = None):
+    query = (
+        select(ListItem.item_guid)
+        .join(List, List.guid == ListItem.list_guid)
+        .where(*active_favorites())
+    )
+    return query if owner_guid is None else query.where(List.owner_guid == owner_guid)
+
+
 async def lock_lineage(db: AsyncSession, items: set[UUID]) -> set[UUID]:
     """Serialize different users and the cleanup worker on the same media rows."""
     tree = lineage(items)
@@ -87,11 +100,7 @@ async def protected_items(
     tree = lineage(items)
     protected: set[UUID] = set()
     if favorites:
-        selected = (
-            select(ListItem.item_guid)
-            .join(List, List.guid == ListItem.list_guid)
-            .where(*active_favorites())
-        )
+        selected = favorite_ids()
         protected.update(
             await db.scalars(select(tree.c.origin).where(tree.c.node.in_(selected)))
         )

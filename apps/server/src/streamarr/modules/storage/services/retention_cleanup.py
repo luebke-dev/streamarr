@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.collections.services.favorite_scope import (
     lock_lineage,
     protected_items,
@@ -79,7 +80,7 @@ def _reference_matches(
     )
 
 
-async def _in_use(db: AsyncSession, items: set[UUID], path: str) -> bool:
+async def media_in_use(db: AsyncSession, items: set[UUID], path: str) -> bool:
     recent = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=5)
     active = await db.scalar(
         select(Device.guid)
@@ -199,6 +200,15 @@ class FavoriteCleanup:
         # independently qualify, even a new reference added during the grace period.
         if not marks or set(marks) != {file.guid for file, _ in rows}:
             return None
+        # A restore point depends on the active file until its grace period ends.
+        if any(file.optimization for file, _ in rows) and await self.db.scalar(
+            select(ArchivedFile.guid)
+            .where(
+                ArchivedFile.original == path, ArchivedFile.optimization.is_not(None)
+            )
+            .limit(1)
+        ):
+            return None
         if any(m.library_guid != library_guid for m in marks.values()):
             return None
         roots = await library_root_paths(library)
@@ -251,7 +261,7 @@ class FavoriteCleanup:
                     or not await proof.still_allowed(self.db)
                 ):
                     return 0
-        if await _in_use(self.db, lineage, path):
+        if await media_in_use(self.db, lineage, path):
             return 0
 
         scanner = LibraryScanner(self.db)

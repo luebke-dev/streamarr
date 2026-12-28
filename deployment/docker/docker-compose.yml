@@ -532,6 +532,7 @@ configs:
               proxy_set_header Authorization $$http_authorization;
               proxy_set_header Sec-WebSocket-Protocol $$http_sec_websocket_protocol;
               proxy_set_header X-Streamarr-Signal-Path $$request_uri;
+              proxy_set_header X-Streamarr-Remote $$http_x_streamarr_remote;
               set $$signaling http://backend:8000;
               proxy_pass $$signaling/api/coordinator/signal-target;
           }

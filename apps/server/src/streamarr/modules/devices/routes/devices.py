@@ -22,6 +22,7 @@ from streamarr.modules.admin.schemas.activity_log import (
     ActivityLogRead,
 )
 from streamarr.modules.admin.services.activity_log import ActivityLogService
+from streamarr.modules.artwork.schemas.overlay import PreviewSurface
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user,
@@ -445,8 +446,10 @@ async def list_active_device_sessions(
 
 @router.get("/by-id/{device_id}/scene/{media_guid}")
 async def get_device_video_scene(
+    request: Request,
     device_id: str,
     media_guid: UUID,
+    surface: PreviewSurface = "card",
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
@@ -455,14 +458,21 @@ async def get_device_video_scene(
     if not device or not device.is_active or device.current_media_guid != media_guid:
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(
-        session, current_user, media_guid, device.current_playback_position or 0
+        request,
+        surface,
+        session,
+        current_user,
+        media_guid,
+        device.current_playback_position or 0,
     )
 
 
 @router.get("/game/{session_id}/scene/{media_guid}")
 async def get_companion_video_scene(
+    request: Request,
     session_id: str,
     media_guid: UUID,
+    surface: PreviewSurface = "card",
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
@@ -471,7 +481,7 @@ async def get_companion_video_scene(
     if media.get("kind") not in ("movie", "episode"):
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(
-        session, current_user, media_guid, int(media["position"])
+        request, surface, session, current_user, media_guid, int(media["position"])
     )
 
 
@@ -507,7 +517,12 @@ async def stop_my_companion(
 
 
 async def _current_video_scene(
-    session: AsyncSession, user: User, media_guid: UUID, position: int
+    request: Request,
+    surface: PreviewSurface,
+    session: AsyncSession,
+    user: User,
+    media_guid: UUID,
+    position: int,
 ):
     from streamarr.modules.media.services.media_access import require_media_play_access
 
@@ -516,7 +531,13 @@ async def _current_video_scene(
         raise HTTPException(status_code=404, detail="Playback not found")
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     require_media_play_access(user, permissions, item)
-    return await video_scene_response(session, media_guid, position)
+    return await video_scene_response(
+        session,
+        media_guid,
+        position,
+        surface=surface,
+        via_link=request.headers.get("x-streamarr-remote") == "1",
+    )
 
 
 @router.post("/by-id/{device_id}/commands", response_model=DeviceCommandResponse)

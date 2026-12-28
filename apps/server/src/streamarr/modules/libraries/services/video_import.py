@@ -184,16 +184,24 @@ async def archive(db, old):
         return False
     if not await asyncio.to_thread(_regular_file, path):
         return False
-    stored = path.with_name(f".streamarr-{uuid.uuid4().hex}.trash")
-    db.add(
-        ArchivedFile(
-            media_item_guid=old.media_item_guid,
-            original=str(path),
-            stored=str(stored),
-            metadata_snapshot=metadata_snapshot(old),
-        )
+    from streamarr.modules.storage.services import (
+        optimization_archive,
+        optimization_files,
     )
-    from streamarr.modules.acquisition.services.acquisition import record
+
+    token = uuid.uuid4()
+    stored = optimization_files.archive_path(path, token)
+    replacement = ArchivedFile(
+        guid=token,
+        media_item_guid=old.media_item_guid,
+        original=str(path),
+        stored=str(stored),
+        metadata_snapshot=metadata_snapshot(old),
+    )
+    if old.optimization:
+        await optimization_archive.remember_upgrade(db, old, replacement)
+    db.add(replacement)
+    from streamarr.modules.acquisition.services.events import record
 
     record(db, old.media_item_guid, "upgrade", f"Upgrade · {path.name}")
     await db.delete(old)
@@ -207,11 +215,7 @@ async def archive(db, old):
     return True
 
 
-async def restore(db, record):
-    path = Path(record.original)
-    stored = Path(record.stored)
-    if not await asyncio.to_thread(_restore_available, path, stored):
-        raise ValueError("Restore path unavailable")
+async def archived_metadata(db, record):
     data = dict(record.metadata_snapshot)
     if data.get("source_release_guid"):
         from streamarr.modules.media.models.media import MediaRelease
@@ -220,24 +224,40 @@ async def restore(db, record):
         data["source_release_guid"] = release.guid if release else None
     if data["library_guid"]:
         data["library_guid"] = uuid.UUID(data["library_guid"])
-    db.add(
-        MediaFile(
-            guid=uuid.uuid4(),
-            media_item_guid=record.media_item_guid,
-            file_name=path.name,
-            file_path=str(path),
-            **data,
-        )
+    return data
+
+
+async def restore(db, record):
+    from streamarr.modules.storage.services import optimization_archive
+
+    if record.optimization and await optimization_archive.request_restore(db, record):
+        return
+    path = Path(record.original)
+    stored = Path(record.stored)
+    if not await asyncio.to_thread(_restore_available, path, stored):
+        raise ValueError("Restore path unavailable")
+    data = await archived_metadata(db, record)
+    if record.optimization:
+        data["optimization"] = {"state": "restored"}
+    file = MediaFile(
+        guid=uuid.uuid4(),
+        media_item_guid=record.media_item_guid,
+        file_name=path.name,
+        file_path=str(path),
+        **data,
     )
+    db.add(file)
     item = await db.get(MediaItem, record.media_item_guid)
     item.availability_status = AvailabilityStatus.AVAILABLE
-    from streamarr.modules.acquisition.services.acquisition import record as log
+    from streamarr.modules.acquisition.services.events import record as log
 
     log(db, record.media_item_guid, "restore", f"Restore · {path.name}")
     await db.delete(record)
     await db.flush()
     await asyncio.to_thread(stored.rename, path)
     try:
+        if file.optimization:
+            await optimization_archive.finish_upgrade_restore(db, file, record)
         await db.commit()
     except Exception:
         await asyncio.to_thread(path.rename, stored)

@@ -306,13 +306,23 @@ class QualityProfileService:
 
     # ----- decision primitives (the cross-subsystem contract) ----------- #
 
+    async def optimized_policy(self, item, current):
+        if (getattr(current,"optimization",None) or {}).get("state") != "optimized":
+            return None
+        from streamarr.modules.storage.services.favorite_retention import (
+            read_optimization,
+        )
+        return await read_optimization(self.db, plugin_key_for(item.media_type))
+
     async def cutoff_met(self, media_item: MediaItem) -> bool:
         """True when the current best file already meets/exceeds the cutoff
         of the item's effective profile (no upgrade should be attempted)."""
         profile = await self.resolve_profile(media_item)
+        cur = await self._best_existing_file(media_item.guid)
+        if storage := await self.optimized_policy(media_item,cur):
+            return not (storage.enabled and storage.upgrade_optimized and profile.upgrade_allowed and storage.video_codec != "keep")
         if profile.cutoff is None:
             return True
-        cur = await self._best_existing_file(media_item.guid)
         if cur is None:
             return False  # nothing yet -> acquisition, not an upgrade
         cur_q = self.parse_file_quality(cur, media_item.media_type)
@@ -362,6 +372,23 @@ class QualityProfileService:
 
         cur_q = self.parse_file_quality(cur, media_item.media_type)
         cur_pos = self.profile_position(profile, cur_q.id)
+        if storage := await self.optimized_policy(media_item,cur):
+            from streamarr.modules.storage.services.optimization_plan import (
+                direct_upgrade,
+            )
+
+            if cur_pos is not None and cand_pos < cur_pos:
+                return False
+            if not direct_upgrade(cur,candidate_release,storage):
+                return False
+            # A copy with only track edits already has its original video.
+            # Do not keep swapping one same-tier direct release for another.
+            if cand_pos == cur_pos and not (cur.optimization or {}).get("transcoded"):
+                from streamarr.modules.transcoding.formats import video_name
+
+                if video_name(cur.codec or "") == video_name(storage.video_codec):
+                    return False
+            return True
         if cur_pos is None:
             return True  # current quality not allowed -> any allowed is better
 

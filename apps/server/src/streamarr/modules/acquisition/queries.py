@@ -1,21 +1,16 @@
 """Authorized read models for requests, playback issues and monitored media."""
 
-from pathlib import Path
-
 from sqlalchemy import func, literal, select
 from sqlalchemy.orm import aliased
 
-from streamarr.infrastructure.observability.monitoring import MonitoringService
 from streamarr.modules.acquisition.models.media_watch import MediaIssue, MediaRequest
 from streamarr.modules.acquisition.services import acquisition as ac
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+from streamarr.modules.acquisition.services.events import FILE_EVENTS
 from streamarr.modules.admin.models.activity_log import ActivityLog
-from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.media.models.media import (
-    MediaFile,
     MediaItem,
     MediaRelease,
-    MediaReleaseLink,
     MediaType,
 )
 from streamarr.modules.media.services.media_access import can_read_media, visible_items
@@ -107,7 +102,11 @@ async def item_detail(db, guid):
         {"at": e.created_at, "message": e.message}
         for e in await db.scalars(
             select(ActivityLog)
-            .filter_by(entity_guid=guid)
+            .filter_by(entity_type="media_item", entity_guid=guid)
+            .where(
+                ActivityLog.event_type.like("media.%"),
+                ActivityLog.event_type.not_in(FILE_EVENTS),
+            )
             .order_by(ActivityLog.created_at.desc())
             .limit(250)
         )
@@ -116,40 +115,9 @@ async def item_detail(db, guid):
         e["message"].startswith("Search ·") for e in events
     ):
         events.append({"at": item.last_searched_at, "message": "Search"})
-    for d in await db.scalars(
-        select(Download)
-        .join(
-            MediaReleaseLink, MediaReleaseLink.guid == Download.media_release_link_guid
-        )
-        .join(MediaRelease, MediaRelease.guid == MediaReleaseLink.media_release_guid)
-        .where(MediaRelease.media_item_guid == guid)
-    ):
-        events.append({"at": d.created_at, "message": d.title + " · " + d.status})
-    for f in await db.scalars(select(MediaFile).filter_by(media_item_guid=guid)):
-        events.append(
-            {
-                "at": f.imported_at or f.created_at,
-                "message": "Import · " + (f.file_name or Path(f.file_path).name),
-            }
-        )
     return {
         "decisions": decisions,
         "history": sorted(events, key=lambda e: str(e["at"]), reverse=True),
         "monitor": (item.extra_data or {}).get("monitoring"),
         "tags": ac.assignment(item, (await ac.policy(db)).assignments)[0],
     }
-
-
-async def missing_page(db, user, permissions, offset: int):
-    query = MonitoringService(db).missing_query()
-    items = (
-        await db.scalars(
-            visible_items(query, user, permissions).offset(offset).limit(100)
-        )
-    ).all()
-    titles = await episode_titles(db, items, user, permissions)
-    return [
-        {"title": titles.get(i.guid, i.title), "at": i.release_date, "guid": i.guid}
-        for i in items
-        if can_read_media(user, permissions, i)
-    ]

@@ -126,10 +126,7 @@ async def test_issue_policy_and_personal_lists(
         ).status_code == 422
     saved = await client.put(url, headers=admin_headers, json=update)
     assert saved.json()["actions"] == {**original, **update["actions"]}
-    assert (
-        await client.get(BASE + "/missing", headers=user_headers)
-    ).status_code == 403
-    for path in ("cases", "overview/upgrades", "overview/calendar"):
+    for path in ("cases", "overview/upgrades", "overview/calendar", "missing", "trash"):
         assert (
             await client.get(f"{BASE}/{path}", headers=admin_headers)
         ).status_code == 404

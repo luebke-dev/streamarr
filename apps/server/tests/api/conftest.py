@@ -334,3 +334,27 @@ async def mcp_enabled(db_session):
     from streamarr.modules.settings.services.store import SettingsService
 
     await SettingsService(db_session).set("permissions.mcp_enabled", True)
+
+
+@pytest_asyncio.fixture
+async def preview_switches(db_session):
+    """The three system switches seeded by overlay004 in a migrated database."""
+    from streamarr.modules.artwork.models.overlay import (
+        OverlayMediaScope,
+        OverlayTemplate,
+    )
+
+    rows = {
+        scope: OverlayTemplate(
+            name=f"{scope} preview",
+            media_scope=OverlayMediaScope(scope),
+            badge="live_preview",
+            continue_card=True,
+            enabled=True,
+            is_system=True,
+        )
+        for scope in ("MOVIE", "SHOW", "GAME")
+    }
+    db_session.add_all(list(rows.values()))
+    await db_session.commit()
+    return rows

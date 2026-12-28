@@ -9,7 +9,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import delete, select
 
@@ -120,9 +120,11 @@ async def get_poster_badges(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     response: Response,
+    request: Request,
     guids: list[uuid.UUID] = Body(min_length=1, max_length=64),
     include_parts: bool = False,
     continue_card: bool = False,
+    preview_for: uuid.UUID | None = None,
 ):
     from streamarr.modules.artwork.overlays.badges import poster_badges
 
@@ -134,6 +136,8 @@ async def get_poster_badges(
         guids,
         include_parts=include_parts,
         continue_card=continue_card,
+        preview_for=preview_for,
+        via_link=request.headers.get("x-streamarr-remote") == "1",
     )
 
 
@@ -223,7 +227,11 @@ async def update_template(
         raise HTTPException(404, detail="Overlay template not found")
 
     changes = payload.model_dump(exclude_unset=True)
-    if template.is_system and set(changes) - {"enabled"}:
+    if "preview" in changes:
+        if not (template.is_system and template.continue_card and template.badge == "live_preview" and payload.preview):
+            raise HTTPException(422, detail="Only a live preview switch can have preview settings")
+        changes["preview"] = payload.preview.model_dump()
+    if template.is_system and set(changes) - {"enabled", "preview"}:
         raise HTTPException(
             422,
             detail="System templates are read-only except for the 'enabled' toggle",
@@ -233,7 +241,7 @@ async def update_template(
         raise HTTPException(422, detail="A required template field cannot be null")
     old_scope = template.media_scope, template.target
     was_enabled = template.enabled
-    if was_enabled:
+    if was_enabled and not template.badge:
         await _invalidate_images(db, template)
     bump_version = any(
         key in changes
@@ -241,7 +249,7 @@ async def update_template(
     )
     for key, value in changes.items():
         setattr(template, key, value)
-    if template.enabled and (not was_enabled or old_scope != (template.media_scope, template.target)):
+    if not template.badge and template.enabled and (not was_enabled or old_scope != (template.media_scope, template.target)):
         await _invalidate_images(db, template)
     if bump_version:
         template.version = (template.version or 1) + 1

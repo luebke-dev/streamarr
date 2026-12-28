@@ -137,6 +137,7 @@ async def test_unified_active_only(
     assert send.await_args.args[1].command == "stop"
 
 
+@pytest.mark.usefixtures("preview_switches")
 async def test_parked_games_are_separate_from_active_counts(
     client, admin_headers, user_headers, live, monkeypatch
 ):
@@ -162,7 +163,9 @@ async def test_parked_games_are_separate_from_active_counts(
     assert playing["parked"] is False
     assert parked["parked"] is True and parked["content_title"] == "Game"
     assert parked["preview_ticket"] is None
-    ticket.assert_awaited_once_with(live.owner, "here")
+    ticket.assert_awaited_once()
+    assert ticket.await_args.args[:2] == (live.owner, "here")
+    assert ticket.await_args.args[2]["hero"] is None
     message = await client.post(
         URL + "/game/away/message", json={"text": "test"}, headers=admin_headers
     )

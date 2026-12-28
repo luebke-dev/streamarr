@@ -715,3 +715,86 @@ async def test_game_clocks_follow_each_layout_and_global_switch(
     await SettingsService(db_session).set("overlays.enabled", False)
     assert await clock_flags(True) == (False, False)
     assert await clock_flags(False) == (False, False)
+
+
+async def test_preview_policy_only_on_system_switch(
+    client, preview_switches, admin_headers, user_headers, db_session
+):
+    template = preview_switches["GAME"]
+    url = "/api/overlays/" + str(template.guid)
+    options = {
+        "card": "still",
+        "hero": "live",
+        "card_fps": 3,
+        "link": "off",
+        "hero_width": 1920,
+    }
+    assert (
+        await client.patch(url, json={"preview": options}, headers=user_headers)
+    ).status_code == 403
+    for invalid in [
+        None,
+        {"card": "hidden"},
+        {"hero_width": 3840},
+        {"interval_seconds": 1},
+        {"hero_fps": 60},
+        {"secret": True},
+    ]:
+        assert (
+            await client.patch(url, json={"preview": invalid}, headers=admin_headers)
+        ).status_code == 422
+    saved = await client.patch(url, json={"preview": options}, headers=admin_headers)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["preview"] == {
+        **options,
+        "hero_fps": 30,
+        "link_fps": 12,
+        "parked": "live",
+        "interval_seconds": 10,
+    }
+    other = OverlayTemplate(name="Custom", is_system=False)
+    db_session.add(other)
+    await db_session.commit()
+    result = await client.patch(
+        "/api/overlays/" + str(other.guid),
+        json={"preview": options},
+        headers=admin_headers,
+    )
+    assert result.status_code == 422
+
+
+async def test_live_hero_matches_only_its_own_movie_or_episode_tree(
+    client, db_session, preview_switches, user_headers
+):
+    show = MediaItem(title="Show", media_type=MediaType.SHOWS)
+    season = MediaItem(title="Season", media_type=MediaType.SEASONS, parent=show)
+    episode = MediaItem(title="Episode", media_type=MediaType.EPISODES, parent=season)
+    movie = MediaItem(title="Film", media_type=MediaType.MOVIES)
+    other = MediaItem(title="Other", media_type=MediaType.EPISODES)
+    db_session.add_all([show, season, episode, movie, other])
+    preview_switches["SHOW"].preview = {
+        "hero": "live",
+        "link": "still",
+        "interval_seconds": 30,
+    }
+    preview_switches["MOVIE"].preview = {"hero": "off"}
+    await db_session.commit()
+
+    async def lookup(parent):
+        response = await client.post(
+            "/api/overlays/badges",
+            params={"preview_for": str(parent.guid)},
+            headers={**user_headers, "X-Streamarr-Remote": "1"},
+            json=[str(item.guid) for item in [movie, episode, other]],
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    for parent in (show, season, episode):
+        data = await lookup(parent)
+        assert data == {
+            str(episode.guid): {
+                "scene_preview": {"hero": "still", "card": "still", "interval": 30}
+            }
+        }
+    assert await lookup(movie) == {}

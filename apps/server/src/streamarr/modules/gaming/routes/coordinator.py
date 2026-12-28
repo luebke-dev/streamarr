@@ -272,6 +272,10 @@ async def signal_target(request: Request):
             options={"require_exp": True, "require_aud": True, "require_sub": True},
         )
         _require_signal_access(claims, sid, match[2], record["user_id"])
+        if match[2] == "/preview" and request.headers.get("x-streamarr-remote") == "1":
+            options = claims.get("preview")
+            if not isinstance(options, dict) or options.get("via_link") is not True:
+                raise HTTPException(403)
         origin = await runners.proxy_origin(node)
     except (JWTError, ValueError, runners.Unavailable):
         raise HTTPException(403) from None
@@ -797,6 +801,7 @@ async def admin_game_sessions(
 
 @router.get("/sessions")
 async def active_sessions(
+    request: Request,
     session: DatabaseSession,
     caller: GameViewer,
     response: Response,
@@ -822,21 +827,34 @@ async def active_sessions(
     current_user = caller.user
     permissions = await caller.permissions(session)
     owner = str(current_user.guid)
-    if not (live_preview and previews):
-        return await personal_session_cards(
-            current_user, permissions, session, previews
-        )
-    # Suppress the upstream snapshot request as well as the live preview ticket.
-    fields = (await enabled_badges(session, continue_card=True))[OverlayMediaScope.GAME]
-    snapshots = "live_preview" in fields
+    if not previews:
+        return await personal_session_cards(current_user, permissions, session)
+    enabled = await enabled_badges(session, continue_card=True)
+    policy = enabled.previews.get(OverlayMediaScope.GAME)
+    link = request.headers.get("x-streamarr-remote") == "1"
+    # The Android notification can request a still. WebSocket readers only need
+    # a ticket. Polling for a ticket must never capture a compositor frame.
+    snapshots = bool(
+        not live_preview and policy and policy.mode("card", link=link) != "off"
+    )
     cards = await personal_session_cards(current_user, permissions, session, snapshots)
-    await _game_card_details(session, cards, fields)
-    if snapshots:
-        for card in cards:
-            # Preview tickets cannot start a playable session.
-            ticket = await preview_ticket(owner, card["session_id"])
-            if ticket:
-                card["preview_ticket"] = ticket
+    if live_preview:
+        await _game_card_details(session, cards, enabled[OverlayMediaScope.GAME])
+    for card in cards:
+        parked = card.get("parked", card.get("devices") == 0)
+        if not policy or policy.mode("card", link=link, parked=parked) == "off":
+            card.pop("preview", None)
+        if not live_preview or not policy:
+            continue
+        views = policy.views(link=link, parked=parked)
+        if set(views.values()) == {"off"}:
+            continue
+        ticket = await preview_ticket(
+            owner, card["session_id"], policy.game_limits(link=link)
+        )
+        if ticket:
+            card["preview_ticket"] = ticket
+            card["preview_views"] = views
     return cards
 
 

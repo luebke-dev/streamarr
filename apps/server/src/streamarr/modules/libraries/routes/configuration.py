@@ -96,6 +96,7 @@ async def _library_config(
     }
     if model is not SimpleLibraryConfig:
         defaults["allowed_languages"] = []
+        defaults["favorite_optimization"] = {}
     if model is ShowLibraryConfig:
         defaults.update(enable_prefetch_downloads=False, hide_season_zero=True)
     if library_type == "games":

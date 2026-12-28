@@ -5,7 +5,7 @@ import logging
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
@@ -19,6 +19,8 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_ref,
 )
 from streamarr.modules.admin.services.system_monitor import label_playback_hosts
+from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
+from streamarr.modules.artwork.overlays.badges import enabled_badges
 from streamarr.modules.devices.schemas.device import DeviceCommandCreate
 from streamarr.modules.devices.services import commands
 from streamarr.modules.gaming.services import session_control
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 @router.get("/active")
 async def active_playbacks(
+    request: Request,
     db: DatabaseSession,
     admin: CurrentSuperuser,
     response: Response,
@@ -69,6 +72,21 @@ async def active_playbacks(
     rows = media_playbacks(players, encoders)
     add_companions(rows, games)
     await media_details(db, rows)
+    link = request.headers.get("x-streamarr-remote") == "1"
+    settings = (
+        (await enabled_badges(db, continue_card=True)).previews if games or rows else {}
+    )
+    for row in rows:
+        kind = (row.get("content_type") or "").lower()
+        if kind in {"episode", "episodes", "movie", "movies", "video"}:
+            policy = settings.get(
+                Scope.SHOW if kind.startswith("episode") else Scope.MOVIE
+            )
+            row["scene_mode"] = policy.mode("card", link=link) if policy else "off"
+            if policy:
+                row["scene_interval"] = policy.interval_seconds
+    game_policy = settings.get(Scope.GAME)
+    limits = game_policy.game_limits(link=link) if game_policy else {}
     parked_count = 0
     for game in games:
         devices = game.get("devices")
@@ -85,8 +103,11 @@ async def active_playbacks(
                 "kind": "game",
                 "parked": parked,
                 "preview_ticket": None
-                if parked
-                else await preview_ticket(game["user_id"], game["session_id"]),
+                if parked or limits.get("card") is None
+                else await preview_ticket(
+                    game["user_id"], game["session_id"], {**limits, "hero": None}
+                ),
+                "scene_mode": "still" if limits.get("card") == 0 else "live",
                 "user_guid": game["user_id"],
                 "content_title": game.get("title"),
             }
@@ -245,7 +266,9 @@ async def control_player(
 
 
 @router.get("/active/player/{player_id}/scene")
-async def player_scene(player_id: UUID, db: DatabaseSession, admin: CurrentSuperuser):
+async def player_scene(
+    request: Request, player_id: UUID, db: DatabaseSession, admin: CurrentSuperuser
+):
     device = await _player(db, str(player_id))
     if (device.current_media_type or "").lower() not in {
         "movie",
@@ -256,13 +279,16 @@ async def player_scene(player_id: UUID, db: DatabaseSession, admin: CurrentSuper
     }:
         return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
     return await scene_preview.video_scene_response(
-        db, device.current_media_guid, device.current_playback_position or 0
+        db,
+        device.current_media_guid,
+        device.current_playback_position or 0,
+        via_link=request.headers.get("x-streamarr-remote") == "1",
     )
 
 
 @router.get("/active/pip/{session_id}/scene")
 async def companion_scene(
-    session_id: str, db: DatabaseSession, admin: CurrentSuperuser
+    request: Request, session_id: str, db: DatabaseSession, admin: CurrentSuperuser
 ):
     sid, _, playback_id = session_id.rpartition(":")
     game = await _game(sid, db, admin)
@@ -272,5 +298,8 @@ async def companion_scene(
     ):
         raise HTTPException(409, "Companion playback changed")
     return await scene_preview.video_scene_response(
-        db, UUID(media["guid"]), int(media["position"])
+        db,
+        UUID(media["guid"]),
+        int(media["position"]),
+        via_link=request.headers.get("x-streamarr-remote") == "1",
     )
