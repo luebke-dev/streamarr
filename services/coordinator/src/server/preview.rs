@@ -117,7 +117,9 @@ pub(super) async fn handle_snapshot(
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let session = state.owned_session(&headers, &id, "snapshot").await?;
+    let capture = session.clone();
     let jpeg = tokio::task::spawn_blocking(move || {
+        let session = capture;
         let _slot = session
             .snapshot
             .try_lock()
@@ -129,6 +131,9 @@ pub(super) async fn handle_snapshot(
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    if session.setup.as_ref().is_some_and(|gate| !gate.active()) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),
@@ -431,7 +436,8 @@ pub(super) async fn handle_preview(
         Err(e) => return e.into_response(),
     };
     let session = state.sessions.lock().await.get(&id).cloned();
-    let Some(session) = session.filter(|s| s.owner_sub == principal.subject) else {
+    let Some(session) = session.filter(|s| s.setup.is_none() && s.owner_sub == principal.subject)
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let Some(grant) = principal.preview else {

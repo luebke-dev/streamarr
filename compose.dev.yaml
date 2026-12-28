@@ -90,6 +90,7 @@ services:
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:rw,z
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
+      - ${DATA_DIR:-./data}/game-installations:/game-installations:rw,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
@@ -147,6 +148,7 @@ services:
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:rw,z
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
+      - ${DATA_DIR:-./data}/game-installations:/game-installations:rw,z
       - ${COORDINATOR_HOST_STATE_DIR}:/state/coordinator:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
@@ -284,6 +286,7 @@ services:
       - ${COORDINATOR_HOST_XDG_RUNTIME_DIR}:/tmp/coordinator-runtime:ro,z
       - ${COORDINATOR_HOST_STATE_DIR}/apps_state:/state/coordinator/apps_state:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:ro,z
+      - ${DATA_DIR:-./data}/game-installations:/game-installations:ro,z
       - ${MOVIES_DIR:-${DATA_DIR:-./data}/library/movies}:/library/movies:ro,z
       - ${SHOWS_DIR:-${DATA_DIR:-./data}/library/shows}:/library/shows:ro,z
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:ro,z

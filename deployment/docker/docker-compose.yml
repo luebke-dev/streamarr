@@ -151,6 +151,11 @@ services:
             if target.is_symlink() or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
                 raise SystemExit('Both game state paths are in use. Keep the original game profiles before upgrading.')
             old.rename(target)
+        # Outside the media library. Only the manager creates build directories.
+        builds = directory('game-installations')
+        if builds.stat().st_uid == 0 and not any(builds.iterdir()):
+            builds.chmod(0o700)
+            os.chown(builds,1001,1001)
         for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','elastic'):
             path = directory(name)
             uid = 1000 if name.startswith(('elastic','torrent')) else 1001
@@ -209,6 +214,7 @@ services:
       - &cache ${DATA_DIR:-./data}/cache:/cache:rw,z
       - &temp ${DATA_DIR:-./data}/temp:/temp:rw,z
       - &backups ${DATA_DIR:-./data}/backups:/backups:rw,z
+      - &builds ${DATA_DIR:-./data}/game-installations:/game-installations:rw,z
       - &runner-state ${DATA_DIR:-./data}/coordinator/state:/state/coordinator:ro,z
     command: ["uvicorn","streamarr.runtime.api:app","--no-proxy-headers","--no-access-log","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
     healthcheck:
@@ -228,6 +234,7 @@ services:
       - *temp
       - *backups
       - *runner-state
+      - *builds
     command: ["python","-m","streamarr.runtime.worker"]
     deploy:
       replicas: ${WORKER_REPLICAS:-1}

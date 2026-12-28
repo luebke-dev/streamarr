@@ -90,6 +90,7 @@ mod tests {
         let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
+            build: None,
             valve_apparmor: false,
             title: "Steam".into(),
             image: format!("{LINUX_RUNNER}:dev"),

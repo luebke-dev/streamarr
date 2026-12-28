@@ -47,6 +47,14 @@ pub(super) async fn handle_ws_upgrade(
         )
             .into_response();
     };
+    if session.setup.as_ref().is_some_and(|gate| {
+        gate.active()
+            || principal.subject != session.owner_sub
+            || principal.has_scope("coordinator:guest")
+            || principal.has_scope("coordinator:join")
+    }) {
+        return forbidden("Private installation requires manual control").into_response();
+    }
     let guest = if principal.has_scope("coordinator:guest") {
         if !principal.has_scope("coordinator:ws") || principal.scopes.len() != 2 {
             return forbidden("Invalid party ticket scope").into_response();
@@ -428,6 +436,12 @@ async fn finish_peer(
     let Some(generation) = peers.leave(id) else {
         return;
     };
+    // The manager owns setup and verification. Closing the admin view only
+    // disconnects the display. The dedicated setup deadline still applies.
+    if session.setup.is_some() {
+        session.stream.release_gamepad();
+        return;
+    }
     let runner = state.config.runner.get();
     let delay = exit.cleanup_delay(runner.reconnect_grace_secs, runner.session_timeout_secs);
     let twitch_delay = runner.twitch_grace_secs;

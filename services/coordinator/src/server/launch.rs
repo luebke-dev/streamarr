@@ -83,6 +83,17 @@ pub(super) async fn handle_launch(
         Err(e) => return e.into_response(),
     };
 
+    if let Some(build) = &launch.build {
+        if state.config.jwt_secret.is_empty()
+            || !principal.has_scope(&build.scope())
+            || build.check_owner(&principal.subject).is_err()
+            || state.config.runtime_backend != crate::config::RuntimeBackend::Docker
+        {
+            return forbidden("Managed installations require a signed Docker build grant")
+                .into_response();
+        }
+    }
+
     if (req.runner_limits.is_some()
         || req.valve_apparmor
         || launch
@@ -256,6 +267,7 @@ pub(super) async fn handle_launch(
 
     let mut wayland_display = None;
     let mut container_name = None;
+    let mut runner_pin = None;
     let mut sockets = None;
 
     stream.configure_media(launch.packet_size, launch.audio_channels);
@@ -399,7 +411,9 @@ pub(super) async fn handle_launch(
             .start(&container_config, &container_session, &req)
             .await
         {
-            Ok(name) => {
+            Ok(started) => {
+                let name = started.name;
+                runner_pin = started.runner_pin;
                 timer.observe_duration();
                 metrics::CONTAINERS_STARTED_TOTAL.inc();
 
@@ -433,6 +447,13 @@ pub(super) async fn handle_launch(
                     .with_label_values(&["container"])
                     .inc();
                 stream.stop();
+                if e.is::<crate::runtime::installation::IncompatibleRunner>() {
+                    return (
+                        axum::http::StatusCode::PRECONDITION_FAILED,
+                        Json(serde_json::json!({"error":"runner_outdated"})),
+                    )
+                        .into_response();
+                }
                 if e.is::<crate::runtime::local_apps::ProfileBusy>() {
                     return profile_busy().into_response();
                 }
@@ -453,6 +474,8 @@ pub(super) async fn handle_launch(
     let (errors, compositor_error) = tokio::sync::watch::channel(false);
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
+        setup: super::installation::Gate::from_build(launch.build.as_ref(), &session_id),
+        managed_version: launch.build.as_ref().map(|build| build.attempt),
         save_lease: Mutex::new(save_lease),
         uses_sway: runner.gow_compositor == "sway",
         couch: principal.has_scope("coordinator:couch"),
@@ -485,6 +508,7 @@ pub(super) async fn handle_launch(
 
     // Spawn workload lifecycle monitor
     if let (Some(runtime), Some(ref cname)) = (state.runtime.clone(), &container_name) {
+        let private_setup = launch.build.as_ref().is_some_and(|b| b.private());
         let name = cname.clone();
         let state_clone = state.clone();
         let sid = session_id.clone();
@@ -507,12 +531,13 @@ pub(super) async fn handle_launch(
                     .with_label_values(&[&runtime_profile])
                     .set(exit_code);
                 // Check at exit so disabling diagnostics takes effect immediately.
-                if state_clone
-                    .config
-                    .runner
-                    .get()
-                    .dump_container_logs
-                    .unwrap_or(false)
+                if !private_setup
+                    && state_clone
+                        .config
+                        .runner
+                        .get()
+                        .dump_container_logs
+                        .unwrap_or(false)
                 {
                     runtime.dump_logs(&name, 80).await;
                 }
@@ -541,7 +566,7 @@ pub(super) async fn handle_launch(
         launch.fps
     );
 
-    Json(serde_json::json!({
+    let mut result = serde_json::json!({
         "session_id": session_id,
         "ws_url": format!("/api/coordinator-ws/{session_id}"),
         "ws_ticket": auth::create_ws_ticket(
@@ -553,8 +578,11 @@ pub(super) async fn handle_launch(
         ),
         "streaming_port": state.config.streaming_port,
         "ice_servers": build_ice_servers(&state.config.runner.get()),
-    }))
-    .into_response()
+    });
+    if let Some(pin) = runner_pin {
+        result["runner_pin"] = pin.into();
+    }
+    Json(result).into_response()
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from . import agent, pc, proton
@@ -132,10 +132,18 @@ def session(runner: str, home: Path) -> int:
             elif key:
                 executable = Path(command[1] if runner == "wine" else command[0])
                 status = run_launcher(command, executable.parent, BY_KEY[key])
+            elif os.environ.get("STREAMARR_BUILD_PHASE") == "setup":
+                from .managed import setup
+
+                return setup(command, runner)
             else:
                 cwd = pc.working_directory(command, runner, home)
                 if runner == "linux" and os.environ.get("STREAMARR_GE_PROTON") == "1":
                     status = proton.run_game(command, home, cwd=cwd)
+                elif os.environ.get("STREAMARR_BUILD_PHASE") == "test":
+                    from .managed import test_launch
+
+                    status = test_launch(command, cwd)
                 else:
                     status = subprocess.run(command, cwd=cwd).returncode
             if runner == "wine":
@@ -170,16 +178,20 @@ def main() -> None:
                     )
                 )
                 sys.stderr.write(message + "\n")
-                subprocess.run(
-                    [
-                        "zenity",
-                        "--error",
-                        "--no-markup",
-                        "--text",
-                        message,
-                        "--timeout=15",
-                    ]
-                )
+                # The common headless base has no desktop dialog utility.
+                # An optional GUI must never obscure the launcher's real error.
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(
+                        [
+                            "zenity",
+                            "--error",
+                            "--no-markup",
+                            "--text",
+                            message,
+                            "--timeout=15",
+                        ],
+                        timeout=20,
+                    )
                 code = 1
             raise SystemExit(code)
         case _:

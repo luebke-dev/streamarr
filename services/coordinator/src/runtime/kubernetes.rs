@@ -356,7 +356,11 @@ impl Runtime for KubernetesRunner {
         config: &ContainerConfig,
         session: &ContainerSession,
         _request: &super::launch::LaunchRequest,
-    ) -> Result<String> {
+    ) -> Result<super::Started> {
+        anyhow::ensure!(
+            config.build.is_none(),
+            "Managed installations need the Docker installation mount"
+        );
         let inventory = super::inventory::prepare(config, &self.host_state_dir, true).await?;
         let pod = self.build_pod(config, session, inventory)?;
         let name = pod
@@ -376,7 +380,10 @@ impl Runtime for KubernetesRunner {
 
         self.wait_for_running(&name).await?;
         log::info!("Game pod running");
-        Ok(name)
+        Ok(super::Started {
+            name,
+            runner_pin: None,
+        })
     }
 
     async fn gamepad_address(&self, name: &str) -> Result<std::net::Ipv4Addr> {
@@ -501,6 +508,7 @@ mod tests {
         let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
+            build: None,
             valve_apparmor: false,
             title: "Test".into(),
             image: "local/test".into(),

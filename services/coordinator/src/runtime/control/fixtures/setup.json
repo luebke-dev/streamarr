@@ -1,0 +1,28 @@
+{
+  "title": "Streamarr Setup",
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "bitrate_kbps": 5000,
+  "controllers": 1,
+  "packet_size": 1200,
+  "audio_channels": 2,
+  "runtime_profile": "gow-app",
+  "start_virtual_compositor": true,
+  "start_audio_server": true,
+  "fresh": true,
+  "render_node": "gpu:auto",
+  "app_id": "guest:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "docker_image": "ghcr.io/luebke-dev/streamarr-runner-wine:dev",
+  "keyboard_layout": "us",
+  "app_env": {
+    "GAME_EXE": "/streamarr/package/Setup.exe",
+    "GAME_WORKING_DIR": "/streamarr/package",
+    "GAME_ARGS": ""
+  },
+  "build": {
+    "attempt": "c0ffee00-cafe-4abc-9999-999999999999",
+    "stamp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "phase": "setup"
+  }
+}

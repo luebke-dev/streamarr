@@ -244,13 +244,31 @@ fn press_events(
     Ok(Held { stream, events })
 }
 
+async fn input_permitted(session: &Session) -> bool {
+    match session.setup.as_ref() {
+        Some(grant) => grant.active(),
+        None => session.peers.lock().await.len() > 0,
+    }
+}
+
+async fn hold(session: &Session, duration: Duration) {
+    if let Some(grant) = session.setup.as_ref() {
+        tokio::select! {
+            _=grant.ended()=>{},
+            _=tokio::time::sleep(duration)=>{},
+        }
+    } else {
+        tokio::time::sleep(duration).await;
+    }
+}
+
 async fn reserve(session: &Session) -> Result<tokio::sync::MutexGuard<'_, ()>, StatusCode> {
     let slot = session
         .stream
         .gesture
         .try_lock()
         .map_err(|_| StatusCode::CONFLICT)?;
-    if session.peers.lock().await.len() == 0 {
+    if !input_permitted(session).await {
         return Err(StatusCode::CONFLICT);
     }
     Ok(slot)
@@ -267,7 +285,7 @@ pub(crate) async fn control<T: Gesture>(
     let stream = &session.stream;
     let _slot = reserve(&session).await?;
     let held = press(stream, &cmd, events)?;
-    tokio::time::sleep(Duration::from_millis(cmd.duration_ms().into())).await;
+    hold(&session, Duration::from_millis(cmd.duration_ms().into())).await;
     drop(held);
     Ok(Json(json!({"status":"released"})))
 }
@@ -298,11 +316,11 @@ pub(crate) async fn keyboard(
         if index != 0 {
             tokio::time::sleep(Duration::from_millis(8)).await;
         }
-        if session.peers.lock().await.len() == 0 {
+        if !input_permitted(&session).await {
             return Err(StatusCode::CONFLICT);
         }
         let held = press_character(&session.stream, &keys)?;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        hold(&session, Duration::from_millis(20)).await;
         drop(held);
     }
     Ok(Json(json!({"status":"typed", "characters": characters})))
@@ -311,6 +329,45 @@ pub(crate) async fn keyboard(
 fn press_character<'a>(stream: &'a StreamSession, keys: &[String]) -> Result<Held<'a>, StatusCode> {
     let events = keys.iter().map(|code| key_event(code)).collect();
     press_events(stream, keyboard_available, events, true)
+}
+
+#[cfg(test)]
+pub(crate) fn probe(
+    stream: &StreamSession,
+    frames: Option<gstreamer_app::AppSink>,
+) -> (
+    gstreamer::Pad,
+    gstreamer::Pad,
+    std::sync::mpsc::Receiver<gstreamer::Structure>,
+) {
+    use gstreamer::{self as gst, prelude::*};
+    // A real upstream event probe on a synthetic compositor. No host input.
+    let element = gst::ElementFactory::make("identity").build().unwrap();
+    let source = element.static_pad("src").unwrap();
+    let sink = element.static_pad("sink").unwrap();
+    let upstream = gst::Pad::builder(gst::PadDirection::Src).build();
+    let downstream = gst::Pad::builder(gst::PadDirection::Sink).build();
+    for pad in [&source, &sink, &upstream, &downstream] {
+        pad.set_active(true).unwrap();
+    }
+    upstream.link(&sink).unwrap();
+    source.link(&downstream).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    upstream.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
+        if let Some(s) = info.event().and_then(|e| e.structure()) {
+            tx.send(s.to_owned()).unwrap();
+        }
+        gst::PadProbeReturn::Handled
+    });
+    stream.inner.lock().compositor = Some(super::Compositor {
+        pipeline: gst::Pipeline::new(),
+        element: Some(element),
+        capsfilter: None,
+        sink: frames,
+        wayland_display: String::new(),
+    });
+
+    (upstream, downstream, rx)
 }
 
 #[cfg(test)]
@@ -380,7 +437,7 @@ mod tests {
 
     #[test]
     fn keyboard_mouse_releases_the_chord_once_in_reverse_without_replaying_motion() {
-        use gstreamer::{self as gst, prelude::*};
+        use gstreamer as gst;
         gst::init().unwrap();
         let stream = StreamSession::new(
             "/tmp/coordinator-test".into(),
@@ -398,31 +455,7 @@ mod tests {
         .unwrap();
         assert!(press(&stream, &cmd, cmd.events().unwrap()).is_err());
 
-        // A real upstream event probe on a synthetic compositor. No host input.
-        let element = gst::ElementFactory::make("identity").build().unwrap();
-        let source = element.static_pad("src").unwrap();
-        let sink = element.static_pad("sink").unwrap();
-        let upstream = gst::Pad::builder(gst::PadDirection::Src).build();
-        let downstream = gst::Pad::builder(gst::PadDirection::Sink).build();
-        for pad in [&source, &sink, &upstream, &downstream] {
-            pad.set_active(true).unwrap();
-        }
-        upstream.link(&sink).unwrap();
-        source.link(&downstream).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        upstream.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
-            if let Some(s) = info.event().and_then(|e| e.structure()) {
-                tx.send(s.to_owned()).unwrap();
-            }
-            gst::PadProbeReturn::Handled
-        });
-        stream.inner.lock().compositor = Some(super::super::Compositor {
-            pipeline: gst::Pipeline::new(),
-            element: Some(element),
-            capsfilter: None,
-            sink: None,
-            wayland_display: String::new(),
-        });
+        let (_up, _down, rx) = probe(&stream, None);
         let held = press(&stream, &cmd, cmd.events().unwrap()).unwrap();
         drop(held);
         let events: Vec<_> = rx.try_iter().collect();

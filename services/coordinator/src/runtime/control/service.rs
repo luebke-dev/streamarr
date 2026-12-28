@@ -96,6 +96,9 @@ pub(crate) async fn serve() -> Result<()> {
             let response = match service.dispatch(&mut socket).await {
                 Ok(reply) => reply,
                 Err(err) if err.is::<ProfileBusy>() => Reply::Busy,
+                Err(err) if err.is::<crate::runtime::installation::IncompatibleRunner>() => {
+                    Reply::IncompatibleRunner
+                }
                 Err(err) => {
                     // Never echo Docker, file or environment details to a caller.
                     log::warn!("Runtime operation failed: {err}");
@@ -107,8 +110,8 @@ pub(crate) async fn serve() -> Result<()> {
                 Ok(Ok(()))
             ) {
                 // A caller lost during an image pull cannot own the new game.
-                if let Reply::GameStarted(name) = response {
-                    if let Ok(Some(id)) = service.runner.owned(&name).await {
+                if let Reply::GameStarted(started) = response {
+                    if let Ok(Some(id)) = service.runner.owned(&started.name).await {
                         let _ = service.runner.stop_container(&id).await;
                     }
                 }
@@ -152,8 +155,17 @@ impl Service {
             Request::Start(request) => {
                 let policy = self.games()?;
                 let (app, session) = policy.resolve(*request)?;
-                let name = self.runner.start_container(&app, &session, policy).await?;
-                Ok(Reply::GameStarted(name))
+                let started = self.runner.start_container(&app, &session, policy).await?;
+                Ok(Reply::GameStarted(started))
+            }
+            Request::MountedBuilds => {
+                self.games()?;
+                Ok(Reply::Builds(self.runner.mounted_builds().await?))
+            }
+            Request::CheckGone { id } => {
+                self.games()?;
+                self.runner.check_gone(&id).await?;
+                Ok(Reply::Ok)
             }
             Request::Game { name, action } => self.game(socket, &name, action).await,
             Request::Sweep {
@@ -193,6 +205,7 @@ impl Service {
                     _=socket.read(&mut byte)=>bail!("Disconnected game observer"),
                 }
             }
+            Action::TestReady => return Ok(Reply::TestReady(self.runner.test_ready(&id).await?)),
             Action::Stop => self.runner.stop_container(&id).await?,
             Action::Address => return Ok(Reply::Address(self.runner.gamepad_address(&id).await?)),
             Action::Stats => return Ok(Reply::Usage(self.runner.get_container_stats(&id).await?)),

@@ -20,6 +20,9 @@ VERSION = 1
 MAX_BYTES = 1280 * 1024
 MAX_GAMES = 1500
 FILENAME = "games.json"
+LIBRARY_FILE = "library.json"
+LIBRARY_LIMIT = 8 * 1024**2
+LIBRARY_TITLES = 15000
 _NUMERIC = re.compile(r"[1-9][0-9]{0,9}")
 _SLUG = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}")
 _INSTANCE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_. -]{0,95}")
@@ -51,6 +54,14 @@ class Installation:
         return None
 
 
+def valid_ref(kind: str, ref: str) -> bool:
+    if kind in {"steam", "gog"}:
+        return bool(_NUMERIC.fullmatch(ref))
+    if kind == "prismlauncher":
+        return bool(_INSTANCE.fullmatch(ref))
+    return (kind in STORE_KEYS or kind == "itchio") and bool(_SLUG.fullmatch(ref))
+
+
 def installation(
     launcher: Launcher, kind: object, ref: object, title: object
 ) -> Installation | None:
@@ -60,17 +71,9 @@ def installation(
         or not isinstance(title, str)
     ):
         return None
-    if kind == "steam":
-        valid = launcher.key == "steam" and _NUMERIC.fullmatch(ref)
-    elif kind == "gog":
-        valid = launcher.key == kind and _NUMERIC.fullmatch(ref)
-    elif kind == "prismlauncher":
-        valid = launcher.key == kind and _INSTANCE.fullmatch(ref)
-    elif kind in STORE_KEYS or kind == "itchio":
-        valid = launcher.key == kind and _SLUG.fullmatch(ref)
-    else:
+    if launcher.key != kind or not valid_ref(kind, ref):
         return None
-    if not valid or not title.strip() or len(title) > 160 or not title.isprintable():
+    if not title.strip() or len(title) > 160 or not title.isprintable():
         return None
     return Installation(kind, ref, title.strip())
 
@@ -118,7 +121,16 @@ def decode(launcher: Launcher, data: bytes) -> list[Installation] | None:
 def read_report(
     state: Path, owner: UUID, binding: UUID, launcher: Launcher
 ) -> list[Installation] | None:
+    data = read_private(state, owner, binding, FILENAME, MAX_BYTES)
+    return decode(launcher, data) if data else None
+
+
+def read_private(
+    state: Path, owner: UUID, binding: UUID, filename: str, limit: int
+) -> bytes | None:
     """Open only the owner's regular report. Don't follow links at any level."""
+    if filename not in (FILENAME, LIBRARY_FILE):
+        return None
     directory = os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         fd = os.open(state, directory)
@@ -129,7 +141,7 @@ def read_report(
                 fd = child
             with os.fdopen(
                 os.open(
-                    FILENAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd
+                    filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd
                 ),
                 "rb",
             ) as f:
@@ -137,10 +149,11 @@ def read_report(
                 if (
                     not stat.S_ISREG(info.st_mode)
                     or info.st_nlink != 1
-                    or info.st_size > MAX_BYTES
+                    or info.st_size > limit
                 ):
                     return None
-                return decode(launcher, f.read(MAX_BYTES + 1))
+                content = f.read(limit + 1)
+                return content if len(content) <= limit else None
         finally:
             os.close(fd)
     except OSError:

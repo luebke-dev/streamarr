@@ -257,11 +257,16 @@ pub struct WsAuthQuery {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use axum::http::HeaderMap;
 
-    fn mint(secret: &str, sub: &str, scope: Option<&str>, sid: Option<&str>) -> String {
+    pub(in crate::server) fn mint(
+        secret: &str,
+        sub: &str,
+        scope: Option<&str>,
+        sid: Option<&str>,
+    ) -> String {
         let now = unix_now();
         let claims = JwtClaims {
             preview: None,

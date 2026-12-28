@@ -34,9 +34,7 @@ pub(super) async fn session_timeout_reaper(state: Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         let timeout_secs = state.config.runner.get().session_timeout_secs;
-        let expired: Vec<String> = if timeout_secs == 0 {
-            Vec::new()
-        } else {
+        let expired: Vec<String> = {
             let sessions: Vec<(String, Arc<Session>)> = state
                 .sessions
                 .lock()
@@ -51,7 +49,15 @@ pub(super) async fn session_timeout_reaper(state: Arc<AppState>) {
                 // channel (not the signalling WS), so WS-only activity
                 // tracking would falsely time it out.
                 let mut peers = session.peers.lock().await;
-                if peers.len() > 0 {
+                if let Some(setup) = session.setup.as_ref() {
+                    if setup.expired() {
+                        setup.revoke();
+                        peers.close();
+                        expired.push(id);
+                    }
+                    continue;
+                }
+                if peers.len() > 0 || timeout_secs == 0 {
                     continue;
                 }
                 let last_activity = peers.clock.parking.map_or(session.created_at, |p| p.since);
@@ -210,12 +216,24 @@ pub(super) async fn handle_sessions(
         Err(e) => return e.into_response(),
     };
     let monitor = owner.has_scope("coordinator:monitor");
+    if owner.has_scope("coordinator:builds") {
+        if !monitor || state.config.jwt_secret.is_empty() {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if let Some(runtime) = &state.runtime {
+            if let Ok(rows) = runtime.mounted_builds().await {
+                return Json(serde_json::json!({"sessions":rows, "builds_checked":true}))
+                    .into_response();
+            }
+        }
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let visible: Vec<_> = state
         .sessions
         .lock()
         .await
         .iter()
-        .filter(|(_, s)| listed_for(&owner, &s.owner_sub))
+        .filter(|(_, s)| (!monitor || s.setup.is_none()) && listed_for(&owner, &s.owner_sub))
         .map(|(id, s)| (id.clone(), s.clone()))
         .collect();
     let mut sessions = Vec::new();
@@ -253,6 +271,9 @@ pub(super) async fn handle_sessions(
         }
         if monitor {
             row["user_id"] = s.owner_sub.clone().into();
+            if let Some(version) = s.managed_version {
+                row["build_attempt"] = version.to_string().into();
+            }
             row["target_kbps"] = s.bitrate_kbps.into();
             row["capture"] = s.stream.frames.capture_name().into();
         } else if owner.has_scope("coordinator:preview") {
@@ -289,15 +310,32 @@ pub(super) async fn handle_stop(
         Err(e) => return e.into_response(),
     };
 
+    let setup_stop = principal
+        .subject
+        .strip_prefix("setup-")
+        .is_some_and(|id| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok())
+        && principal.has_scope("coordinator:end")
+        && principal.has_scope(&format!("coordinator:installation:{}", req.session_id));
     let session = { state.sessions.lock().await.get(&req.session_id).cloned() };
     let Some(session) = session else {
+        if setup_stop {
+            if let Some(runtime) = state.runtime.as_deref() {
+                if runtime.check_gone(&req.session_id).await.is_ok() {
+                    // Safe to retry/discard, never proof of a successful test.
+                    return Json(serde_json::json!({"status":"absent"})).into_response();
+                }
+            }
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "Session not found"})),
         )
             .into_response();
     };
-    if !principal.can_access(&session.owner_sub) {
+    if !principal.can_access(&session.owner_sub)
+        || (session.setup.is_some() && (!setup_stop || principal.subject != session.owner_sub))
+    {
         return forbidden("Not authorized for this session").into_response();
     }
 
@@ -315,6 +353,13 @@ pub(super) async fn handle_stop(
                 .into_response();
         }
     }
-    state::stop_session(&state, &req.session_id).await;
+    let stopped = state::stop_session(&state, &req.session_id).await;
+    if !stopped && session.managed_version.is_some() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Cannot confirm workload shutdown",
+        )
+            .into_response();
+    }
     Json(serde_json::json!({"status": "stopped"})).into_response()
 }

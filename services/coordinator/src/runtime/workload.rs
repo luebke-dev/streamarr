@@ -4,6 +4,7 @@ use std::collections::HashMap;
 /// Server-side container configuration resolved from an allowlisted runtime
 /// profile. This must not contain raw host config supplied by a browser.
 pub struct ContainerConfig {
+    pub build: Option<super::installation::Build>,
     pub valve_apparmor: bool,
     pub gpu: Option<crate::media::gpu::Gpu>,
     pub runner_limits: crate::runtime::launch::RunnerLimits,
@@ -112,6 +113,27 @@ pub(crate) fn build_container_env(
         }
     }
 
+    environment.retain(|key, _| !key.starts_with("STREAMARR_BUILD_"));
+    if let Some(build) = &app.build {
+        environment.insert(
+            "STREAMARR_BUILD_TARGET".into(),
+            format!("/streamarr/builds/{}", build.attempt),
+        );
+        environment.insert("STREAMARR_BUILD_STAMP".into(), build.stamp.clone());
+        environment.insert(
+            "STREAMARR_BUILD_INSTANCE".into(),
+            session.session_id.clone(),
+        );
+        environment.insert(
+            "STREAMARR_BUILD_PHASE".into(),
+            match build.phase {
+                super::installation::Phase::Setup => "setup",
+                super::installation::Phase::Test => "test",
+                super::installation::Phase::Play => "play",
+            }
+            .into(),
+        );
+    }
     if let Some(id) = app.gpu.as_ref().and_then(|g| g.nvidia_id()) {
         environment.insert("NVIDIA_VISIBLE_DEVICES".into(), id.to_owned());
         environment.insert("NVIDIA_DRIVER_CAPABILITIES".into(), "all".into());

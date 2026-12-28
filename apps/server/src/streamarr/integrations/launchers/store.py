@@ -91,12 +91,33 @@ def _browse(store: Store) -> None:
     signed_in = store.signed_in()
     library: list[Installation] = []
     refresh = signed_in
+    new_login = not signed_in
+    if not signed_in:
+        agent.report_library(store.key, [], status="login")
     while True:
         try:
             if refresh:
                 refresh = False
                 with progress_dialog("Loading your store library…"):
-                    library = store.library()
+                    try:
+                        listing = store.library()
+                        library = listing.installable
+                    except (
+                        SetupError,
+                        OSError,
+                        ValueError,
+                        subprocess.SubprocessError,
+                    ):
+                        agent.report_library(
+                            store.key, [], status="unavailable", new_login=new_login
+                        )
+                        raise
+                    agent.report_library(
+                        store.key,
+                        listing.games,
+                        new_login=new_login,
+                        status="partial" if listing.partial else "ready",
+                    )
             installed = store.installed()
             games = list(installed.values()) + [
                 item for item in library if item.ref not in installed
@@ -106,6 +127,7 @@ def _browse(store: Store) -> None:
                 refresh = signed_in = store.sign_in()
             elif action == "logout":
                 store.sign_out()
+                agent.report_library(store.key, [], status="signed_out")
                 signed_in = False
                 library = []
             elif action == "refresh":

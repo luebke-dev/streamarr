@@ -28,6 +28,10 @@ const HANDSHAKE: Duration = Duration::from_secs(8);
 enum Request {
     Ping,
     Start(Box<game::GameLaunch>),
+    MountedBuilds,
+    CheckGone {
+        id: String,
+    },
     CheckHome {
         owner: uuid::Uuid,
         app: String,
@@ -50,6 +54,7 @@ enum Request {
 #[serde(deny_unknown_fields)]
 enum Action {
     Address,
+    TestReady,
     Stats,
     Wait,
     Stop,
@@ -61,8 +66,9 @@ enum Action {
 enum Reply {
     Ready { valve_apparmor: bool },
     Ok,
-    GameStarted(String),
+    GameStarted(super::Started),
     HostManaged,
+    Builds(Vec<super::installation::MountedBuild>),
     Exit(i64),
     Address(Ipv4Addr),
     Usage(ContainerStats),
@@ -70,6 +76,8 @@ enum Reply {
     MediaStarted,
     MediaFinished(bool),
     Busy,
+    IncompatibleRunner,
+    TestReady(bool),
     Rejected,
 }
 

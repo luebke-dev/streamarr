@@ -46,6 +46,7 @@ pub struct RunnerLimits {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct LaunchRequest {
+    pub build: Option<super::installation::Build>,
     /// Set from the admin's host policy. The broker still validates the workload.
     #[serde(default)]
     pub valve_apparmor: bool,
@@ -102,6 +103,7 @@ pub struct LaunchRequest {
 }
 
 pub struct ValidatedLaunch {
+    pub build: Option<super::installation::Build>,
     pub valve_apparmor: bool,
     pub runner_limits: RunnerLimits,
     pub width: u32,
@@ -280,7 +282,13 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     {
         return Err(bad_request("Runner resource limit out of range"));
     }
+    if let Some(build) = &req.build {
+        build
+            .check(req)
+            .map_err(|_| bad_request("Invalid managed installation request"))?;
+    }
     Ok(ValidatedLaunch {
+        build: req.build.clone(),
         valve_apparmor: req.valve_apparmor,
         runner_limits,
         width,
@@ -607,6 +615,7 @@ fn build_gow_container_config(
     env_set(&mut env, compositor_key, "1");
 
     ContainerConfig {
+        build: launch.build.clone(),
         gpu: None,
         runner_limits: launch.runner_limits,
         valve_apparmor: launch.valve_apparmor,
@@ -667,6 +676,7 @@ mod tests {
 
     fn base_launch() -> LaunchRequest {
         LaunchRequest {
+            build: None,
             runner_limits: None,
             valve_apparmor: false,
             width: Some(1920),

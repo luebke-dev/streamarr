@@ -1,6 +1,7 @@
 # Layer this over runner.yaml on a trusted additional game host.
-# Keep the runtime sockets and connector settings local. Only the game profiles
-# live on the shared storage, at the same path as on the primary server.
+# Keep the runtime sockets and connector settings local. Game profiles
+# and versioned installations live on the shared storage. A missing version
+# marker prevents setup and play on the wrong host.
 services:
   coordinator:
     extends:

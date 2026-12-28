@@ -104,17 +104,24 @@ impl AppState {
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        self.sessions
+        let session = self
+            .sessions
             .lock()
             .await
             .get(id)
             .filter(|s| s.owner_sub == principal.subject)
             .cloned()
-            .ok_or(StatusCode::NOT_FOUND)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if !super::installation::allowed(session.setup.as_ref(), &principal, action) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(session)
     }
 }
 
 pub struct Session {
+    pub(crate) setup: Option<super::installation::Gate>,
+    pub(crate) managed_version: Option<uuid::Uuid>,
     pub(super) save_lease: Mutex<Option<super::saves::Lease>>,
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
@@ -394,15 +401,22 @@ pub async fn stop_all_sessions(state: &AppState) {
 }
 
 /// Tear down a single session by id. No-op if the session is already gone.
-pub async fn stop_session(state: &AppState, session_id: &str) {
+pub async fn stop_session(state: &AppState, session_id: &str) -> bool {
     let session = { state.sessions.lock().await.remove(session_id) };
     if let Some(session) = session {
-        cleanup_session(&session, state.runtime.as_deref()).await;
+        let stopped = cleanup_session(&session, state.runtime.as_deref()).await;
         log::info!("Game session stopped");
+        return stopped;
     }
+    false
 }
 
-async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
+async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) -> bool {
+    let mut stopped = session.container_name.is_none();
+    if let Some(gate) = &session.setup {
+        gate.revoke();
+        drop(session.stream.gesture.lock().await);
+    }
     session.twitch.lock().await.take();
     session.peers.lock().await.close();
     // R-M5: StreamSession::stop blocks (pipeline NULL + thread join, up to
@@ -422,8 +436,11 @@ async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
                 .await
             {
                 log::warn!("Failed to stop workload {} during cleanup: {:#}", name, e);
-            } else if let Some(lease) = save_lease {
-                lease.after_exit(session.media_id.as_deref()).await;
+            } else {
+                stopped = true;
+                if let Some(lease) = save_lease {
+                    lease.after_exit(session.media_id.as_deref()).await;
+                }
             }
         }
     }
@@ -435,6 +452,7 @@ async fn cleanup_session(session: &Session, runtime: Option<&dyn Runtime>) {
     }
     metrics::SESSIONS_ACTIVE.dec();
     metrics::SESSIONS_STOPPED_TOTAL.inc();
+    stopped
 }
 
 #[cfg(test)]

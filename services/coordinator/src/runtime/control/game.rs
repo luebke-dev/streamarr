@@ -111,6 +111,15 @@ fn approved_image(image: &str, default: &str, extra: &[String]) -> bool {
 }
 
 impl Policy {
+    pub(in crate::runtime) fn build_binds(&self, app: &ContainerConfig) -> Result<Vec<String>> {
+        let Some(build) = &app.build else {
+            return Ok(Vec::new());
+        };
+        use crate::runtime::installation::ROOT;
+        build.check_owner(&app.owner_sub)?;
+        build.binds(Path::new(ROOT), &host_source(&self.roots, ROOT)?)
+    }
+
     pub(in crate::runtime) fn package_binds(&self, app: &ContainerConfig) -> Result<Vec<String>> {
         use crate::runtime::packages::{requested, MOUNT};
         requested(&app.env)?
@@ -239,6 +248,7 @@ impl Policy {
         if !session.pad_devices.is_empty() {
             validate_directory(&format!("{local}/udev"))?;
         }
+        self.build_binds(app)?;
         for bind in &app.mounts {
             let mut fields = bind.split(':');
             let host = fields.next().context("Missing bind source")?;
@@ -308,6 +318,92 @@ fn check_pad(sys: &Path, path: &str, session: &str) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    fn test_policy() -> Policy {
+        Policy {
+            defaults: crate::config::runner::test_config(),
+            registries: vec!["ghcr.io".into()],
+            repositories: vec![],
+            prefixes: vec![],
+            roots: vec![],
+            sockets: "/session-sockets".into(),
+            state: "/guest".into(),
+            local_sockets: "/session-sockets".into(),
+        }
+    }
+
+    fn setup() -> GameLaunch {
+        let mut request: LaunchRequest =
+            serde_json::from_str(include_str!("fixtures/setup.json")).unwrap();
+        // Just like handle_launch, resolve the server's GPU preference
+        // before passing a concrete device to the isolated broker.
+        let card =
+            crate::media::gpu::game_device(request.render_node.as_deref().unwrap(), &[]).unwrap();
+        assert!(card.is_none());
+        request.render_node = Some("software".into());
+        let owner = format!("setup-{}", request.build.as_ref().unwrap().attempt.simple());
+        GameLaunch {
+            request,
+            owner,
+            id: "1111222233334444".into(),
+            display: Some("wayland-7".into()),
+            pads: vec![],
+            gpu: None,
+            sway: true,
+        }
+    }
+
+    #[test]
+    fn broker_accepts_the_server_setup_request_without_any_player_or_external_mounts() {
+        let policy = test_policy();
+        let (app, session) = policy.resolve(setup()).unwrap();
+        let build = app.build.as_ref().unwrap();
+        assert!(build.private());
+        assert!(app.temporary() && app.home().is_none());
+        assert!(app.mounts.is_empty() && policy.package_binds(&app).unwrap().is_empty());
+        assert!(
+            policy.build_binds(&app).is_err(),
+            "build storage was not granted"
+        );
+        let env = crate::runtime::workload::build_container_env(&app, &session, "/tmp/sockets");
+        for key in [
+            "STREAMARR_BUILD_PHASE=setup",
+            "STREAMARR_BUILD_INSTANCE=1111222233334444",
+            &format!("STREAMARR_BUILD_TARGET=/streamarr/builds/{}", build.attempt),
+            "GAME_EXE=/streamarr/package/Setup.exe",
+            "GAME_ARGS=",
+        ] {
+            assert!(env.iter().any(|e| e == key), "missing contract value {key}");
+        }
+        let round_trip = GameLaunch::new(&app, &session, &setup().request);
+        assert!(policy.resolve(round_trip).unwrap().0.temporary());
+    }
+
+    #[test]
+    fn only_a_reviewed_workload_can_reach_the_broker() {
+        let policy = test_policy();
+        for (k, v) in [
+            ("GAME_WORKING_DIR", "/home/retro"),
+            ("GAME_EXE", "/streamarr/package/../builds/file"),
+            ("STREAMARR_BUILD_TARGET", "/tmp"),
+            ("STREAMARR_LAUNCHER", "steam"),
+            ("STREAMARR_MOD_GENERATION", "invalid"),
+            ("STREAMARR_GE_PROTON", "1"),
+            ("STREAMARR_RUNNER_PACKAGE", "other"),
+            ("RUN_SWAY", "1"),
+        ] {
+            let mut job = setup();
+            job.request
+                .app_env
+                .as_mut()
+                .unwrap()
+                .insert(k.into(), v.into());
+            assert!(policy.resolve(job).is_err(), "accepted {k}");
+        }
+        let mut job = setup();
+        job.request.app_id = Some("player".into());
+        assert!(policy.resolve(job).is_err());
+    }
 
     #[test]
     fn operator_can_allow_an_exact_repository_without_opening_the_registry() {

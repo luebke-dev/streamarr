@@ -38,6 +38,9 @@ impl Client {
     async fn next(stream: &mut UnixStream) -> Result<Reply> {
         match receive(stream).await? {
             Reply::Busy => Err(ProfileBusy.into()),
+            Reply::IncompatibleRunner => {
+                Err(crate::runtime::installation::IncompatibleRunner.into())
+            }
             Reply::Rejected => {
                 bail!("Runtime refused the operation. Check the coordinator-runtime log.")
             }
@@ -122,10 +125,10 @@ impl Runtime for Client {
         config: &ContainerConfig,
         session: &ContainerSession,
         request: &LaunchRequest,
-    ) -> Result<String> {
+    ) -> Result<crate::runtime::Started> {
         let launch = GameLaunch::new(config, session, request);
         match Self::call(Request::Start(Box::new(launch))).await? {
-            Reply::GameStarted(name) => Ok(name),
+            Reply::GameStarted(started) => Ok(started),
             _ => bail!("Missing workload name"),
         }
     }
@@ -160,6 +163,31 @@ impl Runtime for Client {
             log::warn!("Game log request failed: {e}")
         }
     }
+    async fn mounted_builds(&self) -> Result<Vec<crate::runtime::installation::MountedBuild>> {
+        match Self::call(Request::MountedBuilds).await? {
+            Reply::Builds(rows) => Ok(rows),
+            _ => bail!("Missing build inventory"),
+        }
+    }
+
+    async fn test_ready(&self, name: &str) -> Result<bool> {
+        match Self::game(name, Action::TestReady).await? {
+            Reply::TestReady(ready) => Ok(ready),
+            _ => bail!("Cannot verify startup"),
+        }
+    }
+
+    async fn check_gone(&self, session_id: &str) -> Result<()> {
+        match Self::call(Request::CheckGone {
+            id: session_id.to_owned(),
+        })
+        .await?
+        {
+            Reply::Ok => Ok(()),
+            _ => bail!("Missing confirmation of workload removal"),
+        }
+    }
+
     async fn stop(&self, name: &str) -> Result<()> {
         match Self::game(name, Action::Stop).await? {
             Reply::Ok => Ok(()),

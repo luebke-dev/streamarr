@@ -94,6 +94,7 @@ mod tests {
         let mut app = ContainerConfig {
             gpu: None,
             runner_limits: Default::default(),
+            build: None,
             valve_apparmor: false,
             title: "Test".into(),
             image: "local/test".into(),

@@ -35,3 +35,5 @@ services:
     volumes:
       - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/coordinator/runtime:/run/coordinator:ro,z
       - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/coordinator/state/apps_state:/state/coordinator/apps_state:rw,z
+      # Dedicated read-only mirror for typed per-build mounts. Never a profile prefix.
+      - ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}/game-installations:/game-installations:ro,z

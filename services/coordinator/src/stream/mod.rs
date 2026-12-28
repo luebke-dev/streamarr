@@ -297,7 +297,7 @@ pub struct StreamSession {
     fps_limit: Arc<AtomicU64>,
     pub(crate) frames: crate::pipeline::bridge::Frames,
     routes: Arc<Mutex<crate::input::peers::Inputs>>,
-    gesture: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) gesture: Arc<tokio::sync::Mutex<()>>,
     input_id: u64,
     input_budget: Arc<Mutex<InputBudget>>,
     input_activity: Arc<AtomicI64>,

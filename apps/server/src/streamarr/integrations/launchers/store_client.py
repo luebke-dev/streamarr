@@ -8,6 +8,7 @@ import select
 import subprocess
 import sys
 import urllib.request
+from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any
@@ -43,25 +44,33 @@ def _gog_products(token: str):
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get("products"), list):
             raise SetupError(_UNAVAILABLE)
-        for product in data["products"]:
-            if isinstance(product, dict):
-                platforms = product.get("worksOn") or {}
-                if isinstance(platforms, dict) and platforms.get("Windows", True):
-                    yield product
+        yield from data["products"]
         if page >= int(data["totalPages"]):
             return
     raise SetupError(_UNAVAILABLE)
 
 
-def _titles(launcher: Launcher, products) -> list[Installation]:
+@dataclass(frozen=True)
+class StoreListing:
+    games: list[Installation]
+    unsupported: set[str]
+    partial: bool
+
+    @property
+    def installable(self) -> list[Installation]:
+        return [game for game in self.games if game.ref not in self.unsupported]
+
+
+def _titles(launcher: Launcher, products) -> StoreListing:
     games = {}
+    unsupported = set()
+    partial = False
     for product in products:
-        if not isinstance(product, dict):
-            continue
-        if launcher.key == "amazon":
+        if launcher.key == "amazon" and isinstance(product, dict):
             product = product.get("product")
-            if not isinstance(product, dict):
-                continue
+        if not isinstance(product, dict):
+            partial = True
+            continue
         if launcher.key == "epic":
             ref, name = product.get("app_name"), product.get("app_title")
         else:
@@ -69,9 +78,21 @@ def _titles(launcher: Launcher, products) -> list[Installation]:
         if type(ref) is int:
             ref = str(ref)
         game = installation(launcher, launcher.key, ref, name)
-        if game:
-            games[game.ref] = game
-    return sorted(games.values(), key=lambda row: row.title.casefold())
+        if not game:
+            partial = True
+            continue
+        games[game.ref] = game
+        if launcher.key == "gog":
+            # The personal launcher installs Windows packages. Keep other
+            # platforms in library observations but never offer them to Wine.
+            platforms = product.get("worksOn") or {}
+            if not isinstance(platforms, dict) or not platforms.get("Windows", True):
+                unsupported.add(game.ref)
+    return StoreListing(
+        sorted(games.values(), key=lambda row: row.title.casefold()),
+        unsupported,
+        partial,
+    )
 
 
 class Store:
@@ -94,7 +115,11 @@ class Store:
         if self.key == "gog":
             self.command.extend(["--auth-config-path", str(self.gog_auth)])
         self.env = {
-            **os.environ,
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if not name.startswith("STREAMARR_LAUNCHER_")
+            },
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(self.config),
             "BROWSER": "/bin/false",
@@ -203,7 +228,7 @@ class Store:
         if self.signed_in():
             raise SetupError("Sign-out failed. Check the connection and try again.")
 
-    def library(self) -> list[Installation]:
+    def library(self) -> StoreListing:
         try:
             if self.key == "gog":
                 credentials = self._run("auth", capture=True)

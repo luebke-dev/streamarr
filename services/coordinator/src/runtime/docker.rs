@@ -3,6 +3,7 @@
 //! Manages GOW (Games on Whales) application containers using the bollard
 //! Docker API.
 
+use super::installation::MountedBuild;
 use super::sockets::session_socket_dir;
 use super::workload::{
     build_container_env, session_limits, ContainerConfig, ContainerSession, ContainerStats,
@@ -76,6 +77,9 @@ pub(crate) async fn ensure_image(docker: &Docker, image: &str, allow_pull: bool)
 /// Names help administrators identify jobs. Ownership is verified by
 /// instance label and immutable container ID, never by prefix alone.
 const GAME_OWNER: &str = "io.streamarr.coordinator.game-owner";
+const BUILD_LABEL: &str = "io.streamarr.coordinator.build";
+// Serialize Docker's last marker check + creation against a cleanup inventory.
+static BUILD_START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn instance_prefix(instance: &str) -> anyhow::Result<String> {
     if instance.is_empty() {
@@ -228,6 +232,72 @@ impl DockerRunner {
         Self { docker, owner }
     }
 
+    pub(super) async fn mounted_builds(&self) -> Result<Vec<MountedBuild>> {
+        let _guard = BUILD_START.lock().await;
+        self.build_inventory().await
+    }
+
+    async fn build_inventory(&self) -> Result<Vec<MountedBuild>> {
+        let containers = self
+            .docker
+            .list_containers(Some(self.owned_games()))
+            .await?;
+        let mut rows = Vec::new();
+        for c in containers {
+            let Some(label) = c
+                .labels
+                .as_ref()
+                .and_then(|l| l.get(BUILD_LABEL))
+                .filter(|v| !v.is_empty())
+            else {
+                continue;
+            };
+            let row: MountedBuild = serde_json::from_str(label)?;
+            super::sockets::check_session_id(&row.session_id)?;
+            let name = format!("{}{}", container_prefix(), row.session_id);
+            anyhow::ensure!(
+                c.names
+                    .iter()
+                    .flatten()
+                    .any(|n| n.trim_start_matches('/') == name),
+                "Unexpected build lease"
+            );
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+
+    fn owned_games(&self) -> ListContainersOptions<String> {
+        ListContainersOptions {
+            all: true,
+            filters: HashMap::from([(
+                "label".into(),
+                vec![format!("{GAME_OWNER}={}", self.owner)],
+            )]),
+            ..Default::default()
+        }
+    }
+
+    /// Called only after owned() resolved this session to an immutable container ID.
+    pub(super) async fn test_ready(&self, id: &str) -> Result<bool> {
+        use bollard::models::HealthStatusEnum;
+        let info = self.docker.inspect_container(id, None).await?;
+        Ok(info.state.is_some_and(|state| {
+            state.running == Some(true)
+                && state.health.and_then(|h| h.status) == Some(HealthStatusEnum::HEALTHY)
+        }))
+    }
+
+    pub(super) async fn check_gone(&self, id: &str) -> Result<()> {
+        super::sockets::check_session_id(id)?;
+        let name = format!("{}{id}", container_prefix());
+        anyhow::ensure!(
+            self.owned(&name).await?.is_none(),
+            "Workload has not exited"
+        );
+        Ok(())
+    }
+
     pub(super) async fn owned(&self, name: &str) -> Result<Option<String>> {
         let session = name
             .strip_prefix(container_prefix())
@@ -255,21 +325,34 @@ impl DockerRunner {
         app: &ContainerConfig,
         session: &ContainerSession,
         policy: &super::control::game::Policy,
-    ) -> Result<String> {
+    ) -> Result<super::Started> {
         let container_name = format!("{}{}", container_prefix(), session.session_id);
 
         log::info!("Starting game container");
         let valve = super::steam::requested(app, super::steam::permitted())?;
 
-        ensure_image(&self.docker, &app.image, true).await?;
+        let (image, runner_pin) = if let Some(build) = &app.build {
+            let (id, pin) = build.resolve_runner(&self.docker, &app.image).await?;
+            (id, Some(pin))
+        } else {
+            ensure_image(&self.docker, &app.image, true).await?;
+            (app.image.clone(), None)
+        };
         // Both socket links were created by the coordinator before this call.
         let host_xdg = session_socket_dir(&policy.sockets, &session.session_id);
         let host_state_dir = policy.state.as_str();
         let container_xdg = "/tmp/sockets";
 
+        // A published build must run under the same restrictions as the
+        // disposable profile that the administrator tested.
+        let isolated = app.build.is_some();
         let mut home = game_home(app, host_state_dir).await?;
         let local = if let Some((source, _)) = home.as_mut() {
-            let profile = crate::runtime::local_apps::resolve(app)?;
+            let profile = if app.build.is_some() {
+                None
+            } else {
+                crate::runtime::local_apps::resolve(app)?
+            };
             if let Some(home) = profile.as_ref().and_then(|p| p.home.as_ref()) {
                 anyhow::ensure!(!valve, "Unsupported external game profile");
                 source.clone_from(home);
@@ -279,7 +362,10 @@ impl DockerRunner {
             None
         };
         let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
-        let env = build_container_env(app, session, container_xdg);
+        let mut env = build_container_env(app, session, container_xdg);
+        if let Some(pin) = &runner_pin {
+            env.push(format!("STREAMARR_BUILD_PIN={pin}"));
+        }
         let mut binds = build_volume_binds(
             &host_xdg,
             container_xdg,
@@ -287,6 +373,7 @@ impl DockerRunner {
             extra,
         );
         binds.extend(policy.package_binds(app)?);
+        binds.extend(policy.build_binds(app)?);
         if let Some(source) = super::inventory::prepare(app, host_state_dir, false).await? {
             binds.push(format!("{source}:{}:rw", super::inventory::MOUNT));
         }
@@ -333,12 +420,16 @@ impl DockerRunner {
         // leaves the field at Docker's default (unlimited).
         let (memory, nano_cpus, pids_limit) = session_limits(app.runner_limits);
 
-        let network = super::game_network::session_bridge(
-            &self.docker,
-            container_prefix(),
-            app.needs_remote_gamepad(),
-        )
-        .await?;
+        let network = if isolated {
+            "none".into()
+        } else {
+            super::game_network::session_bridge(
+                &self.docker,
+                container_prefix(),
+                app.needs_remote_gamepad(),
+            )
+            .await?
+        };
 
         // Sibling containers do not inherit the Coordinator runtime. The driver's
         // Vulkan manifest can be missing with an NVIDIA device request alone.
@@ -368,13 +459,62 @@ impl DockerRunner {
             ..game_sandbox(request, engine.as_ref())
         };
 
+        if isolated {
+            host_config.cap_drop = Some(vec!["ALL".into()]);
+            host_config.memory = Some(
+                memory
+                    .unwrap_or(8 * 1024 * 1024 * 1024)
+                    .min(16 * 1024 * 1024 * 1024),
+            );
+            host_config.nano_cpus = Some(nano_cpus.unwrap_or(4_000_000_000).min(8_000_000_000));
+            host_config.pids_limit = Some(pids_limit.unwrap_or(512).min(1024));
+        }
         if valve {
             super::steam::confine(&mut host_config, engine.as_ref())?;
         }
+        let _start = if let Some(build) = &app.build {
+            let guard = BUILD_START.lock().await;
+            if build.private() {
+                anyhow::ensure!(
+                    !self
+                        .build_inventory()
+                        .await?
+                        .iter()
+                        .any(|r| r.build_attempt == build.attempt),
+                    super::local_apps::ProfileBusy
+                );
+            }
+            if let Some((folder, _)) = &home {
+                anyhow::ensure!(!self.mounted(folder).await?, super::local_apps::ProfileBusy);
+            }
+            let lease = MountedBuild::from_workload(build, &session.session_id, &app.owner_sub);
+            labels.insert(BUILD_LABEL.into(), serde_json::to_string(&lease)?);
+            Some(guard)
+        } else {
+            // An image cannot declare its own build membership.
+            labels.insert(BUILD_LABEL.into(), String::new());
+            None
+        };
         let config = Config {
-            user: valve.then(|| "1000:1000".into()),
+            user: (isolated || valve).then(|| "1000:1000".into()),
             labels: Some(labels),
-            image: Some(app.image.clone()),
+            image: Some(image),
+            healthcheck: app
+                .build
+                .as_ref()
+                .filter(|build| build.phase == super::installation::Phase::Test)
+                .map(|_| bollard::models::HealthConfig {
+                    test: Some(vec![
+                        "CMD".into(),
+                        "/usr/bin/test".into(),
+                        "-f".into(),
+                        "/tmp/streamarr-test-ready".into(),
+                    ]),
+                    interval: Some(2_000_000_000),
+                    timeout: Some(2_000_000_000),
+                    retries: Some(1),
+                    ..Default::default()
+                }),
             env: Some(env),
             host_config: Some(host_config),
             ..Default::default()
@@ -414,7 +554,10 @@ impl DockerRunner {
 
         log::info!("Game container started");
 
-        Ok(container_name)
+        Ok(super::Started {
+            name: container_name,
+            runner_pin,
+        })
     }
 
     /// Wait for a container to exit and return its exit code.
@@ -557,15 +700,7 @@ impl DockerRunner {
         active: &HashSet<String>,
         min_age_secs: i64,
     ) -> usize {
-        let options = ListContainersOptions::<String> {
-            all: true,
-            filters: HashMap::from([(
-                "label".into(),
-                vec![format!("{GAME_OWNER}={}", self.owner)],
-            )]),
-            ..Default::default()
-        };
-        let containers = match self.docker.list_containers(Some(options)).await {
+        let containers = match self.docker.list_containers(Some(self.owned_games())).await {
             Ok(c) => c,
             Err(e) => {
                 log::warn!("Orphan sweep: failed to list containers: {e:#}");
@@ -727,7 +862,7 @@ pub(super) fn redact_log_line(line: &str) -> String {
 fn guest_tmpfs() -> HashMap<String, String> {
     HashMap::from([(
         "/home/retro".into(),
-        "rw,nosuid,nodev,size=2g,mode=1777".into(),
+        "rw,nosuid,nodev,size=2g,mode=0700,uid=1000,gid=1000".into(),
     )])
 }
 
@@ -949,6 +1084,7 @@ mod tests {
         let binds = build_volume_binds("/s", "/tmp/sockets", None, std::slice::from_ref(&data));
         assert_eq!(binds, ["/s:/tmp/sockets:rw", &data]);
         assert!(guest_tmpfs()["/home/retro"].contains("size="));
+        assert!(guest_tmpfs()["/home/retro"].contains("uid=1000,gid=1000"));
         assert!(
             build_volume_binds("/s", "/tmp/sockets", Some("/private"), &[])
                 .contains(&"/private:/home/retro:rw".to_string())

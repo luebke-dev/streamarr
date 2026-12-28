@@ -139,24 +139,33 @@ def test_library_is_filtered_sorted_and_deduplicated(key, rows):
     items = store_client._titles(
         BY_KEY[key], rows + [None, {}, {"title": "bad", "id": "a/b"}] + rows
     )
-    assert items == [Installation(key, "102", "B")]
+    assert items.games == items.installable == [Installation(key, "102", "B")]
+    assert items.partial
 
 
-def test_gog_pagination_filters_windows_only_and_never_redirects_auth():
+def test_gog_pagination_syncs_other_platforms_without_offering_install_or_redirecting_auth():
     opener = MagicMock()
     pages = [
         {
             "totalPages": 2,
-            "products": [{"id": 1, "worksOn": {"Windows": False}}, {"id": 2}],
+            "products": [
+                {"id": 1, "title": "Native", "worksOn": {"Windows": False}},
+                {"id": 2, "title": "Second"},
+            ],
         },
-        {"totalPages": 2, "products": [{"id": 3}]},
+        {"totalPages": 2, "products": [{"id": 3, "title": "Third"}]},
     ]
     reply = opener.open.return_value.__enter__.return_value
     reply.read.side_effect = [json.dumps(p).encode() for p in pages]
     with patch.object(
         store_client.urllib.request, "build_opener", return_value=opener
     ) as opening:
-        assert [p["id"] for p in store_client._gog_products("fixture")] == [2, 3]
+        listing = store_client._titles(
+            BY_KEY["gog"], store_client._gog_products("fixture")
+        )
+        assert [g.ref for g in listing.games] == ["1", "2", "3"]
+        assert [g.ref for g in listing.installable] == ["2", "3"]
+        assert not listing.partial
     assert isinstance(opening.call_args.args[-1], store_client._NoRedirect)
     assert opening.call_args.args[-1].redirect_request() is None
     assert [

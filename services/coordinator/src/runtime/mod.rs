@@ -3,6 +3,7 @@
 
 pub(crate) mod control;
 pub(crate) mod docker;
+pub(crate) mod installation;
 mod inventory;
 pub(crate) mod kubernetes;
 pub(crate) mod launch;
@@ -44,6 +45,13 @@ impl Connection {
     }
 }
 
+/// The broker, rather than a caller or the container, identifies the runner it started.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Started {
+    pub name: String,
+    pub runner_pin: Option<String>,
+}
+
 #[async_trait]
 pub trait Runtime: Send + Sync {
     /// Whether this host operator made the fixed Valve sandbox available.
@@ -61,7 +69,7 @@ pub trait Runtime: Send + Sync {
         config: &ContainerConfig,
         session: &ContainerSession,
         request: &launch::LaunchRequest,
-    ) -> Result<String>;
+    ) -> Result<Started>;
 
     /// Block until the workload exits and return its exit code. Returns
     /// `137` (SIGKILL) when the runtime can't determine an exit code.
@@ -76,6 +84,19 @@ pub trait Runtime: Send + Sync {
 
     /// Stop the workload gracefully and clean up.
     async fn stop(&self, name: &str) -> Result<()>;
+
+    /// Confirm absence independently of the compositor's in-memory session map.
+    async fn mounted_builds(&self) -> Result<Vec<installation::MountedBuild>> {
+        anyhow::bail!("Cannot verify build mounts")
+    }
+
+    async fn test_ready(&self, _name: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn check_gone(&self, _session_id: &str) -> Result<()> {
+        anyhow::bail!("Cannot verify removal")
+    }
 
     /// Only synchronous runtimes can snapshot a quiescent game directory.
     async fn stop_game(&self, name: &str, _owner: &str, _app: Option<&str>) -> Result<()> {

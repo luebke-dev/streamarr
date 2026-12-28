@@ -3,6 +3,7 @@
 mod admin;
 pub(crate) mod auth;
 mod gpu;
+pub(crate) mod installation;
 mod launch;
 pub(crate) mod metrics;
 mod party;
@@ -109,6 +110,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
             Router::new()
                 .route("/api/launch", post(launch::handle_launch))
                 .route("/api/game-saves", post(saves::handle))
+                .route("/api/installation/:session_id", post(installation::control))
                 .route(
                     "/api/input/:session_id",
                     post(gesture::control::<gesture::Command>),
