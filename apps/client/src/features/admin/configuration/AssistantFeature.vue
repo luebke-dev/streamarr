@@ -70,24 +70,12 @@
       ]"
     />
   </div>
-  <template v-if="!translation">
-    <q-toggle
-      v-model="settings.share_screenshots"
-      :label="t('assistant.consent')"
-      :disable="disabled"
-      @update:model-value="
-        (yes) => {
-          if (!yes) settings.automatic = false
-          emit('change')
-        }
-      "
-    />
-    <q-toggle
-      v-model="settings.automatic"
-      :label="t('assistant.automatic')"
-      :disable="disabled || !settings.share_screenshots"
-    />
-  </template>
+  <q-toggle
+    v-if="!translation"
+    v-model="settings.automatic"
+    :label="t('assistant.automatic')"
+    :disable="disabled || !settings.enabled"
+  />
   <q-input
     v-model="settings.prompt"
     dense

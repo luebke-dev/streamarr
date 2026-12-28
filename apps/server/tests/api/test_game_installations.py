@@ -357,7 +357,6 @@ async def test_suggest_runner_and_profile_uses_only_registered_names_and_never_s
             installation={
                 "enabled": True,
                 "model": "assistant",
-                "share_screenshots": False,
             },
         )
     )

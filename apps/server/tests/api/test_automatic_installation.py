@@ -89,7 +89,6 @@ async def installer(flow, monkeypatch):
                 "endpoint": "https://unused.invalid/v1",
                 "installation": {
                     "enabled": True,
-                    "share_screenshots": True,
                     "automatic": True,
                     "model": "fixture",
                 },

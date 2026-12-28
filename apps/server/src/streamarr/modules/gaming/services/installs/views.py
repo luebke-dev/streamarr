@@ -97,7 +97,6 @@ async def options(db):
     settings = assistant.connection(
         await assistant.get_settings(db)
     ).config.installation
-    enabled = settings.enabled and settings.share_screenshots
     users = (
         await db.execute(
             select(User.guid, User.first_name, User.last_name, User.preferred_username)
@@ -109,8 +108,8 @@ async def options(db):
         "runners": engines,
         "hosts": hosts,
         "suggestions": settings.enabled,
-        "agent": enabled,
-        "automatic": enabled and settings.automatic,
+        "agent": settings.enabled,
+        "automatic": settings.enabled and settings.automatic,
         "players": [
             {"id": uid, "name": username or f"{first} {last}".strip() or str(uid)}
             for uid, first, last, username in users

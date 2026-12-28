@@ -100,12 +100,10 @@ def geometry(frame: bytes) -> tuple[int, int, str]:
 async def connection(db, *, automatic=False) -> service.Connection:
     client = service.connection(await service.get_settings(db))
     settings = client.config.installation
-    if (
-        not settings.enabled
-        or not settings.share_screenshots
-        or (automatic and not settings.automatic)
-    ):
-        raise InstallError("consent_required")
+    if not settings.enabled:
+        raise InstallError("agent_disabled")
+    if automatic and not settings.automatic:
+        raise InstallError("automatic_disabled")
     return client
 
 
@@ -280,6 +278,9 @@ async def observe(db, job, live: dict) -> None:
     count = job.agent["count"] + 1
     if count > options.max_steps:
         raise InstallError("step_limit")
+    # The administrator can disable assistance while the Coordinator is
+    # capturing a frame. Recheck before handing any pixels to the model.
+    client = await checked_settings(db, job)
     token = uuid4().hex
     guid = job.guid
     context = _context(job, width, height)

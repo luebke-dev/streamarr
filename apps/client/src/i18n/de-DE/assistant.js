@@ -17,7 +17,6 @@ export default {
     max_steps: 'Schritte pro Installation',
     max_minutes: 'Minuten pro Installation',
     range: 'Ganze Zahl zwischen {min} und {max} eingeben.',
-    consent: 'Bilder der isolierten Installation an diesen Dienst senden',
     automatic: 'Hilfe für freigegebene Installationsaufträge automatisch starten',
     try: 'Modell testen',
     run: 'Beispiel senden',
@@ -35,9 +34,9 @@ export default {
       hint: 'Testet den Text mit der ersten ausgewählten Sprache.',
     },
     installation: {
-      title: 'Installationshilfe für Spiele',
+      title: 'Installationsassistent für Spiele',
       disclosure:
-        'Erfordert ein bildfähiges Modell. Es erhält Installationsangaben und mit deiner Zustimmung Bilder des Installers. Prüfe die Quelle und gib jede Version vor dem ersten Spielstart frei.',
+        'Wenn du den Assistenten einsetzt, sendet Streamarr Bildschirmaufnahmen des Installers, Dateinamen und Installationsoptionen an den Modelldienst. Jede Spielversion braucht deine Freigabe.',
       hint: 'Sendet ein erzeugtes Testbild und diesen Beispieldialog. Es startet keine Installation.',
     },
     state: {

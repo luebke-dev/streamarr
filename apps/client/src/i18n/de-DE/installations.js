@@ -232,8 +232,8 @@ export default {
       changed_package: 'Dateien wurden geändert. Prüfe sie vor dem Fortfahren.',
       configuration_changed:
         'Die Einstellungen des Assistenten haben sich geändert. Übernimm manuell.',
-      consent_required:
-        'Aktiviere den Installationsassistenten und erlaube zuerst Bildschirmaufnahmen.',
+      agent_disabled: 'Aktiviere zuerst den Installationsassistenten in den Einstellungen.',
+      automatic_disabled: 'Aktiviere zuerst den automatischen Start des Installationsassistenten.',
       screen_changed: 'Der Bildschirm hat sich geändert. Prüfe die Sitzung manuell.',
       approval_changed: 'Der Vorschlag wurde geändert oder ist abgelaufen.',
       session_changed: 'Diese private Sitzung ist nicht mehr verfügbar.',

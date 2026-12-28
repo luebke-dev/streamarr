@@ -27,7 +27,6 @@ function form() {
       ...values,
       model: 'vision',
       automatic: false,
-      share_screenshots: false,
       max_steps: 4,
       max_minutes: 5,
     },
@@ -84,9 +83,8 @@ it('keeps unsaved credentials out of default settings and omits the saved key', 
 it('can enable translations without granting installer access or changing the secret', async () => {
   await open()
   expect(page.get('input[type=password]').element.value).toBe('')
-  const [toggle, installer, consent, automatic] = page.findAllComponents(QToggle)
+  const [toggle, installer, automatic] = page.findAllComponents(QToggle)
   expect(installer.props('modelValue')).toBe(false)
-  expect(consent.props('modelValue')).toBe(false)
   expect(automatic.props('disable')).toBe(true)
   await toggle.trigger('click')
   await page.get('form').trigger('submit')
@@ -97,6 +95,45 @@ it('can enable translations without granting installer access or changing the se
   expect(payload.config.translation.enabled).toBe(true)
   expect(payload.config.installation).toEqual(form().config.installation)
 })
+it('explains screenshots on the single installer switch and saves no separate image option', async () => {
+  await open()
+  const toggles = page.findAllComponents(QToggle)
+  expect(toggles).toHaveLength(3)
+  const [, installer, automatic] = toggles
+  expect(page.text()).toContain('Bildschirmaufnahmen')
+  expect(automatic.props('disable')).toBe(true)
+  await installer.trigger('click')
+  expect(automatic.props('disable')).toBe(false)
+  expect(automatic.props('modelValue')).toBe(false)
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.put.mock.calls[0][1].config.installation).toEqual({
+    ...form().config.installation,
+    enabled: true,
+  })
+})
+
+it('switching the installer off clears automatic starts even after enabling it again', async () => {
+  const values = form()
+  Object.assign(values.config.installation, { enabled: true, automatic: true })
+  api.get.mockImplementation(async (path) => ({
+    data: path.endsWith('translations') ? [] : values,
+  }))
+  await open()
+  const [, installer, automatic] = page.findAllComponents(QToggle)
+  expect(automatic.props('modelValue')).toBe(true)
+  await installer.trigger('click')
+  expect(automatic.props('disable')).toBe(true)
+  expect(automatic.props('modelValue')).toBe(false)
+  await installer.trigger('click')
+  expect(automatic.props('disable')).toBe(false)
+  expect(automatic.props('modelValue')).toBe(false)
+  await installer.trigger('click')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.put.mock.calls[0][1].config.installation).toEqual(form().config.installation)
+})
+
 it('presents safe errors and never displays the server response verbatim', async () => {
   api.post.mockRejectedValueOnce({ response: { data: { detail: 'unsafe full response' } } })
   await open()

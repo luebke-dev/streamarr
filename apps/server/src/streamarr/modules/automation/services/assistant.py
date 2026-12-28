@@ -283,13 +283,11 @@ class Connection:
             raise AssistantError("vision_required")
 
     async def propose(
-        self, contract: str, context: dict, frame: bytes | None = None, *, sample=False
+        self, contract: str, context: dict, frame: bytes | None = None
     ) -> dict:
         options = self.config.installation
-        if not sample and not options.enabled:
+        if not options.enabled:
             raise AssistantError("disabled")
-        if frame is not None and not options.share_screenshots:
-            raise AssistantError("consent_required")
         return await self._complete(options, contract, context, frame)
 
     async def test_feature(
@@ -301,10 +299,10 @@ class Connection:
         if feature == "translation":
             return await self.translate(sample, language, sample=True)
         await self.verify_vision()
-        result = await self.propose(
+        result = await self._complete(
+            self.config.installation,
             'Dry run. The installer asks for a password. Respond with {"action":"takeover"} to request an administrator.',
             {"untrusted_dialog": sample},
-            sample=True,
         )
         if result != {"action": "takeover"}:
             raise AssistantError("unsafe_response")

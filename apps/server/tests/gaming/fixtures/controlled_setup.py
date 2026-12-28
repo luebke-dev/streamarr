@@ -85,7 +85,6 @@ async def test_session(db, source, root):
             "endpoint": "https://example.invalid/v1",
             "installation": {
                 "enabled": True,
-                "share_screenshots": True,
                 "model": "fixture",
             },
         },

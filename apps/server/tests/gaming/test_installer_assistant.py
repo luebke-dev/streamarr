@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
-from pydantic import ValidationError
 
 from streamarr.modules.automation.schemas.assistant import AssistantConfig
 from streamarr.modules.automation.services.assistant import AssistantError, Connection
@@ -60,7 +59,6 @@ def service(monkeypatch):
         endpoint="https://example.invalid",
         installation={
             "enabled": True,
-            "share_screenshots": True,
             "model": "vision",
             "max_steps": 2,
         },
@@ -214,20 +212,56 @@ async def test_approval_is_rechecked_against_pixels_and_model_revision(
     send.assert_not_awaited()
 
 
-async def test_no_screenshots_without_consent(monkeypatch, job):
-    config = AssistantConfig(
+async def test_one_switch_controls_installer_frames_but_automatic_is_separate(
+    monkeypatch, job, screen
+):
+    db = AsyncMock()
+    settings = AssistantConfig(
+        endpoint="https://example.invalid",
+        installation={"enabled": True, "model": "v1"},
+    )
+    client = Connection(settings)
+    monkeypatch.setattr(agent.service, "get_settings", AsyncMock(return_value=None))
+    monkeypatch.setattr(agent.service, "connection", lambda _: client)
+    send = AsyncMock(return_value={"action": "wait"})
+    monkeypatch.setattr(Connection, "propose", send)
+
+    with pytest.raises(storage.InstallError, match="automatic_disabled"):
+        await agent.begin(db, job, automatic=True)
+    await agent.begin(db, job)
+    await agent.observe(db, job, LIVE)
+    assert send.await_args.args[-1] == screen.return_value
+
+    settings.installation.enabled = False
+    with pytest.raises(storage.InstallError, match="agent_disabled"):
+        await agent.observe(db, job, LIVE)
+    with pytest.raises(storage.InstallError, match="agent_disabled"):
+        await agent.begin(db, job)
+    screen.assert_awaited_once()
+    send.assert_awaited_once()
+
+
+async def test_disabling_while_capturing_drops_the_frame(monkeypatch, job, screen):
+    db = AsyncMock()
+    settings = AssistantConfig(
         endpoint="https://example.invalid",
         installation={"enabled": True, "model": "v1"},
     )
     monkeypatch.setattr(agent.service, "get_settings", AsyncMock(return_value=None))
-    monkeypatch.setattr(agent.service, "connection", lambda _: Connection(config))
-    with pytest.raises(storage.InstallError, match="consent_required"):
-        await agent.begin(AsyncMock(), job)
-    with pytest.raises(ValidationError):
-        AssistantConfig(
-            endpoint="https://example.invalid",
-            installation={"enabled": True, "model": "v1", "automatic": True},
-        )
+    monkeypatch.setattr(agent.service, "connection", lambda _: Connection(settings))
+    send = AsyncMock()
+    monkeypatch.setattr(Connection, "propose", send)
+
+    async def disable(*_args, **_kwargs):
+        settings.installation.enabled = False
+        return frame("orange")
+
+    screen.side_effect = disable
+    await agent.begin(db, job)
+    with pytest.raises(storage.InstallError, match="agent_disabled"):
+        await agent.observe(db, job, LIVE)
+    screen.assert_awaited_once()
+    send.assert_not_awaited()
 
 
 async def test_revoked_admin_cannot_share_the_next_frame(job, screen, service):

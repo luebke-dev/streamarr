@@ -56,13 +56,17 @@
       </div>
       <div v-for="name in features" :key="name" class="feature-section">
         <q-toggle
-          v-model="values.config[name].enabled"
+          :model-value="values.config[name].enabled"
+          :aria-describedby="'assistant-info-' + name"
+          @update:model-value="setFeatureEnabled(values.config, name, $event)"
           :disable="busy || saving"
           dense
           :label="t('assistant.' + name + '.title')"
           class="text-weight-bold"
         />
-        <p class="text-grey-5 q-mt-sm">{{ t('assistant.' + name + '.disclosure') }}</p>
+        <p :id="'assistant-info-' + name" class="text-grey-5 q-mt-sm">
+          {{ t('assistant.' + name + '.disclosure') }}
+        </p>
         <AssistantFeature
           :options="values.config[name]"
           :feature="name"
@@ -147,6 +151,10 @@ const dirty = ref(false)
 const testing = ref('')
 const busy = computed(() => !!testing.value)
 const enabled = ref(false)
+function setFeatureEnabled(config, name, on) {
+  config[name].enabled = on
+  if (name === 'installation' && !on) config.installation.automatic = false
+}
 function resetCheck() {
   models.value = null
   features.forEach((key) => {

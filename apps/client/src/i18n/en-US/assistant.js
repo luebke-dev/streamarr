@@ -17,7 +17,6 @@ export default {
     max_steps: 'Steps per installation',
     max_minutes: 'Maximum minutes per installation',
     range: 'Enter a whole number between {min} and {max}.',
-    consent: 'Allow screenshots of the isolated installer to be sent to this service',
     automatic: 'Start assistance automatically for approved installation jobs',
     try: 'Test this model',
     run: 'Send sample',
@@ -37,7 +36,7 @@ export default {
     installation: {
       title: 'Game installation assistant',
       disclosure:
-        'Requires an image model. It receives setup details and, with your consent, installer screenshots. Review the source and approve each build before anyone plays.',
+        'When you use the assistant, Streamarr sends installer screenshots, file names and setup options to the model service. Each game build requires your approval.',
       hint: 'Sends a generated test image and this sample dialog. No installer is opened.',
     },
     state: {

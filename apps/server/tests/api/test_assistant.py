@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import secrets
+import ssl
 from unittest.mock import AsyncMock
 
 import httpx
@@ -265,9 +266,63 @@ async def test_bounded_retries_and_no_sensitive_logs(
     assert not job.description
 
 
-async def test_no_tools_or_screenshots_without_consent(model):
-    conn = assistant.Connection(assistant.AssistantConfig.model_validate(config()))
-    with pytest.raises(assistant.AssistantError, match="consent_required"):
+async def test_installation_switch_in_settings_and_installer_options(
+    client, admin_headers, model, db_session
+):
+    from tests.gaming.fixtures.build_api import API
+
+    async def options():
+        reply = await client.get(f"{API}/options", headers=admin_headers)
+        assert reply.status_code == 200
+        data = reply.json()
+        return data["suggestions"], data["agent"], data["automatic"]
+
+    cfg = config()
+    cfg["translation"]["enabled"] = False
+    assert await options() == (False, False, False)
+    baseline = (await client.get(URL, headers=admin_headers)).json()
+    assert "share_screenshots" not in baseline["defaults"]["installation"]
+    assert "share_screenshots" not in baseline["config"]["installation"]
+    saved = await client.put(URL, headers=admin_headers, json={"config": cfg})
+    assert saved.status_code == 200
+    assert "share_screenshots" not in saved.json()["config"]["installation"]
+    assert await options() == (True, True, False)
+    cfg["installation"]["automatic"] = True
+    enabled = await client.put(
+        URL,
+        headers=admin_headers,
+        json={"config": cfg, "version": saved.json()["version"]},
+    )
+    assert enabled.status_code == 200
+    assert await options() == (True, True, True)
+    model.reset_mock()
+    cfg["installation"]["enabled"] = False
+    disabled = await client.put(
+        URL,
+        headers=admin_headers,
+        json={"config": cfg, "version": enabled.json()["version"]},
+    )
+    assert disabled.status_code == 200
+    assert not disabled.json()["config"]["installation"]["automatic"]
+    assert await options() == (False, False, False)
+    stored = await db_session.get(AssistantSettings, 1)
+    assert "share_screenshots" not in stored.config["installation"]
+    for value in (False, True):
+        cfg["installation"]["share_screenshots"] = value
+        invalid = await client.put(
+            URL,
+            headers=admin_headers,
+            json={"config": cfg, "version": disabled.json()["version"]},
+        )
+        assert invalid.status_code == 422
+    model.assert_not_called()
+
+
+async def test_no_installer_frames_while_disabled_and_no_translation_tools(model):
+    cfg = config()
+    cfg["installation"]["enabled"] = False
+    conn = assistant.Connection(assistant.AssistantConfig.model_validate(cfg))
+    with pytest.raises(assistant.AssistantError, match="disabled"):
         await conn.propose("Dry run", {}, b"private")
     model.assert_not_called()
     model.side_effect = [
@@ -294,13 +349,13 @@ async def test_transport_pins_host_and_rejects_redirects_and_large_responses(
             return httpx.Response(307, headers={"Location": "https://other.invalid"})
         return httpx.Response(200, json={"data": ["sample"]})
 
-    monkeypatch.setattr(
-        net,
-        "make_async_client",
-        lambda **kwargs: httpx.AsyncClient(
-            transport=httpx.MockTransport(endpoint), **kwargs
-        ),
-    )
+    def trusted_client(**kwargs):
+        assert kwargs["trust_env"] is False
+        assert kwargs["verify"].check_hostname
+        assert kwargs["verify"].verify_mode == ssl.CERT_REQUIRED
+        return httpx.AsyncClient(transport=httpx.MockTransport(endpoint), **kwargs)
+
+    monkeypatch.setattr(net, "make_async_client", trusted_client)
     monkeypatch.setattr(
         net, "_resolve_host", lambda _host: [ipaddress.ip_address("192.168.3.4")]
     )

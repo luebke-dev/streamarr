@@ -135,10 +135,11 @@ request a suggestion. The model receives a limited selection of relative
 program names and runner choices. You review the suggested settings before
 using them.
 
-Interactive assistance also requires screenshot consent. The configured
-endpoint can receive an installer frame, dimensions, selected components,
-destination, runner and program names. Take over before entering any
-sensitive information. The agent can propose one click, enter the installation
+When you enable the installation assistant, you authorize Streamarr to send
+screenshots of the isolated installer to the configured model service during
+assisted setup. Each request can include the frame dimensions, selected
+components, destination, runner and program names. Take over before entering
+any sensitive information. The agent can propose one click, enter the installation
 destination, wait, request an approved program or hand control to an admin.
 Check a proposed command's executable, arguments, working directory, purpose
 and expected changes before choosing **Allow command once**.

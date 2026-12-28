@@ -55,15 +55,14 @@ class TranslationOptions(Options):
 
 class InstallationOptions(Options):
     prompt: str = Field(default=DEFAULT_INSTALLATION, min_length=1, max_length=4000)
-    share_screenshots: bool = False
     automatic: bool = False
     max_steps: int = Field(default=12, ge=1, le=40)
     max_minutes: int = Field(default=30, ge=1, le=180)
 
     @model_validator(mode="after")
-    def require_consent(self):
-        if self.enabled and self.automatic and not self.share_screenshots:
-            raise ValueError("Automatic setup requires screenshot consent")
+    def reset_automatic_when_disabled(self):
+        if not self.enabled:
+            self.automatic = False
         return self
 
 

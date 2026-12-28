@@ -89,11 +89,17 @@ image and hand an example password prompt to the administrator. The service
 must support chat completions with an image and respond with the required
 JSON. This checks compatibility and cannot guarantee correct decisions.
 
-A setup suggestion can include the candidate filenames and runner choices.
-Real installer frames require separate consent. An installer may display
-private information, so only enable screenshots for a trusted service. Take
-over before entering any sensitive data. The assistant has no access to the
-player's regular game stream, saved sessions or store logins.
+Enabling **Game installation assistant** also permits sending installer
+screenshots to the configured model service. A suggestion uses only
+candidate filenames and compatible runners. During an assisted setup,
+Streamarr sends frames of the isolated installer when a decision is needed.
+Use a trusted service and take over before entering sensitive data.
+The assistant has no access to regular game streams or store logins.
+
+Disabling the assistant stops further requests for installer images and
+turns off automatic starts. A request already in flight may finish at the
+provider. If you previously allowed text suggestions without screenshots,
+the assistant stays off until you enable it again.
 
 Set the request timeout and maximum output tokens separately for each model.
 Set limits for installation steps and minutes as well. Instructions cannot
